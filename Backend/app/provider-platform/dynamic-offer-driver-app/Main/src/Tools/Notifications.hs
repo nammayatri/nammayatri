@@ -105,6 +105,7 @@ module Tools.Notifications
     sendSystemChatMessage,
     notifyPickupZoneRequest,
     notifyPickupNoShow,
+    notifyTicketCreated,
   )
 where
 
@@ -2413,3 +2414,22 @@ notifyPickupNoShow merchantOpCityId driverId entityData = do
   case grpcResult of
     Left e -> logWarning $ "GRPC pickup zone no-show notification failed for driver " <> driverId.getId <> ": " <> show e
     Right _ -> pure ()
+
+notifyTicketCreated ::
+  ( ServiceFlow m r,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    Hedis.HedisFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Person ->
+  Text ->
+  m ()
+notifyTicketCreated merchantOpCityId driver category = do
+  let notifKey = "TICKET_CREATED_" <> T.intercalate "_" (T.words (T.toUpper category))
+  mbMerchantPN <- CPN.findMatchingMerchantPN merchantOpCityId notifKey Nothing Nothing (Just $ fromMaybe ENGLISH driver.language) Nothing
+  when (isNothing mbMerchantPN) $ logError $ "MISSED_FCM - " <> notifKey
+  whenJust mbMerchantPN $ \merchantPN -> do
+    notifyDriverWithProviders merchantOpCityId Notification.DRIVER_NOTIFY (prebuiltPushContent merchantPN.title merchantPN.body) driver driver.deviceToken Nothing EmptyDynamicParam

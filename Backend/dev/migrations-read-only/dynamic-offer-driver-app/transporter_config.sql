@@ -1378,3 +1378,8 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN sms_otp_allowed
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN customer_payable_fare_breakup_sub_items_dashboard_config json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN use_kapture_as_source_for_ongoing_issues boolean ;

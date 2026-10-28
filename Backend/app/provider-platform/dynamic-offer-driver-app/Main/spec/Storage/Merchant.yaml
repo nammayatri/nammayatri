@@ -1687,6 +1687,7 @@ TransporterConfig:
     sharedCabTripEarningsTarget: Maybe HighPrecMoney
     enableManualArrival: Maybe Bool # When True, the driver marks arrival in the app: LTS never auto-marks the driver as reached, scheduled-ride activation doesn't auto-arrive, and arrivedAtPickup skips the arrivedPickupThreshold distance check
     rentalNextStopLockThreshold: Maybe HighPrecMeters
+    useKaptureAsSourceForOngoingIssues: Maybe Bool
 
   beamType:
     currency: Maybe Currency
