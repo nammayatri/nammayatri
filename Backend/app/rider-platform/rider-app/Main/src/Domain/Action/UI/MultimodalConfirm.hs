@@ -2303,7 +2303,8 @@ data RouteServiceabilityContext = RouteServiceabilityContext
     merchantId :: Id Domain.Types.Merchant.Merchant,
     maxLiveVehiclesPerRoute :: Int,
     maxAlternateRouteVehicles :: Int,
-    allowUpcomingTrips :: Bool
+    allowUpcomingTrips :: Bool,
+    includeFareClass :: Bool
   }
 
 data ResolvedLeg = ResolvedLeg
@@ -2345,7 +2346,8 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
               merchantId = person.merchantId,
               maxLiveVehiclesPerRoute = riderConfig.maxLiveVehiclesPerRoute,
               maxAlternateRouteVehicles = riderConfig.maxAlternateRouteVehicles,
-              allowUpcomingTrips = fromMaybe False req.allowUpcomingTrips
+              allowUpcomingTrips = fromMaybe False req.allowUpcomingTrips,
+              includeFareClass = fromMaybe False req.includeFareClass
             }
     let userRequestedCodes = maybe [] (concatMap (.routeCodes)) req.routeCodes
     case req.vehicleNumber of
@@ -2443,15 +2445,14 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
           mbVehicleTagNumber = mbVehicleMetadata >>= (\(_, metadata) -> metadata.busTagNumber)
           mbVehicleVariant = mbVehicleMetadata >>= (\(_, metadata) -> metadata.vehicleVariant)
       -- Get service tier name from FRFS config (shared)
-      frfsServiceTierName <- case mbServiceTier of
-        Just serviceTier -> do
-          mbTier <-
-            CQFRFSVehicleServiceTier.findByServiceTierAndMerchantOperatingCityIdAndIntegratedBPPConfigId
-              serviceTier
-              ctx.merchantOperatingCityId
-              ctx.integratedBPPConfig.id
-          return $ (.shortName) <$> mbTier
+      mbFrfsServiceTier <- case mbServiceTier of
+        Just serviceTier ->
+          CQFRFSVehicleServiceTier.findByServiceTierAndMerchantOperatingCityIdAndIntegratedBPPConfigId
+            serviceTier
+            ctx.merchantOperatingCityId
+            ctx.integratedBPPConfig.id
         Nothing -> return Nothing
+      let frfsServiceTierName = (.shortName) <$> mbFrfsServiceTier
       -- Find the current trip ID from the active trip
       let mbCurrentTripId = do
             activeDetail <- find (\d -> d.is_active_trip == Just True) busScheduleDetails
@@ -2481,7 +2482,8 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
                     vehicleVariant = mbVehicleVariant,
                     availableSeats = Nothing,
                     seatSelectionType = seatSelType,
-                    vehicleTags = JMRouteServiceability.riderVehicleTagsOf (snd <$> mbVehicleMetadata)
+                    vehicleTags = JMRouteServiceability.riderVehicleTagsOf (snd <$> mbVehicleMetadata),
+                    fareClassTags = []
                   }
       let allSchedules = map buildScheduleInfo busScheduleDetails
       -- Build live vehicle info if live data exists
@@ -2858,6 +2860,10 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
             JMU.measureLatency
               (map (\t -> (t._type, t)) <$> CQFRFSVehicleServiceTier.findAllByMerchantOperatingCityIdAndIntegratedBPPConfigId ctx.merchantOperatingCityId ctx.integratedBPPConfig.id)
               ("enrichResolvedLegs: frfsTierMap lookup")
+          fareClassLookup <-
+            if ctx.includeFareClass
+              then FRFSUtils.loadFareClassLookup ctx.integratedBPPConfig ctx.merchantOperatingCityId (map snd frfsTierMap)
+              else pure FRFSUtils.emptyFareClassLookup
           routesWithLiveVehicles <-
             catMaybes
               <$> mapConcurrently
@@ -2876,7 +2882,7 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
                             lon' <- station.lon
                             pure $ LatLong lat' lon'
                     JMU.measureLatency
-                      (JMRouteServiceability.buildRouteWithLiveVehicle r s ctx.integratedBPPConfig routeFromStopCode routeToStopCode frfsTierMap routeSourceLatLong ctx.maxLiveVehiclesPerRoute ctx.allowUpcomingTrips mbOverrideSource mbOverrideDest)
+                      (JMRouteServiceability.buildRouteWithLiveVehicle r s ctx.integratedBPPConfig routeFromStopCode routeToStopCode frfsTierMap routeSourceLatLong ctx.maxLiveVehiclesPerRoute ctx.allowUpcomingTrips mbOverrideSource mbOverrideDest fareClassLookup)
                       ("enrichResolvedLegs: buildRouteWithLiveVehicle route=" <> r.routeId <> " from=" <> routeFromStopCode <> " to=" <> routeToStopCode)
                 )
                 (zip busesForRoutes schedulesForRoutes)
