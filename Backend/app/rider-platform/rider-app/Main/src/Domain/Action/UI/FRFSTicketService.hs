@@ -98,6 +98,7 @@ import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.JourneyModule.RouteServiceability as JMRouteServiceability
 import qualified Lib.JourneyModule.State.Types as JMState
 import qualified Lib.JourneyModule.Types as JMTypes
@@ -127,6 +128,7 @@ import SharedLogic.FRFSUtils
 import SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.Offer as SOffer
+import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.PTCircuitBreaker as PTCircuitBreaker
 import SharedLogic.RoutePassPricing (stopNameForError)
 import qualified SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper as SeatHold
@@ -951,12 +953,17 @@ postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPP
             enforceFRFSPass = mbEnforceFRFSPass,
             ..
           }
-  upsertJourneyLegAction searchReqId.getId
+  JMU.measureLatency (upsertJourneyLegAction searchReqId.getId) "frfsSearch upsertJourneyLeg"
   QFRFSSearch.create searchReq
   Metrics.incrementFRFSSearchCount merchantId.getId searchReq.merchantOperatingCityId.getId (show vehicleType_)
-  withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch
+  withTryCatch "postFrfsSearchHandler:callExternalBPPSearch" (withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ JMU.measureLatency (CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch) "frfsSearch callExternalBPP")
+    >>= \case
+      Left err -> do
+        QFRFSSearch.updateOnSearchFailed searchReqId (Just True)
+        throwM err
+      Right _ -> pure ()
   quotes <-
-    withTimeAPI "frfsSearch" "getFrfsSearchQuote" (Metrics.withTimeFRFSMerchant "frfsSearch" "getFrfsSearchQuote" merchantId.getId (withTryCatch "getFrfsSearchQuote" (getFrfsSearchQuote (Just personId, merchantId) searchReqId mbHasPasses tripTime)))
+    withTimeAPI "frfsSearch" "getFrfsSearchQuote" (Metrics.withTimeFRFSMerchant "frfsSearch" "getFrfsSearchQuote" merchantId.getId (withTryCatch "getFrfsSearchQuote" (JMU.measureLatency (getFrfsSearchQuote (Just personId, merchantId) searchReqId mbHasPasses tripTime) "frfsSearch getFrfsSearchQuote")))
       >>= \case
         Right frfsQuotes -> return frfsQuotes
         Left _ -> return []
@@ -1010,7 +1017,7 @@ routeStationsDistance mbRouteStations = do
         _ -> Nothing
 
 enrichQuotesWithPassOverride ::
-  (CacheFlow m r, EsqDBFlow m r) =>
+  (CacheFlow m r, EsqDBFlow m r, FinanceBeamFlow.BeamFlow m r) =>
   DIBC.IntegratedBPPConfig ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
   Domain.Types.FRFSSearch.FRFSSearch ->
@@ -1026,7 +1033,7 @@ enrichQuotesWithPassOverride integratedBppConfig personId search mbClientHasPass
         mbKnownHasPass = if mbClientHasPasses == Just True then Just True else search.hasApplicablePass
     QP.findById personId >>= \case
       Nothing -> pure []
-      Just person -> FRFSPassOverride.getFRFSOverrideApplicablePassesByPersonId integratedBppConfig person search.vehicleType tripTime mbKnownHasPass
+      Just person -> OnePass.applicablePassesWithPoints integratedBppConfig person search.vehicleType tripTime mbKnownHasPass
 
 getFrfsSearchQuote :: (CallExternalBPP.FRFSSearchFlow m r, HasShortDurationRetryCfg r c) => (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Types.Id.Id Domain.Types.FRFSSearch.FRFSSearch -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> m [API.Types.UI.FRFSTicketService.FRFSQuoteAPIRes]
 getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = do
@@ -2771,7 +2778,7 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
       Hedis.setExp inProgressKey PassInstantBook.InProgress {PassInstantBook.searchId = mbSearchId, PassInstantBook.startedAt = attemptStartedAt} 600
 
     recordBooking recentWindow bookingId bookingStatus bookingSearchId bookingCreatedAt =
-      Hedis.hSetExp bookingsKey bookingId.getId PassInstantBook.RecentBooking {PassInstantBook.status = bookingStatus, PassInstantBook.searchId = bookingSearchId, PassInstantBook.createdAt = bookingCreatedAt} recentWindow
+      Hedis.hSetExp bookingsKey bookingId.getId PassInstantBook.RecentBooking {PassInstantBook.status = bookingStatus, PassInstantBook.searchId = bookingSearchId, PassInstantBook.createdAt = bookingCreatedAt, PassInstantBook.fromStopCode = Just req.sourceStopCode, PassInstantBook.toStopCode = Just req.destinationStopCode} recentWindow
 
     isIssued booking = booking.status `elem` [DFRFSTicketBooking.CONFIRMING, DFRFSTicketBooking.CONFIRMED]
 
@@ -2780,7 +2787,10 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
       entries <- Hedis.hGetAll bookingsKey :: Environment.Flow [(Text, PassInstantBook.RecentBooking)]
       let (fresh, stale) = partition (\(_, entry) -> Time.diffUTCTime now entry.createdAt <= fromIntegral recentWindow) entries
       Hedis.hDel bookingsKey (map fst stale)
-      liveBookings <- mapMaybeM (\(bookingId, _) -> mfilter (isLiveBooking now) <$> QFRFSTicketBooking.findById (Kernel.Types.Id.Id bookingId)) fresh
+      -- Only bookings for THIS leg warn. A One Pass journey books several legs in a row on one pass,
+      -- and a round-trip route pass books the reverse pair, so a pass-wide warning would refuse both.
+      let sameLeg = filter (PassInstantBook.isSameLeg req.sourceStopCode req.destinationStopCode . snd) fresh
+      liveBookings <- mapMaybeM (\(bookingId, _) -> mfilter (isLiveBooking now) <$> QFRFSTicketBooking.findById (Kernel.Types.Id.Id bookingId)) sameLeg
       pure . map (.id) $ sortOn (Down . (.createdAt)) liveBookings
 
     existingBookingResp recentWindow insideLock = do
