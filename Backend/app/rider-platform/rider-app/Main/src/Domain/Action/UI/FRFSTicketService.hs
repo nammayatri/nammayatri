@@ -973,12 +973,17 @@ postFrfsSearchHandler (personId, merchantId) merchantOperatingCity integratedBPP
             enforceFRFSPass = mbEnforceFRFSPass,
             ..
           }
-  upsertJourneyLegAction searchReqId.getId
+  JMU.measureLatency (upsertJourneyLegAction searchReqId.getId) "frfsSearch upsertJourneyLeg"
   QFRFSSearch.create searchReq
   Metrics.incrementFRFSSearchCount merchantId.getId searchReq.merchantOperatingCityId.getId (show vehicleType_)
-  withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch
+  withTryCatch "postFrfsSearchHandler:callExternalBPPSearch" (withTimeAPI "frfsSearch" "callExternalBPPSearch" $ Metrics.withTimeFRFSMerchant "frfsSearch" "callExternalBPPSearch" merchantId.getId $ JMU.measureLatency (CallExternalBPP.search merchant merchantOperatingCity bapConfig searchReq mbFare frfsRouteDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch) "frfsSearch callExternalBPP")
+    >>= \case
+      Left err -> do
+        QFRFSSearch.updateOnSearchFailed searchReqId (Just True)
+        throwM err
+      Right _ -> pure ()
   quotes <-
-    withTimeAPI "frfsSearch" "getFrfsSearchQuote" (Metrics.withTimeFRFSMerchant "frfsSearch" "getFrfsSearchQuote" merchantId.getId (withTryCatch "getFrfsSearchQuote" (getFrfsSearchQuote (Just personId, merchantId) searchReqId mbHasPasses tripTime)))
+    withTimeAPI "frfsSearch" "getFrfsSearchQuote" (Metrics.withTimeFRFSMerchant "frfsSearch" "getFrfsSearchQuote" merchantId.getId (withTryCatch "getFrfsSearchQuote" (JMU.measureLatency (getFrfsSearchQuote (Just personId, merchantId) searchReqId mbHasPasses tripTime) "frfsSearch getFrfsSearchQuote")))
       >>= \case
         Right frfsQuotes -> return frfsQuotes
         Left _ -> return []
@@ -2799,8 +2804,8 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
     setInProgress mbSearchId attemptStartedAt =
       Hedis.setExp inProgressKey PassInstantBook.InProgress {PassInstantBook.searchId = mbSearchId, PassInstantBook.startedAt = attemptStartedAt} 600
 
-    recordBooking recentWindow bookingId bookingStatus bookingSearchId bookingCreatedAt fromStopCode toStopCode =
-      Hedis.hSetExp bookingsKey bookingId.getId PassInstantBook.RecentBooking {PassInstantBook.status = bookingStatus, PassInstantBook.searchId = bookingSearchId, PassInstantBook.createdAt = bookingCreatedAt, PassInstantBook.fromStopCode = Just fromStopCode, PassInstantBook.toStopCode = Just toStopCode} recentWindow
+    recordBooking recentWindow bookingId bookingStatus bookingSearchId bookingCreatedAt =
+      Hedis.hSetExp bookingsKey bookingId.getId PassInstantBook.RecentBooking {PassInstantBook.status = bookingStatus, PassInstantBook.searchId = bookingSearchId, PassInstantBook.createdAt = bookingCreatedAt, PassInstantBook.fromStopCode = Just req.sourceStopCode, PassInstantBook.toStopCode = Just req.destinationStopCode} recentWindow
 
     isIssued booking = booking.status `elem` [DFRFSTicketBooking.CONFIRMING, DFRFSTicketBooking.CONFIRMED]
 
