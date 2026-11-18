@@ -32,6 +32,18 @@ type DriverOperatorAssociation = DriverOperatorAssociationT Identity
 
 $(TH.mkClickhouseInstances ''DriverOperatorAssociationT 'SELECT_FINAL_MODIFIER)
 
+-- | Active direct associations with the time they started. A driver can have more than one row.
+getActiveAssociatedOnByOperatorId ::
+  CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
+  Text ->
+  m [(Id DP.Person, UTCTime)]
+getActiveAssociatedOnByOperatorId operatorId =
+  CH.findAll $
+    CH.select_ (\assoc -> CH.notGrouped (assoc.driverId, assoc.associatedOn)) $
+      CH.filter_
+        (\assoc -> assoc.operatorId CH.==. operatorId CH.&&. assoc.isActive CH.==. True)
+        (CH.all_ @CH.APP_SERVICE_CLICKHOUSE driverOperatorAssociationTTable)
+
 getDriverIdsByOperatorId ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Text ->
