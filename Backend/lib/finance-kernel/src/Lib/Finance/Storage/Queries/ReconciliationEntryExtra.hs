@@ -1,5 +1,6 @@
 module Lib.Finance.Storage.Queries.ReconciliationEntryExtra
-  ( findBySummaryIdsWithPagination,
+  ( findAllBySummaryIds,
+    findBySummaryIdsWithPagination,
     findBySpecAndSourceIds,
     findByNaturalKeys,
     findSourceDerivedByMatchKeys,
@@ -23,17 +24,30 @@ import Lib.Finance.Storage.Queries.ReconciliationEntry ()
 import qualified Lib.Finance.Storage.Queries.ReconciliationEntry as QReconEntry
 import qualified Sequelize as Se
 
+findAllBySummaryIds ::
+  (BeamFlow m r) =>
+  [Id DomainSummary.ReconciliationSummary] ->
+  m [Domain.ReconciliationEntry]
+findAllBySummaryIds [] = pure []
+findAllBySummaryIds summaryIds = findAllWithKV [Se.Is Beam.summaryId $ Se.In (map getId summaryIds)]
+
+-- | Ordered by the unique id so offset pages are stable; created_at is shared by every entry of a run.
+--   An empty status list means every status.
 findBySummaryIdsWithPagination ::
   (BeamFlow m r) =>
   [Id DomainSummary.ReconciliationSummary] ->
+  [ReconT.ReconciliationStatus] ->
   Int -> -- limit
   Int -> -- offset
   m [Domain.ReconciliationEntry]
-findBySummaryIdsWithPagination [] _ _ = pure []
-findBySummaryIdsWithPagination summaryIds limit offset =
+findBySummaryIdsWithPagination [] _ _ _ = pure []
+findBySummaryIdsWithPagination summaryIds statuses limit offset =
   findAllWithOptionsKV
-    [Se.Is Beam.summaryId $ Se.In (map getId summaryIds)]
-    (Se.Asc Beam.createdAt)
+    [ Se.And $
+        Se.Is Beam.summaryId (Se.In (map getId summaryIds)) :
+          [Se.Is Beam.reconStatus $ Se.In statuses | not (null statuses)]
+    ]
+    (Se.Asc Beam.id)
     (Just limit)
     (Just offset)
 
@@ -157,6 +171,8 @@ findOpenBySpecScope domain source target merchantId opCityId limit =
 --     * generates a fresh UUID for @id@ on insert; preserves @old.id@ on
 --       update, so external references (audit rows, dashboard links) stay
 --       stable across sweep re-classifications
+--     * keeps the @summaryId@ and @reconciliationDate@ of the first write;
+--       callers write that summary before its entries, so it always exists
 --     * preserves @firstSeenAt@ from the existing row on update
 --     * sets @resolvedAt@ to now on the OPEN→CLOSED transition, preserves
 --       it when both sides are already CLOSED, clears when going back OPEN
@@ -221,9 +237,7 @@ upsertReconEntries newEntries@(e0 : _es) = do
     -- the per-row cost — the batch is bounded by the chunk size.
     upsertOne e =
       updateWithKV
-        [ Se.Set Beam.summaryId (getId e.summaryId),
-          Se.Set Beam.reconciliationDate e.reconciliationDate,
-          Se.Set Beam.expectedAmount e.expectedAmount,
+        [ Se.Set Beam.expectedAmount e.expectedAmount,
           Se.Set Beam.actualAmount e.actualAmount,
           Se.Set Beam.variance e.variance,
           Se.Set Beam.reconStatus e.reconStatus,

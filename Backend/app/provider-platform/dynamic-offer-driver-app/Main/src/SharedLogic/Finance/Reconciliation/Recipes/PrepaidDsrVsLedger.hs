@@ -119,6 +119,7 @@ recipe =
       -- Internal-only recon: ledger posts happen inline with the booking.
       settlementBuffer = nominalDay,
       grouping = ReconT.Individual,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       -- Sweep re-fetch not yet implemented: internal recon on completed

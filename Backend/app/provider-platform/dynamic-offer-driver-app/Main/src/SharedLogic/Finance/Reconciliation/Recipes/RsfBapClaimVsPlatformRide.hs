@@ -43,6 +43,7 @@ recipe =
       chunkPlan = ReconT.ByDay,
       settlementBuffer = 2 * nominalDay,
       grouping = ReconT.GroupByTargetKey,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       fetchSourcesByIds = fetchSourcesById,

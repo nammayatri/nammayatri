@@ -54,6 +54,7 @@ recipe =
       -- Internal-only recon: ledger debit happens inline with the ride.
       settlementBuffer = nominalDay,
       grouping = ReconT.Individual,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       -- TODO: sweep re-fetch (SourceRecord rebuild would need bookings +

@@ -50,6 +50,7 @@ recipe =
       -- Internal-only recon: SubscriptionCredit ledger posts inline.
       settlementBuffer = nominalDay,
       grouping = ReconT.Individual,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       -- TODO: sweep re-fetch (rebuild SourceRecord from ACTIVE subs by id

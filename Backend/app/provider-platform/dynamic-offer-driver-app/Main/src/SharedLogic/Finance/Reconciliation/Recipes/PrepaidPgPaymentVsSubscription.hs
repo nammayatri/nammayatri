@@ -55,6 +55,7 @@ recipe =
       -- buffer keeps us well clear of files still being received.
       settlementBuffer = 2 * nominalDay,
       grouping = ReconT.Individual,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       -- Re-fetches PG payment reports by primary key and rebuilds the
