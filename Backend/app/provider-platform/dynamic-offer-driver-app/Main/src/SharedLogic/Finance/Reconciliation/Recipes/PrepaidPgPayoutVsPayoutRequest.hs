@@ -58,6 +58,7 @@ recipe =
       -- External PG payout file: reports arrive T-1 to T-2.
       settlementBuffer = 2 * nominalDay,
       grouping = ReconT.Individual,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       -- Re-fetches PG payout reports by primary key and rebuilds the

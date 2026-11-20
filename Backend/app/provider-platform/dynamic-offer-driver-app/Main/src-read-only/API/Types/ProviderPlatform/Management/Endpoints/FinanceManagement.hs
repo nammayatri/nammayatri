@@ -409,12 +409,13 @@ data ReconciliationEntry = ReconciliationEntry
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ReconciliationRes = ReconciliationRes {summary :: ReconciliationSummary, exceptions :: [ReconciliationEntry], completed :: [ReconciliationEntry]}
+data ReconciliationRes = ReconciliationRes {summary :: ReconciliationSummary, totalItems :: Kernel.Prelude.Int, exceptions :: [ReconciliationEntry], completed :: [ReconciliationEntry]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ReconciliationSummary = ReconciliationSummary
-  { totalDiscrepancies :: Kernel.Prelude.Int,
+  { totalRecords :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    totalDiscrepancies :: Kernel.Prelude.Int,
     matchedRecords :: Kernel.Prelude.Int,
     matchRate :: Kernel.Prelude.Text,
     sourceTotal :: Kernel.Types.Common.HighPrecMoney,
@@ -984,19 +985,25 @@ type GetFinanceManagementFinanceReconciliation =
                          :> ( QueryParam
                                 "offset"
                                 Kernel.Prelude.Int
-                                :> ( QueryParam "toDate" Kernel.Prelude.UTCTime
-                                       :> ( MandatoryQueryParam
-                                              "domain"
-                                              Lib.Finance.Reconciliation.Types.Domain
+                                :> ( QueryParam
+                                       "reconStatuses"
+                                       [Lib.Finance.Reconciliation.Types.ReconciliationStatus]
+                                       :> ( QueryParam
+                                              "toDate"
+                                              Kernel.Prelude.UTCTime
                                               :> ( MandatoryQueryParam
-                                                     "source"
-                                                     Lib.Finance.Reconciliation.Types.DataSource
+                                                     "domain"
+                                                     Lib.Finance.Reconciliation.Types.Domain
                                                      :> ( MandatoryQueryParam
-                                                            "target"
+                                                            "source"
                                                             Lib.Finance.Reconciliation.Types.DataSource
-                                                            :> Get
-                                                                 ('[JSON])
-                                                                 ReconciliationRes
+                                                            :> ( MandatoryQueryParam
+                                                                   "target"
+                                                                   Lib.Finance.Reconciliation.Types.DataSource
+                                                                   :> Get
+                                                                        ('[JSON])
+                                                                        ReconciliationRes
+                                                               )
                                                         )
                                                  )
                                           )
@@ -1672,7 +1679,7 @@ data FinanceManagementAPIs = FinanceManagementAPIs
     getFinanceManagementFinanceInvoicePdfUrl :: (Kernel.Prelude.Text -> EulerHS.Types.EulerClient FinanceInvoicePdfUrlResp),
     getFinanceManagementFinanceInvoiceList :: (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Domain.Types.Invoice.InvoiceType) -> (Kernel.Prelude.Maybe (Domain.Types.Invoice.IssuedToType) -> (Kernel.Prelude.Maybe ([Domain.Types.Invoice.IssuedToType]) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Lib.Finance.Domain.Types.Invoice.InvoiceStatus) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> EulerHS.Types.EulerClient InvoiceListRes)))))))))))),
     getFinanceManagementFinanceAuditList :: (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Lib.Finance.Domain.Types.AuditEntry.AuditEntityType) -> (Kernel.Prelude.Maybe (Lib.Finance.Domain.Types.AuditEntry.AuditAction) -> (Kernel.Prelude.Maybe (Lib.Finance.Core.Types.ActorType) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient AuditListRes))))))))),
-    getFinanceManagementFinanceReconciliation :: (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Lib.Finance.Reconciliation.Types.Domain -> (Lib.Finance.Reconciliation.Types.DataSource -> (Lib.Finance.Reconciliation.Types.DataSource -> EulerHS.Types.EulerClient ReconciliationRes))))))),
+    getFinanceManagementFinanceReconciliation :: (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe ([Lib.Finance.Reconciliation.Types.ReconciliationStatus]) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Lib.Finance.Reconciliation.Types.Domain -> (Lib.Finance.Reconciliation.Types.DataSource -> (Lib.Finance.Reconciliation.Types.DataSource -> EulerHS.Types.EulerClient ReconciliationRes)))))))),
     getFinanceManagementFinancePaymentSettlementList :: (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.PaymentOrder) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (PgGateway) -> (Kernel.Prelude.Maybe (Kernel.Types.Common.HighPrecMoney) -> (Kernel.Prelude.Maybe (Kernel.Types.Common.HighPrecMoney) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.PGPaymentSettlementReport) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.SubscriptionPurchase) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> EulerHS.Types.EulerClient PaymentSettlementListRes)))))))))))))),
     getFinanceManagementFinancePaymentGatewayTransactionList :: (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (PaymentModeFilter) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.PaymentOrder) -> (Kernel.Prelude.Maybe (PaymentStatusFilter) -> (Kernel.Prelude.Maybe (PgGateway) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.SubscriptionPurchase) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Types.Common.HighPrecMoney) -> (Kernel.Prelude.Maybe (Kernel.Types.Common.HighPrecMoney) -> EulerHS.Types.EulerClient PaymentTransactionReportListRes))))))))))))),
     getFinanceManagementFinanceWalletLedger :: (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.SubscriptionPurchase) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient WalletLedgerRes)))))))))),

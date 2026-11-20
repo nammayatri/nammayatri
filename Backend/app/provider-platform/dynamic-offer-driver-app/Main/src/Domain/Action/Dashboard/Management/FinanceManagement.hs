@@ -36,7 +36,6 @@ import qualified Data.Aeson.Types as AT
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub, partition)
 import qualified Data.List.NonEmpty as NE
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime (..), addDays, addUTCTime, diffUTCTime, timeOfDayToTime, utctDay)
@@ -82,7 +81,7 @@ import qualified Lib.Finance.Domain.Types.JournalEntryTransaction as Fields
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LedgerEntry
 import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as PgPaymentSettlementReport
 import qualified Lib.Finance.Domain.Types.ReconciliationEntry as ReconciliationEntry
-import qualified Lib.Finance.Domain.Types.ReconciliationSummary as ReconSummary
+import qualified Lib.Finance.Domain.Types.ReconciliationSummary as Fields
 import qualified Lib.Finance.Domain.Types.SapJournalEntry as SJE
 import Lib.Finance.Invoice.PdfService
 import qualified Lib.Finance.Invoice.RenderTemplate as FRT
@@ -149,6 +148,12 @@ defaultPageLimit = 20
 
 maxPageLimit :: Int
 maxPageLimit = 100
+
+reconMaxPageLimit :: Int
+reconMaxPageLimit = 1000
+
+reconExactPagingMaxRows :: Int
+reconExactPagingMaxRows = 3000
 
 mkPageLimit :: Maybe Int -> Int
 mkPageLimit = min maxPageLimit . max 0 . fromMaybe defaultPageLimit
@@ -769,61 +774,59 @@ getFinanceManagementFinanceReconciliation ::
   Maybe UTCTime ->
   Maybe Int ->
   Maybe Int ->
+  Maybe [ReconT.ReconciliationStatus] ->
   Maybe UTCTime ->
   ReconT.Domain ->
   ReconT.DataSource ->
   ReconT.DataSource ->
   Flow API.ReconciliationRes
-getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLimit mbOffset mbToDate domain source target = do
+getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLimit mbOffset mbReconStatuses mbToDate domain source target = do
   merchant <- SMerchant.findMerchantByShortId merchantShortId
-  _merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
 
   let spec = ReconT.ReconciliationSpec {domain, source, target}
-      limit = mkPageLimit mbLimit
+      -- Export pages through the whole day, so this list allows bigger pages than the shared cap.
+      limit = min reconMaxPageLimit . max 0 $ fromMaybe defaultPageLimit mbLimit
       offset = mkPageOffset mbOffset
+      statuses = fromMaybe [] mbReconStatuses
       -- Subtract IST offset (5h 30m) from incoming dates before querying (DB stores UTC).
       istOffset = secondsToNominalDiffTime 19800
       adjustedFromDate = addUTCTime (- istOffset) <$> mbFromDate
       adjustedToDate = addUTCTime (- istOffset) <$> mbToDate
 
-  summaries <- QReconSummaryExtra.findByDateRangeAndSpec domain source target adjustedFromDate adjustedToDate
-  -- One summary per hourly chunk (re-runs add duplicates), combined across the range.
-  let chunkSummaries = Map.elems $ Map.fromListWith preferredRun [(s.reconciliationDate, s) | s <- summaries]
-      summaryRes = combineSummaries chunkSummaries
+  summaries <- QReconSummaryExtra.findByDateRangeAndSpec domain source target merchantOpCityId.getId adjustedFromDate adjustedToDate
+  let summaryIds = map (.id) summaries
+  -- Re-runs and the sweep make summary counts unsummable, so the cards come from the entries.
+  entries <- QReconEntryExtra.findAllBySummaryIds summaryIds
+  let selected = [e | e <- entries, null statuses || e.reconStatus `elem` statuses]
+  -- Exact KV paging excludes every Redis row by id, which Postgres rejects past ~3.3k rows;
+  -- larger ranges cut the same id-ordered page from the list already loaded.
+  page <-
+    if length entries <= reconExactPagingMaxRows
+      then QReconEntryExtra.findBySummaryIdsWithPagination summaryIds statuses limit offset
+      else pure . take limit . drop offset $ sortOn (.id) selected
 
-  entries <- QReconEntryExtra.findBySummaryIdsWithPagination (map (.id) chunkSummaries) limit offset
-
-  let (matched, mismatched) = partition (\e -> e.reconStatus == ReconT.MATCHED) entries
+  let (matched, mismatched) = partition (\e -> e.reconStatus == ReconT.MATCHED) page
   pure
     API.ReconciliationRes
-      { summary = summaryRes,
+      { summary = toApiSummary (ReconRunner.entryTotals entries),
+        totalItems = length selected,
         exceptions = map (toReconEntry spec) mismatched,
         completed = map (toReconEntry spec) matched
       }
   where
-    preferredRun :: ReconSummary.ReconciliationSummary -> ReconSummary.ReconciliationSummary -> ReconSummary.ReconciliationSummary
-    preferredRun a b = if runRank a >= runRank b then a else b
-      where
-        runRank s = (s.status == ReconSummary.COMPLETED, s.createdAt)
-
-    -- Match rate over decided entries, as the runner computes it per chunk.
-    combineSummaries :: [ReconSummary.ReconciliationSummary] -> API.ReconciliationSummary
-    combineSummaries ss =
-      let matched = sum (map (.matchedRecords) ss)
-          discrepancies = sum (map (.totalDiscrepancies) ss)
-          decided = matched + discrepancies
-       in API.ReconciliationSummary
-            { totalDiscrepancies = discrepancies,
-              matchedRecords = matched,
-              matchRate =
-                if decided > 0
-                  then show ((fromIntegral matched * 100 / fromIntegral decided) :: Double) <> "%"
-                  else "0%",
-              sourceTotal = sum (map (.sourceTotal) ss),
-              targetTotal = sum (map (.targetTotal) ss),
-              varianceAmount = sum (map (.varianceAmount) ss),
-              disputeAmountTotal = sum (map (.disputeAmountTotal) ss)
-            }
+    toApiSummary :: ReconRunner.EntryTotals -> API.ReconciliationSummary
+    toApiSummary t =
+      API.ReconciliationSummary
+        { totalRecords = Just t.totalRecords,
+          totalDiscrepancies = t.totalDiscrepancies,
+          matchedRecords = t.matchedRecords,
+          matchRate = t.matchRate,
+          sourceTotal = t.sourceTotal,
+          targetTotal = t.targetTotal,
+          varianceAmount = t.varianceAmount,
+          disputeAmountTotal = t.disputeAmountTotal
+        }
 
     toReconEntry :: ReconT.ReconciliationSpec -> ReconciliationEntry.ReconciliationEntry -> API.ReconciliationEntry
     toReconEntry spec entry =
@@ -918,7 +921,8 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
 --
 --   Two modes, selected by which field the caller sets:
 --
---     * 'day' present  → immediate one-off run for that IST calendar day.
+--     * 'day' present  → immediate one-off run for that IST calendar day
+--                         (today only for 'PerSourcePerDay' recipes).
 --     * 'runAt' present → daily auto-schedule at that IST time-of-day.
 --                         The wrapper 'ReconciliationScheduler' job fires
 --                         daily, each fire processing D-2 (see that
@@ -960,12 +964,18 @@ postFinanceManagementReconciliationTrigger merchantShortId opCity req = do
             InvalidRequest $
               "No recipe registered for spec " <> ReconT.specKey spec
         Just recipe -> do
-          let rangeFrom = istMidnightAsUtc day
-              rangeTo = istMidnightAsUtc (addDays 1 day)
-              chunks =
+          now <- getCurrentTime
+          chunks <- case recipe.entryKeying of
+            ReconT.PerSource ->
+              pure $
                 ReconRunner.planChunks
                   recipe.chunkPlan
-                  ReconT.DateRange {from = rangeFrom, to = rangeTo}
+                  ReconT.DateRange {from = istMidnightAsUtc day, to = istMidnightAsUtc (addDays 1 day)}
+            -- Reads sources as they are now, so a past day cannot be rebuilt; one run covers today.
+            ReconT.PerSourcePerDay -> do
+              unless (day == utcToIstDay now) $
+                throwError $ InvalidRequest $ ReconT.specKey spec <> " checks subscriptions as they are now, so it can only be run for today (IST)."
+              pure [ReconT.DateRange {from = istMidnightAsUtc day, to = now}]
           forM_ chunks $ \chunk -> do
             let jobData =
                   ReconJob.RecipeJobInput

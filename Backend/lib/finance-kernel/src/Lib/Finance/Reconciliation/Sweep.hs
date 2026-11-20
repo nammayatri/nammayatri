@@ -89,6 +89,9 @@ runSweep ::
   Recipe m ->
   MerchantScope ->
   m SweepOutcome
+runSweep recipe _
+  -- A per-day entry is that day's snapshot; re-checking it would overwrite it with today's state.
+  | recipe.entryKeying == PerSourcePerDay = pure $ SweepOutcome 0 0 0 0
 runSweep recipe scope = do
   let lockKey = sweepLockKey recipe.spec scope
       lockTtlSeconds = 1800 :: Int
