@@ -1003,3 +1003,9 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN sms_otp_allowed_country_codes text
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN auto_favourite_driver_on_five_star_rating boolean  default false;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN app_attestation_config jsonb ;
