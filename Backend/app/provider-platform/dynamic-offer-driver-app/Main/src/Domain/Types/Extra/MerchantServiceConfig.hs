@@ -2,6 +2,7 @@
 
 module Domain.Types.Extra.MerchantServiceConfig where
 
+import qualified AppAttestation.Domain.Types.Common as AppAttestation
 import ChatCompletion.Interface.Types
 import ChatCompletion.Types
 import qualified Data.List as List
@@ -135,6 +136,8 @@ data ServiceName
   | -- | Keys for Juspay's encrypted payout APIs. Optional: when a city has this row, Juspay payout
     -- orders are created encrypted; when it has none, through the plain API.
     JuspayPayoutEncryptionService
+  | AppAttestationService AppAttestation.AppAttestationProvider
+  | CaptchaService AppAttestation.CaptchaProvider
   deriving stock (Eq, Ord, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
@@ -177,6 +180,8 @@ instance Show ServiceName where
   show (EventTrackingService s) = "EventTracking_" <> show s
   show (GridService s) = "Grid_" <> show s
   show JuspayPayoutEncryptionService = "JuspayPayoutEncryption"
+  show (AppAttestationService s) = "AppAttestation_" <> show s
+  show (CaptchaService s) = "Captcha_" <> show s
 
 instance Read ServiceName where
   readsPrec d' =
@@ -326,6 +331,14 @@ instance Read ServiceName where
             ++ [ (JuspayPayoutEncryptionService, r1)
                  | r1 <- stripPrefix "JuspayPayoutEncryption" r
                ]
+            ++ [ (AppAttestationService v1, r2)
+                 | r1 <- stripPrefix "AppAttestation_" r,
+                   (v1, r2) <- readsPrec (app_prec + 1) r1
+               ]
+            ++ [ (CaptchaService v1, r2)
+                 | r1 <- stripPrefix "Captcha_" r,
+                   (v1, r2) <- readsPrec (app_prec + 1) r1
+               ]
       )
     where
       app_prec = 10
@@ -368,6 +381,8 @@ data ServiceConfigD (s :: UsageSafety)
   | EventTrackingServiceConfig !EventTrackingInterface.EventTrackingServiceConfig
   | GridServiceConfig !GridTypes.GridCfg
   | JuspayPayoutEncryptionServiceConfig !Payout.JuspayPayoutEncryptionConfig
+  | AppAttestationServiceConfig !AppAttestation.PlayIntegrityConfig
+  | CaptchaServiceConfig !AppAttestation.CaptchaConfig
   deriving (Generic, Show)
 
 type ServiceConfig = ServiceConfigD 'Safe
