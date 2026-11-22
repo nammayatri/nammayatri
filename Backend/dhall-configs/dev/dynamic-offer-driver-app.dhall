@@ -732,7 +732,7 @@ in  { esqDBCfg
     , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
     , exotelCallbackKeys = [] : List Text
-    , enforceSecurityChecks = True
+    , enforceSecurityChecks = False
     , schedulerSetName = "Scheduled_Jobs"
     , schedulerType = common.schedulerType.RedisBased
     , ltsCfg = LocationTrackingeServiceConfig

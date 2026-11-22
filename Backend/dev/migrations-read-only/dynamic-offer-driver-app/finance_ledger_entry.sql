@@ -104,3 +104,8 @@ ALTER TABLE atlas_driver_offer_bpp.finance_ledger_entry ADD COLUMN reversed_by c
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.finance_ledger_entry ADD COLUMN is_online boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.finance_ledger_entry ADD COLUMN expires_at timestamp with time zone ;
