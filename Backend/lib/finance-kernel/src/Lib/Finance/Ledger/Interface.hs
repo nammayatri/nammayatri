@@ -34,6 +34,8 @@ data LedgerEntryInput = LedgerEntryInput
     merchantId :: Text,
     merchantOperatingCityId :: Text,
     settlementStatus :: Maybe SettlementStatus,
-    isOnline :: Maybe Bool
+    isOnline :: Maybe Bool,
+    -- | When the amount this entry credits lapses; Nothing = never (see "Lib.Finance.Lot").
+    expiresAt :: Maybe UTCTime
   }
   deriving (Eq, Show, Generic)

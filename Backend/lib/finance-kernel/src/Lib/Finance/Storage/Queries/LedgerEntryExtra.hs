@@ -199,3 +199,137 @@ findByAccountsWithConcernedIndividual accountIds referenceTypes mbFrom mbTo limi
     (Se.Desc Beam.timestamp)
     limit
     offset
+
+findOpenLotsByToAccount ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account ->
+  m [Domain.LedgerEntry]
+findOpenLotsByToAccount accountId =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.toAccountId $ Se.Eq (Kernel.Types.Id.getId accountId),
+          Se.Is Beam.entryType $ Se.Eq Domain.LiabilityCreated,
+          Se.Is Beam.status $ Se.Not $ Se.Eq Domain.VOIDED,
+          Se.Is Beam.reversedBy $ Se.Eq Nothing,
+          Se.Is Beam.reversalOf $ Se.Eq Nothing,
+          Se.Or
+            [ Se.Is Beam.settlementStatus $ Se.Eq Nothing,
+              Se.Is Beam.settlementStatus $ Se.Eq (Just Domain.UNSETTLED)
+            ]
+        ]
+    ]
+
+-- | Live (non-voided, non-reversed, non-reversal) entries consuming the given lots.
+findLotConsumptions ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  [Text] ->
+  m [Domain.LedgerEntry]
+findLotConsumptions [] = pure []
+findLotConsumptions lotIds =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.entityReferenceType $ Se.Eq (Just Domain.ExpiringLot),
+          Se.Is Beam.entityReferenceId $ Se.In (map Just lotIds),
+          Se.Is Beam.status $ Se.Not $ Se.Eq Domain.VOIDED,
+          Se.Is Beam.reversedBy $ Se.Eq Nothing,
+          Se.Is Beam.reversalOf $ Se.Eq Nothing
+        ]
+    ]
+
+-- | Lot credits to an account under one reference type and entity reference.
+findLotsByToAccountReferenceAndEntity ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account ->
+  Text ->
+  Maybe Text ->
+  m [Domain.LedgerEntry]
+findLotsByToAccountReferenceAndEntity accountId referenceType entityReferenceId =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.toAccountId $ Se.Eq (Kernel.Types.Id.getId accountId),
+          Se.Is Beam.entryType $ Se.Eq Domain.LiabilityCreated,
+          Se.Is Beam.referenceType $ Se.Eq referenceType,
+          Se.Is Beam.entityReferenceId $ Se.Eq entityReferenceId,
+          Se.Is Beam.status $ Se.Not $ Se.Eq Domain.VOIDED,
+          Se.Is Beam.reversalOf $ Se.Eq Nothing
+        ]
+    ]
+
+-- | Lot credits and unlinked debits of an account, newest first; [from, to).
+findAccountActivity ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account ->
+  Maybe UTCTime ->
+  Maybe UTCTime ->
+  Maybe Int ->
+  Maybe Int ->
+  m [Domain.LedgerEntry]
+findAccountActivity accountId mbFrom mbTo mbLimit =
+  findAllWithOptionsKV
+    [ Se.And $
+        [ Se.Is Beam.status $ Se.Not $ Se.Eq Domain.VOIDED,
+          Se.Or
+            [ Se.And
+                [ Se.Is Beam.toAccountId $ Se.Eq (Kernel.Types.Id.getId accountId),
+                  Se.Is Beam.entryType $ Se.Eq Domain.LiabilityCreated
+                ],
+              Se.And
+                [ Se.Is Beam.fromAccountId $ Se.Eq (Kernel.Types.Id.getId accountId),
+                  Se.Is Beam.entryType $ Se.Eq Domain.LiabilitySettled,
+                  Se.Is Beam.entityReferenceType $ Se.Eq Nothing
+                ]
+            ]
+        ]
+          <> [Se.Is Beam.timestamp $ Se.GreaterThanOrEq from | Just from <- [mbFrom]]
+          <> [Se.Is Beam.timestamp $ Se.LessThan to | Just to <- [mbTo]]
+    ]
+    (Se.Desc Beam.timestamp)
+    mbLimit
+
+-- | Open lots that lapsed before the given instant.
+findLapsedOpenLotsByToAccount ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account ->
+  UTCTime ->
+  m [Domain.LedgerEntry]
+findLapsedOpenLotsByToAccount accountId now =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.toAccountId $ Se.Eq (Kernel.Types.Id.getId accountId),
+          Se.Is Beam.entryType $ Se.Eq Domain.LiabilityCreated,
+          -- not-null needed: the KV in-memory match treats Nothing < Just now as True
+          Se.Is Beam.expiresAt $ Se.Not (Se.Eq Nothing),
+          Se.Is Beam.expiresAt $ Se.LessThan (Just now),
+          Se.Is Beam.status $ Se.Not $ Se.Eq Domain.VOIDED,
+          Se.Is Beam.reversedBy $ Se.Eq Nothing,
+          Se.Is Beam.reversalOf $ Se.Eq Nothing,
+          Se.Or
+            [ Se.Is Beam.settlementStatus $ Se.Eq Nothing,
+              Se.Is Beam.settlementStatus $ Se.Eq (Just Domain.UNSETTLED)
+            ]
+        ]
+    ]
+
+-- | Unsettled debits naming no lot that lapsed before the given instant.
+findLapsedUnlinkedDebitsByFromAccount ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account ->
+  UTCTime ->
+  m [Domain.LedgerEntry]
+findLapsedUnlinkedDebitsByFromAccount accountId now =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.fromAccountId $ Se.Eq (Kernel.Types.Id.getId accountId),
+          Se.Is Beam.entryType $ Se.Eq Domain.LiabilitySettled,
+          Se.Is Beam.entityReferenceType $ Se.Eq Nothing,
+          -- not-null needed, as in findLapsedOpenLotsByToAccount
+          Se.Is Beam.expiresAt $ Se.Not (Se.Eq Nothing),
+          Se.Is Beam.expiresAt $ Se.LessThan (Just now),
+          Se.Is Beam.status $ Se.Not $ Se.Eq Domain.VOIDED,
+          Se.Is Beam.reversedBy $ Se.Eq Nothing,
+          Se.Or
+            [ Se.Is Beam.settlementStatus $ Se.Eq Nothing,
+              Se.Is Beam.settlementStatus $ Se.Eq (Just Domain.UNSETTLED)
+            ]
+        ]
+    ]
