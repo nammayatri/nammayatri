@@ -106,3 +106,8 @@ ALTER TABLE atlas_app.finance_ledger_entry ADD COLUMN reversed_by character vary
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.finance_ledger_entry ADD COLUMN is_online boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.finance_ledger_entry ADD COLUMN expires_at timestamp with time zone ;
