@@ -338,6 +338,7 @@ let RiderJobType =
       | SharedCabDegradedSweep
       | SharedCabDemandNudge
       | SendRideInvoiceEmail
+      | FRFSTripCancel
       >
 
 let jobRetryOnExceptionMapx =
