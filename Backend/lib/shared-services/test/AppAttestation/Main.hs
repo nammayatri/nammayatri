@@ -1,6 +1,7 @@
 module Main (main) where
 
 import qualified AppAttestation.AppAttest.Verify as AppAttest
+import qualified AppAttestation.AppAttest.Verify as AttestationCheck (AttestationCheck (..))
 import AppAttestation.Canonical
 import qualified AppAttestation.Domain.Types.AppAttestationConfig as Config
 import AppAttestation.Domain.Types.Common
@@ -266,7 +267,7 @@ appAttestTests fixture =
         verified.iosApp @?= devApp
         BS.length verified.publicKey @?= 65,
       testCase "another challenge" $
-        reasonOf (attest attestationCheck {AppAttest.clientDataHash = keyAttestationDigest "other"} (raw fixture.attestation)) @?= Just NONCE_MISMATCH,
+        reasonOf (attest attestationCheck {AttestationCheck.clientDataHash = keyAttestationDigest "other"} (raw fixture.attestation)) @?= Just NONCE_MISMATCH,
       testCase "another key id" $
         reasonOf (attest attestationCheck {AppAttest.keyId = BS.replicate 32 1} (raw fixture.attestation)) @?= Just KEY_ID_MISMATCH,
       testCase "an app that is not configured" $

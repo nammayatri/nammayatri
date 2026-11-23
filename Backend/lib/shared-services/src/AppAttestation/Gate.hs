@@ -44,6 +44,7 @@ import qualified AppAttestation.Storage.BeamFlow as BeamFlow
 import qualified AppAttestation.Storage.Queries.AppAttestKey as QKey
 import AppAttestation.Tools.Error
 import AppAttestation.Types
+import qualified AppAttestation.Types as AttestationResult (AttestationResult (..))
 import Data.Aeson (object, (.=))
 import qualified Data.Aeson as A
 import qualified Data.Text as T
@@ -204,7 +205,7 @@ decisionLabel = \case
 
 classifyMissing :: AppAttestationConfig -> GateRequest -> AttestationResult -> AttestationResult
 classifyMissing config request result
-  | result.outcome == MISSING && attestingVersion = result {outcome = INVALID, reasons = [MISSING_ON_ATTESTING_VERSION]}
+  | result.outcome == MISSING && attestingVersion = result {AttestationResult.outcome = INVALID, AttestationResult.reasons = [MISSING_ON_ATTESTING_VERSION]}
   | otherwise = result
   where
     attestingVersion = fromMaybe False $ do
