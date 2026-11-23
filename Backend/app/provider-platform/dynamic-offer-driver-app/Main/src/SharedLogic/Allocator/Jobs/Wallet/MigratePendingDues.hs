@@ -71,6 +71,7 @@ migratePendingDuesToWallet ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
+    EncFlow m r,
     BeamFlow m r,
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
