@@ -40,12 +40,10 @@ library:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O0
           - -j4
       else:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O2
           - -j4
   dependencies:

@@ -97,7 +97,6 @@ library:
       then:
         ghc-options:
           - -Wno-ambiguous-fields
-          - -Wno-incomplete-uni-patterns
           - -Wno-incomplete-record-updates
           - -O0
           - -funfolding-use-threshold20
@@ -108,7 +107,6 @@ library:
       else:
         ghc-options:
           - -Wno-ambiguous-fields
-          - -Wno-incomplete-uni-patterns
           - -Wno-incomplete-record-updates
           - -O2
           - -j4

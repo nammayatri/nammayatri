@@ -1,8 +1,3 @@
-# hpack defaults
-# Ref: https://github.com/sol/hpack#defaults
-
-# Workaround for segfault on macOS
-# https://github.com/NixOS/nixpkgs/issues/149692#issuecomment-1587564664
 name: example-service
 version: 0.1.0.0
 github: "nammayatri/nammayatri"
@@ -87,13 +82,10 @@ ghc-options:
 
 library:
   source-dirs: src
-  ghc-options:
-    - -Wincomplete-uni-patterns
   when:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -102,7 +94,6 @@ library:
           - -j4
       else:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O2
           - -j4
 
@@ -114,12 +105,10 @@ executables:
       - -threaded
       - -rtsopts
       - '"-with-rtsopts=-N -T"'
-      - -Wincomplete-uni-patterns
     when:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -128,7 +117,6 @@ executables:
           - -j4
       else:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O2
           - -j4
     dependencies:

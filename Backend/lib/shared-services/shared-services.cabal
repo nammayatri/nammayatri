@@ -318,9 +318,9 @@ library
     , x509-validation
   default-language: Haskell2010
   if flag(Local)
-    ghc-options: -Wno-incomplete-uni-patterns -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
+    ghc-options: -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
   else
-    ghc-options: -Wno-incomplete-uni-patterns -O2 -j4
+    ghc-options: -O2 -j4
 
 test-suite shared-services-tests
   type: exitcode-stdio-1.0
@@ -366,7 +366,7 @@ test-suite shared-services-tests
       PackageImports
       TemplateHaskell
       OverloadedRecordDot
-  ghc-options: -fwrite-ide-info -hiedir=.hie -threaded -rtsopts "-with-rtsopts=-N" -Wall -Werror -Wno-incomplete-uni-patterns
+  ghc-options: -fwrite-ide-info -hiedir=.hie -threaded -rtsopts "-with-rtsopts=-N" -Wall -Werror
   build-depends:
       aeson
     , asn1-encoding
