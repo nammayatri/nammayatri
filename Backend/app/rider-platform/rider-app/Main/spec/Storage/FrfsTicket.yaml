@@ -482,6 +482,8 @@ FRFSTicketBooking:
     isSpotBooking: Maybe Bool
     vehicleTripId: Maybe Text
     sharedCabNoShows: Int
+    cancellationReason: Maybe Text
+    cancellationOperationId: Maybe Text
 
   default:
     customerCancelled: "false"
@@ -652,6 +654,10 @@ FRFSTicketBooking:
     updateFailureReasonById:
       kvFunction: updateOneWithKV
       params: [failureReason]
+      where: id
+    updateOperatorCancellationById:
+      kvFunction: updateOneWithKV
+      params: [customerCancelled, cancellationReason, cancellationOperationId, updatedAt]
       where: id
     updateTotalPriceById:
       kvFunction: updateOneWithKV
