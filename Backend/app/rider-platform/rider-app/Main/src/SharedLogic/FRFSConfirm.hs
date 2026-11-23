@@ -569,6 +569,8 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                 vehicleNumber = FRFSUtils.vehicleNumberForServiceTier mbServiceTierType isSpotBookingPath (quote'.vehicleNumber <|> mbVehicleNumber),
                 vehicleTripId = Nothing,
                 sharedCabNoShows = 0,
+                cancellationReason = Nothing,
+                cancellationOperationId = Nothing,
                 waybillNo = firstTripId <&> (fst . JourneyUtils.getWaybillNoAndTripNoFromTripId),
                 parentBookingId = (.oldBookingId) <$> mbRescheduleCtx,
                 rescheduleCount = mbRescheduleCount,
