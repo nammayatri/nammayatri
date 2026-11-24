@@ -52,6 +52,8 @@ import qualified Data.List
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude
+import qualified Text.Read
+import qualified Text.Show
 
 data ManagementUserActionType
   = ACCOUNT API.Types.ProviderPlatform.Management.Account.AccountUserActionType
