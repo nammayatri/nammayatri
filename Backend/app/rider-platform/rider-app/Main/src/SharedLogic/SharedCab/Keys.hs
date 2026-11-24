@@ -31,6 +31,7 @@ module SharedLogic.SharedCab.Keys
     allocLeaseKey,
     refundRetryCityKey,
     demandKey,
+    demandStandsKey,
     waitHitsKey,
     activeDemandRoutesKey,
     sessionSeenKey,
@@ -160,6 +161,9 @@ refundRetryCityKey cityId = "sharedcab:refundretry:city:" <> cityId.getId
 
 demandKey :: Text -> Text -> Int -> Text
 demandKey cityId stopCode bucket = "sharedcab:demand:" <> cityId <> ":" <> stopCode <> ":" <> show bucket
+
+demandStandsKey :: Text -> Int -> Text
+demandStandsKey cityId bucket = "sharedcab:demand:stands:" <> cityId <> ":" <> show bucket
 
 waitHitsKey :: Text -> Text -> Int -> Text
 waitHitsKey cityId stopCode bucket = "sharedcab:waithits:" <> cityId <> ":" <> stopCode <> ":" <> show bucket
