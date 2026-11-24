@@ -1104,6 +1104,9 @@ checkPrepaidGoOnlineEligibility personId transporterConfig ownerType ownerId mbC
   when (isNothing mbActivePurchase || availableBalance <= prepaidThreshold) $
     throwError (NoActivePrepaidPlan personId.getId)
 
+isSharedCabVehicle :: Vehicle -> Bool
+isSharedCabVehicle = (DVST.SHARED_CAB `elem`) . (.selectedServiceTiers)
+
 setActivity ::
   ( BeamFlow m r,
     OnboardingFlow m r,
@@ -1117,7 +1120,9 @@ setActivity ::
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
     Redis.HedisLTSFlowEnv r,
     Finance.HasActorInfo m r,
-    HasKafkaProducer r
+    HasKafkaProducer r,
+    HasFlowEnv m r '["ltsCfg" ::: LT.LocationTrackingeServiceConfig],
+    HasShortDurationRetryCfg r c
   ) =>
   (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Bool ->
@@ -1218,6 +1223,15 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
         when isGoingOnline $
           fork "setActivity:rebuildDriverPoolDataIfStale" $
             DPDBuilder.rebuildDriverPoolDataIfStale driverId
+        -- best effort, forked: a vehicle read or LTS failure must not fail or slow go-online/offline
+        when (driverInfo.active /= isActive) $
+          fork "setActivity:sharedCabStandby" $ do
+            res <- withTryCatch "setActivity:sharedCabStandby" $ do
+              mbVehicle <- QVehicle.findById personId
+              whenJust mbVehicle $ \vehicle ->
+                when (isSharedCabVehicle vehicle) $
+                  void $ LTF.sharedCabStandby personId (if isActive then Just vehicle.registrationNo else Nothing)
+            either (\e -> logError $ "shared-cab standby failed for driver " <> personId.getId <> ": " <> show e) pure res
         pure APISuccess.Success
     )
     ( do
