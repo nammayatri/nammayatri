@@ -35,14 +35,16 @@ import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as ITTDomain
 import qualified Lib.Finance.Domain.Types.JournalEntryTransaction as JET
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LedgerDomain
 import qualified Lib.Finance.Domain.Types.SapJournalEntry as SJE
+import qualified Lib.Finance.Domain.Types.StateTransition as ST
 import qualified Lib.Finance.Storage.Beam.Account as Fields
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Beam.IndirectTaxTransaction as Fields
 import qualified Lib.Finance.Storage.Beam.LedgerEntry as Fields
 import qualified Lib.Finance.Storage.Queries.DirectTaxTransaction as QDirectTaxTransaction
 import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerEntryExtra
-import qualified Lib.Payment.Domain.Types.PayoutLifecycleEvent as DPLE
-import qualified Lib.Payment.Storage.Queries.PayoutLifecycleEventExtra as QPLEExtra
+import qualified Lib.Finance.Storage.Queries.StateTransition as QTransition
+import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
+import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon (driverBalanceAcct, tdsPayableAcct)
 import qualified SharedLogic.Finance.Prepaid as Prepaid
 import qualified SharedLogic.Finance.Wallet as Wallet
@@ -52,6 +54,7 @@ import qualified Storage.Beam.Ride as Fields
 import qualified Storage.Beam.RsfOrderState as Fields
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.LedgerAdjustmentRequestExtra as QLedgerAdjustmentRequestExtra
+import Tools.Error (BookingError (..), SAPSettlementFetchError (..))
 
 -- ---------------------------------------------------------------------------
 -- Per-transaction row (persisted to journal_entry_transaction after SAP success)
@@ -124,7 +127,7 @@ tdsThresholdDeductionJVConfig =
       category = DLA.TdsDeductionDebit,
       referenceType = Wallet.walletReferenceTDSDeductionThreshold,
       transactionType = SJE.TDS,
-      referenceJetType = JET.Booking,
+      referenceJetType = JET.LedgerAdjustmentRequest,
       debitAcct = driverBalanceAcct,
       creditAcct = tdsPayableAcct
     }
@@ -189,10 +192,10 @@ fetchRideRevenueTotals merchantOpCityId fromTime toTime = do
   (onlineRideRevRec, offlineCashRide) <- fetchRideFareRevRecTotals merchantOpCityId fromTime toTime
   buyerAppSettlement <- fetchBuyerAppSettlementTotalsByBapId merchantOpCityId fromTime toTime
   driverEarningAccrual <- fetchDriverEarningAccrualTotalsByBapId merchantOpCityId fromTime toTime
-  payoutInitiated <- fetchPayoutEventTotals merchantOpCityId DPLE.INITIATED fromTime toTime
-  payoutSettled <- fetchPayoutEventTotals merchantOpCityId DPLE.SETTLED_AT_BANK fromTime toTime
-  payoutFailed <- fetchPayoutEventTotals merchantOpCityId DPLE.FAILED fromTime toTime
-  payoutReversed <- fetchPayoutEventTotals merchantOpCityId DPLE.REVERSED fromTime toTime
+  payoutInitiated <- fetchPayoutEventTotals merchantOpCityId ST.INITIATE fromTime toTime
+  payoutSettled <- fetchPayoutEventTotals merchantOpCityId ST.SETTLE_AT_BANK fromTime toTime
+  payoutFailed <- fetchPayoutEventTotals merchantOpCityId ST.FAIL fromTime toTime
+  payoutReversed <- fetchPayoutEventTotals merchantOpCityId ST.REVERSE fromTime toTime
   tds <- fetchTdsTotals merchantOpCityId fromTime toTime
   ledgerAdjustments <- forM ledgerAdjustmentJVConfigs $ \cfg -> do
     totalsAndRows <- fetchLedgerAdjustmentTotals merchantOpCityId cfg.category cfg.referenceType fromTime toTime
@@ -220,7 +223,8 @@ fetchRideFareRevRecTotals merchantOpCityId fromTime toTime = do
   let onlineBookingIds = HS.fromList $ map (.id.getId) onlineBookings
       bapIdByBookingId = M.fromList [(b.id.getId, b.bapId) | b <- onlineBookings]
       (onlineRows, cashRows) = partition (\(refId, _, _, _, _, _) -> refId `HS.member` onlineBookingIds) rideFareRows
-  pure (rideFareRevRecTotalsByBapId bapIdByBookingId onlineRows, rideFareRevRecTotalsFlat cashRows)
+  onlineRevRec <- rideFareRevRecTotalsByBapId bapIdByBookingId onlineRows
+  pure (onlineRevRec, rideFareRevRecTotalsFlat cashRows)
 
 -- | Flat totals — used for offline-cash ride rev-rec.
 rideFareRevRecTotalsFlat :: [(Text, HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney, LedgerDomain.EntryStatus)] -> (RideFareRevRecTotals, [RideRevenueTransactionRow])
@@ -241,17 +245,20 @@ rideFareRevRecTotalsFlat rawRows =
           )
 
 -- | Grouped by bapId — used for online ride rev-rec SAP dispatch.
--- bapId is looked up from the bookings map; rows without a matching booking use "UNKNOWN".
-rideFareRevRecTotalsByBapId :: M.Map Text Text -> [(Text, HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney, LedgerDomain.EntryStatus)] -> M.Map Text (RideFareRevRecTotals, [RideRevenueTransactionRow])
+rideFareRevRecTotalsByBapId ::
+  (MonadThrow m, Log m) =>
+  M.Map Text Text ->
+  [(Text, HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney, LedgerDomain.EntryStatus)] ->
+  m (M.Map Text (RideFareRevRecTotals, [RideRevenueTransactionRow]))
 rideFareRevRecTotalsByBapId bapIdByBookingId rawRows =
-  M.map (\(t, rs) -> (t, reverse rs)) $ foldl' go M.empty rawRows
+  M.map (\(t, rs) -> (t, reverse rs)) <$> foldlM go M.empty rawRows
   where
-    go acc (refId, netAmt, cgstAmt, sgstAmt, igstAmt, st) =
-      let bapId = fromMaybe (error $ "Booking not found for ITT referenceId: " <> refId) $ M.lookup refId bapIdByBookingId
-          gross = netAmt + cgstAmt + sgstAmt + igstAmt
+    go acc (refId, netAmt, cgstAmt, sgstAmt, igstAmt, st) = do
+      bapId <- M.lookup refId bapIdByBookingId & fromMaybeM (BookingNotFound refId)
+      let gross = netAmt + cgstAmt + sgstAmt + igstAmt
           row = RideRevenueTransactionRow {amount = gross, referenceId = refId, txnStatus = show st}
           entry = (RideFareRevRecTotals gross netAmt cgstAmt sgstAmt igstAmt 1, [row])
-       in M.insertWith mergeRevRecEntry bapId entry acc
+      pure $ M.insertWith mergeRevRecEntry bapId entry acc
     mergeRevRecEntry (newT, newR) (oldT, oldR) =
       ( RideFareRevRecTotals
           { grossAmount = oldT.grossAmount + newT.grossAmount,
@@ -318,7 +325,7 @@ findRideFareITTRowsByLedgerTaxRefs merchantOpCityId startTime endTime taxRefA ta
     Left err -> do
       L.logError ("findRideFareITTRowsByLedgerTaxRefs" :: Text) $
         "failed for mocId=" <> merchantOpCityId.getId <> " taxRefs=" <> taxRefA <> "/" <> taxRefB <> " error=" <> show err
-      pure []
+      throwError $ RideFareITTRowsFetchFailed (show err)
 
 -- ---------------------------------------------------------------------------
 -- Buyer-app settlement (from rsf_order_state)
@@ -401,7 +408,7 @@ findSettledRsfOrderRows merchantOpCityId startTime endTime = do
     Left err -> do
       L.logError ("findSettledRsfOrderRows" :: Text) $
         "failed for mocId=" <> merchantOpCityId.getId <> " error=" <> show err
-      pure []
+      throwError $ SettledRsfOrderRowsFetchFailed (show err)
   where
     settlementFare mbFare rdStatus mbCancelCharge estFare
       | Just fare <- mbFare = roundToPaise fare
@@ -485,29 +492,41 @@ findBaseRideOwnerLiabilityRows merchantOpCityId startTime endTime = do
     Left err -> do
       L.logError ("findBaseRideOwnerLiabilityRows" :: Text) $
         "failed for mocId=" <> merchantOpCityId.getId <> " error=" <> show err
-      pure []
+      throwError $ BaseRideOwnerLiabilityRowsFetchFailed (show err)
 
 -- ---------------------------------------------------------------------------
--- Payout (from payout_lifecycle_event)
+-- Payout (from finance_state_transition + payout_order)
 -- ---------------------------------------------------------------------------
 
--- | Fetch payout event totals from payout_lifecycle_event for a given event type.
+-- | Fetch payout event totals for a given lifecycle event.
 fetchPayoutEventTotals ::
   (RideRevenueTotalsFlow m r) =>
   Id DMOC.MerchantOperatingCity ->
-  DPLE.PayoutLifecycleEventType ->
+  ST.PaymentEvent ->
   UTCTime ->
   UTCTime ->
   m (PayoutEventTotals, [RideRevenueTransactionRow])
-fetchPayoutEventTotals merchantOpCityId eventType fromTime toTime = do
-  rows <- QPLEExtra.findByMocIdAndEventTypeAndCreatedAtRange merchantOpCityId.getId eventType fromTime toTime
-  let (totals, txnRowsRev) = foldl' go (PayoutEventTotals 0 0, []) rows
+fetchPayoutEventTotals merchantOpCityId event fromTime toTime = do
+  transitions <-
+    QTransition.findByEntityTypeAndEventAndMocIdAndCreatedAtRange
+      ST.PayoutOrder
+      event
+      merchantOpCityId.getId
+      fromTime
+      toTime
+  let orderIds = (.entityId) <$> transitions
+  orders <- QPayoutOrder.findAllByIds orderIds
+  let amountByOrderId = M.fromList $ map (\(o :: DPayoutOrder.PayoutOrder) -> (o.id.getId, o.amount.amount)) orders
+      (totals, txnRowsRev) = foldl' (go amountByOrderId) (PayoutEventTotals 0 0, []) transitions
   pure (totals, reverse txnRowsRev)
   where
-    go (acc, rs) entry =
-      ( acc {totalAmount = acc.totalAmount + entry.amount, txnCount = acc.txnCount + 1},
-        RideRevenueTransactionRow {amount = entry.amount, referenceId = entry.payoutOrderId.getId, txnStatus = show entry.eventType} : rs
-      )
+    go amtByOrderId (acc, rs) t =
+      case M.lookup t.entityId amtByOrderId of
+        Nothing -> (acc, rs)
+        Just amt ->
+          ( acc {totalAmount = acc.totalAmount + amt, txnCount = acc.txnCount + 1},
+            RideRevenueTransactionRow {amount = amt, referenceId = t.entityId, txnStatus = show event} : rs
+          )
 
 -- ---------------------------------------------------------------------------
 -- TDS

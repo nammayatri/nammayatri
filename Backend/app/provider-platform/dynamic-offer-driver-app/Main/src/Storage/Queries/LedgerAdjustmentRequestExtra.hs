@@ -29,7 +29,7 @@ findPostedByMocIdAndCategoryAndReferenceTypeAndPostedAtRange mocId category refe
           Se.Is BeamLAR.category $ Se.Eq category,
           Se.Is BeamLAR.referenceType $ Se.Eq referenceType,
           Se.Is BeamLAR.postedAt $ Se.GreaterThanOrEq (Just fromTime),
-          Se.Is BeamLAR.postedAt $ Se.LessThan (Just toTime),
+          Se.Is BeamLAR.postedAt $ Se.LessThanOrEq (Just toTime),
           Se.Is BeamLAR.ledgerEntryId $ Se.Not $ Se.Eq Nothing
         ]
     ]

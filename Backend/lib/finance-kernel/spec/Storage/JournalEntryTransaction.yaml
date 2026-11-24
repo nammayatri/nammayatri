@@ -16,7 +16,7 @@ JournalEntryTransaction:
 
   types:
     ReferenceType:
-      enum: "SubscriptionPurchase, Booking, Payout, TdsReimbursementRequest"
+      enum: "SubscriptionPurchase, Booking, Payout, TdsReimbursementRequest, LedgerAdjustmentRequest"
       derive: "HttpInstance"
 
   fields:

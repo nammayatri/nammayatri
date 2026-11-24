@@ -14,6 +14,8 @@ import qualified Kernel.External.Payout.Interface as Payout
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
 import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as Fields
@@ -39,7 +41,7 @@ gatewayRefusedPrefix = "HDFC gateway refused the batch"
 -- | Mark a batch submitted and schedule its first status check. The plan is anchored to the first
 --   call to HDFC, not to now, so a batch recovered late does not restart its schedule.
 markSubmitted ::
-  (MonadFlow m, BeamFlow m r) =>
+  (MonadFlow m, BeamFlow m r, FinanceBeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
   Payout.BulkStatusCheckPlan ->
   UTCTime -> -- when we first called HDFC about this batch
   Id DPayoutBatch.PayoutBatch ->

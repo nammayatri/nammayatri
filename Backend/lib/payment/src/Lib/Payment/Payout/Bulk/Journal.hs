@@ -1,31 +1,36 @@
 module Lib.Payment.Payout.Bulk.Journal
-  ( eventsOfOutcome,
+  ( eventsFor,
     recordInitiated,
     recordItemEvents,
   )
 where
 
+import qualified Data.Aeson as A
+import qualified Data.Aeson.Key as AKey
+import qualified Data.Aeson.KeyMap as AKeyMap
 import qualified Kernel.External.Payout.Interface.Types as Payout
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Domain.Types.StateTransition as ST
+import Lib.Finance.Error.Types (FinanceError (..), StateErrorCode (..))
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
+import qualified Lib.Finance.Storage.Queries.StateTransition as QTransition
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
-import qualified Lib.Payment.Domain.Types.PayoutLifecycleEvent as DPLE
 import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
-import Lib.Payment.Storage.Beam.BeamFlow (BeamFlow)
-import qualified Lib.Payment.Storage.Queries.PayoutLifecycleEvent as QPLE
 
-eventsOfOutcome :: Payout.BulkItemOutcome -> Maybe Payout.TransferStatus -> [DPLE.PayoutLifecycleEventType]
-eventsOfOutcome outcome mbSettleStatus = case outcome of
-  Payout.ItemPendingApproval {} -> []
-  Payout.ItemInterim {} -> []
-  Payout.ItemProcessed {} ->
-    DPLE.SETTLED_AT_BANK : [DPLE.REVERSED | mbSettleStatus == Just Payout.TRANSFER_FAILED]
-  Payout.ItemRejected {} ->
-    [DPLE.FAILED]
+eventsFor :: Payout.PayoutOrderStatus -> Maybe Payout.TransferStatus -> [ST.PaymentEvent]
+eventsFor appliedStatus mbSettleStatus = case appliedStatus of
+  Payout.SUCCESS -> [ST.SETTLE_AT_BANK]
+  Payout.FAILURE
+    | mbSettleStatus == Just Payout.TRANSFER_FAILED ->
+      [ST.SETTLE_AT_BANK, ST.REVERSE]
+    | otherwise -> [ST.FAIL]
+  _ -> []
 
 recordInitiated ::
-  (BeamFlow m r, MonadFlow m) =>
+  (FinanceBeamFlow.BeamFlow m r, MonadFlow m, Finance.HasActorInfo m r) =>
   DPayoutBatch.PayoutBatch ->
   [DPayoutOrder.PayoutOrder] ->
   m ()
@@ -36,71 +41,101 @@ recordInitiated batch orders = do
     Just batchNo ->
       forM_ orders $ \order ->
         when (order.status /= Payout.FAILURE) $
-          writeOnce order.id DPLE.INITIATED $
-            mkEntry batchNo batch order DPLE.INITIATED (Just "P/-")
+          writeOnce order.id ST.INITIATE $
+            mkEntry batchNo batch order ST.INITIATE (Just "P/-")
 
 recordItemEvents ::
-  (BeamFlow m r, MonadFlow m) =>
+  (FinanceBeamFlow.BeamFlow m r, MonadFlow m, Finance.HasActorInfo m r) =>
   DPayoutBatch.PayoutBatch ->
   DPayoutOrder.PayoutOrder ->
+  Payout.PayoutOrderStatus ->
   Payout.BulkItemOutcome ->
   Maybe Payout.TransferStatus ->
   m ()
-recordItemEvents batch order outcome mbSettleStatus = do
-  let events = eventsOfOutcome outcome mbSettleStatus
+recordItemEvents batch order appliedStatus outcome mbSettleStatus = do
+  let events = eventsFor appliedStatus mbSettleStatus
       mbBatchNo = batch.partnerBatchRef
       partnerCode = codeOf outcome
   case mbBatchNo of
     Nothing -> pure ()
     Just batchNo ->
-      forM_ events $ \eventType ->
-        writeOnce order.id eventType $
-          mkEntry batchNo batch order eventType partnerCode
+      forM_ events $ \event ->
+        writeOnce order.id event $
+          mkEntry batchNo batch order event partnerCode
 
 writeOnce ::
-  (BeamFlow m r, MonadFlow m) =>
+  (FinanceBeamFlow.BeamFlow m r, MonadFlow m) =>
   Id DPayoutOrder.PayoutOrder ->
-  DPLE.PayoutLifecycleEventType ->
-  m DPLE.PayoutLifecycleEvent ->
+  ST.PaymentEvent ->
+  m ST.StateTransition ->
   m ()
-writeOnce orderId eventType mkRow = do
+writeOnce orderId event mkRow = do
   result <- try @_ @SomeException $ do
-    existing <- QPLE.findByPayoutOrderIdAndEventType orderId eventType
+    existing <- QTransition.findByEntityAndEvent ST.PayoutOrder orderId.getId event
     when (isNothing existing) $ do
       row <- mkRow
-      QPLE.create row
+      QTransition.create row
   case result of
     Right () -> pure ()
-    Left err -> logError $ "payout_lifecycle_event_write_failed: orderId=" <> orderId.getId <> " event=" <> show eventType <> " error=" <> show err
+    Left err -> logError $ "payout_state_transition_write_failed: orderId=" <> orderId.getId <> " event=" <> show event <> " error=" <> show err
 
 mkEntry ::
-  (MonadFlow m) =>
+  (MonadFlow m, Finance.HasActorInfo m r) =>
   Text ->
   DPayoutBatch.PayoutBatch ->
   DPayoutOrder.PayoutOrder ->
-  DPLE.PayoutLifecycleEventType ->
+  ST.PaymentEvent ->
   Maybe Text ->
-  m DPLE.PayoutLifecycleEvent
-mkEntry batchNo batch order eventType partnerCode = do
+  m ST.StateTransition
+mkEntry batchNo batch order event partnerCode = do
   entryId <- generateGUID
   now <- getCurrentTime
+  actor <- asks (.actorInfo)
+  fromState <- priorStateFor event
+  toState <- targetStateFor event
   pure
-    DPLE.PayoutLifecycleEvent
+    ST.StateTransition
       { id = Id entryId,
-        batchNo = batchNo,
-        driverId = order.customerId,
-        eventType = eventType,
-        batchId = batch.id,
-        payoutOrderId = order.id,
-        payoutRequestId = listToMaybe =<< order.entityIds,
-        amount = order.amount.amount,
-        currency = order.amount.currency,
-        partnerCode = partnerCode,
+        entityType = ST.PayoutOrder,
+        entityId = order.id.getId,
+        fromState = fromState,
+        toState = toState,
+        event = event,
+        eventData = Just $ mkEventData batchNo batch order partnerCode,
+        actorType = actor.actorType,
+        actorId = actor.actorId,
         merchantId = batch.merchantId,
         merchantOperatingCityId = batch.merchantOperatingCityId,
         createdAt = now,
         updatedAt = now
       }
+
+targetStateFor :: (MonadFlow m) => ST.PaymentEvent -> m ST.PaymentState
+targetStateFor = \case
+  ST.INITIATE -> pure ST.INITIATED
+  ST.SETTLE_AT_BANK -> pure ST.SETTLED_AT_BANK
+  ST.FAIL -> pure ST.FAILED
+  ST.REVERSE -> pure ST.REVERSED
+  e -> throwError $ StateError InvalidTransition $ "Journal.targetStateFor: unexpected event for PayoutOrder: " <> show e
+
+priorStateFor :: (MonadFlow m) => ST.PaymentEvent -> m ST.PaymentState
+priorStateFor = \case
+  ST.INITIATE -> pure ST.INITIATED
+  ST.SETTLE_AT_BANK -> pure ST.INITIATED
+  ST.FAIL -> pure ST.INITIATED
+  ST.REVERSE -> pure ST.SETTLED_AT_BANK
+  e -> throwError $ StateError InvalidTransition $ "Journal.priorStateFor: unexpected event for PayoutOrder: " <> show e
+
+mkEventData :: Text -> DPayoutBatch.PayoutBatch -> DPayoutOrder.PayoutOrder -> Maybe Text -> A.Value
+mkEventData batchNo batch order partnerCode =
+  A.Object $
+    AKeyMap.fromList
+      [ (AKey.fromText "batchNo", A.String batchNo),
+        (AKey.fromText "batchId", A.String batch.id.getId),
+        (AKey.fromText "driverId", A.String order.customerId),
+        (AKey.fromText "payoutRequestId", maybe A.Null A.String (listToMaybe =<< order.entityIds)),
+        (AKey.fromText "partnerCode", maybe A.Null A.String partnerCode)
+      ]
 
 codeOf :: Payout.BulkItemOutcome -> Maybe Text
 codeOf = \case

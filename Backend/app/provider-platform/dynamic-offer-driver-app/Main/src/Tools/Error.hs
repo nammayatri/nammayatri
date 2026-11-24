@@ -2137,6 +2137,36 @@ instance IsHTTPError FleetOwnerNotFoundError where
 
 instance IsAPIError FleetOwnerNotFoundError
 
+data SAPSettlementFetchError
+  = RideFareITTRowsFetchFailed Text
+  | SettledRsfOrderRowsFetchFailed Text
+  | BaseRideOwnerLiabilityRowsFetchFailed Text
+  | SubscriptionTotalsFetchFailed Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''SAPSettlementFetchError
+
+instance IsBaseError SAPSettlementFetchError where
+  toMessage = \case
+    RideFareITTRowsFetchFailed details -> Just $ "findRideFareITTRowsByLedgerTaxRefs failed: " <> details
+    SettledRsfOrderRowsFetchFailed details -> Just $ "findSettledRsfOrderRows failed: " <> details
+    BaseRideOwnerLiabilityRowsFetchFailed details -> Just $ "findBaseRideOwnerLiabilityRows failed: " <> details
+    SubscriptionTotalsFetchFailed details -> Just $ "findSubscriptionTotalsByDateRange failed: " <> details
+
+instance IsHTTPError SAPSettlementFetchError where
+  toErrorCode = \case
+    RideFareITTRowsFetchFailed _ -> "RIDE_FARE_ITT_ROWS_FETCH_FAILED"
+    SettledRsfOrderRowsFetchFailed _ -> "SETTLED_RSF_ORDER_ROWS_FETCH_FAILED"
+    BaseRideOwnerLiabilityRowsFetchFailed _ -> "BASE_RIDE_OWNER_LIABILITY_ROWS_FETCH_FAILED"
+    SubscriptionTotalsFetchFailed _ -> "SUBSCRIPTION_TOTALS_FETCH_FAILED"
+  toHttpCode = \case
+    RideFareITTRowsFetchFailed _ -> E500
+    SettledRsfOrderRowsFetchFailed _ -> E500
+    BaseRideOwnerLiabilityRowsFetchFailed _ -> E500
+    SubscriptionTotalsFetchFailed _ -> E500
+
+instance IsAPIError SAPSettlementFetchError
+
 newtype OperatorError
   = OperatorNotFound Text
   deriving (Eq, Show, IsBecknAPIError)

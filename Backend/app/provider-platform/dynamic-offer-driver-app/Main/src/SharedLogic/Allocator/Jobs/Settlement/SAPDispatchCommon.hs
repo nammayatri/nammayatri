@@ -832,8 +832,9 @@ applyJVHeaderAttrs :: JVHeaderAttrs -> SAPJournalRequest -> SAPJournalRequest
 applyJVHeaderAttrs attrs req = req {headers = map setAttrs req.headers}
   where
     setAttrs :: SAPJournalHeader -> SAPJournalHeader
-    setAttrs hdr =
-      hdr{attrName1 = attrs.attrName1,
+    setAttrs SAPJournalHeader {..} =
+      SAPJournalHeader
+        { attrName1 = attrs.attrName1,
           attrValue1 = attrs.attrValue1,
           attrName2 = attrs.attrName2,
           attrValue2 = attrs.attrValue2,
@@ -842,8 +843,9 @@ applyJVHeaderAttrs attrs req = req {headers = map setAttrs req.headers}
           attrName4 = attrs.attrName4,
           attrValue4 = attrs.attrValue4,
           attrName5 = attrs.attrName5,
-          attrValue5 = attrs.attrValue5
-         }
+          attrValue5 = attrs.attrValue5,
+          ..
+        }
 
 -- ---------------------------------------------------------------------------
 -- Journal Entry Transaction persistence (individual source transactions)
