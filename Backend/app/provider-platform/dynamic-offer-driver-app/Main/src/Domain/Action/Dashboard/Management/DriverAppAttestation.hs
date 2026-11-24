@@ -25,9 +25,9 @@ import Lib.ConfigPilot.Interface.Types (getConfigFromDB)
 import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.Merchant (findMerchantByShortId)
 import Storage.Beam.AppAttestation ()
-import qualified Storage.Cac.TransporterConfig as CQTC
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
+import qualified Storage.CachedQueries.Merchant.TransporterConfig as CQTC
 import qualified Storage.ConfigPilot.Config.MerchantServiceConfig as CPMSC
 import Storage.Queries.Transformers.MerchantServiceConfig (getServiceName)
 import qualified Storage.Queries.TransporterConfig as QTC
