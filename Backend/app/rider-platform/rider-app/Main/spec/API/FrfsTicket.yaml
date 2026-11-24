@@ -402,6 +402,8 @@ types:
     towards: Maybe Text
     integratedBppConfigId: Id IntegratedBPPConfig
     parentStopCode: Maybe Text
+    unserviceable: Maybe Bool # The stop is out of use for now (GIMS): shown, but not to be picked as a boarding or alighting stop.
+    offRouteLine: Maybe Bool # The route's line passes more than 100 m from the stop (GIMS): the bus may not stop here. Only on a single route's stops.
     derive: "Show"
 
   FRFSCanCancelStatus:
