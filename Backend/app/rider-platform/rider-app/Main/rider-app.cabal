@@ -746,6 +746,7 @@ library
       SharedLogic.TicketRule.Apply
       SharedLogic.TicketRule.Core
       SharedLogic.TicketUtils
+      SharedLogic.TimeWindowBooking
       SharedLogic.TollDashboard
       SharedLogic.TollUpsert
       SharedLogic.Type
@@ -2264,6 +2265,7 @@ test-suite rider-app-test
       SharedCabSessionTests
       SharedCabStopProgressTests
       SharedCabWalkUpTests
+      TimeWindowBookingTests
       Paths_rider_app
   hs-source-dirs:
       test

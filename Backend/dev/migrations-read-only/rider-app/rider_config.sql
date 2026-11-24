@@ -1026,3 +1026,8 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN dynamic_link_tag_validity_hours in
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN flow_status_cancellation_info_window_sec integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN parking_config json ;
