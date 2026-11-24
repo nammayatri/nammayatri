@@ -514,6 +514,8 @@ parseRouteStopMappingInMemoryServer routeStopMappingInMemoryServer integratedBPP
               vehicleType = mapping.vehicleType,
               stageNumber = mapping.stageNumber,
               isStageStop = mapping.isStageStop,
+              unserviceable = mapping.unserviceable,
+              offRouteLine = mapping.offRouteLine,
               createdAt = now,
               updatedAt = now
             }

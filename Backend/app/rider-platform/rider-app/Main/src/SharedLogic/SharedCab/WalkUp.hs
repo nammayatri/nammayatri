@@ -120,7 +120,9 @@ cabRouteStations integratedBppConfigId routeCode color longName stops =
         sequenceNum = Just sequenceNum,
         stationType = Nothing,
         timeTakenToTravelUpcomingStop = Nothing,
-        towards = Nothing
+        towards = Nothing,
+        unserviceable = Nothing,
+        offRouteLine = Nothing
       }
     | (code, name, sequenceNum, point) <- sortOn (\(_, _, sequenceNum, _) -> sequenceNum) stops
   ]

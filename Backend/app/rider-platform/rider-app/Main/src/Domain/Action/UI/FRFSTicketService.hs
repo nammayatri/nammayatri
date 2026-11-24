@@ -208,7 +208,9 @@ getFrfsRoutes (_personId, _mId) mbEndStationCode mbPlatformType mbStartStationCo
                                   routeDetails = Nothing,
                                   towards = Nothing,
                                   integratedBppConfigId = integratedBPPConfig.id,
-                                  parentStopCode = Nothing
+                                  parentStopCode = Nothing,
+                                  unserviceable = stop.unserviceable,
+                                  offRouteLine = stop.offRouteLine
                                 }
                           )
                       )
@@ -383,7 +385,10 @@ data StationResult = StationResult
     lon :: Double,
     stationType :: Maybe StationType,
     sequenceNum :: Maybe Int,
-    parentStopCode :: Maybe Kernel.Prelude.Text
+    parentStopCode :: Maybe Kernel.Prelude.Text,
+    -- carried through the distance lookup, so a stop keeps them with its distance
+    unserviceable :: Maybe Bool,
+    offRouteLine :: Maybe Bool
   }
   deriving (Generic, Show, ToJSON)
 
@@ -459,7 +464,9 @@ getFrfsRoute (_personId, _mId) routeCode mbIntegratedBPPConfigId _platformType _
                               routeDetails = Just route.longName,
                               towards = Nothing,
                               integratedBppConfigId = integratedBPPConfig.id,
-                              parentStopCode = Nothing
+                              parentStopCode = Nothing,
+                              unserviceable = stop.unserviceable,
+                              offRouteLine = stop.offRouteLine
                             }
                         ) :
                         processedStops
@@ -567,7 +574,9 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                         routeDetails = Nothing,
                         towards = Nothing,
                         timeTakenToTravelUpcomingStop = Nothing,
-                        parentStopCode = Nothing
+                        parentStopCode = Nothing,
+                        unserviceable = routeStop.unserviceable,
+                        offRouteLine = Nothing
                       }
                 )
                 possibleStartStops
@@ -598,7 +607,9 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                         routeDetails = Nothing,
                         towards = Nothing,
                         timeTakenToTravelUpcomingStop = Nothing,
-                        parentStopCode = Nothing
+                        parentStopCode = Nothing,
+                        unserviceable = routeStop.unserviceable,
+                        offRouteLine = routeStop.offRouteLine
                       }
                 )
                 filteredRouteStops
@@ -627,7 +638,9 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                         routeDetails = Nothing,
                         towards = Nothing,
                         timeTakenToTravelUpcomingStop = Nothing,
-                        parentStopCode = Nothing
+                        parentStopCode = Nothing,
+                        unserviceable = routeStop.unserviceable,
+                        offRouteLine = routeStop.offRouteLine
                       }
                 )
                 stopsSortedBySequenceNumber
@@ -671,7 +684,9 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                                   routeDetails = Nothing,
                                   towards = Nothing,
                                   timeTakenToTravelUpcomingStop = Nothing,
-                                  parentStopCode = Nothing
+                                  parentStopCode = Nothing,
+                                  unserviceable = routeStop.unserviceable,
+                                  offRouteLine = Nothing
                                 }
                             ]
                       _ -> []
@@ -695,6 +710,8 @@ getFrfsStations (_personId, mId) mbCity mbEndStationCode mbOrigin minimalData _p
                         name = Just name,
                         routeCodes = Nothing,
                         integratedBppConfigId = integratedBPPConfig.id,
+                        unserviceable = Nothing,
+                        offRouteLine = Nothing,
                         ..
                       }
                 )
@@ -1776,6 +1793,8 @@ getFrfsAutocomplete (_, mId) mbInput mbLimit mbOffset _platformType opCity origi
                 timeTakenToTravelUpcomingStop = Nothing,
                 name = Just name,
                 integratedBppConfigId = integratedBPPConfig.id,
+                unserviceable = Nothing,
+                offRouteLine = Nothing,
                 ..
               }
         )
@@ -1941,7 +1960,9 @@ tryStationsAPIWithOSRMDistances merchantId merchantOpCity origin stops integrate
                       name = stop.name,
                       stationType = stop.stationType,
                       sequenceNum = stop.sequenceNum,
-                      parentStopCode = stop.parentStopCode
+                      parentStopCode = stop.parentStopCode,
+                      unserviceable = stop.unserviceable,
+                      offRouteLine = stop.offRouteLine
                     }
               )
               stops
@@ -1984,7 +2005,9 @@ tryStationsAPIWithOSRMDistances merchantId merchantOpCity origin stops integrate
           color = Nothing,
           routeDetails = Nothing,
           towards = Nothing,
-          integratedBppConfigId = integratedBPPConfig.id
+          integratedBppConfigId = integratedBPPConfig.id,
+          unserviceable = stop.unserviceable,
+          offRouteLine = stop.offRouteLine
         }
 
 postFrfsStationsPossibleStops ::
@@ -2056,7 +2079,9 @@ postFrfsStationsPossibleStops (_personId, mId) mbCity _platformType vehicleType_
                                 routeDetails = Nothing,
                                 towards = Nothing,
                                 timeTakenToTravelUpcomingStop = Nothing,
-                                parentStopCode = Just startStationCode -- Set the parent stop code
+                                parentStopCode = Just startStationCode, -- Set the parent stop code
+                                unserviceable = routeStop.unserviceable,
+                                offRouteLine = Nothing
                               }
                           ]
                     _ -> []

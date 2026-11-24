@@ -30,6 +30,8 @@ data RouteStopMapping = RouteStopMapping
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
     stageNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     isStageStop :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    unserviceable :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    offRouteLine :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }

@@ -511,7 +511,9 @@ castStationToAPI integratedBppConfigId DStation {..} =
       API.distance = Nothing,
       API.towards = Nothing,
       API.timeTakenToTravelUpcomingStop = Nothing,
-      API.integratedBppConfigId = integratedBppConfigId
+      API.integratedBppConfigId = integratedBppConfigId,
+      API.unserviceable = Nothing,
+      API.offRouteLine = Nothing
     }
 
 castRouteStationToAPI :: Id DIBC.IntegratedBPPConfig -> DRouteStation -> API.FRFSRouteStationsAPI
