@@ -1169,8 +1169,7 @@ buildPerson pid req dashboardAccessType merchantId = do
         rejectedBy = Nothing,
         language = Nothing,
         secretKey = Nothing,
-        is2faEnabled = False,
-        twoFaExempt = False,
+        twoFaMode = DRole.AUTHENTICATOR_APP,
         tokenNo = Nothing,
         vpa = Nothing
       }
@@ -1517,8 +1516,7 @@ resolvePersonOp tokenInfo actorIsSuperAdmin merchant role conflicts entityById r
                 rejectedBy = Nothing,
                 language = Nothing,
                 secretKey = Nothing,
-                is2faEnabled = False,
-                twoFaExempt = False,
+                twoFaMode = DRole.AUTHENTICATOR_APP,
                 tokenNo = mbTokenEncrypted,
                 vpa = mbVpaEncrypted
               }
