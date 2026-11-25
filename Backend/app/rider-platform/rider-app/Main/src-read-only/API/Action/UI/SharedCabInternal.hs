@@ -94,43 +94,47 @@ type API =
                                     )
                              )
                                :<|> ( ( "sharedCab"
-                                          :> ( "route"
-                                                 :> ( "operations"
-                                                        :> ( Header
-                                                               "token"
+                                          :> ( "session"
+                                                 :> ( QueryParam
+                                                        "rideId"
+                                                        Kernel.Prelude.Text
+                                                        :> ( MandatoryQueryParam
+                                                               "agencyId"
                                                                Kernel.Prelude.Text
-                                                               :> ( ReqBody
-                                                                      '[JSON]
-                                                                      API.Types.UI.SharedCabInternal.SharedCabRouteOperationReq
-                                                                      :> Post
-                                                                           '[JSON]
-                                                                           API.Types.UI.SharedCabInternal.SelectRouteResp
+                                                               :> ( MandatoryQueryParam
+                                                                      "driverId"
+                                                                      Kernel.Prelude.Text
+                                                                      :> ( MandatoryQueryParam
+                                                                             "vehicleNumber"
+                                                                             Kernel.Prelude.Text
+                                                                             :> ( Header
+                                                                                    "token"
+                                                                                    Kernel.Prelude.Text
+                                                                                    :> Get
+                                                                                         '[JSON]
+                                                                                         SharedLogic.SharedCab.SessionView.SharedCabSession
+                                                                                )
+                                                                         )
                                                                   )
                                                            )
                                                     )
                                              )
                                       )
                                         :<|> ( ( "sharedCab"
-                                                   :> ( "session"
-                                                          :> ( QueryParam
-                                                                 "rideId"
-                                                                 Kernel.Prelude.Text
-                                                                 :> ( MandatoryQueryParam
-                                                                        "agencyId"
-                                                                        Kernel.Prelude.Text
-                                                                        :> ( MandatoryQueryParam
-                                                                               "driverId"
+                                                   :> ( "booking"
+                                                          :> ( Capture
+                                                                 "bookingId"
+                                                                 (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
+                                                                 :> ( "operations"
+                                                                        :> ( Header
+                                                                               "token"
                                                                                Kernel.Prelude.Text
-                                                                               :> ( MandatoryQueryParam
-                                                                                      "vehicleNumber"
-                                                                                      Kernel.Prelude.Text
-                                                                                      :> ( Header
-                                                                                             "token"
-                                                                                             Kernel.Prelude.Text
-                                                                                             :> Get
-                                                                                                  '[JSON]
-                                                                                                  SharedLogic.SharedCab.SessionView.SharedCabSession
-                                                                                         )
+                                                                               :> ( ReqBody
+                                                                                      '[JSON]
+                                                                                      API.Types.UI.SharedCabInternal.SharedCabBookingOperationReq
+                                                                                      :> Post
+                                                                                           '[JSON]
+                                                                                           SharedLogic.SharedCab.SessionView.SharedCabSession
                                                                                   )
                                                                            )
                                                                     )
@@ -142,68 +146,46 @@ type API =
                                                                    :> ( Capture
                                                                           "bookingId"
                                                                           (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                          :> ( "operations"
-                                                                                 :> ( Header
-                                                                                        "token"
+                                                                          :> ( "callNumber"
+                                                                                 :> ( MandatoryQueryParam
+                                                                                        "driverId"
                                                                                         Kernel.Prelude.Text
-                                                                                        :> ( ReqBody
-                                                                                               '[JSON]
-                                                                                               API.Types.UI.SharedCabInternal.SharedCabBookingOperationReq
-                                                                                               :> Post
-                                                                                                    '[JSON]
-                                                                                                    SharedLogic.SharedCab.SessionView.SharedCabSession
+                                                                                        :> ( MandatoryQueryParam
+                                                                                               "vehicleNumber"
+                                                                                               Kernel.Prelude.Text
+                                                                                               :> ( Header
+                                                                                                      "token"
+                                                                                                      Kernel.Prelude.Text
+                                                                                                      :> Get
+                                                                                                           '[JSON]
+                                                                                                           API.Types.UI.SharedCabInternal.RiderCallNumberResp
+                                                                                                  )
                                                                                            )
                                                                                     )
                                                                              )
                                                                       )
                                                                )
                                                         )
-                                                          :<|> ( ( "sharedCab"
-                                                                     :> ( "booking"
-                                                                            :> ( Capture
-                                                                                   "bookingId"
-                                                                                   (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                                   :> ( "callNumber"
-                                                                                          :> ( MandatoryQueryParam
-                                                                                                 "driverId"
-                                                                                                 Kernel.Prelude.Text
-                                                                                                 :> ( MandatoryQueryParam
-                                                                                                        "vehicleNumber"
-                                                                                                        Kernel.Prelude.Text
-                                                                                                        :> ( Header
-                                                                                                               "token"
-                                                                                                               Kernel.Prelude.Text
-                                                                                                               :> Get
-                                                                                                                    '[JSON]
-                                                                                                                    API.Types.UI.SharedCabInternal.RiderCallNumberResp
-                                                                                                           )
-                                                                                                    )
-                                                                                             )
-                                                                                      )
-                                                                               )
-                                                                        )
-                                                                 )
-                                                                   :<|> ( "sharedCab"
-                                                                            :> ( "booking"
-                                                                                   :> ( Capture
-                                                                                          "bookingId"
-                                                                                          (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
-                                                                                          :> ( "message"
-                                                                                                 :> ( Header
-                                                                                                        "token"
-                                                                                                        Kernel.Prelude.Text
-                                                                                                        :> ( ReqBody
-                                                                                                               '[JSON]
-                                                                                                               API.Types.UI.SharedCabInternal.SharedCabMessageReq
-                                                                                                               :> Post
-                                                                                                                    '[JSON]
-                                                                                                                    Kernel.Types.APISuccess.APISuccess
-                                                                                                           )
-                                                                                                    )
-                                                                                             )
-                                                                                      )
-                                                                               )
-                                                                        )
+                                                          :<|> ( "sharedCab"
+                                                                   :> ( "booking"
+                                                                          :> ( Capture
+                                                                                 "bookingId"
+                                                                                 (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
+                                                                                 :> ( "message"
+                                                                                        :> ( Header
+                                                                                               "token"
+                                                                                               Kernel.Prelude.Text
+                                                                                               :> ( ReqBody
+                                                                                                      '[JSON]
+                                                                                                      API.Types.UI.SharedCabInternal.SharedCabMessageReq
+                                                                                                      :> Post
+                                                                                                           '[JSON]
+                                                                                                           Kernel.Types.APISuccess.APISuccess
+                                                                                                  )
+                                                                                           )
+                                                                                    )
+                                                                             )
+                                                                      )
                                                                )
                                                       )
                                              )
@@ -213,7 +195,7 @@ type API =
          )
 
 handler :: Environment.FlowServer API
-handler = getSharedCabRoutesData :<|> postSharedCabRoutesDemand :<|> getSharedCabNearbyDemand :<|> getSharedCabRidePassengers :<|> postSharedCabRouteOperations :<|> getSharedCabSession :<|> postSharedCabBookingOperations :<|> getSharedCabBookingCallNumber :<|> postSharedCabBookingMessage
+handler = getSharedCabRoutesData :<|> postSharedCabRoutesDemand :<|> getSharedCabNearbyDemand :<|> getSharedCabRidePassengers :<|> getSharedCabSession :<|> postSharedCabBookingOperations :<|> getSharedCabBookingCallNumber :<|> postSharedCabBookingMessage
 
 getSharedCabRoutesData :: Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler SharedLogic.SharedCab.SessionView.SharedCabRouteDataResp)
 getSharedCabRoutesData a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.getSharedCabRoutesData a2 a1
@@ -226,9 +208,6 @@ getSharedCabNearbyDemand a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.with
 
 getSharedCabRidePassengers :: Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler [API.Types.UI.SharedCabInternal.SharedRunPassenger])
 getSharedCabRidePassengers a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.getSharedCabRidePassengers a2 a1
-
-postSharedCabRouteOperations :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (API.Types.UI.SharedCabInternal.SharedCabRouteOperationReq -> Environment.FlowHandler API.Types.UI.SharedCabInternal.SelectRouteResp)
-postSharedCabRouteOperations a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.postSharedCabRouteOperations a2 a1
 
 getSharedCabSession :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler SharedLogic.SharedCab.SessionView.SharedCabSession))))
 getSharedCabSession a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.getSharedCabSession a5 a4 a3 a2 a1
