@@ -3,18 +3,16 @@
 -- | driver-app -> rider-app client for the shared-cab internal API (/internal/sharedCab/*). Every call maps the rider app's
 -- APIError envelope onto BapProxyError, so the driver app surfaces the rider app's errorCode and HTTP status unchanged.
 module SharedLogic.SharedCab.RiderClient
-  ( SessionAPI,
-    BAPRouteOperationReq (..),
+  ( BAPRouteOperationReq (..),
     BAPSessionOperationReq (..),
     BAPBookingOperationReq (..),
-    sessionProbeClient,
     BAPDemandReq (..),
     getSharedCabRouteData,
     postSharedCabRoutesDemand,
     NearbyStandDemand (..),
     getSharedCabNearbyDemand,
-    postRouteOperation,
     getSharedCabSession,
+    postRouteOperation,
     postSessionOperation,
     postBookingOperation,
     RiderCallNumberResp (..),
@@ -27,7 +25,6 @@ module SharedLogic.SharedCab.RiderClient
 where
 
 import API.Types.UI.SharedCab
-import qualified Data.Aeson as Aeson
 import qualified Data.HashMap.Strict as HM
 import Domain.Types.Extra.SharedCab ()
 import Domain.Types.SharedCabSession
@@ -181,10 +178,6 @@ type MessageAPI = InternalAPI ("booking" :> Capture "bookingId" Text :> "message
 
 sessionClient :: Text -> Text -> Text -> Maybe Text -> Maybe Text -> EulerClient (Maybe SharedCabSession)
 sessionClient = client (Proxy @(SessionAPI (Maybe SharedCabSession)))
-
--- | The reconciler only asks whether a session exists, so it does not decode one.
-sessionProbeClient :: Text -> Text -> Text -> Maybe Text -> Maybe Text -> EulerClient Aeson.Value
-sessionProbeClient = client (Proxy @(SessionAPI Aeson.Value))
 
 callRider :: (BAPFlow m r, SanitizedUrl api, ToJSON a) => BaseUrl -> Text -> EulerClient a -> Proxy api -> m a
 callRider internalUrl desc eulerClient api = do
