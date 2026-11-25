@@ -63,7 +63,28 @@ createPayoutOrder ::
   Maybe DDBA.DriverBankAccount ->
   DPayment.CreatePayoutServiceReq ->
   m Payout.CreatePayoutOrderResp
-createPayoutOrder = runWithServiceConfigAndName Payout.createPayoutOrder DPayment.mkCreatePayoutOrderReq
+createPayoutOrder payoutServiceName merchantOperatingCityId =
+  runWithServiceConfigAndName createWithEncryptionIfConfigured DPayment.mkCreatePayoutOrderReq payoutServiceName merchantOperatingCityId
+  where
+    -- Encryption is opt-in per city: only a JuspayPayoutEncryption row switches Juspay to the encrypted API.
+    createWithEncryptionIfConfigured serviceConfig req = case serviceConfig of
+      Payout.JuspayConfig _ -> do
+        mbEncryptionConfig <- getJuspayPayoutEncryptionConfig merchantOperatingCityId
+        Payout.createPayoutOrderWithEncryption mbEncryptionConfig serviceConfig req
+      _ -> Payout.createPayoutOrder serviceConfig req
+
+-- | The city's Juspay payout encryption config, if it has one.
+getJuspayPayoutEncryptionConfig ::
+  ServiceFlow m r =>
+  Id DMOC.MerchantOperatingCity ->
+  m (Maybe Payout.JuspayPayoutEncryptionConfig)
+getJuspayPayoutEncryptionConfig merchantOperatingCityId = do
+  mbMerchantServiceConfig <-
+    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = Nothing, serviceName = Just DMSC.JuspayPayoutEncryptionService}) Nothing
+  case (.serviceConfig) <$> mbMerchantServiceConfig of
+    Nothing -> pure Nothing
+    Just (DMSC.JuspayPayoutEncryptionServiceConfig cfg) -> pure (Just cfg)
+    Just _ -> throwError $ InternalError "Unexpected service config shape for JuspayPayoutEncryptionService"
 
 payoutOrderStatus ::
   ServiceFlow m r =>
