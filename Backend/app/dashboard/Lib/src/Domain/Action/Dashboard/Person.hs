@@ -1168,8 +1168,7 @@ buildPerson pid req dashboardAccessType merchantId = do
         rejectedBy = Nothing,
         language = Nothing,
         secretKey = Nothing,
-        is2faEnabled = False,
-        twoFaExempt = False,
+        twoFaMode = DRole.AUTHENTICATOR_APP,
         tokenNo = Nothing,
         vpa = Nothing
       }
@@ -1498,8 +1497,7 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
                 rejectedBy = Nothing,
                 language = Nothing,
                 secretKey = Nothing,
-                is2faEnabled = False,
-                twoFaExempt = False,
+                twoFaMode = DRole.AUTHENTICATOR_APP,
                 tokenNo = mbTokenEncrypted,
                 vpa = mbVpaEncrypted
               }
