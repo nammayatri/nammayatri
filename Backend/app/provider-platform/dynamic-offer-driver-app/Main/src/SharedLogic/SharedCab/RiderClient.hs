@@ -4,7 +4,6 @@
 -- APIError envelope onto BapProxyError, so the driver app surfaces the rider app's errorCode and HTTP status unchanged.
 module SharedLogic.SharedCab.RiderClient
   ( BAPRouteOperationReq (..),
-    BAPSessionOperationReq (..),
     BAPBookingOperationReq (..),
     BAPDemandReq (..),
     getSharedCabRouteData,
@@ -13,7 +12,6 @@ module SharedLogic.SharedCab.RiderClient
     getSharedCabNearbyDemand,
     getSharedCabSession,
     postRouteOperation,
-    postSessionOperation,
     postBookingOperation,
     RiderCallNumberResp (..),
     getRiderCallNumber,
@@ -65,17 +63,6 @@ data BAPRouteOperationReq = BAPRouteOperationReq
     atLastStop :: Maybe Bool,
     forceEnd :: Maybe Bool,
     vehicleTripId :: Maybe Text
-  }
-  deriving stock (Generic, Show)
-  deriving anyclass (ToJSON)
-
-data BAPSessionOperationReq = BAPSessionOperationReq
-  { operation :: SharedCabSessionOperation,
-    driverId :: Text,
-    vehicleNumber :: Text,
-    version :: Maybe Int,
-    walkupCount :: Maybe Int,
-    checkInId :: Maybe Text
   }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON)
@@ -146,8 +133,6 @@ type SessionAPI res =
         :> TokenHeader
         :> Get '[JSON] res
     )
-
-type SessionOperationAPI = InternalAPI ("session" :> "operations" :> TokenHeader :> ReqBody '[JSON] BAPSessionOperationReq :> Post '[JSON] SharedCabSession)
 
 type BookingOperationAPI = InternalAPI ("booking" :> Capture "bookingId" Text :> "operations" :> TokenHeader :> ReqBody '[JSON] BAPBookingOperationReq :> Post '[JSON] SharedCabSession)
 
@@ -221,10 +206,6 @@ getSharedCabSession apiKey internalUrl driverId vehicleNumber agencyId mbRideId 
 
 sessionNotFoundErrorCode :: Text
 sessionNotFoundErrorCode = "SHARED_CAB_SESSION_NOT_FOUND"
-
-postSessionOperation :: BAPFlow m r => Text -> BaseUrl -> BAPSessionOperationReq -> m SharedCabSession
-postSessionOperation apiKey internalUrl req = do
-  callRider internalUrl "SharedCabSessionOperation" (client (Proxy @SessionOperationAPI) (Just apiKey) req) (Proxy @SessionOperationAPI)
 
 postBookingOperation :: BAPFlow m r => Text -> BaseUrl -> Text -> BAPBookingOperationReq -> m SharedCabSession
 postBookingOperation apiKey internalUrl bookingId req = do
