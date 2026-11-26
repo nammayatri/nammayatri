@@ -31,7 +31,7 @@ import qualified Lib.Finance.Domain.Types.Transfer as DT
 import Lib.Finance.Error.Types
 import Lib.Finance.FinanceM (FinanceCtx (..))
 import Lib.Finance.Ledger.PayoutSettlement (PayoutLedgerRefs (..), PayoutOutcome (..), RunFinance, findActivePayoutHold, settlePayoutLedger)
-import Lib.Finance.Ledger.Service (createReversal, getEntriesByReference, markEntriesAsPaidOut, markEntriesAsUnsettled)
+import Lib.Finance.Ledger.Service (createReversal, getEntriesByReference, markEntriesAsPaidOut, releaseFailedPayoutEntries)
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.Transfer as QT
 import qualified Lib.Finance.Storage.Queries.TransferExtra as QTE
@@ -128,7 +128,7 @@ settleOutboundFailure runFinance refs ctx t mbRaw reason
         case res of
           Left err -> pure (Left err)
           Right legIds -> do
-            markEntriesAsUnsettled (coveredIds t)
+            releaseFailedPayoutEntries (coveredIds t)
             QTE.updateLedgerLegsById Nothing (mergeLegIds t legIds) t.id
             QTE.updateStatusById DT.FAILED mbRaw (Just reason) t.id
             refetch t.id
@@ -163,7 +163,7 @@ settleOutboundReversed refs ctx t mbRaw reason
         case holdRes of
           Left err -> pure (Left err)
           Right holdReversals -> do
-            markEntriesAsUnsettled (coveredIds t)
+            releaseFailedPayoutEntries (coveredIds t)
             QTE.updateLedgerLegsById Nothing (mergeLegIds t (settlementReversals <> holdReversals)) t.id
             QTE.updateStatusById DT.REVERSED mbRaw (Just reason) t.id
             refetch t.id

@@ -63,3 +63,8 @@ ALTER TABLE atlas_driver_offer_bpp.offer ADD COLUMN fixed_price_included_charges
 
 ALTER TABLE atlas_driver_offer_bpp.offer ADD COLUMN driver_redemption_method text ;
 ALTER TABLE atlas_driver_offer_bpp.offer ADD COLUMN driver_messages json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.offer ADD COLUMN cashback_redeem_window_in_hours integer ;
