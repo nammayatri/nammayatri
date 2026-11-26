@@ -83,6 +83,7 @@ import qualified Domain.Types.HotSpotConfig as DHSC
 import qualified "beckn-spec" Domain.Types.Invoice as DTI
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantConfig as DTM
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.MerchantPushNotification as DTPN
 import qualified Domain.Types.MerchantServiceConfig as DTMSC
@@ -120,12 +121,15 @@ import qualified Lib.Yudhishthira.Event.KaalChakra.JobControl as ChakraJobContro
 import qualified Lib.Yudhishthira.Flow.Dashboard as YudhishthiraFlow
 import Lib.Yudhishthira.SchemaTH
 import Lib.Yudhishthira.SchemaUtils
+import qualified Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicElement as CADLE
 import qualified Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicRollout as CADLR
 import qualified Lib.Yudhishthira.Storage.Queries.NammaTagTriggerV2 as QNammaTagTriggerV2
 import qualified Lib.Yudhishthira.Storage.Queries.NammaTagV2 as QNammaTagV2
 import qualified Lib.Yudhishthira.Tools.Utils as LYTU
 import qualified Lib.Yudhishthira.Types
+import qualified Lib.Yudhishthira.Types as AppDynamicLogicResp (AppDynamicLogicResp (..))
 import qualified Lib.Yudhishthira.Types as LYTU
+import qualified Lib.Yudhishthira.Types.AppDynamicLogicElement as Fields
 import qualified Lib.Yudhishthira.Types.AppDynamicLogicRollout as Fields
 import qualified Lib.Yudhishthira.Types.Common as C
 import qualified Lib.Yudhishthira.Types.KaalChakraJobRun as DKCJR
@@ -133,6 +137,7 @@ import qualified Lib.Yudhishthira.Types.NammaTagTriggerV2 as Fields
 import qualified Lib.Yudhishthira.Types.NammaTagV2
 import qualified Lib.Yudhishthira.TypesTH as YTH
 import qualified SharedLogic.FeedbackForm as FeedbackFormLogic
+import qualified SharedLogic.Finance.CashbackExpiry as CashbackExpiry
 import SharedLogic.JobScheduler (RiderJobType (..))
 import SharedLogic.Merchant
 import SharedLogic.Offer
@@ -185,7 +190,6 @@ import qualified Storage.Queries.UiRiderConfig as SQU
 import Storage.Queries.UiRiderConfigExtra ()
 import qualified Tools.ConfigPilot as TC
 import qualified Tools.DynamicLogic as TDL
-import qualified Tools.Fields as Fields
 
 $(YTH.generateGenericDefault ''DTR.RiderConfig)
 $(YTH.generateGenericDefault ''CumulativeOfferReq)
@@ -426,10 +430,16 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       logicData :: PickupETA.PickupETAInput <- YudhishthiraFlow.createLogicData def (Prelude.listToMaybe req.inputData)
       YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy PickupETA.PickupETAResult) req logicData
     LYTU.RIDER_CONFIG LYTU.PayoutConfigRider -> do
+      -- The generic check only parses the patch output on a default row. Every payout config row of
+      -- the city must also keep a valid cashback redeem window once the patch is applied, before it is saved.
+      cityErrors <- payoutConfigPatchErrors merchantOpCityId req.rules
+      when (fromMaybe False req.shouldUpdateRule && not (null cityErrors)) $
+        throwError $ InvalidRequest (Text.intercalate "; " cityErrors)
       def' <- fromMaybeM (InvalidRequest "PayoutConfig not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DTP.PayoutConfig))
       let configWrap = LYTU.Config def' Nothing 1
       logicData :: (LYTU.Config DTP.PayoutConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
-      YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DTP.PayoutConfig)) req logicData
+      verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DTP.PayoutConfig)) req logicData
+      pure (verified :: LYTU.AppDynamicLogicResp) {AppDynamicLogicResp.errors = verified.errors <> map Text.unpack cityErrors}
     LYTU.RIDER_CONFIG LYTU.RideRelatedNotificationConfigRider -> do
       def' <- fromMaybeM (InvalidRequest "RideRelatedNotificationConfig not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DTRN.RideRelatedNotificationConfig))
       let configWrap = LYTU.Config def' Nothing 1
@@ -1161,6 +1171,8 @@ postNammaTagConfigPilotCreateRow merchantShortId opCity configType req = do
       invalidateConfigInMem LYTU.MerchantServiceUsageConfigRider
     LYTU.PayoutConfigRider -> do
       cfg :: DTP.PayoutConfig <- parseConfigData req.configData
+      let windowErrors = CashbackExpiry.cashbackRedeemWindowErrors cfg.scheduleCashbackPayoutAfter cfg.cashbackRedeemWindowInHours
+      unless (null windowErrors) $ throwError $ InvalidRequest (Text.intercalate "; " windowErrors)
       SQPayoutConfig.create cfg
       invalidateConfigInMem LYTU.PayoutConfigRider
     LYTU.MerchantConfig -> do
@@ -1327,3 +1339,18 @@ chakraJobControlResult :: Either Text () -> Environment.Flow Kernel.Types.APISuc
 chakraJobControlResult = \case
   Left err -> throwError (InvalidRequest err)
   Right () -> pure Kernel.Types.APISuccess.Success
+
+-- | What is wrong with the cashback redeem window of each of a city's payout config rows once
+-- @rules@ are applied on top of the base patch.
+payoutConfigPatchErrors :: Id DMOC.MerchantOperatingCity -> [A.Value] -> Environment.Flow [Text]
+payoutConfigPatchErrors merchantOpCityId rules = do
+  rows <- SQPayoutConfig.findAllByMerchantOpCityId merchantOpCityId Nothing
+  let domain = LYTU.RIDER_CONFIG LYTU.PayoutConfigRider
+  mbBase <- CADLR.findBaseRolloutByMerchantOpCityAndDomain (cast merchantOpCityId) domain
+  baseLogics <- maybe (pure []) (\base -> map (.logic) <$> CADLE.findByDomainAndVersion domain base.version) mbBase
+  fmap concat . forM (zip [0 ..] rows) $ \(identifier, row) -> do
+    resp <- LYTU.runLogics (baseLogics <> rules) (LYTU.Config row Nothing identifier)
+    let rowName = maybe "no vehicle category" show row.vehicleCategory <> " " <> show row.payoutEntity <> ": "
+    pure $ case A.fromJSON resp.result of
+      A.Success (cfg :: LYTU.Config DTP.PayoutConfig) -> map (rowName <>) (CashbackExpiry.cashbackRedeemWindowErrors cfg.config.scheduleCashbackPayoutAfter cfg.config.cashbackRedeemWindowInHours)
+      A.Error _ -> [] -- the generic check reports a patch that does not parse

@@ -635,6 +635,7 @@ library
       SharedLogic.FavouriteBusCardSender
       SharedLogic.FavouriteBusSchedule
       SharedLogic.FeedbackForm
+      SharedLogic.Finance.CashbackExpiry
       SharedLogic.Finance.CashbackPayout
       SharedLogic.Finance.Rails
       SharedLogic.Finance.RidePayment
@@ -719,6 +720,7 @@ library
       SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
       SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
       SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
+      SharedLogic.Scheduler.Jobs.ExpireOfferCashback
       SharedLogic.Scheduler.Jobs.FavouriteBusCard
       SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
       SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
@@ -2265,6 +2267,7 @@ test-suite rider-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      CashbackRedeemWindowTests
       CollectedFarePayableTests
       CorporateShuttleLocalTimeTests
       CorporateShuttlePlacesTests

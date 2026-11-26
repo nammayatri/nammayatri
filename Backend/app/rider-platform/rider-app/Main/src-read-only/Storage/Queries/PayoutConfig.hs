@@ -61,6 +61,7 @@ updateByPrimaryKey (Domain.Types.PayoutConfig.PayoutConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.batchLimit batchLimit,
+      Se.Set Beam.cashbackRedeemWindowInHours cashbackRedeemWindowInHours,
       Se.Set Beam.currency (Just currency),
       Se.Set Beam.d2rReferredByRewardAmount d2rReferredByRewardAmount,
       Se.Set Beam.expand expand,
@@ -90,6 +91,7 @@ instance FromTType' Beam.PayoutConfig Domain.Types.PayoutConfig.PayoutConfig whe
       Just
         Domain.Types.PayoutConfig.PayoutConfig
           { batchLimit = batchLimit,
+            cashbackRedeemWindowInHours = cashbackRedeemWindowInHours,
             currency = fromMaybe Kernel.Types.Price.INR currency,
             d2rReferredByRewardAmount = d2rReferredByRewardAmount,
             expand = expand,
@@ -118,6 +120,7 @@ instance ToTType' Beam.PayoutConfig Domain.Types.PayoutConfig.PayoutConfig where
   toTType' (Domain.Types.PayoutConfig.PayoutConfig {..}) = do
     Beam.PayoutConfigT
       { Beam.batchLimit = batchLimit,
+        Beam.cashbackRedeemWindowInHours = cashbackRedeemWindowInHours,
         Beam.currency = Just currency,
         Beam.d2rReferredByRewardAmount = d2rReferredByRewardAmount,
         Beam.expand = expand,

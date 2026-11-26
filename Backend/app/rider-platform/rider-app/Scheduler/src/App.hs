@@ -62,6 +62,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.CrisRecon
 import "rider-app" SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
+import "rider-app" SharedLogic.Scheduler.Jobs.ExpireOfferCashback
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSTripCancel
 import "rider-app" SharedLogic.Scheduler.Jobs.FavouriteBusCard
@@ -154,6 +155,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env sendScheduledRidePopupToRider
           & putJobHandlerInListWrapper flowRt env executePaymentIntentJob
           & putJobHandlerInListWrapper flowRt env executeCashRideCashbackPayoutJob
+          & putJobHandlerInListWrapper flowRt env executeExpireOfferCashbackJob
           & putJobHandlerInListWrapper flowRt env postRideSafetyNotification
           & putJobHandlerInListWrapper flowRt env runDailyJob
           & putJobHandlerInListWrapper flowRt env runWeeklyJob

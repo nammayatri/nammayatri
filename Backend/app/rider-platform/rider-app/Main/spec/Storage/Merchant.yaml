@@ -755,6 +755,7 @@ PayoutConfig:
     scheduleCashbackPayoutAfter: Int
     payoutStatusCheckInterval: Int
     payoutStatusCheckMaxAttempts: Int
+    cashbackRedeemWindowInHours: Maybe Int
   beamType:
     timeDiff: Seconds
     referralRewardAmountPerRide: Maybe HighPrecMoney

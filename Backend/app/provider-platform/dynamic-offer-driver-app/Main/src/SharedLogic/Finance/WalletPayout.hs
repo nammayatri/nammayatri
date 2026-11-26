@@ -427,6 +427,7 @@ initiateWalletPayoutWithEntry mbEntryPayout ctx payoutableBalance payoutType cov
             subscriptionAllocations = Nothing,
             d2cReferralEarnings = Nothing,
             d2dReferralEarnings = Nothing,
+            cashbackRedeemBy = Nothing,
             dailyStatsId = Nothing
           }
       initiatedPush = do

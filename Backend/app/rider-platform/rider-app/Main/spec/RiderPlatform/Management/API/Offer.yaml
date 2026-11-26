@@ -78,6 +78,7 @@ types:
     - isHidden: Maybe Bool
     - frequencyType: Maybe OfferFrequency
     - maxApplyCount: Maybe Int
+    - cashbackRedeemWindowInHours: Maybe Int
     - showMilestoneCard: Maybe Bool
     - fixedPriceIncludedCharges: Maybe [Text]
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
@@ -100,6 +101,7 @@ types:
     - isHidden: Maybe Bool
     - frequencyType: Maybe OfferFrequency
     - maxApplyCount: Maybe Int
+    - cashbackRedeemWindowInHours: Maybe Int
     - showMilestoneCard: Maybe Bool
     - fixedPriceIncludedCharges: Maybe [Text]
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
@@ -127,6 +129,7 @@ types:
     - isHidden: Maybe Bool
     - frequencyType: Maybe OfferFrequency
     - maxApplyCount: Maybe Int
+    - cashbackRedeemWindowInHours: Maybe Int
     - showMilestoneCard: Maybe Bool
     - fixedPriceIncludedCharges: "Maybe [!Text]"
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
