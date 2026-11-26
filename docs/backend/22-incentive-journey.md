@@ -102,7 +102,7 @@ Bulk audit (provider): BulkUserCohortMappingRun
 | vehicleCategory, serviceTierType | Maybe | ride must match if set |
 | rewardType | `MilestoneRewardType` | |
 | rewardValue, rewardExpirationAt | Maybe Int | Coins/Cash/MG fallback; SWO: % and daysValidFor |
-| rewardMetadata | Maybe JSON | SWO `{serviceName, waiveOffMode}`; NetOff slabs (`mgAmountSlabs`, optional `mgAmountSlabsFromValueUnit` `Minutes`\|`Hours`, `percentSlabs`, …). Non-empty `mgAmountSlabs` preferred over static `rewardValue`. Calc always in online **minutes** (`Hours` → `fromValue*60` at resolve). |
+| rewardMetadata | Maybe JSON | SWO `{serviceName, waiveOffMode}`; NetOff slabs (`mgAmountSlabs`, optional `mgAmountSlabsFromValueUnit` `Minutes`\|`Hours`, `percentSlabs`, …). Non-empty `mgAmountSlabs` preferred over static `rewardValue`. Calc always in online **minutes** (`Hours` → `fromValue*60` at resolve). **Dashboard `PUT /milestone/update`**: omit/null keeps stored metadata; send a full JSON object to replace (avoids silent NetOff slab wipe → 100% settle). Condition/rewardType unchanged; already-settled stats are not recomputed. |
 | timeBounds | Maybe TimeBound | ride peak filter **or** online-minutes / in-out metric slice |
 
 **Enums**
@@ -170,7 +170,7 @@ Domain must call SharedLogic entrypoints that use BT policy (no raw `"rrAccepted
 
 **Full bag:** period ride counters Redis `ij:metricBag:ride:…` + campaign `ij:bm:…`. Progressive merge with `stats.currentMetrics` keeps counts already synced to stats when Redis is wiped. Tick sync (under stats-row lock): for in-window counts, set `*InsideTimebound = max(existing, ij:bm)` (idempotent; no consumer debounce). Outside-window / Redis miss still applies the Kafka delta. (`rrReceived` may batch Kafka publishes; Accept/cancel flush pending.)
 
-**App HTTP (cancel / accept / receive / online):** `bumpCampaignBehaviorMetric` only (Redis INCR + detailed tick with `metricName`). Do not also publish a bare action-only tick. Attribution policy lives in behaviour-tracker (`CampaignCancel` / `CampaignQuote` / `CampaignOnline`); wire names are typed in `CampaignNames` (`campaignMetricText` / `campaignTickActionText`) — call sites must not hardcode metric/action string literals. Cancel bumps are gated by fault/`wouldBump` for **all** sources: `dxCancel` = driver cancel when driver metrics would bump; **`dafCancel` = driver-at-fault only** (rider cancel + customer-at-fault → **no** campaign bump; rider cancel + driver-at-fault → `dafCancel`). Quote Accept → `SharedLogic.IncentiveJourney.recordQuoteResponseAndCampaignMetrics` (city `bt:` + campaign `rrAccepted`; lives in IJ not DriverPool to avoid an import cycle). SRD / silent assign receive → `quoteReceiveBump`. Online session publish → `onlineMinutesBump`. Membership lists are **nubbed by cjmId**. **No `ij:bm:once` keys** — `rrReceived` counts **each SRD batch send** (same `searchTry` in a later batch → +1); accept/cancel single-count via domain gates (`AlreadyAccepted` / cancellable / `setInactiveBySTId` after silent assign). **`ij:bm` INCRBY is primary-only** — dual `INCRBY` via `runInMultiCloudRedisWrite` doubles counts when local secondary is another node of the same cluster (`30001`/`30002`). Accept/cancel also publish an `rrReceived` floor-sync tick so stats catch up to Redis. Derived rates capped at 100%.
+**App HTTP (cancel / accept / receive / online):** `bumpCampaignBehaviorMetric` only (Redis INCR + detailed tick with `metricName`). Do not also publish a bare action-only tick. Attribution policy lives in behaviour-tracker (`CampaignCancel` / `CampaignQuote` / `CampaignOnline`); wire names are typed in `CampaignNames` (`campaignMetricText` / `campaignTickActionText`) — call sites must not hardcode metric/action string literals. Campaign cancel bumps are **independent** (both may fire on one event): **`dxCancel`** = cancelled by driver **and** `atFault = DriverAtFault`; **`dafCancel`** = `atFault = DriverAtFault` **and** fault JsonLogic `bailableCancel` is not true (canceller may be driver, rider, or other). Example: driver cancel + DAF + bailableCancel=false → both counters. City cancel-rate / score paths (`wouldBump` / matrix) are unchanged. Quote Accept → `SharedLogic.IncentiveJourney.recordQuoteResponseAndCampaignMetrics` (city `bt:` + campaign `rrAccepted`; lives in IJ not DriverPool to avoid an import cycle). SRD / silent assign receive → `quoteReceiveBump`. Online session publish → `onlineMinutesBump`. Membership lists are **nubbed by cjmId**. **No `ij:bm:once` keys** — `rrReceived` counts **each SRD batch send** (same `searchTry` in a later batch → +1); accept/cancel single-count via domain gates (`AlreadyAccepted` / cancellable / `setInactiveBySTId` after silent assign). **`ij:bm` INCRBY is primary-only** — dual `INCRBY` via `runInMultiCloudRedisWrite` doubles counts when local secondary is another node of the same cluster (`30001`/`30002`). Accept/cancel also publish an `rrReceived` floor-sync tick so stats catch up to Redis. Derived rates capped at 100%.
 
 **Stats UI fields:**
 - `currentValue` — legacy single int from `conditionType` (progress bar fallback).
@@ -187,6 +187,8 @@ Domain must call SharedLogic entrypoints that use BT policy (no raw `"rrAccepted
 **Per CJM** (not journey template): `controlFeatures` JSON (cancel allow, auto-assign, pooling priority). NetOff MG amounts live on milestone / streak **`rewardMetadata`** slabs + optional `rewardValue`, not a separate `cjm.mgAmount` column.
 
 **NetOff milestone:** `rewardType = NetOffEarnings` → always deferred. Mid-period: accumulate earnings into `currentMetrics` (`earningInsideTimebound` / `earningOutsideTimebound`) + behaviour sync. After period closes: settle computes `max(0, (MG − earnings) * slabPercent / 100)` and dispatches Cash. MG amount from `mgAmountSlabs` uses period `onlineMinutes` (including open-session minutes banked on the list settle fork before settle).
+
+**NetOff earnings base (campaign-level):** ride-end nets from final fare with **toll always kept**. Parking is subtracted unless CJM `streakEndRewardMetadata.includeExtraCharges` is **`true`** (default **`false`**). This flag is **CJM metadata**, not milestone `rewardMetadata` — one setting applies to all NetOff accumulation under that campaign (milestone + streak).
 
 **`slabPercent` (multi-slab):** for each `percentSlabs[]` entry, look up `metric` in `currentMetrics` (e.g. `acceptanceRate`, `cancellationRate`, `ridesCompleted`), pick that rule’s % from its ladder (`highest fromValue ≤ metric`). Do the same for `violationPercentSlabs` on the sum of `violationMetrics` (default `dxCancel`+`dafCancel`). **Final % = minimum of those rule %s** (most restrictive wins). No percent/violation slabs configured → 100%. `ridesCompleted` needs no extra backend field — same generic `percentSlabs` path; omit it in local `03` so closed-day seed (`ridesCompleted: 0`) does not zero payout.
 
@@ -218,7 +220,8 @@ Auto-enroll by merchant/city/(optional) `vehicleCategory` (`null` = all categori
 | condition* snapshot, currentValue | legacy single progress int |
 | currentMetrics | Maybe JSON period bag (ride + behaviour + NetOff earnings / rates) |
 | status | see §5 |
-| rewardType, rewardValue | awarded amount when Completed / pending |
+| rewardType, rewardValue | rewardType + configured/legacy awarded snapshot |
+| rewardedAmount | Amount actually given (Coins/Cash/NetOff payout, incl. pending NetOff). Null for SWO / unset. Streak-end not stored here yet. |
 
 Unique: `(personId, cohortJourneyMappingId, milestoneId, periodKey)`.
 
@@ -256,7 +259,7 @@ No other Beam tables are defined in this library. Side effects touch **external*
 | Subscription waive | Plan / subscription waive APIs | From SWO metadata |
 | Special locations | Special-location master | UI name resolve; ride pickup/drop ids from booking area |
 | S3 | `AWS.S3` | Bulk CSV store + job download |
-| Allocator scheduler | `BulkUserCohortMappingUpload` job | Chunked UCM insert |
+| Allocator scheduler | `BulkUserCohortMappingUpload` job | Chunked UCM assign / unassign |
 | Kafka ride events | `kafka-consumers` RideEnded | Driver eval trigger |
 | Person / vehicle | Driver Person + Vehicle | Assignment resolution (city, category) |
 | TransporterConfig / RiderConfig | City config | `timeDiffFromUtc` |
@@ -287,7 +290,7 @@ Dashboard waiveOff ────────────────────�
 
 - **Terminal for sequencing:** `Completed | Rewarded | WaivedOff | RewardPending | Disqualified`
 - **Streak-end satisfied:** same set
-- **Eval persist mapping:** progress → `InProgress`; awaiting payout → `RewardPending`; success → `Completed` (+ `rewardValue`); waive → `WaivedOff`
+- **Eval persist mapping:** progress → `InProgress`; awaiting payout → `RewardPending`; success → `Completed` (+ `rewardValue` / `rewardedAmount` for Coins/Cash/NetOff; SWO leaves `rewardedAmount` null); waive → `WaivedOff`
 - `RewardPending`: no more delta on that milestone; later rides retry award; after retry, ride **can** count on the next milestone
 
 ---
@@ -300,7 +303,8 @@ Dashboard waiveOff ────────────────────�
 4. `POST /cohortJourney/create` — CJM (`startDate`, `streakRange`, optional streak-end)  
 5. Assign:
    - `POST /assign` — single UCM  
-   - `POST /assign/bulkFromS3` — CSV (provider)  
+   - `POST /assign/bulkFromS3` — CSV assign (provider)
+   - `POST /unassign/bulkFromS3` — CSV unassign (provider)  
    - `POST /autoApplyCohort/create` — city/vehicle (provider)  
 6. Ops: list / assignments / stats history / `POST /stats/waiveOff` / `PUT /cohortJourney/update`
 
@@ -457,7 +461,7 @@ Driver `mbOnMilestoneCompleted` → completed overlay. Waive path sends waived o
 | Kind | Behavior | On skip |
 |------|----------|---------|
 | `Coins` | `Coins.awardJourneyMilestoneCoins` | — |
-| `Cash` / NetOff→Cash | **Prefer wallet** when `driverWalletConfig.enableDriverWallet` **and** `finance_account_config.transfer_in_enabled` (DRIVER Liability): `createWalletEntryDelta` with ref `IncentiveJourneyCash` (same as other wallet credits). Else **fallback** bank/UPI payout order (`INCENTIVE_JOURNEY_CASHBACK`). Lock `IncentiveJourneyCashLock:{referenceId}`. Local NY Bangalore: `local-testing-data/dynamic-offer-driver-app.sql` §14 (S3 sync often wallet-off / missing finance class). | Wallet path: no VPA needed. Payout fallback: no verified VPA → `AwardSkipped` → `RewardPending` |
+| `Cash` / NetOff | **Prefer wallet** when `driverWalletConfig.enableDriverWallet` **and** `finance_account_config.transfer_in_enabled` (DRIVER Liability): `createWalletEntryDelta` with ref `IncentiveBonus` (Cash) or `MinimumGuaranteeBonus` (NetOff). Else **fallback** bank/UPI payout order (`INCENTIVE_JOURNEY_CASHBACK`). Lock `IncentiveJourneyCashLock:{referenceId}`. Local NY Bangalore: `local-testing-data/dynamic-offer-driver-app.sql` §14 (S3 sync often wallet-off / missing finance class). | Wallet path: no VPA needed. Payout fallback: no verified VPA → `AwardSkipped` → `RewardPending` |
 | `SubscriptionWaiveOff` | Plan waive from `%` / `daysValidFor` / `{serviceName, waiveOffMode}` | Invalid metadata → skip/log |
 | `NoReward` | `Awarded 0` | — |
 | `Coupons` / `WalletMoney` / `PoolingPriority` | Logged deferred | `AwardSkipped` |
@@ -510,7 +514,7 @@ Peak windows are **not** in the period key. Eval: `startDate <= t < exclusiveEnd
 2. Full `isStreakEndEligible`: **every** milestone satisfied for **every** period key in `listPeriodKeysInStreak`.  
 3. Dispatch streak-end reward with campaign key above.
 
-**NetOff streak-end** converts to **Cash** before dispatch (classic full-streak or `periodDays` slices share the same math). For each period in scope: `delta = MG − earnings`; if `delta > 0` apply that row’s `slabPercent` (`delta * pct / 100`); if `delta ≤ 0` then **`considerExtraEarning`** in `streakEndRewardMetadata` (default **`true`**): keep the raw negative (reduces the sum); when **`false`**, contribute **0** so over-earning days do not cut payout. **Ops can toggle** it on create/update via `streakEndRewardMetadata.considerExtraEarning` (send the full metadata JSON on update — omit leaves existing metadata unchanged). Cash = `max(0, sum of row contributions)`. Days with **no stats row are skipped**; **`InProgress` NetOff rows still count** (same idea as daily NetOff settle). Non-NetOff streak rewards still require every milestone terminal for every day in scope. Raw `NetOffEarnings` is never sent to the driver dispatcher. Periodized slices pay only after exclusive slice end (award path + inspect). Ops `streakEnd/inspect` with `trigger=true`: periodized slices wait for exclusive slice end (`SliceNotClosed` while open); classic **NetOff** waits for exclusive `computeStreakEndDate` (same verdict); classic fixed Cash/Coins stay `ReadyToAward` on the last period day once milestones qualify. List settle watermark (`ij:settle:done`) does not advance past a streak `AwardSkipped` with positive expected payout (same idea as deferred `RewardPending`). **NoReward** milestones: bag-eval marks **`Completed` (0)** when the condition is met (fulfillment signal for UI / non-NetOff streak gates).
+**NetOff streak-end** converts to **Cash** before dispatch (classic full-streak or `periodDays` slices share the same math). For each period in scope: `delta = MG − earnings`; if `delta > 0` apply that row’s `slabPercent` (`delta * pct / 100`); if `delta ≤ 0` then **`considerExtraEarning`** in `streakEndRewardMetadata` (default **`true`**): keep the raw negative (reduces the sum); when **`false`**, contribute **0** so over-earning days do not cut payout. **Ops can toggle** it on create/update via `streakEndRewardMetadata.considerExtraEarning` (send the full metadata JSON on update — omit leaves existing metadata unchanged). **`includeExtraCharges`** (same JSON, default **`false`**) controls whether parking stays in the period earnings bag (toll always in); not a streak-only math toggle — it applies at ride-end accumulation for the whole CJM. Cash = `max(0, sum of row contributions)`. Days with **no stats row are skipped**; **`InProgress` NetOff rows still count** (same idea as daily NetOff settle). Non-NetOff streak rewards still require every milestone terminal for every day in scope. Raw `NetOffEarnings` is never sent to the driver dispatcher. Periodized slices pay only after exclusive slice end (award path + inspect). Ops `streakEnd/inspect` with `trigger=true`: periodized slices wait for exclusive slice end (`SliceNotClosed` while open); classic **NetOff** waits for exclusive `computeStreakEndDate` (same verdict); classic fixed Cash/Coins stay `ReadyToAward` on the last period day once milestones qualify. List settle watermark (`ij:settle:done`) does not advance past a streak `AwardSkipped` with positive expected payout (same idea as deferred `RewardPending`). **NoReward** milestones: bag-eval marks **`Completed` (0)** when the condition is met (fulfillment signal for UI / non-NetOff streak gates).
 
 Waive of mid-streak milestones still counts toward satisfaction once all periods are done.
 
@@ -542,6 +546,8 @@ Waive of mid-streak milestones still counts toward satisfaction once all periods
 | GET | `/autoApplyCohort/list` |
 | POST | `/assign/bulkFromS3` |
 | GET | `/assign/bulkFromS3/list` |
+| POST | `/unassign/bulkFromS3` |
+| GET | `/unassign/bulkFromS3/list` |
 
 Auth: ApiAuthV2. Capability: `system-config.coins.read` / `.write`.
 
@@ -568,12 +574,13 @@ GET .../incentive/journey/history?date&limit&offset
 ```
 
 - **List:** **active-window** enabled CJMs for the person’s memberships (includes **Pending OptIn** invites); per milestone `currentValue`/`status` for current `periodKey` (missing stats → `NotStarted`). Additive fields: `campaignUserLinkType`, `optInStatus`, `optInPeriod` (from CJM), `optedInAt`, `validTill` (for POST `/optIn`). List lazy-clears period-stale Daily/Weekly OptIn → `Pending` again. Eval/settle require **period-active** OptIn. Active before inactive ordering helpers in `Display.hs`.  
-- **History:** stats / synthesized rows for the requested date’s period keys. Includes **`periodEndExclusive`** (city-local exclusive end). Monthly ends use **campaign `startDate` clip steps** (same as settlement) — not `anchor + 1 month` (wrong for 29–31 starts after the first period). Dashboard **`/stats/history/{driverId|personId}`** exposes the same field for Control Center.  
+- **History:** stats / synthesized rows for the requested date’s period keys. Uses **memberships** (Assigned + Pending OptIn), not period-active-only assignments — missed days with no stats synthesize **`NotStarted`** for OptIn the same as Assigned. Includes **`periodEndExclusive`** (city-local exclusive end). Monthly ends use **campaign `startDate` clip steps** (same as settlement). Dashboard **`/stats/history/{driverId|personId}`** exposes the same field for Control Center.  
 - Special-location ids resolved to names when `findSpecialLocationNameById` is wired.
 - **Target for UI (no stats column):** both list and history return milestone `evaluation` (`Maybe Value`, same JSON style as `currentMetrics`).
   - Simple milestones: `evaluation = null`, use `conditionValue` as today.
   - JSONLogic: `evaluation = { "logic": … }`; progress vars in `currentMetrics`. App compares bag vars to the logic tree (or shows `name`/`description` as human copy).
-  - **MG ladder only:** `mgSlabs` (`Maybe { slabs: [{fromValue, amount}], fromValueUnit: Minutes|Hours }`) — extracted from `rewardMetadata.mgAmountSlabs` when non-empty. Full `rewardMetadata` (percent/violation slabs) is **not** sent on driver list/history.
+  - **Typed NetOff meta:** `rewardMetadata` (`Maybe MilestoneRewardMeta`) — `mgAmountSlabs`, `mgAmountSlabsFromValueUnit`, `percentSlabs`, `violationPercentSlabs`, `violationMetrics`, `includeEarningsAllDay`. Omitted when empty / SWO-only JSON (keeps Coins rows light). SWO still uses `subscriptionWaiveOff`.
+  - **Streak-end config (CJM, zero extra I/O):** **List** returns `streakEndRewardType` / `streakEndRewardValue` / typed `streakEndRewardMetadata` / `streakEndSubscriptionWaiveOff` on the **journey** item. **History** does **not** repeat those on every milestone/date row — instead `IncentiveJourneyHistoryRes.campaigns[]` has one entry per CJM on the page (join via `cohortJourneyMappingId`). History rows stay date-scoped milestone progress. Null/empty when streak-end is not configured.
 
 Example list/history milestone fragment (JSONLogic):
 
@@ -601,20 +608,26 @@ Dashboard + UI share `ServiceHandle` (cache clears, journey/milestone loaders, w
 
 ---
 
-## 12. Bulk assign from S3 (provider)
+## 12. Bulk assign / unassign from S3 (provider)
 
-**Multipart** `BulkAssignUserCohortFromS3Req`: `file` (CSV tmp), `s3FilePath` (object key only), `scheduledAt` (required UTC ≥ now), optional `batchSize` (default 500, max 2000), `rescheduleDelaySeconds` (default 2).
+**Multipart** `BulkAssignUserCohortFromS3Req` (shared): `file` (CSV tmp), `s3FilePath` (object key only), `scheduledAt` (required UTC ≥ now), optional `batchSize` (default 500, max 2000), `rescheduleDelaySeconds` (default 2).
 
-**CSV headers:** `userId,cohortMappingId,validTill,enabled`  
+| API | CSV headers | Per-row action |
+|-----|-------------|----------------|
+| `POST /assign/bulkFromS3` | `userId,cohortMappingId,validTill,enabled` | `insertUserCohortMappingIgnoringConflict` |
+| `POST /unassign/bulkFromS3` | `userId,cohortMappingId` | `disableUserCohortMapping` + clear IJCampaign tag / AA (same as single unassign) |
+
 (`cohortMappingId` = `cohort_journey_mapping.id`)
 
-**Flow**
+**Flow** (same job type `BulkUserCohortMappingUpload`; `operationType` on run row + job data = `Assign` \| `Unassign`)
 
-1. `putBulkAssignCsv` → S3; insert `bulk_user_cohort_mapping_run` (`Scheduled`); `scheduleBulkUpload` → Allocator `BulkUserCohortMappingUpload` at `scheduledAt` with `attemptCount=1`.  
-2. Job: `S3.get` full CSV; parse; process `[offset, offset+batchSize)`; `insertUserCohortMappingIgnoringConflict`; clear assignment cache for parsed users; progress update.  
+1. `putBulkAssignCsv` → S3; insert `bulk_user_cohort_mapping_run` (`Scheduled`, `operationType`); `scheduleBulkUpload` → Allocator job at `scheduledAt` with `attemptCount=1`.  
+2. Job: `S3.get` full CSV; parse by op; process `[offset, offset+batchSize)`; clear assignment cache once per distinct `userId` in the chunk; progress update.  
+   - Assign: no person lookup; insert ignoring conflict.  
+   - Unassign: no person/merchant validation per row (same as assign); disable UCM + `clearMgOptedInOnDriverInfo` (+ AA reconcile when tag matched).  
 3. More rows → `createJobIn` next chunk (`attemptCount` reset to 1); else `Succeeded`.  
 4. Failures: app-level try/catch, max 5 attempts; CSV parse / S3 NoSuchKey non-retryable → `Failed` + `errorMessage`. Keep job **off** RedisBased `jobRetryOnExceptionMap`.  
-5. List API reads run table only (not Redis job keys).
+5. List APIs filter by `operationType` (`Assign` list includes legacy NULL rows).
 
 S3 get uses AWS CLI (`aws s3api get-object`); stderr must be captured for diagnosis.
 

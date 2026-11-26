@@ -7,9 +7,7 @@
 
 -- | Campaign cancel → ij:bm metric attribution (Incentive Journey).
 -- Pure policy only: which Redis metric / BehaviourMetricTick action to bump.
--- Callers (cancellation orchestrator) still own:
---   * 'wouldBump' gates (fault / cancel-rate matrix)
---   * membership-scoped Redis incr + Kafka tick (driver-app IJ wiring)
+-- Callers (cancellation orchestrator) still own membership-scoped Redis incr + Kafka tick.
 --
 -- Keep this next to 'CampaignCounters' so cancel campaign behaviour lives in the
 -- behaviour-tracker package, not in Beckn/UI cancel handlers.
@@ -19,7 +17,7 @@ module Lib.BehaviorTracker.CampaignCancel
     driverCancelBump,
     customerCancelBump,
     otherCancelBump,
-    resolveCampaignCancelBump,
+    resolveCampaignCancelBumps,
   )
 where
 
@@ -35,7 +33,7 @@ import Lib.BehaviorTracker.CampaignNames
 data CampaignCancelSource
   = CancelByDriver
   | CancelByCustomer
-  | -- | Merchant / allocator / application / fleet / … when metrics would bump.
+  | -- | Merchant / allocator / application / fleet / …
     CancelByOther
   deriving (Eq, Show, Generic)
 
@@ -54,7 +52,7 @@ driverCancelBump =
       actionType = campaignTickActionText RideCancellation
     }
 
--- | Rider pressed cancel but driver is at fault (wouldBump) → dafCancel.
+-- | Rider pressed cancel + DAF → dafCancel tick action.
 customerCancelBump :: CampaignCancelBump
 customerCancelBump =
   CampaignCancelBump
@@ -62,7 +60,7 @@ customerCancelBump =
       actionType = campaignTickActionText CustomerCancellation
     }
 
--- | Merchant / allocator / … → dafCancel with RIDE_CANCELLATION tick (same as prior behaviour).
+-- | Driver / merchant / allocator / … + DAF → dafCancel with RIDE_CANCELLATION tick.
 otherCancelBump :: CampaignCancelBump
 otherCancelBump =
   CampaignCancelBump
@@ -70,22 +68,30 @@ otherCancelBump =
       actionType = campaignTickActionText RideCancellation
     }
 
--- | Resolve campaign cancel bump from source + whether driver cancel metrics would bump.
+-- | Independent campaign cancel bumps (0–2 per event). Both may fire together.
 --
---   * ByDriver + wouldBump → dxCancel / RIDE_CANCELLATION
---   * ByCustomer + wouldBump → dafCancel / CUSTOMER_CANCELLATION
---     (daf = driver-at-fault only; customer-at-fault rider cancel → no bump)
---   * Other + wouldBump → dafCancel / RIDE_CANCELLATION
---   * Otherwise → Nothing (no campaign bump)
-resolveCampaignCancelBump :: CampaignCancelSource -> Bool -> Maybe CampaignCancelBump
-resolveCampaignCancelBump source wouldBump =
-  case source of
-    CancelByDriver
-      | wouldBump -> Just driverCancelBump
-      | otherwise -> Nothing
-    CancelByCustomer
-      | wouldBump -> Just customerCancelBump
-      | otherwise -> Nothing
-    CancelByOther
-      | wouldBump -> Just otherCancelBump
-      | otherwise -> Nothing
+--   * dxCancel  — cancelled by driver AND driver-at-fault verdict
+--   * dafCancel — driver-at-fault verdict AND not bailableCancel
+--                 (canceller may be driver, rider, or other; flag from fault JsonLogic)
+--
+-- Example: driver cancel + DAF + bailableCancel=false → [dxCancel, dafCancel].
+resolveCampaignCancelBumps ::
+  CampaignCancelSource ->
+  Bool -> -- isDriverAtFault
+  Bool -> -- bailableCancel
+  [CampaignCancelBump]
+resolveCampaignCancelBumps source isDriverAtFault bailableCancel =
+  let dx =
+        [ driverCancelBump
+          | source == CancelByDriver,
+            isDriverAtFault
+        ]
+      dafBump = case source of
+        CancelByCustomer -> customerCancelBump
+        _ -> otherCancelBump
+      daf =
+        [ dafBump
+          | isDriverAtFault,
+            not bailableCancel
+        ]
+   in dx <> daf

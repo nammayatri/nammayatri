@@ -38,3 +38,8 @@ ALTER TABLE atlas_driver_offer_bpp.incentive_journey_stats ADD COLUMN current_me
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.incentive_journey_stats ADD COLUMN campaign_user_link_type text  default NULL;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.incentive_journey_stats ADD COLUMN rewarded_amount integer  default NULL;

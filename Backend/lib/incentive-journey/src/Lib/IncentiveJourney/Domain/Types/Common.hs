@@ -26,8 +26,8 @@ data MilestoneRewardType
   | SubscriptionWaiveOff
   | PoolingPriority
   | NoReward
-  | -- | Cash-like: payout = max(0, (rewardValue - earningInsideTimebound) * slabPercent / 100).
-    -- rewardValue = guarantee amount (₹). slabPercent from rewardMetadata percentSlabs.
+  | -- | Cash-like: payout = max(0, (MG - earnings) * slabPercent / 100).
+    -- MG from rewardMetadata.mgAmountSlabs (else rewardValue). Final paid amount → stats.rewardedAmount.
     NetOffEarnings
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
