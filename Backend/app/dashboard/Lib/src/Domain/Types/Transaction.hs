@@ -64,6 +64,8 @@ data Endpoint uat
   | DashboardUserMobileChangeByAdmin
   | DashboardUserRoleAssign
   | DashboardTwoFactorExemptChange
+  | DashboardUserForcePasswordReset
+  | DashboardUserResetPasswordViaEmail
   | UnknownEndpoint
   deriving (Eq, Ord, Generic)
 
@@ -90,4 +92,6 @@ instance Show uat => Text.Show.Show (Endpoint uat) where
     DashboardUserMobileChangeByAdmin -> "DASHBOARD_USER/MOBILE_CHANGE_BY_ADMIN"
     DashboardUserRoleAssign -> "DASHBOARD_USER/ROLE_ASSIGN"
     DashboardTwoFactorExemptChange -> "DASHBOARD_USER/TWO_FACTOR_EXEMPT_CHANGE"
+    DashboardUserForcePasswordReset -> "DASHBOARD_USER/FORCE_PASSWORD_RESET"
+    DashboardUserResetPasswordViaEmail -> "DASHBOARD_USER/RESET_PASSWORD_VIA_EMAIL"
     UnknownEndpoint -> "UNKNOWN_ENDPOINT"

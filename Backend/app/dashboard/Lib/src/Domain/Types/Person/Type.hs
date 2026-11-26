@@ -47,6 +47,9 @@ data PersonE e = Person
     -- | Set when an admin assigns a password. While True the credential may only be
     -- used to set a new password, never to obtain a session.
     forcePasswordChange :: Maybe Bool,
+    -- | Set by the super-admin force reset: the new password must be set through the emailed
+    -- reset link (not with the current password). Admin Change Password leaves it unset.
+    forcePasswordResetViaEmail :: Maybe Bool,
     -- | Durable record of the merchant this person was provisioned under. Written once at
     -- creation and never updated, so it survives access-row changes. Cross-merchant admin
     -- guards read this rather than counting merchant_access rows, which any admin can delete.

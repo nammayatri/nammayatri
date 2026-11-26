@@ -165,6 +165,8 @@ data AppCfg = AppCfg
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
+    controlCentreUrl :: Maybe Text,
     -- Dashboard routes this server now serves directly that are not part of the
     -- login tree: the internal-auth probe, the Exotel heartbeat, and the CAC shim.
     internalAuthAPIKey :: Text,
@@ -324,6 +326,8 @@ data AppEnv = AppEnv
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
+    controlCentreUrl :: Maybe Text,
     internalAuthAPIKey :: Text,
     internalAuthAPIOldKeys :: [Text],
     exotelToken :: Text,

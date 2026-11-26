@@ -177,6 +177,8 @@ data AppCfg = AppCfg
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
+    controlCentreUrl :: Maybe Text,
     -- Opt-in second connection to atlas_dashboard. Absent = this server never
     -- enters runInDashboardDb and behaves exactly as before.
     esqDashboardDBCfg :: Maybe EsqDBConfig,
@@ -321,6 +323,8 @@ data AppEnv = AppEnv
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
+    controlCentreUrl :: Maybe Text,
     storeRidesTimeLimit :: Int,
     signingKey :: PrivateKey,
     signatureExpiry :: Seconds,

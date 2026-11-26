@@ -81,7 +81,7 @@ data ChangeMerchantEnableStateReq = ChangeMerchantEnableStateReq
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
 createMerchantWithAdmin ::
-  (BeamFlow m r, EncFlow m r, HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]], HasFlowEnv m r '["enforceStrongPasswordPolicy" ::: Bool]) =>
+  (BeamFlow m r, EncFlow m r, HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]]) =>
   TokenInfo ->
   CreateMerchantWithAdminReq ->
   m AP.PersonAPIEntity
@@ -91,9 +91,7 @@ createMerchantWithAdmin _tokenInfo req = do
   whenJust mbExistingMerchant $ \_ -> throwError (MerchantAlreadyExist req.shortId)
   unlessM (isNothing <$> QP.findByEmail req.adminEmail) $ throwError (InvalidRequest "Email already registered")
   unlessM (isNothing <$> QP.findByMobileNumber req.adminMobileNumber req.adminMobileCountryCode) $ throwError (InvalidRequest "Phone already registered")
-  enforceStrongPasswordPolicy <- asks (.enforceStrongPasswordPolicy)
-  when enforceStrongPasswordPolicy $
-    DPerson.validateStrongPassword req.adminPassword
+  DPerson.validateStrongPassword req.adminPassword
   role <- QRole.findByName "MERCHANT_ADMIN" >>= fromMaybeM (RoleDoesNotExist "MERCHANT_ADMIN")
   -- Merchant first: the admin being created belongs to the merchant being created, not to the
   -- caller's merchant, so person.merchantId needs the new merchant's id.
@@ -201,7 +199,7 @@ listMerchants _ mbLimit mbOffset mbShortId = do
   pure ListMerchantResp {list = list, summary = Summary {totalCount = 10000, count = length list}}
 
 createUserForMerchant ::
-  (BeamFlow m r, EncFlow m r, CoreMetrics m, HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]], HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["merchantUserAccountNumber" ::: Int], HasFlowEnv m r '["enforceStrongPasswordPolicy" ::: Bool]) =>
+  (BeamFlow m r, EncFlow m r, CoreMetrics m, HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]], HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["merchantUserAccountNumber" ::: Int]) =>
   TokenInfo ->
   DPerson.CreatePersonReq ->
   m DPerson.CreatePersonRes
@@ -243,6 +241,7 @@ buildPersonCreateReq req role merchantId = do
         dashboardType = fromMaybe SP.DEFAULT_DASHBOARD req.dashboardType,
         passwordUpdatedAt = Just now,
         forcePasswordChange = Nothing,
+        forcePasswordResetViaEmail = Nothing,
         merchantId = Just merchantId,
         approvedBy = Nothing,
         rejectedBy = Nothing,
