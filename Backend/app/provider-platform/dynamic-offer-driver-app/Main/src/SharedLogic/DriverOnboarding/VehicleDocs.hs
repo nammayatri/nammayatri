@@ -394,7 +394,11 @@ fetchProcessedVehicleDocumentsWithRC entityImagesInfo allDocumentVerificationCon
         mbCommonDoc <-
           if docType `Set.member` SDO.domainTableDocumentTypes
             then pure Nothing
-            else QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType (maybe (QCommonDocExtra.OwnedByRc rcId) (`QCommonDocExtra.OwnedByDriverAndRc` rcId) mbPersonId) docType
+            else do
+              let findDocByOwner owner = QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType owner docType
+              -- rcId is a vehicle linked to this person. Its documents can be owned by someone else, such as the fleet owner who uploaded them.
+              maybe (pure Nothing) (findDocByOwner . (`QCommonDocExtra.OwnedByDriverAndRc` rcId)) mbPersonId
+                |<|>| findDocByOwner (QCommonDocExtra.OwnedByRc rcId)
         let mbCommonDocData = mbCommonDoc <&> renderCommonDocumentData . (.documentData)
         (mbStatus, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbMetadata, mbProcessedDocumentId) <- getProcessedVehicleDocuments entityImagesInfo docType processedVehicle (Just rcImagesInfo) mbCommonDoc
         case mbStatus of
