@@ -52,6 +52,7 @@ import qualified API.Types.ProviderPlatform.Management.Person as CommonPerson
 import qualified Dashboard.Common as CommonDashboard
 import Data.List (groupBy, nub, sortOn)
 import qualified Data.Text as T
+import qualified "lib-dashboard" Domain.Action.Dashboard.Person as DDashboardPersonAction
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DRegistration
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
 import qualified Domain.Types.MerchantPair as Fields
@@ -478,8 +479,21 @@ listMerchantScopedPersons merchantShortId city mbSearchStringRaw mbLimit mbOffse
 -- with nothing written on either side. Only an infrastructure failure between
 -- the two writes can still orphan a person, which no ordering can prevent
 -- without a distributed transaction.
-assertOperatorRegistrable :: RegistrationFlow m r => Text -> Maybe Text -> Text -> Text -> Maybe Text -> m ()
-assertOperatorRegistrable merchantShortId mbEmail mobileNumber mobileCountryCode mbRoleId = runInDashboardDb $ do
+-- | Every check operator registration makes, with nothing written, so a failure (including a
+-- password that breaks the strong-password policy) never leaves a half-registered operator.
+assertOperatorRegistrable ::
+  (RegistrationFlow m r) =>
+  Text ->
+  Maybe Text ->
+  Text ->
+  Text ->
+  Maybe Text ->
+  Maybe Text ->
+  m ()
+assertOperatorRegistrable merchantShortId mbEmail mobileNumber mobileCountryCode mbRoleId mbPassword = runInDashboardDb $ do
+  -- Same strong-password rules as every other flow that sets a dashboard password; the password is
+  -- optional (an operator may sign up for OTP login only), so it is checked only when given.
+  whenJust mbPassword DDashboardPersonAction.validateStrongPassword
   existing <- QDashboardPerson.findByEmailOrMobile mbEmail mobileNumber mobileCountryCode
   unless (null existing) $
     throwError (InvalidRequest "Phone or Email already registered")

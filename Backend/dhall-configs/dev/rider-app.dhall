@@ -507,6 +507,7 @@ in  { esqDBCfg
     , totpStepSize = Some +30
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
+    , controlCentreUrl = Some "http://localhost:5173"
     , hedisCfg = hcfg
     , hedisClusterCfgs =
       [ { hedisCloud = common.CloudType.AWS, hedisCloudCfg = hccfg }

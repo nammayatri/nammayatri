@@ -90,7 +90,9 @@ data AppCfg = AppCfg
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
-    twoFaIssuerName :: Text -- Shown as the account name in Google Authenticator / Authy etc.
+    twoFaIssuerName :: Text, -- Shown as the account name in Google Authenticator / Authy etc.
+    -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
+    controlCentreUrl :: Maybe Text
   }
   deriving (Generic, FromDhall)
 
@@ -148,7 +150,8 @@ data AppEnv = AppEnv
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
-    twoFaIssuerName :: Text
+    twoFaIssuerName :: Text,
+    controlCentreUrl :: Maybe Text
   }
   deriving (Generic)
 

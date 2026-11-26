@@ -93,6 +93,7 @@ library
       API.Internal.RiderConsent
       API.Internal.SearchTryPoolStats
       API.Internal.SendEmailOTP
+      API.Internal.SendPasswordResetEmail
       API.Internal.SendSMS
       API.Internal.SendWelcomeEmail
       API.Internal.SpecialLocationList
@@ -371,6 +372,7 @@ library
       Domain.Action.Internal.RiderConsent
       Domain.Action.Internal.SearchTryPoolStats
       Domain.Action.Internal.SendEmailOTP
+      Domain.Action.Internal.SendPasswordResetEmail
       Domain.Action.Internal.SendSMS
       Domain.Action.Internal.SendWelcomeEmail
       Domain.Action.Internal.SharedCabAllocation
