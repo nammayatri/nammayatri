@@ -1,5 +1,4 @@
 {-# LANGUAGE ApplicativeDo #-}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 
 module Domain.Types.Extra.MerchantPaymentMethod
   ( module Domain.Types.Extra.MerchantPaymentMethod,
@@ -46,7 +45,7 @@ paymentInstrumentOptions =
 
 paymentInstrumentTaggedObject :: SumEncoding
 paymentInstrumentTaggedObject =
-  defaultTaggedObject
+  TaggedObject
     { Aeson.tagFieldName = "instrumentType",
       Aeson.contentsFieldName = "instrumentName"
     }

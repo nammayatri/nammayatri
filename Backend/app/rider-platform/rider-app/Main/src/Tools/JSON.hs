@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 
 module Tools.JSON where
 
@@ -30,8 +29,9 @@ fareProductOptions =
 
 fareProductTaggedObject :: SumEncoding
 fareProductTaggedObject =
-  defaultTaggedObject
-    { tagFieldName = "fareProductType"
+  TaggedObject
+    { tagFieldName = "fareProductType",
+      contentsFieldName = contentsFieldName defaultTaggedObject
     }
 
 fareProductConstructorModifier :: String -> String

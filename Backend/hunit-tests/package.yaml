@@ -125,7 +125,6 @@ executables:
         then:
           ghc-options:
             - -Wno-incomplete-uni-patterns
-            - -Wno-incomplete-record-updates
             - -O0
             - -funfolding-use-threshold20
             - -fno-cse
@@ -135,6 +134,5 @@ executables:
         else:
           ghc-options:
             - -Wno-incomplete-uni-patterns
-            - -Wno-incomplete-record-updates
             - -O2
             - -j4
