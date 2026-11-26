@@ -29,6 +29,8 @@ module SharedLogic.IncentiveJourney
     waiveDriverMilestone,
     inspectOrTriggerStreakEndReward,
     retryVerifiedVpaJourneyCashPayouts,
+    clearDriverCampaignMembership,
+    unassignDriverCohortMembership,
     JourneyCashPayoutFlow,
     JourneyRewardDispatchFlow,
   )
@@ -91,6 +93,7 @@ import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourney as 
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourneyMilestone as CQMilestone
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestone as QMilestone
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyStatsExtra as QStatsExtra
+import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMappingExtra as QUCMExtra
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
@@ -352,11 +355,46 @@ mkDriverEvaluateHandle driverId merchantId merchantOpCityId transporterConfig ve
                   milestone
                   journeyMilestones
                   awarded,
-        mbOnMgOptInCleared = Just $ \personId cjmId -> do
-          matched <- MgCampaignSync.clearMgOptedInOnDriverInfo personId cjmId
-          when matched $ FDS.onCampaignMembershipCleared (cast personId) (cast cjmId),
+        mbOnMgOptInCleared = Just clearDriverCampaignMembership,
         buildMetricContext = MetricBag.buildMetricContext
       }
+
+-- | Drop one CJM from IJCampaign tag (+ AA reconcile when the tag matched).
+-- Shared by dashboard/UI ServiceHandle.clearCampaignMembership and bulk unassign.
+clearDriverCampaignMembership ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    EsqDBReplicaFlow m r,
+    Redis.HedisFlow m r,
+    HedisLTSFlowEnv r
+  ) =>
+  Id IJCommon.Person ->
+  Id DCJM.CohortJourneyMapping ->
+  m ()
+clearDriverCampaignMembership personId cjmId = do
+  matched <- MgCampaignSync.clearMgOptedInOnDriverInfo personId cjmId
+  when matched $ FDS.onCampaignMembershipCleared (cast personId) (cast cjmId)
+
+-- | Full unassign DB/tag side effects for one (person, cjm): disable UCM, then
+-- tag/AA cleanup. Assignment cache is intentionally not cleared here — bulk
+-- clears once per distinct person at chunk end (same as bulk assign). Single
+-- dashboard unassign uses Core.unassignUser → handle.clearAssignmentCacheByPersonId.
+unassignDriverCohortMembership ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    EsqDBReplicaFlow m r,
+    Redis.HedisFlow m r,
+    HedisLTSFlowEnv r,
+    IJBeamFlow.BeamFlow m r
+  ) =>
+  Id IJCommon.Person ->
+  Id DCJM.CohortJourneyMapping ->
+  m ()
+unassignDriverCohortMembership personId cjmId = do
+  QUCMExtra.disableUserCohortMapping personId cjmId
+  clearDriverCampaignMembership personId cjmId
 
 -- | Kafka RIDE_EVENTS journey evaluation (not HTTP EndRide).
 evaluateDriverJourney ::
@@ -639,9 +677,8 @@ forkEnsureAssignedCampaignTags driverId =
         staleMemberships = filter (\m -> m.cjmId `notElem` activeCjmIds) memberships
         personId = cast driverId :: Id IJCommon.Person
     -- Drop perks for expired/disabled UCMs still lingering on person tags.
-    forM_ staleMemberships $ \m -> do
-      matched <- MgCampaignSync.clearMgOptedInOnDriverInfo personId (Id m.cjmId)
-      when matched $ FDS.onCampaignMembershipCleared driverId (Id m.cjmId)
+    forM_ staleMemberships $ \m ->
+      clearDriverCampaignMembership personId (Id m.cjmId)
     existingControlsCjmIds <-
       fmap catMaybes $
         forM memberships $ \m -> do
@@ -673,9 +710,8 @@ forkEnsureAssignedCampaignTags driverId =
               -- Outside live window [start, end): do not (re)write; clear leftovers from early/late sync.
               if localNow < cjm.startDate || localNow >= streakEnd
                 then do
-                  when (cjm.id.getId `elem` map (.cjmId) memberships) $ do
-                    matched <- MgCampaignSync.clearMgOptedInOnDriverInfo personId cjm.id
-                    when matched $ FDS.onCampaignMembershipCleared driverId cjm.id
+                  when (cjm.id.getId `elem` map (.cjmId) memberships) $
+                    clearDriverCampaignMembership personId cjm.id
                   pure Nothing
                 else do
                   milestones <- loadJourneyMilestones journey.id
@@ -1011,27 +1047,65 @@ dispatchDriverReward driverId merchantId merchantOpCityId transporterConfig jour
               <> journey.name
           if awarded > 0 then pure (IJ.Awarded awarded) else pure IJ.AwardSkipped
     IJ.Cash ->
-      case spec.rewardValue of
-        Nothing -> do
-          logInfo $ "Journey milestone " <> ctx.milestoneId <> " Cash reward missing rewardValue; skipping"
-          pure IJ.AwardSkipped
-        Just amount | amount <= 0 -> do
-          logInfo $ "Journey milestone " <> ctx.milestoneId <> " Cash reward non-positive; skipping"
-          pure IJ.AwardSkipped
-        Just amount ->
-          awardJourneyCashPayout
-            driverId
-            merchantId
-            merchantOpCityId
-            transporterConfig
-            (milestoneCashReferenceId driverId ctx)
-            amount
+      awardCashOrMgPayout
+        driverId
+        merchantId
+        merchantOpCityId
+        transporterConfig
+        (milestoneCashReferenceId driverId ctx)
+        ("Journey milestone " <> ctx.milestoneId)
+        spec
+        SLFW.walletReferenceIncentiveBonus
+        "Cash"
+    IJ.NetOffEarnings ->
+      awardCashOrMgPayout
+        driverId
+        merchantId
+        merchantOpCityId
+        transporterConfig
+        (milestoneCashReferenceId driverId ctx)
+        ("Journey milestone " <> ctx.milestoneId)
+        spec
+        SLFW.walletReferenceMinimumGuaranteeBonus
+        "NetOffEarnings"
     IJ.SubscriptionWaiveOff ->
       awardJourneySubscriptionWaiveOff driverId ("milestone " <> ctx.milestoneId <> " journey " <> journey.name) spec
     IJ.NoReward -> pure (IJ.Awarded 0)
     otherKind -> do
       logInfo $ show otherKind <> " reward deferred for journey milestone " <> ctx.milestoneId
       pure IJ.AwardSkipped
+
+-- | Cash → IncentiveBonus; NetOff settle/streak payout → MinimumGuaranteeBonus.
+-- Shared by milestone and streak-end; callers pass referenceId + log prefix.
+awardCashOrMgPayout ::
+  JourneyCashPayoutFlow m r =>
+  Id DP.Person ->
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  DTC.TransporterConfig ->
+  Text -> -- referenceId
+  Text -> -- logPrefix
+  IJ.RewardSpec ->
+  Text -> -- walletRef
+  Text -> -- label (Cash | NetOffEarnings)
+  m IJ.AwardResult
+awardCashOrMgPayout driverId merchantId merchantOpCityId transporterConfig referenceId logPrefix spec walletRef label =
+  case spec.rewardValue of
+    Nothing -> do
+      logInfo $ logPrefix <> " " <> label <> " reward missing rewardValue; skipping"
+      pure IJ.AwardSkipped
+    Just amount | amount <= 0 -> do
+      logInfo $ logPrefix <> " " <> label <> " reward non-positive; skipping"
+      pure IJ.AwardSkipped
+    Just amount ->
+      awardJourneyCashPayout
+        driverId
+        merchantId
+        merchantOpCityId
+        transporterConfig
+        referenceId
+        amount
+        walletRef
 
 dispatchDriverStreakEndReward ::
   JourneyRewardDispatchFlow m r =>
@@ -1082,21 +1156,27 @@ dispatchDriverStreakEndReward driverId merchantId merchantOpCityId transporterCo
               <> campaignKey
           if awarded > 0 then pure (IJ.Awarded awarded) else pure IJ.AwardSkipped
     IJ.Cash ->
-      case spec.rewardValue of
-        Nothing -> do
-          logInfo $ "Streak-end Cash reward missing rewardValue journey=" <> journey.id.getId
-          pure IJ.AwardSkipped
-        Just amount | amount <= 0 -> do
-          logInfo $ "Streak-end Cash reward non-positive journey=" <> journey.id.getId
-          pure IJ.AwardSkipped
-        Just amount ->
-          awardJourneyCashPayout
-            driverId
-            merchantId
-            merchantOpCityId
-            transporterConfig
-            (streakCashReferenceId driverId campaignKey)
-            amount
+      awardCashOrMgPayout
+        driverId
+        merchantId
+        merchantOpCityId
+        transporterConfig
+        (streakCashReferenceId driverId campaignKey)
+        ("Streak-end journey=" <> journey.id.getId)
+        spec
+        SLFW.walletReferenceIncentiveBonus
+        "Cash"
+    IJ.NetOffEarnings ->
+      awardCashOrMgPayout
+        driverId
+        merchantId
+        merchantOpCityId
+        transporterConfig
+        (streakCashReferenceId driverId campaignKey)
+        ("Streak-end journey=" <> journey.id.getId)
+        spec
+        SLFW.walletReferenceMinimumGuaranteeBonus
+        "NetOffEarnings"
     IJ.SubscriptionWaiveOff ->
       awardJourneySubscriptionWaiveOff driverId ("streak-end " <> journey.name <> " campaignKey=" <> campaignKey) spec
     IJ.NoReward -> pure (IJ.Awarded 0)
@@ -1115,24 +1195,25 @@ awardJourneyCashPayout ::
   DTC.TransporterConfig ->
   Text ->
   Int ->
+  Text -> -- wallet ledger referenceType (IncentiveBonus | MinimumGuaranteeBonus)
   m IJ.AwardResult
-awardJourneyCashPayout driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees = do
+awardJourneyCashPayout driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees walletRef = do
   let lockKey = "IncentiveJourneyCashLock:" <> referenceId
   locked <- Redis.tryLockRedis lockKey 120
   if not locked
     then do
-      alreadyPaid <- hasIncentiveJourneyCashDisbursement referenceId
+      alreadyPaid <- hasIncentiveJourneyCashDisbursement referenceId walletRef
       pure $
         if alreadyPaid
           then IJ.Awarded amountRupees
           else IJ.AwardSkipped
     else do
-      outcome <- withTryCatch "incentiveJourneyCashPayout" $ awardJourneyCashPayoutLocked driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees
+      outcome <- withTryCatch "incentiveJourneyCashPayout" $ awardJourneyCashPayoutLocked driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees walletRef
       void $ Redis.unlockRedis lockKey
       case outcome of
         Right result -> pure result
         Left err -> do
-          alreadyPaid <- hasIncentiveJourneyCashDisbursement referenceId
+          alreadyPaid <- hasIncentiveJourneyCashDisbursement referenceId walletRef
           if alreadyPaid
             then do
               logInfo $ "Incentive journey cash disbursement already exists referenceId=" <> referenceId <> " driver=" <> driverId.getId
@@ -1141,17 +1222,18 @@ awardJourneyCashPayout driverId merchantId merchantOpCityId transporterConfig re
               logError $ "Incentive journey cash payout failed referenceId=" <> referenceId <> " driver=" <> driverId.getId <> " error=" <> show err
               pure IJ.AwardSkipped
 
--- | True when a bank/UPI payout order or IncentiveJourneyCash wallet ledger already exists for this reference.
+-- | True when a bank/UPI payout order or the given wallet ledger ref already exists for this referenceId.
 hasIncentiveJourneyCashDisbursement ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r, Finance.HasActorInfo m r) =>
   Text ->
+  Text ->
   m Bool
-hasIncentiveJourneyCashDisbursement referenceId = do
+hasIncentiveJourneyCashDisbursement referenceId walletRef = do
   mbOrder <- QPayoutOrder.findByOrderId referenceId
   case mbOrder of
     Just _ -> pure True
     Nothing -> do
-      walletEntries <- getEntriesByReference SLFW.walletReferenceIncentiveJourneyCash referenceId
+      walletEntries <- getEntriesByReference walletRef referenceId
       pure (not (null walletEntries))
 
 -- | Wallet credit when transporter wallet is on and finance_account_config.transferInEnabled.
@@ -1180,11 +1262,12 @@ awardJourneyCashPayoutLocked ::
   DTC.TransporterConfig ->
   Text ->
   Int ->
+  Text ->
   m IJ.AwardResult
-awardJourneyCashPayoutLocked driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees = do
+awardJourneyCashPayoutLocked driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees walletRef = do
   when (amountRupees <= 0) $
     throwError $ InvalidRequest "Incentive journey cash amount is not positive"
-  alreadyPaid <- hasIncentiveJourneyCashDisbursement referenceId
+  alreadyPaid <- hasIncentiveJourneyCashDisbursement referenceId walletRef
   if alreadyPaid
     then do
       logInfo $ "Incentive journey cash disbursement already exists referenceId=" <> referenceId <> " driver=" <> driverId.getId
@@ -1193,7 +1276,7 @@ awardJourneyCashPayoutLocked driverId merchantId merchantOpCityId transporterCon
       preferWallet <- preferIncentiveJourneyWalletCredit transporterConfig
       if preferWallet
         then do
-          walletResult <- awardJourneyCashViaWallet driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees
+          walletResult <- awardJourneyCashViaWallet driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees walletRef
           case walletResult of
             IJ.Awarded _ -> pure walletResult
             IJ.AwardSkipped -> do
@@ -1205,7 +1288,8 @@ awardJourneyCashPayoutLocked driverId merchantId merchantOpCityId transporterCon
               awardJourneyCashViaPayoutOrder driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees
         else awardJourneyCashViaPayoutOrder driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees
 
--- | Same ledger path as wallet incentives (PlatformAsset → OwnerLiability), ref IncentiveJourneyCash.
+-- | Same ledger path as wallet incentives (PlatformAsset → OwnerLiability).
+-- Cash → IncentiveBonus; NetOff → MinimumGuaranteeBonus.
 awardJourneyCashViaWallet ::
   JourneyCashPayoutFlow m r =>
   Id DP.Person ->
@@ -1214,8 +1298,9 @@ awardJourneyCashViaWallet ::
   DTC.TransporterConfig ->
   Text ->
   Int ->
+  Text ->
   m IJ.AwardResult
-awardJourneyCashViaWallet driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees = do
+awardJourneyCashViaWallet driverId merchantId merchantOpCityId transporterConfig referenceId amountRupees walletRef = do
   let amount = fromIntegral amountRupees :: HighPrecMoney
   res <-
     SLFW.createWalletEntryDelta
@@ -1225,7 +1310,7 @@ awardJourneyCashViaWallet driverId merchantId merchantOpCityId transporterConfig
       transporterConfig.currency
       merchantId.getId
       merchantOpCityId.getId
-      SLFW.walletReferenceIncentiveJourneyCash
+      walletRef
       referenceId
       Nothing
   case res of
@@ -1398,7 +1483,15 @@ payOneAwaitingCashRow driverId merchantId merchantOpCityId transporterConfig sta
                     <> stats.milestoneId.getId
                     <> ":"
                     <> stats.periodKey
-            result <- awardJourneyCashPayout driverId merchantId merchantOpCityId transporterConfig referenceId amount
+            result <-
+              awardJourneyCashPayout
+                driverId
+                merchantId
+                merchantOpCityId
+                transporterConfig
+                referenceId
+                amount
+                SLFW.walletReferenceIncentiveBonus
             case result of
               IJ.Awarded _ -> QStatsExtra.markJourneyCashPaid stats.id amount
               IJ.AwardSkipped -> pure ()
@@ -1615,6 +1708,7 @@ toLibDeltas deltas =
     { ridesDelta = deltas.ridesDelta,
       earningsDelta = deltas.earningsDelta,
       netEarningsDelta = deltas.netEarningsDelta,
+      parkingChargeDelta = deltas.parkingChargeDelta,
       distanceMetersDelta = deltas.distanceMetersDelta,
       rideTimeSecondsDelta = deltas.rideTimeSecondsDelta
     }

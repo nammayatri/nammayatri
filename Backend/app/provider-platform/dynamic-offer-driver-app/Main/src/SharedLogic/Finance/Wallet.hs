@@ -104,7 +104,8 @@ module SharedLogic.Finance.Wallet
     walletReferenceCustomerCancellationCharges,
     walletReferenceCustomerCancellationTax,
     walletReferenceWalletIncentive,
-    walletReferenceIncentiveJourneyCash,
+    walletReferenceMinimumGuaranteeBonus,
+    walletReferenceIncentiveBonus,
     walletCreditRefs,
     alwaysRedeemableWalletRefs,
     counterpartyFromRole,
@@ -379,8 +380,13 @@ walletReferenceGateDriverFee = "GateDriverFee"
 walletReferenceWalletIncentive :: Text
 walletReferenceWalletIncentive = "WalletIncentive"
 
-walletReferenceIncentiveJourneyCash :: Text
-walletReferenceIncentiveJourneyCash = "IncentiveJourneyCash"
+-- | NetOff / minimum-guarantee wallet credit (MG settle + streak NetOff).
+walletReferenceMinimumGuaranteeBonus :: Text
+walletReferenceMinimumGuaranteeBonus = "MinimumGuaranteeBonus"
+
+-- | Incentive Journey Cash milestone / streak-end Cash wallet credit.
+walletReferenceIncentiveBonus :: Text
+walletReferenceIncentiveBonus = "IncentiveBonus"
 
 -- Per-component refund refTypes. Same string values as the BAP side
 -- (SharedLogic.Finance.RidePayment) so cap/settlement reconcile across BAP+BPP.
@@ -479,7 +485,8 @@ walletCreditRefs =
     walletReferenceCancellationCommissionTax Tax.VAT,
     walletReferenceCancellationCommissionTax Tax.GST,
     walletReferenceWalletIncentive,
-    walletReferenceIncentiveJourneyCash,
+    walletReferenceMinimumGuaranteeBonus,
+    walletReferenceIncentiveBonus,
     walletReferenceTips,
     walletReferenceDiscounts,
     walletReferenceDeductedAtPaymentByPlatform,

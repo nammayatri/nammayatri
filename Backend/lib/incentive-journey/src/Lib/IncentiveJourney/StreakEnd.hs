@@ -196,9 +196,9 @@ streakEndRewardSpec cjm =
           _ -> Nothing
     }
 
--- | Spec + expected payout for dispatch. NetOff is converted to Cash (dispatcher skips
--- raw NetOffEarnings). Coins/Cash/SWO keep configured values. Works for classic full-streak
--- and periodized slices — pass the stats rows for the periods in scope.
+-- | Spec + expected payout for dispatch. NetOff keeps rewardKind=NetOffEarnings with computed
+-- payout (wallet → MinimumGuaranteeBonus). Coins/Cash/SWO keep configured values.
+-- Works for classic full-streak and periodized slices — pass the stats rows for the periods in scope.
 streakEndDispatchSpecAndPayout ::
   DCJM.CohortJourneyMapping ->
   RM.StreakRewardMeta ->
@@ -216,7 +216,7 @@ streakEndDispatchSpecAndPayout cjm streakMeta periodMetrics =
               periodMetrics
           spec =
             (streakEndRewardSpec cjm)
-              { IJ.rewardKind = IJ.Cash,
+              { IJ.rewardKind = IJ.NetOffEarnings,
                 IJ.rewardValue = Just payout
               }
        in (Just payout, spec)

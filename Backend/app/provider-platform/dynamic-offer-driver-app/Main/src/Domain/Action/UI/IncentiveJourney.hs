@@ -90,9 +90,7 @@ mkHandle =
       syncCampaignMembership = Just $ \personId mbPayload -> do
         MgCampaignSync.syncCampaignMembership personId mbPayload
         FDS.reconcileAutoAssignAfterMgSync personId (fmap (.snapshot) mbPayload),
-      clearCampaignMembership = Just $ \personId cjmId -> do
-        matched <- MgCampaignSync.clearMgOptedInOnDriverInfo personId cjmId
-        when matched $ FDS.onCampaignMembershipCleared (cast personId) (cast cjmId)
+      clearCampaignMembership = Just SLJourney.clearDriverCampaignMembership
     }
 
 getIncentiveJourneyList ::

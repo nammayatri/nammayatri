@@ -93,8 +93,12 @@ data MilestoneStatus
 data RideDeltas = RideDeltas
   { ridesDelta :: Int,
     earningsDelta :: Int,
-    -- | fare - toll - parking (rupees, rounded). Accumulated into currentMetrics earnings keys.
+    -- | Final fare (rupees, rounded) with toll kept. Parking stripped per-CJM via
+    -- streakEndRewardMetadata.includeExtraCharges when accumulating NetOff earnings.
     netEarningsDelta :: Int,
+    -- | Parking from fare params (rupees). Subtracted from netEarningsDelta when
+    -- includeExtraCharges is false (default).
+    parkingChargeDelta :: Int,
     distanceMetersDelta :: Int,
     rideTimeSecondsDelta :: Int
   }
