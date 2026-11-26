@@ -39,7 +39,9 @@ CohortJourneyMapping:
     streakEndRewardValue: Maybe Int
     streakEndRewardExpirationAt: Maybe Int
     # Extra fields per reward type (SWO: serviceName, waiveOffMode).
-    # NetOff streak: includeEarningsAllDay, mgAmountSlabs, percentSlabs, periodDays, considerExtraEarning (default true).
+    # NetOff streak: includeEarningsAllDay, mgAmountSlabs, percentSlabs, periodDays,
+    # considerExtraEarning (default true), includeExtraCharges (default false — campaign-level:
+    # false subtracts parking from NetOff earnings; toll always kept; applies to milestone + streak).
     # Percentage / daysValidFor reuse streakEndRewardValue / streakEndRewardExpirationAt.
     streakEndRewardMetadata: Maybe Value
     # Assigned = legacy bulk/auto-apply (no opt-in). OptIn = driver must opt in once per period.

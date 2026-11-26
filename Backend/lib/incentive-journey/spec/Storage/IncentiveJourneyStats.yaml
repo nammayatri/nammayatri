@@ -46,7 +46,10 @@ IncentiveJourneyStats:
     currentMetrics: Maybe Value
     status: JourneyMilestoneStatus
     rewardType: MilestoneRewardType
+    # Snapshot of configured/awarded value used by legacy paths (NetOff settle also wrote payout here).
     rewardValue: Maybe Int
+    # Amount actually given (or pending NetOff payout). Coins/Cash/NetOff; null for SWO / unset.
+    rewardedAmount: Maybe Int
     createdAt: UTCTime
     updatedAt: UTCTime
 
@@ -54,6 +57,7 @@ IncentiveJourneyStats:
     conditionOperator: "'GTE'"
     campaignUserLinkType: "NULL"
     currentMetrics: "NULL"
+    rewardedAmount: "NULL"
 
   sqlType:
     currentMetrics: json

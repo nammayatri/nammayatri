@@ -232,6 +232,13 @@ evaluateSingleJourney ijHandle input localTime journey cjm = do
       (legacyMilestones, bagEvalMilestones) = partition (not . needsBagEval) milestones
       store = mkMilestoneStore ijHandle input.personId input.merchantId input.merchantOperatingCityId journey cjm periodKey milestones
   -- Bag-eval campaigns: accumulate net earnings into currentMetrics before milestone eval.
+  -- Toll always kept; parking stripped unless CJM streakEndRewardMetadata.includeExtraCharges.
+  let streakMeta = RM.parseStreakRewardMeta cjm.streakEndRewardMetadata
+      netDelta =
+        RM.netEarningsForCampaign
+          streakMeta.includeExtraCharges
+          input.rideDeltas.netEarningsDelta
+          input.rideDeltas.parkingChargeDelta
   unless (null bagEvalMilestones) $
     accumulateCurrentMetricsEarnings
       ijHandle
@@ -243,7 +250,7 @@ evaluateSingleJourney ijHandle input localTime journey cjm = do
       periodKey
       localTime
       bagEvalMilestones
-      input.rideDeltas.netEarningsDelta
+      netDelta
   -- Legacy: no evaluation JSON — existing mid-ride sequential delta eval (unchanged).
   unless (null legacyMilestones) $
     Eval.evaluateMilestonesInOrderWith
@@ -543,9 +550,15 @@ accumulateCurrentMetricsEarnings ijHandle personId merchantId merchantOpCityId j
               status = maybe DIJS.InProgress (.status) mbExisting,
               rewardType = milestone.rewardType,
               rewardValue = mbExisting >>= (.rewardValue),
+              rewardedAmount = mbExisting >>= (.rewardedAmount),
               createdAt = maybe now (.createdAt) mbExisting,
               updatedAt = now
             }
+
+-- | Amount actually given (or pending NetOff payout). Always null for SWO.
+mkRewardedAmount :: Common.MilestoneRewardType -> Maybe Int -> Maybe Int
+mkRewardedAmount Common.SubscriptionWaiveOff _ = Nothing
+mkRewardedAmount _ mbAmt = mbAmt
 
 upsertJsonLogicStats ::
   (BeamFlow m r) =>
@@ -595,6 +608,13 @@ upsertJsonLogicStats ijHandle personId merchantId merchantOpCityId journey cjm p
           if existingTerminal && not allowRewardPendingTransition
             then mbExisting >>= (.rewardValue)
             else mbAwarded
+        -- Preserve prior payout when progress-only or terminal lock; set on award/pending.
+        finalRewardedAmount =
+          if existingTerminal && not allowRewardPendingTransition
+            then mbExisting >>= (.rewardedAmount)
+            else case mbAwarded of
+              Just _ -> mkRewardedAmount milestone.rewardType mbAwarded
+              Nothing -> mbExisting >>= (.rewardedAmount)
     void $
       CQStats.upsertJourneyStats
         ijHandle.actor
@@ -617,6 +637,7 @@ upsertJsonLogicStats ijHandle personId merchantId merchantOpCityId journey cjm p
             status = finalStatus,
             rewardType = milestone.rewardType,
             rewardValue = finalReward,
+            rewardedAmount = finalRewardedAmount,
             createdAt = maybe now (.createdAt) mbExisting,
             updatedAt = now
           }
@@ -744,6 +765,7 @@ waiveMilestoneForPeriod ijHandle personId merchantId merchantOpCityId mbVehicleC
                   status = DIJS.WaivedOff,
                   rewardType = milestone.rewardType,
                   rewardValue = Nothing,
+                  rewardedAmount = Nothing,
                   createdAt = maybe now (.createdAt) mbExisting,
                   updatedAt = now
                 }
@@ -970,9 +992,10 @@ settleDeferredMilestonesForPeriod ijHandle personId merchantId merchantOpCityId 
                                   milestoneId = milestone.id.getId,
                                   periodKey = closedPeriodKey
                                 }
+                            -- Keep NetOffEarnings so wallet credit uses MinimumGuaranteeBonus (not IncentiveBonus).
                             cashSpec =
                               evalMilestone.rewardSpec
-                                { IJ.rewardKind = IJ.Cash,
+                                { IJ.rewardKind = IJ.NetOffEarnings,
                                   IJ.rewardValue = Just payout
                                 }
                         awardedResult <- ijHandle.dispatchReward journey rewardCtx cashSpec
@@ -1324,6 +1347,9 @@ mkMilestoneStore ijHandle personId merchantId merchantOpCityId journey cjm perio
                     status = status,
                     rewardType = milestone.rewardType,
                     rewardValue = mbAwarded,
+                    rewardedAmount = case mbAwarded of
+                      Just _ -> mkRewardedAmount milestone.rewardType mbAwarded
+                      Nothing -> mbExisting >>= (.rewardedAmount),
                     createdAt = maybe now (.createdAt) mbExisting,
                     updatedAt = now
                   }

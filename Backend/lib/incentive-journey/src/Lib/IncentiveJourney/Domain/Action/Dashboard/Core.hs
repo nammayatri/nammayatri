@@ -12,6 +12,7 @@ module Lib.IncentiveJourney.Domain.Action.Dashboard.Core
     listJourneys,
     createJourney,
     listMilestones,
+    updateMilestoneRewardMetadata,
     statsHistory,
     createCohort,
     listCohortJourneyRows,
@@ -57,6 +58,8 @@ import qualified Lib.IncentiveJourney.Storage.Queries.AutoApplyCohortMappingExtr
 import qualified Lib.IncentiveJourney.Storage.Queries.CohortDetailsExtra as QCDExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourney as QJourney
+import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestone as QMilestone
+import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestoneExtra as QMilestoneExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyStatsExtra as QStats
 import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMappingExtra as QUCMExtra
 
@@ -129,6 +132,36 @@ listMilestones handle merchantShortId opCity journeyId mbLimit mbOffset = do
   let limitVal = fromMaybe 20 mbLimit
       offsetVal = fromMaybe 0 mbOffset
   pure $ take limitVal . drop offsetVal $ milestones
+
+-- | Live-campaign retune of rewardMetadata only.
+-- Omitted/null keeps stored metadata. Platform-specific reward validation is injected
+-- so Provider (Cash/SWO/NetOff) and Rider (Coins-only today) stay distinct.
+updateMilestoneRewardMetadata ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  ID.Id DIJM.IncentiveJourneyMilestone ->
+  Maybe Value ->
+  (DIJM.IncentiveJourneyMilestone -> m ()) ->
+  m ()
+updateMilestoneRewardMetadata handle merchantShortId opCity milestoneId mbRewardMetadata validateReward = do
+  (merchant, merchantOpCityId) <- resolveMerchant handle merchantShortId opCity
+  milestone <-
+    QMilestone.findById milestoneId
+      >>= fromMaybeM (InvalidRequest "Incentive journey milestone not found")
+  unless
+    ( milestone.merchantId == Just (ID.cast merchant.id)
+        && milestone.merchantOperatingCityId == Just (ID.cast merchantOpCityId)
+    )
+    $ throwError (InvalidRequest "Milestone does not belong to this merchant/city")
+  case mbRewardMetadata of
+    Nothing -> pure ()
+    Just meta -> do
+      let updated = milestone {DIJM.rewardMetadata = Just meta}
+      validateReward updated
+      QMilestoneExtra.updateRewardMetadata milestoneId (Just meta)
+      handle.clearMilestoneCacheByJourneyId milestone.journeyId
 
 statsHistory ::
   BeamFlow m r =>

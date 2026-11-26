@@ -33,6 +33,7 @@ data IncentiveJourneyStatsT f = IncentiveJourneyStatsT
     personId :: B.C f Kernel.Prelude.Text,
     rewardType :: B.C f Lib.IncentiveJourney.Domain.Types.Common.MilestoneRewardType,
     rewardValue :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    rewardedAmount :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     status :: B.C f Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.JourneyMilestoneStatus,
     updatedAt :: B.C f Kernel.Prelude.UTCTime
   }

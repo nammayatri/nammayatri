@@ -140,6 +140,7 @@ syncBehaviorMetricToStats actor personId merchantId merchantOpCityId journey cjm
               status = maybe DIJS.InProgress (.status) mbExisting,
               rewardType = milestone.rewardType,
               rewardValue = mbExisting >>= (.rewardValue),
+              rewardedAmount = mbExisting >>= (.rewardedAmount),
               createdAt = maybe now (.createdAt) mbExisting,
               updatedAt = now
             }

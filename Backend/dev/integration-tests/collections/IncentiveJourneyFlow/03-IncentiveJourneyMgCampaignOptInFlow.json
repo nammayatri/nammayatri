@@ -224,7 +224,7 @@
     {
       "name": "Set Driver Payout VPA (Dashboard)",
       "request": {
-        "description": "Cash/NetOff prefers driver wallet when enableDriverWallet + finance_account_config.transfer_in_enabled (ref IncentiveJourneyCash; no VPA). This VPA step covers the bank/UPI payout fallback (VERIFIED_BY_USER). MANUALLY_ADDED leaves AwardSkipped/RewardPending on the payout path. verify=false skips Juspay validation.",
+        "description": "Cash/NetOff prefers driver wallet when enableDriverWallet + finance_account_config.transfer_in_enabled (ref IncentiveBonus / MinimumGuaranteeBonus; no VPA). This VPA step covers the bank/UPI payout fallback (VERIFIED_BY_USER). MANUALLY_ADDED leaves AwardSkipped/RewardPending on the payout path. verify=false skips Juspay validation.",
         "method": "POST",
         "header": [
           {
@@ -921,6 +921,14 @@
               "  pm.expect(hit.campaignUserLinkType).to.eql('OptIn');",
               "  pm.expect(hit.optInStatus).to.eql('OptedIn');",
               "  pm.expect(hit.optedInAt, 'optedInAt').to.be.ok;",
+              "});",
+              "pm.test(\"list-after-optin streakEnd reward from CJM\", function () {",
+              "  pm.expect(hit, 'hit').to.be.ok;",
+              "  pm.expect(hit.streakEndRewardType).to.eql('NetOffEarnings');",
+              "  pm.expect(hit.periodDays).to.eql(1);",
+              "  pm.expect(hit.streakEndRewardValue).to.eql(600);",
+              "  pm.expect(hit.streakEndRewardMetadata, 'streakEndRewardMetadata').to.be.ok;",
+              "  pm.expect(hit.streakEndRewardMetadata.mgAmountSlabs).to.be.an('array').that.is.not.empty;",
               "});"
             ]
           }
@@ -980,6 +988,18 @@
               "pm.test(\"history-after-optin controlFeatures payloads\", function () {",
               "  pm.expect(hit, 'hit').to.be.ok;",
               "  assertMgControlFeatures(hit.controlFeatures, \"history-after-optin\");",
+              "});",
+              "pm.test(\"history-after-optin streakEnd reward once in campaigns\", function () {",
+              "  pm.expect(hit, 'hit').to.be.ok;",
+              "  pm.expect(hit.streakEndRewardType == null, 'streak not on history row').to.be.true;",
+              "  var camps = d.campaigns || [];",
+              "  var camp = camps.find(function (c) { return c.cohortJourneyMappingId === hit.cohortJourneyMappingId; });",
+              "  pm.expect(camp, 'campaigns entry for cjm').to.be.ok;",
+              "  pm.expect(camp.streakEndRewardType).to.eql('NetOffEarnings');",
+              "  pm.expect(camp.periodDays).to.eql(1);",
+              "  pm.expect(camp.streakEndRewardValue).to.eql(600);",
+              "  pm.expect(camp.streakEndRewardMetadata, 'streakEndRewardMetadata').to.be.ok;",
+              "  pm.expect(camp.streakEndRewardMetadata.mgAmountSlabs).to.be.an('array').that.is.not.empty;",
               "});"
             ]
           }

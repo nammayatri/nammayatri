@@ -34,6 +34,7 @@ data IncentiveJourneyStats = IncentiveJourneyStats
     personId :: Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.Common.Person,
     rewardType :: Lib.IncentiveJourney.Domain.Types.Common.MilestoneRewardType,
     rewardValue :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    rewardedAmount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     status :: Lib.IncentiveJourney.Domain.Types.IncentiveJourneyStats.JourneyMilestoneStatus,
     updatedAt :: Kernel.Prelude.UTCTime
   }

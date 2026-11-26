@@ -369,27 +369,33 @@ applyImmediateConsequences ctx doCancellationRateBasedBlocking = do
         fork "autoAcceptCancellationBehaviour" $
           AutoAcceptCancellation.recordAutoAcceptCancellation ctx.transporterConfig ctx.ride.driverId ctx.ride.merchantOperatingCityId ctx.ride.id ctx.booking.vehicleServiceTier (CancellationFault.mkFaultVerdictData ctx.decision.signals ctx.decision.cancelledBy ctx.decision.reasonCode) ctx.decision.faultVerdict
 
-    -- Campaign cancellationRate = (dxCancel + dafCancel) / rrAccepted — one bump per event.
-    -- Attribution (which metric/action) lives in Lib.BehaviorTracker.CampaignCancel.
-    -- wouldBump (fault / cancel-rate matrix) gates ALL sources — including ByUser:
-    --   rider cancel + customer-at-fault → no dafCancel; rider cancel + driver-at-fault → dafCancel.
+    -- Campaign cancellationRate = (dxCancel + dafCancel) / rrAccepted.
+    -- Independent bumps (both may fire on one event) — Lib.BehaviorTracker.CampaignCancel:
+    --   dxCancel  = ByDriver && DAF verdict
+    --   dafCancel = DAF verdict && not bailableCancel (any canceller)
+    -- City/fleet cancel-rate paths (wouldBump / matrix) are unchanged.
     -- bumpCampaignBehaviorMetric publishes BehaviourMetricTick; do not also publish a bare
     -- RIDE_CANCELLATION tick (would double-count / mis-attribute ByUser cancels).
     applyCampaignCancelBehaviorMetrics = do
-      let wouldBump = driverCancelMetricsWouldBump ctx
-          cancelSource = case ctx.source of
+      let cancelSource = case ctx.source of
             SBCR.ByDriver -> BTCancel.CancelByDriver
             SBCR.ByUser -> BTCancel.CancelByCustomer
             _ -> BTCancel.CancelByOther
-      whenJust (BTCancel.resolveCampaignCancelBump cancelSource wouldBump) $ \bump ->
-        SLJourney.bumpCampaignBehaviorMetric
-          ctx.ride.driverId
-          ctx.merchant.id
-          ctx.booking.merchantOperatingCityId
-          ctx.transporterConfig.timeDiffFromUtc
-          bump.metric
-          1
-          bump.actionType
+          isDaf = CancellationFault.isDriverAtFault ctx.decision.faultVerdict
+          bailableCancel = CancellationFault.isBailableCancel ctx.decision.faultVerdict
+          bumps = BTCancel.resolveCampaignCancelBumps cancelSource isDaf bailableCancel
+      mapM_
+        ( \bump ->
+            SLJourney.bumpCampaignBehaviorMetric
+              ctx.ride.driverId
+              ctx.merchant.id
+              ctx.booking.merchantOperatingCityId
+              ctx.transporterConfig.timeDiffFromUtc
+              bump.metric
+              1
+              bump.actionType
+        )
+        bumps
 
 -- | Customer-side money consequences, applied on every cancelled ride — including when
 -- the booking reallocates (the row decides whether the customer pays; on a reallocated

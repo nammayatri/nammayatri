@@ -35,6 +35,7 @@ instance FromTType' Beam.IncentiveJourneyStats Lib.IncentiveJourney.Domain.Types
             personId = Kernel.Types.Id.Id personId,
             rewardType = rewardType,
             rewardValue = rewardValue,
+            rewardedAmount = rewardedAmount,
             status = status,
             updatedAt = updatedAt
           }
@@ -60,6 +61,7 @@ instance ToTType' Beam.IncentiveJourneyStats Lib.IncentiveJourney.Domain.Types.I
         Beam.personId = Kernel.Types.Id.getId personId,
         Beam.rewardType = rewardType,
         Beam.rewardValue = rewardValue,
+        Beam.rewardedAmount = rewardedAmount,
         Beam.status = status,
         Beam.updatedAt = updatedAt
       }
