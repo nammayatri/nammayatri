@@ -1071,3 +1071,8 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_tick_interval_secs intege
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN min_distance_between_stops integer ;
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN route_serviceability_max_public_transport_legs integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN drop_schedules_past_source_stop boolean ;
