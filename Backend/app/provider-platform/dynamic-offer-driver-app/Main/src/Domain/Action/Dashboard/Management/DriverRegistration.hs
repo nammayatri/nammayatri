@@ -16,6 +16,7 @@ module Domain.Action.Dashboard.Management.DriverRegistration
   ( getDriverRegistrationDocumentsList,
     getDriverRegistrationGetDocument,
     getDocumentFor,
+    getDriverRegistrationGetDocumentChecked,
     postDriverRegistrationDocumentUpload,
     postDriverRegistrationDocumentsCommon,
     postDriverRegistrationRegisterDl,
@@ -550,16 +551,36 @@ getDriverRegistrationDocumentsCommonList =
   getDriverRegistrationCommonDocumentsList
 
 getDriverRegistrationGetDocument :: ShortId DM.Merchant -> Context.City -> Maybe Lang.Language -> Text -> Maybe Common.DocumentType -> Maybe Common.EntityType -> Flow Common.GetDocumentResponse
-getDriverRegistrationGetDocument = getDocumentFor Nothing
+getDriverRegistrationGetDocument = getDocumentWith (\_ _ -> pure ()) Nothing
 
 -- | With a requestor (the driver app), the document must be the requestor's own or belong to a driver or fleet they manage.
 getDocumentFor :: Maybe (Id DP.Person) -> ShortId DM.Merchant -> Context.City -> Maybe Lang.Language -> Text -> Maybe Common.DocumentType -> Maybe Common.EntityType -> Flow Common.GetDocumentResponse
-getDocumentFor mbRequestorId merchantShortId opCity mbLanguage entityId mbDocType mbEntityType = do
+getDocumentFor = getDocumentWith (\_ _ -> pure ())
+
+-- | 'getDriverRegistrationGetDocument' for a dashboard caller who may not read every document in the merchant.
+-- @checkOwner@ is given the person and the vehicle the document is of, where it has them, and runs before anything
+-- is returned.
+getDriverRegistrationGetDocumentChecked ::
+  (Maybe Text -> Maybe Text -> Flow ()) ->
+  ShortId DM.Merchant ->
+  Context.City ->
+  Maybe Lang.Language ->
+  Text ->
+  Maybe Common.DocumentType ->
+  Maybe Common.EntityType ->
+  Flow Common.GetDocumentResponse
+getDriverRegistrationGetDocumentChecked checkOwner = getDocumentWith checkOwner Nothing
+
+getDocumentWith :: (Maybe Text -> Maybe Text -> Flow ()) -> Maybe (Id DP.Person) -> ShortId DM.Merchant -> Context.City -> Maybe Lang.Language -> Text -> Maybe Common.DocumentType -> Maybe Common.EntityType -> Flow Common.GetDocumentResponse
+getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entityId mbDocType mbEntityType = do
   merchant <- findMerchantByShortId merchantShortId
   case fromMaybe Common.ImageEntity mbEntityType of
     Common.ImageEntity -> do
       let imageId = Id entityId
-      image <- QImage.findById imageId >>= fromMaybeM (InternalError "Image not found by image id")
+      mbFound <- QImage.findById imageId
+      -- Before the file is read, so nothing is fetched for a caller who may not see it.
+      whenJust mbFound checkImageOwner
+      image <- mbFound & fromMaybeM (InternalError "Image not found by image id")
       whenJust mbRequestorId $ \requestorId -> ensureDocumentReadable requestorId image.personId
       img <- getImage merchant.id imageId
       let docType = maybe image.imageType mapDocumentType mbDocType
@@ -576,6 +597,13 @@ getDocumentFor mbRequestorId merchantShortId opCity mbLanguage entityId mbDocTyp
       -- An RC names no driver, so its image's uploader stands for the owner.
       whenJust mbRequestorId $ \requestorId ->
         (mbOwnerId <|> (mbImage <&> (.personId))) & fromMaybeM AccessDenied >>= ensureDocumentReadable requestorId
+      -- Before the file is read, so nothing is fetched for a caller who may not see it.
+      case (mbImage, mbImgId) of
+        (Just image, _) -> checkImageOwner image
+        (Nothing, Just _) -> checkOwner Nothing Nothing
+        (Nothing, Nothing) -> do
+          mbCommonDoc <- QCommonDriverOnboardingDocuments.findById (Id entityId)
+          checkOwner (((mbCommonDoc >>= (.driverId)) <|> mbOwnerId) <&> (.getId)) (mbCommonDoc >>= (.rcId) <&> (.getId))
       mbImg <- maybe (pure Nothing) (getImage merchant.id) mbImgId
       let mbFinalMeta = mbMeta <|> (mbImage >>= \image -> VDocs.imageMetadataToDocumentMetadata (mapDocumentType docType) (Just image.id.getId) =<< image.metadata)
       -- the city is only needed to read a keyed reject reason's row
@@ -586,6 +614,9 @@ getDocumentFor mbRequestorId merchantShortId opCity mbLanguage entityId mbDocTyp
         _ -> pure (textAsReceived <$> mbRejectReason)
       pure Common.GetDocumentResponse {imageBase64 = mbImg, status = castVerificationStatus <$> mbDocStatus, createdAt = mbImage <&> (.createdAt), commonDocumentData = mbCommonDocData, rejectReason = rejectReason, metadata = A.toJSON <$> mbFinalMeta}
   where
+    checkImageOwner :: DImage.Image -> Flow ()
+    checkImageOwner image = checkOwner (Just image.personId.getId) image.rcId
+
     withRc :: (DRC.VehicleRegistrationCertificate -> Maybe a -> Flow (Maybe VDocs.DocumentMetadata)) -> Maybe a -> Id DRC.VehicleRegistrationCertificate -> Flow (Maybe VDocs.DocumentMetadata)
     withRc mk mbDoc rcId = QRC.findById rcId >>= maybe (pure Nothing) (\rc -> mk rc mbDoc)
 
@@ -3555,7 +3586,10 @@ postDriverRegistrationGenerateTempAppCode ::
   Text ->
   Flow Common.TempAppCodeRes
 postDriverRegistrationGenerateTempAppCode merchantShortId opCity driverId requestorId = do
-  (_, personId) <- checkRequestorDriverAccess merchantShortId opCity driverId requestorId
+  (_, driver) <- checkRequestorDriverAccessWithDriver merchantShortId opCity driverId requestorId
+  -- The code redeems into an app session for whoever it was made for, so it may only be made for a driver.
+  unless (driver.role == DP.DRIVER) $ throwError (InvalidRequest "A temp app code can only be generated for a driver")
+  let personId = driver.id
   res <- DRegistration.generateTempAppCode DRegistration.operatorLinkTempAppCodeCfg personId
   pure $ Common.TempAppCodeRes {code = res.code, expiresAt = res.expiresAt}
 
@@ -3637,6 +3671,11 @@ postDriverRegistrationAddVehicles merchantShortId opCity driverId mbAutoApprove 
 
 checkRequestorDriverAccess :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Text -> Flow (Id DMOC.MerchantOperatingCity, Id DP.Person)
 checkRequestorDriverAccess merchantShortId opCity driverId requestorId = do
+  (merchantOpCityId, driver) <- checkRequestorDriverAccessWithDriver merchantShortId opCity driverId requestorId
+  pure (merchantOpCityId, driver.id)
+
+checkRequestorDriverAccessWithDriver :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Text -> Flow (Id DMOC.MerchantOperatingCity, DP.Person)
+checkRequestorDriverAccessWithDriver merchantShortId opCity driverId requestorId = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let personId = cast @Common.Driver @DP.Person driverId
@@ -3645,7 +3684,7 @@ checkRequestorDriverAccess merchantShortId opCity driverId requestorId = do
   whenJust (find (\e -> e.id == Id requestorId) entities) $ \requestor -> do
     isValid <- isAssociationWithDriver requestor driver
     unless isValid $ throwError (InvalidRequest "Driver is not associated with the entity")
-  pure (merchantOpCityId, personId)
+  pure (merchantOpCityId, driver)
   where
     isAssociationWithDriver requestor driver =
       case (requestor.role, driver.role) of

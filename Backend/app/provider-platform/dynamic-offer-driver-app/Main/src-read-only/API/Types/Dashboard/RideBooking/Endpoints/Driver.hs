@@ -279,14 +279,14 @@ data VehicleRegistrationCertificateAPIEntity = VehicleRegistrationCertificateAPI
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type GetDriverPaymentDue = "paymentDue" :> QueryParam "countryCode" Kernel.Prelude.Text :> MandatoryQueryParam "phone" Kernel.Prelude.Text :> Get '[JSON] [DriverOutstandingBalanceResp]
+type GetDriverPaymentDue = "paymentDue" :> QueryParam "countryCode" Kernel.Prelude.Text :> MandatoryQueryParam "phone" Kernel.Prelude.Text :> Get ('[JSON]) [DriverOutstandingBalanceResp]
 
-type PostDriverEnable = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "enable" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverEnable = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "enable" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverCollectCash =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "collectCash" :> QueryParam "vendorId" Kernel.Prelude.Text
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverV2CollectCash =
@@ -295,14 +295,14 @@ type PostDriverV2CollectCash =
          "serviceName"
          Dashboard.Common.Driver.ServiceNames
     :> QueryParam "vendorId" Kernel.Prelude.Text
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostDriverExemptCash = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "exemptCash" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverExemptCash = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "exemptCash" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverV2ExemptCash =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "v2" :> "exemptCash" :> Capture "serviceName" Dashboard.Common.Driver.ServiceNames
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type GetDriverInfo =
@@ -324,8 +324,11 @@ type GetDriverInfo =
     :> QueryParam
          "operatorBadgeToken"
          Kernel.Prelude.Text
+    :> QueryParam
+         "cities"
+         Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          DriverInfoRes
 
 type GetDriverFeedbackList =
@@ -334,37 +337,37 @@ type GetDriverFeedbackList =
          "mobileNumber"
          Kernel.Prelude.Text
     :> QueryParam "mobileCountryCode" Kernel.Prelude.Text
-    :> Get '[JSON] GetFeedbackListRes
+    :> Get ('[JSON]) GetFeedbackListRes
 
-type PostDriverUnlinkVehicle = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "unlinkVehicle" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverUnlinkVehicle = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "unlinkVehicle" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostDriverEndRCAssociation = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "endRCAssociation" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverEndRCAssociation = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "endRCAssociation" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostDriverDeleteAadhaar = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "deleteAadhaar" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverDeleteAadhaar = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "deleteAadhaar" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostDriverDeletePanCard = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "deletePanCard" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverDeletePanCard = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "deletePanCard" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverAddVehicle =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "addVehicle"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.ProviderPlatform.Fleet.Driver.AddVehicleReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverSetRCStatus =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "setRCStatus"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.ProviderPlatform.Fleet.Driver.RCStatusReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverExemptDriverFee =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "exemptDriverFee"
     :> Capture
          "serviceName"
          Dashboard.Common.Driver.ServiceNames
-    :> ReqBody '[JSON] ExemptionAndCashCollectionDriverFeeReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> ReqBody ('[JSON]) ExemptionAndCashCollectionDriverFeeReq
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 data DriverUserActionType
   = GET_DRIVER_PAYMENT_DUE
@@ -385,4 +388,4 @@ data DriverUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [''DriverUserActionType])
+$(Data.Singletons.TH.genSingletons [(''DriverUserActionType)])

@@ -36,6 +36,18 @@ findByToken :: BeamFlow m r => RegToken -> m (Maybe RegistrationToken)
 findByToken token =
   findOneWithKV [Se.Is BeamRT.token $ Se.Eq token]
 
+markOtpSession :: BeamFlow m r => RegToken -> m ()
+markOtpSession token =
+  updateOneWithKV
+    [Se.Set BeamRT.isOtpSession True]
+    [Se.Is BeamRT.token $ Se.Eq token]
+
+updateSelectedFleetIds :: BeamFlow m r => RegToken -> Maybe [Text] -> m ()
+updateSelectedFleetIds token fleetIds =
+  updateOneWithKV
+    [Se.Set BeamRT.selectedFleetIds fleetIds]
+    [Se.Is BeamRT.token $ Se.Eq token]
+
 findAllByPersonId :: BeamFlow m r => Id Person -> m [RegistrationToken]
 findAllByPersonId personId =
   findAllWithKV [Se.Is BeamRT.personId $ Se.Eq $ getId personId]
@@ -84,6 +96,8 @@ instance ToTType' BeamRT.RegistrationToken RegistrationToken where
         personId = getId personId,
         createdAt = createdAt,
         enabled = enabled,
+        isOtpSession = isOtpSession,
+        selectedFleetIds = selectedFleetIds,
         -- Backward-compat sentinels so pre-refactor pods can still deserialize
         -- these columns (they expect NOT NULL) while both binaries coexist
         -- during a rolling deploy. Always @Just@ -- never Nothing/NULL -- or the

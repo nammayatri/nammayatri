@@ -53,7 +53,7 @@ data FleetMemberAssociationCreateReq = FleetMemberAssociationCreateReq
 instance Kernel.Types.HideSecrets.HideSecrets FleetMemberAssociationCreateReq where
   hideSecrets = Kernel.Prelude.identity
 
-data FleetOwnerSendOtpReq = FleetOwnerSendOtpReq {mobileNumber :: Kernel.Prelude.Text, mobileCountryCode :: Kernel.Prelude.Text}
+data FleetOwnerSendOtpReq = FleetOwnerSendOtpReq {mobileNumber :: Kernel.Prelude.Text, mobileCountryCode :: Kernel.Prelude.Text, fleetId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Person)}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -81,31 +81,31 @@ type GetFleetManagementFleets =
          "mbSearchString"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          FleetInfoRes
 
 type PostFleetManagementFleetCreate =
-  "fleet" :> "create" :> ReqBody '[JSON] API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2.FleetOwnerLoginReqV2
+  "fleet" :> "create" :> ReqBody ('[JSON]) API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2.FleetOwnerLoginReqV2
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostFleetManagementFleetRegister =
-  "fleet" :> "register" :> ReqBody '[JSON] API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2.FleetOwnerRegisterReqV2
+  "fleet" :> "register" :> ReqBody ('[JSON]) API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2.FleetOwnerRegisterReqV2
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
-type PostFleetManagementFleetLinkSendOtp = "fleet" :> "link" :> "sendOtp" :> ReqBody '[JSON] FleetOwnerSendOtpReq :> Post '[JSON] FleetOwnerSendOtpRes
+type PostFleetManagementFleetLinkSendOtp = "fleet" :> "link" :> "sendOtp" :> ReqBody ('[JSON]) FleetOwnerSendOtpReq :> Post ('[JSON]) FleetOwnerSendOtpRes
 
-type PostFleetManagementFleetLinkVerifyOtp = "fleet" :> "link" :> "verifyOtp" :> ReqBody '[JSON] FleetOwnerVerifyOtpReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostFleetManagementFleetLinkVerifyOtp = "fleet" :> "link" :> "verifyOtp" :> ReqBody ('[JSON]) FleetOwnerVerifyOtpReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostFleetManagementFleetUnlink = "fleet" :> Capture "fleetOwnerId" Kernel.Prelude.Text :> "unlink" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostFleetManagementFleetUnlink = "fleet" :> Capture "fleetOwnerId" Kernel.Prelude.Text :> "unlink" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostFleetManagementFleetMemberAssociationCreate =
-  "fleet" :> "member" :> "association" :> "create" :> ReqBody '[JSON] FleetMemberAssociationCreateReq
+  "fleet" :> "member" :> "association" :> "create" :> ReqBody ('[JSON]) FleetMemberAssociationCreateReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 data FleetManagementUserActionType
@@ -119,4 +119,4 @@ data FleetManagementUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [''FleetManagementUserActionType])
+$(Data.Singletons.TH.genSingletons [(''FleetManagementUserActionType)])

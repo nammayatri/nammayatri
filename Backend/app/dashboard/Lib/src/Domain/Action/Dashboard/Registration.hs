@@ -16,9 +16,10 @@
 module Domain.Action.Dashboard.Registration where
 
 import qualified Data.HashMap.Strict as HM
-import Data.List (groupBy, sortOn)
+import Data.List (groupBy, nub, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
+import qualified Domain.Action.Dashboard.AssignmentSync as AssignSync
 import qualified Domain.Action.Dashboard.Person as DP
 import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.Entity as Entity
@@ -27,6 +28,7 @@ import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantAccess as DAccess
 import Domain.Types.Person as DP
 import qualified Domain.Types.Person.Type as PT
+import qualified Domain.Types.PersonRoleAssignment as DPRA
 import qualified Domain.Types.RegistrationToken as DR
 import Domain.Types.Role as DRole
 import qualified Domain.Types.ServerName as DTServer
@@ -56,12 +58,14 @@ import qualified Storage.Queries.Merchant as QMerchant
 import qualified Storage.Queries.MerchantAccess as QAccess
 import qualified Storage.Queries.PasskeyCredential as QPK
 import qualified Storage.Queries.Person as QP
+import qualified Storage.Queries.PersonRoleAssignment as QPRA
 import qualified Storage.Queries.RegistrationToken as QR
 import qualified Storage.Queries.Role as QRole
 import qualified Storage.Queries.Transaction as QT
 import Tools.Auth.Capability (isSuperAdmin)
 import qualified Tools.Auth.Common as Auth
 import Tools.Auth.Dashboard
+import qualified Tools.Auth.FleetScope as FleetScope
 import Tools.Auth.Merchant
 import Tools.Error
 import qualified Tools.InternalClient as InternalClient
@@ -268,7 +272,35 @@ switchMerchant authToken req = do
   merchant <- QMerchant.findByShortId req.merchantId >>= fromMaybeM (MerchantDoesNotExist req.merchantId.getShortId)
   merchantServerAccessCheck merchant
   person <- QP.findById authToken.personId >>= fromMaybeM (PersonDoesNotExist authToken.personId.getId)
-  generateLoginResWithoutOtp person merchant merchant.defaultOperatingCity
+  switchSession authToken.token person merchant merchant.defaultOperatingCity
+
+-- | The fleets to work on in this session. Empty means all of the person's fleets.
+newtype SwitchScopeReq = SwitchScopeReq
+  { fleetIds :: [Text]
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema)
+
+-- | The fleets the session now works on, empty meaning all of them.
+newtype SwitchScopeRes = SwitchScopeRes
+  { fleetIds :: [Text]
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema)
+
+-- | Choose which of the caller's fleets this session works on. Only fleets the caller holds an
+-- active assignment on can be chosen. The choice lives with the session's token, so another session
+-- of the same person is not affected.
+switchScope ::
+  (BeamFlow m r, Redis.HedisFlow m r) =>
+  TokenInfo ->
+  SwitchScopeReq ->
+  m SwitchScopeRes
+switchScope tokenInfo req = do
+  -- The token names no merchant, so the fleets held on any merchant can be chosen.
+  assignments <- QPRA.findAllByPersonId tokenInfo.personId
+  let held = [a.scopeId | a <- assignments, a.status == DPRA.ACTIVE, a.scopeType == DPRA.FLEET]
+  unless (all (`elem` held) req.fleetIds) $ throwError AccessDenied
+  FleetScope.selectFleets tokenInfo.token req.fleetIds
+  pure SwitchScopeRes {fleetIds = req.fleetIds}
 
 switchMerchantAndCity ::
   ( BeamFlow m r,
@@ -284,7 +316,7 @@ switchMerchantAndCity authToken req = do
   merchant <- QMerchant.findByShortId req.merchantId >>= fromMaybeM (MerchantDoesNotExist req.merchantId.getShortId)
   merchantServerAccessCheck merchant
   person <- QP.findById authToken.personId >>= fromMaybeM (PersonDoesNotExist authToken.personId.getId)
-  generateLoginResWithoutOtp person merchant req.city
+  switchSession authToken.token person merchant req.city
 
 -- | A person's primary merchant + operating city for a fresh session: their first enabled
 -- merchant (by shortId order) and that merchant's default city if granted, else the first granted
@@ -409,17 +441,34 @@ lookupRoleAndEntities person merchantId = do
 -- 2FA is always enforced. 'resolve2FAMode' picks the second factor: MOBILE_OTP (an SMS code) when
 -- either the person or their role is set to MOBILE_OTP; otherwise AUTHENTICATOR_APP (TOTP), the
 -- default. Both are changed through POST /user/twoFaMode, SUPER_ADMIN only.
+--
+-- Fleet scope: a role the person holds through an active assignment on a merchant in ENFORCE also
+-- counts, and only ever makes the factor stronger: if any such role is not MOBILE_OTP, the person uses
+-- AUTHENTICATOR_APP even where their own settings say MOBILE_OTP, so the weaker factor never opens a
+-- role that asks for the stronger one. On merchants not in ENFORCE assignments give no access, so
+-- nothing changes there.
+-- strongest-wins across assignment roles (not "MOBILE_OTP if any assignment role is
+-- MOBILE_OTP"), so an admin who also holds a fleet role is not downgraded to an SMS code.
 resolve2FAMode ::
   BeamFlow m r =>
   DP.Person ->
   m DRole.TwoFaMode
-resolve2FAMode person =
-  if person.twoFaMode == DRole.MOBILE_OTP
-    then pure DRole.MOBILE_OTP
+resolve2FAMode person = do
+  ownMode <-
+    if person.twoFaMode == DRole.MOBILE_OTP
+      then pure DRole.MOBILE_OTP
+      else do
+        mbRole <- QRole.findById person.roleId
+        pure $
+          if maybe False ((== DRole.MOBILE_OTP) . (.twoFaMode)) mbRole
+            then DRole.MOBILE_OTP
+            else DRole.AUTHENTICATOR_APP
+  if ownMode /= DRole.MOBILE_OTP
+    then pure ownMode
     else do
-      mbRole <- QRole.findById person.roleId
+      assignedRoles <- FleetScope.enforcedAssignmentRoles person
       pure $
-        if maybe False ((== DRole.MOBILE_OTP) . (.twoFaMode)) mbRole
+        if all ((== DRole.MOBILE_OTP) . (.twoFaMode)) assignedRoles
           then DRole.MOBILE_OTP
           else DRole.AUTHENTICATOR_APP
 
@@ -684,6 +733,9 @@ initiate2FASetup Initiate2FASetupReq {..} = do
   person <- case token of
     Just authToken -> do
       personId <- Auth.verifyPerson authToken
+      -- The token names no merchant, so a session an OTP opened is checked against every merchant
+      -- the person has access to.
+      FleetScope.assertOtpSessionStillAllowedByIds authToken personId Nothing
       QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
     Nothing -> do
       email_ <- email & fromMaybeM (InvalidRequest "Email is required when token is not provided")
@@ -817,6 +869,103 @@ generateToken allowMultiSession personId = do
   QR.create regToken
   pure $ regToken.token
 
+-- | 'generateToken' for the fleet OTP flows. The OTP only proves control of a phone number, so it is
+-- refused as soon as any role the person holds needs more than that ('FleetScope.mayOpenByOtp'): the
+-- weakest login would otherwise open the strongest role they hold. The session is marked as one an OTP
+-- opened, so it can be refused later if its holder gains such a role. A person flagged 'allowMultiSession'
+-- (fleet owners, by default) keeps their other sessions, as on a plain login.
+generateFleetOtpToken ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  DP.Person ->
+  DMerchant.Merchant ->
+  m Text
+generateFleetOtpToken person merchant = do
+  allowed <- FleetScope.mayOpenByOtp merchant person
+  unless allowed $
+    throwError $ InvalidRequest "This account must log in with email, password and a second factor"
+  token <- generateToken (fromMaybe False person.allowMultiSession) person.id
+  FleetScope.markOtpSession token
+  pure token
+
+-- | The one place a fleet OTP login becomes a session. The OTP has already been verified by the
+-- application server. The session goes to the person the OTP was issued to when that is known, and
+-- otherwise to the person the phone number matches in the dashboard; it is refused for a role an OTP
+-- must not open ('generateFleetOtpToken'), and clears the pending-verification flag when the merchant
+-- verifies fleets on login.
+mintFleetOtpSession ::
+  ( BeamFlow m r,
+    EncFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  DMerchant.Merchant ->
+  City.City ->
+  Text ->
+  Text ->
+  Maybe Text ->
+  m Text
+mintFleetOtpSession merchant city mobileNumber mobileCountryCode mbBoundPersonId = do
+  unless (city `elem` merchant.supportedOperatingCities) $
+    throwError (InvalidRequest "Invalid request city is not supported by Merchant")
+  mbBoundPerson <- maybe (pure Nothing) (QP.findById . Id) mbBoundPersonId
+  person <-
+    maybe
+      (QP.findByMobileNumber mobileNumber mobileCountryCode >>= fromMaybeM (PersonDoesNotExist mobileNumber))
+      pure
+      mbBoundPerson
+  token <- generateFleetOtpToken person merchant
+  when
+    ( person.verified /= Just True
+        && merchant.verifyFleetWhileLogin == Just True
+        && not (fromMaybe False merchant.requireAdminApprovalForFleetOnboarding)
+    )
+    $ QP.updatePersonVerifiedStatus person.id True
+  pure token
+
+-- | The session a newly registered fleet owner starts with: the same way a fleet OTP login becomes a session
+-- ('generateFleetOtpToken': the role check, and the session marked as one an OTP opened), for the person that was
+-- just created. Registration decides the person's verified flag itself, so unlike 'mintFleetOtpSession' this
+-- leaves it alone. The token names no city; the city is kept in the signature for the callers.
+mintFleetRegisterSession ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  DMerchant.Merchant ->
+  City.City ->
+  Id DP.Person ->
+  m Text
+mintFleetRegisterSession merchant _city personId = do
+  person <- QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  generateFleetOtpToken person merchant
+
+-- | The session a switch of merchant or city hands out. A switch asks for no new proof of who the caller
+-- is, so a switch from a session an OTP opened gives another one: the merchant switched to has to allow an
+-- OTP session for this person, and the session handed out is marked.
+switchSession ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    EncFlow m r
+  ) =>
+  RegToken ->
+  DP.Person ->
+  DMerchant.Merchant ->
+  City.City ->
+  m LoginRes
+switchSession sessionToken person merchant city = do
+  fromOtp <- (.openedByOtp) <$> FleetScope.sessionState sessionToken
+  when fromOtp $ do
+    allowed <- FleetScope.mayOpenByOtp merchant person
+    unless allowed $
+      throwError $ InvalidRequest "This account must log in with email, password and a second factor"
+  res <- generateLoginResWithoutOtp person merchant city
+  when fromOtp $ FleetScope.markOtpSession res.authToken
+  pure res
+
 logout ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
@@ -889,7 +1038,9 @@ buildRegistrationToken personId = do
         token = token,
         personId = personId,
         createdAt = now,
-        enabled = True
+        enabled = True,
+        isOtpSession = False,
+        selectedFleetIds = Nothing
       }
 
 buildAndCreateAuthTransaction ::
@@ -1021,6 +1172,7 @@ createFleetOwnerDashboardOnly fleetOwnerRole merchant req personId = do
       createdFleetOwner = fleetOwner {PT.verified = mbBoolVerified}
   QP.create createdFleetOwner
   QAccess.create merchantAccess
+  AssignSync.syncPersonAssignments fleetOwner.id
   -- Return the created row so callers can mint the session token from its
   -- allowMultiSession flag without a read-after-write round-trip.
   pure createdFleetOwner
@@ -1172,7 +1324,7 @@ setTwoFaMode tokenInfo req = do
       person <- QP.findByEmail email >>= fromMaybeM (PersonDoesNotExist email)
       QP.updatePersonTwoFaMode person.id req.mode
       recordModeChange TwoFaModeAudit {personId = Just person.id, roleId = Nothing, mode = req.mode}
-      pure [person]
+      pure [person.id]
     (Nothing, Just roleName) -> do
       role <- QRole.findByName roleName >>= fromMaybeM (RoleNotFound roleName)
       QRole.updateRoleTwoFaMode role.id req.mode
@@ -1182,11 +1334,14 @@ setTwoFaMode tokenInfo req = do
       -- under the old second factor until it lapses.
       defaultHolders <- QP.findAllByRoleWithType @'PT.DefaultDashboard role.id
       ticketHolders <- QP.findAllByRoleWithType @'PT.TicketDashboard role.id
-      pure (defaultHolders <> ticketHolders)
+      -- Fleet scope: someone holding the role through an assignment that counts
+      -- ('FleetScope.enforcedAssignmentHoldersOf') is under the new factor as well.
+      assignmentHolders <- FleetScope.enforcedAssignmentHoldersOf role.id
+      pure $ nub (map (.id) (defaultHolders <> ticketHolders) <> assignmentHolders)
     _ -> throwError $ InvalidRequest "Exactly one of email or roleName must be provided"
-  forM_ affected $ \person -> do
-    Auth.cleanCachedTokens person.id
-    QR.deleteAllByPersonId person.id
+  forM_ affected $ \affectedPersonId -> do
+    Auth.cleanCachedTokens affectedPersonId
+    QR.deleteAllByPersonId affectedPersonId
   pure Success
   where
     recordModeChange audit = do

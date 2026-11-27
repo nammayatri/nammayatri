@@ -17,6 +17,7 @@ module Tools.Auth.Verify
   )
 where
 
+import qualified Domain.Types.Capability as DC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantPair as Fields
 import qualified Domain.Types.Person as DP
@@ -36,6 +37,7 @@ import qualified Storage.Queries.MerchantPair as QMerchantPair
 import qualified Storage.Queries.Person as QPerson
 import qualified Tools.Auth.Capability as Capability
 import qualified Tools.Auth.Common as Common
+import qualified Tools.Auth.FleetScope as FleetScope
 
 -- | What the auth path establishes about the caller, minus anything that names
 -- the dashboard's API action types.
@@ -43,7 +45,12 @@ data VerifiedUser = VerifiedUser
   { personId :: Id DP.Person,
     merchant :: DM.Merchant,
     city :: City.City,
-    person :: DP.Person
+    person :: DP.Person,
+    -- | The cities and fleets the caller's active assignments hold. Empty unless the merchant has
+    -- scoped assignments switched on.
+    scope :: FleetScope.AuthorizedScope,
+    -- | The fleets this session has chosen to work on, empty meaning all the person holds.
+    fleetSelection :: [Text]
   }
 
 verifyDashboardUser ::
@@ -68,9 +75,15 @@ verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
   -- Whether the person may act on that merchant/city is the handler-entry gate
   -- 'Tools.Auth.Scope.enforceMerchantCityAccess' (with SUPER_ADMIN bypass); Layer
   -- C below keys off the same URL merchant/city.
-  verified <- resolveScopeFromUrl requiredServerAccess personId person pathSegments
-  access <- Capability.resolveAccess verified.person.id verified.person.roleId
+  urlVerified <- resolveScopeFromUrl requiredServerAccess personId person pathSegments
+  -- Fleet scope: the session's own state, read from its row (an ended session has none). A session a
+  -- phone OTP opened is refused once its holder holds a role an OTP may not open on this merchant.
+  session <- FleetScope.sessionState token
+  FleetScope.assertOtpSessionStillAllowed session urlVerified.merchant person
+  let verified = urlVerified {fleetSelection = session.fleetSelection}
+  ownAccess <- Capability.resolveAccess verified.person.id verified.person.roleId
   endpoints <- Capability.endpointCapabilities endpointId
+  access <- FleetScope.withAssignedRoleAccess verified.merchant verified.city verified.person endpoints ownAccess
   Capability.enforce access endpoints verified.person endpointId -- Layer A -- may this operator call this endpoint at all
   Capability.enforceResourceScopeFromRequest -- Layer C -- and may they touch the specific resource named in the path
     access
@@ -80,7 +93,12 @@ verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
     verified.merchant.id
     verified.city
     pathSegments
-  pure verified
+  scope <- FleetScope.resolveFleetScope verified.merchant verified.city verified.person endpointId endpoints access verified.fleetSelection
+  limit <-
+    if ownAccess.adminTier == DC.superAdminTier || FleetScope.allowsEndpoint ownAccess endpoints
+      then pure Nothing
+      else Just <$> FleetScope.addedRoleCities verified.merchant verified.person endpoints
+  pure verified {scope = scope {FleetScope.limitedToCities = limit}}
 
 -- | Resolve the merchant and city a direct-dashboard request acts on from its
 -- URL. Every route reaching here is mounted as
@@ -108,7 +126,7 @@ resolveScopeFromUrl requiredServerAccess personId person pathSegments =
         merchant <- QM.findByShortId (ShortId merchantSeg) >>= fromMaybeM AccessDenied
         unless (requiredServerAccess `elem` merchant.serverNames) $ throwError AccessDenied
         verifyCity merchant urlCity
-        pure VerifiedUser {personId, merchant, city = urlCity, person}
+        pure VerifiedUser {personId, merchant, city = urlCity, person, scope = FleetScope.noScope, fleetSelection = []}
     -- DashboardUserAuth is only ever mounted under direct-dashboard/{m}/{city};
     -- anything else cannot name a merchant/city to authorize against.
     _ -> throwError AccessDenied

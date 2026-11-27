@@ -15,6 +15,7 @@ module Domain.Action.DashboardAuth.Management.DriverRegistration
     postDriverRegistrationAddVehicles,
     postDriverRegistrationUnlinkDocument,
     postDriverRegistrationTriggerReminder,
+    getDriverRegistrationDocumentsList,
   )
 where
 
@@ -31,11 +32,27 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
+import qualified SharedLogic.FleetScope
 import qualified Tools.Auth.DashboardUser as Fields
 import Tools.Auth.DashboardUserAuth
 
+-- | In ENFORCE a fleet owner or operator may list only the documents of people and vehicles that are theirs. Staff
+-- who read documents by city or merchant are authorised by capability, as before.
+getDriverRegistrationDocumentsList :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow API.Types.ProviderPlatform.Management.DriverRegistration.DocumentsListResponse)
+getDriverRegistrationDocumentsList a6 a5 a4 a3 a2 a1 = do
+  SharedLogic.FleetScope.assertMayReadDocumentList a4 a3.getId a1
+  Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationDocumentsList a6 a5 a3 a2 a1
+
+-- | As 'getDriverRegistrationDocumentsList', for one document, which is checked once it is known whose it is. The
+-- reject reason is in the dashboard user's language.
+getDriverRegistrationGetDocument :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.EntityType -> Environment.Flow API.Types.ProviderPlatform.Management.DriverRegistration.GetDocumentResponse)
+getDriverRegistrationGetDocument a6 a5 a4 a3 a2 a1 =
+  Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationGetDocumentChecked (SharedLogic.FleetScope.assertMayReadDocument a4) a6 a5 a4.person.language a3 a2 a1
+
 postDriverRegistrationDocumentUpload :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.UploadDocumentReq -> Environment.Flow API.Types.ProviderPlatform.Management.DriverRegistration.UploadDocumentResp)
-postDriverRegistrationDocumentUpload a5 a4 a3 a2 a1 = Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationDocumentUpload a5 a4 a2 (a1 :: API.Types.ProviderPlatform.Management.DriverRegistration.UploadDocumentReq) {API.Types.ProviderPlatform.Management.DriverRegistration.requestorId = Tools.Auth.DashboardUserAuth.dashboardRequestorIdForDriver a3 a2.getId}
+postDriverRegistrationDocumentUpload a5 a4 a3 a2 a1 = do
+  mbRequestorId <- driverRequestorId a3 a2
+  Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationDocumentUpload a5 a4 a2 (a1 :: API.Types.ProviderPlatform.Management.DriverRegistration.UploadDocumentReq) {API.Types.ProviderPlatform.Management.DriverRegistration.requestorId = mbRequestorId}
 
 postDriverRegistrationDocumentsUpdate :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.DriverRegistration.UpdateDocumentRequest -> Environment.Flow API.Types.ProviderPlatform.Management.DriverRegistration.UpdateDocumentResp)
 postDriverRegistrationDocumentsUpdate a4 a3 _a2 a1 = do
@@ -57,14 +74,23 @@ postDriverRegistrationAddVehicles a5 a4 a3 a2 a1 = do
 
 postDriverRegistrationUnlinkDocument :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverRegistrationUnlinkDocument a5 a4 a3 a2 a1 = do
-  res <- Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationUnlinkDocument a5 a4 a2 a1 (Tools.Auth.DashboardUserAuth.dashboardRequestorIdForDriver a3 a2.getId)
+  mbRequestorId <- driverRequestorId a3 a2
+  res <- Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationUnlinkDocument a5 a4 a2 a1 mbRequestorId
   Kernel.Prelude.when res.mandatoryDocumentRemoved $
     Tools.Auth.DashboardUserAuth.updateDashboardPersonVerified a2.getId Kernel.Prelude.False
   Kernel.Prelude.pure Kernel.Types.APISuccess.Success
 
 postDriverRegistrationTriggerReminder :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Management.DriverRegistration.TriggerReminderReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
-postDriverRegistrationTriggerReminder a5 a4 a3 a2 a1 = Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationTriggerReminder a5 a4 a2 (Tools.Auth.DashboardUserAuth.dashboardRequestorIdForDriver a3 a2.getId) a1
+postDriverRegistrationTriggerReminder a5 a4 a3 a2 a1 = do
+  mbRequestorId <- driverRequestorId a3 a2
+  Domain.Action.Dashboard.Management.DriverRegistration.postDriverRegistrationTriggerReminder a5 a4 a2 mbRequestorId a1
 
--- | A document with its reject reason in the dashboard user's language.
-getDriverRegistrationGetDocument :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.EntityType -> Environment.Flow API.Types.ProviderPlatform.Management.DriverRegistration.GetDocumentResponse)
-getDriverRegistrationGetDocument a6 a5 a4 a3 a2 a1 = Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationGetDocument a6 a5 a4.person.language a3 a2 a1
+-- | The requestor the shared driver-registration functions check the driver's association against. Once fleet
+-- scope is enforced the driver is checked against the fleets in the caller's scope instead, and no requestor is
+-- passed, so the merchant's fleet-member-hierarchy flag is not consulted. Otherwise the old rule applies.
+driverRequestorId :: DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Environment.Flow (Kernel.Prelude.Maybe Kernel.Prelude.Text)
+driverRequestorId dashboardUser driverId
+  | SharedLogic.FleetScope.isEnforced dashboardUser = do
+    SharedLogic.FleetScope.assertSubjectInScope dashboardUser driverId.getId
+    Kernel.Prelude.pure Kernel.Prelude.Nothing
+  | Kernel.Prelude.otherwise = Kernel.Prelude.pure (Tools.Auth.DashboardUserAuth.dashboardRequestorIdForDriver dashboardUser driverId.getId)
