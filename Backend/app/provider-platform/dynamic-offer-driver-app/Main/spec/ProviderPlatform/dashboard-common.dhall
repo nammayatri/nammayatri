@@ -155,7 +155,11 @@ let sqlMapper =
 
 let defaultImports =
       [ { _simpleImports =
-          [ "EulerHS.Prelude", "Servant", "Tools.Auth", "Kernel.Utils.Common" ]
+          [ "EulerHS.Prelude hiding (sortBy, sortOn)"
+          , "Servant"
+          , "Tools.Auth"
+          , "Kernel.Utils.Common"
+          ]
         , _qualifiedImports =
           [ "Domain.Types.Person"
           , "Kernel.Prelude"

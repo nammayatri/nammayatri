@@ -32,6 +32,11 @@ data RegistrationToken = RegistrationToken
     -- | Browser the session was opened from; see "Domain.Types.LoginDevice".
     deviceId :: Maybe UUID,
     deviceName :: Maybe Text,
-    userAgent :: Maybe Text
+    userAgent :: Maybe Text,
+    -- | A phone OTP opened this session.
+    isOtpSession :: Bool,
+    -- | The fleets this session works on. Nothing means all the person holds.
+    selectedFleetIds :: Maybe [Text]
   }
-  deriving (Generic, Show)
+  -- JSON only for the fleet scope cache ('Storage.CachedQueries.Auth'); never sent in a response.
+  deriving (Generic, Show, FromJSON, ToJSON)

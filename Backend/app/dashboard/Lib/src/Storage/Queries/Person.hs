@@ -43,9 +43,12 @@ import qualified Storage.Beam.EntityAccess as BeamEA
 import qualified Storage.Beam.MerchantAccess as BeamMA
 import qualified Storage.Beam.Person as BeamP
 import qualified Storage.Beam.Role as BeamR
+import Storage.CachedQueries.AuthKeys (bumpPersons)
 import Storage.Queries.MerchantAccess ()
 import Storage.Queries.Role ()
 
+-- | Every update or delete here retires the cached person rows it touches, after writing
+-- ('Storage.CachedQueries.AuthKeys'). A create retires nothing: a row that is not there yet is never cached.
 create :: BeamFlow m r => Person -> m ()
 create = createWithKV
 
@@ -316,9 +319,10 @@ updatePersonVerifiedStatus personId verified = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 updatePersonUpsertableFields :: BeamFlow m r => Person -> m ()
-updatePersonUpsertableFields p =
+updatePersonUpsertableFields p = do
   updateWithKV
     [ Se.Set BeamP.firstName p.firstName,
       Se.Set BeamP.lastName p.lastName,
@@ -334,6 +338,7 @@ updatePersonUpsertableFields p =
       Se.Set BeamP.updatedAt p.updatedAt
     ]
     [Se.Is BeamP.id $ Se.Eq $ getId p.id]
+  bumpPersons [p.id]
 
 findAllWithLimitOffset ::
   BeamFlow m r =>
@@ -592,6 +597,21 @@ updatePersonRole personId role = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
+
+-- | 'updatePersonRole' for many people in one query.
+updatePersonsRole :: BeamFlow m r => [Id Person] -> Role -> m ()
+updatePersonsRole [] _ = pure ()
+updatePersonsRole personIds role = do
+  now <- getCurrentTime
+  updateWithKV
+    [ Se.Set BeamP.roleId $ getId role.id,
+      Se.Set BeamP.dashboardAccessType $ Just role.dashboardAccessType,
+      Se.Set BeamP.updatedAt now
+    ]
+    [ Se.Is BeamP.id $ Se.In $ getId <$> personIds
+    ]
+  bumpPersons personIds
 
 updatePerson2FaSecret :: BeamFlow m r => Id Person -> Text -> m ()
 updatePerson2FaSecret personId secretKey = do
@@ -601,6 +621,7 @@ updatePerson2FaSecret personId secretKey = do
       Se.Set BeamP.updatedAt now
     ]
     [Se.Is BeamP.id $ Se.Eq $ getId personId]
+  bumpPersons [personId]
 
 clearPerson2Fa :: BeamFlow m r => Id Person -> m ()
 clearPerson2Fa personId = do
@@ -610,6 +631,7 @@ clearPerson2Fa personId = do
       Se.Set BeamP.updatedAt now
     ]
     [Se.Is BeamP.id $ Se.Eq $ getId personId]
+  bumpPersons [personId]
 
 updatePersonTwoFaMode :: BeamFlow m r => Id Person -> Role.TwoFaMode -> m ()
 updatePersonTwoFaMode personId twoFaMode = do
@@ -619,6 +641,7 @@ updatePersonTwoFaMode personId twoFaMode = do
       Se.Set BeamP.updatedAt now
     ]
     [Se.Is BeamP.id $ Se.Eq $ getId personId]
+  bumpPersons [personId]
 
 updatePersonPassword :: BeamFlow m r => Id Person -> DbHash -> m ()
 updatePersonPassword personId newPasswordHash = do
@@ -633,6 +656,7 @@ updatePersonPassword personId newPasswordHash = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 -- | Admin-assigned password. Deliberately does NOT refresh passwordUpdatedAt and marks the
 -- credential as requiring replacement, so a temporary password cannot become a lasting one.
@@ -649,6 +673,7 @@ updatePersonPasswordByAdmin personId newPasswordHash = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 -- | Super-admin forced reset: keeps the current password hash but gates every login and token
 -- check until a new password is set, and that new password can only be set through the emailed
@@ -666,6 +691,7 @@ setForcePasswordChange personIds = do
     ]
     [ Se.Is BeamP.id $ Se.In $ getId <$> personIds
     ]
+  bumpPersons personIds
 
 -- | The target set of a super-admin "reset all": people with a password and an email, i.e. everyone
 -- who can get the emailed reset link. Filtered in SQL so ineligible rows are never loaded.
@@ -686,6 +712,7 @@ updatePersonPasswordUpdatedAt personId = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 updatePersonEmail :: BeamFlow m r => Id Person -> EncryptedHashed Text -> m ()
 updatePersonEmail personId encEmail = do
@@ -697,6 +724,7 @@ updatePersonEmail personId encEmail = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 updatePerson :: BeamFlow m r => Id Person -> Person -> m ()
 updatePerson personId person = do
@@ -713,6 +741,7 @@ updatePerson personId person = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 updateLanguage :: BeamFlow m r => Id Person -> KET.Language -> m ()
 updateLanguage personId lang = do
@@ -723,9 +752,12 @@ updateLanguage personId lang = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 deletePerson :: BeamFlow m r => Id Person -> m ()
-deletePerson personId = deleteWithKV [Se.Is BeamP.id $ Se.Eq $ getId personId]
+deletePerson personId = do
+  deleteWithKV [Se.Is BeamP.id $ Se.Eq $ getId personId]
+  bumpPersons [personId]
 
 updatePersonMobile :: BeamFlow m r => Id Person -> EncryptedHashed Text -> m ()
 updatePersonMobile personId encMobileNumber = do
@@ -737,6 +769,7 @@ updatePersonMobile personId encMobileNumber = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 -- findAllByIdAndRoleId :: BeamFlow m r => [Id Person] -> Id Role -> m [Person]
 -- findAllByIdAndRoleId personIds roleId = findAllWithKV [Se.And [Se.Is BeamP.id $ Se.In $ getId <$> personIds, Se.Is BeamP.roleId $ Se.Eq $ getId roleId]]
@@ -750,6 +783,7 @@ updatePersonReceiveNotificationStatus personId receiveNotification = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 findAllByIdRoleIdAndReceiveNotification :: BeamFlow m r => [Id Person] -> Id Role -> m [Person]
 findAllByIdRoleIdAndReceiveNotification personIds roleId = findAllWithKV [Se.And [Se.Is BeamP.id $ Se.In $ getId <$> personIds, Se.Is BeamP.roleId $ Se.Eq $ getId roleId, Se.Or [Se.Is BeamP.receiveNotification $ Se.Eq $ Just True, Se.Is BeamP.receiveNotification $ Se.Eq Nothing]]]
@@ -847,6 +881,7 @@ softDeletePerson personId mbReason = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 updatePersonApprovedBy :: BeamFlow m r => Id Person -> Id Person -> m ()
 updatePersonApprovedBy personId approverId = do
@@ -857,6 +892,7 @@ updatePersonApprovedBy personId approverId = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 updatePersonRejectedBy :: BeamFlow m r => Id Person -> Id Person -> m ()
 updatePersonRejectedBy personId rejecterId = do
@@ -867,6 +903,7 @@ updatePersonRejectedBy personId rejecterId = do
     ]
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
+  bumpPersons [personId]
 
 findByIdWithRoleAndCheckMobileHash ::
   BeamFlow m r =>

@@ -63,9 +63,9 @@ data PayoutAccountType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type PostPayoutAccount = "payout" :> "account" :> ReqBody '[JSON] PayoutAccountReq :> Post '[JSON] PayoutAccountResp
+type PostPayoutAccount = "payout" :> "account" :> ReqBody ('[JSON]) PayoutAccountReq :> Post ('[JSON]) PayoutAccountResp
 
-type PostPayoutAccountStatus = "payout" :> "account" :> "status" :> ReqBody '[JSON] PayoutAccountStatusReq :> Post '[JSON] PayoutAccountStatusResp
+type PostPayoutAccountStatus = "payout" :> "account" :> "status" :> ReqBody ('[JSON]) PayoutAccountStatusReq :> Post ('[JSON]) PayoutAccountStatusResp
 
 data PayoutAccountUserActionType
   = POST_PAYOUT_ACCOUNT
@@ -73,4 +73,4 @@ data PayoutAccountUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [''PayoutAccountUserActionType])
+$(Data.Singletons.TH.genSingletons [(''PayoutAccountUserActionType)])

@@ -42,7 +42,9 @@ data RegistrationTokenT f = RegistrationTokenT
     enabled :: B.C f Bool,
     deviceId :: B.C f (Maybe Text),
     deviceName :: B.C f (Maybe Text),
-    userAgent :: B.C f (Maybe Text)
+    userAgent :: B.C f (Maybe Text),
+    isOtpSession :: B.C f Bool,
+    selectedFleetIds :: B.C f (Maybe [Text])
   }
   deriving (Generic, B.Beamable)
 

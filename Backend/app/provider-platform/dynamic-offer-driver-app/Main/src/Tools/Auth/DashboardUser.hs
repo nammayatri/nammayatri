@@ -34,6 +34,7 @@ module Tools.Auth.DashboardUser
     dashboardRequestorId,
     requestorHasFleetMemberHierarchy,
     requestorIsFleetOwner,
+    requestorIsFleetSide,
     checkFleetOwnerVerification,
     resolveRequestorTopic,
     updateDashboardPersonRole,
@@ -60,8 +61,10 @@ where
 import "lib-dashboard" Dashboard.Common ()
 import qualified DashboardAlert.Domain.Types.Audience as Fields
 import qualified Data.Text as T
+import qualified "lib-dashboard" Domain.Action.Dashboard.AssignmentSync as AssignSync
 import qualified "lib-dashboard" Domain.Types.Capability as DDashboardCapability
 import qualified Domain.Types.FleetOwnership as DFO
+import qualified "lib-dashboard" Domain.Types.FleetScopeMode as DFSM
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified "lib-dashboard" Domain.Types.Person.Type as DDashboardPersonE (PersonE (..))
@@ -95,6 +98,7 @@ import qualified "lib-dashboard" Storage.Queries.Role as QDashboardRole
 import "lib-dashboard" Tools.Auth.ApiAuth (dashboardApiHitsCountKey)
 import qualified "lib-dashboard" Tools.Auth.Capability as DashboardCapability
 import qualified "lib-dashboard" Tools.Auth.Common as DashboardCommon
+import qualified "lib-dashboard" Tools.Auth.FleetScope as FleetScope
 import qualified "lib-dashboard" Tools.Auth.Scope as DashboardScope
 import qualified "lib-dashboard" Tools.Auth.Verify as Verify
 import qualified "lib-dashboard" Tools.DashboardTopic as DTopic
@@ -117,7 +121,13 @@ data DashboardUser = DashboardUser
   { personId :: Id DDashboardPerson.Person,
     merchant :: DDashboardMerchant.Merchant,
     city :: City.City,
-    person :: DDashboardPerson.Person
+    person :: DDashboardPerson.Person,
+    -- | The cities and fleets the caller's active assignments hold. Empty unless the merchant has
+    -- scoped assignments switched on.
+    scope :: FleetScope.AuthorizedScope,
+    -- | The session this request came in on. A fleet selection belongs to the session. Nothing for a server-to-server
+    -- call made with an api key: it has no session.
+    sessionToken :: Maybe RegToken
   }
 
 -- | Handler-entry merchant/city authorization. The generated handler calls this
@@ -154,8 +164,8 @@ enforceMerchantCityAccessForUser dashboardUser merchantSid city =
 -- | Shared tail of the dashboard-user wrappers: resolve inside the dashboard DB, apply the
 -- per-operator rate limit (Redis, so outside the DB scope; a rejected call never reaches the
 -- handler's audit write), and build the DashboardUser.
-toDashboardUser :: DashboardAuthFlow m r => m Verify.VerifiedUser -> m DashboardUser
-toDashboardUser resolve = do
+toDashboardUser :: DashboardAuthFlow m r => Maybe RegToken -> m Verify.VerifiedUser -> m DashboardUser
+toDashboardUser sessionToken resolve = do
   verified <- runInDashboardDb resolve
   rateLimitOptions <- asks (.dashboardApiRateLimitOptions)
   checkSlidingWindowLimitWithOptions (dashboardApiHitsCountKey verified.personId) rateLimitOptions
@@ -164,12 +174,14 @@ toDashboardUser resolve = do
       { personId = verified.personId,
         merchant = verified.merchant,
         city = verified.city,
-        person = verified.person
+        person = verified.person,
+        scope = verified.scope,
+        sessionToken
       }
 
 verifyDashboardUser :: DashboardAuthFlow m r => DSN.ServerName -> Text -> [Text] -> RegToken -> m DashboardUser
 verifyDashboardUser serverName endpointId pathSegments token =
-  toDashboardUser (Verify.verifyDashboardUser serverName endpointId pathSegments token)
+  toDashboardUser (Just token) (Verify.verifyDashboardUser serverName endpointId pathSegments token)
 
 -- | Server-to-server auth adds key hashing on top of 'DashboardAuthFlow'.
 type DashboardS2SAuthFlow m r =
@@ -189,7 +201,9 @@ verifyDashboardUserS2S ::
   Maybe Text ->
   m DashboardUser
 verifyDashboardUserS2S serverName endpointId pathSegments mbApiKey mbToken mbXff =
-  toDashboardUser (Verify.verifyDashboardS2SUser serverName endpointId pathSegments mbApiKey mbToken mbXff)
+  -- An api key wins over a token and the token is then not verified, so the call has a session only when it came
+  -- in on a token alone ('Verify.verifyDashboardS2SUser').
+  toDashboardUser (if isJust mbApiKey then Nothing else mbToken) (Verify.verifyDashboardS2SUser serverName endpointId pathSegments mbApiKey mbToken mbXff)
 
 -- | Record a direct-dashboard action in the shared audit trail, with the request
 -- body when there is one.
@@ -262,23 +276,35 @@ requestorHasFleetMemberHierarchy dashboardUser = dashboardUser.merchant.hasFleet
 requestorIsFleetOwner :: DashboardUser -> Bool
 requestorIsFleetOwner dashboardUser = DDashboardPerson.isFleetOwner dashboardUser.person
 
+-- | Whether the caller's dashboard role is a fleet owner's or an operator's: the roles that act on
+-- fleets they own, belong to or operate. Every other role is authorised by capability instead.
+requestorIsFleetSide :: DashboardUser -> Bool
+requestorIsFleetSide dashboardUser =
+  DDashboardPerson.isFleetOwner dashboardUser.person
+    || dashboardUser.person.dashboardAccessType == Just DDashboardRole.DASHBOARD_OPERATOR
+
 -- | Refuse an unverified fleet owner.
 --
 -- provider-dashboard ran this guard (@Domain.Action.ProviderPlatform.CheckVerification@)
 -- before forwarding the fleet write endpoints. Where the unified onboarding recompute
 -- keeps fleet_owner_information current, its verified flag decides; elsewhere the dashboard copy does.
+--
+-- Once a merchant enforces scoped assignments this gate steps aside: the person's @verified@ flag was
+-- only ever a copy of the fleet's own, so the fleet's status is checked instead, for the fleet the
+-- request is about ('SharedLogic.FleetScope.authorizeFleetIds').
 checkFleetOwnerVerification :: DashboardUser -> Flow ()
-checkFleetOwnerVerification dashboardUser = do
-  isFleetOwner <- requestorFleetFlag dashboardUser
-  when isFleetOwner $ do
-    let fleetOwnerId = dashboardRequestorId dashboardUser
-    mbFleetOwner <- QP.findById (Id fleetOwnerId)
-    mbTransporterConfig <- maybe (pure Nothing) (\fleetOwner -> getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = fleetOwner.merchantOperatingCityId.getId}) Nothing) mbFleetOwner
-    verified <-
-      if (mbTransporterConfig >>= (.unifiedOnboardingFlagsRecompute)) == Just True
-        then maybe False (.verified) <$> QFOI.findByPrimaryKey (Id fleetOwnerId)
-        else pure (dashboardUser.person.verified /= Just False)
-    unless verified $ throwError (InvalidRequest "Fleet owner is not verified")
+checkFleetOwnerVerification dashboardUser =
+  unless (dashboardUser.merchant.fleetScopeMode == DFSM.ENFORCE) $ do
+    isFleetOwner <- requestorFleetFlag dashboardUser
+    when isFleetOwner $ do
+      let fleetOwnerId = dashboardRequestorId dashboardUser
+      mbFleetOwner <- QP.findById (Id fleetOwnerId)
+      mbTransporterConfig <- maybe (pure Nothing) (\fleetOwner -> getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = fleetOwner.merchantOperatingCityId.getId}) Nothing) mbFleetOwner
+      verified <-
+        if (mbTransporterConfig >>= (.unifiedOnboardingFlagsRecompute)) == Just True
+          then maybe False (.verified) <$> QFOI.findByPrimaryKey (Id fleetOwnerId)
+          else pure (dashboardUser.person.verified /= Just False)
+      unless verified $ throwError (InvalidRequest "Fleet owner is not verified")
 
 -- | The alert topic the calling operator subscribes to.
 --
@@ -310,7 +336,12 @@ updateDashboardPersonRole personId roleId = runInDashboardDb $ do
   newRole <- QDashboardRole.findById (Id roleId) >>= fromMaybeM (DashboardError.RoleDoesNotExist roleId)
   when (DDashboardRole.isBppSyncRole oldRole || DDashboardRole.isBppSyncRole newRole) $
     throwError DashboardError.RoleConversionNotAllowed
+  rolesBefore <- FleetScope.rolesHeldBy person
   QDashboardPerson.updatePersonRole (Id personId) newRole
+  AssignSync.syncPersonAssignments (Id personId)
+  -- Only where fleet scope is enforced does a role change how this person may log in.
+  whenM (FleetScope.reachesEnforcedMerchant (Id personId)) $
+    FleetScope.endSessionsOnTwoFaRoleGrant (Id personId) rolesBefore newRole
 
 -- | The requestor id these driver-document endpoints expect, which is NOT
 -- simply the caller.
@@ -344,25 +375,57 @@ syncDashboardPersonVerified personId verified =
       when (person.verified /= Just verified) $
         QDashboardPerson.updatePersonVerifiedStatus (Id personId) verified
 
+-- | A fleet approval or rejection, checked before the application server records it and applied to the
+-- dashboard's own rows after it accepted. A fleet created as a scope has no dashboard person (only a fleet
+-- that was someone's login does), so the person is optional; the role assignments on the fleet are
+-- updated either way.
 data DashboardAccountVerification
-  = ApproveDashboardAccount DDashboardPerson.Person
-  | RejectDashboardAccount (Id DDashboardPerson.Person) (Maybe Text)
+  = ApproveDashboardAccount (Id DDashboardPerson.Person) (Maybe DDashboardPerson.Person)
+  | RejectDashboardAccount (Id DDashboardPerson.Person) (Maybe DDashboardPerson.Person) (Maybe Text)
 
-validateDashboardAccountVerification :: (DashboardAuthFlow m r, BeamFlow m r) => Text -> Bool -> Maybe Text -> m DashboardAccountVerification
-validateDashboardAccountVerification fleetOwnerId approved mbReason
-  | approved = ApproveDashboardAccount <$> (runInDashboardDb (QDashboardPerson.findById (Id fleetOwnerId)) >>= fromMaybeM (PersonDoesNotExist fleetOwnerId))
-  | otherwise = pure $ RejectDashboardAccount (Id fleetOwnerId) mbReason
+-- | The account, when there is one, must belong to the caller's merchant.
+-- A fleet created as a scope has no dashboard person (plan step 3.4: verifyAccount stops looking one up),
+-- so approval and rejection no longer require one; an older fleet's person is still updated.
+validateDashboardAccountVerification :: (DashboardAuthFlow m r, BeamFlow m r) => DashboardUser -> Text -> Bool -> Maybe Text -> m DashboardAccountVerification
+validateDashboardAccountVerification reviewer fleetOwnerId approved mbReason = do
+  let personId = Id fleetOwnerId
+  mbPerson <- runInDashboardDb $ QDashboardPerson.findById personId
+  whenJust mbPerson $ \person ->
+    whenJust person.merchantId $ \personMerchantId ->
+      unless (personMerchantId == reviewer.merchant.id) $ throwError (PersonDoesNotExist fleetOwnerId)
+  pure $
+    if approved
+      then ApproveDashboardAccount personId mbPerson
+      else RejectDashboardAccount personId mbPerson mbReason
 
+-- | Approving marks the account verified and gives the owner back their own access to the fleet, which a
+-- rejection closed. Rejecting acts on the fleet only (plan step 3.4): the application server has already
+-- disabled the fleet, and here every role assignment on it is revoked, so anyone who worked on it has to be
+-- invited again. Under ENFORCE nothing is deleted and no session is ended, because the same person may hold other
+-- roles or other fleets; elsewhere the owner's sessions end and their person is soft-deleted, as before fleet scope. When the fleet is also someone's login (an older fleet), that person's verified flag is
+-- cleared, which is what the pre-ENFORCE fleet gate reads, so it keeps blocking fleet writes as before.
 applyDashboardAccountVerification :: (DashboardAuthFlow m r, BeamFlow m r) => DashboardUser -> DashboardAccountVerification -> m ()
 applyDashboardAccountVerification dashboardUser = \case
-  ApproveDashboardAccount person -> runInDashboardDb $ do
-    unless (person.verified == Just True) $ QDashboardPerson.updatePersonVerifiedStatus person.id True
-    QDashboardPerson.updatePersonApprovedBy person.id dashboardUser.personId
-  RejectDashboardAccount personId mbReason -> do
-    revokeDashboardSessions personId
-    runInDashboardDb $ do
-      QDashboardPerson.softDeletePerson personId mbReason
-      QDashboardPerson.updatePersonRejectedBy personId dashboardUser.personId
+  ApproveDashboardAccount personId mbPerson -> runInDashboardDb $ do
+    whenJust mbPerson $ \person -> do
+      unless (person.verified == Just True) $ QDashboardPerson.updatePersonVerifiedStatus personId True
+      QDashboardPerson.updatePersonApprovedBy personId dashboardUser.personId
+    -- Approving is what opens the owner's own fleet again after a rejection; a plain sync leaves it closed.
+    AssignSync.restoreOwnFleetAndSync personId
+  RejectDashboardAccount personId mbPerson mbReason -> runInDashboardDb $ do
+    AssignSync.revokeAllOnFleet dashboardUser.merchant.id personId
+    whenJust mbPerson $ \person ->
+      if dashboardUser.merchant.fleetScopeMode == DFSM.ENFORCE
+        then do
+          when (person.verified == Just True) $ QDashboardPerson.updatePersonVerifiedStatus personId False
+          QDashboardPerson.updatePersonRejectedBy personId dashboardUser.personId
+        else do
+          -- Fleet scope not enforced: as before it, the rejected owner's sessions end and their dashboard person is
+          -- soft-deleted, since there the person is the fleet's only way in.
+          DashboardCommon.cleanCachedTokens personId
+          QDashboardRegistrationToken.deleteAllByPersonId personId
+          QDashboardPerson.softDeletePerson personId mbReason
+          QDashboardPerson.updatePersonRejectedBy personId dashboardUser.personId
 
 revokeDashboardSessions :: (DashboardAuthFlow m r, BeamFlow m r) => Id DDashboardPerson.Person -> m ()
 revokeDashboardSessions personId =
@@ -454,6 +517,7 @@ completeFleetOwnerRegistration fleetOwnerId mbNormalizedEmail firstName lastName
     whenJust mbFleetOwnerRole $ \fleetOwnerRole -> do
       QDashboardPerson.updatePersonRole updFleetOwner.id fleetOwnerRole
       DashboardCapability.invalidatePerson updFleetOwner.id
+    AssignSync.syncPersonAssignments updFleetOwner.id
 
 fleetOwnerAccessType :: DFO.FleetType -> DDashboardRole.DashboardAccessType
 fleetOwnerAccessType = \case
@@ -472,9 +536,11 @@ fleetOwnerRoleSwitch fleetOwnerId fleetType = runInDashboardDb $ do
   forM (mfilter (\fleetOwner -> DDashboardPerson.isFleetOwner fleetOwner && fleetOwner.dashboardAccessType /= Just fleetRole) mbFleetOwner) $ \fleetOwner ->
     (fleetOwner.id,) <$> (QDashboardRole.findByDashboardAccessType fleetRole >>= fromMaybeM (DashboardError.RoleDoesNotExist $ show fleetRole))
 
+-- | Every writer of a person's role keeps their role assignments in step (plan step 1.5).
 setFleetOwnerRole :: (DashboardAuthFlow m r, BeamFlow m r) => (Id DDashboardPerson.Person, DDashboardRole.Role) -> m ()
 setFleetOwnerRole (fleetOwnerId, fleetOwnerRole) = runInDashboardDb $ do
   QDashboardPerson.updatePersonRole fleetOwnerId fleetOwnerRole
+  AssignSync.syncPersonAssignments fleetOwnerId
   -- The cached capabilities are per person; the next call reads the new role's.
   DashboardCapability.invalidatePerson fleetOwnerId
 
@@ -499,14 +565,19 @@ dashboardRequestorEmail dashboardUser = traverse decrypt dashboardUser.person.em
 -- provider-dashboard checked this per merchant and city before forwarding a
 -- bulk rollout; the application server has no view of either table, so a route
 -- served directly has to check it here.
+--
+-- When only a role held beside the caller's own allows the call, they may act only on the cities that
+-- role covers, in the session's merchant.
 requestorCityAccess :: DashboardAuthFlow m r => DashboardUser -> Text -> [City.City] -> m (Maybe ([City.City], [City.City]))
 requestorCityAccess dashboardUser merchantShortId cities = runInDashboardDb $ do
   mbMerchant <- QDashboardMerchant.findByShortId (ShortId merchantShortId)
   forM mbMerchant $ \merchant -> do
-    allowed <-
+    reachable <-
       filterM
         (fmap isJust . QDashboardAccess.findByPersonIdAndMerchantIdAndCity dashboardUser.personId merchant.id)
         cities
+    let coveredByRole city = maybe True (\limit -> merchant.id == dashboardUser.merchant.id && city `elem` limit) dashboardUser.scope.limitedToCities
+        allowed = filter coveredByRole reachable
     pure (allowed, filter (`notElem` allowed) cities)
 
 -- | Whether the caller effectively holds @capabilityId@: role capabilities plus

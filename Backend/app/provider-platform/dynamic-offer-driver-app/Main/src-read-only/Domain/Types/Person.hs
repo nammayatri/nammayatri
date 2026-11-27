@@ -73,9 +73,9 @@ data PersonE e = Person
   }
   deriving (Generic)
 
-type Person = PersonE 'AsEncrypted
+type Person = PersonE ('AsEncrypted)
 
-type DecryptedPerson = PersonE 'AsUnencrypted
+type DecryptedPerson = PersonE ('AsUnencrypted)
 
 instance EncryptedItem Person where
   type Unencrypted Person = (DecryptedPerson, HashSalt)
@@ -204,7 +204,7 @@ data EmailSource
   | SOCIAL_APPLE
   | SOCIAL_APPLE_PRIVATE_RELAY
   | OTP
-  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), ToParamSchema)
 
 data Gender
   = MALE
@@ -213,7 +213,7 @@ data Gender
   | UNKNOWN
   | PREFER_NOT_TO_SAY
   | NON_BINARY
-  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), ToParamSchema)
 
 data IdentifierType
   = MOBILENUMBER
@@ -221,7 +221,8 @@ data IdentifierType
   | EMAIL
   | GIMS_EMAIL_PASSWORD
   | GIMS_EMPLOYEE_ID_PASSWORD
-  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+  | NO_LOGIN
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), ToParamSchema)
 
 data Role
   = DRIVER
@@ -233,18 +234,18 @@ data Role
   | BUS_DRIVER
   | PT_PROVIDER
   | CITIZEN
-  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), ToParamSchema)
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''Role)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''Role))
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum ''Role)
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''Role))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''IdentifierType)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''IdentifierType))
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum ''IdentifierType)
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''IdentifierType))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''Gender)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''Gender))
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum ''Gender)
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''Gender))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''EmailSource)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''EmailSource))

@@ -34,9 +34,7 @@ import qualified API.Dashboard.Fleet.Registration as DReg
 import qualified Domain.Action.Dashboard.Fleet.Registration as DP
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DashboardReg
 import qualified Domain.Types.FleetOwnership as FOI
-import qualified "lib-dashboard" Domain.Types.LoginDevice as DLD
 import qualified "lib-dashboard" Domain.Types.Merchant as DM
-import qualified Domain.Types.Person.Type as Fields
 import Environment
 import Kernel.Beam.Functions (runInDashboardDb)
 import Kernel.Prelude
@@ -48,7 +46,6 @@ import Kernel.Utils.Common
 import Servant hiding (throwError)
 import qualified "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified "lib-dashboard" Storage.Queries.Merchant as QMerchant
-import qualified "lib-dashboard" Storage.Queries.Person as QP
 import qualified Tools.Auth.DashboardRegistration as DashboardRegistration
 import "lib-dashboard" Tools.Servant.DeviceHeaders (DeviceHandler, WithDeviceHeaders, withLoginDevice)
 
@@ -107,17 +104,13 @@ fleetOwnerLogin req = withFlowHandlerAPI' $ do
 fleetOwnerVerify :: DeviceHandler (DP.FleetOwnerLoginReq -> FlowHandler DP.FleetOwnerVerifyRes)
 fleetOwnerVerify = withLoginDevice $ \getDevice req -> withFlowHandlerAPI' $ do
   device <- getDevice
-  person <-
-    runInDashboardDb $
-      QP.findByMobileNumber req.mobileNumber req.mobileCountryCode
-        >>= fromMaybeM (PersonDoesNotExist req.mobileNumber)
-  runInDashboardDb $ DashboardRegistration.assertFleetLoginRole person
   merchant <- resolveDashboardMerchant req.merchantId req.city
-  void $ DP.fleetOwnerVerify req
-  (token, _) <- runInDashboardDb $ DashboardReg.startSession (DashboardReg.NewLogin DLD.FLEET_OTP) device person merchant
-  when (person.verified /= Just True && (merchant.verifyFleetWhileLogin == Just True) && not (fromMaybe False merchant.requireAdminApprovalForFleetOnboarding)) $
-    runInDashboardDb $
-      QP.updatePersonVerifiedStatus person.id True
+  mbBoundPersonId <- DP.fleetOwnerVerifyBoundPerson req
+  -- The OTP was issued to one person; a session is minted for that person, not for whoever the phone
+  -- number happens to match in the dashboard. The fleet-login role check, the OTP-openable role check,
+  -- the login record with its device, the person's allowMultiSession flag and the verified flag are all in
+  -- 'DashboardRegistration.mintFleetLoginSession'.
+  token <- runInDashboardDb $ DashboardRegistration.mintFleetLoginSession device merchant req.city req.mobileNumber req.mobileCountryCode mbBoundPersonId
   pure $ DP.FleetOwnerVerifyRes {authToken = token}
 
 fleetOwnerRegister :: DeviceHandler (DP.FleetOwnerRegisterReq -> FlowHandler FleetOwnerRegisterResp)
@@ -130,11 +123,10 @@ fleetOwnerRegister = withLoginDevice $ \getDevice req -> withFlowHandlerAPI' $ d
   -- database, a rejection there would leave it behind with no dashboard login.
   (dashboardMerchant, fleetOwnerRole) <- runInDashboardDb $ DashboardReg.validateFleetOwnerRegistration req'
   res <- DP.fleetOwnerRegister req (Just enabled)
-  -- Mint the session token honouring the created fleet owner's allowMultiSession flag, same as
-  -- login. Using the row returned by the create avoids a read-after-write round-trip.
-  (token, _) <- runInDashboardDb $ do
-    fleetOwner <- DashboardReg.createFleetOwnerDashboardOnly fleetOwnerRole dashboardMerchant req' (Id res.personId)
-    DashboardReg.startSession (DashboardReg.NewLogin DLD.FLEET_REGISTRATION) device fleetOwner dashboardMerchant
+  void . runInDashboardDb $ DashboardReg.createFleetOwnerDashboardOnly fleetOwnerRole dashboardMerchant req' (Id res.personId)
+  -- Freshly-registered fleet owner: the session honours the created person's allowMultiSession flag, as on login,
+  -- records the login and its device, and is marked as one an OTP opened ('DashboardReg.mintFleetRegisterSession').
+  token <- runInDashboardDb $ DashboardReg.mintFleetRegisterSession device merchant (Id res.personId)
   pure $ FleetOwnerRegisterResp "Success" (Just token)
 
 buildFleetOwnerRegisterReq :: DP.FleetOwnerRegisterReq -> DashboardReg.FleetRegisterReq
