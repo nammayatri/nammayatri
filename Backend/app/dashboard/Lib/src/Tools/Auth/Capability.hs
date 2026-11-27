@@ -15,7 +15,9 @@
 module Tools.Auth.Capability
   ( CachedAccess (..),
     computeEffective,
+    computeEffectiveForRoleGroups,
     resolveAccess,
+    assignedRoleCapabilities,
     adminTierOf,
     isSuperAdmin,
     invalidatePerson,
@@ -26,7 +28,8 @@ module Tools.Auth.Capability
   )
 where
 
-import Data.List (nub)
+import Data.List (nub, sortOn)
+import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Domain.Types.Capability as DC
@@ -41,10 +44,9 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Storage.Beam.BeamFlow
-import qualified Storage.Queries.Capability as QCap
-import qualified Storage.Queries.CapabilityEndpoint as QCE
+import qualified Storage.CachedQueries.Auth as CQAuth
+import Storage.CachedQueries.AuthKeys (AuthVersions (..), bumpPersons)
 import qualified Storage.Queries.PersonCapability as QPC
-import qualified Storage.Queries.PersonResourceAccess as QPRA
 import qualified Storage.Queries.PersonTier as QPT
 import qualified Storage.Queries.RoleCapability as QRC
 import Tools.Error (ResourceScopeError (..))
@@ -91,34 +93,54 @@ capabilityCacheKey :: Int -> Id DP.Person -> Text
 capabilityCacheKey version personId =
   "dsh:caps:v" <> show version <> ":" <> personId.getId
 
-currentVersion :: Redis.HedisFlow m r => m Int
-currentVersion = fromMaybe 0 <$> Redis.get capabilityVersionKey
+-- | What each role the person holds through assignments allows ('assignedRoleCapabilities'), under the person's own
+-- key. The role ids are sorted by the caller, so a set always gives the same key.
+assignedRoleCapabilitiesKey :: Int -> Id DP.Person -> Integer -> [Id DRole.Role] -> Text
+assignedRoleCapabilitiesKey version personId personVer roleIds =
+  capabilityCacheKey version personId <> ":p" <> show personVer <> ":roles:" <> T.intercalate "," (map getId roleIds)
 
--- | Drop one person's cached set — for person_capability grants and denies.
+-- The cache lives in the Redis both applications share ('Redis.withCrossAppRedis'), so a change made on one server
+-- retires the entries the other reads.
+currentVersion :: Redis.HedisFlow m r => m Int
+currentVersion = fromMaybe 0 <$> Redis.withCrossAppRedis (Redis.get capabilityVersionKey)
+
+-- | Drop one person's cached sets — for person_capability grants and denies. Their own role's set is deleted, and
+-- the sets of the roles they hold beside it ('assignedRoleCapabilities') are retired with the person's version.
 invalidatePerson :: Redis.HedisFlow m r => Id DP.Person -> m ()
 invalidatePerson personId = do
   version <- currentVersion
-  Redis.del $ capabilityCacheKey version personId
+  Redis.withCrossAppRedis $ Redis.del $ capabilityCacheKey version personId
+  bumpPersons [personId]
 
 -- | Retire every cached set — for role_capability changes.
 invalidateEveryone :: Redis.HedisFlow m r => m ()
 invalidateEveryone = do
   version <- currentVersion
-  Redis.setExp capabilityVersionKey (version + 1) capabilityVersionTtl
+  Redis.withCrossAppRedis $ Redis.setExp capabilityVersionKey (version + 1) capabilityVersionTtl
 
 --------------------------------------------------------------- resolution
 
 -- | Effective set = (role capabilities ∪ live GRANTs) − live DENYs.
 computeEffective :: BeamFlow m r => Id DP.Person -> Id DRole.Role -> m [Text]
-computeEffective personId roleId = do
+computeEffective personId roleId =
+  computeEffectiveForRoleGroups personId [[roleId]] <&> \case
+    effective : _ -> Set.toList effective
+    [] -> []
+
+-- | The effective set for each group of roles, in the order given: what the roles of a group give together,
+-- plus the person's live GRANTs, minus their live DENYs. The roles' capabilities and the person's overrides are
+-- each read once, however many groups there are.
+computeEffectiveForRoleGroups :: BeamFlow m r => Id DP.Person -> [[Id DRole.Role]] -> m [Set.Set Text]
+computeEffectiveForRoleGroups personId groups = do
   now <- getCurrentTime
-  roleCaps <- QRC.findAllByRoleId roleId
+  roleCaps <- QRC.findAllByRoleIds (nub (concat groups))
   overrides <- QPC.findAllByPersonId personId
   let live pc = maybe True (> now) pc.expiresAt
-      grants = [pc.capabilityId.getId | pc <- overrides, pc.mode == DC.GRANT, live pc]
+      grants = Set.fromList [pc.capabilityId.getId | pc <- overrides, pc.mode == DC.GRANT, live pc]
       denies = Set.fromList [pc.capabilityId.getId | pc <- overrides, pc.mode == DC.DENY, live pc]
-      base = map (.capabilityId.getId) roleCaps
-  pure $ Set.toList $ Set.fromList (base <> grants) `Set.difference` denies
+      capsByRole = Map.fromListWith Set.union [(rc.roleId, Set.singleton rc.capabilityId.getId) | rc <- roleCaps]
+      capsOf roleId = Map.findWithDefault Set.empty roleId capsByRole
+  pure [(Set.unions (map capsOf group) `Set.union` grants) `Set.difference` denies | group <- groups]
 
 adminTierOf :: BeamFlow m r => Id DP.Person -> m Text
 adminTierOf personId = maybe DC.userTier (.adminTier) <$> QPT.findByPersonId personId
@@ -135,15 +157,38 @@ resolveAccess ::
 resolveAccess personId roleId = do
   version <- currentVersion
   let key = capabilityCacheKey version personId
-  mbCached <- Redis.get key
+  mbCached <- Redis.withCrossAppRedis (Redis.get key)
   case mbCached of
     Just cached -> pure cached
     Nothing -> do
       tier <- adminTierOf personId
       caps <- computeEffective personId roleId
       let value = CachedAccess {adminTier = tier, capabilities = caps}
-      Redis.setExp key value capabilityCacheTtl
+      Redis.withCrossAppRedis $ Redis.setExp key value capabilityCacheTtl
       pure value
+
+-- | What each of these roles allows the person, one role at a time ('computeEffectiveForRoleGroups'), for the roles
+-- they hold through assignments beside their own. Cached like 'resolveAccess': a role_capability change retires it
+-- with the capability version, and the person's own grants and denies ('invalidatePerson') and assignment changes
+-- with the person's fleet scope version ('Storage.CachedQueries.AuthKeys').
+assignedRoleCapabilities :: (BeamFlow m r, Redis.HedisFlow m r) => AuthVersions -> Id DP.Person -> [Id DRole.Role] -> m [(Id DRole.Role, Set.Set Text)]
+assignedRoleCapabilities _ _ [] = pure []
+assignedRoleCapabilities versions personId roleIds = do
+  version <- currentVersion
+  let ids = sortOn getId (nub roleIds)
+      compute = zip ids <$> computeEffectiveForRoleGroups personId [[roleId] | roleId <- ids]
+  -- The person's version could not be read: the database answers and nothing is cached ('AuthVersions').
+  case versions.personVer of
+    Nothing -> compute
+    Just personVer -> do
+      let key = assignedRoleCapabilitiesKey version personId personVer ids
+      Redis.withCrossAppRedis (Redis.safeGet key) >>= \case
+        Just cached -> pure [(Id roleId, Set.fromList caps) | (roleId, caps) <- cached]
+        Nothing -> do
+          pairs <- compute
+          let stored = [(getId roleId, Set.toList caps) | (roleId, caps) <- pairs] :: [(Text, [Text])]
+          Redis.withCrossAppRedis $ Redis.setExp key stored capabilityCacheTtl
+          pure pairs
 
 -------------------------------------------------------------- enforcement
 
@@ -151,7 +196,7 @@ resolveAccess personId roleId = do
 -- and each one's Layer C binding. verifyApi fetches this ONCE and shares it with
 -- both the Layer A (enforce) and Layer C (enforceResourceScopeFromRequest) checks.
 endpointCapabilities :: BeamFlow m r => Text -> m [DC.CapabilityEndpoint]
-endpointCapabilities = QCE.findAllByEndpointId
+endpointCapabilities = CQAuth.findAllCapabilitiesByEndpointId
 
 enforce ::
   BeamFlow m r =>
@@ -202,6 +247,7 @@ pathValueAfter marker segs = [nxt | (s, nxt) <- zip segs (drop 1 segs), s == mar
 -- first stray id.
 checkResourceIds ::
   BeamFlow m r =>
+  AuthVersions ->
   DP.Person ->
   Text ->
   Id DM.Merchant ->
@@ -209,8 +255,8 @@ checkResourceIds ::
   DRS.ResourceType ->
   [Text] ->
   m ()
-checkResourceIds person endpointId merchantId city resourceType targetIds = do
-  allowed <- QPRA.findResourceIds person.id merchantId city resourceType
+checkResourceIds versions person endpointId merchantId city resourceType targetIds = do
+  allowed <- CQAuth.findResourceIds versions person.id merchantId city resourceType
   logDebug $ "LAYER_C checkResourceIds type=" <> show resourceType <> " city=" <> show city <> " merchantId=" <> merchantId.getId <> " allowed=" <> show allowed <> " targets=" <> show targetIds
   let allowedSet = Set.fromList allowed
   -- Scope is OPT-IN: no rows for this (person, MOC, resourceType) => the person
@@ -260,6 +306,7 @@ checkResourceIds person endpointId merchantId city resourceType targetIds = do
 -- holders pass; a "__SKIP__"/"__HANDLER__" binding short-circuits.
 enforceResourceScopeFromRequest ::
   BeamFlow m r =>
+  AuthVersions ->
   CachedAccess ->
   [DC.CapabilityEndpoint] ->
   DP.Person ->
@@ -268,7 +315,7 @@ enforceResourceScopeFromRequest ::
   City.City ->
   [Text] ->
   m ()
-enforceResourceScopeFromRequest access endpoints person endpointId merchantId city pathSegments = do
+enforceResourceScopeFromRequest versions access endpoints person endpointId merchantId city pathSegments = do
   logDebug $ "LAYER_C enter endpointId=" <> endpointId <> " adminTier=" <> access.adminTier <> " capsCount=" <> show (length access.capabilities) <> " pathSegs=[" <> T.intercalate "," pathSegments <> "]"
   unless (access.adminTier == DC.superAdminTier) $ do
     let heldRows = filter (\ce -> ce.capabilityId.getId `elem` access.capabilities) endpoints
@@ -279,7 +326,8 @@ enforceResourceScopeFromRequest access endpoints person endpointId merchantId ci
     -- a genuinely-bound endpoint whose marker resolved no id (a real mis-seed),
     -- not for every unbound endpoint.
     unless (binding == Just DRS.BindSkip || binding == Just DRS.BindHandler || isNothing binding) $ do
-      heldCaps <- catMaybes <$> mapM (QCap.findById . (.capabilityId)) heldRows
+      -- One round trip for all the held capabilities.
+      heldCaps <- CQAuth.findAllCapabilitiesByIds (nub (map (.capabilityId) heldRows))
       let heldTypes = map (.resourceType) heldCaps
           mbTypes = if any isNothing heldTypes then Nothing else Just (nub (catMaybes heldTypes))
       logDebug $ "LAYER_C mbTypes=" <> show mbTypes
@@ -289,4 +337,4 @@ enforceResourceScopeFromRequest access endpoints person endpointId merchantId ci
                 Just (DRS.BindParam name) -> pathValueAfter name pathSegments
                 _ -> []
           logDebug $ "LAYER_C checking type=" <> show resourceType <> " ids=" <> show ids
-          checkResourceIds person endpointId merchantId city resourceType ids
+          checkResourceIds versions person endpointId merchantId city resourceType ids

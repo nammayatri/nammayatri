@@ -16,6 +16,7 @@ module Domain.Action.Dashboard.Management.DriverRegistration
   ( getDriverRegistrationDocumentsList,
     getDriverRegistrationGetDocument,
     getDocumentFor,
+    getDriverRegistrationGetDocumentChecked,
     postDriverRegistrationDocumentUpload,
     postDriverRegistrationDocumentsCommon,
     postDriverRegistrationRegisterDl,
@@ -550,16 +551,36 @@ getDriverRegistrationDocumentsCommonList =
   getDriverRegistrationCommonDocumentsList
 
 getDriverRegistrationGetDocument :: ShortId DM.Merchant -> Context.City -> Maybe Lang.Language -> Text -> Maybe Common.DocumentType -> Maybe Common.EntityType -> Flow Common.GetDocumentResponse
-getDriverRegistrationGetDocument = getDocumentFor Nothing
+getDriverRegistrationGetDocument = getDocumentWith (\_ _ -> pure ()) Nothing
 
 -- | With a requestor (the driver app), the document must be the requestor's own or belong to a driver or fleet they manage.
 getDocumentFor :: Maybe (Id DP.Person) -> ShortId DM.Merchant -> Context.City -> Maybe Lang.Language -> Text -> Maybe Common.DocumentType -> Maybe Common.EntityType -> Flow Common.GetDocumentResponse
-getDocumentFor mbRequestorId merchantShortId opCity mbLanguage entityId mbDocType mbEntityType = do
+getDocumentFor = getDocumentWith (\_ _ -> pure ())
+
+-- | 'getDriverRegistrationGetDocument' for a dashboard caller who may not read every document in the merchant.
+-- @checkOwner@ is given the person and the vehicle the document is of, where it has them, and runs before anything
+-- is returned.
+getDriverRegistrationGetDocumentChecked ::
+  (Maybe Text -> Maybe Text -> Flow ()) ->
+  ShortId DM.Merchant ->
+  Context.City ->
+  Maybe Lang.Language ->
+  Text ->
+  Maybe Common.DocumentType ->
+  Maybe Common.EntityType ->
+  Flow Common.GetDocumentResponse
+getDriverRegistrationGetDocumentChecked checkOwner = getDocumentWith checkOwner Nothing
+
+getDocumentWith :: (Maybe Text -> Maybe Text -> Flow ()) -> Maybe (Id DP.Person) -> ShortId DM.Merchant -> Context.City -> Maybe Lang.Language -> Text -> Maybe Common.DocumentType -> Maybe Common.EntityType -> Flow Common.GetDocumentResponse
+getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entityId mbDocType mbEntityType = do
   merchant <- findMerchantByShortId merchantShortId
   case fromMaybe Common.ImageEntity mbEntityType of
     Common.ImageEntity -> do
       let imageId = Id entityId
-      image <- QImage.findById imageId >>= fromMaybeM (InternalError "Image not found by image id")
+      mbFound <- QImage.findById imageId
+      -- Before the file is read, so nothing is fetched for a caller who may not see it.
+      whenJust mbFound checkImageOwner
+      image <- mbFound & fromMaybeM (InternalError "Image not found by image id")
       whenJust mbRequestorId $ \requestorId -> ensureDocumentReadable requestorId image.personId
       img <- getImage merchant.id imageId
       let docType = maybe image.imageType mapDocumentType mbDocType
@@ -571,11 +592,19 @@ getDocumentFor mbRequestorId merchantShortId opCity mbLanguage entityId mbDocTyp
       pure Common.GetDocumentResponse {imageBase64 = img, status = castVerificationStatus <$> image.verificationStatus, createdAt = Just image.createdAt, commonDocumentData = Nothing, rejectReason = Nothing, metadata = A.toJSON <$> mbFinalMeta}
     Common.DocumentEntity -> do
       docType <- mbDocType & fromMaybeM (InvalidRequest "docType is required for DocumentEntity")
-      (mbImgId, mbCommonDocData, mbRejectReason, mbDocStatus, mbMeta, mbOwnerId) <- resolveDocumentDetails (mapDocumentType docType) entityId
+      (mbImgId, mbCommonDocData, mbRejectReason, mbDocStatus, mbMeta, mbOwnerId, mbDocRcId) <- resolveDocumentDetails (mapDocumentType docType) entityId
       mbImage <- maybe (pure Nothing) QImage.findById mbImgId
       -- An RC names no driver, so its image's uploader stands for the owner.
       whenJust mbRequestorId $ \requestorId ->
         (mbOwnerId <|> (mbImage <&> (.personId))) & fromMaybeM AccessDenied >>= ensureDocumentReadable requestorId
+      -- Before the file is read, so nothing is fetched for a caller who may not see it.
+      -- The vehicle the document resolved to counts as well as the image's own, since an older image may name none.
+      case (mbImage, mbImgId) of
+        (Just image, _) -> checkOwner (Just image.personId.getId) (image.rcId <|> mbDocRcId)
+        (Nothing, Just _) -> checkOwner Nothing Nothing
+        (Nothing, Nothing) -> do
+          mbCommonDoc <- QCommonDriverOnboardingDocuments.findById (Id entityId)
+          checkOwner (((mbCommonDoc >>= (.driverId)) <|> mbOwnerId) <&> (.getId)) ((mbCommonDoc >>= (.rcId) <&> (.getId)) <|> mbDocRcId)
       mbImg <- maybe (pure Nothing) (getImage merchant.id) mbImgId
       let mbFinalMeta = mbMeta <|> (mbImage >>= \image -> VDocs.imageMetadataToDocumentMetadata (mapDocumentType docType) (Just image.id.getId) =<< image.metadata)
       -- the city is only needed to read a keyed reject reason's row
@@ -586,6 +615,9 @@ getDocumentFor mbRequestorId merchantShortId opCity mbLanguage entityId mbDocTyp
         _ -> pure (textAsReceived <$> mbRejectReason)
       pure Common.GetDocumentResponse {imageBase64 = mbImg, status = castVerificationStatus <$> mbDocStatus, createdAt = mbImage <&> (.createdAt), commonDocumentData = mbCommonDocData, rejectReason = rejectReason, metadata = A.toJSON <$> mbFinalMeta}
   where
+    checkImageOwner :: DImage.Image -> Flow ()
+    checkImageOwner image = checkOwner (Just image.personId.getId) image.rcId
+
     withRc :: (DRC.VehicleRegistrationCertificate -> Maybe a -> Flow (Maybe VDocs.DocumentMetadata)) -> Maybe a -> Id DRC.VehicleRegistrationCertificate -> Flow (Maybe VDocs.DocumentMetadata)
     withRc mk mbDoc rcId = QRC.findById rcId >>= maybe (pure Nothing) (\rc -> mk rc mbDoc)
 
@@ -621,62 +653,62 @@ getDocumentFor mbRequestorId merchantShortId opCity mbLanguage entityId mbDocTyp
       UNAUTHORIZED -> Common.UNAUTHORIZED
       PULL_REQUIRED -> Common.PENDING
 
-    resolveDocumentDetails :: DVC.DocumentType -> Text -> Flow (Maybe (Id DImage.Image), Maybe Text, Maybe Text, Maybe VerificationStatus, Maybe VDocs.DocumentMetadata, Maybe (Id DP.Person))
+    resolveDocumentDetails :: DVC.DocumentType -> Text -> Flow (Maybe (Id DImage.Image), Maybe Text, Maybe Text, Maybe VerificationStatus, Maybe VDocs.DocumentMetadata, Maybe (Id DP.Person), Maybe Text)
     resolveDocumentDetails docType docId = do
       mbCd <- QCommonDriverOnboardingDocuments.findById (Id docId)
       case mbCd of
-        Just cd -> pure (cd.documentImageId, Just $ DCommonDocData.renderCommonDocumentData cd.documentData, cd.rejectReason, Just cd.verificationStatus, Nothing, cd.driverId)
+        Just cd -> pure (cd.documentImageId, Just $ DCommonDocData.renderCommonDocumentData cd.documentData, cd.rejectReason, Just cd.verificationStatus, Nothing, cd.driverId, cd.rcId <&> (.getId))
         Nothing -> resolveImageIdFromDomainDoc docType docId
 
-    resolveImageIdFromDomainDoc :: DVC.DocumentType -> Text -> Flow (Maybe (Id DImage.Image), Maybe Text, Maybe Text, Maybe VerificationStatus, Maybe VDocs.DocumentMetadata, Maybe (Id DP.Person))
+    resolveImageIdFromDomainDoc :: DVC.DocumentType -> Text -> Flow (Maybe (Id DImage.Image), Maybe Text, Maybe Text, Maybe VerificationStatus, Maybe VDocs.DocumentMetadata, Maybe (Id DP.Person), Maybe Text)
     resolveImageIdFromDomainDoc docType docId = case docType of
       DVC.DriverLicense -> do
         mb <- QDL.findById (Id docId)
         mbMeta <- SStatus.mkDLMetadata mb
-        pure (mb <&> (.documentImageId1), Nothing, mb >>= \d -> VDocs.storedRejectReason d.rejectReasonKey d.rejectReason, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId))
+        pure (mb <&> (.documentImageId1), Nothing, mb >>= \d -> VDocs.storedRejectReason d.rejectReasonKey d.rejectReason, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), Nothing)
       DVC.VehicleRegistrationCertificate -> do
         mb <- QRC.findById (Id docId)
         mbMeta <- forM mb VDocs.mkRCMetadata
-        pure (mb <&> (.documentImageId), Nothing, mb >>= \d -> VDocs.storedRejectReason d.rejectReasonKey d.rejectReason, mb <&> (.verificationStatus), mbMeta, Nothing)
+        pure (mb <&> (.documentImageId), Nothing, mb >>= \d -> VDocs.storedRejectReason d.rejectReasonKey d.rejectReason, mb <&> (.verificationStatus), mbMeta, Nothing, mb <&> (.id.getId))
       DVC.PanCard -> do
         mb <- QPan.findById (Id docId)
         mbMeta <- SStatus.mkPanMetadata mb
-        pure (mb <&> (.documentImageId1), Nothing, mb >>= (.rejectReason), mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId))
+        pure (mb <&> (.documentImageId1), Nothing, mb >>= (.rejectReason), mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), Nothing)
       DVC.GSTCertificate -> do
         mb <- QGstin.findById (Id docId)
         mbMeta <- SStatus.mkGSTMetadata mb
-        pure (mb <&> (.documentImageId1), Nothing, mb >>= (.rejectReason), mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId))
+        pure (mb <&> (.documentImageId1), Nothing, mb >>= (.rejectReason), mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), Nothing)
       DVC.VehiclePUC -> do
         mb <- QVPUC.findByPrimaryKey (Id docId)
         mbMeta <- maybe (pure Nothing) (\d -> withRc VDocs.mkVehiclePUCMetadata (Just d) d.rcId) mb
-        pure (mb <&> (.documentImageId), Nothing, Nothing, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId))
+        pure (mb <&> (.documentImageId), Nothing, Nothing, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), mb <&> (.rcId.getId))
       DVC.VehiclePermit -> do
         mb <- QVPermit.findByPrimaryKey (Id docId)
         mbMeta <- maybe (pure Nothing) (\d -> withRc VDocs.mkVehiclePermitMetadata (Just d) d.rcId) mb
-        pure (mb <&> (.documentImageId), Nothing, Nothing, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId))
+        pure (mb <&> (.documentImageId), Nothing, Nothing, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), mb <&> (.rcId.getId))
       DVC.VehicleInsurance -> do
         mb <- QVI.findByPrimaryKey (Id docId)
         mbMeta <- maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleInsuranceMetadata (Just d) d.rcId) mb
-        pure (mb <&> (.documentImageId), Nothing, mb >>= \d -> VDocs.storedRejectReason d.rejectReasonKey d.rejectReason, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId))
+        pure (mb <&> (.documentImageId), Nothing, mb >>= \d -> VDocs.storedRejectReason d.rejectReasonKey d.rejectReason, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), mb <&> (.rcId.getId))
       DVC.VehicleFitnessCertificate -> do
         mb <- QFC.findByPrimaryKey (Id docId)
         mbMeta <- maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleFitnessMetadata (Just d) d.rcId) mb
-        pure (mb <&> (.documentImageId), Nothing, Nothing, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId))
+        pure (mb <&> (.documentImageId), Nothing, Nothing, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), mb <&> (.rcId.getId))
       DVC.VehicleNOC -> do
         mb <- QVNOC.findByPrimaryKey (Id docId)
         mbMeta <- maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleNOCMetadata (Just d) d.rcId) mb
-        pure (mb <&> (.documentImageId), Nothing, Nothing, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId))
+        pure (mb <&> (.documentImageId), Nothing, Nothing, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), mb <&> (.rcId.getId))
       DVC.UDYAMCertificate -> do
         mb <- QUdyam.findById (Id docId)
         mbMeta <- maybe (pure Nothing) (\udyam -> SStatus.mkUDYAMMetadata udyam.driverId (Just udyam)) mb
-        pure (mb <&> (.documentImageId), Nothing, mb >>= (.rejectReason), mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId))
+        pure (mb <&> (.documentImageId), Nothing, mb >>= (.rejectReason), mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), Nothing)
       DVC.AadhaarCard -> do
         mbAadhaar <- QAadhaarCard.findByPrimaryKey (Id docId)
         mbMeta <- SStatus.mkAadhaarMetadata mbAadhaar
-        pure (mbAadhaar >>= \aa -> aa.aadhaarFrontImageId <|> aa.aadhaarBackImageId, Nothing, mbAadhaar >>= (.rejectReason), mbAadhaar <&> (.verificationStatus), mbMeta, mbAadhaar <&> (.driverId))
+        pure (mbAadhaar >>= \aa -> aa.aadhaarFrontImageId <|> aa.aadhaarBackImageId, Nothing, mbAadhaar >>= (.rejectReason), mbAadhaar <&> (.verificationStatus), mbMeta, mbAadhaar <&> (.driverId), Nothing)
       _ -> do
         mbCd <- QCommonDriverOnboardingDocuments.findById (Id docId)
-        pure (mbCd >>= (.documentImageId), mbCd <&> DCommonDocData.renderCommonDocumentData . (.documentData), mbCd >>= (.rejectReason), mbCd <&> (.verificationStatus), Nothing, mbCd >>= (.driverId))
+        pure (mbCd >>= (.documentImageId), mbCd <&> DCommonDocData.renderCommonDocumentData . (.documentData), mbCd >>= (.rejectReason), mbCd <&> (.verificationStatus), Nothing, mbCd >>= (.driverId), mbCd >>= (.rcId) <&> (.getId))
 
 -- | Fleet owners and operators reach the documents of drivers and fleets linked to them; anyone else (a driver) only their own.
 ensureDocumentReadable :: Id DP.Person -> Id DP.Person -> Flow ()
@@ -3559,7 +3591,10 @@ postDriverRegistrationGenerateTempAppCode ::
   Text ->
   Flow Common.TempAppCodeRes
 postDriverRegistrationGenerateTempAppCode merchantShortId opCity driverId requestorId = do
-  (_, personId) <- checkRequestorDriverAccess merchantShortId opCity driverId requestorId
+  (_, driver) <- checkRequestorDriverAccessWithDriver merchantShortId opCity driverId requestorId
+  -- The code redeems into an app session for whoever it was made for, so it may only be made for a driver.
+  unless (driver.role == DP.DRIVER) $ throwError (InvalidRequest "A temp app code can only be generated for a driver")
+  let personId = driver.id
   res <- DRegistration.generateTempAppCode DRegistration.operatorLinkTempAppCodeCfg personId
   pure $ Common.TempAppCodeRes {code = res.code, expiresAt = res.expiresAt}
 
@@ -3641,6 +3676,11 @@ postDriverRegistrationAddVehicles merchantShortId opCity driverId mbAutoApprove 
 
 checkRequestorDriverAccess :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Text -> Flow (Id DMOC.MerchantOperatingCity, Id DP.Person)
 checkRequestorDriverAccess merchantShortId opCity driverId requestorId = do
+  (merchantOpCityId, driver) <- checkRequestorDriverAccessWithDriver merchantShortId opCity driverId requestorId
+  pure (merchantOpCityId, driver.id)
+
+checkRequestorDriverAccessWithDriver :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Text -> Flow (Id DMOC.MerchantOperatingCity, DP.Person)
+checkRequestorDriverAccessWithDriver merchantShortId opCity driverId requestorId = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let personId = cast @Common.Driver @DP.Person driverId
@@ -3649,7 +3689,7 @@ checkRequestorDriverAccess merchantShortId opCity driverId requestorId = do
   whenJust (find (\e -> e.id == Id requestorId) entities) $ \requestor -> do
     isValid <- isAssociationWithDriver requestor driver
     unless isValid $ throwError (InvalidRequest "Driver is not associated with the entity")
-  pure (merchantOpCityId, personId)
+  pure (merchantOpCityId, driver)
   where
     isAssociationWithDriver requestor driver =
       case (requestor.role, driver.role) of

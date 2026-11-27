@@ -23,15 +23,18 @@ module Domain.Action.Dashboard.Fleet.Registration
     fleetOwnerOtpKeys,
     storeFleetOwnerOtp,
     normalizeCountryCode,
+    fleetOwnerVerifyBoundPerson,
     FleetOwnerVerifyRes (..),
-    fleetOwnerVerifyHandler,
+    fleetOwnerVerifyBound,
     otpAttemptsKey,
+    otpPersonIdKey,
     constantTimeEqText,
     FleetOwnerUpdateLanguageReq (..),
     fleetOwnerUpdateLanguage,
   )
 where
 
+import API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2 (FleetOwnerVerifiedRes (..))
 import qualified API.Types.UI.DriverOnboardingV2 as DO
 import Data.OpenApi (ToSchema)
 import qualified Data.Text as T
@@ -264,7 +267,11 @@ createFleetOwnerInfo personId merchantId mbFleetType mbFleetName mbEnabled mbGst
             disabledReasonFlag = Nothing,
             enabledReasonFlag = Nothing,
             initiatedBy = Nothing,
-            latestScheduledCommissionAggregationPeriodEnd = Nothing
+            latestScheduledCommissionAggregationPeriodEnd = Nothing,
+            -- No contact of its own yet: until one is set the fleet is reached on the owner's phone and email.
+            contactMobileCountryCode = Nothing,
+            contactMobileNumber = Nothing,
+            contactEmail = Nothing
           }
   QFOI.create fleetOwnerInfo
   -- Bootstrap the AggregatedCommission scheduler chain for this fleet owner.
@@ -315,7 +322,8 @@ fleetOwnerLogin req = do
         let sender = fromMaybe smsCfg.sender mbSender
         Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq message phoneNumber sender templateId messageType)
           >>= Sms.checkSmsResult
-  storeFleetOwnerOtp fleetOwnerOtpKeys countryCode mobileNumber otp
+  -- The OTP is only good for the person it was sent to.
+  storeFleetOwnerOtp fleetOwnerOtpKeys countryCode mobileNumber person.id.getId otp
   pure Success
 
 data FleetOwnerOtpKeys = FleetOwnerOtpKeys
@@ -330,15 +338,19 @@ fleetOwnerOtpKeys =
       mkLegacyMobileNumberOtpKey = makeLegacyMobileNumberOtpKey
     }
 
-storeFleetOwnerOtp :: FleetOwnerOtpKeys -> Text -> Text -> Text -> Flow ()
-storeFleetOwnerOtp otpKeys countryCode mobileNumber otp = do
+-- | Store an OTP for a number, with the id of the person it was issued to beside it: the session the
+-- OTP opens is for that person only.
+storeFleetOwnerOtp :: FleetOwnerOtpKeys -> Text -> Text -> Text -> Text -> Flow ()
+storeFleetOwnerOtp otpKeys countryCode mobileNumber personId otp = do
   let key = otpKeys.mkMobileNumberOtpKey countryCode mobileNumber
       legacyKey = otpKeys.mkLegacyMobileNumberOtpKey mobileNumber
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
   allowLegacy <- asks (.allowLegacyFleetOtpKey)
   void $ Redis.setExp key otp expTime
-  when allowLegacy $
+  void $ Redis.setExp (otpPersonIdKey key) personId expTime
+  when allowLegacy $ do
     void $ Redis.setExp legacyKey otp expTime
+    void $ Redis.setExp (otpPersonIdKey legacyKey) personId expTime
 
 buildFleetOwnerAuthReq ::
   Id DMerchant.Merchant ->
@@ -363,15 +375,25 @@ buildFleetOwnerAuthReq merchantId' FleetOwnerRegisterReq {..} =
 
 fleetOwnerVerify ::
   FleetOwnerLoginReq ->
-  Flow APISuccess
+  Flow FleetOwnerVerifiedRes
 fleetOwnerVerify req = do
-  fleetOwnerVerifyHandler fleetOwnerOtpKeys req
+  mbBoundPersonId <- fleetOwnerVerifyBoundPerson req
+  pure FleetOwnerVerifiedRes {result = "Success", personId = mbBoundPersonId}
 
-fleetOwnerVerifyHandler ::
+-- | The V1 verify that also says which person the OTP was issued to. 'Nothing' for an OTP issued
+-- before the person id was stored; the caller then falls back to looking the person up by phone.
+fleetOwnerVerifyBoundPerson ::
+  FleetOwnerLoginReq ->
+  Flow (Maybe Text)
+fleetOwnerVerifyBoundPerson = fleetOwnerVerifyBound fleetOwnerOtpKeys
+
+-- | Check the OTP and burn it, and say which person it was issued to ('Nothing' for an OTP stored
+-- before the person id was).
+fleetOwnerVerifyBound ::
   FleetOwnerOtpKeys ->
   FleetOwnerLoginReq ->
-  Flow APISuccess
-fleetOwnerVerifyHandler otpKeys req = do
+  Flow (Maybe Text)
+fleetOwnerVerifyBound otpKeys req = do
   otp <- req.otp & fromMaybeM InvalidAuthData
   let otpKey = otpKeys.mkMobileNumberOtpKey req.mobileCountryCode req.mobileNumber
       legacyKey = otpKeys.mkLegacyMobileNumberOtpKey req.mobileNumber
@@ -381,6 +403,8 @@ fleetOwnerVerifyHandler otpKeys req = do
       burnOtp = do
         Redis.del otpKey
         Redis.del legacyKey
+        Redis.del $ otpPersonIdKey otpKey
+        Redis.del $ otpPersonIdKey legacyKey
         Redis.del attemptsKey
         Redis.del $ otpAttemptsKey legacyKey
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
@@ -389,10 +413,11 @@ fleetOwnerVerifyHandler otpKeys req = do
   mbBlockedFor :: Maybe Int <- Redis.safeGet blockKey
   whenJust mbBlockedFor $ \blockSeconds ->
     throwError $ AuthBlocked $ "Too many incorrect OTP attempts. Please try again after " <> show (blockSeconds `div` 60) <> " minutes."
-  storedOtp :: Text <-
+  (storedOtp :: Text, personIdKey) <-
     Redis.safeGet otpKey >>= \case
-      Just stored -> pure stored
-      Nothing -> legacyStoredOtp legacyKey req
+      Just stored -> pure (stored, otpPersonIdKey otpKey)
+      Nothing -> (,otpPersonIdKey legacyKey) <$> legacyStoredOtp legacyKey req
+  boundPersonId :: Maybe Text <- Redis.safeGet personIdKey
   -- Count the attempt with INCR rather than read-modify-write. INCR is atomic and returns the
   -- post-increment value, so a parallel burst of guesses observes distinct counts; a get-then-set
   -- counter loses updates under exactly the concurrency a brute-force attempt produces, which is
@@ -414,7 +439,7 @@ fleetOwnerVerifyHandler otpKeys req = do
   unless (constantTimeEqText storedOtp otp) $ throwError InvalidAuthData
   -- OTP is single use: drop it so the same verified request cannot be replayed.
   burnOtp
-  pure Success
+  pure boundPersonId
 
 legacyStoredOtp :: Text -> FleetOwnerLoginReq -> Flow Text
 legacyStoredOtp legacyKey req = do
@@ -462,6 +487,10 @@ otpMaxBlockSeconds = 24 * 60 * 60
 -- | Strikes are forgotten after a day without another exhaustion.
 otpStrikeWindowSeconds :: Int
 otpStrikeWindowSeconds = 24 * 60 * 60
+
+-- | The id of the person an OTP was issued to, stored beside the OTP itself.
+otpPersonIdKey :: Text -> Text
+otpPersonIdKey otpKey = otpKey <> ":personId"
 
 -- | Compare in time independent of how many leading characters match. Length is not secret for a
 -- fixed-width OTP, so an early length check is fine.
