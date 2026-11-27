@@ -8,7 +8,7 @@ PersonStats:
 
   types:
     PayoutStatus:
-      enum: "Processing,Success,Failed,ManualReview"
+      enum: "Processing,Success,Failed,ManualReview,Expired"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
 
   fields:
