@@ -38,7 +38,13 @@ data PersonStats = PersonStats
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data PayoutStatus = Processing | Success | Failed | ManualReview deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PayoutStatus
+  = Processing
+  | Success
+  | Failed
+  | ManualReview
+  | Expired
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Kernel.Utils.TH.mkFromHttpInstanceForEnum ''PayoutStatus)
 
