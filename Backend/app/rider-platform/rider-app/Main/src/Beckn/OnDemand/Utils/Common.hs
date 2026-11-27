@@ -425,7 +425,7 @@ decimalValueToPrice currency (DecimalValue.DecimalValue v) = do
 
 validateSubscriber :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Text -> Id DM.Merchant -> Id MOC.MerchantOperatingCity -> m ()
 validateSubscriber subscriberId merchantId merchantOperatingCityId = do
-  totalSubIds <- QWhiteList.countTotalSubscribers
+  totalSubIds <- QWhiteList.countTotalSubscribers merchantId merchantOperatingCityId
   void $
     if totalSubIds == 0
       then do
