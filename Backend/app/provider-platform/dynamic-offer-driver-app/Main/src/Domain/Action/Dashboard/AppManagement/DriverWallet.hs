@@ -130,4 +130,4 @@ getDriverWalletWalletLedgerHistory ::
 getDriverWalletWalletLedgerHistory merchantShortId opCity driverId mbFromDate mbToDate mbLimit mbOffset mbEntityId mbFetchEarnings = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Kernel.Prelude.Nothing merchant (Kernel.Prelude.Just opCity)
-  DDriverWallet.getWalletLedgerHistory' (Kernel.Prelude.fromMaybe False mbFetchEarnings) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbLimit mbOffset mbEntityId
+  DDriverWallet.getWalletLedgerHistory' (Kernel.Prelude.fromMaybe Kernel.Prelude.False mbFetchEarnings) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbLimit mbOffset mbEntityId
