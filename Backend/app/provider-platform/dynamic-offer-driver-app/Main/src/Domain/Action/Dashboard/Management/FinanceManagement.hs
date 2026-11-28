@@ -1645,11 +1645,22 @@ getFinanceManagementFinanceWalletLedger ::
   Maybe UTCTime ->
   Maybe Text ->
   Maybe (Id Common.SubscriptionPurchase) ->
+  Maybe Text ->
   Flow API.WalletLedgerRes
-getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType Nothing =
-  getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo
-getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType (Just subscriptionId) =
+getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType Nothing mbAccountType = do
+  ledgerAccountType <- parseLedgerAccountType mbAccountType
+  getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo ledgerAccountType
+getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType (Just subscriptionId) _ =
   getFinanceManagementSubscriptionWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo subscriptionId
+
+data LedgerAccountType = LiabilityLedger | ControlLedger
+
+parseLedgerAccountType :: Maybe Text -> Flow LedgerAccountType
+parseLedgerAccountType = \case
+  Nothing -> pure LiabilityLedger
+  Just "LIABILITY" -> pure LiabilityLedger
+  Just "CONTROL" -> pure ControlLedger
+  Just other -> throwError $ InvalidRequest ("accountType must be LIABILITY or CONTROL, got " <> other)
 
 getFinanceManagementFinanceWalletLedgerImpl ::
   ShortId DM.Merchant ->
@@ -1662,8 +1673,9 @@ getFinanceManagementFinanceWalletLedgerImpl ::
   Maybe Int ->
   Maybe Text ->
   Maybe UTCTime ->
+  LedgerAccountType ->
   Flow API.WalletLedgerRes
-getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo = do
+getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo ledgerAccountType = do
   merchant <- SMerchant.findMerchantByShortId merchantShortId
   void $ CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
 
@@ -1694,7 +1706,9 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
   case mbOwnerInfo of
     Nothing -> pure $ mkEmptyWalletLedgerRes Nothing
     Just (counterpartyType, ownerId) -> do
-      mbAccount <- WalletService.getWalletAccountByOwner counterpartyType ownerId
+      mbAccount <- case ledgerAccountType of
+        LiabilityLedger -> WalletService.getWalletAccountByOwner counterpartyType ownerId
+        ControlLedger -> WalletService.getControlAccountByOwner counterpartyType ownerId
 
       case mbAccount of
         Nothing -> pure $ mkEmptyWalletLedgerRes Nothing
@@ -1704,7 +1718,9 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
           -- Locked (post-cutoff) balance straight from the kernel breakdown: policy,
           -- cutoff and eligibility all resolve inside the kernel — this handler only
           -- asks for the number (TDS reimbursements count as redeemable straight away).
-          lockedBalance <- (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs account []
+          mbLockedBalance <- case ledgerAccountType of
+            LiabilityLedger -> Just . (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs account []
+            ControlLedger -> pure Nothing
 
           -- Get last wallet update time from latest ledger entry
           mbLatestEntry <- LedgerService.getLatestEntryByAccount account.id
@@ -1721,7 +1737,7 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
           pure $
             mkWalletLedgerRes
               (Just availableBalance)
-              (Just lockedBalance)
+              mbLockedBalance
               lastUpdated
               ledgerItems
               Nothing
