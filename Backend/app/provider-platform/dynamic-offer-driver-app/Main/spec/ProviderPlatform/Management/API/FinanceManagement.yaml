@@ -201,6 +201,7 @@ apis:
         - to: UTCTime
         - sourceType: Text
         - subscriptionId: Id SubscriptionPurchase
+        - accountType: Text
       auth: ApiAuthV2
       response:
         type: WalletLedgerRes
