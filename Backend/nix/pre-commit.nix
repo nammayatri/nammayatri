@@ -6,6 +6,21 @@
   hooks = {
     trailing-ws.files = "Backend/.*$";
 
+    gitleaks = {
+      enable = true;
+      name = "gitleaks";
+      description = "Scan staged changes for secrets (API keys, tokens, private keys) with gitleaks";
+      pass_filenames = false;
+      always_run = true;
+      entry = lib.getExe (pkgs.writeShellApplication {
+        name = "gitleaks-staged";
+        runtimeInputs = [ pkgs.gitleaks ];
+        text = ''
+          exec gitleaks git --pre-commit --staged --redact --no-banner --verbose
+        '';
+      });
+    };
+
     overlapping-migrations = {
       enable = true;
       name = "overlapping-migrations";
