@@ -14,7 +14,10 @@ SET config_value = jsonb_set(
           'permit_applicant',
           'permit_application',
           'permit_application_document',
-          'permit_application_event'
+          'permit_application_event',
+          'permit_config',
+          'permit_document_config',
+          'permit_rule'
         ]) AS t(name)
         WHERE NOT (config_value::jsonb -> 'disableForKV') ? t.name
       )

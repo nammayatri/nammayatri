@@ -14,6 +14,7 @@ where
 import Data.Time (Day)
 import qualified Domain.Types.Merchant as DM
 import Environment (Flow)
+import qualified Environment as Fields
 import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess)
 import qualified Kernel.Types.Beckn.Context as Context
@@ -22,15 +23,16 @@ import Lib.Permit.Api.Types
 import qualified Lib.Permit.Domain.Types.PermitApplication as DPermit
 import Lib.Permit.Domain.Types.PermitApplicationDocument (PermitDocumentType)
 import qualified Lib.Permit.Review as Review
-import Lib.Permit.Types (PermitType)
+import Lib.Permit.Types (PermitType (..))
 import qualified SharedLogic.Permit as SLPermit
 import Storage.Beam.Permit ()
 import Storage.Beam.SystemConfigs ()
 
+-- | Picnic is the only permit type so far.
 scopeOf :: ShortId DM.Merchant -> Context.City -> Flow Review.Scope
 scopeOf merchantShortId city = do
   (merchantId, cityId) <- SLPermit.resolveCity merchantShortId city
-  pure Review.Scope {merchantId = cast merchantId, merchantOperatingCityId = cast cityId}
+  Review.scopeFor (cast merchantId) (cast cityId) PICNIC
 
 official :: Text -> Text -> Review.Official
 official requestorId requestorName = Review.Official {officialId = requestorId, officialName = requestorName}
@@ -48,10 +50,10 @@ getPermitApplicationList merchantShortId city mbStatus mbDate mbLimit mbOffset p
   scope <- scopeOf merchantShortId city
   Review.listForReview scope permitType mbStatus mbDate mbLimit mbOffset
 
-getPermitApplication :: ShortId DM.Merchant -> Context.City -> Id DPermit.PermitApplication -> Flow PermitApplicationDetailsRes
-getPermitApplication merchantShortId city applicationId = do
+getPermitApplication :: ShortId DM.Merchant -> Context.City -> Id DPermit.PermitApplication -> Text -> Text -> Flow PermitApplicationDetailsRes
+getPermitApplication merchantShortId city applicationId requestorId requestorName = do
   scope <- scopeOf merchantShortId city
-  Review.getForReview scope applicationId
+  Review.getForReview scope (official requestorId requestorName) applicationId
 
 getPermitApplicationDocument ::
   ShortId DM.Merchant ->

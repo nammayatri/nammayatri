@@ -16,23 +16,25 @@ import qualified Lib.Permit.Storage.Beam.BeamFlow
 import qualified Lib.Permit.Storage.Beam.PermitApplicationEvent as Beam
 import qualified Sequelize as Se
 
-create :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent -> m ())
+create :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent -> m ()
 create = createWithKV
 
-createMany :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent] -> m ())
+createMany :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent] -> m ()
 createMany = traverse_ create
 
 findAllByApplicationId ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> m ([Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent]))
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> m [Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent]))
 findAllByApplicationId limit offset applicationId = do findAllWithOptionsKV [Se.Is Beam.applicationId $ Se.Eq (Kernel.Types.Id.getId applicationId)] (Se.Asc Beam.createdAt) limit offset
 
 findByPrimaryKey ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent -> m (Maybe Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent))
+  Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent ->
+  m (Maybe Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent -> m ())
+updateByPrimaryKey :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent -> m ()
 updateByPrimaryKey (Lib.Permit.Domain.Types.PermitApplicationEvent.PermitApplicationEvent {..}) = do
   _now <- getCurrentTime
   updateWithKV

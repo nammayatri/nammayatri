@@ -37,6 +37,8 @@ data PermitDocumentType
   | SPEED_LIMITER
   | DRIVING_LICENCE
   | CHALLAN_STATUS
+  | APPLICANT_AADHAAR
+  | DRIVER_AADHAAR
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''PermitDocumentType))

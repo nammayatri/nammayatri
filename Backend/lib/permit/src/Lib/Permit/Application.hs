@@ -29,9 +29,13 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Permit.Api.Types
 import Lib.Permit.Auth
+import Lib.Permit.Config (PermitSettings, openSettings, settingsFor)
+import qualified Lib.Permit.Config as Config
+import qualified Lib.Permit.Domain.Types.PermitApplicant as Fields
 import Lib.Permit.Domain.Types.PermitApplication
 import Lib.Permit.Domain.Types.PermitApplicationDocument
 import Lib.Permit.Domain.Types.PermitApplicationEvent
+import qualified Lib.Permit.Domain.Types.PermitConfig as Fields
 import Lib.Permit.Otp
 import qualified Lib.Permit.Picnic.Rules as Picnic
 import Lib.Permit.Picnic.Types
@@ -51,22 +55,28 @@ maxDocumentBytes = 5 * 1024 * 1024
 qrPrefix :: Text
 qrPrefix = "PMT1:"
 
--- | Another person's application looks exactly like a missing one.
+-- | Another person's application, or one for another city, looks exactly like a missing one.
 findOwned :: BeamFlow m r => PermitSession -> Id PermitApplication -> m PermitApplication
 findOwned session applicationId = do
   application <- findApplication applicationId
-  unless (application.applicantId == session.applicantId && application.merchantId == session.merchantId) $
+  unless (isMine session application) $
     throwError $ InvalidRequest "Application not found."
   pure application
+
+isMine :: PermitSession -> PermitApplication -> Bool
+isMine session application =
+  application.applicantId == session.applicantId
+    && application.merchantId == session.merchantId
+    && application.merchantOperatingCityId == session.merchantOperatingCityId
 
 requireDraft :: BeamFlow m r => PermitApplication -> m ()
 requireDraft application =
   unless (application.status == DRAFT) $
     throwError $ InvalidRequest "A submitted application cannot be edited. Withdraw it and apply again."
 
-failWith :: BeamFlow m r => [RuleFailure] -> m ()
+failWith :: BeamFlow m r => [RuleFinding] -> m ()
 failWith failures =
-  unless (null failures) $ throwError $ InvalidRequest $ T.intercalate " " (map (.message) failures)
+  unless (null failures) $ throwError $ InvalidRequest $ T.intercalate " " (map (\failure -> fromMaybe failure.code failure.message) failures)
 
 -- | Fields of an application that follow from its picnic details.
 data Derived = Derived
@@ -78,9 +88,10 @@ data Derived = Derived
     secondaryConflictHash :: Text
   }
 
-derive :: BeamFlow m r => PicnicDetails -> m Derived
-derive details = do
-  failWith (Picnic.checkForm details)
+derive :: BeamFlow m r => PermitSettings -> PicnicDetails -> m Derived
+derive settings details = do
+  now <- getCurrentTime
+  failWith (Picnic.checkForm now details)
   start <- Picnic.departureInstant details & fromMaybeM (InvalidRequest "Departure time must be in HH:MM.")
   end <- Picnic.returnInstant details & fromMaybeM (InvalidRequest "Return time must be in HH:MM.")
   pure
@@ -88,38 +99,40 @@ derive details = do
       { permitDate = details.travelDate,
         validFrom = start,
         validTill = end,
-        approvalLevel = Picnic.approvalLevelFor details,
+        approvalLevel = Picnic.approvalLevelFor settings now details,
         primaryConflictHash = sha256Hex (Picnic.normaliseIdentifier details.vehicle.registrationNo),
         secondaryConflictHash = sha256Hex (Picnic.normaliseIdentifier details.driver.licenceNo)
       }
 
-getLimits :: (BeamFlow m r) => PermitType -> Maybe Day -> m PermitLimitsRes
-getLimits permitType mbDate = do
+getLimits :: (BeamFlow m r) => PermitSession -> PermitType -> Maybe Day -> m PermitLimitsRes
+getLimits session permitType mbDate = do
+  settings <- openSettings session.merchantOperatingCityId permitType
   now <- getCurrentTime
   pure $ case permitType of
-    PICNIC -> PermitLimitsRes {picnic = Just (Picnic.picnicLimits now mbDate)}
+    PICNIC -> PermitLimitsRes {picnic = Just (Picnic.picnicLimits settings now mbDate)}
 
 listMine :: (BeamFlow m r, EncFlow m r) => PermitSession -> PermitType -> m PermitApplicationListRes
 listMine session wantedType = do
   mine <- QApplication.findAllByApplicantId Nothing Nothing session.applicantId
-  items <- forM (filter (\a -> a.permitType == wantedType) mine) $ \application -> do
+  items <- forM (filter (\a -> a.permitType == wantedType && isMine session a) mine) $ \application -> do
     (_, details) <- loadDetails application
     pure (listItem application details)
   pure PermitApplicationListRes {applications = items}
 
 createDraft :: (BeamFlow m r, EncFlow m r) => PermitSession -> PermitCreateApplicationReq -> m PermitCreateApplicationRes
 createDraft session req = do
+  settings <- openSettings session.merchantOperatingCityId req.permitType
   details <- case req.permitType of
-    PICNIC -> requirePicnic req.details
-  derived <- derive details
+    PICNIC -> Picnic.normaliseDetails <$> requirePicnic req.details
+  derived <- derive settings details
   mine <- QApplication.findAllByApplicantId Nothing Nothing session.applicantId
-  when (length (filter (\a -> a.status == DRAFT) mine) >= maxDrafts) $
+  when (length (filter (\a -> a.status == DRAFT && isMine session a) mine) >= maxDrafts) $
     throwError $ InvalidRequest "Too many drafts. Submit or reuse an existing one."
   applicationId <- generateGUID
   referenceSeed <- generateGUIDText
   now <- getCurrentTime
   encrypted <- encrypt (encodeDetails details)
-  let referenceNo = "PMT-" <> T.toUpper (T.take 10 (T.filter (/= '-') referenceSeed))
+  let referenceNo = T.toUpper settings.config.referencePrefix <> "-" <> T.toUpper (T.take 10 (T.filter (/= '-') referenceSeed))
   QApplication.create
     PermitApplication
       { id = applicationId,
@@ -157,10 +170,11 @@ updateDraft ::
   m APISuccess
 updateDraft session applicationId req = withApplicationLock applicationId $ do
   application <- findOwned session applicationId
-  requireDraft application
+  settings <- openSettings session.merchantOperatingCityId application.permitType
+  reopening <- reopensSubmitted settings application
   details <- case application.permitType of
-    PICNIC -> requirePicnic req.details
-  derived <- derive details
+    PICNIC -> Picnic.normaliseDetails <$> requirePicnic req.details
+  derived <- derive settings details
   encrypted <- encrypt (encodeDetails details)
   -- Photos go first: if saving then fails, the citizen only has to upload them again.
   removePhotos session application $
@@ -175,9 +189,25 @@ updateDraft session applicationId req = withApplicationLock applicationId $ do
         permitDate = derived.permitDate,
         primaryConflictHash = Just derived.primaryConflictHash,
         secondaryConflictHash = Just derived.secondaryConflictHash,
-        approvalLevel = derived.approvalLevel
+        approvalLevel = derived.approvalLevel,
+        status = DRAFT,
+        consentAt = Nothing,
+        submittedAt = Nothing
       }
+  when reopening $
+    recordEvent applicationId APPLICANT session.applicantId.getId Nothing "REOPENED_BY_APPLICANT" Nothing
   pure Success
+
+reopensSubmitted :: (BeamFlow m r, EncFlow m r) => PermitSettings -> PermitApplication -> m Bool
+reopensSubmitted settings application = case application.status of
+  DRAFT -> pure False
+  SUBMITTED -> do
+    (_, details) <- loadDetails application
+    now <- getCurrentTime
+    refusal <- Picnic.reopenRefusal settings now details <$> wasOpenedForReview application.id
+    whenJust refusal $ throwError . InvalidRequest
+    pure True
+  _ -> requireDraft application >> pure False
 
 removePhotos ::
   (BeamFlow m r, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
@@ -196,12 +226,18 @@ removePhotos session application kinds = do
 getMine :: (BeamFlow m r, EncFlow m r) => PermitSession -> Id PermitApplication -> m PermitMyApplicationRes
 getMine session applicationId = do
   application <- findOwned session applicationId
+  settings <- settingsFor session.merchantOperatingCityId application.permitType
   (_, details) <- loadDetails application
   documents <- findDocuments applicationId
   draftFailures <-
     if application.status == DRAFT
-      then (\(_, failures, _) -> failures) <$> submissionState application
+      then (\(_, failures, _) -> failures) <$> submissionState settings application
       else pure []
+  now <- getCurrentTime
+  editable <-
+    if application.status == SUBMITTED
+      then isNothing . Picnic.reopenRefusal settings now details <$> wasOpenedForReview applicationId
+      else pure False
   pure
     PermitMyApplicationRes
       { applicationId,
@@ -211,10 +247,11 @@ getMine session applicationId = do
         approvalLevel = application.approvalLevel,
         details = PermitDetails {picnic = Just details},
         documents = map documentInfo documents,
-        requiredDocuments = Picnic.requiredDocuments details.vehicle,
+        requiredDocuments = Picnic.requiredDocuments settings now details,
         ruleFailures = draftFailures,
         decisionReason = application.decisionReason,
-        decidedAt = application.decidedAt
+        decidedAt = application.decidedAt,
+        editable
       }
 
 -- | The type comes from the file's own first bytes, never from what the caller claims.
@@ -243,6 +280,8 @@ uploadDocument session applicationId req = do
   withApplicationLock applicationId $ do
     application <- findOwned session applicationId
     requireDraft application
+    when (maybe False (> Config.latestValidUntil application.permitDate) req.validUntil) $
+      throwError $ InvalidRequest "Check the year: the date is too far ahead."
     fileId <- generateGUIDText
     let path =
           "permit/" <> application.merchantOperatingCityId.getId <> "/" <> applicationId.getId <> "/"
@@ -288,8 +327,8 @@ uploadDocument session applicationId req = do
 
 -- | Everything that stops submission: SOP rules and an existing booking of the same
 -- vehicle or driver on that date. Also returns the OTP context for this exact version.
-submissionState :: (BeamFlow m r, EncFlow m r) => PermitApplication -> m (PicnicDetails, [RuleFailure], Text)
-submissionState application = do
+submissionState :: (BeamFlow m r, EncFlow m r) => PermitSettings -> PermitApplication -> m (PicnicDetails, [RuleFinding], Text)
+submissionState settings application = do
   (json, details) <- loadDetails application
   documents <- findDocuments application.id
   now <- getCurrentTime
@@ -301,11 +340,11 @@ submissionState application = do
       application.primaryConflictHash
       application.secondaryConflictHash
   let duplicates =
-        [ RuleFailure "DUPLICATE" "§2" "This vehicle or driver already has an application for that date."
+        [ codeFinding "DUPLICATE" "§2" "This vehicle or driver already has an application for that date."
           | any (\other -> other.id /= application.id) clashes
         ]
       failures = case application.permitType of
-        PICNIC -> Picnic.checkSubmission now details (documentFacts documents)
+        PICNIC -> Picnic.checkSubmission settings now details (documentFacts documents)
       otpContext = sha256Hex (json <> T.concat (sort (map (\d -> show d.documentType <> d.fileHash <> show d.validUntil <> show d.lifetime) documents)))
   pure (details, failures <> duplicates, otpContext)
 
@@ -316,8 +355,9 @@ ownerSlot applicationId = OtpSlot ("owner:" <> applicationId.getId)
 requestUndertakingOtps :: (BeamFlow m r, EncFlow m r) => PermitHost m -> PermitSession -> Id PermitApplication -> m PermitUndertakingOtpRes
 requestUndertakingOtps host session applicationId = do
   application <- findOwned session applicationId
+  settings <- openSettings session.merchantOperatingCityId application.permitType
   requireDraft application
-  (details, failures, otpContext) <- submissionState application
+  (details, failures, otpContext) <- submissionState settings application
   if not (null failures)
     then pure PermitUndertakingOtpRes {otpSent = False, ruleFailures = failures}
     else do
@@ -332,16 +372,23 @@ requestUndertakingOtps host session applicationId = do
 submit :: (BeamFlow m r, EncFlow m r, MonadMask m) => PermitSession -> Id PermitApplication -> PermitSubmitReq -> m APISuccess
 submit session applicationId req = withApplicationLock applicationId $ do
   application <- findOwned session applicationId
+  settings <- openSettings session.merchantOperatingCityId application.permitType
   requireDraft application
   unless (req.acceptUndertaking && req.ownerCertified && req.dataConsent) $
     throwError $ InvalidRequest "Accept the undertaking, the owner self-certification and the data consent."
   withConflictLocks application $ do
-    (_, failures, otpContext) <- submissionState application
+    (details, failures, otpContext) <- submissionState settings application
     failWith failures
     checkOtp (applicantSlot applicationId) otpContext req.applicantOtp
     checkOtp (ownerSlot applicationId) otpContext req.ownerOtp
     now <- getCurrentTime
-    QApplication.updateByPrimaryKey application {status = SUBMITTED, submittedAt = Just now, consentAt = Just now}
+    QApplication.updateByPrimaryKey
+      application
+        { status = SUBMITTED,
+          submittedAt = Just now,
+          consentAt = Just now,
+          approvalLevel = Picnic.approvalLevelFor settings now details
+        }
     discardOtp (applicantSlot applicationId)
     discardOtp (ownerSlot applicationId)
   recordEvent applicationId APPLICANT session.applicantId.getId Nothing "SUBMITTED" Nothing
@@ -365,7 +412,8 @@ withdraw session applicationId = withApplicationLock applicationId $ do
 getPass :: (BeamFlow m r, EncFlow m r) => PermitSession -> Id PermitApplication -> m PermitPassRes
 getPass session applicationId = do
   application <- findOwned session applicationId
+  settings <- settingsFor session.merchantOperatingCityId application.permitType
   unless (application.status == APPROVED) $ throwError $ InvalidRequest "A QR code is issued only after approval."
   token <- application.qrToken & fromMaybeM (InternalError "Approved permit has no QR token") >>= decrypt
   (_, details) <- loadDetails application
-  pure PermitPassRes {qrText = qrPrefix <> token, pass = passInfo application details}
+  pure PermitPassRes {qrText = qrPrefix <> token, pass = passInfo settings application details}

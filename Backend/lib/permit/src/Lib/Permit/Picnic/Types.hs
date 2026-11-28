@@ -2,8 +2,11 @@
 -- Only what the SOP requires is collected.
 module Lib.Permit.Picnic.Types where
 
+import qualified Data.Aeson as A
+import Data.Map.Strict (Map)
 import Data.Time (Day)
 import Kernel.Prelude
+import Lib.Permit.Types (RuleView)
 
 data PicnicVehicleCategory
   = CAR
@@ -15,6 +18,12 @@ data PicnicVehicleCategory
   | TRACTOR
   | TRAILER
   deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
+
+instance A.ToJSONKey PicnicVehicleCategory where
+  toJSONKey = A.genericToJSONKey A.defaultJSONKeyOptions
+
+instance A.FromJSONKey PicnicVehicleCategory where
+  fromJSONKey = A.genericFromJSONKey A.defaultJSONKeyOptions
 
 data PicnicVehicleUsage = PRIVATE_USE | HIRED
   deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
@@ -54,6 +63,12 @@ data PicnicDriver = PicnicDriver
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
+data PicnicPlace = PicnicPlace
+  { lat :: Double,
+    lon :: Double
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+
 -- | 'departureTime' and 'returnTime' are "HH:MM" in Indian Standard Time.
 data PicnicDetails = PicnicDetails
   { leaderName :: Text,
@@ -70,7 +85,15 @@ data PicnicDetails = PicnicDetails
     challans :: PicnicChallans,
     driver :: PicnicDriver,
     handymanName :: Maybe Text,
-    passengerNames :: [Text]
+    passengerNames :: [Text],
+    startLocation :: Maybe PicnicPlace,
+    spotLocation :: Maybe PicnicPlace
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+
+data EmergencyContactInfo = EmergencyContactInfo
+  { label :: Text,
+    number :: Text
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -78,7 +101,8 @@ data PicnicDetails = PicnicDetails
 -- The server still applies every rule itself.
 data PicnicLimits = PicnicLimits
   { earliestTravelDate :: Day,
-    -- | Departure must not be before this instant (the seven days' notice).
+    latestTravelDate :: Day,
+    -- | Departure must not be before this instant: the earliest travel date at the earliest departure time.
     earliestDepartureAt :: UTCTime,
     earliestDepartureTime :: Text,
     -- | Latest time to be home on the travel date asked about.
@@ -89,6 +113,18 @@ data PicnicLimits = PicnicLimits
     blockingChallanCount :: Int,
     excludedVehicleCategories :: [PicnicVehicleCategory],
     -- | Whether the driver and any handyman count against the seats.
-    crewTakesSeats :: Bool
+    crewTakesSeats :: Bool,
+    leadTimeDays :: Int,
+    maxAdvanceMonths :: Int,
+    returnByTime :: Text,
+    returnBySunset :: Bool,
+    dcApprovalRequired :: Bool,
+    maxPassengers :: Int,
+    requireZeroUnpaidChallans :: Bool,
+    licenceClasses :: [Text],
+    licenceClassesByCategory :: Map PicnicVehicleCategory [Text],
+    emergencyContacts :: [EmergencyContactInfo],
+    -- | The district's enabled rules, for the form to show and word.
+    rules :: [RuleView]
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
