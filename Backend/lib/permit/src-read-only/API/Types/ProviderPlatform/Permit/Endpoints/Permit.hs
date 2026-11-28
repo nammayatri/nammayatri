@@ -19,131 +19,184 @@ import qualified Lib.Permit.Types
 import Servant hiding (Summary)
 import Servant.Client
 
-type API = ("permit" :> (GetPermitApplicationList :<|> GetPermitApplication :<|> GetPermitApplicationDocumentHelper :<|> PostPermitApplicationDecisionHelper :<|> PostPermitApplicationDcDecisionHelper :<|> PostPermitPassVerifyHelper))
+type API = "permit" :> (GetPermitApplicationList :<|> (GetPermitApplicationHelper :<|> (GetPermitApplicationDocumentHelper :<|> (PostPermitApplicationDecisionHelper :<|> (PostPermitApplicationDcDecisionHelper :<|> PostPermitPassVerifyHelper)))))
 
 type GetPermitApplicationList =
-  ( "application" :> "list" :> QueryParam "status" Lib.Permit.Domain.Types.PermitApplication.PermitStatus :> QueryParam "permitDate" Data.Time.Day
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam "offset" Kernel.Prelude.Int
-      :> MandatoryQueryParam
-           "permitType"
-           Lib.Permit.Types.PermitType
-      :> Get
-           ('[JSON])
-           Lib.Permit.Api.Types.PermitApplicationListRes
-  )
+  "application"
+    :> ( "list"
+           :> ( QueryParam "status" Lib.Permit.Domain.Types.PermitApplication.PermitStatus
+                  :> ( QueryParam "permitDate" Data.Time.Day
+                         :> ( QueryParam
+                                "limit"
+                                Kernel.Prelude.Int
+                                :> ( QueryParam "offset" Kernel.Prelude.Int
+                                       :> ( MandatoryQueryParam
+                                              "permitType"
+                                              Lib.Permit.Types.PermitType
+                                              :> Get
+                                                   ('[JSON])
+                                                   Lib.Permit.Api.Types.PermitApplicationListRes
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type GetPermitApplication =
-  ( "application" :> Capture "applicationId" (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
-      :> Get
-           ('[JSON])
-           Lib.Permit.Api.Types.PermitApplicationDetailsRes
-  )
+  "application"
+    :> ( Capture "applicationId" (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
+           :> Get
+                ('[JSON])
+                Lib.Permit.Api.Types.PermitApplicationDetailsRes
+       )
+
+type GetPermitApplicationHelper =
+  "application"
+    :> ( Capture "applicationId" (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
+           :> ( MandatoryQueryParam
+                  "requestorId"
+                  Kernel.Prelude.Text
+                  :> ( MandatoryQueryParam "requestorName" Kernel.Prelude.Text
+                         :> Get
+                              ('[JSON])
+                              Lib.Permit.Api.Types.PermitApplicationDetailsRes
+                     )
+              )
+       )
 
 type GetPermitApplicationDocument =
-  ( "application" :> Capture "applicationId" (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication) :> "document"
-      :> Capture
-           "documentType"
-           Lib.Permit.Domain.Types.PermitApplicationDocument.PermitDocumentType
-      :> Get
-           ('[JSON])
-           Lib.Permit.Api.Types.PermitDocumentRes
-  )
+  "application"
+    :> ( Capture "applicationId" (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
+           :> ( "document"
+                  :> ( Capture
+                         "documentType"
+                         Lib.Permit.Domain.Types.PermitApplicationDocument.PermitDocumentType
+                         :> Get
+                              ('[JSON])
+                              Lib.Permit.Api.Types.PermitDocumentRes
+                     )
+              )
+       )
 
 type GetPermitApplicationDocumentHelper =
-  ( "application"
-      :> Capture
+  "application"
+    :> ( Capture
            "applicationId"
            (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
-      :> "document"
-      :> Capture
-           "documentType"
-           Lib.Permit.Domain.Types.PermitApplicationDocument.PermitDocumentType
-      :> MandatoryQueryParam
-           "requestorId"
-           Kernel.Prelude.Text
-      :> MandatoryQueryParam
-           "requestorName"
-           Kernel.Prelude.Text
-      :> Get
-           ('[JSON])
-           Lib.Permit.Api.Types.PermitDocumentRes
-  )
+           :> ( "document"
+                  :> ( Capture
+                         "documentType"
+                         Lib.Permit.Domain.Types.PermitApplicationDocument.PermitDocumentType
+                         :> ( MandatoryQueryParam
+                                "requestorId"
+                                Kernel.Prelude.Text
+                                :> ( MandatoryQueryParam
+                                       "requestorName"
+                                       Kernel.Prelude.Text
+                                       :> Get
+                                            ('[JSON])
+                                            Lib.Permit.Api.Types.PermitDocumentRes
+                                   )
+                            )
+                     )
+              )
+       )
 
 type PostPermitApplicationDecision =
-  ( "application" :> Capture "applicationId" (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication) :> "decision"
-      :> ReqBody
-           ('[JSON])
-           Lib.Permit.Api.Types.PermitDecisionReq
-      :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
-  )
+  "application"
+    :> ( Capture "applicationId" (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
+           :> ( "decision"
+                  :> ( ReqBody
+                         ('[JSON])
+                         Lib.Permit.Api.Types.PermitDecisionReq
+                         :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+                     )
+              )
+       )
 
 type PostPermitApplicationDecisionHelper =
-  ( "application"
-      :> Capture
+  "application"
+    :> ( Capture
            "applicationId"
            (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
-      :> "decision"
-      :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text
-      :> MandatoryQueryParam
-           "requestorName"
-           Kernel.Prelude.Text
-      :> ReqBody
-           ('[JSON])
-           Lib.Permit.Api.Types.PermitDecisionReq
-      :> Post
-           ('[JSON])
-           Kernel.Types.APISuccess.APISuccess
-  )
+           :> ( "decision"
+                  :> ( MandatoryQueryParam "requestorId" Kernel.Prelude.Text
+                         :> ( MandatoryQueryParam
+                                "requestorName"
+                                Kernel.Prelude.Text
+                                :> ( ReqBody
+                                       ('[JSON])
+                                       Lib.Permit.Api.Types.PermitDecisionReq
+                                       :> Post
+                                            ('[JSON])
+                                            Kernel.Types.APISuccess.APISuccess
+                                   )
+                            )
+                     )
+              )
+       )
 
 type PostPermitApplicationDcDecision =
-  ( "application" :> Capture "applicationId" (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication) :> "dcDecision"
-      :> ReqBody
-           ('[JSON])
-           Lib.Permit.Api.Types.PermitDecisionReq
-      :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
-  )
+  "application"
+    :> ( Capture "applicationId" (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
+           :> ( "dcDecision"
+                  :> ( ReqBody
+                         ('[JSON])
+                         Lib.Permit.Api.Types.PermitDecisionReq
+                         :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+                     )
+              )
+       )
 
 type PostPermitApplicationDcDecisionHelper =
-  ( "application"
-      :> Capture
+  "application"
+    :> ( Capture
            "applicationId"
            (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
-      :> "dcDecision"
-      :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text
-      :> MandatoryQueryParam
-           "requestorName"
-           Kernel.Prelude.Text
-      :> ReqBody
-           ('[JSON])
-           Lib.Permit.Api.Types.PermitDecisionReq
-      :> Post
-           ('[JSON])
-           Kernel.Types.APISuccess.APISuccess
-  )
+           :> ( "dcDecision"
+                  :> ( MandatoryQueryParam "requestorId" Kernel.Prelude.Text
+                         :> ( MandatoryQueryParam
+                                "requestorName"
+                                Kernel.Prelude.Text
+                                :> ( ReqBody
+                                       ('[JSON])
+                                       Lib.Permit.Api.Types.PermitDecisionReq
+                                       :> Post
+                                            ('[JSON])
+                                            Kernel.Types.APISuccess.APISuccess
+                                   )
+                            )
+                     )
+              )
+       )
 
-type PostPermitPassVerify = ("pass" :> "verify" :> ReqBody ('[JSON]) Lib.Permit.Api.Types.PermitVerifyPassReq :> Post ('[JSON]) Lib.Permit.Api.Types.PermitVerifyPassRes)
+type PostPermitPassVerify = "pass" :> ("verify" :> (ReqBody ('[JSON]) Lib.Permit.Api.Types.PermitVerifyPassReq :> Post ('[JSON]) Lib.Permit.Api.Types.PermitVerifyPassRes))
 
 type PostPermitPassVerifyHelper =
-  ( "pass" :> "verify" :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text :> MandatoryQueryParam "requestorName" Kernel.Prelude.Text
-      :> ReqBody
-           ('[JSON])
-           Lib.Permit.Api.Types.PermitVerifyPassReq
-      :> Post ('[JSON]) Lib.Permit.Api.Types.PermitVerifyPassRes
-  )
+  "pass"
+    :> ( "verify"
+           :> ( MandatoryQueryParam "requestorId" Kernel.Prelude.Text
+                  :> ( MandatoryQueryParam "requestorName" Kernel.Prelude.Text
+                         :> ( ReqBody
+                                ('[JSON])
+                                Lib.Permit.Api.Types.PermitVerifyPassReq
+                                :> Post ('[JSON]) Lib.Permit.Api.Types.PermitVerifyPassRes
+                            )
+                     )
+              )
+       )
 
 data PermitAPIs = PermitAPIs
-  { getPermitApplicationList :: (Kernel.Prelude.Maybe (Lib.Permit.Domain.Types.PermitApplication.PermitStatus) -> Kernel.Prelude.Maybe (Data.Time.Day) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Lib.Permit.Types.PermitType -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitApplicationListRes),
-    getPermitApplication :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitApplicationDetailsRes),
-    getPermitApplicationDocument :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Lib.Permit.Domain.Types.PermitApplicationDocument.PermitDocumentType -> Kernel.Prelude.Text -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitDocumentRes),
-    postPermitApplicationDecision :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Kernel.Prelude.Text -> Kernel.Prelude.Text -> Lib.Permit.Api.Types.PermitDecisionReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
-    postPermitApplicationDcDecision :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> Kernel.Prelude.Text -> Kernel.Prelude.Text -> Lib.Permit.Api.Types.PermitDecisionReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
-    postPermitPassVerify :: (Kernel.Prelude.Text -> Kernel.Prelude.Text -> Lib.Permit.Api.Types.PermitVerifyPassReq -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitVerifyPassRes)
+  { getPermitApplicationList :: (Kernel.Prelude.Maybe (Lib.Permit.Domain.Types.PermitApplication.PermitStatus) -> (Kernel.Prelude.Maybe (Data.Time.Day) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Lib.Permit.Types.PermitType -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitApplicationListRes))))),
+    getPermitApplication :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitApplicationDetailsRes))),
+    getPermitApplicationDocument :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Lib.Permit.Domain.Types.PermitApplicationDocument.PermitDocumentType -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitDocumentRes)))),
+    postPermitApplicationDecision :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Lib.Permit.Api.Types.PermitDecisionReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)))),
+    postPermitApplicationDcDecision :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Lib.Permit.Api.Types.PermitDecisionReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)))),
+    postPermitPassVerify :: (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Lib.Permit.Api.Types.PermitVerifyPassReq -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitVerifyPassRes)))
   }
 
-mkPermitAPIs :: (Client EulerHS.Types.EulerClient API -> PermitAPIs)
+mkPermitAPIs :: Client EulerHS.Types.EulerClient API -> PermitAPIs
 mkPermitAPIs permitClient = (PermitAPIs {..})
   where
     getPermitApplicationList :<|> getPermitApplication :<|> getPermitApplicationDocument :<|> postPermitApplicationDecision :<|> postPermitApplicationDcDecision :<|> postPermitPassVerify = permitClient

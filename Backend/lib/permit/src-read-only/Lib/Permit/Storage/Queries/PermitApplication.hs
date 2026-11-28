@@ -18,31 +18,34 @@ import qualified Lib.Permit.Storage.Beam.PermitApplication as Beam
 import Lib.Permit.Storage.Queries.PermitApplicationExtra as ReExport
 import qualified Sequelize as Se
 
-create :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> m ())
+create :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> m ()
 create = createWithKV
 
-createMany :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Permit.Domain.Types.PermitApplication.PermitApplication] -> m ())
+createMany :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Permit.Domain.Types.PermitApplication.PermitApplication] -> m ()
 createMany = traverse_ create
 
 findAllByApplicantId ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant -> m ([Lib.Permit.Domain.Types.PermitApplication.PermitApplication]))
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant -> m [Lib.Permit.Domain.Types.PermitApplication.PermitApplication]))
 findAllByApplicantId limit offset applicantId = do findAllWithOptionsKV [Se.Is Beam.applicantId $ Se.Eq (Kernel.Types.Id.getId applicantId)] (Se.Desc Beam.createdAt) limit offset
 
 findById ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> m (Maybe Lib.Permit.Domain.Types.PermitApplication.PermitApplication))
+  Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication ->
+  m (Maybe Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByReferenceNo :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Text -> m (Maybe Lib.Permit.Domain.Types.PermitApplication.PermitApplication))
+findByReferenceNo :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> m (Maybe Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
 findByReferenceNo referenceNo = do findOneWithKV [Se.Is Beam.referenceNo $ Se.Eq referenceNo]
 
 findByPrimaryKey ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> m (Maybe Lib.Permit.Domain.Types.PermitApplication.PermitApplication))
+  Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication ->
+  m (Maybe Lib.Permit.Domain.Types.PermitApplication.PermitApplication)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> m ())
+updateByPrimaryKey :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> m ()
 updateByPrimaryKey (Lib.Permit.Domain.Types.PermitApplication.PermitApplication {..}) = do
   _now <- getCurrentTime
   updateWithKV

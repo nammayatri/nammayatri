@@ -2838,6 +2838,7 @@ test-suite driver-app-test
     , openapi3
     , passetto-client
     , passetto-lib
+    , permit
     , persistent
     , postgresql-simple
     , prometheus-client

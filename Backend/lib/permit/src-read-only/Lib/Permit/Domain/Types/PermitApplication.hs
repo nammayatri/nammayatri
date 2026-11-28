@@ -114,9 +114,18 @@ instance EncryptedItem' PermitApplication where
   toUnencrypted a salt = (a, salt)
   fromUnencrypted = fst
 
-data ApprovalLevel = STANDARD | DC deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data ApprovalLevel
+  = STANDARD
+  | DC
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data PermitStatus = DRAFT | SUBMITTED | APPROVED | REJECTED | WITHDRAWN deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data PermitStatus
+  = DRAFT
+  | SUBMITTED
+  | APPROVED
+  | REJECTED
+  | WITHDRAWN
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''ApprovalLevel))
 

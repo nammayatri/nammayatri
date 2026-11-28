@@ -11,6 +11,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Permit.Api.Types
+import Lib.Permit.Config (DocumentFact (..), PermitSettings)
 import Lib.Permit.Domain.Types.PermitApplication
 import Lib.Permit.Domain.Types.PermitApplicationDocument
 import Lib.Permit.Domain.Types.PermitApplicationEvent
@@ -52,9 +53,9 @@ requirePicnic details = details.picnic & fromMaybeM (InvalidRequest "Picnic deta
 findDocuments :: BeamFlow m r => Id PermitApplication -> m [PermitApplicationDocument]
 findDocuments = QDocument.findAllByApplicationId
 
-documentFacts :: [PermitApplicationDocument] -> [Picnic.DocumentFact]
+documentFacts :: [PermitApplicationDocument] -> [DocumentFact]
 documentFacts = map $ \document ->
-  Picnic.DocumentFact {documentType = document.documentType, validUntil = document.validUntil, lifetime = document.lifetime}
+  DocumentFact {documentType = document.documentType, validUntil = document.validUntil, lifetime = document.lifetime}
 
 documentInfo :: PermitApplicationDocument -> PermitDocumentInfo
 documentInfo document =
@@ -85,8 +86,8 @@ listItem application details =
             }
     }
 
-passInfo :: PermitApplication -> PicnicDetails -> PermitPassInfo
-passInfo application details =
+passInfo :: PermitSettings -> PermitApplication -> PicnicDetails -> PermitPassInfo
+passInfo settings application details =
   PermitPassInfo
     { referenceNo = application.referenceNo,
       permitType = application.permitType,
@@ -103,7 +104,7 @@ passInfo application details =
               travelDate = details.travelDate,
               departureTime = details.departureTime,
               returnTime = details.returnTime,
-              returnDeadline = Picnic.formatClock (Picnic.returnDeadline details.travelDate),
+              returnDeadline = Picnic.homeByTime settings,
               startPoint = details.startPoint,
               spot = details.spot,
               destinationDistrict = details.destinationDistrict,
@@ -130,3 +131,10 @@ recordEvent applicationId actorType actorId actorName action reason = do
         createdAt = now,
         updatedAt = now
       }
+
+reviewOpenedAction :: Text
+reviewOpenedAction = "REVIEW_OPENED"
+
+wasOpenedForReview :: BeamFlow m r => Id PermitApplication -> m Bool
+wasOpenedForReview applicationId =
+  any (\event -> event.action == reviewOpenedAction) <$> QEvent.findAllByApplicationId Nothing Nothing applicationId

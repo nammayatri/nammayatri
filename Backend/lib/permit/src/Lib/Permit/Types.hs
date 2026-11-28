@@ -3,7 +3,9 @@ module Lib.Permit.Types where
 
 import Data.Aeson (eitherDecode, encode)
 import qualified Data.Aeson as A
+import qualified Data.Char as Char
 import Data.OpenApi (ToSchema (..), fromAesonOptions, genericDeclareNamedSchema)
+import qualified Data.Text as T
 import Kernel.Beam.Lib.UtilsTH (mkBeamInstancesForEnumAndList)
 import Kernel.Prelude
 import Kernel.Utils.TH (mkHttpInstancesForEnum)
@@ -29,20 +31,55 @@ $(mkBeamInstancesForEnumAndList ''PermitType)
 
 $(mkHttpInstancesForEnum ''PermitType)
 
--- | A rule that stops an application. 'clause' is the SOP section, or "FORM" for
--- a field that is missing or malformed.
-data RuleFailure = RuleFailure
+-- | When a rule is checked: on the citizen's submission, on the official's decision, or at a checkpoint.
+data PermitRuleStage = SUBMIT | REVIEW | SCAN
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Enum, Bounded)
+
+$(mkBeamInstancesForEnumAndList ''PermitRuleStage)
+
+-- | What a matching rule does. FLAG marks a checkpoint for an intensified check.
+data PermitRuleOutcome = BLOCK | ESCALATE | WARN | REQUIRE_DOCUMENT | FLAG
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Enum, Bounded)
+
+$(mkBeamInstancesForEnumAndList ''PermitRuleOutcome)
+
+data EmergencyContact = EmergencyContact
+  { name :: Text,
+    number :: Text
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | Why a step was stopped or flagged. A finding from a district rule carries the rule's
+-- conditions, and the UI words it. A check written in code carries its own message.
+data RuleFinding = RuleFinding
   { code :: Text,
-    clause :: Text,
-    message :: Text
+    outcome :: PermitRuleOutcome,
+    clause :: Maybe Text,
+    conditions :: Maybe A.Value,
+    message :: Maybe Text
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | A check written in code that stops the step.
+codeFinding :: Text -> Text -> Text -> RuleFinding
+codeFinding code clause message = RuleFinding {code, outcome = BLOCK, clause = Just clause, conditions = Nothing, message = Just message}
+
+-- | A district rule as the citizen portal and the console see it.
+data RuleView = RuleView
+  { code :: Text,
+    stages :: [PermitRuleStage],
+    conditions :: A.Value,
+    outcome :: PermitRuleOutcome,
+    outcomeValue :: Maybe Text,
+    clause :: Maybe Text
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
 data ScanResult = GREEN | AMBER | RED
   deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
 
-data ScanReason = ScanReason
-  { code :: Text,
-    message :: Text
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+isMobileNumber :: Text -> Bool
+isMobileNumber mobile = T.length mobile == 10 && T.all Char.isDigit mobile && T.take 1 mobile `elem` ["6", "7", "8", "9"]
+
+isOtpCode :: Text -> Bool
+isOtpCode code = T.length code == 4 && T.all Char.isDigit code

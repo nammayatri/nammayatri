@@ -42,6 +42,10 @@ apis:
         type: PermitApplicationDetailsRes
       migrate:
         capability: permit.application.read
+      helperApiExtra:
+        mandatoryQuery:
+          - requestorId: Text
+          - requestorName: Text
 
   - GET:
       endpoint: /application/{applicationId}/document/{documentType}
