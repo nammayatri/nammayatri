@@ -22,35 +22,35 @@ import Data.Time (Day)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Environment (Flow)
+import qualified Environment as Fields
 import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess (..))
 import qualified Kernel.Types.Beckn.Context as Context
-import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common
 import Lib.Permit.Api.Types
 import qualified Lib.Permit.Application as Permit
 import qualified Lib.Permit.Auth as PermitAuth
+import qualified Lib.Permit.Config as PermitConfig
 import qualified Lib.Permit.Domain.Types.PermitApplication as DPermit
 import Lib.Permit.Otp (PermitHost)
-import qualified Lib.Permit.Picnic.Rules as Picnic
-import Lib.Permit.Types (PermitType)
+import Lib.Permit.Types (PermitType (..))
 import qualified SharedLogic.Permit as SLPermit
 import Storage.Beam.Permit ()
 import Storage.Beam.SystemConfigs ()
 
--- | Anyone can reach the sign-in calls, so only the pilot city is served.
-resolvePilotCity :: Text -> Context.City -> Flow (Id DM.Merchant, Id DMOC.MerchantOperatingCity)
-resolvePilotCity merchantShortId city = do
-  unless (city == Picnic.pilotCity) $ throwError $ InvalidRequest "Permits are not available in this city."
-  SLPermit.resolveCity (ShortId merchantShortId) city
+-- | Anyone can reach the sign-in calls, so only cities with picnic permits switched on are served.
+resolvePermitCity :: Text -> Context.City -> Flow (Id DM.Merchant, Id DMOC.MerchantOperatingCity)
+resolvePermitCity merchantShortId city = do
+  (merchantId, cityId) <- SLPermit.resolveCity (ShortId merchantShortId) city
+  _ <- PermitConfig.openSettings (cast cityId) PICNIC
+  pure (merchantId, cityId)
 
 hostFor :: PermitAuth.PermitSession -> Flow (PermitHost Flow)
 hostFor session = SLPermit.mkPermitHost (cast session.merchantId) (cast session.merchantOperatingCityId)
 
 postPermitAuthOtp :: Maybe Text -> PermitAuthOtpReq -> Flow APISuccess
 postPermitAuthOtp mbForwardedFor req = do
-  (merchantId, cityId) <- resolvePilotCity req.merchantShortId req.city
+  (merchantId, cityId) <- resolvePermitCity req.merchantShortId req.city
   host <- SLPermit.mkPermitHost merchantId cityId
   let clientAddress = T.strip . T.takeWhile (/= ',') <$> mbForwardedFor
   PermitAuth.sendLoginOtp host (cast merchantId) clientAddress req.mobileCountryCode req.mobileNumber
@@ -58,7 +58,7 @@ postPermitAuthOtp mbForwardedFor req = do
 
 postPermitAuthVerify :: PermitAuthVerifyReq -> Flow PermitAuthVerifyRes
 postPermitAuthVerify req = do
-  (merchantId, cityId) <- resolvePilotCity req.merchantShortId req.city
+  (merchantId, cityId) <- resolvePermitCity req.merchantShortId req.city
   token <- PermitAuth.verifyLoginOtp (cast merchantId) (cast cityId) req.mobileCountryCode req.mobileNumber req.otp
   pure PermitAuthVerifyRes {token}
 
@@ -69,8 +69,8 @@ postPermitAuthLogout mbToken = do
 
 getPermitLimits :: Maybe Day -> PermitType -> Maybe Text -> Flow PermitLimitsRes
 getPermitLimits mbTravelDate permitType mbToken = do
-  _ <- PermitAuth.authenticate mbToken
-  Permit.getLimits permitType mbTravelDate
+  session <- PermitAuth.authenticate mbToken
+  Permit.getLimits session permitType mbTravelDate
 
 getPermitApplicationList :: PermitType -> Maybe Text -> Flow PermitApplicationListRes
 getPermitApplicationList permitType mbToken = do
