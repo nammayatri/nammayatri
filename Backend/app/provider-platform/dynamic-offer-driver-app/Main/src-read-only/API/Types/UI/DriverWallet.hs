@@ -143,7 +143,8 @@ data WalletLedgerEntryGroupType
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data WalletLedgerEntryItem = WalletLedgerEntryItem
-  { date :: Data.Time.UTCTime,
+  { account :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    date :: Data.Time.UTCTime,
     entityReferenceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     entityReferenceType :: Kernel.Prelude.Maybe Lib.Finance.Domain.Types.LedgerEntry.EntityReferenceType,
     entryId :: Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry,

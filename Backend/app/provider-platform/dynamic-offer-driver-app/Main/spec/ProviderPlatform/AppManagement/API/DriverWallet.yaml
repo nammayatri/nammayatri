@@ -38,6 +38,7 @@ apis:
         - fromDate: UTCTime
         - toDate: UTCTime
         - aggBy: AggregationLevel
+        - fetchEarnings: Bool
       response:
         type: WalletSummaryResponse
   - POST:
@@ -110,6 +111,7 @@ apis:
         - limit: Int
         - offset: Int
         - entityId: Text
+        - fetchEarnings: Bool
       response:
         type: WalletLedgerEntriesResponse
       migrate:
