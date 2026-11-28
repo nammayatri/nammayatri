@@ -16,6 +16,7 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Error
 import Kernel.Utils.Common
+import Lib.Permit.Types (isOtpCode)
 
 -- | What the hosting service provides for sending OTPs.
 data PermitHost m = PermitHost
@@ -63,9 +64,10 @@ issueOtp host slot otpContext countryCode mobile = do
   Redis.del (attemptsKey slot)
   when (isNothing host.fakeOtp) $ host.sendOtpSms countryCode mobile code
 
--- | Throws unless the code matches. Every try counts, right or wrong.
+-- | Throws unless the code matches. Every well-formed try counts, right or wrong.
 checkOtp :: (CacheFlow m r, MonadFlow m) => OtpSlot -> Text -> Text -> m ()
 checkOtp slot otpContext code = do
+  unless (isOtpCode code) $ throwError $ InvalidRequest "Enter the 4-digit code from the SMS."
   (stored :: StoredOtp) <- Redis.safeGet (otpKey slot) >>= fromMaybeM (InvalidRequest "OTP has expired. Request a new one.")
   attempts <- Redis.incr (attemptsKey slot)
   when (attempts == 1) $ Redis.expire (attemptsKey slot) otpTtlSeconds

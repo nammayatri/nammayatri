@@ -3,6 +3,7 @@
 module Lib.Permit.Review
   ( Official (..),
     Scope (..),
+    scopeFor,
     listForReview,
     getForReview,
     getDocument,
@@ -26,10 +27,13 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Permit.Api.Types
 import Lib.Permit.Application (qrPrefix)
+import Lib.Permit.Config (PermitSettings, escalationEnabled, settingsFor)
+import qualified Lib.Permit.Config as Fields
 import Lib.Permit.Domain.Types.Common
 import Lib.Permit.Domain.Types.PermitApplication
 import Lib.Permit.Domain.Types.PermitApplicationDocument
 import Lib.Permit.Domain.Types.PermitApplicationEvent
+import qualified Lib.Permit.Domain.Types.PermitConfig as Fields
 import qualified Lib.Permit.Picnic.Rules as Picnic
 import Lib.Permit.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Permit.Storage.Queries.PermitApplication as QApplication
@@ -43,11 +47,17 @@ data Official = Official
     officialName :: Text
   }
 
--- | The merchant and operating city named in the dashboard request path.
+-- | The merchant and operating city named in the dashboard request path, and that city's settings.
 data Scope = Scope
   { merchantId :: Id Merchant,
-    merchantOperatingCityId :: Id MerchantOperatingCity
+    merchantOperatingCityId :: Id MerchantOperatingCity,
+    settings :: PermitSettings
   }
+
+scopeFor :: BeamFlow m r => Id Merchant -> Id MerchantOperatingCity -> PermitType -> m Scope
+scopeFor merchantId merchantOperatingCityId permitType = do
+  settings <- settingsFor merchantOperatingCityId permitType
+  pure Scope {merchantId, merchantOperatingCityId, settings}
 
 maxPageSize, maxReasonLength :: Int
 maxPageSize = 50
@@ -86,16 +96,30 @@ listForReview scope wantedType mbStatus mbDate mbLimit mbOffset = do
     pure (listItem application details)
   pure PermitApplicationListRes {applications = items}
 
-getForReview :: (BeamFlow m r, EncFlow m r) => Scope -> Id PermitApplication -> m PermitApplicationDetailsRes
-getForReview scope applicationId = do
-  application <- findReviewable scope applicationId
+openForReview :: (BeamFlow m r, MonadMask m) => Scope -> Official -> PermitApplication -> m PermitApplication
+openForReview scope official application
+  | application.status /= SUBMITTED = pure application
+  | otherwise = do
+    opened <- wasOpenedForReview application.id
+    if opened
+      then pure application
+      else withApplicationLock application.id $ do
+        current <- findReviewable scope application.id
+        openedMeanwhile <- wasOpenedForReview current.id
+        when (current.status == SUBMITTED && not openedMeanwhile) $
+          recordEvent current.id OFFICIAL official.officialId (Just official.officialName) reviewOpenedAction Nothing
+        pure current
+
+getForReview :: (BeamFlow m r, EncFlow m r, MonadMask m) => Scope -> Official -> Id PermitApplication -> m PermitApplicationDetailsRes
+getForReview scope official applicationId = do
+  application <- findReviewable scope applicationId >>= openForReview scope official
   (_, details) <- loadDetails application
   documents <- findDocuments applicationId
   events <- QEvent.findAllByApplicationId Nothing Nothing applicationId
   now <- getCurrentTime
   let failures = case application.permitType of
         PICNIC
-          | application.status == SUBMITTED -> Picnic.checkApproval now details (documentFacts documents)
+          | application.status == SUBMITTED -> Picnic.checkApproval scope.settings now details (documentFacts documents)
           | otherwise -> []
       decision = do
         reason <- application.decisionReason
@@ -129,7 +153,8 @@ getForReview scope applicationId = do
                     createdAt = event.createdAt
                   }
             )
-            events
+            events,
+        rejectionReasons = scope.settings.config.rejectionReasons
       }
 
 getDocument ::
@@ -142,15 +167,15 @@ getDocument ::
 getDocument scope official applicationId wanted = do
   _ <- findReviewable scope applicationId
   document <-
-    find (\d -> d.documentType == wanted) <$> findDocuments applicationId
-      >>= fromMaybeM (InvalidRequest "No photo of that type was uploaded.")
+    findDocuments applicationId
+      >>= fromMaybeM (InvalidRequest "No photo of that type was uploaded.") . find (\d -> d.documentType == wanted)
   imageBase64 <- S3.get (T.unpack document.s3Path)
   recordEvent applicationId OFFICIAL official.officialId (Just official.officialName) "DOCUMENT_VIEWED" (Just (show wanted))
   pure PermitDocumentRes {contentType = document.contentType, imageBase64}
 
 -- | 'level' is the approval level the called endpoint may decide. Each of the two
 -- decision endpoints has its own capability, which is how only the District
--- Commissioner decides 60 to 90 minute trips.
+-- Commissioner decides trips over the standard driving time.
 decide ::
   (BeamFlow m r, EncFlow m r, MonadMask m) =>
   ApprovalLevel ->
@@ -166,8 +191,9 @@ decide level scope official applicationId req = do
   withApplicationLock applicationId $ do
     application <- findReviewable scope applicationId
     unless (application.status == SUBMITTED) $ throwError $ InvalidRequest "Only a submitted application can be decided."
-    unless (application.approvalLevel == level) $
-      throwError . InvalidRequest $ case application.approvalLevel of
+    let effectiveLevel = if escalationEnabled scope.settings then application.approvalLevel else STANDARD
+    unless (effectiveLevel == level) $
+      throwError . InvalidRequest $ case effectiveLevel of
         DC -> "Only the District Commissioner can decide this trip."
         STANDARD -> "Use the standard decision for this trip."
     now <- getCurrentTime
@@ -177,9 +203,9 @@ decide level scope official applicationId req = do
           (_, details) <- loadDetails application
           documents <- findDocuments applicationId
           let failures = case application.permitType of
-                PICNIC -> Picnic.checkApproval now details (documentFacts documents)
+                PICNIC -> Picnic.checkApproval scope.settings now details (documentFacts documents)
           unless (null failures) $
-            throwError $ InvalidRequest $ "This cannot be approved. " <> T.intercalate " " (map (.message) failures)
+            throwError $ InvalidRequest $ "This cannot be approved. " <> T.intercalate " " (map (\failure -> fromMaybe failure.code failure.message) failures)
           bytes <- liftIO (Random.getRandomBytes 32 :: IO BS.ByteString)
           Just <$> encrypt (TE.decodeUtf8 (convertToBase Base64URLUnpadded bytes))
         else pure Nothing
@@ -213,15 +239,23 @@ verifyPass scope official req = do
       pure
         PermitVerifyPassRes
           { result = RED,
-            reasons = [ScanReason "UNKNOWN_PASS" "No permit matches. Travel is not permitted on this code or number."],
+            reasons =
+              [ RuleFinding
+                  { code = "UNKNOWN_PASS",
+                    outcome = BLOCK,
+                    clause = Nothing,
+                    conditions = Nothing,
+                    message = Just "No permit matches. Travel is not permitted on this code or number."
+                  }
+              ],
             intensifiedCheck = False,
             pass = Nothing
           }
     Just application -> do
       (_, details) <- loadDetails application
       let (colour, reasons, intensifiedCheck) = case application.permitType of
-            PICNIC -> Picnic.evaluateScan Picnic.ScanInput {now, status = application.status, details, scannedFromQr}
+            PICNIC -> Picnic.evaluateScan scope.settings now application.status details scannedFromQr
       recordEvent application.id OFFICIAL official.officialId (Just official.officialName) "PASS_CHECKED" (Just (show colour))
-      pure PermitVerifyPassRes {result = colour, reasons, intensifiedCheck, pass = Just (passInfo application details)}
+      pure PermitVerifyPassRes {result = colour, reasons, intensifiedCheck, pass = Just (passInfo scope.settings application details)}
   where
     nonBlank = mfilter (not . T.null) . fmap T.strip

@@ -80,9 +80,10 @@ data PermitApplicationDetailsRes = PermitApplicationDetailsRes
     submittedAt :: Maybe UTCTime,
     details :: PermitDetails,
     documents :: [PermitDocumentInfo],
-    ruleFailures :: [RuleFailure],
+    ruleFailures :: [RuleFinding],
     decision :: Maybe PermitDecisionInfo,
-    history :: [PermitHistoryItem]
+    history :: [PermitHistoryItem],
+    rejectionReasons :: [Text]
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -140,7 +141,7 @@ data PermitPassInfo = PermitPassInfo
 
 data PermitVerifyPassRes = PermitVerifyPassRes
   { result :: ScanResult,
-    reasons :: [ScanReason],
+    reasons :: [RuleFinding],
     intensifiedCheck :: Bool,
     pass :: Maybe PermitPassInfo
   }
@@ -206,9 +207,10 @@ data PermitMyApplicationRes = PermitMyApplicationRes
     documents :: [PermitDocumentInfo],
     requiredDocuments :: [PermitDocumentType],
     -- | For a draft: everything that currently stops submission. Otherwise empty.
-    ruleFailures :: [RuleFailure],
+    ruleFailures :: [RuleFinding],
     decisionReason :: Maybe Text,
-    decidedAt :: Maybe UTCTime
+    decidedAt :: Maybe UTCTime,
+    editable :: Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -220,7 +222,7 @@ newtype PermitLimitsRes = PermitLimitsRes
 
 data PermitUndertakingOtpRes = PermitUndertakingOtpRes
   { otpSent :: Bool,
-    ruleFailures :: [RuleFailure]
+    ruleFailures :: [RuleFinding]
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 

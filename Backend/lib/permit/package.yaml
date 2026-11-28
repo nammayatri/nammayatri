@@ -50,11 +50,10 @@ default-extensions:
   - BlockArguments
   - TypeSynonymInstances
   - UndecidableInstances
+  - OverloadedRecordDot
 
 dependencies:
   - base >= 4.7 && < 5
-  - record-dot-preprocessor
-  - record-hasfield
   - text
   - time
   - aeson
@@ -74,11 +73,13 @@ dependencies:
   - servant-server
   - singletons
   - singletons-th
+  - scientific
+  - vector
+  - json-logic-hs
 
 ghc-options:
   - -fwrite-ide-info
   - -hiedir=.hie
-  - -fplugin=RecordDotPreprocessor
 
 library:
   source-dirs:

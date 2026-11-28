@@ -23,6 +23,9 @@ data PermitApplicationEvent = PermitApplicationEvent
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data PermitActorType = APPLICANT | OFFICIAL deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PermitActorType
+  = APPLICANT
+  | OFFICIAL
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''PermitActorType))
