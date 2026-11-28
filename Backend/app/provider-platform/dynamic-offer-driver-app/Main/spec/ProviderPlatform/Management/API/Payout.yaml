@@ -74,6 +74,16 @@ apis:
       response:
         type: PayoutOrderResp
 
+  - GET:
+      endpoint: /payout/order/{payoutOrderId}/settledEntries
+      auth: ApiAuthV2
+      params:
+        payoutOrderId: Text
+      response:
+        type: PayoutSettledEntriesRes
+      migrate:
+        capability: finance.payout.read
+
   # Read-only view of the scheduled payout config; VIEW_DIFF previews the query params merged over the
   # stored config. A separate GET so it can return a diff and sit behind the read capability.
   - GET:
@@ -398,6 +408,33 @@ types:
   AdhocPayoutItemStatus:
     - enum: "INITIATED, SKIPPED, FAILED"
 
+  PayoutSettledEntriesRes:
+    - payoutOrderId: Text
+    - payoutRequestIds: [Text]
+    - payoutType: Maybe Text
+    - coverageFrom: Maybe UTCTime
+    - coverageTo: Maybe UTCTime
+    - walletAccountId: Maybe Text
+    - entries: [PayoutSettledEntryItem]
+    - totalCredit: HighPrecMoney
+    - totalDebit: HighPrecMoney
+    - netAmount: HighPrecMoney
+    - missingEntryIds: [Text]
+  PayoutSettledEntryItem:
+    - entryId: Text
+    - referenceType: Text
+    - referenceId: Text
+    - amount: HighPrecMoney
+    - isCredit: Bool
+    - status: Text
+    - settlementStatus: Maybe Text
+    - settlementId: Maybe Text
+    - settledAt: Maybe UTCTime
+    - isStampedByThisPayout: Bool
+    - isInRequestCoverage: Bool
+    - reason: Maybe Text
+    - timestamp: UTCTime
+    - createdAt: UTCTime
   PayoutBatchListRes:
     - batches: [PayoutBatchListItem]
     - hasMore: Bool
