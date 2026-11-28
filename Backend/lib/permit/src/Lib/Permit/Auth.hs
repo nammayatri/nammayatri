@@ -13,8 +13,6 @@ where
 import qualified Crypto.Random as Random
 import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertToBase)
 import qualified Data.ByteString as BS
-import qualified Data.Char as Char
-import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -28,6 +26,7 @@ import Lib.Permit.Otp
 import Lib.Permit.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Permit.Storage.Queries.PermitApplicant as QApplicant
 import qualified Lib.Permit.Storage.Queries.PermitApplicantExtra as QApplicantExtra
+import Lib.Permit.Types (isMobileNumber)
 
 data PermitSession = PermitSession
   { applicantId :: Id PermitApplicant,
@@ -42,9 +41,6 @@ sessionTtlSeconds = 24 * 3600
 sessionKey :: Text -> Text
 sessionKey token = "permit:session:" <> sha256Hex token
 
-isMobileNumber :: Text -> Bool
-isMobileNumber mobile = T.length mobile == 10 && T.all Char.isDigit mobile
-
 loginSlot :: Id Merchant -> Text -> Text -> OtpSlot
 loginSlot merchant countryCode mobile = OtpSlot ("login:" <> merchant.getId <> ":" <> sha256Hex (countryCode <> mobile))
 
@@ -55,7 +51,7 @@ randomToken = do
 
 sendLoginOtp :: (CacheFlow m r, MonadFlow m) => PermitHost m -> Id Merchant -> Maybe Text -> Text -> Text -> m ()
 sendLoginOtp host merchant mbClientAddress countryCode mobile = do
-  unless (isMobileNumber mobile) $ throwError $ InvalidRequest "Enter a 10-digit mobile number."
+  unless (isMobileNumber mobile) $ throwError $ InvalidRequest "Enter a 10-digit mobile number starting with 6, 7, 8 or 9."
   limitHits ("loginOtp:" <> merchant.getId <> ":" <> sha256Hex (countryCode <> mobile)) 5 600
   whenJust mbClientAddress $ \address -> limitHits ("loginOtpAddress:" <> sha256Hex address) 50 600
   issueOtp host (loginSlot merchant countryCode mobile) "" countryCode mobile

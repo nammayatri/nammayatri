@@ -16,23 +16,25 @@ import qualified Lib.Permit.Storage.Beam.PermitApplicant as Beam
 import Lib.Permit.Storage.Queries.PermitApplicantExtra as ReExport
 import qualified Sequelize as Se
 
-create :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant -> m ())
+create :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant -> m ()
 create = createWithKV
 
-createMany :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant] -> m ())
+createMany :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant] -> m ()
 createMany = traverse_ create
 
 findById ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant -> m (Maybe Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant))
+  Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant ->
+  m (Maybe Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant -> m (Maybe Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant))
+  Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant ->
+  m (Maybe Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant -> m ())
+updateByPrimaryKey :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant -> m ()
 updateByPrimaryKey (Lib.Permit.Domain.Types.PermitApplicant.PermitApplicant {..}) = do
   _now <- getCurrentTime
   updateWithKV
