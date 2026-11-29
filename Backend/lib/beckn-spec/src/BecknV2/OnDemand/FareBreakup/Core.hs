@@ -13,7 +13,12 @@ module BecknV2.OnDemand.FareBreakup.Core
     isTaxTitle,
     componentLines,
     discountableAmount,
+    offerChargeCode,
+    fixedPriceChargeCodes,
     clampDiscount,
+    clampOfferDiscount,
+    includedChargesDiscountLines,
+    chargesDiscountTotal,
     rateCardLineTitle,
     withoutHiddenLines,
     withoutBoothLines,
@@ -21,6 +26,7 @@ module BecknV2.OnDemand.FareBreakup.Core
 where
 
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified Data.List as List
 import qualified Data.Text as T
 import Kernel.Prelude
 import Kernel.Types.Common (HighPrecMoney (..))
@@ -190,9 +196,53 @@ withoutBoothLines edcCollectsParking titleOf = filter (not . (edcCollectsParking
 clampDiscount :: HighPrecMoney -> [BreakupLine] -> HighPrecMoney -> HighPrecMoney
 clampDiscount fare ls discount = max 0 (min discount (discountableAmount fare ls))
 
+-- | A fixed-price offer may discount the discountable amount and the charges it includes, named by their
+--   charge codes; any other offer only the discountable amount.
+clampOfferDiscount :: Maybe [Text] -> HighPrecMoney -> [BreakupLine] -> HighPrecMoney -> HighPrecMoney
+clampOfferDiscount Nothing fare ls discount = clampDiscount fare ls discount
+clampOfferDiscount (Just includedCharges) fare ls discount =
+  max 0 (min discount (discountableAmount fare ls + linesAmount (maybe False (`elem` includedCharges) . offerChargeCode) ls))
+
+-- | The part of a fixed-price discount above the discountable amount, taken off the lines of the charges the
+--   offer includes: toll, parking, airport entry fee, cancellation fee, platform fee, then the rest, each charge
+--   before its tax. The order does not depend on how the breakup is listed, so the rider and driver sides agree.
+--   Each line keeps its title and carries the amount taken off it.
+includedChargesDiscountLines :: [Text] -> HighPrecMoney -> [BreakupLine] -> HighPrecMoney -> [BreakupLine]
+includedChargesDiscountLines includedCharges fare ls discount =
+  snd $ List.mapAccumL takeFromLine (max 0 (discount - discountableAmount fare ls)) (List.sortOn allocationOrder (filter (maybe False (`elem` includedCharges) . offerChargeCode . (.title)) ls))
+  where
+    allocationOrder line = (chargeRank line.title, isTaxTitle line.title, line.title)
+    chargeRank title = fromMaybe (length rankedCharges) (List.findIndex (\(isCharge, titles) -> isCharge title || title `elem` titles) rankedCharges)
+    rankedCharges = [(isChargeTitle.toll, taxTitles.toll), (isChargeTitle.parking, taxTitles.parking), (isChargeTitle.airportEntryFee, taxTitles.airportEntryFee), (isChargeTitle.cancellationFee, taxTitles.cancellationFee), (isChargeTitle.platformFee, taxTitles.platformFee)]
+    takeFromLine discountLeft line =
+      let taken = max 0 (min discountLeft line.amount)
+       in (discountLeft - taken, BreakupLine line.title taken)
+
+-- | The part of a discount taken off the toll, parking, airport entry fee and cancellation fee, with their taxes.
+chargesDiscountTotal :: RideTaxRates (HighPrecMoney, HighPrecMoney) -> HighPrecMoney
+chargesDiscountTotal chargesDiscount = sum [amount + tax | (amount, tax) <- [chargesDiscount.toll, chargesDiscount.parking, chargesDiscount.airportEntryFee, chargesDiscount.cancellationFee]]
+
 discountableAmount :: HighPrecMoney -> [BreakupLine] -> HighPrecMoney
 discountableAmount fare ls =
   max 0 (fare - nonRideCharges - linesAmount (\t -> t `elem` nonDiscountableTitles || isJust (Enums.gateFeeBreakupItemName t)) ls)
   where
     lineSums = componentLines ls
     nonRideCharges = sum (uncurry (+) <$> lineSums) - uncurry (+) lineSums.rideFare
+
+-- | The charge a line outside the discountable amount belongs to, named by that charge's title.
+--   A tax line maps to the charge it is levied on, and every gate's fee maps to GATE_FEES.
+offerChargeCode :: Text -> Maybe Text
+offerChargeCode title
+  | isJust (Enums.gateFeeBreakupItemName title) = Just "GATE_FEES"
+  | title `elem` nonDiscountableTitles = Just title
+  | otherwise = listToMaybe [chargeTitle | (chargeTitle : _, componentTitles) <- toList ((,) <$> chargeTitles <*> ((<>) <$> chargeTitles <*> taxAmountTitles)), title `elem` componentTitles]
+
+-- | Charge codes a fixed-price offer can include. The payment charge is left out because it is priced on what
+--   the rider pays, and fare changes the rider or driver chose because the company would pay for them.
+fixedPriceChargeCodes :: [Text]
+fixedPriceChargeCodes =
+  "GATE_FEES" :
+  [chargeTitle | chargeTitle : _ <- toList chargeTitles {paymentCharge = []}]
+    <> filter (`notElem` notIncludable) nonDiscountableTitles
+  where
+    notIncludable = map show [Enums.NO_CHARGES, Enums.NYREGULAR_SUBSCRIPTION_CHARGE, Enums.CUSTOMER_SELECTED_FARE, Enums.DRIVER_SELECTED_FARE, Enums.NEGOTIATED_FARE_DELTA]

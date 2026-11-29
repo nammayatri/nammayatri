@@ -22,6 +22,7 @@ data OfferEntity = OfferEntity
     discountAmount :: Kernel.Types.Common.HighPrecMoney,
     entityId :: Kernel.Prelude.Text,
     entityType :: Domain.Types.OfferEntity.EntityType,
+    fixedPriceIncludedCharges :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     frequencyType :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Offer.OfferFrequency,
     id :: Kernel.Types.Id.Id Domain.Types.OfferEntity.OfferEntity,
     isHidden :: Kernel.Prelude.Bool,

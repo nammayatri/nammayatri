@@ -261,8 +261,8 @@ handler (UChangeServiceTierReq ChangeServiceTierReq {..}) = do
   mbQuoteFarePolicy <- getFarePolicyByEstOrQuoteIdWithoutFallback quote.id.getId
   commission <- FC.calculateCommission quote.fareParams mbQuoteFarePolicy
   let cancellationDuesCommission = FC.calculateCancellationDuesCommission booking.cancellationDuesCommission quote.fareParams
-  refreshedDiscount <- CallBAPInternal.refreshOfferDiscount booking booking.discountAmount (Just newVehicleServiceTier) booking.fareParams quote.fareParams
-  let discountAmount = FC.clampDiscountToDiscountable quote.fareParams refreshedDiscount
+  refreshedDiscount <- CallBAPInternal.refreshOfferDiscount booking booking.discountAmount (Just newVehicleServiceTier) booking.fareParams quoteFareParams
+  let discountAmount = FC.clampDiscountToDiscountable booking.fixedPriceIncludedCharges quoteFareParams refreshedDiscount
       chargeRes = FC.finalisePaymentCharge booking.paymentChargeDetails quoteEstimatedFare (fromMaybe 0 quote.fareParams.paymentProcessingFee + fromMaybe 0 quote.fareParams.paymentProcessingFeeTax) discountAmount quoteFareParams
       newEstimatedFare = chargeRes.adjustedFare
       newFareParams = chargeRes.adjustedFareParams
@@ -601,7 +601,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
             let validTill = addUTCTime (fromIntegral transporterConfig.editLocTimeThreshold) now
                 currentDiscount = (mbRide >>= (.discountAmount)) <|> booking.discountAmount
             rawDiscountAmount <- CallBAPInternal.refreshOfferDiscount booking currentDiscount Nothing booking.fareParams fareParameters
-            let clampedDiscount = FC.clampDiscountToDiscountable fareParameters rawDiscountAmount
+            let clampedDiscount = FC.clampDiscountToDiscountable booking.fixedPriceIncludedCharges fareParameters rawDiscountAmount
             bookingUpdateReq <- buildbookingUpdateRequest booking merchantOperatingCity.merchantId bapBookingUpdateRequestId fareParameters farePolicy.id maxEstimatedDist currentPoint estimatedDistance duration shortestRoute.staticDuration validTill mapsRouteReqInText routeInfoInText snapToRoadFailed clampedDiscount
             startLocMapping <- QLM.getLatestStartByEntityId bookingId.getId >>= fromMaybeM (InternalError $ "Latest start location mapping not found for bookingId: " <> bookingId.getId)
             dropLocMapping <- QLM.getLatestEndByEntityId bookingId.getId >>= fromMaybeM (InternalError $ "Latest drop location mapping not found for bookingId: " <> bookingId.getId)

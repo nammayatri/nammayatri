@@ -370,7 +370,7 @@ recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq = do
     if softStaleAgainstBooking
       then CallBAPInternal.refreshOfferDiscount booking currentDiscount Nothing booking.fareParams newFareParams
       else pure currentDiscount
-  let finalDiscount = FC.clampDiscountToDiscountable newFareParams rawDiscountAmount
+  let finalDiscount = FC.clampDiscountToDiscountable booking.fixedPriceIncludedCharges newFareParams rawDiscountAmount
   QRide.updateCommissionAndDiscount newCommission newCancellationDuesCommission (FC.calculateCancellationDuesCommissionTax booking.cancellationDuesCommissionTaxBreakup newFareParams) finalDiscount ride.id
 
 releaseLien ::
@@ -744,6 +744,7 @@ buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo 
         passedThroughDestination = Nothing,
         routeDeviatedAtRideEnd = Nothing,
         recomputeReason = Nothing,
+        offerDriverMessages = Nothing,
         deliveryFileIds = Nothing,
         destinationReachedAt = Nothing,
         returnOtp = Nothing,

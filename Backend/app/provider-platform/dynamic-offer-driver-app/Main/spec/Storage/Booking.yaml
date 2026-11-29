@@ -1,4 +1,5 @@
 imports:
+  DriverRedemptionMethod: Lib.Payment.Domain.Types.Offer
   TripCategory: Domain.Types.Common
   Area: Lib.Types.SpecialLocation
   Merchant: Domain.Types.Merchant
@@ -137,6 +138,8 @@ Booking:
     paymentStatus: Maybe Text # Payment status as last sent by the BAP (init / confirm / PAYMENT_COMPLETED update); echoed back in on_init, on_confirm, on_status, on_update, on_cancel. Nothing = NOT_PAID
     paymentChargeBearer: Maybe Text
     discountAmount: Maybe HighPrecMoney
+    fixedPriceIncludedCharges: Maybe [Text]
+    fixedPriceRedemptionMethod: Maybe DriverRedemptionMethod
     displayBookingId: Maybe Text
     searchTryId: Maybe (Id SearchTry)
     dqDurationToPickup: Maybe Seconds

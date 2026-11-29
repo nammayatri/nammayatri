@@ -418,7 +418,7 @@ postPaymentAddTip (mbPersonId, merchantId) rideId tipRequest = do
                         (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency True person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
                           { issuedToName = person.firstName
                           }
-                let tipLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount tipRideFareBreakups rideDiscountAmount ridePayoutAmount applicationFeeAmount tipLedgerCtx
+                let tipLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount tipRideFareBreakups rideDiscountAmount (SOffer.offerEntityIncludedCharges mbRideOfferEntity) ridePayoutAmount applicationFeeAmount tipLedgerCtx
                 mbPaymentIntentResp <- SPayment.makePaymentIntent person.merchantId person.merchantOperatingCityId booking.paymentMode person.id (Just rideId) mbExistingOrderId DOrder.RideHailing createPaymentIntentServiceReq (Just tipLedgerInfo) False
                 case mbPaymentIntentResp of
                   Nothing -> do
@@ -622,19 +622,19 @@ refundableAmounts rideId ctx = do
           rideId.getId
           Domain.Types.FareBreakup.RIDE
           (QFareBreakup.findAllByEntityIdAndEntityType rideId.getId Domain.Types.FareBreakup.RIDE)
-      let li = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType (maybe booking.estimatedFare.amount (.amount) ride.totalFare) fareBreakups (maybe 0 (.discountAmount) mbOfferEntity) 0 0 ctx
+      let li = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType (maybe booking.estimatedFare.amount (.amount) ride.totalFare) fareBreakups (maybe 0 (.discountAmount) mbOfferEntity) (SOffer.offerEntityIncludedCharges mbOfferEntity) 0 0 ctx
           (platformFeeBase, platformFeeTax) = (FB.componentLines ((\fb -> FB.BreakupLine fb.description fb.amount.amount) <$> fareBreakups)).platformFee
           rideFareGross = li.rideFare + li.gstAmount
-          netOfDiscount = if rideFareGross > 0 then (rideFareGross - li.offerDiscountAmount) / rideFareGross else 1
+          netOfDiscount = if rideFareGross > 0 then (rideFareGross - (li.offerDiscountAmount - FB.chargesDiscountTotal li.offerChargesDiscount)) / rideFareGross else 1
       when (li.airportEntryFee + li.airportEntryFeeTax > 0) $
         throwError (InvalidRequest "Refund is not available for this ride as it includes an airport entry fee")
       when (platformFeeBase + platformFeeTax > 0) $
         throwError (InvalidRequest "Refund is not available for this ride as it includes a platform fee")
       pure $ \case
         Domain.Types.FareBreakup.RIDE_FARE -> (li.rideFare * netOfDiscount, li.gstAmount * netOfDiscount)
-        Domain.Types.FareBreakup.TOLL -> (li.tollFare, li.tollVatAmount)
-        Domain.Types.FareBreakup.PARKING -> (li.parkingCharge, li.parkingChargeVat)
-        Domain.Types.FareBreakup.CANCELLATION_FEE -> (li.cancellationCharge, li.cancellationTax)
+        Domain.Types.FareBreakup.TOLL -> (li.tollFare - fst li.offerChargesDiscount.toll, li.tollVatAmount - snd li.offerChargesDiscount.toll)
+        Domain.Types.FareBreakup.PARKING -> (li.parkingCharge - fst li.offerChargesDiscount.parking, li.parkingChargeVat - snd li.offerChargesDiscount.parking)
+        Domain.Types.FareBreakup.CANCELLATION_FEE -> (li.cancellationCharge - fst li.offerChargesDiscount.cancellationFee, li.cancellationTax - snd li.offerChargesDiscount.cancellationFee)
 
 -- | Build the per-component refund DTOs the BPP consumes (FareComponent → its Text tag).
 mkRefundLedgerComponents :: [RidePaymentFinance.RefundComponentSplit] -> [CallBPPInternal.RefundLedgerComponent]

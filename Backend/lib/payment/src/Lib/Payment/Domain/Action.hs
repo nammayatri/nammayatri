@@ -73,6 +73,7 @@ module Lib.Payment.Domain.Action
     -- Offer computation and application
     ComputedOfferAmount (..),
     computeOfferAmount,
+    buildDomainOfferList,
     floorToTwoDecimalPlaces,
     OfferStatsInput (..),
     applyOfferService,
@@ -1261,10 +1262,10 @@ listDomainOffers ::
   Maybe Counters.OfferRiderContext ->
   m PInterface.OfferListResp
 listDomainOffers merchantId merchantOperatingCityId orderAmount _currency mbDomainContext mbRider =
-  buildDomainOfferList orderAmount <$> eligibleDomainOffers merchantId merchantOperatingCityId mbDomainContext mbRider
+  buildDomainOfferList orderAmount [] <$> eligibleDomainOffers merchantId merchantOperatingCityId mbDomainContext mbRider
 
-buildDomainOfferList :: HighPrecMoney -> [(DOffer.Offer, Maybe Int)] -> PInterface.OfferListResp
-buildDomainOfferList orderAmount eligible =
+buildDomainOfferList :: HighPrecMoney -> [(Text, HighPrecMoney)] -> [(DOffer.Offer, Maybe Int)] -> PInterface.OfferListResp
+buildDomainOfferList orderAmount chargesOutsideAmount eligible =
   let offers = map fst eligible
       offerResps = map (buildOfferResp orderAmount) eligible
    in PInterface.OfferListResp
@@ -1273,7 +1274,7 @@ buildDomainOfferList orderAmount eligible =
         }
   where
     buildOfferResp amt (offer, mbUses) =
-      let computedOfferAmount = computeOfferAmount offer amt
+      let computedOfferAmount = computeOfferAmount offer amt chargesOutsideAmount
        in PInterface.OfferResp
             { offerId = offer.id.getId,
               status = PInterface.ELIGIBLE,
@@ -1360,26 +1361,31 @@ listDomainOffersWithBasket ::
   (EncFlow m r, PaymentBeamFlow.BeamFlow m r) =>
   Text ->
   Text ->
-  [(Text, HighPrecMoney)] -> -- [(productId, amount)]
+  [(Text, HighPrecMoney, [(Text, HighPrecMoney)])] -> -- [(productId, amount, [(charge code, amount)] the rider pays outside the amount)]
   Currency ->
   (Text -> Maybe Value) -> -- domain context for a productId
   Maybe Counters.OfferRiderContext ->
+  Maybe (Text, [Text]) -> -- (offer id, charge codes): the charges a fixed-price offer includes, as fixed by the caller at booking
   m [(Text, PInterface.OfferListResp)]
-listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency mkDomainContext mbRider = do
+listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency mkDomainContext mbRider mbFixedIncludedCharges = do
   now <- getCurrentTime
-  activeOffers <- filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
+  activeOffers <- map withFixedIncludedCharges . filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
   passedIdsByProduct <-
-    forM products $ \(productId, _) ->
+    forM products $ \(productId, _, _) ->
       fmap catMaybes . forM activeOffers $ \offer -> do
         passes <- passesEligibilityRule offer (mkDomainContext productId)
         pure $ if passes then Just offer.id else Nothing
   let passedByAnyProduct = filter (\offer -> any (offer.id `elem`) passedIdsByProduct) activeOffers
   withinLimit <- catMaybes <$> forM passedByAnyProduct (\offer -> withinUsageLimit offer mbRider now)
   pure
-    [ (productId, (buildDomainOfferList amount eligible) {PInterface.bestOfferCombination = Nothing})
-      | ((productId, amount), passedIds) <- zip products passedIdsByProduct,
+    [ (productId, (buildDomainOfferList amount chargesOutsideAmount eligible) {PInterface.bestOfferCombination = Nothing})
+      | ((productId, amount, chargesOutsideAmount), passedIds) <- zip products passedIdsByProduct,
         let eligible = filter (\(offer, _) -> offer.id `elem` passedIds) withinLimit
     ]
+  where
+    withFixedIncludedCharges offer = case mbFixedIncludedCharges of
+      Just (offerId, includedCharges) | offerId == offer.id.getId && offer.discountType == DOffer.FIXED_PRICE -> offer {DOffer.fixedPriceIncludedCharges = Just includedCharges}
+      _ -> offer
 
 -- | Split a PG basket OfferListResp into per-product responses using productDiscounts.
 --   For PRODUCT-level offers (productDiscounts present): creates per-product entries with product amounts.
@@ -1477,16 +1483,21 @@ withinUsageLimit offer mbRider now = do
 data ComputedOfferAmount = ComputedOfferAmount
   { discountAmount :: HighPrecMoney, -- charge reduction (>0 for DISCOUNT, 0 for CASHBACK)
     payoutAmount :: HighPrecMoney, -- amount to pay back (discount or cashback value)
-    postOfferAmount :: HighPrecMoney, -- amount after applying discount to charge
+    postOfferAmount :: HighPrecMoney, -- amount, plus the charges a fixed price includes, after applying discount to charge
     amountSaved :: HighPrecMoney -- amount saved by the offer (regardless of offer type)
   }
   deriving (Show, Generic)
 
--- | Compute offer amounts for a single Offer.
-computeOfferAmount :: DOffer.Offer -> HighPrecMoney -> ComputedOfferAmount
-computeOfferAmount offer amount =
+-- | Compute offer amounts for a single Offer. @chargesOutsideAmount@ lists what the rider pays on top of
+--   @amount@ as (charge code, amount); only a fixed price counts it, and only the charges it includes.
+computeOfferAmount :: DOffer.Offer -> HighPrecMoney -> [(Text, HighPrecMoney)] -> ComputedOfferAmount
+computeOfferAmount offer amount chargesOutsideAmount =
   let -- below minimumAmount the offer stays listed but is worth nothing
       meetsMinimum = maybe True (amount >=) offer.minimumAmount
+      -- discountValue of a fixed price is the price of the ride plus the charges it includes; the rest are paid on top.
+      includedChargesAmount = case offer.discountType of
+        DOffer.FIXED_PRICE -> sum [chargeAmount | (chargeCode, chargeAmount) <- chargesOutsideAmount, chargeCode `elem` fromMaybe [] offer.fixedPriceIncludedCharges]
+        _ -> 0
       offerAmount
         | not meetsMinimum = 0
         | otherwise = case offer.discountType of
@@ -1494,13 +1505,18 @@ computeOfferAmount offer amount =
           DOffer.PERCENTAGE ->
             let pctAmount = floorToTwoDecimalPlaces (amount * offer.discountValue / 100)
              in maybe pctAmount (min pctAmount) offer.maxDiscount
+          -- The discount can exceed amount: the offer also pays for the charges it includes. maxDiscount caps what the
+          -- company pays per ride; above that the rider pays the rest.
+          DOffer.FIXED_PRICE ->
+            let fixedPriceAmount = max 0 (amount + includedChargesAmount - offer.discountValue)
+             in maybe fixedPriceAmount (min fixedPriceAmount) offer.maxDiscount
       (discountAmount, payoutAmount) = case offer.offerType of
         DOffer.DISCOUNT -> (offerAmount, 0)
         DOffer.CASHBACK -> (0, offerAmount)
    in ComputedOfferAmount
         { discountAmount,
           payoutAmount,
-          postOfferAmount = max 0 (amount - discountAmount),
+          postOfferAmount = max 0 (amount + includedChargesAmount - discountAmount),
           amountSaved = discountAmount + payoutAmount
         }
 

@@ -641,6 +641,7 @@ buildEstimate providerInfo now searchRequest deploymentVersion boostSearchPreSel
         qar = qar,
         selectedOfferId = Nothing,
         selectedOfferDiscountAmount = Nothing,
+        fixedPriceIncludedCharges = Nothing,
         ..
       }
 
@@ -701,6 +702,7 @@ buildQuote requestId providerInfo now searchRequest deploymentVersion QuoteInfo 
         billingCategory = SLT.PERSONAL,
         selectedOfferId = Nothing,
         selectedOfferDiscountAmount = Nothing,
+        fixedPriceIncludedCharges = Nothing,
         ..
       }
 

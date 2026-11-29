@@ -6,6 +6,8 @@ module BecknV2.OnDemand.Settlement
     estimateOfferDiscountTagList,
     estimateOfferDiscountFromTags,
     offerDiscountForEstimate,
+    offerIncludedChargesForEstimate,
+    offerRedemptionMethodForEstimate,
     chargeOn,
     riderGross,
     GrossMultiplier (..),
@@ -46,9 +48,16 @@ paymentChargeDetailsFromTags tagGroups =
 
 data EstimateOfferDiscount = EstimateOfferDiscount
   { estimateId :: Text,
-    discountAmount :: HighPrecMoney
+    discountAmount :: HighPrecMoney,
+    -- | The charges a fixed-price discount also pays for, by charge code.
+    fixedPriceIncludedCharges :: Maybe [Text],
+    -- | How the driver gets a fixed-price discount, CREDIT_TO_WALLET or MANUAL_REDEMPTION.
+    fixedPriceRedemptionMethod :: Maybe Text
   }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+  deriving (Show, Eq, Generic, FromJSON, ToSchema)
+
+instance ToJSON EstimateOfferDiscount where
+  toJSON = A.genericToJSON A.defaultOptions {A.omitNothingFields = True}
 
 estimateOfferDiscountTagList :: [EstimateOfferDiscount] -> Tags.TagList
 estimateOfferDiscountTagList [] = []
@@ -61,6 +70,12 @@ estimateOfferDiscountFromTags tagGroups =
 
 offerDiscountForEstimate :: Text -> [EstimateOfferDiscount] -> Maybe HighPrecMoney
 offerDiscountForEstimate estimateId discounts = (.discountAmount) <$> find ((== estimateId) . (.estimateId)) discounts
+
+offerIncludedChargesForEstimate :: Text -> [EstimateOfferDiscount] -> Maybe [Text]
+offerIncludedChargesForEstimate estimateId discounts = find ((== estimateId) . (.estimateId)) discounts >>= (.fixedPriceIncludedCharges)
+
+offerRedemptionMethodForEstimate :: Text -> [EstimateOfferDiscount] -> Maybe Text
+offerRedemptionMethodForEstimate estimateId discounts = find ((== estimateId) . (.estimateId)) discounts >>= (.fixedPriceRedemptionMethod)
 
 chargeOn :: PaymentChargeDetails -> HighPrecMoney -> Tax.TaxedAmount
 chargeOn config amount =

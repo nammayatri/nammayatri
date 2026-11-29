@@ -97,7 +97,13 @@ confirm personId quoteId dashboardAgentId paymentMethodId paymentInstrument isAd
           else (Nothing, Nothing, Nothing)
   whenJust numberOfPassengers $ \passengers ->
     validatePassengerLuggageOnTier passengers numberOfCheckInBags numberOfCabinBags (show quote'.vehicleServiceTierType) quote'.vehicleServiceTierLuggageCapacity quote'.vehicleServiceTierSeatingCapacity
-  let quote = quote' {DQuote.selectedOfferId = mbSelectedOfferId} -- Post validation, in SConfirm.confirm -> buildBooking this `selectedOfferId` is persisted.
+  -- Post validation, in SConfirm.confirm -> buildBooking this `selectedOfferId` is persisted. The included charges pinned at
+  -- select belong to the offer selected then, so another offer gets its own.
+  let quote =
+        quote'
+          { DQuote.selectedOfferId = mbSelectedOfferId,
+            DQuote.fixedPriceIncludedCharges = if mbSelectedOfferId == quote'.selectedOfferId then quote'.fixedPriceIncludedCharges else Nothing
+          }
   merchant <- CQM.findById quote.merchantId >>= fromMaybeM (MerchantNotFound quote.merchantId.getId)
   SPayment.validatePaymentInstrument merchant paymentInstrument paymentMethodId
   whenJust isAdvanceBookingEnabled $ \isAdvanceBookingEnabled' -> do

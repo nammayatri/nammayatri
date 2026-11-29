@@ -2458,7 +2458,7 @@ assignReusedBookingForDynamicReallocation merchant searchTry sReqFD driver trans
     commission <- FC.calculateCommission driverQuote'.fareParams mbFarePolicyForCommission
     let cancellationDuesCommission = FC.calculateCancellationDuesCommission reusedBooking.cancellationDuesCommission driverQuote'.fareParams
     refreshedDiscount <- CallBAPInternal.refreshOfferDiscount reusedBooking reusedBooking.discountAmount (Just driverQuote'.vehicleServiceTier) reusedBooking.fareParams driverQuote'.fareParams
-    let mbClampedDiscount = FC.clampDiscountToDiscountable driverQuote'.fareParams refreshedDiscount
+    let mbClampedDiscount = FC.clampDiscountToDiscountable reusedBooking.fixedPriceIncludedCharges driverQuote'.fareParams refreshedDiscount
         chargeRes = FC.finalisePaymentCharge reusedBooking.paymentChargeDetails driverQuote'.estimatedFare (fromMaybe 0 driverQuote'.fareParams.paymentProcessingFee + fromMaybe 0 driverQuote'.fareParams.paymentProcessingFeeTax) mbClampedDiscount driverQuote'.fareParams
         mbPaymentCharge = chargeRes.paymentCharge
         mbPaymentChargeBearer = chargeRes.paymentChargeBearer

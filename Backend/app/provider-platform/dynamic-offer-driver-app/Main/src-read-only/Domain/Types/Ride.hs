@@ -106,6 +106,7 @@ data Ride = Ride
     numberOfOsrmSnapToRoadCalls :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     numberOfSelfTuned :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     numberOfSnapToRoadCalls :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    offerDriverMessages :: Kernel.Prelude.Maybe Data.Aeson.Value,
     onlinePayment :: Kernel.Prelude.Bool,
     otp :: Kernel.Prelude.Text,
     passedThroughDestination :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
