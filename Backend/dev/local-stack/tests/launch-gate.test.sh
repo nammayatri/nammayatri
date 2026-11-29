@@ -42,4 +42,27 @@ grep -q '^FAIL the virtual passenger is ON' <<<"$(vr_run on)" && pass "VIRTUAL_R
 grep -q '^PASS the virtual passenger is off' <<<"$(vr_run off)" && pass "VIRTUAL_RIDER=off: go" || fail "VIRTUAL_RIDER=off must pass: $(vr_run off)"
 grep -q '^PASS' <<<"$(vr_run '')" && pass "VIRTUAL_RIDER unset: go" || fail "unset must pass"
 
+# The sign-in check (2026-11-29, WhatsApp only): its block, run on its own with a
+# fake /healthz. SMS off + WhatsApp ready = go; WhatsApp not ready = no-go whatever
+# the SMS side says; SMS on and refusing everything = no-go as before.
+si_block="$(sed -n '/{signin}$/,/{\/signin}$/p' "$G")"
+[ -n "$si_block" ] && pass "the sign-in check is in the gate" || fail "the sign-in check is missing"
+si_run() {
+  ( pass() { echo "PASS $*"; }; fail() { echo "FAIL $*"; }; warn() { echo "WARN $*"; }
+    SI_JSON="$1"
+    curl() { printf '%s' "$SI_JSON"; }
+    eval "$si_block" )
+}
+hz() { printf '{"countries":{"open":["+222","+213"],"sms":%s},"whatsapp":{"ready":%s},"gateway":{"sent":%s,"lastError":%s}}' "$1" "$2" "$3" "$4"; }
+out="$(si_run "$(hz '[]' true 0 '"403 COMPLIANCE_REQUIRED"')")"
+grep -q '^PASS WhatsApp sign-in is ready' <<<"$out" && grep -q '^PASS no country is texted' <<<"$out" && ! grep -q '^FAIL' <<<"$out" \
+  && pass "SMS off, WhatsApp ready: go (a dead SMS gateway no longer matters)" || fail "SMS off + WhatsApp ready must be a go: $out"
+grep -q '^FAIL WhatsApp sign-in is NOT ready' <<<"$(si_run "$(hz '[]' false 0 'null')")" \
+  && pass "WhatsApp not ready with SMS off: no-go" || fail "WhatsApp not ready must be a no-go"
+grep -q '^FAIL the SMS gateway has refused every code' <<<"$(si_run "$(hz '["+222"]' true 0 '"403 COMPLIANCE_REQUIRED"')")" \
+  && pass "SMS on and the gateway refusing everything: still no-go" || fail "the old gateway rule must still hold when SMS is on"
+grep -q '^PASS the SMS gateway has no error on record' <<<"$(si_run "$(hz '["+222"]' true 5 'null')")" \
+  && pass "SMS on and healthy: go" || fail "SMS on and healthy must pass"
+grep -q '^WARN' <<<"$(si_run 'not json')" && pass "an unreadable /healthz is a warning, not a silent pass" || fail "unreadable /healthz must warn"
+
 [ "$fails" = 0 ] || exit 1

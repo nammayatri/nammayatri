@@ -393,8 +393,11 @@ const OPEN_COUNTRIES = new Set(
  * send nothing: exempt numbers, and a driver who already holds a personal
  * code, who signs in with it exactly as when the gateway is down.
  */
+// `??` and not `||`: an EMPTY setting means « no country is texted » -- WhatsApp
+// only everywhere, the boss's rule of 2026-11-29 -- and must not fall back to
+// Mauritania. Only a setting that is absent gets the old default.
 const SMS_COUNTRIES = new Set(
-  (process.env.SMS_COUNTRIES || '+222').split(',').map((s) => s.trim()).filter(Boolean),
+  (process.env.SMS_COUNTRIES ?? '+222').split(',').map((s) => s.trim()).filter(Boolean),
 );
 const textable = (dialCode) => !dialCode || SMS_COUNTRIES.has(dialCode);
 

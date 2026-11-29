@@ -69,23 +69,34 @@ if [ -f "$SECRETS/test-accounts.env" ] && grep -Eq '^SMS_BYPASS=.+' "$SECRETS/te
 else pass "no bypass list on disk (a reviewer's number is added only for the review, then removed)"; fi
 mode="$(envof ny-auth-guard | sed -n 's/^SMS_MODE=//p')"
 [ "$mode" = verify ] && pass "SMS_MODE is verify (the live gateway)" || warn "SMS_MODE is '$mode', not verify"
-# The SMS gateway must DELIVER, not merely be configured (2026-11-03). Found by
-# the API health check: Moorsyl answered 403 COMPLIANCE_REQUIRED to every code
-# request since 25 Oct (14 refusals, none accepted), the guard's /healthz carried
-# the error the whole time, and nothing asked it. A rider in Mauritania who taps
-# « SMS » gets nothing; WhatsApp still works, which is why nobody noticed.
+# {signin}
+# Which ways in are open decides what must be proved (2026-11-29: WhatsApp only,
+# in both countries, so « SMS » is OFF and the gateway above is not used). Read
+# once from the guard's /healthz: how many countries are texted, whether the
+# WhatsApp sign-in is ready, and the gateway's record.
 sms="$(curl -s --max-time 8 http://127.0.0.1:8031/healthz | python3 -c '
 import json, sys
 try:
-    g = json.load(sys.stdin)["gateway"]
-    print(g.get("sent", 0), "|", (g.get("lastError") or "")[:90])
+    h = json.load(sys.stdin)
+    g = h["gateway"]
+    print(len(h["countries"]["sms"]), "|", 1 if h["whatsapp"]["ready"] else 0, "|", g.get("sent", 0), "|", (g.get("lastError") or "")[:90])
 except Exception:
-    print("? | unreadable")' 2>/dev/null)"
-sent="${sms%% |*}"; lasterr="${sms#*| }"
-if [ "$sms" = "? | unreadable" ] || [ -z "$sms" ]; then warn "the guard's /healthz gateway block could not be read"
-elif [ -n "$lasterr" ] && [ "$sent" = 0 ]; then fail "the SMS gateway has refused every code since the guard started, and delivered none: $lasterr"
-elif [ -n "$lasterr" ]; then warn "the SMS gateway's last answer was an error ($lasterr), though $sent codes went through since the guard started"
-else pass "the SMS gateway has no error on record"; fi
+    print("? | ? | ? | unreadable")' 2>/dev/null)"
+IFS='|' read -r smsn wready sent lasterr <<<"$(sed 's/ *| */|/g' <<<"$sms")"
+if [ "$lasterr" = unreadable ] || [ -z "$sms" ]; then warn "the guard's /healthz could not be read: WhatsApp and SMS sign-in unchecked"
+else
+  [ "$wready" = 1 ] && pass "WhatsApp sign-in is ready (secret, token and number set)" || fail "WhatsApp sign-in is NOT ready: with SMS off nobody can sign in"
+  if [ "$smsn" = 0 ]; then pass "no country is texted: sign-in is by WhatsApp only, the SMS gateway is not used"
+  # The SMS gateway must DELIVER, not merely be configured (2026-11-03). Found by
+  # the API health check: Moorsyl answered 403 COMPLIANCE_REQUIRED to every code
+  # request since 25 Oct (14 refusals, none accepted), the guard's /healthz carried
+  # the error the whole time, and nothing asked it. A rider in Mauritania who taps
+  # « SMS » gets nothing; WhatsApp still works, which is why nobody noticed.
+  elif [ -n "$lasterr" ] && [ "$sent" = 0 ]; then fail "the SMS gateway has refused every code since the guard started, and delivered none: $lasterr"
+  elif [ -n "$lasterr" ]; then warn "the SMS gateway's last answer was an error ($lasterr), though $sent codes went through since the guard started"
+  else pass "the SMS gateway has no error on record"; fi
+fi
+# {/signin}
 # Secrets are the owner's alone: every file in the secrets folder is checked for its mode.
 open="$(find "$SECRETS" -maxdepth 1 -type f -perm -004 2>/dev/null | sed "s#^$SECRETS/##" | paste -sd' ')"
 [ -z "$open" ] && pass "every file in $SECRETS has the right mode" || fail "these files in $SECRETS have the wrong mode: $open"

@@ -1,5 +1,38 @@
 # Sign-in — SMS and WhatsApp
 
+## WhatsApp only, in both countries — 2026-11-29
+
+The boss: « we start with WhatsApp only for both countries and leave the SMS
+functionality for later ». **A setting, not a removal.** In `stack/docker-compose.yml`
+the guard now has `SMS_COUNTRIES: ""` (nobody is texted) and `SMS_INBOX_NUMBERS: ""`
+(no « text us » SIM), so `/auth/channels` answers `{sms: [], smsIn: [], whatsapp: true}`
+and every app, **the ones already on phones included**, draws the single WhatsApp
+button. Moorsyl, `SMS_MODE` and the guard's SMS code stay as they were: « later » is
+the two old values back (`"+222"`, `"+213=+213783079161"`) and one recreate of the guard.
+
+* **The trap this found:** `SMS_COUNTRIES` was read with `||`, so an EMPTY setting fell
+  back to `+222` and « no SMS anywhere » could not be said. It is `??` now
+  (`auth-guard/server.js`); only an *absent* setting keeps the old default.
+  `tests/auth-guard-whatsapp-only.test.js` (15 checks: channels for both prefixes,
+  every SMS and SMS-to-us start refused for both countries and both roles, WhatsApp
+  starts for both, a resend refused, a test number still starts); mutated back to `||`
+  it fails 7.
+* **What still works:** WhatsApp for passengers and drivers in both countries
+  (the Meta side checked 2026-11-26, and a real sign-in proved the same day), the
+  trusted-phone sign-back-in, number change by WhatsApp, and the exempt test numbers
+  (`SMS_BYPASS`, which the guard lets through where nobody is texted).
+* **The bot** says nothing about the office phone while no country depends on it
+  (`check_sms_phone`), and the launch gate no longer asks the SMS gateway to deliver when
+  no country is texted: it asks that **WhatsApp is ready** (`{signin}` block,
+  `tests/launch-gate.test.sh`).
+* **What WhatsApp only costs, said once:** a person without WhatsApp on that number
+  cannot sign in at all, in either country; and an App Store / Play review number
+  needs an SMS button the app only gives Algerian test numbers (`DZ_TEST_NUMBERS`) —
+  nothing for a Mauritanian one yet.
+* **Public text to fix when asked:** the website's privacy page (`confidentialite`)
+  still lists Moorsyl as receiving the number for the sign-in code.
+
+
 The auth guard's codes: the SMS gateway, sign-in by an SMS the person sends, and WhatsApp.
 
 > Moved here from the local-stack README on 2026-10-08 (phase 7), word for word: dates and measurements are as they were taken. Commands written `./x.sh` run from `stack/`. Back to the [README](../README.md).

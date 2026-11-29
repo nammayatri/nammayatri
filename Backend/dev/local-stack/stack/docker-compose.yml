@@ -504,15 +504,26 @@ services:
       # (2026-09-27). Algeria is open by WhatsApp only: Moorsyl is Mauritanian,
       # so a +213 SMS start answers 403 SMS_NOT_AVAILABLE and the app points at
       # the WhatsApp button. Closing Algeria again is removing +213 here.
+      #
+      # WHATSAPP ONLY, in both countries (the boss, 2026-11-29: « we start with
+      # WhatsApp only for both countries and leave SMS for later »). Nobody is
+      # texted any more, so `SMS_COUNTRIES` is EMPTY -- not absent: an absent
+      # setting still means "+222". Moorsyl, `SMS_MODE` and its URLs stay
+      # configured and untouched, so « later » is two settings and a recreate:
+      #   SMS_COUNTRIES: "+222"                    (Mauritania gets its SMS again)
+      #   SMS_INBOX_NUMBERS: "+213=+213783079161"  (Algeria's « text us » again)
+      # The apps follow /auth/channels, so no build is needed either way.
       OPEN_COUNTRIES: "+222,+213"
-      SMS_COUNTRIES: "+222"
+      SMS_COUNTRIES: ""
       # Sign-in by an SMS the passenger SENDS (2026-09-29): which office SIM
       # each country texts, `+222=+222XXXXXXXX,+213=+213XXXXXXXXX`. Empty = no
       # such sign-in anywhere, and the app hides its button. Filling it in is
       # a recreate, not a build. See auth-guard/sms-inbox.js.
       # 2026-09-29: Algeria's SIM, the office phone (the client's number). No
       # Mauritanian SIM yet -- a +222 text to it would be international.
-      SMS_INBOX_NUMBERS: "+213=+213783079161"
+      #   (2026-11-29: EMPTY, WhatsApp only. It was "+213=+213783079161", the
+      #   office phone; the bot says nothing about a phone no country uses.)
+      SMS_INBOX_NUMBERS: ""
       # 2026-10-03: phones that already proved their number sign back in with
       # no code (auth-guard/trusted-phones.js). Hashes only, on the volume
       # below, because /app is read-only and the file must survive a recreate.
