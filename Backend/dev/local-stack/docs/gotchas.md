@@ -198,3 +198,14 @@ The private bot's messages (`movin-bot.py`) start « Mova · » since 2026-10-19
 
 Nothing here is released: the changed files reach the server only through
 `ops/deploy.sh`, and the Chargily description is what a driver reads on Chargily's page.
+
+## A WhatsApp « opt-in » error after every sign-in is harmless — 2026-11-29
+
+Each sign-in of a new session (a passenger on the rider, a driver on the driver app) logs
+`E500 INTERNAL_ERROR: Not able to opt whatsapp with all the configured providers` and
+`Thread "whatsapp_opt_api_call" died`, with the provider answering `The method "OPT_IN" is not
+supported`. It is the backend's own, upstream, WhatsApp opt-in call to a provider we never
+configured; it runs in a background thread and **the sign-in is unaffected** (ours goes through the
+auth guard and Meta's webhook, not through that provider). Seen in the 2026-11-29 health check as
+`rider 6 / driver 6 errors in the last hour` — exactly the owner's two test sign-ins. Do not chase it
+as a fault; if the noise ever matters, the fix is the merchant's WhatsApp service config, not code.
