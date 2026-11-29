@@ -28,7 +28,7 @@ where
 
 import API.Types.UI.SharedCab
 import qualified Data.Aeson as DA
-import qualified Data.Map.Strict as Map
+import qualified Domain.Action.Internal.SharedCabDriverRouteTrip as DRouteTrip
 import qualified Domain.Action.UI.Call as DCall
 import qualified Domain.Types.CallStatus as SCS
 import qualified Domain.Types.Common as DCommon
@@ -109,16 +109,12 @@ defaultSuggestedRouteDays :: Int
 defaultSuggestedRouteDays = 7
 
 suggestedRoutes :: DriverAuthInfo -> Maybe Int -> Flow SharedCabSuggestedRoutesResp
-suggestedRoutes (personId, _merchantId, _merchantOpCityId) mbDays = do
+suggestedRoutes (personId, _merchantId, merchantOpCityId) mbDays = do
   _ <- validateDriver personId
-  now <- getCurrentTime
-  let days = max 1 (min 30 (fromMaybe defaultSuggestedRouteDays mbDays))
-      from = addUTCTime (negate (fromIntegral days * 86400)) now
-  trips <- QVT.findAllByDriverIdStartedBetween (Just 500) Nothing personId from now
-  let counts = Map.fromListWith (+) [(trip.routeCode, 1 :: Int) | trip <- trips, trip.status == DVT.COMPLETED, trip.endReason /= Just DVT.ROUTE_CHANGED]
+  counts <- DRouteTrip.routeTripCounts personId merchantOpCityId (fromMaybe defaultSuggestedRouteDays mbDays)
   pure
     SharedCabSuggestedRoutesResp
-      { routes = [SharedCabSuggestedRoute {routeCode, tripCount} | (routeCode, tripCount) <- sortOn (\(c, n) -> (Down n, c)) (Map.toList counts)]
+      { routes = [SharedCabSuggestedRoute {routeCode, tripCount} | (routeCode, tripCount) <- sortOn (\(c, n) -> (Down n, c)) counts]
       }
 
 sharedCabTripActive :: Id SP.Person -> Bool -> Maybe DVehicle.VehicleAPIEntity -> Flow (Maybe Bool)

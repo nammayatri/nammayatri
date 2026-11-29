@@ -164,16 +164,16 @@ getDriverDemandHotspots (mbPersonId, _, merchantOpCityId) mbLat mbLon mbSharedDe
 sharedRunHotspots :: Id Domain.Types.Person.Person -> Id MerchantOperatingCity -> LatLong -> Flow [HotspotsDetails]
 sharedRunHotspots personId merchantOpCityId point = do
   mbVehicle <- QVehicle.findById personId
-  if maybe False (elem DCommon.SHARED_CAB . (.selectedServiceTiers)) mbVehicle
-    then do
+  case mfilter (elem DCommon.SHARED_CAB . (.selectedServiceTiers)) mbVehicle of
+    Just vehicle -> do
       integratedBPPConfig <- findIntegratedBPPConfig Nothing merchantOpCityId "SHARED_CAB" APPLICATION
       bap <- asks (.appBackendBapInternal)
       let cell = maybe "" T.pack (Geohash.encode 6 (point.lat, point.lon))
       stands <-
-        IM.withInMemCache ["SharedRunHotspots", merchantOpCityId.getId, cell] 5 $
-          RiderClient.getSharedCabNearbyDemand bap.apiKey bap.url integratedBPPConfig.agencyKey point.lat point.lon
+        IM.withInMemCache ["SharedRunHotspots", merchantOpCityId.getId, cell, vehicle.registrationNo] 5 $
+          RiderClient.getSharedCabNearbyDemand bap.apiKey bap.url integratedBPPConfig.agencyKey point.lat point.lon vehicle.registrationNo
       pure (map toHotspot stands)
-    else pure []
+    Nothing -> pure []
   where
     toHotspot :: RiderClient.NearbyStandDemand -> HotspotsDetails
     toHotspot stand =
