@@ -55,21 +55,25 @@ type API =
            )
              :<|> ( ( "sharedCab"
                         :> ( "nearbyDemand"
-                               :> ( MandatoryQueryParam
-                                      "agencyId"
+                               :> ( QueryParam
+                                      "vehicleNumber"
                                       Kernel.Prelude.Text
                                       :> ( MandatoryQueryParam
-                                             "lat"
-                                             Kernel.Prelude.Double
+                                             "agencyId"
+                                             Kernel.Prelude.Text
                                              :> ( MandatoryQueryParam
-                                                    "lon"
+                                                    "lat"
                                                     Kernel.Prelude.Double
-                                                    :> ( Header
-                                                           "token"
-                                                           Kernel.Prelude.Text
-                                                           :> Get
-                                                                '[JSON]
-                                                                [API.Types.UI.SharedCabInternal.NearbyStandDemand]
+                                                    :> ( MandatoryQueryParam
+                                                           "lon"
+                                                           Kernel.Prelude.Double
+                                                           :> ( Header
+                                                                  "token"
+                                                                  Kernel.Prelude.Text
+                                                                  :> Get
+                                                                       '[JSON]
+                                                                       [API.Types.UI.SharedCabInternal.NearbyStandDemand]
+                                                              )
                                                        )
                                                 )
                                          )
@@ -203,8 +207,8 @@ getSharedCabRoutesData a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestI
 postSharedCabRoutesDemand :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (API.Types.UI.SharedCabInternal.SharedCabDemandReq -> Environment.FlowHandler SharedLogic.SharedCab.SessionView.SharedCabDemandResp)
 postSharedCabRoutesDemand a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.postSharedCabRoutesDemand a2 a1
 
-getSharedCabNearbyDemand :: Kernel.Prelude.Text -> (Kernel.Prelude.Double -> (Kernel.Prelude.Double -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler [API.Types.UI.SharedCabInternal.NearbyStandDemand])))
-getSharedCabNearbyDemand a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.getSharedCabNearbyDemand a4 a3 a2 a1
+getSharedCabNearbyDemand :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Kernel.Prelude.Double -> (Kernel.Prelude.Double -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler [API.Types.UI.SharedCabInternal.NearbyStandDemand]))))
+getSharedCabNearbyDemand a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.getSharedCabNearbyDemand a5 a4 a3 a2 a1
 
 getSharedCabRidePassengers :: Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler [API.Types.UI.SharedCabInternal.SharedRunPassenger])
 getSharedCabRidePassengers a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.getSharedCabRidePassengers a2 a1

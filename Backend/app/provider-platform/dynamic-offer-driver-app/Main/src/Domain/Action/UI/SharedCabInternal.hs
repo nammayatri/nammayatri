@@ -45,5 +45,5 @@ postSharedCabTripExpire = DTrip.expireSharedCabTrip
 postSharedCabRecordDriverRouteTrip :: Maybe Text -> SharedCabDriverRouteTripReq -> Flow APISuccess
 postSharedCabRecordDriverRouteTrip = DRouteTrip.recordDriverRouteTrip
 
-getSharedCabDriverRouteTrips :: Text -> Maybe Int -> Maybe Text -> Flow [SharedCabDriverRouteTripCount]
-getSharedCabDriverRouteTrips = DRouteTrip.driverRouteTrips
+getSharedCabDriverRouteTrips :: Maybe Int -> Text -> Maybe Text -> Flow [SharedCabDriverRouteTripCount]
+getSharedCabDriverRouteTrips mbDays driverId = DRouteTrip.driverRouteTrips driverId mbDays

@@ -126,12 +126,13 @@ postSharedCabRoutesDemand mbToken req = do
   publicTransportVersion <- feedVersion integratedBppConfig
   pure View.SharedCabDemandResp {publicTransportVersion, stops}
 
-getSharedCabNearbyDemand :: Text -> Double -> Double -> Maybe Text -> Environment.Flow [API.NearbyStandDemand]
-getSharedCabNearbyDemand agencyId latitude longitude mbToken = do
+getSharedCabNearbyDemand :: Maybe Text -> Text -> Double -> Double -> Maybe Text -> Environment.Flow [API.NearbyStandDemand]
+getSharedCabNearbyDemand mbVehicleNumber agencyId latitude longitude mbToken = do
   checkToken mbToken
   integratedBppConfig <- getIntegratedBppConfigByAgency agencyId
   let cityId = integratedBppConfig.merchantOperatingCityId
   cfg <- Config.getTunables cityId
+  whenJust mbVehicleNumber $ fork "sharedCabSessionSeen" . Demand.markSessionSeen cfg cityId.getId
   stands <- Demand.nearbyStandDemand cfg cityId.getId (LatLong latitude longitude)
   pure [API.NearbyStandDemand {stopCode = s.stopCode, lat = s.point.lat, lon = s.point.lon, searching = s.searching} | s <- stands]
 
