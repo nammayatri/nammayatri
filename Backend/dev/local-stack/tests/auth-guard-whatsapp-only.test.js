@@ -7,12 +7,14 @@
 // and that everything else keeps working: WhatsApp in both countries, a test
 // number on the bypass list, and the apps' answer from /auth/channels.
 const http = require('http');
+const crypto = require('crypto');
 const path = require('path');
 const { spawn } = require('child_process');
 
 const GUARD = path.join(__dirname, '..', 'stack', 'auth-guard', 'server.js');
 const UP = 18126, RIDER = 18123, PORT = 18151;
 let hits = 0;
+const APP_SECRET = 'test-app-secret';
 
 const fake = http.createServer((req, res) => {
   let b = '';
@@ -64,7 +66,7 @@ async function call(method, url, body) {
       SMS_BYPASS_CODE: '482916',
       WALLET_URL: 'http://127.0.0.1:1',
       WHATSAPP_VERIFY_TOKEN: 'vt',
-      WHATSAPP_APP_SECRET: 'test-app-secret',
+      WHATSAPP_APP_SECRET: APP_SECRET,
       WHATSAPP_NUMBER: '213783079161',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -115,6 +117,29 @@ async function call(method, url, body) {
     check(`${prefix} ${code} by WhatsApp -> 200 with a code and a wa.me link`,
       wa.status === 200 && w && /^\d{6}$/.test(w.code) && /^https:\/\/wa\.me\//.test(w.link), wa);
   }
+
+  // The whole sign-in for a MAURITANIAN number -- the live country, and the one
+  // the WhatsApp proof of 2026-11-26 did not cover: 8 digits, no trunk zero.
+  const mr = await call('POST', '/v2/auth/whatsapp', { mobileCountryCode: '+222', mobileNumber: '41999999', merchantId: 'm' });
+  const mrId = mr.json.authId;
+  const mrCode = mr.json.whatsapp.code;
+  const mrDone = () => call('GET', `/v2/auth/${mrId}/whatsapp`).then((r) => r.json && r.json.confirmed);
+  check('a Mauritanian number is not confirmed before its message', (await mrDone()) === false);
+  const delivery = (from, text) => JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'messages', value: { messages: [
+      { from, id: `wamid.${Math.random()}`, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } },
+    ] } }] }],
+  });
+  const deliver = (raw) => fetch(`http://127.0.0.1:${PORT}/whatsapp/webhook`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=' + crypto.createHmac('sha256', APP_SECRET).update(raw).digest('hex') },
+    body: raw,
+  });
+  await deliver(delivery('22241999998', `MOVA ${mrCode}`));
+  check('the right code from ANOTHER Mauritanian number confirms nothing', (await mrDone()) === false);
+  await deliver(delivery('22241999999', `MOVA ${mrCode}`));
+  check('signed message from +222 41999999 with the code -> confirmed', (await mrDone()) === true);
 
   // A resend would text a code: refused for a Mauritanian session too.
   const s = await call('POST', '/v2/auth/whatsapp', { mobileCountryCode: '+222', mobileNumber: '22123461', merchantId: 'm' });

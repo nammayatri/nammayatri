@@ -13,7 +13,7 @@ the two old values back (`"+222"`, `"+213=+213783079161"`) and one recreate of t
 * **The trap this found:** `SMS_COUNTRIES` was read with `||`, so an EMPTY setting fell
   back to `+222` and « no SMS anywhere » could not be said. It is `??` now
   (`auth-guard/server.js`); only an *absent* setting keeps the old default.
-  `tests/auth-guard-whatsapp-only.test.js` (15 checks: channels for both prefixes,
+  `tests/auth-guard-whatsapp-only.test.js` (18 checks, a whole Mauritanian sign-in included: channels for both prefixes,
   every SMS and SMS-to-us start refused for both countries and both roles, WhatsApp
   starts for both, a resend refused, a test number still starts); mutated back to `||`
   it fails 7.
