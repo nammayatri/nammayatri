@@ -3,6 +3,7 @@
 
 module API.Types.ProviderPlatform.Management.Endpoints.Payout where
 
+import qualified "this" API.Types.UI.DriverWallet
 import qualified Dashboard.Common
 import Data.Aeson
 import Data.OpenApi (ToSchema)
@@ -199,7 +200,8 @@ data PayoutSettledEntriesRes = PayoutSettledEntriesRes
     totalCredit :: Kernel.Types.Common.HighPrecMoney,
     totalDebit :: Kernel.Types.Common.HighPrecMoney,
     netAmount :: Kernel.Types.Common.HighPrecMoney,
-    missingEntryIds :: [Kernel.Prelude.Text]
+    missingEntryIds :: [Kernel.Prelude.Text],
+    ledger :: Kernel.Prelude.Maybe API.Types.UI.DriverWallet.WalletLedgerEntriesResponse
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

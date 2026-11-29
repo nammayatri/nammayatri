@@ -19,12 +19,14 @@ imports:
   Summary: Dashboard.Common
   LocalTime: Data.Time
   Day: Data.Time
+  WalletLedgerEntriesResponse: API.Types.UI.DriverWallet
 
 importPackageOverrides:
   Lib.Payment.Domain.Types.PayoutRequest: payment
   Lib.Payment.API.Payout.Types: payment
   Lib.Payment.Domain.Types.Common: payment
   Lib.Payment.Domain.Types.PayoutBatch: payment
+  API.Types.UI.DriverWallet: "dynamic-offer-driver-app"
 
 module: Payout
 # requestorId/actorInfo applied for each api by default
@@ -305,8 +307,8 @@ types:
     - summary: Summary
   ReferralHistoryItem:
     - referralDate: UTCTime
-    - customerPhone: Maybe Text
-    - riderDetailsId: Text
+    - customerPhone: "Maybe !Text"
+    - riderDetailsId: "!Text"
     - hasTakenValidActivatedRide: Bool
     - dateOfActivation: Maybe LocalTime
     - fraudFlaggedReason: Maybe PayoutFlagReason
@@ -353,7 +355,7 @@ types:
     - frequency: ScheduledPayoutFrequency
     - dayOfWeek: Maybe Int
     - dayOfMonth: Maybe Int
-    - timeOfDay: Text
+    - timeOfDay: "!Text"
     - intervalHours: Maybe Int
     - intervalDays: Maybe Int
     - batchSize: Int
@@ -367,13 +369,13 @@ types:
     - bulkStatusCheckIntervalMinutes: Maybe Int
     - bulkStatusCheckBatchLimit: Maybe Int
     - vehicleCategory: Maybe VehicleCategory
-    - orderType: Text
-    - remark: Maybe Text
+    - orderType: "!Text"
+    - remark: "Maybe !Text"
     - updatedAt: UTCTime
   ScheduledPayoutConfigFieldDiff:
-    - field: Text
-    - from: Maybe Text
-    - to: Maybe Text
+    - field: "!Text"
+    - from: "Maybe !Text"
+    - to: "Maybe !Text"
   ScheduledPayoutScheduleEffect:
     - currentNextRunAt: UTCTime
     - proposedNextRunAt: UTCTime
@@ -383,56 +385,57 @@ types:
   ScheduledPayoutRescheduleAction:
     - enum: "MOVE_JOB, LEAVE_INSIDE_BUFFER, NO_QUEUED_JOB, NOT_MOVED"
   AdhocPayoutLookupResp:
-    - personId: Text
-    - personName: Maybe Text
-    - role: Text
-    - merchantOperatingCityId: Text
+    - personId: "!Text"
+    - personName: "Maybe !Text"
+    - role: "!Text"
+    - merchantOperatingCityId: "!Text"
     - walletBalance: HighPrecMoney
     - nonRedeemableAmount: HighPrecMoney
     - payoutableBalance: HighPrecMoney
     - minimumPayoutAmount: HighPrecMoney
     - isEligible: Bool
-    - ineligibilityReason: Maybe Text
-    - payoutServiceFlow: Text
-    - bankAccountStatus: Text
+    - ineligibilityReason: "Maybe !Text"
+    - payoutServiceFlow: "!Text"
+    - bankAccountStatus: "!Text"
   AdhocPayoutInitiateReq:
     - personIds: [Text]
     - derive: "'HideSecrets"
   AdhocPayoutInitiateResp:
     - results: [AdhocPayoutResultItem]
   AdhocPayoutResultItem:
-    - personId: Text
+    - personId: "!Text"
     - status: AdhocPayoutItemStatus
-    - reason: Maybe Text
-    - payoutOrderId: Maybe Text
+    - reason: "Maybe !Text"
+    - payoutOrderId: "Maybe !Text"
   AdhocPayoutItemStatus:
     - enum: "INITIATED, SKIPPED, FAILED"
 
   PayoutSettledEntriesRes:
-    - payoutOrderId: Text
-    - payoutRequestIds: [Text]
-    - payoutType: Maybe Text
+    - payoutOrderId: "!Text"
+    - payoutRequestIds: "[!Text]"
+    - payoutType: "Maybe !Text"
     - coverageFrom: Maybe UTCTime
     - coverageTo: Maybe UTCTime
-    - walletAccountId: Maybe Text
+    - walletAccountId: "Maybe !Text"
     - entries: [PayoutSettledEntryItem]
     - totalCredit: HighPrecMoney
     - totalDebit: HighPrecMoney
     - netAmount: HighPrecMoney
-    - missingEntryIds: [Text]
+    - missingEntryIds: "[!Text]"
+    - ledger: Maybe WalletLedgerEntriesResponse
   PayoutSettledEntryItem:
-    - entryId: Text
-    - referenceType: Text
-    - referenceId: Text
+    - entryId: "!Text"
+    - referenceType: "!Text"
+    - referenceId: "!Text"
     - amount: HighPrecMoney
     - isCredit: Bool
-    - status: Text
-    - settlementStatus: Maybe Text
-    - settlementId: Maybe Text
+    - status: "!Text"
+    - settlementStatus: "Maybe !Text"
+    - settlementId: "Maybe !Text"
     - settledAt: Maybe UTCTime
     - isStampedByThisPayout: Bool
     - isInRequestCoverage: Bool
-    - reason: Maybe Text
+    - reason: "Maybe !Text"
     - timestamp: UTCTime
     - createdAt: UTCTime
   PayoutBatchListRes:
@@ -442,27 +445,27 @@ types:
     - items: [PayoutExcludedItem]
     - hasMore: Bool
   PayoutExcludedItem:
-    - personId: Text
-    - personName: Maybe Text
-    - role: Text
+    - personId: "!Text"
+    - personName: "Maybe !Text"
+    - role: "!Text"
     - amount: HighPrecMoney
-    - reason: Text
+    - reason: "!Text"
     - excludedAt: UTCTime
-    - payoutRequestId: Text
-    - batchId: Maybe Text
+    - payoutRequestId: "!Text"
+    - batchId: "Maybe !Text"
   PayoutBatchListItem:
-    - id: Text
+    - id: "!Text"
     - origin: PayoutBatchOrigin
     - status: PayoutBatchStatus
     - payoutRail: PayoutBatchRail
     - executionDate: Day
-    - clientRefNo: Text
-    - partnerBatchRef: Maybe Text
+    - clientRefNo: "!Text"
+    - partnerBatchRef: "Maybe !Text"
     - itemCount: Int
     - totalAmount: HighPrecMoney
     - excludedCount: Int
-    - failureReason: Maybe Text
-    - failureCode: Maybe Text
+    - failureReason: "Maybe !Text"
+    - failureCode: "Maybe !Text"
     - statusCheckRound: Int
     - nextStatusCallAt: Maybe UTCTime
     - statusNoDataReplies: Int
@@ -475,20 +478,20 @@ types:
     - orders: [PayoutOrderListItem]
     - excluded: [PayoutExcludedItem]
   PayoutOrderListItem:
-    - orderId: Text
-    - shortId: Maybe Text
-    - payoutRequestId: Maybe Text
-    - customerId: Text
-    - beneficiaryName: Maybe Text
-    - beneficiaryPhone: Maybe Text
-    - beneficiaryRole: Text
-    - status: Text
-    - transferStatus: Maybe Text
+    - orderId: "!Text"
+    - shortId: "Maybe !Text"
+    - payoutRequestId: "Maybe !Text"
+    - customerId: "!Text"
+    - beneficiaryName: "Maybe !Text"
+    - beneficiaryPhone: "Maybe !Text"
+    - beneficiaryRole: "!Text"
+    - status: "!Text"
+    - transferStatus: "Maybe !Text"
     - amount: HighPrecMoney
-    - responseMessage: Maybe Text
-    - responseCode: Maybe Text
-    - settlementRef: Maybe Text
-    - settlementRefType: Maybe Text
+    - responseMessage: "Maybe !Text"
+    - responseCode: "Maybe !Text"
+    - settlementRef: "Maybe !Text"
+    - settlementRefType: "Maybe !Text"
     - createdAt: UTCTime
     - updatedAt: UTCTime
 
@@ -500,9 +503,9 @@ types:
   PayoutReleaseHoldResp:
     - results: [PayoutReleaseHoldItem]
   PayoutReleaseHoldItem:
-    - payoutRequestId: Text
+    - payoutRequestId: "!Text"
     - result: PayoutReleaseHoldResult
-    - message: Maybe Text
+    - message: "Maybe !Text"
   PayoutReleaseHoldResult:
     - enum: "RELEASED, NOTHING_HELD, RELEASE_FAILED"
   PayoutBatchRecheckReq:
@@ -512,23 +515,23 @@ types:
   TransferReviewListRes:
     - items: [TransferReviewItem]
   TransferReviewItem:
-    - transferId: Text
-    - direction: Text
-    - railKey: Maybe Text
-    - referenceType: Text
-    - referenceId: Text
-    - railOrderId: Maybe Text
-    - railStatus: Maybe Text
+    - transferId: "!Text"
+    - direction: "!Text"
+    - railKey: "Maybe !Text"
+    - referenceType: "!Text"
+    - referenceId: "!Text"
+    - railOrderId: "Maybe !Text"
+    - railStatus: "Maybe !Text"
     - amount: HighPrecMoney
     - feeAmount: HighPrecMoney
     - currency: Currency
-    - ownerType: Maybe Text
-    - ownerId: Maybe Text
-    - lastError: Maybe Text
+    - ownerType: "Maybe !Text"
+    - ownerId: "Maybe !Text"
+    - lastError: "Maybe !Text"
     - attemptCount: Int
-    - holdEntryId: Maybe Text
-    - entryIds: [Text]
-    - coveredEntryIds: [Text]
+    - holdEntryId: "Maybe !Text"
+    - entryIds: "[!Text]"
+    - coveredEntryIds: "[!Text]"
     - canResolve: Bool
     - createdAt: UTCTime
     - updatedAt: UTCTime
@@ -539,9 +542,9 @@ types:
     - reason: Text
     - derive: "'HideSecrets"
   TransferResolveRes:
-    - transferId: Text
-    - status: Text
-    - message: Text
+    - transferId: "!Text"
+    - status: "!Text"
+    - message: "!Text"
 
 
 

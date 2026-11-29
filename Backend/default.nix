@@ -227,6 +227,7 @@
         name = builtins.traceVerbose "devShells.backend" "ny-backend";
         meta.description = "Backend development environment for nammayatri";
         packages = with pkgs; [
+          git
           redis # redis-cli is used in scripts.nix
           openssh # sftp binary for SFTP upload support
           sshpass # For password-based SFTP authentication

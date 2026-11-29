@@ -22,6 +22,7 @@ module Domain.Action.UI.DriverWallet
     getWalletTransactionHistory',
     getWalletLedgerHistory,
     getWalletLedgerHistory',
+    buildWalletLedgerResponse,
     allWalletReferences,
     postWalletPayout,
     postWalletTopup,
@@ -1027,24 +1028,38 @@ getWalletLedgerHistory' fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDat
         if fetchEarnings && null entityIds
           then filter (keepWalletRef True . (.referenceType)) <$> fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate
           else filter keepEntry <$> QLedgerEntry.findByAccountsWithConcernedIndividual accountIds [] (Just fromDate) (Just toDate) Nothing Nothing mbConcernedIndividualId
-      accountConfig <- FinanceAccountConfig.getAccountConfigForAccount walletAcc
-      let groups = groupEntriesByReference entries
-          pageOfGroups = take limit (drop offset groups)
-      nameOf <- walletItemNamer person.merchantOperatingCityId (fromMaybe ENGLISH person.language) [e.referenceType | (_, _, refEntries) <- pageOfGroups, e <- refEntries]
-      let isVat = isVatMerchant transporterConfig
-          cutoff = maybe now (`FinanceAccountConfig.cutoffTimeFor` now) accountConfig.redeemableCutoff
-          (additions, deductions, netAmount) =
-            aggregateWalletRows nameOf isVat accountIds cutoff (map ledgerEntryToWalletRow entries)
-      pageGroups <- buildLedgerEntryGroups nameOf isVat person accountIds mbControlAccId pageOfGroups
-      pure
-        DriverWallet.WalletLedgerEntriesResponse
-          { additions = toLedgerTotal additions,
-            deductions = toLedgerTotal deductions,
-            netAmount,
-            totalGroups = length groups,
-            groups = pageGroups
-          }
+      buildWalletLedgerResponse person transporterConfig walletAcc mbControlAccId limit offset entries
     _ -> pure emptyLedgerEntriesResponse
+
+buildWalletLedgerResponse ::
+  DP.Person ->
+  DTConf.TransporterConfig ->
+  Account ->
+  Maybe (Id Account) ->
+  Int ->
+  Int ->
+  [FLedgerEntry.LedgerEntry] ->
+  Environment.Flow DriverWallet.WalletLedgerEntriesResponse
+buildWalletLedgerResponse person transporterConfig walletAcc mbControlAccId limit offset entries = do
+  now <- getCurrentTime
+  accountConfig <- FinanceAccountConfig.getAccountConfigForAccount walletAcc
+  let accountIds = walletAcc.id : maybeToList mbControlAccId
+      groups = groupEntriesByReference entries
+      pageOfGroups = take limit (drop offset groups)
+  nameOf <- walletItemNamer person.merchantOperatingCityId (fromMaybe ENGLISH person.language) (map (.referenceType) entries)
+  let isVat = isVatMerchant transporterConfig
+      cutoff = maybe now (`FinanceAccountConfig.cutoffTimeFor` now) accountConfig.redeemableCutoff
+      (additions, deductions, netAmount) =
+        aggregateWalletRows nameOf isVat accountIds cutoff (map ledgerEntryToWalletRow entries)
+  pageGroups <- buildLedgerEntryGroups nameOf isVat person accountIds mbControlAccId pageOfGroups
+  pure
+    DriverWallet.WalletLedgerEntriesResponse
+      { additions = toLedgerTotal additions,
+        deductions = toLedgerTotal deductions,
+        netAmount,
+        totalGroups = length groups,
+        groups = pageGroups
+      }
 
 ledgerHistoryMaxDays :: Int
 ledgerHistoryMaxDays = 31

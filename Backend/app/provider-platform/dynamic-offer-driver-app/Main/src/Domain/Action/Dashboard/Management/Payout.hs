@@ -37,6 +37,7 @@ import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Action.Dashboard.PayoutBatch as PayoutBatch
 import qualified Domain.Action.Dashboard.PayoutHoldRelease as PayoutHoldRelease
 import qualified Domain.Action.Dashboard.PayoutRequest as DashboardPayoutRequest
+import qualified Domain.Action.UI.DriverWallet as UIDriverWallet
 import qualified Domain.Action.UI.Payout as UIPayout
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
 import qualified Domain.Types.Merchant
@@ -190,12 +191,12 @@ getPayoutPayoutOrderSettledEntries merchantShortId opCity payoutOrderIdText _mbR
       stampedIds = Set.fromList (map (.id.getId) stamped)
       unstampedIds = filter (`Set.notMember` stampedIds) coveredIds
   unstamped <- QLedgerExtra.findByIds (map Id.Id unstampedIds)
-  mbWallet <- case listToMaybe requests of
-    Nothing -> pure Nothing
+  (mbPerson, mbWallet) <- case listToMaybe requests of
+    Nothing -> pure (Nothing, Nothing)
     Just request -> do
       mbPerson <- QPerson.findById (Id.Id request.beneficiaryId)
       let counterparty = maybe Account.DRIVER (WalletFinance.counterpartyFromRole . (.role)) mbPerson
-      WalletFinance.getWalletAccountByOwner counterparty request.beneficiaryId
+      (mbPerson,) <$> WalletFinance.getWalletAccountByOwner counterparty request.beneficiaryId
   let requestIdSet = Set.fromList requestIds
       coveredSet = Set.fromList coveredIds
       entries = List.sortOn (.timestamp) (stamped <> unstamped)
@@ -203,6 +204,12 @@ getPayoutPayoutOrderSettledEntries merchantShortId opCity payoutOrderIdText _mbR
       foundIds = Set.fromList (map (.entryId) items)
       totalCredit = sum [i.amount | i <- items, i.isCredit]
       totalDebit = sum [i.amount | i <- items, not i.isCredit]
+  ledger <- case (mbPerson, mbWallet) of
+    (Just person, Just walletAcc) -> do
+      transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist person.merchantOperatingCityId.getId)
+      let walletEntries = filter (\e -> e.toAccountId == walletAcc.id || e.fromAccountId == walletAcc.id) (List.sortOn (.timestamp) stamped)
+      Just <$> UIDriverWallet.buildWalletLedgerResponse person transporterConfig walletAcc Nothing (length walletEntries) 0 walletEntries
+    _ -> pure Nothing
   pure
     ApiPayout.PayoutSettledEntriesRes
       { payoutOrderId = payoutOrder.orderId,
@@ -215,7 +222,8 @@ getPayoutPayoutOrderSettledEntries merchantShortId opCity payoutOrderIdText _mbR
         totalCredit,
         totalDebit,
         netAmount = totalCredit - totalDebit,
-        missingEntryIds = filter (`Set.notMember` foundIds) coveredIds
+        missingEntryIds = filter (`Set.notMember` foundIds) coveredIds,
+        ledger
       }
   where
     toSettledEntryItem :: Maybe (Id.Id Account.Account) -> Set.Set Text -> Set.Set Text -> DLE.LedgerEntry -> ApiPayout.PayoutSettledEntryItem
