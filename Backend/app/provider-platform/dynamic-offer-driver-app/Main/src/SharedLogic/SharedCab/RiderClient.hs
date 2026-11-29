@@ -90,6 +90,7 @@ type NearbyDemandAPI =
         :> QueryParam' '[Required, Strict] "agencyId" Text
         :> QueryParam' '[Required, Strict] "lat" Double
         :> QueryParam' '[Required, Strict] "lon" Double
+        :> QueryParam "vehicleNumber" Text
         :> TokenHeader
         :> Get '[JSON] [NearbyStandDemand]
     )
@@ -162,9 +163,9 @@ postSharedCabRoutesDemand :: BAPFlow m r => Text -> BaseUrl -> BAPDemandReq -> m
 postSharedCabRoutesDemand apiKey internalUrl req = do
   callRider internalUrl "PostSharedCabRoutesDemand" (client (Proxy @DemandAPI) (Just apiKey) req) (Proxy @DemandAPI)
 
-getSharedCabNearbyDemand :: BAPFlow m r => Text -> BaseUrl -> Text -> Double -> Double -> m [NearbyStandDemand]
-getSharedCabNearbyDemand apiKey internalUrl agencyId latitude longitude =
-  callRider internalUrl "GetSharedCabNearbyDemand" (client (Proxy @NearbyDemandAPI) agencyId latitude longitude (Just apiKey)) (Proxy @NearbyDemandAPI)
+getSharedCabNearbyDemand :: BAPFlow m r => Text -> BaseUrl -> Text -> Double -> Double -> Text -> m [NearbyStandDemand]
+getSharedCabNearbyDemand apiKey internalUrl agencyId latitude longitude vehicleNumber =
+  callRider internalUrl "GetSharedCabNearbyDemand" (client (Proxy @NearbyDemandAPI) agencyId latitude longitude (Just vehicleNumber) (Just apiKey)) (Proxy @NearbyDemandAPI)
 
 -- | No live session arrives as SHARED_CAB_SESSION_NOT_FOUND in the error body (not a bare status); every other error re-throws verbatim.
 getSharedCabSession :: BAPFlow m r => Text -> BaseUrl -> Text -> Text -> Text -> Maybe Text -> m (Maybe SharedCabSession)

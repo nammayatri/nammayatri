@@ -79,6 +79,8 @@ apis:
         agencyId: Text
         lat: Double
         lon: Double
+      query:
+        vehicleNumber: Text
       response:
         type: "[NearbyStandDemand]"
   - GET:

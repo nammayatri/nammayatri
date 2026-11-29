@@ -1,6 +1,7 @@
 module Domain.Action.Internal.SharedCabDriverRouteTrip
   ( recordDriverRouteTrip,
     driverRouteTrips,
+    routeTripCounts,
   )
 where
 
@@ -8,6 +9,8 @@ import API.Types.UI.SharedCabInternal (SharedCabDriverRouteTripCount (..), Share
 import qualified Data.Map.Strict as Map
 import Domain.Action.Internal.SharedCabAllocation (verifiedDriver)
 import qualified Domain.Types.DriverRouteTrip as DDRT
+import qualified Domain.Types.MerchantOperatingCity as DMOC
+import Domain.Types.Person (Person, PersonE (..))
 import Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.Types.APISuccess
@@ -48,10 +51,13 @@ recordDriverRouteTrip apiKey req = do
 driverRouteTrips :: Text -> Maybe Int -> Maybe Text -> Flow [SharedCabDriverRouteTripCount]
 driverRouteTrips driverId mbDays apiKey = do
   person <- verifiedDriver driverId apiKey
+  counts <- routeTripCounts person.id person.merchantOperatingCityId (fromMaybe defaultDays mbDays)
+  pure [SharedCabDriverRouteTripCount {routeCode, tripCount} | (routeCode, tripCount) <- counts]
+
+routeTripCounts :: Id Person -> Id DMOC.MerchantOperatingCity -> Int -> Flow [(Text, Int)]
+routeTripCounts personId merchantOpCityId days = do
   now <- getCurrentTime
-  let days = max 1 . min maxDays $ fromMaybe defaultDays mbDays
-      since = addUTCTime (negate . fromIntegral $ days * 86400) now
-  trips <- QDRT.findAllByDriverIdAndCityCreatedSince Nothing Nothing person.id person.merchantOperatingCityId since
+  let since = addUTCTime (negate . fromIntegral $ (max 1 . min maxDays $ days) * 86400) now
+  trips <- QDRT.findAllByDriverIdAndCityCreatedSince Nothing Nothing personId merchantOpCityId since
   let weight trip = if trip.source == DDRT.CONFIRMED then confirmedTripWeight else 1
-      counts = Map.fromListWith (+) [(trip.routeCode, weight trip) | trip <- trips]
-  pure [SharedCabDriverRouteTripCount {routeCode, tripCount} | (routeCode, tripCount) <- Map.toList counts]
+  pure . Map.toList $ Map.fromListWith (+) [(trip.routeCode, weight trip) | trip <- trips]
