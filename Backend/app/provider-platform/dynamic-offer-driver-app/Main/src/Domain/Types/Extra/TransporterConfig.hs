@@ -269,3 +269,8 @@ type FareBreakupNode = SubItems.FareBreakupNode FP.FareChargeComponent
 
 instance GenericDefaults (SubItems.FareBreakupNode FP.FareChargeComponent) where
   genDef _ = [SubItems.FareBreakupNode {key = "defaultText", node = SubItems.FareTags [FP.RideFare]}]
+
+type WalletItemGroupNode = SubItems.FareBreakupNode Text
+
+instance GenericDefaults (SubItems.FareBreakupNode Text) where
+  genDef _ = [SubItems.FareBreakupNode {key = "defaultText", node = SubItems.FareTags ["defaultText"]}]

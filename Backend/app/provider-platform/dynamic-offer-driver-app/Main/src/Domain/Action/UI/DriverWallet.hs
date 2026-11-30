@@ -35,8 +35,10 @@ module Domain.Action.UI.DriverWallet
 where
 
 import qualified API.Types.UI.DriverWallet as DriverWallet
+import qualified BecknV2.OnDemand.FareBreakup.SubItems as SubItems
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Data.List (partition, span)
+import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Time
@@ -48,6 +50,7 @@ import qualified Domain.Types.DriverFee as DDF
 import Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverPlan as Fields
 import Domain.Types.Extra.MerchantPaymentMethod (isOnlinePaymentInstrument)
+import Domain.Types.Extra.TransporterConfig (WalletItemGroupNode)
 import "beckn-spec" Domain.Types.Invoice (InvoiceType (..), IssuedToType (..))
 import qualified Domain.Types.Mandate as Fields
 import qualified Domain.Types.Merchant
@@ -254,11 +257,12 @@ getWalletTransactions ::
     Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
     Environment.Flow DriverWallet.WalletSummaryResponse
   )
-getWalletTransactions = getWalletTransactions' Nothing
+getWalletTransactions = getWalletTransactions' (.walletItemGroupsConfig) Nothing
 
 -- | 'getWalletTransactions' with the item names in the given language rather than the person's:
 -- the dashboard passes its own user's.
 getWalletTransactions' ::
+  (DTConf.TransporterConfig -> Maybe [WalletItemGroupNode]) ->
   Kernel.Prelude.Maybe Language ->
   ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id DP.Person),
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
@@ -269,7 +273,7 @@ getWalletTransactions' ::
   Kernel.Prelude.Maybe DriverWallet.AggregationLevel ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.Flow DriverWallet.WalletSummaryResponse
-getWalletTransactions' mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbAggBy mbFetchEarnings = do
+getWalletTransactions' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbAggBy mbFetchEarnings = do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
@@ -281,7 +285,7 @@ getWalletTransactions' mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mb
   now <- getCurrentTime
   case mbOwner of
     Nothing -> pure emptyWalletSummary {DriverWallet.payoutConfig = buildWalletPayoutConfig canWithdraw classCfg transporterConfig.driverWalletConfig 0}
-    Just _ -> walletTransactionsFor (fromMaybe ENGLISH (mbLanguage <|> person.language)) canWithdraw classCfg counterparty ownerId mbConcernedIndividualId transporterConfig now mbFromDate mbToDate mbAggBy (fromMaybe False mbFetchEarnings)
+    Just _ -> walletTransactionsFor itemGroupsOf (fromMaybe ENGLISH (mbLanguage <|> person.language)) canWithdraw classCfg counterparty ownerId mbConcernedIndividualId transporterConfig now mbFromDate mbToDate mbAggBy (fromMaybe False mbFetchEarnings)
 
 -- | Whose wallet a person sees, and whose rides within it. Per city: FLEET_ACCOUNT (default) shows a
 --   linked driver the fleet owner's account filtered to their rides, OWN_ACCOUNT their own account,
@@ -307,8 +311,47 @@ translatedRowItemName nameOf isVat ref mbReason
   | ref == walletReferenceGateDriverFee, Just reason <- mbReason, not (T.null reason) = textAsReceived (walletRowItemName isVat ref mbReason)
   | otherwise = nameOf ref (walletRowItemName isVat ref mbReason)
 
+walletItemGrouper :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Language -> Maybe [WalletItemGroupNode] -> Environment.Flow (Text -> Maybe (Text, TranslatedText))
+walletItemGrouper mocId language mbGroups = do
+  let groups = [(key, refs) | SubItems.FareBreakupNode key (SubItems.FareTags refs) <- fromMaybe [] mbGroups]
+      groupKeyOfRef = Map.fromListWith (\_ firstKey -> firstKey) [(ref, key) | (key, refs) <- groups, ref <- refs]
+  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) <$> CQTranslations.findTranslatedTextByOpsKey (Just mocId) language key key)
+  pure $ \ref -> do
+    key <- Map.lookup ref groupKeyOfRef <|> Map.lookup (Map.findWithDefault ref ref legacyReferenceTypes) groupKeyOfRef
+    (key,) <$> Map.lookup key names
+
+mergeConfiguredLines :: Ord k => (a -> Maybe k) -> (NE.NonEmpty a -> a) -> [a] -> [a]
+mergeConfiguredLines lineKeyOf merge items = mapMaybe emit indexed
+  where
+    indexed = zip [0 :: Int ..] items
+    members = Map.fromListWith (flip (<>)) [(k, item NE.:| []) | item <- items, Just k <- [lineKeyOf item]]
+    firstIndex = Map.fromListWith (\_ earlier -> earlier) [(k, idx) | (idx, item) <- indexed, Just k <- [lineKeyOf item]]
+    emit (idx, item) = case lineKeyOf item of
+      Nothing -> Just item
+      Just k
+        | Map.lookup k firstIndex == Just idx -> merge <$> Map.lookup k members
+        | otherwise -> Nothing
+
+groupLedgerItems :: (Text -> Maybe (Text, TranslatedText)) -> [DriverWallet.WalletLedgerEntryItem] -> [DriverWallet.WalletLedgerEntryItem]
+groupLedgerItems groupOf = mergeConfiguredLines lineKeyOf merge
+  where
+    lineKeyOf item = (\(key, _) -> (key, item.isCredit, item.isReversal)) <$> groupOf item.itemReference
+    merge parts =
+      let firstPart = NE.head parts
+       in case groupOf firstPart.itemReference of
+            Nothing -> firstPart
+            Just (key, name) ->
+              firstPart
+                { DriverWallet.itemReference = key,
+                  DriverWallet.itemName = name,
+                  DriverWallet.itemValue = sum (fmap (.itemValue) parts),
+                  DriverWallet.isDisplayOnly = if length parts > 1 then Just True else firstPart.isDisplayOnly
+                } ::
+                DriverWallet.WalletLedgerEntryItem
+
 -- | The wallet read itself, once it has been decided whose account to read.
 walletTransactionsFor ::
+  (DTConf.TransporterConfig -> Maybe [WalletItemGroupNode]) ->
   Language ->
   Bool -> -- whether the app may offer this person an instant payout
   ResolvedAccountConfig -> -- kernel policy for the viewed account's class
@@ -322,7 +365,7 @@ walletTransactionsFor ::
   Kernel.Prelude.Maybe DriverWallet.AggregationLevel ->
   Bool ->
   Environment.Flow DriverWallet.WalletSummaryResponse
-walletTransactionsFor language canWithdraw classCfg counterparty ownerId mbConcernedIndividualId transporterConfig now mbFromDate mbToDate mbAggBy fetchEarnings = do
+walletTransactionsFor itemGroupsOf language canWithdraw classCfg counterparty ownerId mbConcernedIndividualId transporterConfig now mbFromDate mbToDate mbAggBy fetchEarnings = do
   let timeDiff = secondsToNominalDiffTime transporterConfig.timeDiffFromUtc
       fromDate = fromMaybe (Data.Time.UTCTime (Data.Time.utctDay now) 0) mbFromDate
       toDate = fromMaybe now mbToDate
@@ -345,12 +388,13 @@ walletTransactionsFor language canWithdraw classCfg counterparty ownerId mbConce
       dbHoldBalance <- getWalletHoldBalanceByOwner counterparty ownerId
       offerHoldBalance <- getWalletOfferHoldTotal ownerId
       nameOf <- walletItemNamer transporterConfig.merchantOperatingCityId language (map (.walletReferenceType) rows)
+      groupOf <- walletItemGrouper transporterConfig.merchantOperatingCityId language (itemGroupsOf transporterConfig)
       let holdBalance = dbHoldBalance + offerHoldBalance
           -- Bucketing cutoff comes from the kernel's breakdown, never recomputed here;
           -- no cutoff policy -> 'now' (everything counts as redeemable).
           cutoff = fromMaybe now eligibility.cutoffAt
           (rawAdditions, rawDeductions, _) =
-            aggregateWalletRows nameOf (isVatMerchant transporterConfig) accountIds cutoff rows
+            aggregateWalletRows nameOf groupOf (isVatMerchant transporterConfig) accountIds cutoff rows
           -- PENDING ride holds are still inside the wallet balance; Redis offer holds are too.
           redeemableBalance = max 0 (eligibility.redeemableBalance - dbHoldBalance - offerHoldBalance)
           rounded = roundAmountByCurrency' transporterConfig.currency
@@ -482,43 +526,53 @@ fetchWalletRowsFromCH accountIds mbConcernedIndividualId fromDate toDate = do
 --   questions and are not expected to agree.
 aggregateWalletRows ::
   (Text -> Text -> TranslatedText) -> -- an item's name in the reader's language
+  (Text -> Maybe (Text, TranslatedText)) ->
   Bool -> -- merchant charges VAT rather than GST
   [Id Account] ->
   UTCTime -> -- payout cutoff time
   [CHLE.WalletEntryRow] ->
   (DriverWallet.WalletItemGroup, DriverWallet.WalletItemGroup, HighPrecMoney)
-aggregateWalletRows nameOf isVat accountIds cutoff entries =
+aggregateWalletRows nameOf groupOf isVat accountIds cutoff entries =
   let (addEntries, dedEntries) = partition (\e -> e.walletToAccountId `elem` accountIds) entries
+      lineOf ref = fromMaybe (ref, nameOf ref (referenceTypeToItemName isVat ref)) (groupOf ref)
+      addLine (name, total, nonRedeem) (_, total', nonRedeem') = (name, total + total', nonRedeem + nonRedeem')
+      lineMap redeemableOf =
+        foldl'
+          ( \acc e ->
+              let (key, name) = lineOf e.walletReferenceType
+               in Map.insertWith addLine key (name, e.walletAmount, redeemableOf e) acc
+          )
+          Map.empty
 
-      addRefMap = foldl' (\acc e -> Map.insertWith (\(a1, b1) (a2, b2) -> (a1 + a2, b1 + b2)) e.walletReferenceType (e.walletAmount, if e.walletTimestamp >= cutoff then e.walletAmount else 0) acc) Map.empty addEntries
+      addRefMap = lineMap (\e -> if e.walletTimestamp >= cutoff then e.walletAmount else 0) addEntries
       addItems =
         map
-          ( \(ref, (total, nonRedeem)) ->
+          ( \(ref, (name, total, nonRedeem)) ->
               DriverWallet.WalletItem
                 { itemReference = ref,
-                  itemName = nameOf ref (referenceTypeToItemName isVat ref),
+                  itemName = name,
                   itemValue = total,
                   redeemableBalance = max 0 (total - nonRedeem),
                   nonRedeemableBalance = nonRedeem
                 }
           )
           (Map.toList addRefMap)
-      addTotal = sum (map (\(_, (t, _)) -> t) (Map.toList addRefMap))
+      addTotal = sum (map (\(_, total, _) -> total) (Map.elems addRefMap))
 
-      dedRefMap = foldl' (\acc e -> Map.insertWith (+) e.walletReferenceType e.walletAmount acc) Map.empty dedEntries
+      dedRefMap = lineMap (const 0) dedEntries
       dedItems =
         map
-          ( \(ref, val) ->
+          ( \(ref, (name, val, _)) ->
               DriverWallet.WalletItem
                 { itemReference = ref,
-                  itemName = nameOf ref (referenceTypeToItemName isVat ref),
+                  itemName = name,
                   itemValue = val,
                   redeemableBalance = val,
                   nonRedeemableBalance = 0
                 }
           )
           (Map.toList dedRefMap)
-      dedTotal = sum (Map.elems dedRefMap)
+      dedTotal = sum (map (\(_, val, _) -> val) (Map.elems dedRefMap))
       netEarnings = addTotal - dedTotal
    in ( DriverWallet.WalletItemGroup {totalAmount = addTotal, items = addItems},
         DriverWallet.WalletItemGroup {totalAmount = dedTotal, items = dedItems},
@@ -786,11 +840,12 @@ getWalletTransactionHistory ::
     Kernel.Prelude.Maybe Kernel.Prelude.Int ->
     Environment.Flow DriverWallet.WalletTransactionHistoryResponse
   )
-getWalletTransactionHistory = getWalletTransactionHistory' Nothing
+getWalletTransactionHistory = getWalletTransactionHistory' (.walletItemGroupsConfig) Nothing
 
 -- | 'getWalletTransactionHistory' with the item names in the given language rather than the
 -- person's: the dashboard passes its own user's.
 getWalletTransactionHistory' ::
+  (DTConf.TransporterConfig -> Maybe [WalletItemGroupNode]) ->
   Kernel.Prelude.Maybe Language ->
   ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id DP.Person),
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
@@ -801,7 +856,7 @@ getWalletTransactionHistory' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.Flow DriverWallet.WalletTransactionHistoryResponse
-getWalletTransactionHistory' mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = do
+getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = do
   validateInput
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
@@ -813,7 +868,9 @@ getWalletTransactionHistory' mbLanguage (mbPersonId, _merchantId, mocId) mbFromD
     Nothing -> pure DriverWallet.WalletTransactionHistoryResponse {items = []}
     Just walletAcc -> do
       entries <- QLedgerEntry.findByAccountsWithOptions [walletAcc.id] [] mbFromDate mbToDate mbLimit mbOffset
-      nameOf <- walletItemNamer mocId (fromMaybe ENGLISH (mbLanguage <|> person.language)) (map (.referenceType) entries)
+      let language = fromMaybe ENGLISH (mbLanguage <|> person.language)
+      nameOf <- walletItemNamer mocId language (map (.referenceType) entries)
+      groupOf <- walletItemGrouper mocId language (itemGroupsOf transporterConfig)
       let referenceIdsOf refType = [e.referenceId | e <- entries, e.referenceType == refType]
           topupOrderIds = referenceIdsOf walletReferenceTopup
           payoutRequestIds = referenceIdsOf walletReferencePayout
@@ -862,7 +919,21 @@ getWalletTransactionHistory' mbLanguage (mbPersonId, _merchantId, mocId) mbFromD
                     date = e.timestamp,
                     reason = mbReason
                   }
-      pure DriverWallet.WalletTransactionHistoryResponse {items = map mkItem entries}
+          historyLineKeyOf (e, item) = (\(key, _) -> (e.referenceId, key, item.isCredit, e.status)) <$> groupOf e.referenceType
+          mergeHistoryItems parts =
+            let (firstEntry, firstItem) = NE.head parts
+             in case groupOf firstEntry.referenceType of
+                  Nothing -> (firstEntry, firstItem)
+                  Just (key, name) ->
+                    ( firstEntry,
+                      firstItem
+                        { DriverWallet.itemReference = key,
+                          DriverWallet.itemName = name,
+                          DriverWallet.itemValue = sum (fmap ((.itemValue) . snd) parts)
+                        } ::
+                        DriverWallet.WalletTransactionHistoryItem
+                    )
+      pure DriverWallet.WalletTransactionHistoryResponse {items = map snd (mergeConfiguredLines historyLineKeyOf mergeHistoryItems [(e, mkItem e) | e <- entries])}
   where
     validateInput =
       unless ((isJust mbFromDate && isJust mbToDate) || (isJust mbLimit && isJust mbOffset)) $
@@ -982,9 +1053,10 @@ getWalletLedgerHistory ::
     Kernel.Prelude.Maybe Kernel.Prelude.Text ->
     Environment.Flow DriverWallet.WalletLedgerEntriesResponse
   )
-getWalletLedgerHistory = getWalletLedgerHistory' False
+getWalletLedgerHistory = getWalletLedgerHistory' (.walletItemGroupsConfig) False
 
 getWalletLedgerHistory' ::
+  (DTConf.TransporterConfig -> Maybe [WalletItemGroupNode]) ->
   Bool ->
   ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id DP.Person),
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
@@ -996,7 +1068,7 @@ getWalletLedgerHistory' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.Flow DriverWallet.WalletLedgerEntriesResponse
-getWalletLedgerHistory' fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset mbEntityId = do
+getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset mbEntityId = do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   now <- getCurrentTime
   let fromDate = fromMaybe (Data.Time.UTCTime (Data.Time.utctDay now) 0) mbFromDate
@@ -1028,10 +1100,11 @@ getWalletLedgerHistory' fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDat
         if fetchEarnings && null entityIds
           then filter (keepWalletRef True . (.referenceType)) <$> fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate
           else filter keepEntry <$> QLedgerEntry.findByAccountsWithConcernedIndividual accountIds [] (Just fromDate) (Just toDate) Nothing Nothing mbConcernedIndividualId
-      buildWalletLedgerResponse person transporterConfig walletAcc mbControlAccId limit offset entries
+      buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId limit offset entries
     _ -> pure emptyLedgerEntriesResponse
 
 buildWalletLedgerResponse ::
+  (DTConf.TransporterConfig -> Maybe [WalletItemGroupNode]) ->
   DP.Person ->
   DTConf.TransporterConfig ->
   Account ->
@@ -1040,18 +1113,19 @@ buildWalletLedgerResponse ::
   Int ->
   [FLedgerEntry.LedgerEntry] ->
   Environment.Flow DriverWallet.WalletLedgerEntriesResponse
-buildWalletLedgerResponse person transporterConfig walletAcc mbControlAccId limit offset entries = do
+buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId limit offset entries = do
   now <- getCurrentTime
   accountConfig <- FinanceAccountConfig.getAccountConfigForAccount walletAcc
   let accountIds = walletAcc.id : maybeToList mbControlAccId
       groups = groupEntriesByReference entries
       pageOfGroups = take limit (drop offset groups)
   nameOf <- walletItemNamer person.merchantOperatingCityId (fromMaybe ENGLISH person.language) (map (.referenceType) entries)
+  groupOf <- walletItemGrouper person.merchantOperatingCityId (fromMaybe ENGLISH person.language) (itemGroupsOf transporterConfig)
   let isVat = isVatMerchant transporterConfig
       cutoff = maybe now (`FinanceAccountConfig.cutoffTimeFor` now) accountConfig.redeemableCutoff
       (additions, deductions, netAmount) =
-        aggregateWalletRows nameOf isVat accountIds cutoff (map ledgerEntryToWalletRow entries)
-  pageGroups <- buildLedgerEntryGroups nameOf isVat person accountIds mbControlAccId pageOfGroups
+        aggregateWalletRows nameOf groupOf isVat accountIds cutoff (map ledgerEntryToWalletRow entries)
+  pageGroups <- buildLedgerEntryGroups nameOf groupOf isVat person accountIds mbControlAccId pageOfGroups
   pure
     DriverWallet.WalletLedgerEntriesResponse
       { additions = toLedgerTotal additions,
@@ -1098,13 +1172,14 @@ groupEntriesByReference entries =
 
 buildLedgerEntryGroups ::
   (Text -> Text -> TranslatedText) ->
+  (Text -> Maybe (Text, TranslatedText)) ->
   Bool ->
   DP.Person ->
   [Id Account] ->
   Maybe (Id Account) ->
   [(Text, UTCTime, [FLedgerEntry.LedgerEntry])] ->
   Environment.Flow [DriverWallet.WalletLedgerEntryGroup]
-buildLedgerEntryGroups nameOf isVat viewer accountIds mbControlAccId groups = do
+buildLedgerEntryGroups nameOf groupOf isVat viewer accountIds mbControlAccId groups = do
   bookings <- QBooking.findAllByIds [Id refId | (refId, _, _) <- groups]
   rides <- if null bookings then pure [] else QRide.findRidesByBookingId (map (.id) bookings)
   rideDetails <- QRideDetails.findAllByRideIds (map (.id) rides)
@@ -1152,10 +1227,11 @@ buildLedgerEntryGroups nameOf isVat viewer accountIds mbControlAccId groups = do
                 netAmount = sum (map signedAmount refEntries),
                 groupData = (DriverWallet.RideWallet <$> mbRideInfo) <|> (DriverWallet.PayoutWallet <$> mbPayoutInfo),
                 entries =
-                  withOnlineTaxBreakup
-                    onlineNameOf
-                    (sortOn (.timestamp) (Map.findWithDefault [] refId onlineTaxLegsByBooking))
-                    (map (mkLedgerEntryItem nameOf isVat accountIds mbControlAccId) refEntries)
+                  groupLedgerItems groupOf $
+                    withOnlineTaxBreakup
+                      onlineNameOf
+                      (sortOn (.timestamp) (Map.findWithDefault [] refId onlineTaxLegsByBooking))
+                      (map (mkLedgerEntryItem nameOf isVat accountIds mbControlAccId) refEntries)
               }
   pure (map mkGroup groups)
 

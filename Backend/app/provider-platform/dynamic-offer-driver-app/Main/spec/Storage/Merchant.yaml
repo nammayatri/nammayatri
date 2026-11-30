@@ -53,6 +53,7 @@ imports:
   TdsConfig: Domain.Types.Extra.TransporterConfig
   RecomputePolicy: Domain.Types.Extra.TransporterConfig
   FareBreakupNode: Domain.Types.Extra.TransporterConfig
+  WalletItemGroupNode: Domain.Types.Extra.TransporterConfig
   Expand: Kernel.External.Payout.Interface.Types
   IssueBreachConfig: SharedLogic.BehaviourManagement.IssueBreach
   LLMChatCompletionService: ChatCompletion.Types
@@ -1367,6 +1368,8 @@ TransporterConfig:
     scheduledRideSearchRepeatLimit: Int
     customerPayableFareBreakupSubItemsConfig: "Maybe [FareBreakupNode]"
     customerPayableFareBreakupSubItemsDashboardConfig: "Maybe [FareBreakupNode]"
+    walletItemGroupsConfig: "Maybe [WalletItemGroupNode]"
+    walletItemGroupsDashboardConfig: "Maybe [WalletItemGroupNode]"
     fareRecomputePolicy: Maybe RecomputePolicy # THE recompute config: unified nested policy; absent fields fall back to code defaults (RecomputeDecision.mkRecomputeConfig). Legacy scattered columns are no longer read -- backfill before deploy (dev/sql-seed/fare-recompute-policy-backfill.sql)
     minLocationAccuracy: Double
     driverPaymentCycleBuffer: NominalDiffTime
@@ -1742,6 +1745,8 @@ TransporterConfig:
     fareRecomputePolicy: Maybe Value
     customerPayableFareBreakupSubItemsConfig: Maybe Value
     customerPayableFareBreakupSubItemsDashboardConfig: Maybe Value
+    walletItemGroupsConfig: Maybe Value
+    walletItemGroupsDashboardConfig: Maybe Value
     allowedReferralEntities: "Maybe [Text]"
     enableOverchargingBlocker: Maybe Bool
     normalRideBulkLocUpdateBatchSize: Maybe Integer
@@ -1861,6 +1866,8 @@ TransporterConfig:
     fareRecomputePolicy: Kernel.Prelude.toJSON <$> fareRecomputePolicy|E
     customerPayableFareBreakupSubItemsConfig: Kernel.Prelude.toJSON <$> customerPayableFareBreakupSubItemsConfig|E
     customerPayableFareBreakupSubItemsDashboardConfig: Kernel.Prelude.toJSON <$> customerPayableFareBreakupSubItemsDashboardConfig|E
+    walletItemGroupsConfig: Kernel.Prelude.toJSON <$> walletItemGroupsConfig|E
+    walletItemGroupsDashboardConfig: Kernel.Prelude.toJSON <$> walletItemGroupsDashboardConfig|E
     allowedReferralEntities: Just (Data.Text.pack . Kernel.Prelude.show <$> allowedReferralEntities)|E
     bulkWaiveOffLimit: Just bulkWaiveOffLimit|E
     preProcessDocumentIdentifiers: Just preProcessDocumentIdentifiers|E
@@ -1994,6 +2001,10 @@ TransporterConfig:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< customerPayableFareBreakupSubItemsConfig|E
     customerPayableFareBreakupSubItemsDashboardConfig: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< customerPayableFareBreakupSubItemsDashboardConfig|E
+    walletItemGroupsConfig: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< walletItemGroupsConfig|E
+    walletItemGroupsDashboardConfig: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< walletItemGroupsDashboardConfig|E
     allowedReferralEntities: maybe [] (mapMaybe (readMaybe . Data.Text.unpack))
       allowedReferralEntities|E
     bulkWaiveOffLimit: fromMaybe 200 bulkWaiveOffLimit|E
@@ -2111,6 +2122,8 @@ TransporterConfig:
     rideEvidenceConfig: json
     customerPayableFareBreakupSubItemsConfig: json
     customerPayableFareBreakupSubItemsDashboardConfig: json
+    walletItemGroupsConfig: json
+    walletItemGroupsDashboardConfig: json
     issueBreachConfig: json
     gpsTollBehaviorWindowDays: int
     enableGpsTollBehavior: boolean
@@ -2401,6 +2414,10 @@ TransporterConfig:
     updateCustomerPayableFareBreakupSubItemsConfig:
       kvFunction: updateOneWithKV
       params: [customerPayableFareBreakupSubItemsConfig]
+      where: merchantOperatingCityId
+    updateWalletItemGroupsConfig:
+      kvFunction: updateOneWithKV
+      params: [walletItemGroupsConfig, walletItemGroupsDashboardConfig]
       where: merchantOperatingCityId
     findExotelAppletMappingByMOCID:
       kvFunction: findOneWithKV

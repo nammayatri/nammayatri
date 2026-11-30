@@ -323,3 +323,12 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"PostMerchantConfigCallingUpdate","migration":"capability","param":"city-config.launch.write","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-config.launch.write', 'DASHBOARD', 'PROVIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_CALLING_UPDATE' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetMerchantConfigWalletItemGroups","migration":"capability","param":"system-config.driver_wallet.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'system-config.driver_wallet.read', 'DASHBOARD', 'PROVIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_WALLET_ITEM_GROUPS' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostMerchantConfigWalletItemGroupsUpdate","migration":"capability","param":"system-config.driver_wallet.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'system-config.driver_wallet.write', 'DASHBOARD', 'PROVIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_WALLET_ITEM_GROUPS_UPDATE' ) ON CONFLICT DO NOTHING;

@@ -49,7 +49,7 @@ getDriverWalletWalletTransactions ::
 getDriverWalletWalletTransactions merchantShortId opCity language driverId mbFromDate mbToDate mbAggBy mbFetchEarnings = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Kernel.Prelude.Nothing merchant (Kernel.Prelude.Just opCity)
-  DDriverWallet.getWalletTransactions' (Kernel.Prelude.Just language) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbAggBy mbFetchEarnings
+  DDriverWallet.getWalletTransactions' (.walletItemGroupsDashboardConfig) (Kernel.Prelude.Just language) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbAggBy mbFetchEarnings
 
 postDriverWalletWalletPayout ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -114,7 +114,7 @@ getDriverWalletWalletTransactionHistory ::
 getDriverWalletWalletTransactionHistory merchantShortId opCity language driverId mbFromDate mbToDate mbLimit mbOffset = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Kernel.Prelude.Nothing merchant (Kernel.Prelude.Just opCity)
-  DDriverWallet.getWalletTransactionHistory' (Kernel.Prelude.Just language) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbLimit mbOffset
+  DDriverWallet.getWalletTransactionHistory' (.walletItemGroupsDashboardConfig) (Kernel.Prelude.Just language) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbLimit mbOffset
 
 getDriverWalletWalletLedgerHistory ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -130,4 +130,4 @@ getDriverWalletWalletLedgerHistory ::
 getDriverWalletWalletLedgerHistory merchantShortId opCity driverId mbFromDate mbToDate mbLimit mbOffset mbEntityId mbFetchEarnings = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Kernel.Prelude.Nothing merchant (Kernel.Prelude.Just opCity)
-  DDriverWallet.getWalletLedgerHistory' (Kernel.Prelude.fromMaybe Kernel.Prelude.False mbFetchEarnings) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbLimit mbOffset mbEntityId
+  DDriverWallet.getWalletLedgerHistory' (.walletItemGroupsDashboardConfig) (Kernel.Prelude.fromMaybe Kernel.Prelude.False mbFetchEarnings) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbLimit mbOffset mbEntityId

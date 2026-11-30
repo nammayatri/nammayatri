@@ -208,7 +208,7 @@ getPayoutPayoutOrderSettledEntries merchantShortId opCity payoutOrderIdText _mbR
     (Just person, Just walletAcc) -> do
       transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist person.merchantOperatingCityId.getId)
       let walletEntries = filter (\e -> e.toAccountId == walletAcc.id || e.fromAccountId == walletAcc.id) (List.sortOn (.timestamp) stamped)
-      Just <$> UIDriverWallet.buildWalletLedgerResponse person transporterConfig walletAcc Nothing (length walletEntries) 0 walletEntries
+      Just <$> UIDriverWallet.buildWalletLedgerResponse (.walletItemGroupsDashboardConfig) person transporterConfig walletAcc Nothing (length walletEntries) 0 walletEntries
     _ -> pure Nothing
   pure
     ApiPayout.PayoutSettledEntriesRes

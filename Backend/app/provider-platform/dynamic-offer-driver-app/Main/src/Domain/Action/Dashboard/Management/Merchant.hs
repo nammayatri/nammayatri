@@ -24,6 +24,8 @@ module Domain.Action.Dashboard.Management.Merchant
     postMerchantCloudCityUpdate,
     getMerchantConfigFareBreakup,
     postMerchantConfigFareBreakupUpdate,
+    getMerchantConfigWalletItemGroups,
+    postMerchantConfigWalletItemGroupsUpdate,
     postMerchantConfigDriverWalletAccountClassUpdate,
     getMerchantServiceUsageConfig,
     postMerchantServiceConfigSmsUpdate,
@@ -101,6 +103,10 @@ where
 
 import qualified API.Types.ProviderPlatform.Fleet.Endpoints.Onboarding
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as Common
+-- Aliased HMS, not HM: this module already binds HM to Data.Aeson.KeyMap (line above the
+-- ByteString imports), and cassava's NamedRecord is a Data.HashMap.Strict map.
+
+import qualified BecknV2.OnDemand.FareBreakup.SubItems as SubItems
 import Control.Applicative
 import qualified "lib-dashboard" Dashboard.Common.Merchant as DCM
 import qualified Data.Aeson as A
@@ -110,8 +116,6 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Csv
 import Data.Default.Class (def)
--- Aliased HMS, not HM: this module already binds HM to Data.Aeson.KeyMap (line above the
--- ByteString imports), and cassava's NamedRecord is a Data.HashMap.Strict map.
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.List as DL
 import qualified Data.List.NonEmpty as NE
@@ -6051,3 +6055,40 @@ decodeFareBreakupSubItemsConfig :: A.Value -> Either Text [DTCExtra.FareBreakupN
 decodeFareBreakupSubItemsConfig val = case DAT.ifromJSON val of
   DAT.IError path err -> Left ("config does not match the fare breakup shape: " <> T.pack (DAT.formatError path err))
   DAT.ISuccess subItems -> Right subItems
+
+getMerchantConfigWalletItemGroups :: ShortId DM.Merchant -> Context.City -> Flow Common.WalletItemGroupsConfigRes
+getMerchantConfigWalletItemGroups merchantShortId opCity = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  config <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  pure
+    Common.WalletItemGroupsConfigRes
+      { config = A.toJSON <$> config.walletItemGroupsConfig,
+        dashboardConfig = A.toJSON <$> config.walletItemGroupsDashboardConfig
+      }
+
+postMerchantConfigWalletItemGroupsUpdate :: ShortId DM.Merchant -> Context.City -> Common.WalletItemGroupsConfigUpdateReq -> Flow APISuccess
+postMerchantConfigWalletItemGroupsUpdate merchantShortId opCity req = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  let decodeOrThrow = traverse (either (throwError . InvalidRequest) pure . decodeWalletItemGroupsConfig)
+  mbConfig <- decodeOrThrow req.config
+  mbDashboardConfig <- decodeOrThrow req.dashboardConfig
+  QTC.updateWalletItemGroupsConfig mbConfig mbDashboardConfig merchantOpCityId
+  CQTC.clearCache merchantOpCityId
+  invalidateConfigInMem LYT.TransporterConfig
+  logTagInfo "dashboard -> postMerchantConfigWalletItemGroupsUpdate : " (show merchantOpCityId)
+  pure Success
+
+decodeWalletItemGroupsConfig :: A.Value -> Either Text [DTCExtra.WalletItemGroupNode]
+decodeWalletItemGroupsConfig val = case DAT.ifromJSON val of
+  DAT.IError path err -> Left ("config does not match the wallet item groups shape: " <> T.pack (DAT.formatError path err))
+  DAT.ISuccess groups
+    | any (T.null . T.strip . (.key)) groups -> Left "every wallet item group needs a key"
+    | not (null nested) -> Left ("wallet item groups take reference types only, not sub items: " <> T.intercalate ", " nested)
+    | not (null repeated) -> Left ("reference types listed under more than one group: " <> T.intercalate ", " repeated)
+    | otherwise -> Right groups
+    where
+      nested = [key | SubItems.FareBreakupNode key (SubItems.SubItems _) <- groups]
+      refs = concat [tags | SubItems.FareBreakupNode _ (SubItems.FareTags tags) <- groups]
+      repeated = DL.nub (refs DL.\\ DL.nub refs)

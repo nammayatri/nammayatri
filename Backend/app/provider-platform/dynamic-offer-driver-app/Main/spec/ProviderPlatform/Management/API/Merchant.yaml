@@ -745,6 +745,24 @@ apis:
       migrate:
         capability: system-config.fare_policy.write
 
+  - GET:
+      endpoint: /config/walletItemGroups
+      auth: ApiAuthV2
+      response:
+        type: WalletItemGroupsConfigRes
+      migrate:
+        capability: system-config.driver_wallet.read
+
+  - POST:
+      endpoint: /config/walletItemGroups/update
+      auth: ApiAuthV2
+      request:
+        type: WalletItemGroupsConfigUpdateReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: system-config.driver_wallet.write
+
 types:
   MerchantUpdateReq:
     - name: Maybe Text
@@ -1563,6 +1581,13 @@ types:
     - config: Maybe Value
   FareBreakupConfigUpdateReq:
     - config: Maybe Value
+    - derive: "'HideSecrets"
+  WalletItemGroupsConfigRes:
+    - config: Maybe Value
+    - dashboardConfig: Maybe Value
+  WalletItemGroupsConfigUpdateReq:
+    - config: Maybe Value
+    - dashboardConfig: Maybe Value
     - derive: "'HideSecrets"
 extraOperations:
   - EXTRA_API_TYPES_FILE
