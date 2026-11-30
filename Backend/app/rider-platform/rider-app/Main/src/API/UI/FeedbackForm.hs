@@ -17,6 +17,7 @@ module API.UI.FeedbackForm where
 import qualified Domain.Action.UI.FeedbackForm as DF
 import qualified Domain.Types.Booking as Booking
 import Domain.Types.FeedbackForm
+import qualified Domain.Types.Journey as Journey
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.Person as Person
 import Environment
@@ -35,6 +36,7 @@ type API =
            :> TokenAuth
            :> QueryParam "rating" Int
            :> QueryParam "bookingId" (Id Booking.Booking)
+           :> QueryParam "journeyId" (Id Journey.Journey)
            :> Get '[JSON] FeedbackFormList
            :<|> "submit"
              :> TokenAuth
@@ -47,8 +49,8 @@ handler =
   getFeedbackForm
     :<|> submitFeedbackForm
 
-getFeedbackForm :: (Id Person.Person, Id Merchant.Merchant) -> Maybe Int -> Maybe (Id Booking.Booking) -> FlowHandler FeedbackFormList
-getFeedbackForm (personId, _) rating mbBookingId = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DF.feedbackForm personId rating mbBookingId
+getFeedbackForm :: (Id Person.Person, Id Merchant.Merchant) -> Maybe Int -> Maybe (Id Booking.Booking) -> Maybe (Id Journey.Journey) -> FlowHandler FeedbackFormList
+getFeedbackForm (personId, _) rating mbBookingId mbJourneyId = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DF.feedbackForm personId rating mbBookingId mbJourneyId
 
 submitFeedbackForm :: (Id Person.Person, Id Merchant.Merchant) -> FeedbackFormReq -> FlowHandler APISuccess
 submitFeedbackForm (personId, _) feedbackFormReq = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DF.submitFeedback feedbackFormReq

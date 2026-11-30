@@ -2,6 +2,7 @@ imports:
   Text: Data.Text
   APISuccess: Kernel.Types.APISuccess
   Centesimal: Kernel.Types.Common
+  BadgeMetadata: Domain.Types.Feedback.FeedbackForm
 
 module: FRFSBookingRatingInternal
 
@@ -15,6 +16,8 @@ types:
     driverRating: Maybe Int
     fleetRating: Maybe Int
     feedbackDetails: Maybe Text
+    driverBadges: Maybe [BadgeMetadata]
+    fleetBadges: Maybe [Text]
     derive: "Show"
 
   FRFSBookingRatingAggRes:
