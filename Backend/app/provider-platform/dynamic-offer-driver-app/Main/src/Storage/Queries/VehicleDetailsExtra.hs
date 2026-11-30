@@ -1,5 +1,6 @@
 module Storage.Queries.VehicleDetailsExtra where
 
+import Database.Beam.Postgres (Postgres)
 import qualified Domain.Types.MerchantOperatingCity
 import Domain.Types.VehicleDetails
 import Kernel.Beam.Functions
@@ -23,15 +24,39 @@ findAllByCountryAndMerchantOperatingCityIdWithFallback ::
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
   m [VehicleDetails]
 findAllByCountryAndMerchantOperatingCityIdWithFallback country merchantOperatingCityId =
-  findAllWithKV
-    [ Se.Or
-        [ Se.Is BeamVD.specificMerchantOperatingCityId $ Se.Eq (Just $ Kernel.Types.Id.getId merchantOperatingCityId),
-          Se.And
-            [ Se.Is BeamVD.specificMerchantOperatingCityId $ Se.Eq Nothing,
-              Se.Or
-                [ Se.Is BeamVD.specificCountry $ Se.Eq Nothing,
-                  Se.Is BeamVD.specificCountry $ Se.Eq (Just country)
-                ]
+  findAllWithKV [availableInCity country merchantOperatingCityId]
+
+findByMakeAndModelAndYearForCity ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Kernel.Types.Beckn.Context.Country ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Text ->
+  Text ->
+  Maybe Int ->
+  m (Maybe VehicleDetails)
+findByMakeAndModelAndYearForCity country merchantOperatingCityId make model year =
+  findOneWithKV
+    [ Se.And
+        [ Se.Is BeamVD.make $ Se.Eq make,
+          Se.Is BeamVD.model $ Se.Eq model,
+          Se.Is BeamVD.year $ Se.Eq year,
+          availableInCity country merchantOperatingCityId
+        ]
+    ]
+
+-- | Rows a city may use: its own, its country's, and the ones tied to no city or country.
+availableInCity ::
+  Kernel.Types.Beckn.Context.Country ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Se.Clause Postgres BeamVD.VehicleDetailsT
+availableInCity country merchantOperatingCityId =
+  Se.Or
+    [ Se.Is BeamVD.specificMerchantOperatingCityId $ Se.Eq (Just $ Kernel.Types.Id.getId merchantOperatingCityId),
+      Se.And
+        [ Se.Is BeamVD.specificMerchantOperatingCityId $ Se.Eq Nothing,
+          Se.Or
+            [ Se.Is BeamVD.specificCountry $ Se.Eq Nothing,
+              Se.Is BeamVD.specificCountry $ Se.Eq (Just country)
             ]
         ]
     ]
