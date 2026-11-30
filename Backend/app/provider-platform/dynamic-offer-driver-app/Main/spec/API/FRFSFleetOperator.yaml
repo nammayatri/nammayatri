@@ -8,49 +8,54 @@ imports:
   FleetOperatorTripAction: Domain.Types.FleetOperatorTripAction
   FleetOperatorIncidentType: Domain.Types.FleetOperatorIncidentType
   APISuccess: Kernel.Types.APISuccess
+  # Shared with bms-backend's own request shape -- see Lib.BmsBackend.Types'
+  # doc comment on why this is imported rather than redeclared here.
+  InspectionChecklistItem: Lib.BmsBackend.Types
 
 module: FRFSFleetOperator
 
 types:
   FRFSStationAPI:
-    name: Maybe Text
-    code: Text
-    routeCodes: Maybe [Text]
+    # GTFS-sourced station data, not product/ops-authored copy -- every text field here is "!Text"
+    # per the 2026-11-30 translation-keys rollout, same category as the policy's own name/code examples.
+    name: "Maybe !Text"
+    code: "!Text"
+    routeCodes: "Maybe [!Text]"
     lat: Maybe Double
     lon: Maybe Double
     timeTakenToTravelUpcomingStop: Maybe Seconds
-    address: Maybe Text
-    stationType: Maybe Text
-    color: Maybe Text
+    address: "Maybe !Text"
+    stationType: "Maybe !Text"
+    color: "Maybe !Text"
     distance: Maybe Meters
     sequenceNum: Maybe Int
-    towards: Maybe Text
-    integratedBppConfigId: Text
-    parentStopCode: Maybe Text
+    towards: "Maybe !Text"
+    integratedBppConfigId: "!Text"
+    parentStopCode: "Maybe !Text"
     derive: "Show"
 
   FRFSRouteAPI:
-    code: Text
-    shortName: Text
-    longName: Text
+    code: "!Text"
+    shortName: "!Text"
+    longName: "!Text"
     startPoint: LatLong
     endPoint: LatLong
     totalStops: Maybe Int
     stops: Maybe [FRFSStationAPI]
     waypoints: Maybe [LatLong]
     timeBounds: Maybe TimeBound
-    integratedBppConfigId: Text
+    integratedBppConfigId: "!Text"
     derive: "Show"
 
   OperatorTripInfo:
     tripNumber: Int
-    routeId: Text
-    routeNumber: Text
-    routeName: Text
+    routeId: "!Text"
+    routeNumber: "!Text"
+    routeName: "!Text"
     isActiveTrip: Bool
-    dutyDate: Maybe Text
-    startTime: Maybe Text
-    endTime: Maybe Text
+    dutyDate: "Maybe !Text"
+    startTime: "Maybe !Text"
+    endTime: "Maybe !Text"
     derive: "Show"
 
   FleetOperatorTripActionReq:
@@ -85,29 +90,43 @@ types:
     idempotencyKey: Maybe Text
     derive: "Show"
 
-  FleetOperatorCurrentOperationResp:
-    waybillNo: Text
-    vehicleNumber: Text
-    gtfsId: Text
+  SubmitVehicleInspectionReq:
+    checklistItems: "[InspectionChecklistItem]"
+    overallNote: Maybe Text
     gimsConductorId: Maybe Text
     gimsDriverId: Maybe Text
+    vehicleNumber: Maybe Text
+    idempotencyKey: Maybe Text
+    derive: "Show"
+
+  SubmitVehicleInspectionResp:
+    id: "!Text"
+    hasIssues: Bool
+    derive: "Show"
+
+  FleetOperatorCurrentOperationResp:
+    waybillNo: "!Text"
+    vehicleNumber: "!Text"
+    gtfsId: "!Text"
+    gimsConductorId: "Maybe !Text"
+    gimsDriverId: "Maybe !Text"
     history: "[OperatorTripInfo]"
     current: Maybe OperatorTripInfo
     upcoming: "[OperatorTripInfo]"
     derive: "Show"
 
   PassengerInfo:
-    personId: Text
-    name: Text
-    phone: Text
-    bookingId: Text
+    personId: "!Text"
+    name: "!Text"
+    phone: "!Text"
+    bookingId: "!Text"
     checkedIn: Bool
     quantity: Maybe Int
     derive: "Show"
 
   PassengerStopManifest:
-    stopCode: Text
-    stopName: Maybe Text
+    stopCode: "!Text"
+    stopName: "Maybe !Text"
     boardingPassengers: "[PassengerInfo]"
     alightingPassengers: "[PassengerInfo]"
     derive: "Show"
@@ -128,14 +147,14 @@ types:
   FRFSActiveManifestResp:
     # Both Maybe: no active trip (between trips), and GIMS resolution failed with no client fallback
     # supplied, both resolve to Nothing rather than an error.
-    tripId: Maybe Text
-    routeId: Maybe Text
+    tripId: "Maybe !Text"
+    routeId: "Maybe !Text"
     manifest: "[PassengerStopManifest]"
     derive: "Show"
 
   FleetBusStopETA:
-    stopCode: Text
-    stopName: Maybe Text
+    stopCode: "!Text"
+    stopName: "Maybe !Text"
     arrivalTime: UTCTime
     arrivalTimeUnix: Int
     etaSeconds: Maybe Int
@@ -143,10 +162,10 @@ types:
 
   FleetBusTripSchedule:
     eta: "[FleetBusStopETA]"
-    vehicleNo: Text
+    vehicleNo: "!Text"
     serviceTier: ServiceTierType
     tripNumber: Maybe Int
-    waybillNo: Maybe Text
+    waybillNo: "Maybe !Text"
     isActiveTrip: Maybe Bool
     derive: "Show"
 
@@ -209,6 +228,14 @@ apis:
         type: FleetOperatorIncidentReq
       response:
         type: APISuccess
+
+  - POST:
+      endpoint: /frfs/fleetOperator/submitInspection
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: SubmitVehicleInspectionReq
+      response:
+        type: SubmitVehicleInspectionResp
 
   - GET:
       endpoint: /v2/frfs/busTripSchedule/{routeId}

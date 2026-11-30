@@ -8,6 +8,7 @@ module Domain.Action.UI.FRFSFleetOperator
     postFrfsFleetOperatorActiveManifest,
     getV2FrfsBusTripSchedule,
     postFrfsFleetOperatorReportIncident,
+    postFrfsFleetOperatorSubmitInspection,
   )
 where
 
@@ -805,6 +806,59 @@ fileIncident person messageId req merchantOpCityId mbPersonId = do
       }
   persistIncidentReport person messageId.getId req busId
   logInfo $ "FRFSFleetOperator: incident reported - " <> show req.incidentType <> " bus " <> busId
+
+postFrfsFleetOperatorSubmitInspection ::
+  ( ( Maybe (Id Domain.Types.Person.Person),
+      Id Domain.Types.Merchant.Merchant,
+      Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    SubmitVehicleInspectionReq ->
+    Flow SubmitVehicleInspectionResp
+  )
+postFrfsFleetOperatorSubmitInspection (mbPersonId, _merchantId, merchantOpCityId) req = do
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Authenticated person required to submit an inspection")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  unless (person.role `elem` [Domain.Types.Person.BUS_DRIVER, Domain.Types.Person.BUS_CONDUCTOR]) $
+    throwError (InvalidRequest "Only bus crew can submit an inspection")
+  idempotencyKey <- req.idempotencyKey & fromMaybeM (InvalidRequest "idempotencyKey is required")
+  unless (isJust $ UUID.fromText idempotencyKey) $ throwError (InvalidRequest "idempotencyKey must be a UUID")
+  mbDerivedAnchor <- resolveEmployeeGimsAnchor mbPersonId
+  let anchor =
+        fromMaybe
+          GimsOperationAnchor
+            { gimsConductorId = req.gimsConductorId,
+              gimsDriverId = req.gimsDriverId,
+              vehicleNumber = req.vehicleNumber
+            }
+          mbDerivedAnchor
+  -- Always BUS: the role check above already rejects anything but BUS_DRIVER/BUS_CONDUCTOR,
+  -- so there is no third role for a vehicle-category lookup to fall through to here.
+  mbIbppConfig <- findMaybeIntegratedBPPConfig Nothing merchantOpCityId (show BUS) MULTIMODAL
+  (mbGimsVehicle, mbRouteId) <- case mbIbppConfig of
+    Just integratedBPPConfig -> resolveReportedVehicle integratedBPPConfig anchor
+    Nothing -> pure (Nothing, Nothing)
+  busId <-
+    (mbGimsVehicle <|> req.vehicleNumber)
+      & fromMaybeM (InvalidRequest "Could not determine which bus this inspection is for")
+  let reporterName = T.unwords $ catMaybes [Just person.firstName, person.middleName, person.lastName]
+      mbGtfsId = DIBC.feedKey <$> mbIbppConfig
+  bmsCfg <- getBmsBackendConfig merchantOpCityId
+  resp <-
+    BmsFlow.submitInspection
+      bmsCfg
+      BmsTypes.SubmitInspectionReq
+        { idempotencyKey = idempotencyKey,
+          busId = busId,
+          gtfsId = mbGtfsId,
+          routeId = mbRouteId,
+          depotId = Nothing,
+          checklistItems = req.checklistItems,
+          overallNote = req.overallNote,
+          reportedByEmployeeToken = person.operatorBadgeToken,
+          reportedByName = Just reporterName
+        }
+  logInfo $ "FRFSFleetOperator: inspection submitted - bus " <> busId <> ", hasIssues=" <> show resp.hasIssues
+  pure SubmitVehicleInspectionResp {id = resp.inspectionId, hasIssues = resp.hasIssues}
 
 -- | Per-city, like every other external service; bms differs by deployment, not by build.
 getBmsBackendConfig :: Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Flow BmsTypes.BmsBackendConfig
