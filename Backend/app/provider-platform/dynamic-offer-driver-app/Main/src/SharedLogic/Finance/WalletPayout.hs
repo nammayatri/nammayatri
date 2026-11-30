@@ -316,7 +316,7 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
             amount = netAmount,
             currency = ctx.transporterConfig.currency,
             payoutFee = if fee > 0 then Just fee else Nothing,
-            transferAmount = Just merchantTransferAmount,
+            transferAmount = Just (max 0 (min netAmount merchantTransferAmount)),
             merchantId = ctx.merchantId.getId,
             merchantOpCityId = ctx.mocId.getId,
             city = show merchantOperatingCity.city,

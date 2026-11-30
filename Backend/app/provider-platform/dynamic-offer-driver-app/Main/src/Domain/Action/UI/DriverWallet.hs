@@ -1569,7 +1569,7 @@ mkDriverWalletFinanceCtx driverId merchantId mocId currency referenceId walletGa
       { merchantId = merchantId.getId,
         merchantOpCityId = mocId.getId,
         currency = currency,
-        isOnline = True,
+        isOnline = False,
         counterpartyType = FAccount.DRIVER,
         counterpartyId = driverId.getId,
         concernedIndividualId = Just driverId.getId,

@@ -29,6 +29,7 @@ data LedgerEntry = LedgerEntry
     fromEndingBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     fromStartingBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     id :: Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry,
+    isOnline :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     merchantId :: Kernel.Prelude.Text,
     merchantOperatingCityId :: Kernel.Prelude.Text,
     metadataV2 :: Kernel.Prelude.Maybe Lib.Finance.Domain.Types.Extra.LedgerEntry.LedgerEntryMetadata,
@@ -53,13 +54,33 @@ data LedgerEntry = LedgerEntry
   }
   deriving (Generic)
 
-data EntityReferenceType = RefundRequest | LedgerAdjustmentRequest deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data EntityReferenceType
+  = RefundRequest
+  | LedgerAdjustmentRequest
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data EntryStatus = PENDING | DUE | SETTLED | VOIDED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data EntryStatus
+  = PENDING
+  | DUE
+  | SETTLED
+  | VOIDED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data EntryType = Expense | Revenue | LiabilityCreated | LiabilitySettled | Reversal | Adjustment deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data EntryType
+  = Expense
+  | Revenue
+  | LiabilityCreated
+  | LiabilitySettled
+  | Reversal
+  | Adjustment
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data SettlementStatus = UNSETTLED | PROCESSING | PAID_OUT | EXTERNAL_PENDING deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data SettlementStatus
+  = UNSETTLED
+  | PROCESSING
+  | PAID_OUT
+  | EXTERNAL_PENDING
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''EntityReferenceType)
 

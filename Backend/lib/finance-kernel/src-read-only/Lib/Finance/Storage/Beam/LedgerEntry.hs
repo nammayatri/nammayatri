@@ -27,6 +27,7 @@ data LedgerEntryT f = LedgerEntryT
     fromEndingBalance :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     fromStartingBalance :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     id :: B.C f Kernel.Prelude.Text,
+    isOnline :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     merchantId :: B.C f Kernel.Prelude.Text,
     merchantOperatingCityId :: B.C f Kernel.Prelude.Text,
     metadataV2 :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
