@@ -19,7 +19,6 @@ import qualified Domain.Types.SharedCabSession
 import qualified Environment
 import EulerHS.Prelude
 import qualified Kernel.Prelude
-import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import Servant
@@ -35,14 +34,10 @@ type API =
                              :> ( Capture
                                     "bookingId"
                                     Kernel.Prelude.Text
-                                    :> ( "operations"
-                                           :> ( ReqBody
-                                                  '[JSON]
-                                                  API.Types.UI.SharedCab.SharedCabBookingOperationReq
-                                                  :> Post
-                                                       '[JSON]
-                                                       Domain.Types.SharedCabSession.SharedCabSession
-                                              )
+                                    :> ( "call"
+                                           :> Post
+                                                '[JSON]
+                                                Domain.Action.UI.Call.CallRes
                                        )
                                 )
                          )
@@ -50,75 +45,39 @@ type API =
            )
              :<|> ( ( TokenAuth
                         :> ( "sharedCab"
-                               :> ( "booking"
+                               :> ( "call"
                                       :> ( Capture
-                                             "bookingId"
-                                             Kernel.Prelude.Text
-                                             :> ( "call"
-                                                    :> Post
+                                             "callId"
+                                             (Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus)
+                                             :> ( "status"
+                                                    :> Get
                                                          '[JSON]
-                                                         Domain.Action.UI.Call.CallRes
+                                                         Domain.Action.UI.Call.GetCallStatusRes
                                                 )
                                          )
                                   )
                            )
                     )
-                      :<|> ( ( TokenAuth
-                                 :> ( "sharedCab"
-                                        :> ( "booking"
-                                               :> ( Capture
-                                                      "bookingId"
-                                                      Kernel.Prelude.Text
-                                                      :> ( "message"
-                                                             :> ( ReqBody
-                                                                    '[JSON]
-                                                                    API.Types.UI.SharedCab.SharedCabMessageReq
-                                                                    :> Post
-                                                                         '[JSON]
-                                                                         Kernel.Types.APISuccess.APISuccess
-                                                                )
-                                                         )
-                                                  )
-                                           )
-                                    )
-                             )
-                               :<|> ( ( TokenAuth
-                                          :> ( "sharedCab"
-                                                 :> ( "call"
-                                                        :> ( Capture
-                                                               "callId"
-                                                               (Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus)
-                                                               :> ( "status"
-                                                                      :> Get
-                                                                           '[JSON]
-                                                                           Domain.Action.UI.Call.GetCallStatusRes
-                                                                  )
-                                                           )
-                                                    )
-                                             )
-                                      )
-                                        :<|> ( TokenAuth
-                                                 :> ( "sharedCab"
-                                                        :> ( "routes"
-                                                               :> ( "suggested"
-                                                                      :> ( QueryParam
-                                                                             "days"
-                                                                             Kernel.Prelude.Int
-                                                                             :> Get
-                                                                                  '[JSON]
-                                                                                  API.Types.UI.SharedCab.SharedCabSuggestedRoutesResp
-                                                                         )
-                                                                  )
-                                                           )
-                                                    )
-                                             )
-                                    )
+                      :<|> ( TokenAuth
+                               :> ( "sharedCab"
+                                      :> ( "routes"
+                                             :> ( "suggested"
+                                                    :> ( QueryParam
+                                                           "days"
+                                                           Kernel.Prelude.Int
+                                                           :> Get
+                                                                '[JSON]
+                                                                API.Types.UI.SharedCab.SharedCabSuggestedRoutesResp
+                                                       )
+                                                )
+                                         )
+                                  )
                            )
                   )
          )
 
 handler :: Environment.FlowServer API
-handler = getPublicTransportData :<|> postSharedCabBookingOperations :<|> postSharedCabBookingCall :<|> postSharedCabBookingMessage :<|> getSharedCabCallStatus :<|> getSharedCabRoutesSuggested
+handler = getPublicTransportData :<|> postSharedCabBookingCall :<|> getSharedCabCallStatus :<|> getSharedCabRoutesSuggested
 
 getPublicTransportData ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -128,14 +87,6 @@ getPublicTransportData ::
   Environment.FlowHandler Domain.Types.SharedCabSession.SharedCabRouteDataResp
 getPublicTransportData a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.SharedCab.getPublicTransportData (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
 
-postSharedCabBookingOperations ::
-  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-  ) ->
-  (Kernel.Prelude.Text -> (API.Types.UI.SharedCab.SharedCabBookingOperationReq -> Environment.FlowHandler Domain.Types.SharedCabSession.SharedCabSession))
-postSharedCabBookingOperations a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.SharedCab.postSharedCabBookingOperations (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
-
 postSharedCabBookingCall ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
@@ -143,14 +94,6 @@ postSharedCabBookingCall ::
   ) ->
   (Kernel.Prelude.Text -> Environment.FlowHandler Domain.Action.UI.Call.CallRes)
 postSharedCabBookingCall a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.SharedCab.postSharedCabBookingCall (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
-
-postSharedCabBookingMessage ::
-  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-  ) ->
-  (Kernel.Prelude.Text -> (API.Types.UI.SharedCab.SharedCabMessageReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))
-postSharedCabBookingMessage a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.SharedCab.postSharedCabBookingMessage (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
 
 getSharedCabCallStatus ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
