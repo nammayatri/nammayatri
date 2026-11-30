@@ -263,7 +263,8 @@ data BookingCancellationReasonAPIEntity = BookingCancellationReasonAPIEntity
   { additionalInfo :: Maybe Text,
     reasonCode :: Maybe CancellationReasonCode,
     reasonStage :: Maybe CancellationStage,
-    source :: CancellationSource
+    source :: CancellationSource,
+    faultParty :: Maybe FaultParty
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 

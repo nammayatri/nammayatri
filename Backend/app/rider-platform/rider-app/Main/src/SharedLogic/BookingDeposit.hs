@@ -755,6 +755,7 @@ buildLocalCancellationReason booking = do
         reasonStage = Nothing,
         additionalInfo = Just "Booking never staffed past its booking-deposit grace window",
         driverCancellationLocation = Nothing,
+        faultParty = Nothing,
         driverDistToPickup = Nothing,
         riderId = Just booking.riderId,
         createdAt = now,
