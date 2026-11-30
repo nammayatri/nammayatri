@@ -124,6 +124,7 @@ import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.Finance.Rails as FinanceRails
 import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.Towing as Towing
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -140,6 +141,7 @@ import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.RefundRequest as QRefundRequest
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.TicketBooking as QTB
+import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import Tools.Error
 import Tools.Metrics
 import qualified Tools.Payment as Payment
@@ -1174,11 +1176,15 @@ rideBookingOrderStatusHandler orderId _merchantId paymentStatusResp = do
       confirmRideBookingFromPaymentOrder paymentOrder
     _ -> pure (DPayment.FulfillmentPending, Nothing, Nothing)
 
--- | Webhook path for ticket orders (the ticket booking id is the order id); other Normal orders, such as ride payments, keep the fallback.
+-- | Webhook path for ticket orders (the ticket booking id is the order id) and for online towing payments (found by their payment order id);
+-- other Normal orders, such as ride payments, keep the fallback.
 ticketBookingOrderStatusHandler :: Id DOrder.PaymentOrder -> Id DM.Merchant -> DPayment.PaymentStatusResp -> Flow (DPayment.PaymentFulfillmentStatus, Maybe Text, Maybe Text)
 ticketBookingOrderStatusHandler orderId merchantId paymentStatusResp =
   QTB.findById (cast orderId) >>= \case
-    Nothing -> SPayment.fallbackOrderStatusHandler paymentStatusResp
+    Nothing ->
+      QVRE.findByPaymentOrderId orderId.getId >>= \case
+        Just recovery -> Towing.settlePayment recovery paymentStatusResp
+        Nothing -> SPayment.fallbackOrderStatusHandler paymentStatusResp
     Just booking -> do
       person <- QP.findById booking.personId >>= fromMaybeM (PersonNotFound booking.personId.getId)
       TicketService.applyTicketPaymentStatus merchantId person booking.shortId paymentStatusResp

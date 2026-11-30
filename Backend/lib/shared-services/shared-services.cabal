@@ -142,6 +142,7 @@ library
       Toll.Storage.Queries.TollExtra
       UrlShortner.Common
       UrlShortner.Types
+      VehicleRecovery.Storage.BeamFlow
       API.Types.ProviderPlatform.IssueManagement
       API.Types.ProviderPlatform.IssueManagement.Endpoints.Issue
       API.Types.ProviderPlatform.IssueManagement.Issue
@@ -171,6 +172,9 @@ library
       Toll.Storage.Beam.Toll
       Toll.Storage.Queries.OrphanInstances.Toll
       Toll.Storage.Queries.Toll
+      VehicleRecovery.Domain.Types.VehicleRecovery
+      VehicleRecovery.Storage.Beam.VehicleRecovery
+      VehicleRecovery.Storage.Queries.VehicleRecovery
   other-modules:
       Tools.Beam.UtilsTH
   hs-source-dirs:

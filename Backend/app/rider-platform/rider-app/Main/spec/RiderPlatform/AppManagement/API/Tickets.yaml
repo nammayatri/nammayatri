@@ -46,6 +46,9 @@ imports:
   ViolationSource: Domain.Types.Alert.VehicleViolation
   LatLong: Kernel.External.Maps.Types
   Currency: Kernel.Types.Common
+  VehicleRecovery: VehicleRecovery.Domain.Types.VehicleRecovery
+  RecoveryStatus: VehicleRecovery.Domain.Types.VehicleRecovery
+  RecoveryPaymentStatus: VehicleRecovery.Domain.Types.VehicleRecovery
 
 importPackageOverrides:
   API.Types.UI.TicketService: "rider-app"
@@ -516,6 +519,103 @@ apis:
       migrate:
         capability: city-operations.parking.read
 
+  # Towing: vehicle_recovery rows (recoveryType Towing), created when a Towing violation is approved, see SharedLogic/Towing.hs
+  - GET:
+      endpoint: /ticket/places/{placeId}/towing
+      name: GetTicketPlaceTowings
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      query:
+        - status: RecoveryStatus
+        - vehicleNumber: Text
+        - agentId: Text
+        - limit: Int
+        - offset: Int
+      response:
+        type: TowingListResp
+      migrate:
+        capability: city-operations.parking_towing.read
+
+  - GET:
+      endpoint: /ticket/places/{placeId}/towing/{recoveryId}
+      name: GetTicketPlaceTowing
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        recoveryId: Id VehicleRecovery
+      response:
+        type: TowingDetail
+      migrate:
+        capability: city-operations.parking_towing.read
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/towing/{recoveryId}/manage
+      name: PostTicketPlaceTowingManage
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        recoveryId: Id VehicleRecovery
+      request:
+        type: TowingManageReq
+      response:
+        type: TowingManageResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_towing.manage
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/towing/media
+      name: PostTicketPlaceTowingMedia
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      multipart:
+        type: IssueMediaUploadReq
+      response:
+        type: IssueMediaUploadRes
+      migrate:
+        capability: city-operations.parking_towing.field
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/towing/{recoveryId}/field
+      name: PostTicketPlaceTowingField
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        recoveryId: Id VehicleRecovery
+      request:
+        type: TowingFieldReq
+      response:
+        type: TowingFieldResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_towing.field
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/towing/{recoveryId}/waiveFee
+      name: PostTicketPlaceTowingWaiveFee
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        recoveryId: Id VehicleRecovery
+      request:
+        type: TowingWaiveReq
+      response:
+        type: TowingResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_towing.waive
+
 types:
   ParkingViolationReq:
     serviceId: Maybe (Id TicketService) # the zone; Nothing = in the place, outside a zone
@@ -552,6 +652,131 @@ types:
     reporterType: RequestorType
     createdAt: UTCTime
     updatedAt: UTCTime
+  TowingManageAction:
+    enum: "Assign,Cancel,Pay,Release"
+    derive: "HttpInstance"
+
+  TowingPaymentMethod:
+    enum: "Online,Cash"
+    derive: "HttpInstance"
+
+  TowingManageReq:
+    action: TowingManageAction
+    agentId: Maybe Text # Assign
+    truckRegistration: Maybe Text # Assign
+    destinationName: Maybe Text # Assign: the yard
+    destinationLat: Maybe Double
+    destinationLon: Maybe Double
+    reason: Maybe Text # Cancel
+    paymentMethod: Maybe TowingPaymentMethod # Pay
+    receiptNumber: Maybe Text # Pay by cash
+    payerName: Maybe Text # Pay online: the vehicle owner, found or created by phone like an on-spot booking
+    payerPhone: Maybe Text
+    receiverName: Maybe Text # Release: who collects the vehicle
+    receiverPhone: Maybe Text
+    receiverIdType: Maybe Text
+    receiverIdNumber: Maybe Text
+    receiverRelation: Maybe Text
+    derive: "'HideSecrets"
+
+  TowingPhotoReq:
+    stage: Text # Pickup, Yard or Other
+    mediaFileId: Text # uploaded through /towing/media of the same place
+    caption: Maybe Text
+    lat: Maybe Double
+    lon: Maybe Double
+
+  TowingFieldReq:
+    status: Maybe RecoveryStatus # EnRoute, OnSite, InTransit or Delivered
+    newPhotos: "[TowingPhotoReq]"
+    derive: "'HideSecrets"
+
+  TowingWaiveReq:
+    reason: Text
+    derive: "'HideSecrets"
+
+  TowingSummary:
+    id: Id VehicleRecovery
+    vehicleNumber: Text
+    vehicleType: Maybe Text
+    status: RecoveryStatus
+    agentId: Maybe Text
+    truckRegistration: Maybe Text
+    destinationName: Maybe Text
+    totalFee: HighPrecMoney
+    paymentStatus: RecoveryPaymentStatus
+    createdAt: UTCTime
+    deliveredAt: Maybe UTCTime
+
+  TowingListResp:
+    requests: "[TowingSummary]"
+    summary: Summary
+
+  TowingResp:
+    request: TowingSummary
+
+  TowingManageResp:
+    request: TowingSummary
+    orderResponse: Maybe CreateOrderResp # Pay online: the payment order, as the on-spot booking returns it
+
+  TowingFieldResp:
+    request: TowingSummary
+    photosAdded: Int
+
+  TowingPhotoView:
+    stage: Text
+    mediaFileId: Text
+    url: Maybe Text
+    content: Maybe Text # base64, as for the violation photos; Nothing when the photo can't be read
+    caption: Maybe Text
+    lat: Maybe Double
+    lon: Maybe Double
+    capturedBy: Text
+    capturedAt: UTCTime
+
+  TowingTimelineEntry:
+    label: Text
+    time: UTCTime
+
+  TowingFeeView:
+    towingFee: HighPrecMoney
+    parkingFine: HighPrecMoney
+    storageFeePerDay: HighPrecMoney
+    storageDays: Maybe Int # only while the fee is still running (Delivered and unpaid)
+    total: HighPrecMoney
+
+  TowingPaymentView:
+    status: RecoveryPaymentStatus
+    paymentOrderId: Maybe Text
+    cashReceivedBy: Maybe Text
+    cashReceivedAt: Maybe UTCTime
+    receiptNumber: Maybe Text
+    waivedBy: Maybe Text
+    waiveReason: Maybe Text
+
+  TowingReleaseView:
+    name: Text
+    idType: Maybe Text
+    relation: Maybe Text
+    phone: Maybe Text # masked to the last 4 characters
+    idNumber: Maybe Text # masked to the last 4 characters
+
+  TowingDetail:
+    request: TowingSummary
+    pickupLat: Maybe Double
+    pickupLon: Maybe Double
+    destinationLat: Maybe Double
+    destinationLon: Maybe Double
+    assignedBy: Maybe Text
+    agencyEntityId: Maybe Text
+    cancelReason: Maybe Text
+    fee: TowingFeeView
+    payment: TowingPaymentView
+    photoViews: "[TowingPhotoView]"
+    release: Maybe TowingReleaseView
+    timeline: "[TowingTimelineEntry]"
+    violation: Maybe ParkingViolation
+
   TicketServiceOccupancyResp:
     serviceId: Id TicketService
     name: Text
