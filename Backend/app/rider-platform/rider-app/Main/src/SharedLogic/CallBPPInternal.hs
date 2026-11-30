@@ -217,6 +217,8 @@ data FRFSBookingRatingReq = FRFSBookingRatingReq
     driverRating :: Maybe Int,
     fleetRating :: Maybe Int,
     feedbackDetails :: Maybe Text,
+    driverBadges :: Maybe [BadgeMetadata],
+    fleetBadges :: Maybe [Text],
     fleetNumber :: Maybe Text,
     gtfsId :: Maybe Text,
     merchantId :: Text

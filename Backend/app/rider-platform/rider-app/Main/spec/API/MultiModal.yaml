@@ -1,4 +1,5 @@
 imports:
+  FeedbackAnswer: Domain.Types.FeedbackForm
   PurchasedPassPayment: Domain.Types.PurchasedPassPayment
   Int64: Data.Int
   Journey: Domain.Types.Journey
@@ -271,6 +272,7 @@ types:
     legOrder: Int
     driverRating: Maybe Int
     fleetRating: Maybe Int
+    feedbackAnswers: Maybe [FeedbackAnswer]
 
   JourneyConfirmReq:
     journeyConfirmReqElements: "[JourneyConfirmReqElement]"

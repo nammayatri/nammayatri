@@ -14,9 +14,11 @@ import Tools.Beam.UtilsTH
 data FRFSBookingRatingT f = FRFSBookingRatingT
   { bookingId :: B.C f Data.Text.Text,
     createdAt :: B.C f Kernel.Prelude.UTCTime,
+    driverBadges :: B.C f (Kernel.Prelude.Maybe [Data.Text.Text]),
     driverId :: B.C f (Kernel.Prelude.Maybe Data.Text.Text),
     driverRatingValue :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     feedbackDetails :: B.C f (Kernel.Prelude.Maybe Data.Text.Text),
+    fleetBadges :: B.C f (Kernel.Prelude.Maybe [Data.Text.Text]),
     fleetNumber :: B.C f (Kernel.Prelude.Maybe Data.Text.Text),
     fleetRatingValue :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     gtfsId :: B.C f (Kernel.Prelude.Maybe Data.Text.Text),

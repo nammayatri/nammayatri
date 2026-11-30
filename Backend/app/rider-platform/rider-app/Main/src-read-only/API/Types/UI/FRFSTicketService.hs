@@ -14,6 +14,7 @@ import qualified Domain.Types.FRFSSearch
 import qualified Domain.Types.FRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingStatus
 import qualified Domain.Types.FRFSTicketStatus
+import qualified Domain.Types.FeedbackForm
 import qualified Domain.Types.FleetOperatorTripAction
 import qualified Domain.Types.IntegratedBPPConfig
 import qualified Domain.Types.MerchantOperatingCity
@@ -54,7 +55,12 @@ data BookingFeedbackReq = BookingFeedbackReq {feedbackDetails :: Data.Text.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data BookingRatingReq = BookingRatingReq {driverRating :: Data.Maybe.Maybe Kernel.Prelude.Int, feedbackDetails :: Data.Maybe.Maybe Data.Text.Text, fleetRating :: Data.Maybe.Maybe Kernel.Prelude.Int}
+data BookingRatingReq = BookingRatingReq
+  { driverRating :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    feedbackAnswers :: Data.Maybe.Maybe [Domain.Types.FeedbackForm.FeedbackAnswer],
+    feedbackDetails :: Data.Maybe.Maybe Data.Text.Text,
+    fleetRating :: Data.Maybe.Maybe Kernel.Prelude.Int
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

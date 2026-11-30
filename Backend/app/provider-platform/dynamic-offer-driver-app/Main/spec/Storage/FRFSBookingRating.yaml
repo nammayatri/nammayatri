@@ -17,6 +17,8 @@ FRFSBookingRating:
     driverRatingValue : Maybe Int
     fleetRatingValue : Maybe Int
     feedbackDetails : Maybe Text
+    driverBadges : Maybe [Text]
+    fleetBadges : Maybe [Text]
     createdAt : UTCTime
     updatedAt : UTCTime
     merchantId : Maybe (Id Merchant)
@@ -37,7 +39,7 @@ FRFSBookingRating:
 
     updateRating:
       kvFunction: updateOneWithKV
-      params: [driverRatingValue, fleetRatingValue, feedbackDetails, updatedAt]
+      params: [driverRatingValue, fleetRatingValue, feedbackDetails, driverBadges, fleetBadges, updatedAt]
       where:
         and: [id]
 

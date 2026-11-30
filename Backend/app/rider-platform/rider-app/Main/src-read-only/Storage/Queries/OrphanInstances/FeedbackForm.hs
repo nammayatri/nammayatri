@@ -29,6 +29,7 @@ instance FromTType' Beam.FeedbackForm Domain.Types.FeedbackForm.FeedbackForm whe
             questionTranslations = Kernel.Utils.JSON.valueToMaybe =<< questionTranslations,
             rating = rating,
             shouldDefault = shouldDefault,
+            travelMode = travelMode,
             merchantId = Kernel.Types.Id.Id <$> merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id <$> merchantOperatingCityId
           }
@@ -46,6 +47,7 @@ instance ToTType' Beam.FeedbackForm Domain.Types.FeedbackForm.FeedbackForm where
         Beam.questionTranslations = Data.Aeson.toJSON <$> questionTranslations,
         Beam.rating = rating,
         Beam.shouldDefault = shouldDefault,
+        Beam.travelMode = travelMode,
         Beam.merchantId = Kernel.Types.Id.getId <$> merchantId,
         Beam.merchantOperatingCityId = Kernel.Types.Id.getId <$> merchantOperatingCityId
       }

@@ -19,6 +19,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text
 import qualified Data.Time as Time
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import qualified Domain.Action.UI.Feedback as DFeedback
 import qualified Domain.Action.UI.Person as Fields
 import Domain.Types.BecknConfig
 import qualified Domain.Types.BookingCancellationReason as DBCR
@@ -36,6 +37,7 @@ import qualified Domain.Types.FRFSTicketBookingPayment as DFRFSTicketBookingPaym
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import qualified Domain.Types.FRFSVehicleServiceTier as Fields
+import qualified Domain.Types.FeedbackForm as DFF
 import qualified Domain.Types.FleetOperatorTripAction as FOTripAction
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Journey as DJourney
@@ -129,12 +131,14 @@ import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.PTCircuitBreaker as PTCircuitBreaker
 import qualified SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper as SeatHold
 import qualified SharedLogic.SharedCab as SharedCab
+import qualified SharedLogic.SharedCab.LegState as SharedCabLeg
 import qualified SharedLogic.SharedRoute.Knobs as SharedRouteKnobs
 import qualified SharedLogic.SharedRoute.Passenger as SharedRoutePassenger
 import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
 import qualified Storage.CachedQueries.FRFSVehicleServiceTier as CQFRFSVehicleServiceTier
+import qualified Storage.CachedQueries.FeedbackForm as CQFF
 import qualified Storage.CachedQueries.IntegratedBPPConfig as CQIBC
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -1677,6 +1681,9 @@ postFrfsBookingFeedback (mbPersonId, merchantId) bookingId req = do
         FRFSTicketService.BookingRating ratingReq -> (Nothing, ratingReq.feedbackDetails, ratingReq.driverRating, ratingReq.fleetRating)
   whenJust mbDriverRating $ \v -> unless (v >= 1 && v <= 5) $ throwError (InvalidRequest "Driver rating value should be between 1 and 5")
   whenJust mbFleetRating $ \v -> unless (v >= 1 && v <= 5) $ throwError (InvalidRequest "Fleet rating value should be between 1 and 5")
+  (mbDriverBadges, mbFleetBadges) <- case req of
+    FRFSTicketService.BookingRating ratingReq -> resolveChipBadges booking mbDriverRating mbFleetRating (fromMaybe [] ratingReq.feedbackAnswers)
+    _ -> pure (Nothing, Nothing)
 
   existingFeedback <- QFRFSTicketBookingFeedback.findByBookingId bookingId
   case existingFeedback of
@@ -1710,7 +1717,7 @@ postFrfsBookingFeedback (mbPersonId, merchantId) bookingId req = do
     -- The rider's feedback row is already durably written above. A BPP outage must not turn
     -- that success into an error response, so failures here are logged and swallowed.
     FRFSTicketService.BookingRating ratingReq ->
-      withTryCatch "forwardShuttleRating" (forwardShuttleRating merchant booking ratingReq)
+      withTryCatch "forwardShuttleRating" (forwardShuttleRating merchant booking ratingReq mbDriverBadges mbFleetBadges)
         >>= \case
           Right _ -> pure ()
           Left err -> logError $ "Error forwarding shuttle driver rating to BPP: " <> show err
@@ -1721,18 +1728,20 @@ postFrfsBookingFeedback (mbPersonId, merchantId) bookingId req = do
 -- | Forward a shuttle driver rating to dynamic-offer-driver-app (BPP) so it can update the
 -- driver's DriverStats and the bus/fleet aggregate. The two are independent: a booking with no
 -- recorded driver still forwards its bus rating, and only the driver half is dropped.
-forwardShuttleRating :: Merchant.Merchant -> DFRFSTicketBooking.FRFSTicketBooking -> FRFSTicketService.BookingRatingReq -> Environment.Flow ()
-forwardShuttleRating merchant booking ratingReq =
-  when (isJust ratingReq.driverRating || isJust ratingReq.fleetRating) $ do
+forwardShuttleRating :: Merchant.Merchant -> DFRFSTicketBooking.FRFSTicketBooking -> FRFSTicketService.BookingRatingReq -> Maybe [CallBPPInternal.BadgeMetadata] -> Maybe [Text] -> Environment.Flow ()
+forwardShuttleRating merchant booking ratingReq mbDriverBadges mbFleetBadges =
+  when (isJust ratingReq.driverRating || isJust ratingReq.fleetRating || isJust mbDriverBadges || isJust mbFleetBadges) $ do
     mbGtfsId <- fmap (.feedKey) <$> CQIBC.findById booking.integratedBppConfigId
     let mbFleetNumber = booking.finalBoardedVehicleNumber <|> booking.vehicleNumber
         mbDriverRating = if isJust booking.driverId then ratingReq.driverRating else Nothing
         mbFleetRating = if isJust mbFleetNumber && isJust mbGtfsId then ratingReq.fleetRating else Nothing
+        mbDriverBadgesToSend = if isJust booking.driverId then mbDriverBadges else Nothing
+        mbFleetBadgesToSend = if isJust mbFleetNumber && isJust mbGtfsId then mbFleetBadges else Nothing
     when (isJust ratingReq.driverRating && isNothing mbDriverRating) $
       logWarning $ "FRFS rating: booking " <> booking.id.getId <> " has no driverId; dropping the driver rating."
     when (isJust ratingReq.fleetRating && isNothing mbFleetRating) $
       logWarning $ "FRFS rating: booking " <> booking.id.getId <> " has no boarded vehicle or gtfsId; dropping the fleet rating."
-    when (isJust mbDriverRating || isJust mbFleetRating) $ do
+    when (isJust mbDriverRating || isJust mbFleetRating || isJust mbDriverBadgesToSend || isJust mbFleetBadgesToSend) $ do
       let ratingBppReq =
             CallBPPInternal.FRFSBookingRatingReq
               { bookingId = booking.id.getId,
@@ -1740,11 +1749,39 @@ forwardShuttleRating merchant booking ratingReq =
                 driverRating = mbDriverRating,
                 fleetRating = mbFleetRating,
                 feedbackDetails = ratingReq.feedbackDetails,
+                driverBadges = mbDriverBadgesToSend,
+                fleetBadges = mbFleetBadgesToSend,
                 fleetNumber = mbFleetNumber,
                 gtfsId = mbGtfsId,
                 merchantId = merchant.driverOfferMerchantId
               }
       void $ CallBPPInternal.sendFrfsBookingRating merchant.driverOfferApiKey merchant.driverOfferBaseUrl ratingBppReq
+
+-- | Chips the rider picked, kept only when the question belongs to the booking's travel mode and to
+-- the star value given for its category, and the key is one of that question's badges; split by category.
+-- A category with no star in this request keeps no chips, since chip questions are shown per star value.
+-- Driver chips carry their English text like ride-hailing's, since the driver profile shows it.
+resolveChipBadges :: DFRFSTicketBooking.FRFSTicketBooking -> Maybe Int -> Maybe Int -> [DFF.FeedbackAnswer] -> Environment.Flow (Maybe [CallBPPInternal.BadgeMetadata], Maybe [Text])
+resolveChipBadges booking mbDriverRating mbFleetRating answers
+  | null answers = pure (Nothing, Nothing)
+  | otherwise = do
+    rows <- CQFF.findAllFeedbackByMerchantOpCityId booking.merchantOperatingCityId
+    let travelMode = SharedCabLeg.sharedCabLegMode booking.serviceTierType (JMTypes.castCategoryToMode booking.vehicleType)
+        modeRows = filter (\row -> row.travelMode == Just travelMode) rows
+        matchesRating mbRating row = maybe False (\stars -> isNothing row.rating || row.rating == Just stars) mbRating
+        chipsFor category mbRating =
+          nubBy
+            (\chip otherChip -> chip.badgeKey == otherChip.badgeKey)
+            [ chip
+              | answer <- answers,
+                row <- modeRows,
+                row.id.getId == answer.questionId,
+                row.categoryName == category,
+                matchesRating mbRating row,
+                chip <- mapMaybe (DFeedback.findByBadgeKey answer.answer) (fromMaybe [] row.badges)
+            ]
+        nonEmptyChips chips = if null chips then Nothing else Just chips
+    pure (nonEmptyChips (chipsFor DFF.DRIVER mbDriverRating), nonEmptyChips (map (.badgeKey) (chipsFor DFF.VEHICLE mbFleetRating)))
 
 getFrfsBookingRating ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
