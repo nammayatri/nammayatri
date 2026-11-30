@@ -30,6 +30,7 @@ module Lib.Finance.Reconciliation.Types
     Lifecycle (..),
     SourceRecord (..),
     TargetRecord (..),
+    entryMeta,
 
     -- * Recipe knobs
     ChunkPlan (..),
@@ -39,6 +40,7 @@ module Lib.Finance.Reconciliation.Types
   )
 where
 
+import Control.Applicative ((<|>))
 import Data.Aeson (eitherDecode, encode)
 import qualified Data.Aeson as A
 import qualified Data.Text as T
@@ -245,6 +247,16 @@ data TargetRecord = TargetRecord
     tgtTransactionDate :: Maybe UTCTime
   }
   deriving (Show)
+
+-- | The meta saved on a source's entry: the source's own plus its target's, so
+--   the dashboard can show both sides (e.g. the ledger entry's type next to the
+--   ride's fare). The source wins when both carry the same key; with no target
+--   it is the source's alone. The run and the sweep both use it, so an entry
+--   matched later by the sweep carries the same fields.
+entryMeta :: SourceRecord -> Maybe TargetRecord -> Maybe A.Value
+entryMeta s mbTgt = case (s.srcMeta, mbTgt >>= (.tgtMeta)) of
+  (Just (A.Object src), Just (A.Object tgt)) -> Just (A.Object (src <> tgt))
+  (src, tgt) -> src <|> tgt
 
 -- ─── Recipe knobs ──────────────────────────────────────────────────────────
 
