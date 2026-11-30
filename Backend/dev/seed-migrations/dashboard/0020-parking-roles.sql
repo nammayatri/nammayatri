@@ -1,17 +1,20 @@
--- Parking operators: capabilities, cluster (TICKET_PLACE) scoping and three roles.
+-- Parking operators: capabilities, cluster (TICKET_PLACE) scoping and three roles. A cluster is a Parking ticket place and
+-- its zones are its time-window services, run through the generic ticket dashboard routes.
 --
--- City level (no resource_type): every cluster, city-wide revenue. Cluster staff never get these.
--- Cluster level (resource_type TICKET_PLACE): every endpoint under /parking/clusters/{clusterId}/. The dashboard
--- gate reads the id after the "clusters" path segment and checks it against person_resource_access
+-- City level (no resource_type): the city's clusters (GET /ticket/places?placeType=Parking) and city revenue. Cluster staff never get these.
+-- Cluster level (resource_type TICKET_PLACE): /ticket/places/{placeId}/... and /ticketdashboard/ticketplace/{id}/info. The dashboard
+-- gate reads the id after the "places" (or "ticketplace") path segment and checks it against person_resource_access
 -- (no rows for the person = whole city; assign clusters with /person/{personId}/assignResourceAccess).
+-- Creating a cluster, editing it and taking it live or back to draft are saves through /ticketdashboard/ticketplace/update
+-- (parking_cluster.write, city-level: that route has no place id in its path).
 --
--- The capability_endpoint rows are also emitted by the generator (migrations-read-only/dashboard/API_AppManagement_Parking.sql,
+-- The generator also emits capability_endpoint rows for the new routes (migrations-read-only/dashboard/API_AppManagement_Tickets.sql,
 -- ON CONFLICT DO NOTHING); they are inserted here first so they carry the binding.
 
 INSERT INTO atlas_dashboard.capability (id, domain, description, is_system) VALUES
     ('city-operations.parking.read', 'city-operations', 'See every parking cluster and the city''s parking revenue', false),
     ('city-operations.parking_cluster.read', 'city-operations', 'See a parking cluster and its zones'' occupancy', false),
-    ('city-operations.parking_cluster.write', 'city-operations', 'Take a parking cluster live or back to draft', false),
+    ('city-operations.parking_cluster.write', 'city-operations', 'Create a parking cluster, edit it, take it live or back to draft', false),
     ('city-operations.parking_revenue.read', 'city-operations', 'See a parking cluster''s revenue', false),
     ('city-operations.parking_marshal.execute', 'city-operations', 'Check parking tickets and take cash bookings in a cluster', false),
     ('city-operations.parking_bookings.read', 'city-operations', 'See the bookings of a parking cluster, by date, with the vehicle and the customer', false),
@@ -20,23 +23,21 @@ ON CONFLICT (id) DO NOTHING;
 
 UPDATE atlas_dashboard.capability
    SET resource_type = 'TICKET_PLACE'
- WHERE id IN ('city-operations.parking_cluster.read', 'city-operations.parking_cluster.write',
-              'city-operations.parking_revenue.read', 'city-operations.parking_marshal.execute', 'city-operations.parking_bookings.read',
-              'city-operations.parking_cluster_details.read');
+ WHERE id IN ('city-operations.parking_cluster.read', 'city-operations.parking_revenue.read', 'city-operations.parking_marshal.execute',
+              'city-operations.parking_bookings.read', 'city-operations.parking_cluster_details.read');
 
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id, resource_id_param) VALUES
-    ('city-operations.parking_cluster.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PARKING/GET_PARKING_CLUSTER', 'param:clusters'),
-    ('city-operations.parking_cluster.write', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PARKING/SET_PARKING_CLUSTER_STATUS', 'param:clusters'),
-    ('city-operations.parking_cluster.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PARKING/GET_PARKING_OCCUPANCY', 'param:clusters'),
-    ('city-operations.parking_revenue.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PARKING/GET_PARKING_CLUSTER_REVENUE', 'param:clusters'),
-    ('city-operations.parking_marshal.execute', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PARKING/VERIFY_PARKING_TICKET', 'param:clusters'),
-    ('city-operations.parking_marshal.execute', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PARKING/CASH_BOOK_PARKING', 'param:clusters'),
+    ('city-operations.parking.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACES', NULL),
+    ('city-operations.parking.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_CITY_REVENUE', NULL),
+    ('city-operations.parking_cluster.write', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKETS_TICKETDASHBOARD_TICKETPLACE_UPDATE', NULL),
+    ('city-operations.parking_cluster.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKETS_TICKETDASHBOARD_TICKETPLACE_INFO', 'param:ticketplace'),
+    ('city-operations.parking_cluster.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_SERVICE_OCCUPANCY', 'param:places'),
+    ('city-operations.parking_revenue.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_REVENUE', 'param:places'),
+    ('city-operations.parking_marshal.execute', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_BOOKINGS_VERIFY_V2', NULL), -- any cluster's ticket
+    ('city-operations.parking_marshal.execute', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACES_DIRECT_BOOK', 'param:places'),
     -- The ticket-place bookings route is shared with every other ticket place; this capability scopes a parking person to their
     -- own clusters by the place id in /ticket/places/{placeId}/bookings/list. Holders of ticket_booking.read are not affected.
     ('city-operations.parking_bookings.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_BOOKINGS', 'param:places'),
-    -- The place editor's read route, scoped like the cluster routes: a person with assigned clusters reads only those (the id is the
-    -- segment after "ticketplace" in /ticketdashboard/ticketplace/{id}/info), a person with none reads any cluster of their merchant and city.
-    -- The shared ticket_place.read capability, held by ticket-dashboard users and the city manager, is not touched.
     ('city-operations.parking_cluster_details.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKETS_TICKETDASHBOARD_TICKETPLACE_INFO', 'param:ticketplace')
 ON CONFLICT (capability_id, server_name, endpoint_id) DO UPDATE SET resource_id_param = EXCLUDED.resource_id_param;
 

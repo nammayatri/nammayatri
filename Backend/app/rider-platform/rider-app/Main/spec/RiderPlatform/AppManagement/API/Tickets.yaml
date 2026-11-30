@@ -29,6 +29,13 @@ imports:
   BookingStatus: Domain.Types.TicketBooking
   PaymentMethod: Domain.Types.TicketBooking
   Summary: Dashboard.Common
+  PlaceType: Domain.Types.TicketPlace
+  Day: Data.Time
+  UTCTime: Kernel.Prelude
+  HighPrecMoney: Kernel.Types.Common
+  BusinessHour: Domain.Types.BusinessHour
+  ServiceCategory: Domain.Types.ServiceCategory
+  ServicePeopleCategory: Domain.Types.ServicePeopleCategory
 
 importPackageOverrides:
   API.Types.UI.TicketService: "rider-app"
@@ -39,11 +46,17 @@ importPackageOverrides:
   Domain.Types.TicketMerchantDetails: "rider-app"
   Domain.Types.MerchantOnboarding: "rider-app"
   Domain.Types.TicketDashboard: "rider-app"
+  Domain.Types.BusinessHour: "rider-app"
+  Domain.Types.ServiceCategory: "rider-app"
+  Domain.Types.ServicePeopleCategory: "rider-app"
 
 
 module: Tickets
 apiPrefix: ""
 
+# Time-window services (parking zones) are run by place staff through the place-scoped routes below
+# (/ticket/places/{placeId}/...): capabilities with resource_type TICKET_PLACE are bound to the segment after "places"
+# (dev/seed-migrations/dashboard/0020-parking-roles.sql), and handlers check the service belongs to that place.
 apis:
   - POST: # VerifyBookingDetailsAPI
       endpoint: /tickets/{personServiceId}/{ticketBookingShortId}/verify
@@ -262,6 +275,8 @@ apis:
       endpoint: /ticket/places
       name: GetTicketPlaces
       auth: ApiAuthV2
+      query:
+        - placeType: PlaceType # set: every place of that type in this city, drafts included (staff list); unset: unchanged
       response:
         type: "[TicketPlace]"
 
@@ -350,7 +365,82 @@ apis:
       response:
         type: TicketPlaceBookingList
 
+  - GET:
+      endpoint: /ticket/places/{placeId}/services/{serviceId}/occupancy
+      name: GetTicketServiceOccupancy
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        serviceId: Id TicketService
+      response:
+        type: TicketServiceOccupancyResp
+      migrate:
+        capability: city-operations.parking_cluster.read
+
+  - GET:
+      endpoint: /ticket/places/{placeId}/revenue
+      name: GetTicketPlaceRevenue
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      mandatoryQuery:
+        from: Day # visit dates, city-local, inclusive; at most 31 days
+        to: Day
+      response:
+        type: "[TicketServiceRevenue]"
+      migrate:
+        capability: city-operations.parking_revenue.read
+
+  - GET:
+      endpoint: /ticket/revenue
+      name: GetTicketCityRevenue
+      auth: ApiAuthV2
+      query:
+        - placeType: PlaceType
+      mandatoryQuery:
+        from: Day
+        to: Day
+      response:
+        type: "[TicketServiceRevenue]"
+      migrate:
+        capability: city-operations.parking.read
+
 types:
+  TicketServiceOccupancyResp:
+    serviceId: Id TicketService
+    name: Text
+    vehicleTypes: "[TicketCategoryOccupancy]"
+    stays: "[TicketServiceStay]" # time windows covering now
+
+  TicketCategoryOccupancy:
+    categoryId: Id ServiceCategory
+    name: Text
+    capacity: Maybe Int
+    occupiedNow: Int # paid stays covering now
+    heldUnpaid: Int # unpaid bookings still inside their hold
+    businessHourId: Id BusinessHour # with categoryId and peopleCategoryId: what a directBook request needs
+    peopleCategoryId: Id ServicePeopleCategory
+
+  TicketServiceStay:
+    bookingServiceId: Id TicketBookingService # the original booking
+    categoryId: Maybe (Id ServiceCategory)
+    vehicleNumber: Text
+    startTime: UTCTime
+    endTime: UTCTime # includes paid extensions
+    amountPaid: HighPrecMoney
+    paymentMethod: Maybe PaymentMethod
+    verificationCount: Int
+
+  TicketServiceRevenue:
+    serviceId: Id TicketService
+    name: Text
+    placeId: Id TicketPlace
+    paidBookings: Int # original bookings
+    paidExtensions: Int
+    onlineAmount: HighPrecMoney
+    cashAmount: HighPrecMoney
+    totalAmount: HighPrecMoney
+
   SendVerifyOtpReq:
     - mobileNumber: Text
     - mobileCountryCode: Text
@@ -393,3 +483,4 @@ types:
     - orgName: Maybe Text
     - pan: Maybe Text
     - state: Maybe Text
+
