@@ -83,16 +83,20 @@ const DRIVER = {
     DRIVER_ASSIGNMENT: ['Votre offre a été acceptée', 'Rejoignez le passager au point de départ.'],
     REGISTRATION_APPROVED: ['Dossier accepté', 'Vous pouvez commencer à travailler.'],
     REGISTRATION_REFUSED: ['Dossier refusé', 'Ouvrez l’application pour voir pourquoi.'],
+    // A request is waiting (2026-11-30). No place or price on a lock screen.
+    NEW_RIDE_AVAILABLE: ['Nouvelle demande de course', 'Ouvrez Mova pour la voir.'],
   },
   ar: {
     DRIVER_ASSIGNMENT: ['تم قبول عرضك', 'التحق بالراكب في نقطة الانطلاق.'],
     REGISTRATION_APPROVED: ['تمت الموافقة على الملف', 'يمكنك البدء في العمل.'],
     REGISTRATION_REFUSED: ['تم رفض الملف', 'افتح التطبيق لمعرفة السبب.'],
+    NEW_RIDE_AVAILABLE: ['طلب رحلة جديد', 'افتح Mova لرؤيته.'],
   },
   en: {
     DRIVER_ASSIGNMENT: ['Your offer was accepted', 'Meet the passenger at the pickup point.'],
     REGISTRATION_APPROVED: ['Application approved', 'You can start working.'],
     REGISTRATION_REFUSED: ['Application refused', 'Open the app to see why.'],
+    NEW_RIDE_AVAILABLE: ['New ride request', 'Open Mova to see it.'],
   },
 };
 
@@ -199,7 +203,7 @@ function apnsSession(host) {
   return session;
 }
 
-function apnsSend(cfg, device, payload) {
+function apnsSend(cfg, device, payload, collapseId) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (result) => {
@@ -219,6 +223,8 @@ function apnsSend(cfg, device, payload) {
         'apns-topic': cfg.topic,
         'apns-push-type': 'alert',
         'apns-priority': '10',
+        // One slot for « a request is waiting »: the next replaces it on the lock screen.
+        ...(collapseId ? { 'apns-collapse-id': collapseId } : {}),
         // Ten minutes. "Your driver has arrived" delivered an hour late, when
         // the phone comes back into coverage, is worse than never.
         'apns-expiration': String(Math.floor(Date.now() / 1000) + 600),
@@ -304,7 +310,7 @@ async function appleNotify(side, ios, type) {
     aps: { alert: { title: text[0], body: text[1] }, sound: 'default' },
     // What the app's handler reads when the notification is opened.
     type,
-  });
+  }, type === 'NEW_RIDE_AVAILABLE' ? 'new-ride-request' : undefined);
   console.log(
     `[push] ios ${side} ${type} ${ios.lang} ${tail} -> apns ${result.status} ${result.reason}`.trim(),
   );

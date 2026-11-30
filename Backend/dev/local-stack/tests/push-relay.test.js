@@ -130,6 +130,15 @@ const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1', () =
   const payload = apnsSeen && JSON.parse(apnsSeen.body);
   ok(payload && payload.aps.alert.title === 'تم قبول عرضك', 'Arabic DRIVER title', payload && payload.aps.alert.title);
   ok(payload && payload.type === 'DRIVER_ASSIGNMENT', 'type carried for the app');
+  ok(!h['apns-collapse-id'], 'no collapse id for an ordinary alert');
+
+  // A request waiting (2026-11-30): shown to a driver, in his language, one slot.
+  r = await post(port, `/push/driver${P}`, android(`apns:fr:${hex}`, 'NEW_RIDE_AVAILABLE'), 'Bearer g');
+  ok(r.status === 200 && JSON.parse(apnsSeen.body).aps.alert.title === 'Nouvelle demande de course',
+    'driver NEW_RIDE_AVAILABLE -> French alert', r.body);
+  ok(apnsSeen.headers['apns-collapse-id'] === 'new-ride-request', 'requests share one slot (apns-collapse-id)');
+  r = await post(port, `/push/rider${P}`, android(`apns:fr:${hex}`, 'NEW_RIDE_AVAILABLE'), 'Bearer g');
+  ok(r.status === 200 && JSON.parse(r.body).name.startsWith('relay/silent'), 'a rider is never told (silent)', r.body);
 
   // The provider token must verify against the public half of the key.
   const [head, claims, sig] = String(h && h.authorization).replace(/^bearer /, '').split('.');

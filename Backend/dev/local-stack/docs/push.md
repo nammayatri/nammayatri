@@ -145,3 +145,19 @@ Rollback: replace `http://localhost:8030/push/{rider,driver}/` with
 `https://fcm.googleapis.com/` in both tables, drop the two cache keys, restart
 `ny-rider ny-driver`. The pre-switch values are in
 `backups/fcm-url-pre-relay-20260916T102737Z.txt` on the server.
+
+### A request waiting: `NEW_RIDE_AVAILABLE` — 2026-11-30
+
+The driver backend pushes this to every online driver near a search the moment it is made (measured on the
+owner's phone: data-only, English text, a fare in rupees, so **never shown as it comes**). The app treats it as
+a known type since the 2026-11-30 build and draws its own words (« Nouvelle demande de course »), with no
+place or price; the relay's iPhone words carry the same line (`DRIVER` table, one `apns-collapse-id`
+`new-ride-request` so the next request replaces it). Test: `tests/push-relay.test.js` (a driver is told, a rider
+is silent, one slot).
+
+- **Not proven on a phone with the screen locked.** FCM accepts every send (relay `fcm 200`) and Android hands it
+  to the app (`c2dm.intent.RECEIVE`), but in the 2026-11-30 test no line of the app's JavaScript saw it after the
+  14:29 build, although it did at 14:23 on the build before. Cause not found (not the notification code: tried
+  without it). Re-test on the next store build before relying on it.
+- **One device token per driver on the server.** The backend keeps the last token it was given; a driver signed in
+  on two phones is alerted on the one that synced last.
