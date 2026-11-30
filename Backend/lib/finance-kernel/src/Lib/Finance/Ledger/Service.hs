@@ -1276,7 +1276,7 @@ payoutEligibility ::
 payoutEligibility withEntries alwaysRedeemableRefs accountId walletBalance cutoff now = do
   unsettledAbove <- findUnsettledByAccountAfterTime accountId cutoff now
   redeemableBelow <- if withEntries then findUnsettledByAccountBeforeTime accountId cutoff else pure []
-  let (redeemableAbove, heldAbove) = partition (\e -> e.referenceType `elem` alwaysRedeemableRefs) unsettledAbove
+  let (redeemableAbove, heldAbove) = partition (\e -> e.referenceType `elem` alwaysRedeemableRefs || (entryNetForAccount accountId e < 0 && e.settlementStatus /= Just EXTERNAL_PENDING)) unsettledAbove
       netAbove = sum (map (entryNetForAccount accountId) heldAbove)
       nonRedeemableBalance = max 0 (min walletBalance netAbove)
   pure
