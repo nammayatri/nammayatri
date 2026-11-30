@@ -1745,6 +1745,7 @@ library
       Domain.Types.FleetRcDailyStats
       Domain.Types.FleetRouteAssociation
       Domain.Types.FRFSBookingRating
+      Domain.Types.FRFSFleetBadge
       Domain.Types.FRFSFleetStats
       Domain.Types.FullFarePolicyInterCityDetailsPerKmRateSection
       Domain.Types.FullFarePolicyProgressiveDetailsPerMinRateSection
@@ -1959,6 +1960,7 @@ library
       Storage.Beam.FleetRcDailyStats
       Storage.Beam.FleetRouteAssociation
       Storage.Beam.FRFSBookingRating
+      Storage.Beam.FRFSFleetBadge
       Storage.Beam.FRFSFleetStats
       Storage.Beam.FullFarePolicyInterCityDetailsPerKmRateSection
       Storage.Beam.FullFarePolicyProgressiveDetailsPerMinRateSection
@@ -2178,6 +2180,7 @@ library
       Storage.Queries.FleetRcDailyStats
       Storage.Queries.FleetRouteAssociation
       Storage.Queries.FRFSBookingRating
+      Storage.Queries.FRFSFleetBadge
       Storage.Queries.FRFSFleetStats
       Storage.Queries.FullFarePolicyInterCityDetailsPerKmRateSection
       Storage.Queries.FullFarePolicyProgressiveDetailsPerMinRateSection

@@ -6,6 +6,7 @@ module API.Types.RiderPlatform.Management.Endpoints.FeedbackForm where
 import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
+import qualified Domain.Types.Trip
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Types
 import qualified IssueManagement.Common
@@ -36,6 +37,7 @@ data Category
 
 data CreateFeedbackFormReq = CreateFeedbackFormReq
   { categoryName :: Category,
+    travelMode :: Kernel.Prelude.Maybe Domain.Types.Trip.MultimodalTravelMode,
     rating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     questionKey :: Kernel.Prelude.Text,
     shouldDefault :: Kernel.Prelude.Bool,
@@ -56,6 +58,7 @@ data CreateFeedbackFormRes = CreateFeedbackFormRes {feedbackFormId :: Kernel.Pre
 data FeedbackFormRes = FeedbackFormRes
   { id :: Kernel.Prelude.Text,
     categoryName :: Category,
+    travelMode :: Kernel.Prelude.Maybe Domain.Types.Trip.MultimodalTravelMode,
     rating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     questionKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     shouldDefault :: Kernel.Prelude.Bool,
@@ -70,6 +73,7 @@ data FeedbackFormRes = FeedbackFormRes
 
 data UpdateFeedbackFormReq = UpdateFeedbackFormReq
   { categoryName :: Kernel.Prelude.Maybe Category,
+    travelMode :: Kernel.Prelude.Maybe Domain.Types.Trip.MultimodalTravelMode,
     rating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     questionKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     shouldDefault :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

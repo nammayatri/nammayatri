@@ -14,3 +14,9 @@ ALTER TABLE atlas_driver_offer_bpp.frfs_booking_rating ADD COLUMN merchant_opera
 ALTER TABLE atlas_driver_offer_bpp.frfs_booking_rating ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_driver_offer_bpp.frfs_booking_rating ADD PRIMARY KEY ( id);
 CREATE INDEX CONCURRENTLY frfs_booking_rating_idx_booking_id ON atlas_driver_offer_bpp.frfs_booking_rating USING btree (booking_id);
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.frfs_booking_rating ADD COLUMN fleet_badges text[] ;
+ALTER TABLE atlas_driver_offer_bpp.frfs_booking_rating ADD COLUMN driver_badges text[] ;

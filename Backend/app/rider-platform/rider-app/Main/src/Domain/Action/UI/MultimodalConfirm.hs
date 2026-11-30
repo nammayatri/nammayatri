@@ -77,6 +77,7 @@ import Data.Time.Format.ISO8601 (iso8601ParseM, iso8601Show)
 import qualified Domain.Action.UI.BBPS as BBPS
 import qualified Domain.Action.UI.Dispatcher as Dispatcher
 import qualified Domain.Action.UI.FRFSTicketService as FRFSTicketService
+import qualified Domain.Action.UI.Feedback as DFeedback
 import qualified Domain.Action.UI.ParkingBooking as ParkingBooking
 import qualified Domain.Action.UI.Pass as Pass
 import qualified Domain.Action.UI.Person as Fields
@@ -93,6 +94,7 @@ import qualified Domain.Types.FRFSTicketBookingFeedback as Fields
 import qualified Domain.Types.FRFSTicketBookingPayment as DFRFSTicketBookingPayment
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicketStatus
 import qualified Domain.Types.FRFSVehicleServiceTier as Fields
+import qualified Domain.Types.FeedbackForm as DFeedbackForm
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Journey
 import qualified Domain.Types.JourneyFeedback as JFB
@@ -883,7 +885,7 @@ postMultimodalJourneyFeedback (mbPersonId, merchantId) journeyId journeyFeedback
             let mbRatingValue = legFeedback.rating <|> maybe Nothing (bool (Just 1) (Just 5)) legFeedback.isExperienceGood
             case (mbRide, mbRatingValue) of
               (Just ride, Just ratingValue) -> do
-                let feedbackReq = Rating.FeedbackReq {rideId = ride.id, rating = ratingValue, wasRideSafe = Nothing, shouldFavDriver = Nothing, wasOfferedAssistance = Nothing, feedbackDetails = journeyFeedbackForm.additionalFeedBack, mbAudio = Nothing, feedbackAnswers = Nothing}
+                let feedbackReq = Rating.FeedbackReq {rideId = ride.id, rating = ratingValue, wasRideSafe = Nothing, shouldFavDriver = Nothing, wasOfferedAssistance = Nothing, feedbackDetails = journeyFeedbackForm.additionalFeedBack, mbAudio = Nothing, feedbackAnswers = map (\(legAnswer :: DFeedbackForm.FeedbackAnswer) -> DFeedback.FeedbackAnswer {questionId = legAnswer.questionId, answer = legAnswer.answer}) <$> legFeedback.feedbackAnswers}
                 withTryCatch "processRating:postFeedbackJourney" (Rating.processRating (riderId, merchantId) feedbackReq)
                   >>= \case
                     Right _ -> pure ()
@@ -904,7 +906,7 @@ postMultimodalJourneyFeedback (mbPersonId, merchantId) journeyId journeyFeedback
       mbBooking <- maybe (pure Nothing) (QFRFSTicketBooking.findBySearchId . Id) journeyLeg.legSearchId
       case mbBooking of
         Just booking -> do
-          withTryCatch "postFrfsBookingFeedback:postFeedbackJourney" (FRFSTicketService.postFrfsBookingFeedback (mbPersonId, merchantId) booking.id (mkFrfsFeedbackReq legFeedback))
+          withTryCatch "postFrfsBookingFeedback:postFeedbackJourney" (FRFSTicketService.postFrfsBookingFeedback (mbPersonId, merchantId) booking.id (mkFrfsFeedbackReq journeyFeedbackForm.additionalFeedBack legFeedback))
             >>= \case
               Right _ -> pure ()
               Left err -> do
@@ -912,16 +914,21 @@ postMultimodalJourneyFeedback (mbPersonId, merchantId) journeyId journeyFeedback
                 pure ()
         _ -> pure ()
 
-mkFrfsFeedbackReq :: ApiTypes.RateMultiModelTravelModes -> FRFSTicketService.FRFSBookingFeedbackReq
-mkFrfsFeedbackReq legFeedback = do
-  let mbFeedbackDetails = (\isGood -> if isGood then "Good Experience" else "Bad Experience") <$> legFeedback.isExperienceGood
-  if isJust legFeedback.driverRating || isJust legFeedback.fleetRating
+mkFrfsFeedbackReq :: Maybe Text -> ApiTypes.RateMultiModelTravelModes -> FRFSTicketService.FRFSBookingFeedbackReq
+mkFrfsFeedbackReq mbComment legFeedback = do
+  let mbExperience = (\isGood -> if isGood then "Good Experience" else "Bad Experience") <$> legFeedback.isExperienceGood
+      mbRiderComment = mfilter (not . T.null . T.strip) mbComment
+      mbFeedbackDetails = case (mbExperience, mbRiderComment) of
+        (Just experience, Just riderComment) -> Just (experience <> ": " <> riderComment)
+        _ -> mbRiderComment <|> mbExperience
+  if isJust legFeedback.driverRating || isJust legFeedback.fleetRating || maybe False (not . null) legFeedback.feedbackAnswers
     then
       FRFSTicketService.BookingRating
         FRFSTicketService.BookingRatingReq
           { driverRating = legFeedback.driverRating,
             fleetRating = legFeedback.fleetRating,
-            feedbackDetails = mbFeedbackDetails
+            feedbackDetails = mbFeedbackDetails,
+            feedbackAnswers = legFeedback.feedbackAnswers
           }
     else
       FRFSTicketService.BookingFeedback
@@ -963,7 +970,8 @@ getMultimodalFeedback (mbPersonId, _) journeyId = do
             travelMode = Just journeyLeg.mode,
             rating = Nothing,
             driverRating = mbFeedback >>= (.driverRating),
-            fleetRating = mbFeedback >>= (.fleetRating)
+            fleetRating = mbFeedback >>= (.fleetRating),
+            feedbackAnswers = Nothing
           }
 
 getMultimodalUserPreferences ::
