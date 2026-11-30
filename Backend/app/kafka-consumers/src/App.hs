@@ -117,8 +117,8 @@ startKafkaTransport flowRt appEnv = do
       kc <- KafkaFlow.newFleetAnalyticsKafkaConsumer appEnv
       KafkaFlow.runPerEventCommit flowRt appEnv kc FleetAnalyticsProcessor.processFleetAnalytics
     RIDE_EVENTS_CONSUMER -> do
-      kc <- KafkaFlow.newKafkaConsumer appEnv
-      KafkaFlow.runPerEvent flowRt appEnv kc $ \event _key ->
+      kc <- KafkaFlow.newRideEventsKafkaConsumer appEnv
+      KafkaFlow.runPerEventCommitWithRetry 5 flowRt appEnv kc $ \event _key ->
         RideEventsProcessor.processRideEnded event
     IJ_BEHAVIOR_TICK_CONSUMER -> do
       kc <- KafkaFlow.newKafkaConsumer appEnv
