@@ -4,9 +4,13 @@
 module API.Types.Dashboard.AppManagement.Endpoints.Tickets where
 
 import qualified "this" API.Types.UI.TicketService
+import qualified "shared-services" DashboardAlert.Domain.Types.DashboardAlert
+import qualified Data.ByteString.Lazy
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time
+import qualified Domain.Types.Alert.AlertRequestStatus
+import qualified Domain.Types.Alert.VehicleViolation
 import qualified "this" Domain.Types.BusinessHour
 import qualified "this" Domain.Types.MerchantOnboarding
 import qualified "this" Domain.Types.ServiceCategory
@@ -20,14 +24,65 @@ import qualified "this" Domain.Types.TicketService
 import qualified Domain.Types.TicketSubPlace
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Types
+import qualified "shared-services" IssueManagement.Common.UI.Issue
+import qualified "shared-services" IssueManagement.Domain.Types.MediaFile
+import qualified Kernel.External.Maps.Types
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
+import qualified Kernel.ServantMultipart
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
 import Servant.Client
+
+data ParkingViolation = ParkingViolation
+  { createdAt :: Kernel.Prelude.UTCTime,
+    currency :: Kernel.Types.Common.Currency,
+    fineAmount :: Kernel.Types.Common.HighPrecMoney,
+    id :: Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert,
+    location :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
+    mediaFileIds :: [Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile],
+    paidBookingServiceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService),
+    photos :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    placeId :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace,
+    reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    reportedBy :: Kernel.Prelude.Text,
+    reporterType :: DashboardAlert.Domain.Types.DashboardAlert.RequestorType,
+    serviceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService),
+    source :: Domain.Types.Alert.VehicleViolation.ViolationSource,
+    status :: Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus,
+    stayPaid :: Kernel.Prelude.Bool,
+    updatedAt :: Kernel.Prelude.UTCTime,
+    vehicleNumber :: Kernel.Prelude.Text,
+    vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    violationType :: Domain.Types.Alert.VehicleViolation.VehicleViolationType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingViolationReq = ParkingViolationReq
+  { location :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
+    mediaFileIds :: [Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile],
+    serviceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService),
+    vehicleNumber :: Kernel.Prelude.Text,
+    vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    violationType :: Domain.Types.Alert.VehicleViolation.VehicleViolationType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ParkingViolationReq where
+  hideSecrets = Kernel.Prelude.identity
+
+data ParkingViolationRespondReq = ParkingViolationRespondReq {reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text, status :: Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ParkingViolationRespondReq where
+  hideSecrets = Kernel.Prelude.identity
 
 data SendVerifyOtpReq = SendVerifyOtpReq {mobileNumber :: Kernel.Prelude.Text, mobileCountryCode :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -131,7 +186,7 @@ data TicketServiceStay = TicketServiceStay
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = (PostTicketsVerify :<|> (PostTicketsServices :<|> (GetTicketsPlaces :<|> (PostTicketsUpdate :<|> (PostTicketsBookingsCancel :<|> (PostTicketsServiceCancel :<|> (GetTicketsBookingDetails :<|> (PostTicketsTicketdashboardRegister :<|> (PostTicketsTicketdashboardLoginAuth :<|> (PostTicketsTicketdashboardLoginVerify :<|> (GetTicketsTicketdashboardAgreement :<|> (GetTicketsTicketdashboardUserInfo :<|> (GetTicketsTicketdashboardFile :<|> (PostTicketsTicketdashboardSendverifyotp :<|> (GetTicketsTicketdashboardTicketplaceInfo :<|> (PostTicketsTicketdashboardTicketplaceUpdate :<|> (GetTicketsTicketdashboardTicketplaces :<|> (GetTicketsTicketdashboardTicketplaceSubPlaces :<|> (PostTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> (GetTicketFleetVehicles :<|> (GetTicketFleetVehiclesV2 :<|> (PostTicketBookingsVerifyV2 :<|> (PostTicketPlacesBookHelper :<|> (GetTicketPlaces :<|> (GetTicketPlaceServices :<|> (GetTicketBookingDetails :<|> (GetTicketsDashboardBookingStatus :<|> (GetAllTicketBookings :<|> (PostTicketBookingCashCollect :<|> (PostTicketPlacesDirectBookHelper :<|> (GetTicketPlaceBookings :<|> (GetTicketServiceOccupancy :<|> (GetTicketPlaceRevenue :<|> GetTicketCityRevenue)))))))))))))))))))))))))))))))))
+type API = (PostTicketsVerify :<|> (PostTicketsServices :<|> (GetTicketsPlaces :<|> (PostTicketsUpdate :<|> (PostTicketsBookingsCancel :<|> (PostTicketsServiceCancel :<|> (GetTicketsBookingDetails :<|> (PostTicketsTicketdashboardRegister :<|> (PostTicketsTicketdashboardLoginAuth :<|> (PostTicketsTicketdashboardLoginVerify :<|> (GetTicketsTicketdashboardAgreement :<|> (GetTicketsTicketdashboardUserInfo :<|> (GetTicketsTicketdashboardFile :<|> (PostTicketsTicketdashboardSendverifyotp :<|> (GetTicketsTicketdashboardTicketplaceInfo :<|> (PostTicketsTicketdashboardTicketplaceUpdate :<|> (GetTicketsTicketdashboardTicketplaces :<|> (GetTicketsTicketdashboardTicketplaceSubPlaces :<|> (PostTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> (GetTicketFleetVehicles :<|> (GetTicketFleetVehiclesV2 :<|> (PostTicketBookingsVerifyV2 :<|> (PostTicketPlacesBookHelper :<|> (GetTicketPlaces :<|> (GetTicketPlaceServices :<|> (GetTicketBookingDetails :<|> (GetTicketsDashboardBookingStatus :<|> (GetAllTicketBookings :<|> (PostTicketBookingCashCollect :<|> (PostTicketPlacesDirectBookHelper :<|> (GetTicketPlaceBookings :<|> (GetTicketServiceOccupancy :<|> (GetTicketPlaceRevenue :<|> (GetTicketCityRevenue :<|> (PostTicketPlaceViolationMedia :<|> (PostTicketPlaceViolationsHelper :<|> (GetTicketPlaceViolations :<|> (GetTicketPlaceViolation :<|> (PostTicketPlaceViolationRespondHelper :<|> GetTicketCityViolations)))))))))))))))))))))))))))))))))))))))
 
 type PostTicketsVerify =
   "tickets"
@@ -597,6 +652,188 @@ type GetTicketCityRevenue =
               )
        )
 
+type PostTicketPlaceViolationMedia =
+  "ticket"
+    :> ( "places"
+           :> ( Capture
+                  "placeId"
+                  (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+                  :> ( "violations"
+                         :> ( "media"
+                                :> ( Kernel.ServantMultipart.MultipartForm
+                                       Kernel.ServantMultipart.Tmp
+                                       IssueManagement.Common.UI.Issue.IssueMediaUploadReq
+                                       :> Post
+                                            ('[JSON])
+                                            IssueManagement.Common.UI.Issue.IssueMediaUploadRes
+                                   )
+                            )
+                     )
+              )
+       )
+
+type PostTicketPlaceViolations =
+  "ticket"
+    :> ( "places"
+           :> ( Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+                  :> ( "violations"
+                         :> ( ReqBody
+                                ('[JSON])
+                                ParkingViolationReq
+                                :> Post ('[JSON]) ParkingViolation
+                            )
+                     )
+              )
+       )
+
+type PostTicketPlaceViolationsHelper =
+  "ticket"
+    :> ( "places"
+           :> ( Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+                  :> ( "violations"
+                         :> ( QueryParam
+                                "requestorId"
+                                Kernel.Prelude.Text
+                                :> (ReqBody ('[JSON]) ParkingViolationReq :> Post ('[JSON]) ParkingViolation)
+                            )
+                     )
+              )
+       )
+
+type GetTicketPlaceViolations =
+  "ticket"
+    :> ( "places"
+           :> ( Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+                  :> ( "violations"
+                         :> ( QueryParam
+                                "status"
+                                Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus
+                                :> ( QueryParam "from" Kernel.Prelude.UTCTime
+                                       :> ( QueryParam
+                                              "to"
+                                              Kernel.Prelude.UTCTime
+                                              :> ( QueryParam
+                                                     "serviceId"
+                                                     (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
+                                                     :> ( QueryParam
+                                                            "vehicleNumber"
+                                                            Kernel.Prelude.Text
+                                                            :> ( QueryParam
+                                                                   "violationType"
+                                                                   Domain.Types.Alert.VehicleViolation.VehicleViolationType
+                                                                   :> ( QueryParam
+                                                                          "limit"
+                                                                          Kernel.Prelude.Int
+                                                                          :> ( QueryParam
+                                                                                 "offset"
+                                                                                 Kernel.Prelude.Int
+                                                                                 :> Get
+                                                                                      ('[JSON])
+                                                                                      [ParkingViolation]
+                                                                             )
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
+
+type GetTicketPlaceViolation =
+  "ticket"
+    :> ( "places"
+           :> ( Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+                  :> ( "violations"
+                         :> ( Capture
+                                "violationId"
+                                (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert)
+                                :> Get ('[JSON]) ParkingViolation
+                            )
+                     )
+              )
+       )
+
+type PostTicketPlaceViolationRespond =
+  "ticket"
+    :> ( "places"
+           :> ( Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+                  :> ( "violations"
+                         :> ( Capture
+                                "violationId"
+                                (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert)
+                                :> ( "respond"
+                                       :> ( ReqBody
+                                              ('[JSON])
+                                              ParkingViolationRespondReq
+                                              :> Post
+                                                   ('[JSON])
+                                                   Kernel.Types.APISuccess.APISuccess
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
+
+type PostTicketPlaceViolationRespondHelper =
+  "ticket"
+    :> ( "places"
+           :> ( Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+                  :> ( "violations"
+                         :> ( Capture
+                                "violationId"
+                                (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert)
+                                :> ( "respond"
+                                       :> ( QueryParam
+                                              "requestorId"
+                                              Kernel.Prelude.Text
+                                              :> ( ReqBody
+                                                     ('[JSON])
+                                                     ParkingViolationRespondReq
+                                                     :> Post
+                                                          ('[JSON])
+                                                          Kernel.Types.APISuccess.APISuccess
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
+
+type GetTicketCityViolations =
+  "ticket"
+    :> ( "violations"
+           :> ( QueryParam "status" Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus
+                  :> ( QueryParam
+                         "from"
+                         Kernel.Prelude.UTCTime
+                         :> ( QueryParam "to" Kernel.Prelude.UTCTime
+                                :> ( QueryParam "vehicleNumber" Kernel.Prelude.Text
+                                       :> ( QueryParam
+                                              "violationType"
+                                              Domain.Types.Alert.VehicleViolation.VehicleViolationType
+                                              :> ( QueryParam
+                                                     "limit"
+                                                     Kernel.Prelude.Int
+                                                     :> ( QueryParam
+                                                            "offset"
+                                                            Kernel.Prelude.Int
+                                                            :> Get
+                                                                 ('[JSON])
+                                                                 [ParkingViolation]
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
+
 data TicketsAPIs = TicketsAPIs
   { postTicketsVerify :: (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> (Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient API.Types.UI.TicketService.TicketServiceVerificationResp)))),
     postTicketsServices :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Prelude.Maybe (Data.Time.Day) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace) -> EulerHS.Types.EulerClient [API.Types.UI.TicketService.TicketServiceResp]))),
@@ -631,13 +868,26 @@ data TicketsAPIs = TicketsAPIs
     getTicketPlaceBookings :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService) -> (Kernel.Prelude.Maybe (API.Types.UI.TicketService.ParkingEntryStatus) -> (Domain.Types.TicketBooking.BookingStatus -> EulerHS.Types.EulerClient API.Types.UI.TicketService.TicketPlaceBookingList)))))))),
     getTicketServiceOccupancy :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> EulerHS.Types.EulerClient TicketServiceOccupancyResp)),
     getTicketPlaceRevenue :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Data.Time.Day -> (Data.Time.Day -> EulerHS.Types.EulerClient [TicketServiceRevenue]))),
-    getTicketCityRevenue :: (Kernel.Prelude.Maybe (Domain.Types.TicketPlace.PlaceType) -> (Data.Time.Day -> (Data.Time.Day -> EulerHS.Types.EulerClient [TicketServiceRevenue])))
+    getTicketCityRevenue :: (Kernel.Prelude.Maybe (Domain.Types.TicketPlace.PlaceType) -> (Data.Time.Day -> (Data.Time.Day -> EulerHS.Types.EulerClient [TicketServiceRevenue]))),
+    postTicketPlaceViolationMedia ::
+      ( Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
+        ( ( Data.ByteString.Lazy.ByteString,
+            IssueManagement.Common.UI.Issue.IssueMediaUploadReq
+          ) ->
+          EulerHS.Types.EulerClient IssueManagement.Common.UI.Issue.IssueMediaUploadRes
+        )
+      ),
+    postTicketPlaceViolations :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (ParkingViolationReq -> EulerHS.Types.EulerClient ParkingViolation))),
+    getTicketPlaceViolations :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Prelude.Maybe (Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Domain.Types.Alert.VehicleViolation.VehicleViolationType) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> EulerHS.Types.EulerClient [ParkingViolation]))))))))),
+    getTicketPlaceViolation :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> EulerHS.Types.EulerClient ParkingViolation)),
+    postTicketPlaceViolationRespond :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (ParkingViolationRespondReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)))),
+    getTicketCityViolations :: (Kernel.Prelude.Maybe (Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Domain.Types.Alert.VehicleViolation.VehicleViolationType) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> EulerHS.Types.EulerClient [ParkingViolation])))))))
   }
 
 mkTicketsAPIs :: Client EulerHS.Types.EulerClient API -> TicketsAPIs
 mkTicketsAPIs ticketsClient = (TicketsAPIs {..})
   where
-    postTicketsVerify :<|> postTicketsServices :<|> getTicketsPlaces :<|> postTicketsUpdate :<|> postTicketsBookingsCancel :<|> postTicketsServiceCancel :<|> getTicketsBookingDetails :<|> postTicketsTicketdashboardRegister :<|> postTicketsTicketdashboardLoginAuth :<|> postTicketsTicketdashboardLoginVerify :<|> getTicketsTicketdashboardAgreement :<|> getTicketsTicketdashboardUserInfo :<|> getTicketsTicketdashboardFile :<|> postTicketsTicketdashboardSendverifyotp :<|> getTicketsTicketdashboardTicketplaceInfo :<|> postTicketsTicketdashboardTicketplaceUpdate :<|> getTicketsTicketdashboardTicketplaces :<|> getTicketsTicketdashboardTicketplaceSubPlaces :<|> postTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> getTicketFleetVehicles :<|> getTicketFleetVehiclesV2 :<|> postTicketBookingsVerifyV2 :<|> postTicketPlacesBook :<|> getTicketPlaces :<|> getTicketPlaceServices :<|> getTicketBookingDetails :<|> getTicketsDashboardBookingStatus :<|> getAllTicketBookings :<|> postTicketBookingCashCollect :<|> postTicketPlacesDirectBook :<|> getTicketPlaceBookings :<|> getTicketServiceOccupancy :<|> getTicketPlaceRevenue :<|> getTicketCityRevenue = ticketsClient
+    postTicketsVerify :<|> postTicketsServices :<|> getTicketsPlaces :<|> postTicketsUpdate :<|> postTicketsBookingsCancel :<|> postTicketsServiceCancel :<|> getTicketsBookingDetails :<|> postTicketsTicketdashboardRegister :<|> postTicketsTicketdashboardLoginAuth :<|> postTicketsTicketdashboardLoginVerify :<|> getTicketsTicketdashboardAgreement :<|> getTicketsTicketdashboardUserInfo :<|> getTicketsTicketdashboardFile :<|> postTicketsTicketdashboardSendverifyotp :<|> getTicketsTicketdashboardTicketplaceInfo :<|> postTicketsTicketdashboardTicketplaceUpdate :<|> getTicketsTicketdashboardTicketplaces :<|> getTicketsTicketdashboardTicketplaceSubPlaces :<|> postTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> getTicketFleetVehicles :<|> getTicketFleetVehiclesV2 :<|> postTicketBookingsVerifyV2 :<|> postTicketPlacesBook :<|> getTicketPlaces :<|> getTicketPlaceServices :<|> getTicketBookingDetails :<|> getTicketsDashboardBookingStatus :<|> getAllTicketBookings :<|> postTicketBookingCashCollect :<|> postTicketPlacesDirectBook :<|> getTicketPlaceBookings :<|> getTicketServiceOccupancy :<|> getTicketPlaceRevenue :<|> getTicketCityRevenue :<|> postTicketPlaceViolationMedia :<|> postTicketPlaceViolations :<|> getTicketPlaceViolations :<|> getTicketPlaceViolation :<|> postTicketPlaceViolationRespond :<|> getTicketCityViolations = ticketsClient
 
 data TicketsUserActionType
   = POST_TICKETS_VERIFY
@@ -674,6 +924,12 @@ data TicketsUserActionType
   | GET_TICKET_SERVICE_OCCUPANCY
   | GET_TICKET_PLACE_REVENUE
   | GET_TICKET_CITY_REVENUE
+  | POST_TICKET_PLACE_VIOLATION_MEDIA
+  | POST_TICKET_PLACE_VIOLATIONS
+  | GET_TICKET_PLACE_VIOLATIONS
+  | GET_TICKET_PLACE_VIOLATION
+  | POST_TICKET_PLACE_VIOLATION_RESPOND
+  | GET_TICKET_CITY_VIOLATIONS
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

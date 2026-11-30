@@ -79,6 +79,17 @@ RiderConfig:
       derive: "Eq"
       advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)
       holdSeconds: Maybe Int # how long an unpaid parking booking holds its space; null = 300
+      violationFines: Maybe ParkingViolationFines
+      citizenReportLimits: Maybe CitizenReportLimits
+    ParkingViolationFines:
+      derive: "Eq"
+      clamping: Maybe Kernel.Types.Common.HighPrecMoney # null = 0
+      towing: Maybe Kernel.Types.Common.HighPrecMoney # null = 0
+    CitizenReportLimits:
+      derive: "Eq"
+      perHour: Maybe Int # reports per reporter per hour; null = 5
+      perDay: Maybe Int # null = 20
+      plateCooldownSeconds: Maybe Int # one report per plate per place in this window; null = 3600
     SharedCabConfig:
       derive: "Eq"
       enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig

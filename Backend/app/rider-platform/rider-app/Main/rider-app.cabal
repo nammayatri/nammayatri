@@ -657,6 +657,7 @@ library
       SharedLogic.OfferTypes
       SharedLogic.OpenMeter
       SharedLogic.OTP
+      SharedLogic.ParkingViolation
       SharedLogic.Pass.Eligibility
       SharedLogic.PassengerLuggage
       SharedLogic.PassExpiryReminder
@@ -896,6 +897,7 @@ library
       Storage.Queries.MetaWebhookConfigExtra
       Storage.Queries.NyRegularSubscriptionExtra
       Storage.Queries.OpenMeterRideExtra
+      Storage.Queries.ParkingViolation
       Storage.Queries.PartnerOrganizationExtra
       Storage.Queries.PartnerOrgConfigExtra
       Storage.Queries.PassCategoryExtra

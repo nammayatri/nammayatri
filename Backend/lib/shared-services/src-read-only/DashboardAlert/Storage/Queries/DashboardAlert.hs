@@ -20,30 +20,33 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Sequelize as Se
 
-create :: (DashboardAlert.Storage.BeamFlow.BeamFlow m r) => (DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> m ())
+create :: (DashboardAlert.Storage.BeamFlow.BeamFlow m r) => DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> m ()
 create = createWithKV
 
-createMany :: (DashboardAlert.Storage.BeamFlow.BeamFlow m r) => ([DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert] -> m ())
+createMany :: (DashboardAlert.Storage.BeamFlow.BeamFlow m r) => [DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert] -> m ()
 createMany = traverse_ create
 
 findAllByRequesteeId ::
   (DashboardAlert.Storage.BeamFlow.BeamFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id DashboardAlert.Domain.Types.Common.Person -> m [DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id DashboardAlert.Domain.Types.Common.Person -> m [DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert]))
 findAllByRequesteeId limit offset requesteeId = do findAllWithOptionsKV [Se.Is Beam.requesteeId $ Se.Eq (Kernel.Types.Id.getId requesteeId)] (Se.Desc Beam.createdAt) limit offset
 
 updateStatusWithReason ::
   (DashboardAlert.Storage.BeamFlow.BeamFlow m r) =>
-  (Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> m ())
+  Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus ->
+  (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> m ()))
 updateStatusWithReason status reason id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.reason reason, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::
   (DashboardAlert.Storage.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> m (Maybe DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert))
+  Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert ->
+  m (Maybe DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (DashboardAlert.Storage.BeamFlow.BeamFlow m r) => (DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> m ())
+updateByPrimaryKey :: (DashboardAlert.Storage.BeamFlow.BeamFlow m r) => DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> m ()
 updateByPrimaryKey (DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert {..}) = do
   _now <- getCurrentTime
   updateWithKV
