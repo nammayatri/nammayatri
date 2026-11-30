@@ -1,12 +1,15 @@
 module Lib.BmsBackend.Flow where
 
+import qualified Data.Text as T
 import EulerHS.Prelude
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Utils.Common
 import qualified Lib.BmsBackend.API.Events as EventsAPI
+import qualified Lib.BmsBackend.API.Inspections as InspectionsAPI
 import Lib.BmsBackend.Types
+import System.Environment (lookupEnv)
 import TransactionLogs.ONDC.Flow ()
 
 -- orphan ToJSON NoContent, required by callAPI's response logging
@@ -29,3 +32,20 @@ reportEvent cfg req = do
     withShortRetry $
       callAPI url (EventsAPI.reportEvent req) "bmsReportEvent" EventsAPI.reportEventAPI
         >>= fromEitherM (ExternalAPICallError (Just "UNABLE_TO_CALL_BMS_REPORT_EVENT_API") url)
+
+submitInspection ::
+  ( CoreMetrics m,
+    MonadFlow m,
+    HasShortDurationRetryCfg r c,
+    HasRequestId r,
+    MonadReader r m
+  ) =>
+  BmsBackendConfig ->
+  SubmitInspectionReq ->
+  m SubmitInspectionResp
+submitInspection cfg req = do
+  let url = cfg.url
+  mbIngestKey <- fmap T.pack <$> liftIO (lookupEnv "INSPECTION_INGEST_KEY")
+  withShortRetry $
+    callAPI url (InspectionsAPI.submitInspection mbIngestKey req) "bmsSubmitInspection" InspectionsAPI.submitInspectionAPI
+      >>= fromEitherM (ExternalAPICallError (Just "UNABLE_TO_CALL_BMS_SUBMIT_INSPECTION_API") url)

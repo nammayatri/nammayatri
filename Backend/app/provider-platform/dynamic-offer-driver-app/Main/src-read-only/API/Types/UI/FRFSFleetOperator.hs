@@ -12,6 +12,7 @@ import qualified Kernel.External.Maps.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.TimeBound
+import qualified Lib.BmsBackend.Types
 import Servant
 import Tools.Auth
 
@@ -154,5 +155,20 @@ data PassengerInfo = PassengerInfo
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data PassengerStopManifest = PassengerStopManifest {alightingPassengers :: [PassengerInfo], boardingPassengers :: [PassengerInfo], stopCode :: Data.Text.Text, stopName :: Kernel.Prelude.Maybe Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SubmitVehicleInspectionReq = SubmitVehicleInspectionReq
+  { checklistItems :: [Lib.BmsBackend.Types.InspectionChecklistItem],
+    gimsConductorId :: Kernel.Prelude.Maybe Data.Text.Text,
+    gimsDriverId :: Kernel.Prelude.Maybe Data.Text.Text,
+    idempotencyKey :: Kernel.Prelude.Maybe Data.Text.Text,
+    overallNote :: Kernel.Prelude.Maybe Data.Text.Text,
+    vehicleNumber :: Kernel.Prelude.Maybe Data.Text.Text
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SubmitVehicleInspectionResp = SubmitVehicleInspectionResp {hasIssues :: Kernel.Prelude.Bool, id :: Data.Text.Text}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

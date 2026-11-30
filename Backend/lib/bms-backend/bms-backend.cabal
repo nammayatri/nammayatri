@@ -27,6 +27,7 @@ flag Local
 library
   exposed-modules:
       Lib.BmsBackend.API.Events
+      Lib.BmsBackend.API.Inspections
       Lib.BmsBackend.Flow
       Lib.BmsBackend.Types
   other-modules:

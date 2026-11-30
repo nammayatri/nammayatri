@@ -80,6 +80,7 @@ library:
     - src
   exposed-modules:
     - Lib.BmsBackend.API.Events
+    - Lib.BmsBackend.API.Inspections
     - Lib.BmsBackend.Flow
     - Lib.BmsBackend.Types
   ghc-options:
