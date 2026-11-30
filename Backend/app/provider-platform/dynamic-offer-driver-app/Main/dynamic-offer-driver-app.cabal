@@ -2675,6 +2675,7 @@ test-suite driver-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      NavigationGuidePointsTests
       SharedCabProxyTests
       Paths_dynamic_offer_driver_app
   hs-source-dirs:
