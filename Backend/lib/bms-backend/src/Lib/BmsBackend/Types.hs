@@ -113,7 +113,10 @@ instance FromJSON SubmitInspectionReq where
       <*> o .:? "gtfs_id"
       <*> o .:? "route_id"
       <*> o .:? "depot_id"
-      <*> o .: "checklist_items"
+      -- Mirrors checklistItemToBmsJson's snake_case shape -- the derived
+      -- InspectionChecklistItem decoder expects camelCase (the mobile wire
+      -- format), which would mismatch what our own ToJSON instance writes here.
+      <*> (o .: "checklist_items" >>= traverse (withObject "InspectionChecklistItem" (\c -> InspectionChecklistItem <$> c .: "item_key" <*> c .: "label" <*> c .: "has_issue" <*> c .:? "note")))
       <*> o .:? "overall_note"
       <*> o .:? "reported_by_employee_token"
       <*> o .:? "reported_by_name"
