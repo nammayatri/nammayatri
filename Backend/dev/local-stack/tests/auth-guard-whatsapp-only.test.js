@@ -25,6 +25,9 @@ const fake = http.createServer((req, res) => {
       hits += 1;
       return res.end(JSON.stringify({ authId: `auth-${hits}`, attempts: 3 }));
     }
+    if (req.method === 'POST' && /\/verify$/.test(req.url)) {
+      return res.end(JSON.stringify({ token: 'tok', person: {} }));
+    }
     res.statusCode = 404;
     res.end('{}');
   });
@@ -62,7 +65,7 @@ async function call(method, url, body) {
       SMS_COUNTRIES: '',
       SMS_INBOX_NUMBERS: '',
       // A test number still gets through by its private code.
-      SMS_BYPASS: '+2130555000197',
+      SMS_BYPASS: '+2130555000197,+22222000701',
       SMS_BYPASS_CODE: '482916',
       WALLET_URL: 'http://127.0.0.1:1',
       WHATSAPP_VERIFY_TOKEN: 'vt',
@@ -151,6 +154,27 @@ async function call(method, url, body) {
   const before = hits;
   const test = await call('POST', '/v2/auth', { mobileCountryCode: '+213', mobileNumber: '0555000197', merchantId: 'm' });
   check('a bypass-listed test number can still start', test.status === 200 && hits === before + 1, test);
+
+  // The Play review account (2026-11-30): three wrong codes lock the session, and
+  // « Renvoyer le code » must still work for it -- with SMS off, a resend used to
+  // be refused for EVERY +222 session, exempt or not, and the reviewer waited 15 minutes.
+  const rv = await call('POST', '/v2/auth', { mobileCountryCode: '+222', mobileNumber: '22000701', merchantId: 'm' });
+  check('the review number starts (200, an authId)', rv.status === 200 && rv.json && rv.json.authId, rv);
+  const rid = rv.json.authId;
+  const wrong = [];
+  for (let i = 0; i < 3; i += 1) wrong.push((await call('POST', `/v2/auth/${rid}/verify`, { otp: '000000', deviceToken: 'd' })).status);
+  check('three wrong codes: 400, 400, then locked (429)', JSON.stringify(wrong) === JSON.stringify([400, 400, 429]), wrong);
+  const locked = await call('POST', `/v2/auth/${rid}/verify`, { otp: '482916', deviceToken: 'd' });
+  check('locked: even the right code is refused (429)', locked.status === 429, locked);
+  const again = await call('POST', `/v2/auth/${rid}/resend`.replace('/auth/', '/auth/otp/'));
+  check('« Renvoyer le code » on the exempt number -> 200, nothing sent', again.status === 200 && again.json && again.json.authId === rid, again);
+  const okv = await call('POST', `/v2/auth/${rid}/verify`, { otp: '482916', deviceToken: 'd' });
+  check('after the resend the private code signs in (200, a token)', okv.status === 200 && okv.json && okv.json.token, okv);
+  // The cap still holds.
+  const cap = await call('POST', '/v2/auth', { mobileCountryCode: '+222', mobileNumber: '22000701', merchantId: 'm' });
+  const statuses = [];
+  for (let i = 0; i < 4; i += 1) statuses.push((await call('POST', `/v2/auth/otp/${cap.json.authId}/resend`)).status);
+  check('the resend cap still applies to it: 200, 200, 200, then 429', JSON.stringify(statuses) === JSON.stringify([200, 200, 200, 429]), statuses);
 
   guard.kill();
   fake.close();

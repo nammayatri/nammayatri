@@ -987,6 +987,25 @@ async function handle(req, res) {
        behind it, and that 500 is what made the button look broken. */
     if (route.sms) {
       if (!s || !s.number) return send(res, 400, refusal('INVALID_AUTH_DATA'));
+      // An exempt number (a test or store-review account) is never texted, in any
+      // country, so the rule below does not concern it: its « new code » is the
+      // same private code, with the wrong-code count cleared, and the same cap on
+      // resends. Without this, under WhatsApp only (2026-11-30) a reviewer who
+      // mistyped three times saw « Renvoyer le code » refused and waited 15 minutes.
+      if (SMS_BYPASS.has(s.number)) {
+        if (s.resends >= MAX_RESENDS) {
+          console.warn(`[guard] ${route.name}: resend cap on ${id}`);
+          return send(res, 429, refusal('TOO_MANY_REQUESTS'),
+            { 'retry-after': String(Math.ceil(LOCK_MS / 1000)) });
+        }
+        s.smsCode = SMS_BYPASS_CODE;
+        s.resends += 1;
+        s.attempts = 0;
+        s.lockedUntil = 0;
+        s.born = Date.now();
+        console.log(`[guard] ${route.name}: ${s.number} is exempt, same test code, count cleared (${s.resends}/${MAX_RESENDS})`);
+        return send(res, 200, { authId: id });
+      }
       if (!textable(s.dialCode)) return send(res, 403, refusal('SMS_NOT_AVAILABLE'));
       if (s.resends >= MAX_RESENDS) {
         console.warn(`[guard] ${route.name}: resend cap on ${id}`);
