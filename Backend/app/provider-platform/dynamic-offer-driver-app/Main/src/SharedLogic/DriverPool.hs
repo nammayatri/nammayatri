@@ -1384,22 +1384,28 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
           logInfo $ "Dedicated drivers: sending to " <> show ((.driverPoolResult.driverId) <$> dedicatedOffRide) <> " of " <> show dedicatedDrivers
           pure (dedicatedOffRide, dedicatedOnRide)
 
-    chunkLoop ltsReq fetchPoolData remaining offRideAcc onRideAcc = do
-      if length offRideAcc >= minSurvivors || null remaining
-        then pure (offRideAcc, onRideAcc)
-        else do
-          let (chunk, rest) = splitAt chunkSize remaining
-              chunkPrevAttemptedIds = map ((.driverId) . QPG.driverLoc) (filter QPG.isPrevAttempted chunk)
-          chunkResults <- withTimeAPI "driverPooling" "processCandidatesChunk" $ QPG.processCandidatesChunk ltsReq fetchPoolData chunk
-          rateLimited <-
-            if null chunkPrevAttemptedIds
-              then pure chunkResults
-              else filterPrevAttemptedByRequestCount chunkPrevAttemptedIds chunkResults
-          let (chunkOnRide, chunkOffRide) = partition (.onRide) rateLimited
-              chunkOnRideAsPool = makeDriverPoolResult <$> chunkOnRide
-          processedOffRide <- runOffRideStages chunkOffRide
-          qualifiedOffRide <- qualifyChunk processedOffRide
-          chunkLoop ltsReq fetchPoolData rest (offRideAcc <> qualifiedOffRide) (onRideAcc <> chunkOnRideAsPool)
+    -- `waiting` holds each chunk's off-ride drivers (oldest chunk first) that passed the cheap filters but have not
+    -- been through the distance call yet. The stages after the cheap filters only remove drivers, so while
+    -- chosen + waiting is below minSurvivors and candidates remain, the next chunk is certain to be needed: take it
+    -- first and send all waiting chunks in one distance call. Same drivers and order as one call per chunk.
+    chunkLoop ltsReq fetchPoolData candidates offRideStart onRideStart = go candidates offRideStart onRideStart []
+      where
+        go remaining offRideAcc onRideAcc waiting
+          | length offRideAcc + sum (map length waiting) < minSurvivors && not (null remaining) = do
+              let (chunk, rest) = splitAt chunkSize remaining
+                  chunkPrevAttemptedIds = map ((.driverId) . QPG.driverLoc) (filter QPG.isPrevAttempted chunk)
+              chunkResults <- withTimeAPI "driverPooling" "processCandidatesChunk" $ QPG.processCandidatesChunk ltsReq fetchPoolData chunk
+              rateLimited <-
+                if null chunkPrevAttemptedIds
+                  then pure chunkResults
+                  else filterPrevAttemptedByRequestCount chunkPrevAttemptedIds chunkResults
+              let (chunkOnRide, chunkOffRide) = partition (.onRide) rateLimited
+                  chunkOnRideAsPool = makeDriverPoolResult <$> chunkOnRide
+              go rest offRideAcc (onRideAcc <> chunkOnRideAsPool) (waiting <> [chunkOffRide])
+          | null waiting = pure (offRideAcc, onRideAcc)
+          | otherwise = do
+              qualifiedOffRide <- runOffRideStages waiting
+              go remaining (offRideAcc <> qualifiedOffRide) onRideAcc []
 
     qualifyChunk drivers = case dispatchMode of
       RegularDispatch -> pure drivers
@@ -1421,31 +1427,53 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
                 topDriverRules
         pure (filter qualifies drivers)
 
-    runOffRideStages chunkOffRide = case poolType of
-      SpecialZoneQueuePool ->
-        withTimeAPI "driverPooling" "filterM scheduledRideFilter" $
-          applyScheduledRideFilter currentSearchInfo merchantId merchantOperatingCityId isRental isInterCity transporterConfig $
-            map (\dpr -> (mkDriverPoolWithStraightLineAsActualDistance transporterConfig.defaultPopupDelay dpr :: DriverPoolWithActualDistResult) {pickupZone = True}) (makeDriverPoolResult <$> chunkOffRide)
-      _ -> case chunkOffRide of
-        [] -> pure []
-        (a : as) -> do
-          let chunkPool = NE.toList $ makeDriverPoolResult <$> (a :| as)
-              (skipMapsPool, needMapsPool) =
-                partitionByIgnoreActualDistanceThreshold driverPoolCfg.thresholdToIgnoreActualDistanceThreshold chunkPool
-              skippedWithStraightLine =
-                map (mkDriverPoolWithStraightLineAsActualDistance transporterConfig.defaultPopupDelay) skipMapsPool
-          mapsThresholded <- case needMapsPool of
+    -- One distance call for all waiting chunks, then the rest of the stages run per chunk. Each chunk picks its own
+    -- drivers' distances out of the response by (driverId, serviceTier), not by position: a provider may omit drivers
+    -- it has no route for or return results in its own order (Google RouteMatrix does both).
+    -- A chunk that gets nothing back is asked for again on its own: RouteMatrix only retries without avoidTolls when a
+    -- whole call comes back empty, and another chunk's routes would otherwise hide that for this chunk.
+    runOffRideStages waitingChunks = do
+      let chunks = map prepareChunk waitingChunks
+          fetchDistances needMaps = case needMaps of
             [] -> pure []
-            (b : bs) -> do
-              drvPoolWithDist <-
-                withTimeAPI "driverPooling" "computeActualDistance" $
-                  computeActualDistance driverPoolCfg.distanceUnit merchantId merchantOperatingCityId Nothing pickup (b :| bs) currentSearchInfo
-              pure $
-                case driverPoolCfg.actualDistanceThreshold of
-                  Nothing -> NE.toList drvPoolWithDist
-                  Just threshold -> filter (\dis -> getMeters dis.actualDistanceToPickup <= fromIntegral threshold || dis.driverPoolResult.driverId `elem` dedicatedDrivers.anyDistance) (NE.toList drvPoolWithDist)
-          withTimeAPI "driverPooling" "filterM scheduledRideFilter" $
-            applyScheduledRideFilter currentSearchInfo merchantId merchantOperatingCityId isRental isInterCity transporterConfig (skippedWithStraightLine <> mapsThresholded)
+            (b : bs) ->
+              NE.toList
+                <$> withTimeAPI
+                  "driverPooling"
+                  "computeActualDistance"
+                  (computeActualDistance driverPoolCfg.distanceUnit merchantId merchantOperatingCityId Nothing pickup (b :| bs) currentSearchInfo)
+      withDistance <- fetchDistances (concatMap snd chunks)
+      let distanceOf = Map.fromList [((r.driverPoolResult.driverId, r.driverPoolResult.serviceTier), r) | r <- withDistance]
+          distancesFor needMaps = mapMaybe (\dpr -> Map.lookup (dpr.driverId, dpr.serviceTier) distanceOf) needMaps
+      concat <$> forM chunks \(skipped, needMaps) -> do
+        distances <- case distancesFor needMaps of
+          [] -> fetchDistances needMaps
+          found -> pure found
+        finishChunk skipped distances
+
+    -- (drivers that skip the distance call, drivers that need it)
+    prepareChunk chunkOffRide =
+      let chunkPool = makeDriverPoolResult <$> chunkOffRide
+       in case poolType of
+            SpecialZoneQueuePool ->
+              (map (\dpr -> (mkDriverPoolWithStraightLineAsActualDistance transporterConfig.defaultPopupDelay dpr :: DriverPoolWithActualDistResult) {pickupZone = True}) chunkPool, [])
+            _ ->
+              let (skipMapsPool, needMapsPool) =
+                    partitionByIgnoreActualDistanceThreshold driverPoolCfg.thresholdToIgnoreActualDistanceThreshold chunkPool
+               in (map (mkDriverPoolWithStraightLineAsActualDistance transporterConfig.defaultPopupDelay) skipMapsPool, needMapsPool)
+
+    finishChunk skippedWithStraightLine chunkWithDistance = do
+      let mapsThresholded = case driverPoolCfg.actualDistanceThreshold of
+            Nothing -> chunkWithDistance
+            Just threshold -> filter (\dis -> getMeters dis.actualDistanceToPickup <= fromIntegral threshold || dis.driverPoolResult.driverId `elem` dedicatedDrivers.anyDistance) chunkWithDistance
+          chunkDrivers = skippedWithStraightLine <> mapsThresholded
+      if null chunkDrivers
+        then pure []
+        else do
+          scheduledFiltered <-
+            withTimeAPI "driverPooling" "filterM scheduledRideFilter" $
+              applyScheduledRideFilter currentSearchInfo merchantId merchantOperatingCityId isRental isInterCity transporterConfig chunkDrivers
+          qualifyChunk scheduledFiltered
 
 scheduledRideFilter :: (MonadFlow m, MonadTime m, LT.HasLocationService m r, ServiceFlow m r) => DST.CurrentSearchInfo -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Bool -> Bool -> DTC.TransporterConfig -> DriverPoolWithActualDistResult -> m Bool
 scheduledRideFilter currentSearchInfo merchantId merchantOpCityId isRental isIntercity transporterConfig driverPoolWithActualDistResult = do
