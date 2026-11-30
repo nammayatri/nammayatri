@@ -20,7 +20,7 @@ import qualified Crypto.Hash as Hash
 import qualified Crypto.PubKey.RSA.PKCS15 as RSA
 import qualified Crypto.Store.X509 as CryptoStore
 import qualified Data.Aeson as A
-import Data.Aeson.Types ((.:))
+import Data.Aeson.Types ((.:), (.:?))
 import qualified Data.ByteString.Base64 as B64
 import Data.ByteString.Lazy as BSL hiding (ByteString)
 import Data.List (lookup)
@@ -29,6 +29,7 @@ import Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Typeable (typeRep)
 import Data.X509 (PubKey (PubKeyRSA))
+import qualified Domain.Types.Client as DC
 import Domain.Types.Merchant (Merchant)
 import qualified Domain.Types.Merchant as Fields
 import EulerHS.Prelude hiding (fromList, (.~))
@@ -58,6 +59,7 @@ import qualified Servant.OpenApi.Internal as S
 import Servant.Server.Internal.Delayed (addAuthCheck)
 import Servant.Server.Internal.DelayedIO (DelayedIO, withRequest)
 import qualified Storage.CachedQueries.Merchant as QMerchant
+import qualified Storage.Queries.Client as QClient
 
 -- | Adds authentication via a signature in the API
 --
@@ -65,13 +67,15 @@ import qualified Storage.CachedQueries.Merchant as QMerchant
 -- signature matches.
 data SignatureAuth (req :: Type) (header :: Symbol)
 
-newtype SignatureAuthResult req = SignatureAuthResult
-  { requestBody :: req
+data SignatureAuthResult req = SignatureAuthResult
+  { requestBody :: req,
+    signedByClientId :: Maybe (Id DC.Client)
   }
 
 data SignatureAuthReq = SignatureAuthReq
   { merchantId :: ShortId Merchant,
-    timestamp :: UTCTime
+    timestamp :: UTCTime,
+    clientId :: Maybe (Id DC.Client)
   }
   deriving (Generic, Show)
 
@@ -80,6 +84,7 @@ instance A.FromJSON SignatureAuthReq where
     A.Object obj ->
       SignatureAuthReq <$> obj .: "merchantId"
         <*> obj .: "timestamp"
+        <*> obj .:? "clientId"
     A.String s ->
       case A.eitherDecodeStrict (TE.encodeUtf8 s) of
         Left err -> fail err
@@ -126,13 +131,22 @@ instance
         merchant <- QMerchant.findByShortId signatureAuthReq.merchantId >>= fromMaybeM (MerchantDoesNotExist signatureAuthReq.merchantId.getShortId)
         let nominal = realToFrac merchant.signatureExpiry
         expired <- isExpired nominal signatureAuthReq.timestamp
+        -- A request naming a client must be signed with that client's key; the merchant key is the fallback only when no client is named.
+        signingPublicKey <- case signatureAuthReq.clientId of
+          Nothing -> pure merchant.signingPublicKey
+          Just clientId -> do
+            client <- QClient.findByPrimaryKey clientId >>= fromMaybeM Unauthorized
+            unless (client.merchantId == Just merchant.id) $ do
+              logError $ "Client " <> clientId.getId <> " does not belong to merchant " <> merchant.id.getId
+              throwError Unauthorized
+            client.signingPublicKey & fromMaybeM Unauthorized
         let decodedSignature = B64.decodeLenient . TE.encodeUtf8 $ signature
-            publicKeys = getRSAPublicKey merchant.signingPublicKey
+            publicKeys = getRSAPublicKey signingPublicKey
         case publicKeys of
           [PubKeyRSA publicKey] -> do
             let isVerified = RSA.verify (Just Hash.SHA256) publicKey rawReq decodedSignature
             if isVerified && not expired
-              then return $ SignatureAuthResult request
+              then return $ SignatureAuthResult request signatureAuthReq.clientId
               else throwError Unauthorized
           _ -> throwError (InternalError "Could not find valid credentials for the merchant.")
       headerName = fromString $ symbolVal (Proxy @header)
