@@ -4447,7 +4447,54 @@
         "replace": "localhost:8016/beckn"
       },
       {
-        "_comment": "Prod international c2 cloud hosts"
+        "_comment": "Prod international c2 cloud hosts. The registry, gateway, BAP and DoBPP path rules come before the bare host rule, which would otherwise send all of them to the rider app's port (Bridge merchants' registry_url/gateway_url and their atlas_registry.subscriber URLs)"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/registry",
+        "replace": "http://localhost:8020"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/gateway/v1",
+        "replace": "http://localhost:8015/v1"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/bap/beckn/v1",
+        "replace": "http://localhost:8013/beckn/cab/v1"
+      },
+      {
+        "find": "api.c2.eu.moving.tech/bap/beckn/v1",
+        "replace": "localhost:8013/beckn/cab/v1"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/dobpp",
+        "replace": "http://localhost:8016"
+      },
+      {
+        "find": "api.c2.eu.moving.tech/dobpp",
+        "replace": "localhost:8016"
+      },
+      {
+        "_comment": "Repairs data zips patched before the rules above existed, where the bare host rule had already turned these URLs into the rider app's port"
+      },
+      {
+        "find": "http://localhost:8013/registry",
+        "replace": "http://localhost:8020"
+      },
+      {
+        "find": "http://localhost:8013/gateway/v1",
+        "replace": "http://localhost:8015/v1"
+      },
+      {
+        "find": "localhost:8013/bap/beckn/v1",
+        "replace": "localhost:8013/beckn/cab/v1"
+      },
+      {
+        "find": "http://localhost:8013/dobpp/beckn",
+        "replace": "http://localhost:8016/beckn"
+      },
+      {
+        "find": "localhost:8013/dobpp/beckn",
+        "replace": "localhost:8016/beckn"
       },
       {
         "find": "https://api.c2.eu.moving.tech",
