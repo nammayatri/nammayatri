@@ -2010,6 +2010,11 @@ def cmd_import(args):
     # in-place so leftover moving.tech / beckn.juspay.in hosts are rewritten
     # before the hard refuse (common after rebase when master export grows).
     _sanitize_patched_dir_with_global_replacements(import_base, direction)
+    # The replacements can introduce ${VAR:default} templates (a rule sending a
+    # prod host to `localhost:${MOCK_REGISTRY_PORT:8020}`), which the expansion
+    # above ran too early to see: resolve them now, so on a dev box they get
+    # this stack's ports, not another stack's canonical ones.
+    _expand_patched_data_inplace(import_base)
 
     prod_hosts = _find_production_hosts(import_base, config_tables, schemas)
     if prod_hosts:
