@@ -240,6 +240,10 @@ driverCoinsEvent driverId mbDriver merchantId merchantOpCityId eventType entityI
                 SL.Drop slId -> mbRideDropSpecialLocationId == Just slId.getId
                 SL.PickupDrop pickupSlId dropSlId _ -> mbRidePickupSpecialLocationId == Just pickupSlId.getId && mbRideDropSpecialLocationId == Just dropSlId.getId
                 SL.Default -> False
+              DCT.SpotRideCompleted ->
+                tripCatType == DCT.OTPRideTrip
+                  && isNothing mbRidePickupSpecialLocationId
+                  && isNothing mbRideDropSpecialLocationId
               _ -> True
             scopedCoinConfiguration = filter matchesRideScoping coinConfiguration
         let applicableCoinConfiguration =
@@ -506,6 +510,10 @@ hEndRide driverId merchantId merchantOpCityId isDisabled coinsRewardedOnGoldTier
       runActionWhenValidConditions
         [ pure goldTierRide
         ]
+        $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType
+    DCT.SpotRideCompleted ->
+      runActionWhenValidConditions
+        []
         $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType
     DCT.MetroRideCompleted mRideType maybeCount -> do
       metroRideCount <- fromMaybe 0 <$> getMetroRideCountByDriverIdKey driverId mRideType
