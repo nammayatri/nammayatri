@@ -14,6 +14,10 @@ imports:
   UTCTime: Kernel.Prelude
   Value: Data.Aeson
   CreateOrderResp: Kernel.External.Payment.Interface.Types
+  MediaFile: IssueManagement.Domain.Types.MediaFile
+  IssueMediaUploadReq: IssueManagement.Common.UI.Issue
+  IssueMediaUploadRes: IssueManagement.Common.UI.Issue
+  LatLong: Kernel.External.Maps.Types
 
 module: ParkingBooking
 types:
@@ -70,6 +74,17 @@ types:
   ParkingExtendReq:
     durationMinutes: Int
 
+  # Citizen report of a vehicle parked against the rules: always a Warning with no fine, approved on the dashboard
+  ParkingViolationReportReq:
+    serviceId: Maybe (Id TicketService)
+    vehicleNumber: Text
+    vehicleType: Maybe Text
+    mediaFileIds: "[Id MediaFile]" # uploaded through /ticket/places/{placeId}/violations/media
+    location: LatLong
+
+  ParkingViolationReportResp:
+    violationId: Text
+
   ParkingStopResp:
     finalAmount: HighPrecMoney # tariff for the time actually parked; no refund is issued
     durationMinutes: Int
@@ -116,3 +131,23 @@ apis:
         bookingServiceId: Id TicketBookingService
       response:
         type: API.Types.UI.ParkingBooking.ParkingStopResp
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/violations/media
+      auth: TokenAuth
+      params:
+        placeId: Id TicketPlace
+      multipart:
+        type: IssueMediaUploadReq
+      response:
+        type: IssueMediaUploadRes
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/violations/report
+      auth: TokenAuth
+      params:
+        placeId: Id TicketPlace
+      request:
+        type: API.Types.UI.ParkingBooking.ParkingViolationReportReq
+      response:
+        type: API.Types.UI.ParkingBooking.ParkingViolationReportResp

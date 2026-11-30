@@ -37,9 +37,9 @@ data DashboardAlert = DashboardAlert
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data RequesteeType = FleetOwner | Driver deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+data RequesteeType = FleetOwner | Driver | TicketPlace deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data RequestorType = SystemGenerated | DriverGenerated deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+data RequestorType = SystemGenerated | DriverGenerated | StaffGenerated | CustomerGenerated deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum ''RequestorType)
 

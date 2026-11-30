@@ -235,6 +235,7 @@ library
       Domain.Types.Alert.AlertRequestType
       Domain.Types.Alert.DetectionData
       Domain.Types.Alert.OnboardingAlertAction
+      Domain.Types.Alert.VehicleViolation
       Domain.Types.BookingStatus
       Domain.Types.DocumentFieldConstraints
       Domain.Types.EmptyDynamicParam

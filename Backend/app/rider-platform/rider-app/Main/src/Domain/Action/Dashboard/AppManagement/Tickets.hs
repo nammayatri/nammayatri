@@ -33,18 +33,29 @@ module Domain.Action.Dashboard.AppManagement.Tickets
     getTicketServiceOccupancy,
     getTicketPlaceRevenue,
     getTicketCityRevenue,
+    postTicketPlaceViolationMedia,
+    postTicketPlaceViolations,
+    getTicketPlaceViolations,
+    getTicketPlaceViolation,
+    postTicketPlaceViolationRespond,
+    getTicketCityViolations,
   )
 where
 
 import qualified API.Types.Dashboard.AppManagement.Tickets
 import qualified API.Types.Dashboard.AppManagement.Tickets as API
 import qualified "this" API.Types.UI.TicketService
+import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import Data.List (nub, partition)
 import qualified Data.Map.Strict as Map
+import qualified Data.Text as T
 import qualified Data.Time
 import qualified Data.Time.Calendar
 import qualified Domain.Action.UI.TicketDashboard
 import qualified Domain.Action.UI.TicketService
+import qualified Domain.Types.Alert.AlertRequestStatus
+import qualified Domain.Types.Alert.AlertRequestStatus as DARS
+import qualified Domain.Types.Alert.VehicleViolation as DVV
 import qualified Domain.Types.Merchant
 import qualified "this" Domain.Types.MerchantOnboarding
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -61,6 +72,7 @@ import qualified "this" Domain.Types.TicketService as DTS
 import qualified "this" Domain.Types.TicketSubPlace
 import qualified Environment
 import EulerHS.Prelude hiding (id)
+import qualified IssueManagement.Common.UI.Issue
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
@@ -69,6 +81,7 @@ import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.ParkingViolation as PV
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.TicketBooking as QTB
 import qualified Storage.Queries.TicketBookingService as QTBS
@@ -535,3 +548,64 @@ timeWindowRevenue from to places = do
             cashAmount = total cash,
             totalAmount = total paid
           }
+
+postTicketPlaceViolationMedia :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> IssueManagement.Common.UI.Issue.IssueMediaUploadReq -> Environment.Flow IssueManagement.Common.UI.Issue.IssueMediaUploadRes
+postTicketPlaceViolationMedia merchantShortId opCity placeId req = do
+  merchant <- findMerchantByShortId merchantShortId
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  PV.uploadMedia merchant place req
+
+postTicketPlaceViolations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.ParkingViolationReq -> Environment.Flow API.ParkingViolation
+postTicketPlaceViolations merchantShortId opCity placeId mbRequestorId req = do
+  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
+  merchant <- findMerchantByShortId merchantShortId
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  violation <-
+    PV.prepare merchant.id place $
+      PV.RaiseReq
+        { serviceId = req.serviceId,
+          vehicleNumber = req.vehicleNumber,
+          violationType = req.violationType,
+          vehicleType = req.vehicleType,
+          mediaFileIds = req.mediaFileIds,
+          location = req.location,
+          source = DVV.Staff,
+          reporterId = requestorId,
+          reporterType = DDA.StaffGenerated
+        }
+  PV.create violation
+  PV.toView violation & fromMaybeM (InternalError "Parking violation view")
+
+getTicketPlaceViolations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Prelude.Maybe Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id DTS.TicketService) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe DVV.VehicleViolationType -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.Flow [API.ParkingViolation]
+getTicketPlaceViolations merchantShortId opCity placeId status from to serviceId vehicleNumber violationType limit offset = do
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  PV.list city.id (Just place.id) status from to serviceId vehicleNumber violationType limit offset
+
+getTicketPlaceViolation :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DDA.DashboardAlert -> Environment.Flow API.ParkingViolation
+getTicketPlaceViolation merchantShortId opCity placeId violationId = do
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  violation <- PV.getOfPlace place violationId
+  details <- PV.toView violation & fromMaybeM (InvalidRequest "Violation not found")
+  photos <- PV.fetchPhotos place.id details.mediaFileIds
+  pure details {API.photos = Just photos}
+
+-- | Approve (ACCEPTED) or reject (REJECTED, with a reason) a violation awaiting approval.
+postTicketPlaceViolationRespond :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id DTP.TicketPlace -> Kernel.Types.Id.Id DDA.DashboardAlert -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.ParkingViolationRespondReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess
+postTicketPlaceViolationRespond merchantShortId opCity placeId violationId _requestorId req = do
+  reason <- case req.status of
+    DARS.ACCEPTED -> pure Nothing
+    DARS.REJECTED -> Just <$> (mfilter (not . T.null . T.strip) req.reason & fromMaybeM (InvalidRequest "reason is required to reject"))
+    _ -> throwError $ InvalidRequest "status must be ACCEPTED or REJECTED"
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  PV.decide place violationId req.status reason
+  pure Kernel.Types.APISuccess.Success
+
+getTicketCityViolations :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Prelude.Maybe Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe DVV.VehicleViolationType -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.Flow [API.ParkingViolation]
+getTicketCityViolations merchantShortId opCity status from to vehicleNumber violationType limit offset = do
+  city <- operatingCity merchantShortId opCity
+  PV.list city.id Nothing status from to Nothing vehicleNumber violationType limit offset
