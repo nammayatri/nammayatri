@@ -22,6 +22,7 @@ module Lib.LocationUpdates
     editDestinationSnapEntityIdSuffix,
     approxRouteEntityIdSuffix,
     snapToRoadReqPoints,
+    withoutPreviousBatchSegment,
   )
 where
 
@@ -264,7 +265,7 @@ updateTollRouteDeviation merchantOpCityId driverId (Just ride) batchWaypoints mb
       merchantOpCityId.getId
       (Just $ TollsDetector.TollTracking TollsDetector.TollTrackingDeviation driverId.getId)
       mbPreviousRouteSegment
-      batchWaypoints
+      (withoutPreviousBatchSegment mbPreviousRouteSegment batchWaypoints)
   let isTollPresentOnCurrentRoute = isJust mbTollInfoOnCurrentRoute
   -- Collect payment: keep the tolls found on the driven route, not just the flag. Mid-ride the
   -- ride's own toll fields stay empty until end ride, so this is what lets the collect-payment
@@ -277,6 +278,20 @@ updateTollRouteDeviation merchantOpCityId driverId (Just ride) batchWaypoints mb
   when (isTollPresentOnCurrentRoute && not driverDeviatedToTollRoute) $ do
     QRide.updateDriverDeviatedToTollRoute ride.id isTollPresentOnCurrentRoute
   return (driverDeviatedToTollRoute, isTollPresentOnCurrentRoute)
+
+-- | The batch the per-batch toll check scans, without the segment it already scanned last batch.
+--
+-- Each batch reaches the deviation checks with the previous batch's last two points in front of it,
+-- so route checks see a continuous line. The segment between those two points was the last segment
+-- of the previous batch, so scanning it again counts a toll crossed on it twice (two toll-crossed
+-- pushes, and the collect-payment preview billing the toll twice). Dropping the first point keeps the
+-- segment that joins the two batches, which no batch has scanned yet; the previous segment is still
+-- passed to the detector separately, where polygon start gates need it.
+-- Anything that does not start with the previous segment (the first batch of a ride) is returned as is.
+withoutPreviousBatchSegment :: Maybe LineSegment -> [LatLong] -> [LatLong]
+withoutPreviousBatchSegment (Just (LineSegment segStart segEnd)) (p1 : rest@(p2 : _))
+  | p1 == segStart && p2 == segEnd = rest
+withoutPreviousBatchSegment _ waypoints = waypoints
 
 getTravelledDistanceAndTollInfo :: LocationUpdateFlow m r c => Id DMOC.MerchantOperatingCity -> Maybe Ride -> Meters -> Maybe TollsDetector.TollInfo -> m (Meters, Maybe TollsDetector.TollInfo)
 getTravelledDistanceAndTollInfo _ Nothing _ estimatedTollInfo = do
