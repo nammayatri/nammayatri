@@ -27,8 +27,10 @@ the two old values back (`"+222"`, `"+213=+213783079161"`) and one recreate of t
   `tests/launch-gate.test.sh`).
 * **What WhatsApp only costs, said once:** a person without WhatsApp on that number
   cannot sign in at all, in either country; and an App Store / Play review number
-  needs an SMS button the app only gives Algerian test numbers (`DZ_TEST_NUMBERS`) —
-  nothing for a Mauritanian one yet.
+  needs an SMS button: the app gives it to the Algerian test numbers (`DZ_TEST_NUMBERS`) and,
+  since 2026-11-30, to the two Mauritanian review accounts `22000701` / `22000702`
+  (`MR_TEST_NUMBERS`), which the guard must list in `SMS_BYPASS` for the length of the review
+  (`~/enable-mr-review-bypass.sh`, run by the owner; the private code stays in the secrets file).
 * **Public text to fix when asked:** the website's privacy page (`confidentialite`)
   still lists Moorsyl as receiving the number for the sign-in code.
 
