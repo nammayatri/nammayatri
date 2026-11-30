@@ -576,6 +576,20 @@
         "replace": "localhost:8013"
       },
       {
+        "_comment": "Master data from v15 on: atlas_app.merchant.cloud_base_url (the rider app's other-cloud address) is the prod c2 rider app; without this rule the import refuses the data as pointing at production"
+      },
+      {
+        "find": "https://api.c2.moving.tech/pilot/app",
+        "replace": "http://localhost:${RIDER_APP_PORT:8013}"
+      },
+      {
+        "_comment": "Master data from v15 on: a parking payment's browser return page (merchant_service_config returnUrl) goes to the mock server"
+      },
+      {
+        "find": "https://chennai.parkwise.moving.tech",
+        "replace": "http://localhost:8080/parkwise"
+      },
+      {
         "find": "api.beckn.juspay.in/bap/beckn/v1",
         "replace": "localhost:8013/beckn/cab/v1"
       },
@@ -4447,7 +4461,54 @@
         "replace": "localhost:8016/beckn"
       },
       {
-        "_comment": "Prod international c2 cloud hosts"
+        "_comment": "Prod international c2 cloud hosts. The registry, gateway, BAP and DoBPP path rules come before the bare host rule, which would otherwise send all of them to the rider app's port (Bridge merchants' registry_url/gateway_url and their atlas_registry.subscriber URLs)"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/registry",
+        "replace": "http://localhost:${MOCK_REGISTRY_PORT:8020}"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/gateway/v1",
+        "replace": "http://localhost:${BECKN_GATEWAY_PORT:8015}/v1"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/bap/beckn/v1",
+        "replace": "http://localhost:${RIDER_APP_PORT:8013}/beckn/cab/v1"
+      },
+      {
+        "find": "api.c2.eu.moving.tech/bap/beckn/v1",
+        "replace": "localhost:${RIDER_APP_PORT:8013}/beckn/cab/v1"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/dobpp",
+        "replace": "http://localhost:${DRIVER_APP_PORT:8016}"
+      },
+      {
+        "find": "api.c2.eu.moving.tech/dobpp",
+        "replace": "localhost:${DRIVER_APP_PORT:8016}"
+      },
+      {
+        "_comment": "Repairs data zips patched before the rules above existed, where the bare host rule had already turned these URLs into the rider app's port"
+      },
+      {
+        "find": "http://localhost:8013/registry",
+        "replace": "http://localhost:${MOCK_REGISTRY_PORT:8020}"
+      },
+      {
+        "find": "http://localhost:8013/gateway/v1",
+        "replace": "http://localhost:${BECKN_GATEWAY_PORT:8015}/v1"
+      },
+      {
+        "find": "localhost:8013/bap/beckn/v1",
+        "replace": "localhost:${RIDER_APP_PORT:8013}/beckn/cab/v1"
+      },
+      {
+        "find": "http://localhost:8013/dobpp/beckn",
+        "replace": "http://localhost:${DRIVER_APP_PORT:8016}/beckn"
+      },
+      {
+        "find": "localhost:8013/dobpp/beckn",
+        "replace": "localhost:${DRIVER_APP_PORT:8016}/beckn"
       },
       {
         "find": "https://api.c2.eu.moving.tech",
