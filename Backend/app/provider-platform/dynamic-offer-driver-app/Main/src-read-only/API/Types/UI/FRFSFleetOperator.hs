@@ -16,6 +16,19 @@ import qualified Lib.BmsBackend.Types
 import Servant
 import Tools.Auth
 
+data AttendanceMarkReq = AttendanceMarkReq
+  { gimsConductorId :: Kernel.Prelude.Maybe Data.Text.Text,
+    gimsDriverId :: Kernel.Prelude.Maybe Data.Text.Text,
+    idempotencyKey :: Kernel.Prelude.Maybe Data.Text.Text,
+    waybillNo :: Data.Text.Text
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data AttendanceMarkResp = AttendanceMarkResp {dutyDate :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data BusTripScheduleResp = BusTripScheduleResp {schedules :: [FleetBusTripSchedule]}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
