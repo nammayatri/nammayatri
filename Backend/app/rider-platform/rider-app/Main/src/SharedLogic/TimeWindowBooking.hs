@@ -144,6 +144,10 @@ advanceBookingMaxDays = max 0 . fromMaybe 0
 parkingHoldSeconds :: Maybe Int -> NominalDiffTime
 parkingHoldSeconds = fromIntegral . max 0 . fromMaybe 300
 
+-- | rider_config.parkingConfig.holdSeconds: how long an unpaid booking holds its space, default 300.
+parkingHoldSeconds :: Maybe A.Value -> NominalDiffTime
+parkingHoldSeconds mbCfg = fromIntegral . max 0 . fromMaybe (300 :: Int) $ mbCfg >>= A.parseMaybe (A.withObject "parkingConfig" (A..: "holdSeconds"))
+
 -- | An empty window (a stopped booking that never started) overlaps nothing.
 overlaps :: UTCTime -> UTCTime -> (UTCTime, UTCTime) -> Bool
 overlaps start end (s, e) = s < e && s < end && e > start
