@@ -151,7 +151,7 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       mbCustomerCancellationDues = mkBreakupItem customerCancellationDuesCaption . mkPrice . subtract (fromMaybe 0 fareParams.cancellationDuesTax) <$> fareParams.customerCancellationDues
 
       gateFeeTotal = customerGateFeeItemsSum fareParams
-      airportEntryFeeCaption = show Enums.AIRPORT_ENTRY_FEE
+      airportEntryFeeCaption = show Enums.AIRPORT_PARKING_CHARGE
       airportEntryFeeAmount = fromMaybe 0 fareParams.airportEntryFee + (if isValueAddNP then 0 else gateFeeTotal)
       mbAirportEntryFeeItem = if airportEntryFeeAmount /= 0 then Just (mkBreakupItem airportEntryFeeCaption (mkPrice airportEntryFeeAmount)) else Nothing
 

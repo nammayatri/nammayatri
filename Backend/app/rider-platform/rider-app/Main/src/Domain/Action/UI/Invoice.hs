@@ -199,6 +199,7 @@ taxBreakupItems govtChargesLabel =
   [ (FB.tagTitle FB.taxTags.rideFare.tax, govtChargesLabel),
     (FB.tagTitle FB.taxTags.toll.tax, "Toll Tax"),
     (FB.tagTitle FB.taxTags.parking.tax, "Parking Tax"),
+    (show Enums.AIRPORT_PARKING_CHARGE, "Airport Parking Charge"),
     (show Enums.AIRPORT_ENTRY_FEE, "Airport Entry Fee"),
     (FB.tagTitle FB.taxTags.airportEntryFee.tax, "Airport Entry Fee Tax"),
     (show Enums.PAYMENT_CHARGE, "Payment Charge"),
