@@ -1383,3 +1383,8 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN customer_payabl
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN use_kapture_as_source_for_ongoing_issues boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN block_unconfigured_vehicle_category boolean  default false;
