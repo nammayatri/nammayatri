@@ -22,6 +22,7 @@ module Domain.Action.UI.Feedback
     knowYourFavDriver,
     knowYourDriver,
     audioFeedbackUpload,
+    findByBadgeKey,
   )
 where
 

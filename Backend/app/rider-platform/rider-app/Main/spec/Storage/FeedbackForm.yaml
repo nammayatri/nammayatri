@@ -4,6 +4,7 @@ imports:
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   Merchant: Domain.Types.Merchant
   Value: Data.Aeson
+  MultimodalTravelMode: Domain.Types.Common
 
 FeedbackForm:
   tableName: feedback_form
@@ -48,11 +49,13 @@ FeedbackForm:
       _data: '[FeedbackFormAPIEntity]'
 
     FeedbackFormAPIEntity:
+      travelMode: Maybe MultimodalTravelMode
       rating: Maybe Int
       questions: '[FeedbackQuestion]'
 
     FeedbackQuestion:
       questionId: Text
+      categoryName: Category
       question: Text
       questionTranslations: Maybe [Translation]
       badges: '[BadgeItem]'
@@ -73,6 +76,7 @@ FeedbackForm:
     badges: Maybe [BadgeDetail]
     questionKey: Maybe Text
     shouldDefault: Maybe Bool
+    travelMode: Maybe MultimodalTravelMode
 
   beamType:
     questionTranslations: Maybe Value
@@ -90,6 +94,7 @@ FeedbackForm:
     badges: jsonb
     questionKey: character varying(255)
     shouldDefault: boolean
+    travelMode: character varying(255)
 
   toTType:
     questionTranslations: Data.Aeson.toJSON <$> questionTranslations|E

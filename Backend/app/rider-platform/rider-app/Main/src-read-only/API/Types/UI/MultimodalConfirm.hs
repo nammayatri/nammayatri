@@ -13,6 +13,7 @@ import qualified Domain.Types.Estimate
 import qualified Domain.Types.FRFSQuote
 import qualified Domain.Types.FRFSQuoteCategoryType
 import qualified Domain.Types.FRFSTicketBookingStatus
+import qualified Domain.Types.FeedbackForm
 import qualified Domain.Types.IntegratedBPPConfig
 import qualified Domain.Types.Journey
 import qualified Domain.Types.JourneyLeg
@@ -382,6 +383,7 @@ data PublicTransportData = PublicTransportData
 
 data RateMultiModelTravelModes = RateMultiModelTravelModes
   { driverRating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    feedbackAnswers :: Kernel.Prelude.Maybe [Domain.Types.FeedbackForm.FeedbackAnswer],
     fleetRating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     isExperienceGood :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     legOrder :: Kernel.Prelude.Int,
