@@ -38,7 +38,9 @@ data ReferrerInfo = ReferrerInfo
     vehicleNumber :: Text,
     vehicleVariant :: Text,
     applicableServiceTiers :: [Text],
-    driverImage :: Maybe Text
+    driverImage :: Maybe Text,
+    -- | Whether a driver account has the referred rider's phone number. Nothing when the rider was already referred.
+    customerExistsAsDriver :: Maybe Bool
   }
   deriving (Generic, FromJSON, ToSchema)
 
