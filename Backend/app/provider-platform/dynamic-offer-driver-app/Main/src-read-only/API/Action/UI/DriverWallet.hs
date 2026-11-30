@@ -39,9 +39,13 @@ type API =
                                            :> ( QueryParam
                                                   "aggBy"
                                                   API.Types.UI.DriverWallet.AggregationLevel
-                                                  :> Get
-                                                       ('[JSON])
-                                                       API.Types.UI.DriverWallet.WalletSummaryResponse
+                                                  :> ( QueryParam
+                                                         "fetchEarnings"
+                                                         Kernel.Prelude.Bool
+                                                         :> Get
+                                                              ('[JSON])
+                                                              API.Types.UI.DriverWallet.WalletSummaryResponse
+                                                     )
                                               )
                                        )
                                 )
@@ -175,8 +179,8 @@ getWalletTransactions ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
-  (Kernel.Prelude.Maybe (Data.Time.UTCTime) -> (Kernel.Prelude.Maybe (Data.Time.UTCTime) -> (Kernel.Prelude.Maybe (API.Types.UI.DriverWallet.AggregationLevel) -> Environment.FlowHandler API.Types.UI.DriverWallet.WalletSummaryResponse)))
-getWalletTransactions a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.DriverWallet.getWalletTransactions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+  (Kernel.Prelude.Maybe (Data.Time.UTCTime) -> (Kernel.Prelude.Maybe (Data.Time.UTCTime) -> (Kernel.Prelude.Maybe (API.Types.UI.DriverWallet.AggregationLevel) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Environment.FlowHandler API.Types.UI.DriverWallet.WalletSummaryResponse))))
+getWalletTransactions a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a5) $ Domain.Action.UI.DriverWallet.getWalletTransactions (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a5) a4 a3 a2 a1
 
 postWalletPayout ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

@@ -1,6 +1,7 @@
 module Domain.Action.Dashboard.Management.Payout
   ( getPayoutPayout,
     getPayoutPayoutOrder,
+    getPayoutPayoutOrderSettledEntries,
     getPayoutPayoutHistory,
     getPayoutPayoutReferralHistory,
     postPayoutPayoutRetry,
@@ -26,6 +27,8 @@ where
 import qualified API.Types.ProviderPlatform.Management.Payout as ApiPayout
 import Control.Applicative ((<|>))
 import qualified "lib-dashboard" Dashboard.Common as DC
+import qualified Data.List as List
+import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Time (Day, minutesToTimeZone, utcToLocalTime)
 import qualified Domain.Action.Common.PayoutRequest as CommonPayout
@@ -34,6 +37,7 @@ import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Action.Dashboard.PayoutBatch as PayoutBatch
 import qualified Domain.Action.Dashboard.PayoutHoldRelease as PayoutHoldRelease
 import qualified Domain.Action.Dashboard.PayoutRequest as DashboardPayoutRequest
+import qualified Domain.Action.UI.DriverWallet as UIDriverWallet
 import qualified Domain.Action.UI.Payout as UIPayout
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
 import qualified Domain.Types.Merchant
@@ -56,7 +60,11 @@ import qualified Kernel.Types.Id as Id
 import Kernel.Utils.Common
 import qualified Kernel.Utils.Predicates as P
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Lib.Finance.Domain.Types.Account as Account
+import qualified Lib.Finance.Domain.Types.LedgerEntry as DLE
 import qualified Lib.Finance.Domain.Types.Transfer as DT
+import qualified Lib.Finance.Ledger.Service as LedgerService
+import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerExtra
 import qualified Lib.Finance.Storage.Queries.Transfer as QTransfer
 import qualified Lib.Payment.API.Payout as PayoutAPI
 import qualified Lib.Payment.API.Payout.Types as PayoutTypes
@@ -164,6 +172,78 @@ getPayoutPayoutOrder merchantShortId opCity payoutOrderIdText _mbRequestorId = d
     throwError $ PayoutOrderNotFound payoutOrderIdText
   refreshedOrder <- UIPayout.refreshPayoutOrderWithSettlement payoutOrder
   buildPayoutOrderResp merchantShortId opCity refreshedOrder
+
+getPayoutPayoutOrderSettledEntries ::
+  Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Text ->
+  Maybe Text ->
+  Environment.Flow ApiPayout.PayoutSettledEntriesRes
+getPayoutPayoutOrderSettledEntries merchantShortId opCity payoutOrderIdText _mbRequestorId = do
+  (merchant, _, _) <- resolveMerchantOpCityAndTz merchantShortId opCity
+  payoutOrder <- QPayoutOrder.findByOrderId payoutOrderIdText >>= fromMaybeM (PayoutOrderNotFound payoutOrderIdText)
+  unless (payoutOrder.merchantId == merchant.id.getId && payoutOrder.city == show opCity) $
+    throwError $ PayoutOrderNotFound payoutOrderIdText
+  let requestIds = fromMaybe [] payoutOrder.entityIds
+  requests <- catMaybes <$> mapM (QPayoutRequest.findById . Id.Id) requestIds
+  stamped <- concat <$> mapM LedgerService.findBySettlementId requestIds
+  let coveredIds = List.nub (concatMap (fromMaybe [] . (.ledgerEntryIds)) requests)
+      stampedIds = Set.fromList (map (.id.getId) stamped)
+      unstampedIds = filter (`Set.notMember` stampedIds) coveredIds
+  unstamped <- QLedgerExtra.findByIds (map Id.Id unstampedIds)
+  (mbPerson, mbWallet) <- case listToMaybe requests of
+    Nothing -> pure (Nothing, Nothing)
+    Just request -> do
+      mbPerson <- QPerson.findById (Id.Id request.beneficiaryId)
+      let counterparty = maybe Account.DRIVER (WalletFinance.counterpartyFromRole . (.role)) mbPerson
+      (mbPerson,) <$> WalletFinance.getWalletAccountByOwner counterparty request.beneficiaryId
+  let requestIdSet = Set.fromList requestIds
+      coveredSet = Set.fromList coveredIds
+      entries = List.sortOn (.timestamp) (stamped <> unstamped)
+      items = map (toSettledEntryItem ((.id) <$> mbWallet) requestIdSet coveredSet) entries
+      foundIds = Set.fromList (map (.entryId) items)
+      totalCredit = sum [i.amount | i <- items, i.isCredit]
+      totalDebit = sum [i.amount | i <- items, not i.isCredit]
+  ledger <- case (mbPerson, mbWallet) of
+    (Just person, Just walletAcc) -> do
+      transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist person.merchantOperatingCityId.getId)
+      let walletEntries = filter (\e -> e.toAccountId == walletAcc.id || e.fromAccountId == walletAcc.id) (List.sortOn (.timestamp) stamped)
+      Just <$> UIDriverWallet.buildWalletLedgerResponse person transporterConfig walletAcc Nothing (length walletEntries) 0 walletEntries
+    _ -> pure Nothing
+  pure
+    ApiPayout.PayoutSettledEntriesRes
+      { payoutOrderId = payoutOrder.orderId,
+        payoutRequestIds = requestIds,
+        payoutType = show <$> (listToMaybe requests >>= (.payoutType)),
+        coverageFrom = listToMaybe requests >>= (.coverageFrom),
+        coverageTo = listToMaybe requests >>= (.coverageTo),
+        walletAccountId = (.id.getId) <$> mbWallet,
+        entries = items,
+        totalCredit,
+        totalDebit,
+        netAmount = totalCredit - totalDebit,
+        missingEntryIds = filter (`Set.notMember` foundIds) coveredIds,
+        ledger
+      }
+  where
+    toSettledEntryItem :: Maybe (Id.Id Account.Account) -> Set.Set Text -> Set.Set Text -> DLE.LedgerEntry -> ApiPayout.PayoutSettledEntryItem
+    toSettledEntryItem mbWalletId requestIdSet coveredSet entry =
+      ApiPayout.PayoutSettledEntryItem
+        { entryId = entry.id.getId,
+          referenceType = entry.referenceType,
+          referenceId = entry.referenceId,
+          amount = entry.amount,
+          isCredit = Just entry.toAccountId == mbWalletId,
+          status = show entry.status,
+          settlementStatus = show <$> entry.settlementStatus,
+          settlementId = entry.settlementId,
+          settledAt = entry.settledAt,
+          isStampedByThisPayout = maybe False (`Set.member` requestIdSet) entry.settlementId,
+          isInRequestCoverage = entry.id.getId `Set.member` coveredSet,
+          reason = entry.metadataV2 >>= (.reason),
+          timestamp = entry.timestamp,
+          createdAt = entry.createdAt
+        }
 
 buildPayoutOrderResp ::
   Id.ShortId Domain.Types.Merchant.Merchant ->

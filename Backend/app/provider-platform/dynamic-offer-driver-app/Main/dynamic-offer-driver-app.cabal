@@ -484,6 +484,7 @@ library
       Domain.Action.UI.Ride
       Domain.Action.UI.Ride.CancelRide
       Domain.Action.UI.Ride.CancelRide.Internal
+      Domain.Action.UI.Ride.CollectPayment
       Domain.Action.UI.Ride.Common
       Domain.Action.UI.Ride.EndRide
       Domain.Action.UI.Ride.EndRide.Internal
@@ -724,6 +725,7 @@ library
       SharedLogic.DriverOnboarding.OnboardingFlags.Types
       SharedLogic.DriverOnboarding.Status
       SharedLogic.DriverOnboarding.VehicleDocs
+      SharedLogic.DriverOnboarding.VehicleImageGridVerification
       SharedLogic.DriverOnboardingDocumentVersion
       SharedLogic.DriverOnlineHoursCache
       SharedLogic.DriverPool
@@ -769,6 +771,7 @@ library
       SharedLogic.Finance.LedgerAdjustment
       SharedLogic.Finance.LedgerAdjustmentCast
       SharedLogic.Finance.PostActions
+      SharedLogic.Finance.PostpaidFeeInvoice
       SharedLogic.Finance.Prepaid
       SharedLogic.Finance.Rails
       SharedLogic.Finance.Reconciliation.EntitySync
@@ -806,6 +809,8 @@ library
       SharedLogic.GoogleMaps
       SharedLogic.GoogleMobilityBilling
       SharedLogic.GoogleTranslate
+      SharedLogic.GpsDetectedTolls
+      SharedLogic.Grid.GridDecision
       SharedLogic.IffcoTokioInsurance
       SharedLogic.IncentiveJourney
       SharedLogic.IncentiveJourney.BehaviorTickPublisher
@@ -1667,6 +1672,7 @@ library
       Domain.Types.AadhaarOtpReq
       Domain.Types.AadhaarOtpVerify
       Domain.Types.AddOnConfig
+      Domain.Types.AiVerificationQuestion
       Domain.Types.BackgroundVerification
       Domain.Types.BapMetadata
       Domain.Types.BecknConfig
@@ -1881,6 +1887,7 @@ library
       Storage.Beam.AadhaarOtpReq
       Storage.Beam.AadhaarOtpVerify
       Storage.Beam.AddOnConfig
+      Storage.Beam.AiVerificationQuestion
       Storage.Beam.BackgroundVerification
       Storage.Beam.BapMetadata
       Storage.Beam.BecknConfig
@@ -2091,6 +2098,7 @@ library
       Storage.Beam.Volunteer
       Storage.Beam.WalletTransaction
       Storage.Beam.WhiteListOrg
+      Storage.CachedQueries.AiVerificationQuestion
       Storage.CachedQueries.CancellationFarePolicy
       Storage.CachedQueries.FeedbackForm
       Storage.CachedQueries.FleetBadgeAssociation
@@ -2100,6 +2108,7 @@ library
       Storage.Queries.AadhaarOtpReq
       Storage.Queries.AadhaarOtpVerify
       Storage.Queries.AddOnConfig
+      Storage.Queries.AiVerificationQuestion
       Storage.Queries.BackgroundVerification
       Storage.Queries.BapMetadata
       Storage.Queries.BecknConfig

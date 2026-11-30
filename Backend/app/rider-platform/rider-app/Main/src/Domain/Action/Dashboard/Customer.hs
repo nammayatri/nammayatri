@@ -32,7 +32,7 @@ where
 
 import qualified "this" API.Types.RiderPlatform.Management.Customer as Common
 import qualified "this" API.Types.RiderPlatform.Management.Customer as CommonC
-import qualified API.Types.UI.RidePayment as Fields
+import API.Types.UI.DeletedPerson (DeletedPersonReq (..))
 import qualified Dashboard.Common as Common
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
@@ -43,10 +43,10 @@ import Data.Ord (Down (..))
 import qualified Data.Text as T
 import qualified Data.Vector as V
 import qualified Domain.Action.UI.Cancel as DCancel
-import qualified Domain.Action.UI.OpenMeter as DOpenMeter
+import qualified Domain.Action.UI.DeletedPerson as DDeletedPerson
 import qualified Domain.Action.UI.Registration as Registration
-import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.CustomerBlockTransactions as DCBT
+import qualified Domain.Types.Journey as DJ
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantConfig as Fields
 import qualified Domain.Types.Person as DP
@@ -70,9 +70,7 @@ import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.MerchantConfig as SMC
 import qualified SharedLogic.Offer as SOffer
-import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.Person as SLP
-import qualified SharedLogic.SocialLogin as SSocialLogin
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Person as CQPerson
@@ -81,9 +79,8 @@ import qualified Storage.Clickhouse.Sos as CHSos
 import Storage.ConfigPilot.Config.MerchantConfig (MerchantConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.CustomerBlockTransactions as QCBT
+import qualified Storage.Queries.Journey as QJourney
 import qualified Storage.Queries.Person as QP
-import qualified Storage.Queries.SavedReqLocation as QSRL
-import Tools.Error (DeletedPersonError (..))
 import qualified Tools.Fields as Fields
 
 ---------------------------------------------------------------------
@@ -98,16 +95,11 @@ deleteCustomerDelete merchantShortId opCity customerId = do
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
   person <- runInReplica $ QP.findById personId >>= fromMaybeM (PersonNotFound $ getId personId)
   unless (merchant.id == person.merchantId && person.merchantOperatingCityId == merchantOpCity.id) $ throwError (PersonDoesNotExist $ getId personId)
-  bookings <- runInReplica $ QRB.findByRiderIdAndStatus personId [DRB.NEW, DRB.TRIP_ASSIGNED, DRB.AWAITING_REASSIGNMENT, DRB.CONFIRMED, DRB.COMPLETED]
-  unless (null bookings) $ throwError (InvalidRequest "Can't delete customer, has a valid booking in past.")
-  dues <- SPayment.getDuesForPerson person
-  when (dues.totalDueAmount > 0) $ throwError (PersonHasPendingDues dues.totalDueAmount)
-  SSocialLogin.deleteSocialIdentities personId
-  -- Open meter rides are kept. A running one is auto-ended, because no device can end it once the account is gone.
-  DOpenMeter.autoEndRunningRides personId
-  _ <- QP.deleteById personId
+  ongoingRide <- QRB.findAssignedByRiderId personId
+  ongoingJourneys <- filter ((== DJ.INPROGRESS) . (.status)) <$> QJourney.findAllActiveByRiderId personId
+  when (isJust ongoingRide || not (null ongoingJourneys)) $ throwError (InvalidRequest "Can't delete customer, has an ongoing ride or journey.")
+  _ <- DDeletedPerson.postDeletedPerson (Just personId, merchant.id) (DeletedPersonReq {reasonToDelete = Nothing})
   QPFS.clearCache personId
-  _ <- QSRL.deleteAllByRiderId personId
   pure Success
 
 ---------------------------------------------------------------------

@@ -483,7 +483,7 @@ fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceI
       useTypeList = not (null issuedToTypeList)
       isBapOrUnfilteredIssuedToType = maybe True (`Kernel.Prelude.elem` [RIDER, CUSTOMER]) mbIssuedToType
       statusIn =
-        if useTypeList
+        if useTypeList || isJust mbStatus
           then []
           else
             if isBapOrUnfilteredIssuedToType
@@ -491,48 +491,43 @@ fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceI
               else []
   when (isJust mbIssuedToType && useTypeList) $
     logWarning "Both issuedToType and issuedToTypes supplied; issuedToType will be ignored"
-  case mbInvoiceId of
-    Just invoiceId ->
-      QFinanceInvoice.findById (Id invoiceId) >>= \case
-        Just inv -> pure [inv]
-        Nothing -> pure []
-    Nothing -> case mbInvoiceNumber of
-      Just invoiceNumber ->
-        QFinanceInvoice.findByNumber invoiceNumber >>= \case
-          Just inv -> pure [inv]
-          Nothing -> pure []
-      Nothing -> case mbReferenceId of
-        Just referenceId -> do
-          let mbRefIssuedToType = if useTypeList then Nothing else mbIssuedToType
-          filter (\i -> not useTypeList || i.issuedToType `Kernel.Prelude.elem` issuedToTypeList)
-            <$> maybe
-              (QFinanceInvoiceExtra.findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbRefIssuedToType)
-              (\status -> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId mbInvoiceType mbRefIssuedToType [status] Nothing Nothing)
-              mbStatus
-        Nothing -> do
-          let mbIssuedToId =
-                case mbInvoiceType of
-                  Just Ride -> Nothing
-                  Just Refund -> Nothing
-                  _ -> mbFleetOwnerOrDriverId
-              mbSupplierId =
-                case mbInvoiceType of
-                  Just Ride -> mbFleetOwnerOrDriverId
-                  Just Refund -> mbFleetOwnerOrDriverId
-                  _ -> Nothing
-          QFinanceInvoiceExtra.findByMerchantOpCityIdAndDateRange
-            merchantOpCityId.getId
-            mbFrom
-            mbTo
-            mbInvoiceType
-            mbStatus
-            mbIssuedToId
-            mbSupplierId
-            (if useTypeList then Nothing else mbIssuedToType)
-            issuedToTypeList
-            statusIn
-            (Just limit)
-            (Just offset)
+  let mbSingleIssuedToType = if useTypeList then Nothing else mbIssuedToType
+      matchesFilters i =
+        i.merchantOperatingCityId == merchantOpCityId.getId
+          && maybe True (\invoiceId -> i.id.getId == invoiceId) mbInvoiceId
+          && maybe True (== i.invoiceNumber) mbInvoiceNumber
+          && maybe True (\referenceId -> i.referenceId == Just referenceId) mbReferenceId
+          && maybe True (\partyId -> i.issuedToId == partyId || i.supplierId == Just partyId) mbFleetOwnerOrDriverId
+          && maybe True (<= i.issuedAt) mbFrom
+          && maybe True (>= i.issuedAt) mbTo
+          && maybe True (== i.invoiceType) mbInvoiceType
+          && maybe True (== i.status) mbStatus
+          && maybe True (== i.issuedToType) mbSingleIssuedToType
+          && (null issuedToTypeList || i.issuedToType `Kernel.Prelude.elem` issuedToTypeList)
+          && (null statusIn || i.status `Kernel.Prelude.elem` statusIn)
+      applyFilters = take limit . drop offset . filter matchesFilters
+  case (mbInvoiceId, mbInvoiceNumber, mbReferenceId) of
+    (Just invoiceId, _, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findById (Id invoiceId)
+    (_, Just invoiceNumber, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findByNumber invoiceNumber
+    (_, _, Just referenceId) ->
+      applyFilters
+        <$> maybe
+          (QFinanceInvoiceExtra.findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbSingleIssuedToType)
+          (\status -> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId mbInvoiceType mbSingleIssuedToType [status] Nothing Nothing)
+          mbStatus
+    _ ->
+      QFinanceInvoiceExtra.findByMerchantOpCityIdAndDateRange
+        merchantOpCityId.getId
+        mbFrom
+        mbTo
+        mbInvoiceType
+        mbStatus
+        mbFleetOwnerOrDriverId
+        mbSingleIssuedToType
+        issuedToTypeList
+        statusIn
+        (Just limit)
+        (Just offset)
 
 -- | Get invoice list with filters
 getFinanceManagementInvoiceList ::
@@ -1650,11 +1645,22 @@ getFinanceManagementFinanceWalletLedger ::
   Maybe UTCTime ->
   Maybe Text ->
   Maybe (Id Common.SubscriptionPurchase) ->
+  Maybe Text ->
   Flow API.WalletLedgerRes
-getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType Nothing =
-  getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo
-getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType (Just subscriptionId) =
+getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType Nothing mbAccountType = do
+  ledgerAccountType <- parseLedgerAccountType mbAccountType
+  getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo ledgerAccountType
+getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType (Just subscriptionId) _ =
   getFinanceManagementSubscriptionWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo subscriptionId
+
+data LedgerAccountType = LiabilityLedger | ControlLedger
+
+parseLedgerAccountType :: Maybe Text -> Flow LedgerAccountType
+parseLedgerAccountType = \case
+  Nothing -> pure LiabilityLedger
+  Just "LIABILITY" -> pure LiabilityLedger
+  Just "CONTROL" -> pure ControlLedger
+  Just other -> throwError $ InvalidRequest ("accountType must be LIABILITY or CONTROL, got " <> other)
 
 getFinanceManagementFinanceWalletLedgerImpl ::
   ShortId DM.Merchant ->
@@ -1667,8 +1673,9 @@ getFinanceManagementFinanceWalletLedgerImpl ::
   Maybe Int ->
   Maybe Text ->
   Maybe UTCTime ->
+  LedgerAccountType ->
   Flow API.WalletLedgerRes
-getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo = do
+getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo ledgerAccountType = do
   merchant <- SMerchant.findMerchantByShortId merchantShortId
   void $ CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
 
@@ -1699,7 +1706,9 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
   case mbOwnerInfo of
     Nothing -> pure $ mkEmptyWalletLedgerRes Nothing
     Just (counterpartyType, ownerId) -> do
-      mbAccount <- WalletService.getWalletAccountByOwner counterpartyType ownerId
+      mbAccount <- case ledgerAccountType of
+        LiabilityLedger -> WalletService.getWalletAccountByOwner counterpartyType ownerId
+        ControlLedger -> WalletService.getControlAccountByOwner counterpartyType ownerId
 
       case mbAccount of
         Nothing -> pure $ mkEmptyWalletLedgerRes Nothing
@@ -1709,7 +1718,9 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
           -- Locked (post-cutoff) balance straight from the kernel breakdown: policy,
           -- cutoff and eligibility all resolve inside the kernel — this handler only
           -- asks for the number (TDS reimbursements count as redeemable straight away).
-          lockedBalance <- (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs account []
+          mbLockedBalance <- case ledgerAccountType of
+            LiabilityLedger -> Just . (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs account []
+            ControlLedger -> pure Nothing
 
           -- Get last wallet update time from latest ledger entry
           mbLatestEntry <- LedgerService.getLatestEntryByAccount account.id
@@ -1726,7 +1737,7 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
           pure $
             mkWalletLedgerRes
               (Just availableBalance)
-              (Just lockedBalance)
+              mbLockedBalance
               lastUpdated
               ledgerItems
               Nothing
