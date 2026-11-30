@@ -1,7 +1,8 @@
 {-# OPTIONS_GHC -Wwarn=unused-imports #-}
 
 module Domain.Action.Dashboard.AppManagement.StopRouteDetails
-  ( stopRouteDetailsGetStops,
+  ( stopRouteDetailsGetRoutes,
+    stopRouteDetailsGetStops,
     stopRouteDetailsGetStop,
     stopRouteDetailsGetRouteStopMappingByStop,
     stopRouteDetailsGetRouteStopMappingByRoute,
@@ -44,6 +45,30 @@ resolveBppConfig merchantShortId opCity vehicleCategory = do
             "merchantShortId: " <> merchantShortId.getShortId <> ", city: " <> show opCity
         )
   SIBC.findIntegratedBPPConfig Nothing moc.id vehicleCategory DIBC.MULTIMODAL
+
+stopRouteDetailsGetRoutes :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Enums.VehicleCategory -> Environment.Flow [StopRouteDetailsAPI.StopRouteDetailsRoute])
+stopRouteDetailsGetRoutes merchantShortId opCity mbIncludePolyline vehicleCategory = do
+  bppConfig <- resolveBppConfig merchantShortId opCity vehicleCategory
+  routes <-
+    if fromMaybe False mbIncludePolyline
+      then OTPRest.getRoutesByGtfsIdWithPolyline bppConfig
+      else OTPRest.getRoutesByGtfsId bppConfig
+  pure $ map toStopRouteDetailsRoute routes
+  where
+    toStopRouteDetailsRoute route =
+      StopRouteDetailsAPI.StopRouteDetailsRoute
+        { code = route.code,
+          shortName = route.shortName,
+          longName = route.longName,
+          color = route.color,
+          polyline = route.polyline,
+          startPoint = route.startPoint,
+          endPoint = route.endPoint,
+          stopCount = route.stopCount,
+          dailyTripCount = route.dailyTripCount,
+          serviceTierType = route.serviceTierType,
+          routeTag = route.routeTag
+        }
 
 stopRouteDetailsGetStops :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Enums.VehicleCategory -> Environment.Flow [Domain.Types.Station.Station])
 stopRouteDetailsGetStops merchantShortId opCity mbIncludeClusterId vehicleCategory = do
