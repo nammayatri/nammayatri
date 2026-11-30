@@ -151,7 +151,7 @@ auth req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDev
   withFlowHandlerAPI $ DRegistration.auth req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDevice mbXForwardedFor mbSenderHash Nothing
 
 signatureAuth :: SignatureAuthResult DRegistration.AuthReq -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> FlowHandler DRegistration.AuthRes
-signatureAuth (SignatureAuthResult req) mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion =
+signatureAuth (SignatureAuthResult req _) mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion =
   withFlowHandlerAPI . DRegistration.signatureAuth req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion
 
 verify :: Id SR.RegistrationToken -> DRegistration.AuthVerifyReq -> Maybe Text -> Maybe Text -> FlowHandler DRegistration.AuthVerifyRes

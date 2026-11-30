@@ -1,12 +1,18 @@
 imports:
   ShortId: Kernel.Types.Id
   Merchant: Domain.Types.Merchant
+  Base64: Kernel.Types.Base64
 
 Client:
   tableName: client
+  derives: "Generic,Show,ToJSON,FromJSON"
 
   fields:
     id: Id Client
     shortId: ShortId Client
+    signingPublicKey: Maybe Base64
+
+  sqlType:
+    signingPublicKey: text
 
   excludedFields: [merchantOperatingCityId]
