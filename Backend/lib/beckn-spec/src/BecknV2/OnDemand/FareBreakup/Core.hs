@@ -67,7 +67,7 @@ chargeTitles =
     { rideFare = [],
       toll = [show Enums.TOLL_CHARGES],
       parking = [show Enums.PARKING_CHARGE, show Enums.PARKING_CHARGES],
-      airportEntryFee = [show Enums.AIRPORT_ENTRY_FEE],
+      airportEntryFee = [show Enums.AIRPORT_PARKING_CHARGE, show Enums.AIRPORT_ENTRY_FEE],
       cancellationFee = [show Enums.CANCELLATION_CHARGES, show Enums.RIDE_CANCELLATION_CHARGES],
       platformFee = [show Enums.PLATFORM_FEE],
       paymentCharge = [show Enums.PAYMENT_CHARGE]
@@ -86,7 +86,7 @@ taxTags =
     { rideFare = taxTags' (Enums.RIDE_FARE_TAX, [Enums.RIDE_FARE_VAT, Enums.RIDE_VAT, Enums.TAX, Enums.FIXED_GOVERNMENT_RATE]) Enums.RIDE_FARE_CGST Enums.RIDE_FARE_SGST Enums.RIDE_FARE_IGST,
       toll = taxTags' (Enums.TOLL_TAX, [Enums.TOLL_VAT, Enums.TOLL_FARE_TAX]) Enums.TOLL_CGST Enums.TOLL_SGST Enums.TOLL_IGST,
       parking = taxTags' (Enums.PARKING_TAX, [Enums.PARKING_VAT, Enums.PARKING_CHARGE_TAX]) Enums.PARKING_CGST Enums.PARKING_SGST Enums.PARKING_IGST,
-      airportEntryFee = taxTags' (Enums.AIRPORT_ENTRY_FEE_TAX, [Enums.AIRPORT_ENTRY_FEE_VAT]) Enums.AIRPORT_ENTRY_FEE_CGST Enums.AIRPORT_ENTRY_FEE_SGST Enums.AIRPORT_ENTRY_FEE_IGST,
+      airportEntryFee = TaxTags {tax = (Enums.AIRPORT_PARKING_CHARGE_TAX, [Enums.AIRPORT_PARKING_CHARGE_VAT, Enums.AIRPORT_ENTRY_FEE_TAX, Enums.AIRPORT_ENTRY_FEE_VAT]), cgst = (Enums.AIRPORT_PARKING_CHARGE_CGST, [Enums.AIRPORT_ENTRY_FEE_CGST]), sgst = (Enums.AIRPORT_PARKING_CHARGE_SGST, [Enums.AIRPORT_ENTRY_FEE_SGST]), igst = (Enums.AIRPORT_PARKING_CHARGE_IGST, [Enums.AIRPORT_ENTRY_FEE_IGST])},
       cancellationFee = taxTags' (Enums.CANCELLATION_FEE_TAX, [Enums.CANCELLATION_FEE_VAT, Enums.RIDE_CANCELLATION_TAX, Enums.CANCELLATION_TAX]) Enums.CANCELLATION_FEE_CGST Enums.CANCELLATION_FEE_SGST Enums.CANCELLATION_FEE_IGST,
       platformFee = TaxTags {tax = (Enums.PLATFORM_FEE_VAT, []), cgst = (Enums.PLATFORM_FEE_CGST, [Enums.CGST]), sgst = (Enums.PLATFORM_FEE_SGST, [Enums.SGST]), igst = (Enums.PLATFORM_FEE_IGST, [])},
       paymentCharge = taxTags' (Enums.PAYMENT_CHARGE_TAX, [Enums.PAYMENT_CHARGE_VAT]) Enums.PAYMENT_CHARGE_CGST Enums.PAYMENT_CHARGE_SGST Enums.PAYMENT_CHARGE_IGST

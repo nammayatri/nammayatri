@@ -1156,7 +1156,7 @@ mkRateCardTag estimatedDistance mbCancellationCharge tollCharges estimatedFare c
     mkAirportEntryFeeBreakup fareParams =
       if isNothing fareParams.airportEntryFee || SL.edcCollectsParking fareParams.fareSettlementType
         then []
-        else [mkRateCardBreakupItem (show Tags.AIRPORT_ENTRY_FEE) (show (fromMaybe 0 fareParams.airportEntryFee + fromMaybe 0 fareParams.airportEntryFeeTax))]
+        else [mkRateCardBreakupItem (show Tags.AIRPORT_PARKING_CHARGE) (show (fromMaybe 0 fareParams.airportEntryFee + fromMaybe 0 fareParams.airportEntryFeeTax))]
 
     findDup :: [RateCardBreakupItem] -> RateCardBreakupItem -> Bool
     findDup [] _ = False
