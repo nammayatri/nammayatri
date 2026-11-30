@@ -2925,17 +2925,18 @@
         "common": "common_2"
       },
       "locked": {
-        "lastModified": 1795730937,
-        "narHash": "sha256-B0sNPCOj1tm0t4Kq2jILJYXowjLpyt/ZLox1oocZ3Ck=",
-        "owner": "nammayatri",
-        "repo": "namma-dsl",
-        "rev": "ed53621945c6cab006d442ca84c5170dfbc8d90f",
-        "type": "github"
+        "lastModified": 1796029479,
+        "narHash": "sha256-47GtIJDMpFT2ZnvLL6R28OBpSkx3wLgPGtosQC0b0f0=",
+        "ref": "remove-dead-helper-api-code",
+        "rev": "aed211ccc15685f865faef5cd0c4d6737631d97e",
+        "revCount": 192,
+        "type": "git",
+        "url": "file:///home/roman/Projects/namma-dsl"
       },
       "original": {
-        "owner": "nammayatri",
-        "repo": "namma-dsl",
-        "type": "github"
+        "ref": "remove-dead-helper-api-code",
+        "type": "git",
+        "url": "file:///home/roman/Projects/namma-dsl"
       }
     },
     "nixpkgs": {

@@ -15,7 +15,7 @@ import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
 import Servant
 
-type API = (API.Action.DashboardAuth.Operator.Driver.API :<|> API.Action.DashboardAuth.Operator.FleetManagement.API :<|> API.Action.DashboardAuth.Operator.Registration.API)
+type API = API.Action.DashboardAuth.Operator.Driver.API :<|> API.Action.DashboardAuth.Operator.FleetManagement.API :<|> API.Action.DashboardAuth.Operator.Registration.API
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = API.Action.DashboardAuth.Operator.Driver.handler merchantId city :<|> API.Action.DashboardAuth.Operator.FleetManagement.handler merchantId city :<|> API.Action.DashboardAuth.Operator.Registration.handler merchantId city

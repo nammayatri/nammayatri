@@ -24,21 +24,20 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("entityInfo" :> (GetEntityInfoList :<|> PostEntityInfoUpdate))
+type API = "entityInfo" :> (GetEntityInfoList :<|> PostEntityInfoUpdate)
 
-type GetEntityInfoList = (DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/ENTITY_INFO/GET_ENTITY_INFO_LIST" :> API.Types.ProviderPlatform.Management.EntityInfo.GetEntityInfoList)
+type GetEntityInfoList = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/ENTITY_INFO/GET_ENTITY_INFO_LIST" :> API.Types.ProviderPlatform.Management.EntityInfo.GetEntityInfoList
 
 type PostEntityInfoUpdate =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_MANAGEMENT/ENTITY_INFO/POST_ENTITY_INFO_UPDATE"
-      :> API.Types.ProviderPlatform.Management.EntityInfo.PostEntityInfoUpdate
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/ENTITY_INFO/POST_ENTITY_INFO_UPDATE"
+    :> API.Types.ProviderPlatform.Management.EntityInfo.PostEntityInfoUpdate
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getEntityInfoList merchantId city :<|> postEntityInfoUpdate merchantId city
 
-getEntityInfoList :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.EntityInfo.EntityExtraInformation)
+getEntityInfoList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.EntityInfo.EntityExtraInformation))))
 getEntityInfoList a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -46,7 +45,7 @@ getEntityInfoList a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.EntityInfo.getEntityInfoList a5 a4 a2 a1
     )
 
-postEntityInfoUpdate :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.EntityInfo.UpdateEntityInfoReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postEntityInfoUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.ProviderPlatform.Management.EntityInfo.UpdateEntityInfoReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
 postEntityInfoUpdate a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

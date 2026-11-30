@@ -9,7 +9,6 @@ import qualified Data.Singletons.TH
 import qualified Domain.Types.Overlay
 import qualified Domain.Types.VehicleCategory
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Notification.FCM.Types
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
@@ -18,7 +17,6 @@ import Kernel.Types.Common
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import Servant
-import Servant.Client
 
 data CreateOverlayReq = CreateOverlayReq
   { overlayKey :: Kernel.Prelude.Text,
@@ -110,30 +108,15 @@ data ScheduleOverlay = ScheduleOverlay
 instance Kernel.Types.HideSecrets.HideSecrets ScheduleOverlay where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("overlay" :> (PostOverlayCreate :<|> PostOverlayDelete :<|> GetOverlayList :<|> GetOverlayInfo :<|> PostOverlaySchedule))
+type PostOverlayCreate = "createOverlay" :> ReqBody '[JSON] CreateOverlayReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostOverlayCreate = ("createOverlay" :> ReqBody '[JSON] CreateOverlayReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostOverlayDelete = "deleteOverlay" :> ReqBody '[JSON] DeleteOverlayReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostOverlayDelete = ("deleteOverlay" :> ReqBody '[JSON] DeleteOverlayReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type GetOverlayList = "listOverlay" :> Get '[JSON] ListOverlayResp
 
-type GetOverlayList = ("listOverlay" :> Get '[JSON] ListOverlayResp)
+type GetOverlayInfo = "overlayInfo" :> QueryParam "udf1" Kernel.Prelude.Text :> MandatoryQueryParam "overlayKey" Kernel.Prelude.Text :> Get '[JSON] OverlayInfoResp
 
-type GetOverlayInfo = ("overlayInfo" :> QueryParam "udf1" Kernel.Prelude.Text :> MandatoryQueryParam "overlayKey" Kernel.Prelude.Text :> Get '[JSON] OverlayInfoResp)
-
-type PostOverlaySchedule = ("scheduleOverlay" :> ReqBody '[JSON] ScheduleOverlay :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-data OverlayAPIs = OverlayAPIs
-  { postOverlayCreate :: CreateOverlayReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postOverlayDelete :: DeleteOverlayReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getOverlayList :: EulerHS.Types.EulerClient ListOverlayResp,
-    getOverlayInfo :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient OverlayInfoResp,
-    postOverlaySchedule :: ScheduleOverlay -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkOverlayAPIs :: (Client EulerHS.Types.EulerClient API -> OverlayAPIs)
-mkOverlayAPIs overlayClient = (OverlayAPIs {..})
-  where
-    postOverlayCreate :<|> postOverlayDelete :<|> getOverlayList :<|> getOverlayInfo :<|> postOverlaySchedule = overlayClient
+type PostOverlaySchedule = "scheduleOverlay" :> ReqBody '[JSON] ScheduleOverlay :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data OverlayUserActionType
   = POST_OVERLAY_CREATE

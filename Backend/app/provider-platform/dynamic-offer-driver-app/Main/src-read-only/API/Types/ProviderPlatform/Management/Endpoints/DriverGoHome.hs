@@ -7,14 +7,12 @@ import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data CachedGoHomeRequestInfoRes = CachedGoHomeRequestInfoRes
   { status :: Kernel.Prelude.Maybe Kernel.Prelude.String,
@@ -47,32 +45,17 @@ type GetHomeLocationsRes = [DriverHomeLocationAPIEntity]
 
 type UpdateDriverHomeLocationReq = DriverHomeLocationAPIEntity
 
-type API = ("driver" :> (GetDriverGoHomeGetHomeLocation :<|> PostDriverGoHomeUpdateHomeLocation :<|> PostDriverGoHomeIncrementGoToCount :<|> GetDriverGoHomeGetGoHomeInfo))
-
-type GetDriverGoHomeGetHomeLocation = (Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "getHomeLocation" :> Get '[JSON] GetHomeLocationsRes)
+type GetDriverGoHomeGetHomeLocation = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "getHomeLocation" :> Get '[JSON] GetHomeLocationsRes
 
 type PostDriverGoHomeUpdateHomeLocation =
-  ( Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "updateHomeLocation" :> ReqBody '[JSON] UpdateDriverHomeLocationReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "updateHomeLocation" :> ReqBody '[JSON] UpdateDriverHomeLocationReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type PostDriverGoHomeIncrementGoToCount = (Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "incrementGoToCount" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostDriverGoHomeIncrementGoToCount = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "incrementGoToCount" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type GetDriverGoHomeGetGoHomeInfo = (Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "getGoHomeInfo" :> Get '[JSON] CachedGoHomeRequestInfoRes)
-
-data DriverGoHomeAPIs = DriverGoHomeAPIs
-  { getDriverGoHomeGetHomeLocation :: Kernel.Types.Id.Id Dashboard.Common.Driver -> EulerHS.Types.EulerClient GetHomeLocationsRes,
-    postDriverGoHomeUpdateHomeLocation :: Kernel.Types.Id.Id Dashboard.Common.Driver -> UpdateDriverHomeLocationReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postDriverGoHomeIncrementGoToCount :: Kernel.Types.Id.Id Dashboard.Common.Driver -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getDriverGoHomeGetGoHomeInfo :: Kernel.Types.Id.Id Dashboard.Common.Driver -> EulerHS.Types.EulerClient CachedGoHomeRequestInfoRes
-  }
-
-mkDriverGoHomeAPIs :: (Client EulerHS.Types.EulerClient API -> DriverGoHomeAPIs)
-mkDriverGoHomeAPIs driverGoHomeClient = (DriverGoHomeAPIs {..})
-  where
-    getDriverGoHomeGetHomeLocation :<|> postDriverGoHomeUpdateHomeLocation :<|> postDriverGoHomeIncrementGoToCount :<|> getDriverGoHomeGetGoHomeInfo = driverGoHomeClient
+type GetDriverGoHomeGetGoHomeInfo = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "getGoHomeInfo" :> Get '[JSON] CachedGoHomeRequestInfoRes
 
 data DriverGoHomeUserActionType
   = GET_DRIVER_GO_HOME_GET_HOME_LOCATION

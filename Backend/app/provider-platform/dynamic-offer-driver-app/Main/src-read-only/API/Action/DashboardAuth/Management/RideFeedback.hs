@@ -24,33 +24,30 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("rideFeedback" :> (GetRideFeedbackInspectPreview :<|> GetRideFeedbackInspectResponses :<|> GetRideFeedbackMeta))
+type API = "rideFeedback" :> (GetRideFeedbackInspectPreview :<|> GetRideFeedbackInspectResponses :<|> GetRideFeedbackMeta)
 
 type GetRideFeedbackInspectPreview =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_MANAGEMENT/RIDE_FEEDBACK/GET_RIDE_FEEDBACK_INSPECT_PREVIEW"
-      :> API.Types.ProviderPlatform.Management.RideFeedback.GetRideFeedbackInspectPreview
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/RIDE_FEEDBACK/GET_RIDE_FEEDBACK_INSPECT_PREVIEW"
+    :> API.Types.ProviderPlatform.Management.RideFeedback.GetRideFeedbackInspectPreview
 
 type GetRideFeedbackInspectResponses =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_MANAGEMENT/RIDE_FEEDBACK/GET_RIDE_FEEDBACK_INSPECT_RESPONSES"
-      :> API.Types.ProviderPlatform.Management.RideFeedback.GetRideFeedbackInspectResponses
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/RIDE_FEEDBACK/GET_RIDE_FEEDBACK_INSPECT_RESPONSES"
+    :> API.Types.ProviderPlatform.Management.RideFeedback.GetRideFeedbackInspectResponses
 
 type GetRideFeedbackMeta =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_MANAGEMENT/RIDE_FEEDBACK/GET_RIDE_FEEDBACK_META"
-      :> API.Types.ProviderPlatform.Management.RideFeedback.GetRideFeedbackMeta
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/RIDE_FEEDBACK/GET_RIDE_FEEDBACK_META"
+    :> API.Types.ProviderPlatform.Management.RideFeedback.GetRideFeedbackMeta
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getRideFeedbackInspectPreview merchantId city :<|> getRideFeedbackInspectResponses merchantId city :<|> getRideFeedbackMeta merchantId city
 
-getRideFeedbackInspectPreview :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackPreviewRes)
+getRideFeedbackInspectPreview :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Text.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackPreviewRes)))
 getRideFeedbackInspectPreview a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -58,7 +55,7 @@ getRideFeedbackInspectPreview a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.RideFeedback.getRideFeedbackInspectPreview a4 a3 a1
     )
 
-getRideFeedbackInspectResponses :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> Environment.FlowHandler [API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackResponseItem])
+getRideFeedbackInspectResponses :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Text.Text -> Environment.FlowHandler [API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackResponseItem])))
 getRideFeedbackInspectResponses a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -66,7 +63,7 @@ getRideFeedbackInspectResponses a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.RideFeedback.getRideFeedbackInspectResponses a4 a3 a1
     )
 
-getRideFeedbackMeta :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackMetaRes)
+getRideFeedbackMeta :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackMetaRes))
 getRideFeedbackMeta a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

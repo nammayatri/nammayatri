@@ -8,7 +8,6 @@ import Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
@@ -16,7 +15,6 @@ import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import Servant
-import Servant.Client
 
 data DashboardAccessType
   = DASHBOARD_USER
@@ -75,49 +73,29 @@ data VerifyAccountReq = VerifyAccountReq {status :: FleetOwnerStatus, reason :: 
 instance Kernel.Types.HideSecrets.HideSecrets VerifyAccountReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("account" :> (GetAccountFetchUnverifiedAccounts :<|> PostAccountVerifyAccount :<|> PutAccountUpdateRoleHelper))
-
 type GetAccountFetchUnverifiedAccounts =
-  ( "fetchUnverifiedAccounts" :> QueryParam "fromDate" Kernel.Prelude.UTCTime :> QueryParam "toDate" Kernel.Prelude.UTCTime
-      :> QueryParam
-           "mobileNumber"
-           Kernel.Prelude.Text
-      :> QueryParam "status" FleetOwnerStatus
-      :> QueryParam "limit" Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> Get
-           '[JSON]
-           UnverifiedAccountsResp
-  )
+  "fetchUnverifiedAccounts" :> QueryParam "fromDate" Kernel.Prelude.UTCTime :> QueryParam "toDate" Kernel.Prelude.UTCTime
+    :> QueryParam
+         "mobileNumber"
+         Kernel.Prelude.Text
+    :> QueryParam "status" FleetOwnerStatus
+    :> QueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> Get
+         '[JSON]
+         UnverifiedAccountsResp
 
-type PostAccountVerifyAccount = ("verifyAccount" :> ReqBody '[JSON] VerifyAccountReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostAccountVerifyAccount = "verifyAccount" :> ReqBody '[JSON] VerifyAccountReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PutAccountUpdateRole =
-  ( "updateRole" :> Capture "personId" (Kernel.Types.Id.Id Dashboard.Common.Person) :> Capture "roleId" (Kernel.Types.Id.Id Dashboard.Common.Role)
-      :> Put
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-type PutAccountUpdateRoleHelper =
-  ( "updateRole" :> Capture "personId" (Kernel.Types.Id.Id Dashboard.Common.Person) :> Capture "accessType" DashboardAccessType
-      :> Put
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-data AccountAPIs = AccountAPIs
-  { getAccountFetchUnverifiedAccounts :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe FleetOwnerStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient UnverifiedAccountsResp,
-    postAccountVerifyAccount :: VerifyAccountReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    putAccountUpdateRole :: Kernel.Types.Id.Id Dashboard.Common.Person -> DashboardAccessType -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkAccountAPIs :: (Client EulerHS.Types.EulerClient API -> AccountAPIs)
-mkAccountAPIs accountClient = (AccountAPIs {..})
-  where
-    getAccountFetchUnverifiedAccounts :<|> postAccountVerifyAccount :<|> putAccountUpdateRole = accountClient
+  "updateRole" :> Capture "personId" (Kernel.Types.Id.Id Dashboard.Common.Person) :> Capture "roleId" (Kernel.Types.Id.Id Dashboard.Common.Role)
+    :> Put
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 data AccountUserActionType
   = GET_ACCOUNT_FETCH_UNVERIFIED_ACCOUNTS

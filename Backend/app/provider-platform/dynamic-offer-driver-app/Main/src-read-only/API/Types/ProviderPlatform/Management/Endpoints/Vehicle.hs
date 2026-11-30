@@ -8,13 +8,11 @@ import qualified Dashboard.Common.Driver
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import Servant
-import Servant.Client
 
 data ParkingFeeExemptionReq = ParkingFeeExemptionReq {exempt :: Kernel.Prelude.Bool, specialLocationId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -46,47 +44,33 @@ data VehicleListRes = VehicleListRes {totalItems :: Kernel.Prelude.Int, summary 
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("vehicle" :> (GetVehicleList :<|> PostVehicleParkingFeeExemption))
-
 type GetVehicleList =
-  ( "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
-      :> QueryParam
-           "vehicleNumber"
-           Kernel.Prelude.Text
-      :> QueryParam "verified" Kernel.Prelude.Bool
-      :> QueryParam
-           "approvalStatus"
-           Dashboard.Common.Driver.ApprovalStatusFilter
-      :> QueryParam
-           "from"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "to"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "requestorId"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           VehicleListRes
-  )
+  "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
+    :> QueryParam
+         "vehicleNumber"
+         Kernel.Prelude.Text
+    :> QueryParam "verified" Kernel.Prelude.Bool
+    :> QueryParam
+         "approvalStatus"
+         Dashboard.Common.Driver.ApprovalStatusFilter
+    :> QueryParam
+         "from"
+         Kernel.Prelude.UTCTime
+    :> QueryParam
+         "to"
+         Kernel.Prelude.UTCTime
+    :> QueryParam
+         "requestorId"
+         Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         VehicleListRes
 
 type PostVehicleParkingFeeExemption =
-  ( Capture "vehicleNumber" Kernel.Prelude.Text :> "parkingFeeExemption" :> ReqBody '[JSON] ParkingFeeExemptionReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-data VehicleAPIs = VehicleAPIs
-  { getVehicleList :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Dashboard.Common.Driver.ApprovalStatusFilter -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient VehicleListRes,
-    postVehicleParkingFeeExemption :: Kernel.Prelude.Text -> ParkingFeeExemptionReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkVehicleAPIs :: (Client EulerHS.Types.EulerClient API -> VehicleAPIs)
-mkVehicleAPIs vehicleClient = (VehicleAPIs {..})
-  where
-    getVehicleList :<|> postVehicleParkingFeeExemption = vehicleClient
+  Capture "vehicleNumber" Kernel.Prelude.Text :> "parkingFeeExemption" :> ReqBody '[JSON] ParkingFeeExemptionReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 data VehicleUserActionType
   = GET_VEHICLE_LIST

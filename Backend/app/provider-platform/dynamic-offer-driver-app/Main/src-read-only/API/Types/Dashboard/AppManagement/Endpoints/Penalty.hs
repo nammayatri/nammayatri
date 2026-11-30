@@ -8,27 +8,15 @@ import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import Servant
-import Servant.Client
-
-type API = ("penalty" :> PostPenaltyTriggerJobCancellationPenaltyServiceName)
 
 type PostPenaltyTriggerJobCancellationPenaltyServiceName =
-  ( "trigger" :> "job" :> "cancellationPenalty" :> "serviceName" :> Capture "serviceName" Dashboard.Common.ServiceNames
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-newtype PenaltyAPIs = PenaltyAPIs {postPenaltyTriggerJobCancellationPenaltyServiceName :: Dashboard.Common.ServiceNames -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess}
-
-mkPenaltyAPIs :: (Client EulerHS.Types.EulerClient API -> PenaltyAPIs)
-mkPenaltyAPIs penaltyClient = (PenaltyAPIs {..})
-  where
-    postPenaltyTriggerJobCancellationPenaltyServiceName = penaltyClient
+  "trigger" :> "job" :> "cancellationPenalty" :> "serviceName" :> Capture "serviceName" Dashboard.Common.ServiceNames
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 data PenaltyUserActionType
   = POST_PENALTY_TRIGGER_JOB_CANCELLATION_PENALTY_SERVICE_NAME

@@ -8,7 +8,6 @@ import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
@@ -17,7 +16,6 @@ import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.TimeBound
 import Servant
-import Servant.Client
 
 data CancellationConsequenceListItem = CancellationConsequenceListItem {rowId :: Kernel.Types.Id.Id Dashboard.Common.CancellationConsequenceMatrix, row :: CancellationConsequenceRowAPI}
   deriving stock (Generic)
@@ -137,30 +135,15 @@ data UpsertFaultRuleRegistryReq = UpsertFaultRuleRegistryReq {name :: Kernel.Pre
 instance Kernel.Types.HideSecrets.HideSecrets UpsertFaultRuleRegistryReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("cancellationConsequence" :> (GetCancellationConsequenceList :<|> PostCancellationConsequenceCreate :<|> PostCancellationConsequenceUpdate :<|> GetCancellationConsequenceRegistryList :<|> PostCancellationConsequenceRegistryUpsert))
+type GetCancellationConsequenceList = "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] CancellationConsequenceListRes
 
-type GetCancellationConsequenceList = ("list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] CancellationConsequenceListRes)
+type PostCancellationConsequenceCreate = "create" :> ReqBody '[JSON] CreateCancellationConsequenceReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCancellationConsequenceCreate = ("create" :> ReqBody '[JSON] CreateCancellationConsequenceReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostCancellationConsequenceUpdate = "update" :> ReqBody '[JSON] UpdateCancellationConsequenceReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCancellationConsequenceUpdate = ("update" :> ReqBody '[JSON] UpdateCancellationConsequenceReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type GetCancellationConsequenceRegistryList = "registry" :> "list" :> Get '[JSON] FaultRuleRegistryListRes
 
-type GetCancellationConsequenceRegistryList = ("registry" :> "list" :> Get '[JSON] FaultRuleRegistryListRes)
-
-type PostCancellationConsequenceRegistryUpsert = ("registry" :> "upsert" :> ReqBody '[JSON] UpsertFaultRuleRegistryReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-data CancellationConsequenceAPIs = CancellationConsequenceAPIs
-  { getCancellationConsequenceList :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient CancellationConsequenceListRes,
-    postCancellationConsequenceCreate :: CreateCancellationConsequenceReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postCancellationConsequenceUpdate :: UpdateCancellationConsequenceReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getCancellationConsequenceRegistryList :: EulerHS.Types.EulerClient FaultRuleRegistryListRes,
-    postCancellationConsequenceRegistryUpsert :: UpsertFaultRuleRegistryReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkCancellationConsequenceAPIs :: (Client EulerHS.Types.EulerClient API -> CancellationConsequenceAPIs)
-mkCancellationConsequenceAPIs cancellationConsequenceClient = (CancellationConsequenceAPIs {..})
-  where
-    getCancellationConsequenceList :<|> postCancellationConsequenceCreate :<|> postCancellationConsequenceUpdate :<|> getCancellationConsequenceRegistryList :<|> postCancellationConsequenceRegistryUpsert = cancellationConsequenceClient
+type PostCancellationConsequenceRegistryUpsert = "registry" :> "upsert" :> ReqBody '[JSON] UpsertFaultRuleRegistryReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data CancellationConsequenceUserActionType
   = GET_CANCELLATION_CONSEQUENCE_LIST

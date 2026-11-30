@@ -26,26 +26,24 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("driver" :> (PostDriverRegistrationAuth :<|> PostDriverRegistrationVerify))
+type API = "driver" :> (PostDriverRegistrationAuth :<|> PostDriverRegistrationVerify)
 
 type PostDriverRegistrationAuth =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP
-      "PROVIDER_RIDE_BOOKING/DRIVER_REGISTRATION/POST_DRIVER_REGISTRATION_AUTH"
-      :> API.Types.Dashboard.RideBooking.DriverRegistration.PostDriverRegistrationAuth
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP
+    "PROVIDER_RIDE_BOOKING/DRIVER_REGISTRATION/POST_DRIVER_REGISTRATION_AUTH"
+    :> API.Types.Dashboard.RideBooking.DriverRegistration.PostDriverRegistrationAuth
 
 type PostDriverRegistrationVerify =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP
-      "PROVIDER_RIDE_BOOKING/DRIVER_REGISTRATION/POST_DRIVER_REGISTRATION_VERIFY"
-      :> API.Types.Dashboard.RideBooking.DriverRegistration.PostDriverRegistrationVerify
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP
+    "PROVIDER_RIDE_BOOKING/DRIVER_REGISTRATION/POST_DRIVER_REGISTRATION_VERIFY"
+    :> API.Types.Dashboard.RideBooking.DriverRegistration.PostDriverRegistrationVerify
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = postDriverRegistrationAuth merchantId city :<|> postDriverRegistrationVerify merchantId city
 
-postDriverRegistrationAuth :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq -> Environment.FlowHandler Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes)
+postDriverRegistrationAuth :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq -> Environment.FlowHandler Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes)))
 postDriverRegistrationAuth a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -54,7 +52,7 @@ postDriverRegistrationAuth a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.RideBooking.DriverRegistration.postDriverRegistrationAuth a4 a3 a1
     )
 
-postDriverRegistrationVerify :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Dashboard.ProviderPlatform.Management.DriverRegistration.AuthVerifyReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postDriverRegistrationVerify :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> (Dashboard.ProviderPlatform.Management.DriverRegistration.AuthVerifyReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
 postDriverRegistrationVerify a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

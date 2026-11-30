@@ -7,7 +7,6 @@ import Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
@@ -16,7 +15,6 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import Kernel.Utils.TH
 import Servant
-import Servant.Client
 
 data CreatePlanReq = CreatePlanReq
   { name :: Kernel.Prelude.Text,
@@ -146,30 +144,15 @@ data ServiceTierRideSubscriptionAPIEntity = ServiceTierRideSubscriptionAPIEntity
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("planManagement" :> (PostPlanManagementCreate :<|> PostPlanManagementDeletePlan :<|> PostPlanManagementActivatePlan :<|> GetPlanManagementListPlans :<|> GetPlanManagementPlanTranslations))
+type PostPlanManagementCreate = "create" :> ReqBody '[JSON] CreatePlanReq :> Post '[JSON] CreatePlanResp
 
-type PostPlanManagementCreate = ("create" :> ReqBody '[JSON] CreatePlanReq :> Post '[JSON] CreatePlanResp)
+type PostPlanManagementDeletePlan = Capture "planId" Kernel.Prelude.Text :> "delete" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostPlanManagementDeletePlan = (Capture "planId" Kernel.Prelude.Text :> "delete" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostPlanManagementActivatePlan = Capture "planId" Kernel.Prelude.Text :> "activate" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostPlanManagementActivatePlan = (Capture "planId" Kernel.Prelude.Text :> "activate" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type GetPlanManagementListPlans = "list" :> QueryParam "serviceName" Kernel.Prelude.Text :> Get '[JSON] ListPlansResp
 
-type GetPlanManagementListPlans = ("list" :> QueryParam "serviceName" Kernel.Prelude.Text :> Get '[JSON] ListPlansResp)
-
-type GetPlanManagementPlanTranslations = (Capture "planId" Kernel.Prelude.Text :> "translations" :> Get '[JSON] [PlanTranslationAPIEntity])
-
-data PlanManagementAPIs = PlanManagementAPIs
-  { postPlanManagementCreate :: CreatePlanReq -> EulerHS.Types.EulerClient CreatePlanResp,
-    postPlanManagementDeletePlan :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postPlanManagementActivatePlan :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getPlanManagementListPlans :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient ListPlansResp,
-    getPlanManagementPlanTranslations :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient [PlanTranslationAPIEntity]
-  }
-
-mkPlanManagementAPIs :: (Client EulerHS.Types.EulerClient API -> PlanManagementAPIs)
-mkPlanManagementAPIs planManagementClient = (PlanManagementAPIs {..})
-  where
-    postPlanManagementCreate :<|> postPlanManagementDeletePlan :<|> postPlanManagementActivatePlan :<|> getPlanManagementListPlans :<|> getPlanManagementPlanTranslations = planManagementClient
+type GetPlanManagementPlanTranslations = Capture "planId" Kernel.Prelude.Text :> "translations" :> Get '[JSON] [PlanTranslationAPIEntity]
 
 data PlanManagementUserActionType
   = POST_PLAN_MANAGEMENT_CREATE

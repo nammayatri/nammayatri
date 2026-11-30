@@ -6,13 +6,11 @@ module API.Types.ProviderPlatform.Management.Endpoints.RadarTickets where
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import Servant
-import Servant.Client
 
 data RadarAttachmentInfo = RadarAttachmentInfo {id :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, mimeType :: Kernel.Prelude.Maybe Kernel.Prelude.Text, size :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
   deriving stock (Generic)
@@ -189,64 +187,37 @@ data RadarUploadRes = RadarUploadRes {fileId :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("radarTickets" :> (GetRadarTicketsList :<|> GetRadarTicketsSummary :<|> GetRadarTicketsReporters :<|> GetRadarTicketsTicket :<|> GetRadarTicketsTicketConversation :<|> GetRadarTicketsTicketAttachment :<|> PostRadarTicketsTicketReplyHelper :<|> PostRadarTicketsUpload :<|> PostRadarTicketsCreateHelper :<|> PostRadarTicketsTicketUpdateStatus :<|> PostRadarTicketsTicketCsat))
-
 type GetRadarTicketsList =
-  ( "list" :> QueryParam "pageSize" Kernel.Prelude.Int :> QueryParam "cursor" Kernel.Prelude.Text :> QueryParam "priority" Kernel.Prelude.Text
-      :> QueryParam
-           "stageName"
-           Kernel.Prelude.Text
-      :> QueryParam "reporterEmail" Kernel.Prelude.Text
-      :> Get '[JSON] RadarTicketListRes
-  )
+  "list" :> QueryParam "pageSize" Kernel.Prelude.Int :> QueryParam "cursor" Kernel.Prelude.Text :> QueryParam "priority" Kernel.Prelude.Text
+    :> QueryParam
+         "stageName"
+         Kernel.Prelude.Text
+    :> QueryParam "reporterEmail" Kernel.Prelude.Text
+    :> Get '[JSON] RadarTicketListRes
 
-type GetRadarTicketsSummary = ("summary" :> Get '[JSON] RadarSummaryRes)
+type GetRadarTicketsSummary = "summary" :> Get '[JSON] RadarSummaryRes
 
-type GetRadarTicketsReporters = ("reporters" :> Get '[JSON] RadarReportersRes)
+type GetRadarTicketsReporters = "reporters" :> Get '[JSON] RadarReportersRes
 
-type GetRadarTicketsTicket = ("ticket" :> Capture "ticketId" Kernel.Prelude.Text :> Get '[JSON] RadarTicketDetailRes)
+type GetRadarTicketsTicket = "ticket" :> Capture "ticketId" Kernel.Prelude.Text :> Get '[JSON] RadarTicketDetailRes
 
-type GetRadarTicketsTicketConversation = ("ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "conversation" :> Get '[JSON] RadarConversationRes)
+type GetRadarTicketsTicketConversation = "ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "conversation" :> Get '[JSON] RadarConversationRes
 
-type GetRadarTicketsTicketAttachment = ("ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "attachment" :> Capture "attachmentId" Kernel.Prelude.Text :> Get '[JSON] RadarAttachmentUrlRes)
+type GetRadarTicketsTicketAttachment = "ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "attachment" :> Capture "attachmentId" Kernel.Prelude.Text :> Get '[JSON] RadarAttachmentUrlRes
 
-type PostRadarTicketsTicketReply = ("ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "reply" :> ReqBody '[JSON] RadarReplyReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostRadarTicketsTicketReply = "ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "reply" :> ReqBody '[JSON] RadarReplyReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostRadarTicketsTicketReplyHelper = ("ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "reply" :> ReqBody '[JSON] RadarReplyByUserReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostRadarTicketsUpload = "upload" :> ReqBody '[JSON] RadarUploadReq :> Post '[JSON] RadarUploadRes
 
-type PostRadarTicketsUpload = ("upload" :> ReqBody '[JSON] RadarUploadReq :> Post '[JSON] RadarUploadRes)
-
-type PostRadarTicketsCreate = ("create" :> ReqBody '[JSON] RadarCreateTicketReq :> Post '[JSON] RadarCreateTicketRes)
-
-type PostRadarTicketsCreateHelper = ("create" :> ReqBody '[JSON] RadarCreateTicketByUserReq :> Post '[JSON] RadarCreateTicketRes)
+type PostRadarTicketsCreate = "create" :> ReqBody '[JSON] RadarCreateTicketReq :> Post '[JSON] RadarCreateTicketRes
 
 type PostRadarTicketsTicketUpdateStatus =
-  ( "ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "updateStatus" :> ReqBody '[JSON] RadarUpdateStatusReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  "ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "updateStatus" :> ReqBody '[JSON] RadarUpdateStatusReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type PostRadarTicketsTicketCsat = ("ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "csat" :> ReqBody '[JSON] RadarCsatReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-data RadarTicketsAPIs = RadarTicketsAPIs
-  { getRadarTicketsList :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient RadarTicketListRes,
-    getRadarTicketsSummary :: EulerHS.Types.EulerClient RadarSummaryRes,
-    getRadarTicketsReporters :: EulerHS.Types.EulerClient RadarReportersRes,
-    getRadarTicketsTicket :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient RadarTicketDetailRes,
-    getRadarTicketsTicketConversation :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient RadarConversationRes,
-    getRadarTicketsTicketAttachment :: Kernel.Prelude.Text -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient RadarAttachmentUrlRes,
-    postRadarTicketsTicketReply :: Kernel.Prelude.Text -> RadarReplyByUserReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postRadarTicketsUpload :: RadarUploadReq -> EulerHS.Types.EulerClient RadarUploadRes,
-    postRadarTicketsCreate :: RadarCreateTicketByUserReq -> EulerHS.Types.EulerClient RadarCreateTicketRes,
-    postRadarTicketsTicketUpdateStatus :: Kernel.Prelude.Text -> RadarUpdateStatusReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postRadarTicketsTicketCsat :: Kernel.Prelude.Text -> RadarCsatReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkRadarTicketsAPIs :: (Client EulerHS.Types.EulerClient API -> RadarTicketsAPIs)
-mkRadarTicketsAPIs radarTicketsClient = (RadarTicketsAPIs {..})
-  where
-    getRadarTicketsList :<|> getRadarTicketsSummary :<|> getRadarTicketsReporters :<|> getRadarTicketsTicket :<|> getRadarTicketsTicketConversation :<|> getRadarTicketsTicketAttachment :<|> postRadarTicketsTicketReply :<|> postRadarTicketsUpload :<|> postRadarTicketsCreate :<|> postRadarTicketsTicketUpdateStatus :<|> postRadarTicketsTicketCsat = radarTicketsClient
+type PostRadarTicketsTicketCsat = "ticket" :> Capture "ticketId" Kernel.Prelude.Text :> "csat" :> ReqBody '[JSON] RadarCsatReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data RadarTicketsUserActionType
   = GET_RADAR_TICKETS_LIST

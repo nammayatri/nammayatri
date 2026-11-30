@@ -8,14 +8,12 @@ import qualified Dashboard.Common.DriverCoins
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data BulkUploadCoinRes = BulkUploadCoinRes {success :: Kernel.Prelude.Int, failed :: Kernel.Prelude.Int, failedItems :: [BulkUploadFailedItem]}
   deriving stock (Generic)
@@ -105,39 +103,23 @@ data UpdateBlacklistedCoinEventsReq = UpdateBlacklistedCoinEventsReq {blackliste
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("coins" :> (PostDriverCoinsBulkUploadCoins :<|> PostDriverCoinsBulkUploadCoinsV2 :<|> GetDriverCoinsCoinHistory :<|> PostDriverCoinsBlacklistedEventsUpdate))
+type PostDriverCoinsBulkUploadCoins = "bulkUploadCoins" :> ReqBody '[JSON] BulkUploadCoinsReq :> Post '[JSON] BulkUploadCoinRes
 
-type PostDriverCoinsBulkUploadCoins = ("bulkUploadCoins" :> ReqBody '[JSON] BulkUploadCoinsReq :> Post '[JSON] BulkUploadCoinRes)
-
-type PostDriverCoinsBulkUploadCoinsV2 = ("bulkUploadCoinsV2" :> ReqBody '[JSON] BulkUploadCoinsReqV2 :> Post '[JSON] BulkUploadCoinRes)
+type PostDriverCoinsBulkUploadCoinsV2 = "bulkUploadCoinsV2" :> ReqBody '[JSON] BulkUploadCoinsReqV2 :> Post '[JSON] BulkUploadCoinRes
 
 type GetDriverCoinsCoinHistory =
-  ( "coinHistory" :> Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> QueryParam "limit" Kernel.Prelude.Integer
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Integer
-      :> Get '[JSON] CoinHistoryRes
-  )
+  "coinHistory" :> Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> QueryParam "limit" Kernel.Prelude.Integer
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Integer
+    :> Get '[JSON] CoinHistoryRes
 
 type PostDriverCoinsBlacklistedEventsUpdate =
-  ( "blacklistedEvents" :> Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "update"
-      :> ReqBody
-           '[JSON]
-           UpdateBlacklistedCoinEventsReq
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
-
-data DriverCoinsAPIs = DriverCoinsAPIs
-  { postDriverCoinsBulkUploadCoins :: BulkUploadCoinsReq -> EulerHS.Types.EulerClient BulkUploadCoinRes,
-    postDriverCoinsBulkUploadCoinsV2 :: BulkUploadCoinsReqV2 -> EulerHS.Types.EulerClient BulkUploadCoinRes,
-    getDriverCoinsCoinHistory :: Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Maybe Kernel.Prelude.Integer -> Kernel.Prelude.Maybe Kernel.Prelude.Integer -> EulerHS.Types.EulerClient CoinHistoryRes,
-    postDriverCoinsBlacklistedEventsUpdate :: Kernel.Types.Id.Id Dashboard.Common.Driver -> UpdateBlacklistedCoinEventsReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkDriverCoinsAPIs :: (Client EulerHS.Types.EulerClient API -> DriverCoinsAPIs)
-mkDriverCoinsAPIs driverCoinsClient = (DriverCoinsAPIs {..})
-  where
-    postDriverCoinsBulkUploadCoins :<|> postDriverCoinsBulkUploadCoinsV2 :<|> getDriverCoinsCoinHistory :<|> postDriverCoinsBlacklistedEventsUpdate = driverCoinsClient
+  "blacklistedEvents" :> Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "update"
+    :> ReqBody
+         '[JSON]
+         UpdateBlacklistedCoinEventsReq
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data DriverCoinsUserActionType
   = POST_DRIVER_COINS_BULK_UPLOAD_COINS

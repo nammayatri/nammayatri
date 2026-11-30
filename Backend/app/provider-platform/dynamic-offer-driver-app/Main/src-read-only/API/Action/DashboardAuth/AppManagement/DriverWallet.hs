@@ -28,7 +28,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "driverWallet" :> (GetDriverWalletWalletBalance :<|> (GetDriverWalletWalletTransactions :<|> (PostDriverWalletWalletPayout :<|> (PostDriverWalletWalletTopup :<|> (PostDriverWalletWalletAirportCashRecharge :<|> (GetDriverWalletWalletPayoutHistory :<|> (GetDriverWalletWalletTransactionHistory :<|> GetDriverWalletWalletLedgerHistory)))))))
+type API = "driverWallet" :> (GetDriverWalletWalletBalance :<|> GetDriverWalletWalletTransactions :<|> PostDriverWalletWalletPayout :<|> PostDriverWalletWalletTopup :<|> PostDriverWalletWalletAirportCashRecharge :<|> GetDriverWalletWalletPayoutHistory :<|> GetDriverWalletWalletTransactionHistory :<|> GetDriverWalletWalletLedgerHistory)
 
 type GetDriverWalletWalletBalance =
   DashboardUserAuth
