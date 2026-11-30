@@ -105,6 +105,7 @@ import qualified SharedLogic.RCTransferNotice as RCTransferNotice
 import SharedLogic.Reminder.Helper (createReminder)
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Driver.OnBoarding as CQO
+import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
@@ -343,9 +344,10 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
       Nothing ->
         Nothing <$ case req.vehicleDetails of
           Just vDetails@DriverVehicleDetails {..} -> do
+            merchantOpCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
             vehicleDetails <-
-              CQVD.findByMakeAndModelAndYear vehicleManufacturer vehicleModel vehicleModelYear
-                |<|>| CQVD.findByMakeAndModelAndYear vehicleManufacturer vehicleModel Nothing
+              CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel vehicleModelYear
+                |<|>| CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel Nothing
             let mbVehicleVariant =
                   (vehicleDetails <&> (.vehicleVariant)) <|> transporterConfig.missingMappingFallbackVariant
             void $ onVerifyRCHandler person (buildRCVerificationResponse vehicleDetails vehicleColour vehicleManufacturer vehicleModel req.vehicleCategory req.vehicleClass) req.vehicleCategory mbAirConditioned req.imageId req.imageId2 mbVehicleVariant vehicleDoors vehicleSeatBelts req.dateOfRegistration vDetails.vehicleModelYear mbOxygen mbVentilator Nothing (Just imageExtractionValidation) (Just encryptedRC) req.imageId Nothing Nothing (not autoApproved)
