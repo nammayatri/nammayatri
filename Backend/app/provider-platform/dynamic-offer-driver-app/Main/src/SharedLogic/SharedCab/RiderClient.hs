@@ -3,31 +3,25 @@
 -- | driver-app -> rider-app client for the shared-cab internal API (/internal/sharedCab/*). Every call maps the rider app's
 -- APIError envelope onto BapProxyError, so the driver app surfaces the rider app's errorCode and HTTP status unchanged.
 module SharedLogic.SharedCab.RiderClient
-  ( BAPBookingOperationReq (..),
-    BAPDemandReq (..),
+  ( BAPDemandReq (..),
     getSharedCabRouteData,
     postSharedCabRoutesDemand,
     NearbyStandDemand (..),
     getSharedCabNearbyDemand,
     getSharedCabSession,
-    postBookingOperation,
     RiderCallNumberResp (..),
     getRiderCallNumber,
-    BAPMessageReq (..),
-    postRiderMessage,
     riderClientTimeoutMs,
     prepareRiderClientHttpManager,
   )
 where
 
-import API.Types.UI.SharedCab
 import qualified Data.HashMap.Strict as HM
 import Domain.Types.SharedCabSession
 import EulerHS.Types (EulerClient, client)
 import qualified EulerHS.Types as ET
 import Kernel.Prelude
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
-import Kernel.Types.APISuccess (APISuccess)
 import Kernel.Utils.Common hiding (Error)
 import Kernel.Utils.Monitoring.Prometheus.Servant (SanitizedUrl)
 import qualified Kernel.Utils.Servant.Client as EC
@@ -42,16 +36,6 @@ type BAPFlow m r =
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasRequestId r
   )
-
-data BAPBookingOperationReq = BAPBookingOperationReq
-  { operation :: SharedCabBookingOperation,
-    driverId :: Text,
-    vehicleNumber :: Text,
-    reason :: Maybe Text,
-    otp :: Maybe Text
-  }
-  deriving stock (Generic, Show)
-  deriving anyclass (ToJSON)
 
 data BAPDemandReq = BAPDemandReq
   { agencyId :: Text,
@@ -109,8 +93,6 @@ type SessionAPI res =
         :> Get '[JSON] res
     )
 
-type BookingOperationAPI = InternalAPI ("booking" :> Capture "bookingId" Text :> "operations" :> TokenHeader :> ReqBody '[JSON] BAPBookingOperationReq :> Post '[JSON] SharedCabSession)
-
 newtype RiderCallNumberResp = RiderCallNumberResp {riderNumber :: Text}
   deriving stock (Generic, Show, Eq)
   deriving anyclass (ToJSON, FromJSON)
@@ -125,16 +107,6 @@ type CallNumberAPI =
         :> TokenHeader
         :> Get '[JSON] RiderCallNumberResp
     )
-
-data BAPMessageReq = BAPMessageReq
-  { driverId :: Text,
-    vehicleNumber :: Text,
-    message :: Text
-  }
-  deriving stock (Generic, Show, Eq)
-  deriving anyclass (ToJSON)
-
-type MessageAPI = InternalAPI ("booking" :> Capture "bookingId" Text :> "message" :> TokenHeader :> ReqBody '[JSON] BAPMessageReq :> Post '[JSON] APISuccess)
 
 sessionClient :: Text -> Text -> Text -> Maybe Text -> Maybe Text -> EulerClient (Maybe SharedCabSession)
 sessionClient = client (Proxy @(SessionAPI (Maybe SharedCabSession)))
@@ -178,17 +150,7 @@ getSharedCabSession apiKey internalUrl driverId vehicleNumber agencyId mbRideId 
 sessionNotFoundErrorCode :: Text
 sessionNotFoundErrorCode = "SHARED_CAB_SESSION_NOT_FOUND"
 
-postBookingOperation :: BAPFlow m r => Text -> BaseUrl -> Text -> BAPBookingOperationReq -> m SharedCabSession
-postBookingOperation apiKey internalUrl bookingId req = do
-  logInfo $ "CallSharedCabBooking: " <> show req.operation <> " booking " <> bookingId <> " by driver " <> req.driverId
-  callRider internalUrl "SharedCabBookingOperation" (client (Proxy @BookingOperationAPI) bookingId (Just apiKey) req) (Proxy @BookingOperationAPI)
-
 -- | The rider's phone for a driver-initiated masked call; rider-app answers only for the driver whose live cab holds the booking.
 getRiderCallNumber :: BAPFlow m r => Text -> BaseUrl -> Text -> Text -> Text -> m RiderCallNumberResp
 getRiderCallNumber apiKey internalUrl bookingId driverId vehicleNumber =
   callRider internalUrl "GetSharedCabRiderCallNumber" (client (Proxy @CallNumberAPI) bookingId driverId vehicleNumber (Just apiKey)) (Proxy @CallNumberAPI)
-
--- | The driver's chat message for a rider; rider-app checks the booking is on this driver's live cab and sends the push.
-postRiderMessage :: BAPFlow m r => Text -> BaseUrl -> Text -> BAPMessageReq -> m APISuccess
-postRiderMessage apiKey internalUrl bookingId req =
-  callRider internalUrl "PostSharedCabRiderMessage" (client (Proxy @MessageAPI) bookingId (Just apiKey) req) (Proxy @MessageAPI)

@@ -11,18 +11,12 @@
 -- checks under the plate lock that the driver owns the cab's live session and (for booking actions) that the booking is on that plate.
 module Domain.Action.UI.SharedCab
   ( getPublicTransportData,
-    postSharedCabBookingOperations,
     postSharedCabBookingCall,
-    postSharedCabBookingMessage,
     getSharedCabCallStatus,
     tripTargets,
     getSharedCabRoutesSuggested,
     sharedCabTripActive,
     sharedCabFeedVersion,
-    BookingAction (..),
-    actionOtp,
-    actionReason,
-    bookingActionOf,
   )
 where
 
@@ -39,24 +33,20 @@ import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person as SP
 import Domain.Types.SharedCabSession
 import qualified Domain.Types.Vehicle as DVehicle
-import qualified Domain.Types.VehicleTrip as DVT
+import qualified Domain.Types.VehicleTrip as Fields
 import Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.Prelude
 import qualified Kernel.Storage.InMem as IM
-import Kernel.Types.APISuccess (APISuccess)
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.CallBAPInternal (AppBackendBapInternal)
 import qualified SharedLogic.CallBAPInternal as Fields
-import qualified SharedLogic.DriverPool as DP
 import SharedLogic.IntegratedBPPConfig (findIntegratedBPPConfig)
 import qualified SharedLogic.SharedCab.RiderClient as SharedCabBAP
-import qualified SharedLogic.SharedCab.Trip as Trip
-import qualified SharedLogic.SharedRun.Session as RunSession
 import qualified Storage.Queries.CallStatus as QCallStatus
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVehicle
@@ -71,14 +61,8 @@ type TokenAuthInfo = (Maybe (Id SP.Person), Id Merchant, Id MerchantOperatingCit
 getPublicTransportData :: TokenAuthInfo -> Flow SharedCabRouteDataResp
 getPublicTransportData auth = requireDriver auth >>= routeData
 
-postSharedCabBookingOperations :: TokenAuthInfo -> Text -> SharedCabBookingOperationReq -> Flow SharedCabSession
-postSharedCabBookingOperations auth bookingId req = requireDriver auth >>= \driver -> bookingOperation driver bookingId req
-
 postSharedCabBookingCall :: TokenAuthInfo -> Text -> Flow DCall.CallRes
 postSharedCabBookingCall auth bookingId = requireDriver auth >>= (`callRider` bookingId)
-
-postSharedCabBookingMessage :: TokenAuthInfo -> Text -> SharedCabMessageReq -> Flow APISuccess
-postSharedCabBookingMessage auth bookingId req = requireDriver auth >>= \driver -> sendMessage driver bookingId req
 
 getSharedCabCallStatus :: TokenAuthInfo -> Id SCS.CallStatus -> Flow DCall.GetCallStatusRes
 getSharedCabCallStatus _ = DCall.getCallStatus
@@ -178,68 +162,6 @@ sharedCabFeedVersion merchantOpCityId isSharedCab
                 <$> SharedCabBAP.postSharedCabRoutesDemand bap.apiKey bap.url SharedCabBAP.BAPDemandReq {SharedCabBAP.agencyId = integratedBPPConfig.agencyKey, SharedCabBAP.routeCodes = []}
         )
 
--- | Runs a rider-app call that answers with the cab's session, then brings the plate's vehicle_trip in line with that answer, both under
--- the plate's trip lock. `sessionOf` is Nothing for an answer that says nothing about the session (a select refused for riders on
--- board), Just Nothing when rider-app has no live session (the run then closes with `endReason`). A failed call writes nothing: the
--- next poll converges.
-withTripSync :: DriverAuthInfo -> DIBC.IntegratedBPPConfig -> DVehicle.Vehicle -> DVT.VehicleTripEndReason -> (a -> Maybe HighPrecMoney) -> (a -> Maybe (Maybe SharedCabSession)) -> Flow a -> Flow a
-withTripSync (personId, merchantId, merchantOpCityId) integratedBPPConfig vehicle endReason endedOf sessionOf call =
-  Trip.withTripLock vehicle.registrationNo $ do
-    resp <- call
-    whenJust (sessionOf resp) $ Trip.syncTrip personId merchantId merchantOpCityId integratedBPPConfig vehicle endReason (endedOf resp) . (>>= Trip.riderRun)
-    pure resp
-
-data BookingAction = Cancel Text | BoardedWithoutCode | BoardedWithOtp Text | NoShow | Dropped | Accept | Decline
-  deriving (Show, Eq)
-
--- | Nothing when the operation lacks what it carries: a cancel its reason, an OTP boarding its otp.
-bookingActionOf :: SharedCabBookingOperationReq -> Maybe BookingAction
-bookingActionOf req = case req.operation of
-  ACCEPT -> Just Accept
-  DECLINE -> Just Decline
-  DROPPED -> Just Dropped
-  BOARDED_WITHOUT_CODE -> Just BoardedWithoutCode
-  BOARDED_WITH_OTP -> BoardedWithOtp <$> req.otp
-  NO_SHOW -> Just NoShow
-  CANCEL -> Cancel <$> req.reason
-
-bookingOperation :: DriverAuthInfo -> Text -> SharedCabBookingOperationReq -> Flow SharedCabSession
-bookingOperation auth@(personId, _merchantId, merchantOpCityId) bookingId req = do
-  action <- fromMaybeM (InvalidRequest "a cancel needs its reason and an OTP boarding needs the otp") (bookingActionOf req)
-  bap <- bapInternal
-  let bapReq plate = SharedCabBAP.BAPBookingOperationReq {operation = req.operation, driverId = personId.getId, vehicleNumber = plate, reason = actionReason action, otp = actionOtp action}
-  RunSession.activeRunOf personId >>= \case
-    -- a run has no plate session or vehicle_trip to keep in step: the rider platform applies the verb to the booking it
-    -- placed on the ride and answers with the run's session
-    Just _ -> do
-      vehicle <- QVehicle.findById personId >>= fromMaybeM (DriverWithoutVehicle personId.getId)
-      SharedCabBAP.postBookingOperation bap.apiKey bap.url bookingId (bapReq vehicle.registrationNo)
-    Nothing -> do
-      vehicle <- validateSharedCabDriver personId
-      integratedBPPConfig <- sharedCabBPPConfig merchantOpCityId
-      session <-
-        withTripSync auth integratedBPPConfig vehicle DVT.SESSION_TIMEOUT (const Nothing) (Just . Just) $
-          SharedCabBAP.postBookingOperation bap.apiKey bap.url bookingId (bapReq vehicle.registrationNo)
-      -- the offer's answer goes into the driver's quote-response counters, like a ride request's
-      whenJust (offerResponse action) $ DP.recordQuoteResponseCounters merchantOpCityId personId
-      pure session
-
-offerResponse :: BookingAction -> Maybe DCommon.SearchRequestForDriverResponse
-offerResponse = \case
-  Accept -> Just DCommon.Accept
-  Decline -> Just DCommon.Reject
-  _ -> Nothing
-
-actionReason :: BookingAction -> Maybe Text
-actionReason = \case
-  Cancel reason -> Just reason
-  _ -> Nothing
-
-actionOtp :: BookingAction -> Maybe Text
-actionOtp = \case
-  BoardedWithOtp otp -> Just otp
-  _ -> Nothing
-
 -- | Driver calls the rider of a shared-cab booking through Exotel, so each side sees only the ExoPhone. Same shape as
 -- Domain.Action.UI.Call.initiateCallToCustomer, but keyed by the FRFS booking id: rider-app owns the booking and the rider's phone,
 -- and decides whether the booking is inside the call window.
@@ -261,10 +183,3 @@ getDriverPhone personId = do
   driver <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   decrypted <- mapM decrypt driver.mobileNumber
   fromMaybeM (InternalError "Driver has no phone number.") $ (<>) <$> driver.mobileCountryCode <*> decrypted
-
--- | The booking-keyed twin of POST /onMessage: rider-app checks the booking is on this driver's live cab and sends the rider the CHAT_MESSAGE push.
-sendMessage :: DriverAuthInfo -> Text -> SharedCabMessageReq -> Flow APISuccess
-sendMessage (personId, _, _) bookingId req = do
-  vehicle <- validateSharedCabDriver personId
-  bap <- bapInternal
-  SharedCabBAP.postRiderMessage bap.apiKey bap.url bookingId SharedCabBAP.BAPMessageReq {driverId = personId.getId, vehicleNumber = vehicle.registrationNo, message = req.message}
