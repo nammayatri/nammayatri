@@ -457,6 +457,7 @@ fareSum fareParams conditionalChargeCategories =
       let (partOfNightShiftCharge, notPartOfNightShiftCharge, platformFee) = countFullFareOfParamsDetails fareParams.fareParametersDetails
           parkingContribution = if edcCollectsParking then 0.0 else fromMaybe 0.0 fareParams.parkingCharge
           parkingTaxContribution = if edcCollectsParking then 0.0 else fromMaybe 0.0 fareParams.parkingChargeTax
+          airportEntryFeeContribution = if edcCollectsParking then 0.0 else fromMaybe 0.0 fareParams.airportEntryFee + fromMaybe 0.0 fareParams.airportEntryFeeTax
       fareParams.baseFare
         + fromMaybe 0.0 fareParams.serviceCharge
         + fromMaybe 0.0 fareParams.waitingCharge
@@ -485,6 +486,7 @@ fareSum fareParams conditionalChargeCategories =
         + fromMaybe 0.0 fareParams.paymentProcessingFeeVat
         + fromMaybe 0.0 fareParams.tollFareTax
         + parkingTaxContribution
+        + airportEntryFeeContribution
         -- Commission is intentionally excluded - stored for breakdown only
         + (sum $ map (.charge) (filter (\addCharges -> maybe True (KP.elem addCharges.chargeCategory) conditionalChargeCategories) fareParams.conditionalCharges))
         + customerGateFeeItemsSum fareParams
@@ -761,6 +763,11 @@ calculateFareParametersHandler params = do
             cancellationTax = Nothing,
             parkingChargeTaxExclusive = Nothing,
             parkingChargeTax = Nothing,
+            airportEntryFee = Nothing,
+            airportEntryFeeTax = Nothing,
+            airportEntryFeeTaxCgst = Nothing,
+            airportEntryFeeTaxSgst = Nothing,
+            airportEntryFeeTaxIgst = Nothing,
             fareSettlementType = params.fareSettlementType,
             negotiatedFareDelta = params.negotiatedFareDelta,
             addOnCharges = params.addOnCharges,

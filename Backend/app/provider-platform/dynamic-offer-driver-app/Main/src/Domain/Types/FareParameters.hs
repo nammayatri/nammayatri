@@ -96,6 +96,11 @@ data FareParameters = FareParameters
     cancellationTax :: Maybe HighPrecMoney,
     parkingChargeTaxExclusive :: Maybe HighPrecMoney,
     parkingChargeTax :: Maybe HighPrecMoney,
+    airportEntryFee :: Maybe HighPrecMoney,
+    airportEntryFeeTax :: Maybe HighPrecMoney,
+    airportEntryFeeTaxCgst :: Maybe HighPrecMoney,
+    airportEntryFeeTaxSgst :: Maybe HighPrecMoney,
+    airportEntryFeeTaxIgst :: Maybe HighPrecMoney,
     fareSettlementType :: Maybe SL.FareSettlementType,
     -- | The BAP-negotiated fare's delta from the estimated fare at
     -- /select (ONDC v2.1.0 Pre-Order Bid, ONDC scheduled-ride pilot only) -- kept as its

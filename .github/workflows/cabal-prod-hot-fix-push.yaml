@@ -7,6 +7,7 @@ on:
       - "prodHotPush-BAP"
       - "prodHotPush-BPP"
       - "prodHotPush-International"
+      - "prodHotPush-TempRelease"
       - "prodRelease"
   workflow_dispatch:
 
@@ -51,6 +52,7 @@ jobs:
         run: |
           if [[ "${{ github.ref }}" == "refs/heads/prodHotPush-Common" ||
                 "${{ github.ref }}" == "refs/heads/prodHotPush-Common-backup-24-11-2026" ||
+                "${{ github.ref }}" == "refs/heads/prodHotPush-TempRelease" ||
                 "${{ github.ref }}" == "refs/heads/prodHotPush-MMFRFS" ||
                 "${{ github.ref }}" == "refs/heads/prodHotPush-BAP" ||
                 "${{ github.ref }}" == "refs/heads/prodHotPush-BPP" ||
