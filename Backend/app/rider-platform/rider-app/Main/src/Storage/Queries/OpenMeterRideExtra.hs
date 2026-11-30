@@ -1,5 +1,4 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.Queries.OpenMeterRideExtra where
 
@@ -7,14 +6,12 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.OpenMeterRide as DOMR
 import qualified Domain.Types.Person as DP
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Sequelize as Se
 import qualified Storage.Beam.OpenMeterRide as Beam
-import Storage.Queries.OrphanInstances.OpenMeterRide
+import Storage.Queries.OrphanInstances.OpenMeterRide ()
 
 -- Extra code goes here --
 

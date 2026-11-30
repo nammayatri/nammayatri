@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.Dashboard.AlertIncident (getAlertIncidentAlertsIncidents) where
 
 import qualified API.Types.RiderPlatform.Management.AlertIncident as Types
@@ -12,7 +10,6 @@ import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Storage.Clickhouse.AlertIncident as CHAlertIncident
-import Tools.Auth
 
 -- | Fetch alert incidents from ClickHouse with optional time filtering
 -- Defaults to last 24 hours if no time range provided

@@ -1149,7 +1149,6 @@ library
       Storage.Queries.OnboardingList.DriverList
       Storage.Queries.OnboardingList.FleetList
       Storage.Queries.OnboardingList.VehicleList
-      Storage.Queries.OperationHubExtra
       Storage.Queries.OperationHubRequestsExtra
       Storage.Queries.PayoutConfigExtra
       Storage.Queries.Person.GetNearestDrivers
@@ -1181,12 +1180,10 @@ library
       Storage.Queries.SearchRequestForDriverExtra
       Storage.Queries.SearchTryExtra
       Storage.Queries.SpecialZoneQueueRequestExtra
-      Storage.Queries.StationExtra
       Storage.Queries.Status
       Storage.Queries.StclMembershipExtra
       Storage.Queries.SubscriptionPurchaseExtra
       Storage.Queries.TDSDistributionBatchExtra
-      Storage.Queries.TDSDistributionPdfFileExtra
       Storage.Queries.TDSDistributionRecordExtra
       Storage.Queries.Transformers.Booking
       Storage.Queries.Transformers.BookingLocation
@@ -2271,7 +2268,6 @@ library
       Storage.Queries.OrphanInstances.MessageReport
       Storage.Queries.OrphanInstances.MonetaryRewardConfig
       Storage.Queries.OrphanInstances.Notification
-      Storage.Queries.OrphanInstances.OperationHub
       Storage.Queries.OrphanInstances.OperationHubRequests
       Storage.Queries.OrphanInstances.PayoutConfig
       Storage.Queries.OrphanInstances.Person
@@ -2293,11 +2289,9 @@ library
       Storage.Queries.OrphanInstances.SearchRequestForDriver
       Storage.Queries.OrphanInstances.SearchTry
       Storage.Queries.OrphanInstances.SpecialZoneQueueRequest
-      Storage.Queries.OrphanInstances.Station
       Storage.Queries.OrphanInstances.StclMembership
       Storage.Queries.OrphanInstances.SubscriptionPurchase
       Storage.Queries.OrphanInstances.TDSDistributionBatch
-      Storage.Queries.OrphanInstances.TDSDistributionPdfFile
       Storage.Queries.OrphanInstances.Translations
       Storage.Queries.OrphanInstances.TransporterConfig
       Storage.Queries.OrphanInstances.TripAlertRequest

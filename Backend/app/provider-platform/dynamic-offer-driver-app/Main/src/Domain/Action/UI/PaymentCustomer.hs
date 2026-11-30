@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 -- | Gateway customer for the driver app's in-app UPI flow.
 --
 -- The SDK needs a customerId plus a short-lived client auth token before it can

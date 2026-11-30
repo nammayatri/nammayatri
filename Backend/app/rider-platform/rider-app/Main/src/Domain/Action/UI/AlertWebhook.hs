@@ -1,11 +1,8 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.AlertWebhook (postApiV1AlertsUpdate) where
 
 import qualified API.Types.UI.AlertWebhook as Types
 import qualified Data.Aeson as A
 import qualified Data.Text as T
-import Data.Time (diffUTCTime)
 import qualified Domain.Types.AlertIncident as Domain
 import qualified Environment
 import EulerHS.Prelude hiding (forM_, id)

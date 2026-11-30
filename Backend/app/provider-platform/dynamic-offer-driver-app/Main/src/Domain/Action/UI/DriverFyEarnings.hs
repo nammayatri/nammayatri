@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 -- | A driver's own FY/quarter earnings.
 --
 -- The dashboard equivalent ('Domain.Action.Dashboard.Management.Driver.getDriverFyEarnings')
@@ -23,7 +21,6 @@ import qualified Domain.Types.Person
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
-import Kernel.Types.Common (PriceAPIEntity (..))
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)

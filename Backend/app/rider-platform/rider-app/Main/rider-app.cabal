@@ -463,7 +463,6 @@ library
       Domain.Types.Extra.PlaceNameCache
       Domain.Types.Extra.PurchasedPass
       Domain.Types.Extra.Quote
-      Domain.Types.Extra.RecentLocation
       Domain.Types.Extra.RefundRequest
       Domain.Types.Extra.RentalDetails
       Domain.Types.Extra.Ride
@@ -912,7 +911,6 @@ library
       Storage.Queries.ExophoneExtra
       Storage.Queries.Extra.Transformers.Ride
       Storage.Queries.FareBreakupExtra
-      Storage.Queries.FareBreakupInfoExtra
       Storage.Queries.FeedbackBadgeExtra
       Storage.Queries.FeedbackFormExtra
       Storage.Queries.FRFSQuoteCategoryExtra
@@ -954,7 +952,6 @@ library
       Storage.Queries.QueriesExtra.RideLite
       Storage.Queries.QueriesExtra.SearchRequestLite
       Storage.Queries.QuoteExtra
-      Storage.Queries.RatingExtra
       Storage.Queries.RecentLocationExtra
       Storage.Queries.RefundRequestExtra
       Storage.Queries.RegistrationTokenExtra
@@ -971,7 +968,6 @@ library
       Storage.Queries.ServiceCategoryExtra
       Storage.Queries.ServicePeopleCategoryExtra
       Storage.Queries.StationsExtraInformationExtra
-      Storage.Queries.SvpJourneyExtra
       Storage.Queries.TicketBookingExtra
       Storage.Queries.TicketBookingPeopleCategoryExtra
       Storage.Queries.TicketBookingServiceCategoryExtra
@@ -1833,7 +1829,6 @@ library
       Storage.Queries.OrphanInstances.Estimate
       Storage.Queries.OrphanInstances.Exophone
       Storage.Queries.OrphanInstances.FareBreakup
-      Storage.Queries.OrphanInstances.FareBreakupInfo
       Storage.Queries.OrphanInstances.Feedback
       Storage.Queries.OrphanInstances.FeedbackBadge
       Storage.Queries.OrphanInstances.FeedbackForm
@@ -1871,7 +1866,6 @@ library
       Storage.Queries.OrphanInstances.PurchasedPass
       Storage.Queries.OrphanInstances.PurchasedPassPayment
       Storage.Queries.OrphanInstances.Quote
-      Storage.Queries.OrphanInstances.Rating
       Storage.Queries.OrphanInstances.RecentLocation
       Storage.Queries.OrphanInstances.RefundRequest
       Storage.Queries.OrphanInstances.RegistrationToken
@@ -1888,7 +1882,6 @@ library
       Storage.Queries.OrphanInstances.ServiceCategory
       Storage.Queries.OrphanInstances.ServicePeopleCategory
       Storage.Queries.OrphanInstances.StationsExtraInformation
-      Storage.Queries.OrphanInstances.SvpJourney
       Storage.Queries.OrphanInstances.TicketBooking
       Storage.Queries.OrphanInstances.TicketBookingPeopleCategory
       Storage.Queries.OrphanInstances.TicketBookingService

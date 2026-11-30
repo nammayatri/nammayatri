@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.Dashboard.Management.FeedbackForm
   ( postFeedbackFormCreate,
     putFeedbackFormUpdate,
@@ -12,7 +10,6 @@ where
 import qualified API.Types.ProviderPlatform.Management.FeedbackForm as API
 import qualified Domain.Types.FeedbackForm as DTF
 import qualified Domain.Types.Merchant as DM
-import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
@@ -20,7 +17,6 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Id
-import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import SharedLogic.Merchant
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC

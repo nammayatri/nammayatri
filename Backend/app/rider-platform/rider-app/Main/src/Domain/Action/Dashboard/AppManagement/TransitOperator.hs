@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.Dashboard.AppManagement.TransitOperator
   ( transitOperatorGetRow,
     transitOperatorGetAllRows,

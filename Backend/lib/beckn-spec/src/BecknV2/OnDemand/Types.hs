@@ -14,7 +14,7 @@
 {-# LANGUAGE DeriveDataTypeable #-}
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
-{-# OPTIONS_GHC -fno-warn-unused-binds -fno-warn-unused-imports #-}
+{-# OPTIONS_GHC -fno-warn-unused-binds #-}
 
 module BecknV2.OnDemand.Types
   ( Ack (..),
@@ -104,15 +104,10 @@ where
 
 import Data.Aeson (FromJSON (..), ToJSON (..), Value, genericParseJSON, genericToJSON)
 import Data.Aeson.Types (Options (..), defaultOptions)
-import qualified Data.Char as Char
 import Data.Data (Data)
-import Data.List (lookup)
-import qualified Data.Map as Map
 import Data.Maybe (fromMaybe)
-import Data.Set (Set)
 import Data.Text (Text)
-import qualified Data.Text as T
-import Data.Time
+import Data.Time (UTCTime)
 import Data.UUID (UUID)
 import GHC.Generics (Generic)
 import Kernel.Types.TimeRFC339 (UTCTimeRFC3339)

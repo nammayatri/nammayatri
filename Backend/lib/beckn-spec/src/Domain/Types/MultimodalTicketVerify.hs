@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Ticket-verify request/response tree, mirrored from rider-app's Lib.JourneyModule.Types and
 -- placed here so rider-app can adopt it and the two copies stop being able to drift. rider-app
 -- still serializes its own LegInfo today, so changes there must be reflected here.
@@ -7,7 +5,6 @@ module Domain.Types.MultimodalTicketVerify where
 
 import qualified BecknV2.FRFS.Enums
 import Data.Aeson
-import Data.OpenApi (ToParamSchema, ToSchema)
 import qualified Domain.Types.FRFSQuoteCategoryType
 import qualified Domain.Types.JourneyBookingStatus
 import qualified Domain.Types.JourneyLegStatus
@@ -17,11 +14,8 @@ import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.MultiModal.Interface.Types
 import qualified Kernel.External.Payment.Interface as Payment
 import Kernel.Prelude
-import qualified Kernel.Prelude
-import Kernel.Types.Common (Distance, HighPrecMoney, Price, PriceAPIEntity, Seconds)
-import qualified Kernel.Types.Common
+import Kernel.Types.Common (Distance, HighPrecMoney, PriceAPIEntity, Seconds)
 import Kernel.Types.Id (Id)
-import qualified Kernel.Types.Id
 
 -- Phantom tags: these ids cross a service boundary as opaque strings, so driver-app needs the
 -- tag but never the entity.

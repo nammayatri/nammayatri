@@ -150,8 +150,8 @@ import SharedLogic.DriverPool.Config (getDriverPoolConfig)
 import SharedLogic.DriverPool.DriverPoolData (mkParallelSearchRequestKey)
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
-import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.DriverPool.Types as Reexport
+import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.Finance.WalletAccount (isMinBalanceEnforced)
 import qualified SharedLogic.PassengerLuggage as SPL
@@ -1393,20 +1393,20 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
       where
         go remaining offRideAcc onRideAcc waiting
           | length offRideAcc + sum (map length waiting) < minSurvivors && not (null remaining) = do
-              let (chunk, rest) = splitAt chunkSize remaining
-                  chunkPrevAttemptedIds = map ((.driverId) . QPG.driverLoc) (filter QPG.isPrevAttempted chunk)
-              chunkResults <- withTimeAPI "driverPooling" "processCandidatesChunk" $ QPG.processCandidatesChunk ltsReq fetchPoolData chunk
-              rateLimited <-
-                if null chunkPrevAttemptedIds
-                  then pure chunkResults
-                  else filterPrevAttemptedByRequestCount chunkPrevAttemptedIds chunkResults
-              let (chunkOnRide, chunkOffRide) = partition (.onRide) rateLimited
-                  chunkOnRideAsPool = makeDriverPoolResult <$> chunkOnRide
-              go rest offRideAcc (onRideAcc <> chunkOnRideAsPool) (waiting <> [chunkOffRide])
+            let (chunk, rest) = splitAt chunkSize remaining
+                chunkPrevAttemptedIds = map ((.driverId) . QPG.driverLoc) (filter QPG.isPrevAttempted chunk)
+            chunkResults <- withTimeAPI "driverPooling" "processCandidatesChunk" $ QPG.processCandidatesChunk ltsReq fetchPoolData chunk
+            rateLimited <-
+              if null chunkPrevAttemptedIds
+                then pure chunkResults
+                else filterPrevAttemptedByRequestCount chunkPrevAttemptedIds chunkResults
+            let (chunkOnRide, chunkOffRide) = partition (.onRide) rateLimited
+                chunkOnRideAsPool = makeDriverPoolResult <$> chunkOnRide
+            go rest offRideAcc (onRideAcc <> chunkOnRideAsPool) (waiting <> [chunkOffRide])
           | null waiting = pure (offRideAcc, onRideAcc)
           | otherwise = do
-              qualifiedOffRide <- runOffRideStages waiting
-              go remaining (offRideAcc <> qualifiedOffRide) onRideAcc []
+            qualifiedOffRide <- runOffRideStages waiting
+            go remaining (offRideAcc <> qualifiedOffRide) onRideAcc []
 
     qualifyChunk drivers = case dispatchMode of
       RegularDispatch -> pure drivers

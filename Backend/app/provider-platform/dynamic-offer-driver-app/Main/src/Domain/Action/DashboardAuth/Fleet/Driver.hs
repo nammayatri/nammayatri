@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Hand-written handlers for direct-dashboard routes whose request needs more
 -- than the verified operator's id or name: fleet-owner resolution, fleet-owner
 -- verification, dashboard-database writes after the call, and similar.
@@ -61,15 +59,11 @@ import qualified API.Types.ProviderPlatform.Fleet.Driver
 import qualified API.Types.ProviderPlatform.Fleet.Driver as CreateDriverBusRouteMappingReq (CreateDriverBusRouteMappingReq (..))
 import qualified API.Types.ProviderPlatform.Fleet.Driver as CreateDriversReq (CreateDriversReq (..))
 import qualified API.Types.ProviderPlatform.Fleet.Driver as CreateVehiclesReq (CreateVehiclesReq (..))
-import qualified API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2
 import qualified Dashboard.Common
 import qualified Dashboard.Common.Driver
 import qualified Dashboard.ProviderPlatform.Management.DriverRegistration
 import qualified Data.Time
 import qualified Domain.Action.Dashboard.Fleet.Driver
-import qualified Domain.Types.Alert.AlertRequestStatus
-import qualified Domain.Types.Alert.AlertRequestType
-import qualified Domain.Types.FleetBadgeType
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person.Type as Fields
 import qualified "lib-dashboard" Domain.Types.Role as DDashboardRole
@@ -82,14 +76,11 @@ import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Error
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common
-import Servant
+import qualified Kernel.Utils.Common
 import qualified SharedLogic.Fleet
-import Tools.Auth
 import qualified Tools.Auth.DashboardRegistration
 import qualified Tools.Auth.DashboardUser as Fields
 import Tools.Auth.DashboardUserAuth
-import qualified Tools.Fields as Fields
 
 postDriverFleetAddVehicles :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.CreateVehiclesReq -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.APISuccessWithUnprocessedEntities)
 postDriverFleetAddVehicles a5 a4 a3 a2 a1 = do

@@ -1,5 +1,4 @@
 {-# LANGUAGE TransformListComp #-}
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
 
 module Domain.Action.Dashboard.AppManagement.PassOrganization
   ( getPassOrganizationGetPassOrganization,
@@ -14,19 +13,14 @@ module Domain.Action.Dashboard.AppManagement.PassOrganization
 where
 
 import qualified API.Types.Dashboard.AppManagement.PassOrganization as PassOrganizationAPI
-import qualified Data.List.NonEmpty as NE
-import Data.OpenApi (ToSchema)
-import qualified Data.Time
 import qualified Domain.Action.UI.PassDetails as DPassDetails
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
 import qualified "this" Domain.Types.PassDetails as DPassDetails
 import qualified "this" Domain.Types.PassOrganization as DPassOrganization
-import qualified Domain.Types.PassType as DPassType
 import qualified "this" Domain.Types.Person as DPerson
 import qualified Environment
 import EulerHS.Prelude hiding (id)
-import qualified GHC.Exts
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
 import Kernel.External.Encryption (decrypt)
@@ -34,14 +28,13 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess as APISuccess
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Id as Id
-import Kernel.Utils.Common (fromMaybeM, generateGUID, getCurrentTime)
+import Kernel.Utils.Common (fromMaybeM)
 import qualified Kernel.Utils.Common as Utils
 import Storage.Beam.IssueManagement ()
 import qualified Storage.Queries.Merchant as QMerchant
 import qualified Storage.Queries.MerchantOperatingCity as QMerchantOperatingCity
 import qualified Storage.Queries.PassDetails as QPassDetails
 import qualified Storage.Queries.PassOrganization as QPassOrganization
-import qualified Storage.Queries.Person as QPerson
 import Tools.Error
 
 allVerificationStatuses :: [DPassDetails.VerificationStatus]

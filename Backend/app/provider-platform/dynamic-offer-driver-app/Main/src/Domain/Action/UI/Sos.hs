@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.Sos
   ( getSosGetDetails,
     postSosCreate,
@@ -30,7 +28,6 @@ import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import EulerHS.Types (base64Encode)
 import GHC.IO.Handle (hFileSize)
-import GHC.IO.IOMode (IOMode (..))
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as MFQuery
 import Kernel.Beam.Functions (runInReplica)
@@ -44,8 +41,6 @@ import qualified Kernel.Types.APISuccess
 import Kernel.Types.Id
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
 import Kernel.Utils.Common
-import Kernel.Utils.Logging
-import Kernel.Utils.Servant.Client (withShortRetry)
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Safety.Domain.Action.UI.Sos as SafetySos
@@ -55,7 +50,6 @@ import qualified Safety.Domain.Types.Sos
 import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.SafetySettingsExtra as QSafetyExtra
-import Servant hiding (throwError)
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.PersonDefaultEmergencyNumber as SPDEN
 import Storage.Beam.IssueManagement ()
@@ -66,7 +60,6 @@ import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRideDetails
 import qualified Storage.Queries.RiderDetails as QRiderDetails
-import Tools.Auth
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify

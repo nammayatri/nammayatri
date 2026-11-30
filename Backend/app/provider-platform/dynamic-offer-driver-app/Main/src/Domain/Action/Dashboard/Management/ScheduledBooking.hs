@@ -84,6 +84,7 @@ import SharedLogic.FarePolicy (getScheduledRideMinWalletBalance)
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.PassengerLuggage as SPL
 import Storage.Beam.IssueManagement ()
+import "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
