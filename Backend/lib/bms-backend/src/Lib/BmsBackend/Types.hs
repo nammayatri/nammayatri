@@ -127,3 +127,68 @@ instance ToJSON SubmitInspectionResp where
       [ "id" .= inspectionId,
         "has_issues" .= hasIssues
       ]
+
+-- | `dutyDate` and `role` are resolved by the caller from GIMS's own
+-- waybill record (via gimsCurrentOperation/gimsCurrentTripDetails), never
+-- from the client -- same trust boundary as everything else on this path.
+data MarkAttendanceReq = MarkAttendanceReq
+  { idempotencyKey :: Text,
+    employeeToken :: Text,
+    role :: Text,
+    dutyDate :: Text,
+    waybillNo :: Text,
+    busId :: Text,
+    gtfsId :: Maybe Text,
+    routeId :: Maybe Text,
+    depotId :: Maybe Text,
+    reportedByName :: Maybe Text
+  }
+  deriving (Generic, Show)
+
+instance ToJSON MarkAttendanceReq where
+  toJSON MarkAttendanceReq {..} =
+    object
+      [ "idempotency_key" .= idempotencyKey,
+        "employee_token" .= employeeToken,
+        "role" .= role,
+        "duty_date" .= dutyDate,
+        "waybill_no" .= waybillNo,
+        "bus_id" .= busId,
+        "gtfs_id" .= gtfsId,
+        "route_id" .= routeId,
+        "depot_id" .= depotId,
+        "reported_by_name" .= reportedByName
+      ]
+
+instance FromJSON MarkAttendanceReq where
+  parseJSON = withObject "MarkAttendanceReq" $ \o ->
+    MarkAttendanceReq
+      <$> o .: "idempotency_key"
+      <*> o .: "employee_token"
+      <*> o .: "role"
+      <*> o .: "duty_date"
+      <*> o .: "waybill_no"
+      <*> o .: "bus_id"
+      <*> o .:? "gtfs_id"
+      <*> o .:? "route_id"
+      <*> o .:? "depot_id"
+      <*> o .:? "reported_by_name"
+
+data MarkAttendanceResp = MarkAttendanceResp
+  { attendanceId :: Text,
+    attendanceDutyDate :: Text
+  }
+  deriving (Generic, Show)
+
+instance FromJSON MarkAttendanceResp where
+  parseJSON = withObject "MarkAttendanceResp" $ \o ->
+    MarkAttendanceResp
+      <$> o .: "id"
+      <*> o .: "duty_date"
+
+instance ToJSON MarkAttendanceResp where
+  toJSON MarkAttendanceResp {..} =
+    object
+      [ "id" .= attendanceId,
+        "duty_date" .= attendanceDutyDate
+      ]
