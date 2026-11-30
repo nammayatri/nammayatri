@@ -32,7 +32,11 @@ FRONTDESK_PORT = 8888
 PUBLIC_PORT = FRONTDESK_PORT
 GATEWAY_URL = os.environ.get("HOPPER_GATEWAY_URL",
                              "https://service-discovery.devenv.movingtech.net").rstrip("/")
-STACK_COMMAND = ("cd Backend && nix develop .#backend -c "
+# DEVBOX_PREBUILT=1: the Build stage has already built this commit, so each
+# Haskell service runs its built binary instead of `cabal run`, which can
+# recompile at start until the liveness probe kills it (run-cabal-target in
+# Backend/nix/services/nammayatri.nix).
+STACK_COMMAND = ("cd Backend && DEVBOX_PREBUILT=1 nix develop .#backend -c "
                  ", run-mobility-stack-dev-on-available-ports -t=false")
 # A non-login ssh shell lacks the nix profile on PATH.
 _PATH = 'export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"'
