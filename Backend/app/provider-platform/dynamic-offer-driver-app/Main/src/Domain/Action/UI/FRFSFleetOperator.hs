@@ -9,6 +9,7 @@ module Domain.Action.UI.FRFSFleetOperator
     getV2FrfsBusTripSchedule,
     postFrfsFleetOperatorReportIncident,
     postFrfsFleetOperatorSubmitInspection,
+    postFrfsFleetOperatorMarkAttendance,
   )
 where
 
@@ -878,6 +879,82 @@ postFrfsFleetOperatorSubmitInspection (mbPersonId, _merchantId, merchantOpCityId
         }
   logInfo $ "FRFSFleetOperator: inspection submitted - bus " <> busId <> ", hasIssues=" <> show resp.hasIssues
   pure SubmitVehicleInspectionResp {id = resp.inspectionId, hasIssues = resp.hasIssues}
+
+-- | Returns (dutyDate, busId) -- both read off the same gimsCurrentTripDetails
+-- call this function already makes to check the waybill match; busId was
+-- sitting unused on the response until attendance history needed to filter by it.
+verifyWaybillAssignment :: DIBC.IntegratedBPPConfig -> GimsOperationAnchor -> Text -> Flow (Text, Text)
+verifyWaybillAssignment integratedBPPConfig anchor claimedWaybillNo = do
+  baseUrl <- getGimsBaseUrl integratedBPPConfig
+  let gtfsId = DIBC.feedKey integratedBPPConfig
+  currentOp <- NandiFlow.gimsCurrentOperation baseUrl gtfsId anchor
+  unless (currentOp.waybill_no == claimedWaybillNo) $
+    throwError (InvalidRequest "This token is not currently assigned to the given waybill")
+  mbPrevTrip <- Hedis.get (frfsCurrentTripRedisKey (getId integratedBPPConfig.id) currentOp.waybill_no)
+  tripResp <-
+    NandiFlow.gimsCurrentTripDetails baseUrl gtfsId $
+      GimsCurrentTripDetailsReq
+        { previousTripNumber = fromMaybe 0 (mbPrevTrip :: Maybe Int),
+          gimsConductorId = anchor.gimsConductorId,
+          gimsDriverId = anchor.gimsDriverId,
+          vehicleNumber = anchor.vehicleNumber
+        }
+  dutyDate <-
+    (tripResp.current >>= (.duty_date))
+      & fromMaybeM (InvalidRequest "Could not determine the duty date for this waybill")
+  pure (dutyDate, tripResp.vehicleNumber)
+
+postFrfsFleetOperatorMarkAttendance ::
+  ( ( Maybe (Id Domain.Types.Person.Person),
+      Id Domain.Types.Merchant.Merchant,
+      Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    AttendanceMarkReq ->
+    Flow AttendanceMarkResp
+  )
+postFrfsFleetOperatorMarkAttendance (mbPersonId, _merchantId, merchantOpCityId) req = do
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Authenticated person required to mark attendance")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  unless (person.role `elem` [Domain.Types.Person.BUS_DRIVER, Domain.Types.Person.BUS_CONDUCTOR]) $
+    throwError (InvalidRequest "Only bus crew can mark attendance")
+  idempotencyKey <- req.idempotencyKey & fromMaybeM (InvalidRequest "idempotencyKey is required")
+  unless (isJust $ UUID.fromText idempotencyKey) $ throwError (InvalidRequest "idempotencyKey must be a UUID")
+  mbDerivedAnchor <- resolveEmployeeGimsAnchor mbPersonId
+  let anchor =
+        fromMaybe
+          GimsOperationAnchor
+            { gimsConductorId = req.gimsConductorId,
+              gimsDriverId = req.gimsDriverId,
+              vehicleNumber = Nothing
+            }
+          mbDerivedAnchor
+  integratedBPPConfig <-
+    findMaybeIntegratedBPPConfig Nothing merchantOpCityId (show BUS) MULTIMODAL
+      >>= fromMaybeM (InvalidRequest "Could not resolve this merchant's transit configuration")
+  (dutyDate, busId) <- verifyWaybillAssignment integratedBPPConfig anchor req.waybillNo
+  employeeToken <-
+    (anchor.gimsDriverId <|> anchor.gimsConductorId)
+      & fromMaybeM (InvalidRequest "Could not resolve this person's GIMS identity")
+  let role = if isJust anchor.gimsDriverId then "driver" else "conductor"
+      reporterName = T.unwords $ catMaybes [Just person.firstName, person.middleName, person.lastName]
+  bmsCfg <- getBmsBackendConfig merchantOpCityId
+  resp <-
+    BmsFlow.markAttendance
+      bmsCfg
+      BmsTypes.MarkAttendanceReq
+        { idempotencyKey = idempotencyKey,
+          employeeToken = employeeToken,
+          role = role,
+          dutyDate = dutyDate,
+          waybillNo = req.waybillNo,
+          busId = busId,
+          gtfsId = Just (DIBC.feedKey integratedBPPConfig),
+          routeId = Nothing,
+          depotId = Nothing,
+          reportedByName = Just reporterName
+        }
+  logInfo $ "FRFSFleetOperator: attendance marked - waybill " <> req.waybillNo <> ", dutyDate=" <> resp.attendanceDutyDate
+  pure AttendanceMarkResp {dutyDate = resp.attendanceDutyDate}
 
 -- | Per-city, like every other external service; bms differs by deployment, not by build.
 getBmsBackendConfig :: Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Flow BmsTypes.BmsBackendConfig

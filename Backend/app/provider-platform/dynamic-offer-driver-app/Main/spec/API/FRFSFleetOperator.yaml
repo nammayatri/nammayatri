@@ -99,6 +99,20 @@ types:
     idempotencyKey: Maybe Text
     derive: "Show"
 
+  AttendanceMarkReq:
+    gimsConductorId: Maybe Text
+    gimsDriverId: Maybe Text
+    # Client's claimed duty -- validated server-side against GIMS's own current-operation
+    # answer for this anchor, never trusted outright. dutyDate is NOT a client field at
+    # all: it's resolved from GIMS's waybill record once the match is confirmed.
+    waybillNo: Text
+    idempotencyKey: Maybe Text
+    derive: "Show"
+
+  AttendanceMarkResp:
+    dutyDate: "!Text"
+    derive: "Show"
+
   SubmitVehicleInspectionResp:
     id: "!Text"
     hasIssues: Bool
@@ -236,6 +250,14 @@ apis:
         type: SubmitVehicleInspectionReq
       response:
         type: SubmitVehicleInspectionResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/markAttendance
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: AttendanceMarkReq
+      response:
+        type: AttendanceMarkResp
 
   - GET:
       endpoint: /v2/frfs/busTripSchedule/{routeId}
