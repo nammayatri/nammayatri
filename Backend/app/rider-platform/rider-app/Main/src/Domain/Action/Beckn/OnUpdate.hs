@@ -920,6 +920,7 @@ mkBookingCancellationReason booking mbRideId cancellationSource = do
         reasonStage = Nothing,
         additionalInfo = Nothing,
         driverCancellationLocation = Nothing,
+        faultParty = Nothing,
         driverDistToPickup = Nothing,
         riderId = Just booking.riderId,
         createdAt = now,
