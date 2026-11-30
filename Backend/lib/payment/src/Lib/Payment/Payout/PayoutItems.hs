@@ -36,6 +36,8 @@ data PayoutItem = PayoutItem
     bankReference :: Maybe Text,
     bankReferenceType :: Maybe Text,
     statusUpdatedAt :: UTCTime,
+    transferAmount :: Maybe Common.HighPrecMoney,
+    ledgerTransferAmount :: Maybe Common.HighPrecMoney,
     merchantTopUpAmount :: Maybe Common.HighPrecMoney
   }
   deriving (Generic, Show)
@@ -90,6 +92,8 @@ toPayoutItem pr mbOrder =
       bankReferenceType = mbReferenceType,
       -- The request's last update; for a final payout, when it finished.
       statusUpdatedAt = pr.updatedAt,
+      transferAmount = mbOrder >>= (.transferAmount),
+      ledgerTransferAmount = mbOrder >>= (.ledgerTransferAmount),
       merchantTopUpAmount = mbOrder >>= (.merchantTopUpAmount)
     }
   where

@@ -73,6 +73,8 @@ types:
     bankReference: "Maybe !Text"  # Bank reference once paid (UTR, RRN, ...)
     bankReferenceType: "Maybe !Text"  # UTR, RRN, FT_NUMBER or PARTNER_REF
     statusUpdatedAt: Maybe UTCTime  # Last status change
+    transferAmount: Maybe HighPrecMoney
+    ledgerTransferAmount: Maybe HighPrecMoney
     merchantTopUpAmount: Maybe HighPrecMoney
   PayoutHistoryResponse:
     totalPaidOut: HighPrecMoney

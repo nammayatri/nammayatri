@@ -143,7 +143,10 @@ buildHistoryItemEnricher merchantShortId opCity = do
           payoutOrderId = payoutOrder.orderId,
           responseMessage = payoutOrder.responseMessage,
           responseCode = payoutOrder.responseCode,
-          payoutRetriedOrderId = payoutOrder.retriedOrderId
+          payoutRetriedOrderId = payoutOrder.retriedOrderId,
+          transferAmount = payoutOrder.transferAmount,
+          ledgerTransferAmount = payoutOrder.ledgerTransferAmount,
+          merchantTopUpAmount = payoutOrder.merchantTopUpAmount
         }
 
 getPayoutPayout ::
@@ -264,6 +267,8 @@ buildPayoutOrderResp merchantShortId opCity payoutOrder = do
         driverPhoneNo = phoneNo,
         amount = payoutOrder.amount.amount,
         transferAmount = payoutOrder.transferAmount,
+        ledgerTransferAmount = payoutOrder.ledgerTransferAmount,
+        merchantTopUpAmount = payoutOrder.merchantTopUpAmount,
         status = show payoutOrder.status,
         entityName = payoutOrder.entityName,
         entityIds = payoutOrder.entityIds,

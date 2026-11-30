@@ -29,6 +29,7 @@ PayoutOrder:
     status : PayoutOrderStatus
     transferId : Maybe Text
     transferAmount : Maybe HighPrecMoney
+    ledgerTransferAmount : Maybe HighPrecMoney
     transferStatus : Maybe TransferStatus
     accountDetailsType : Maybe AccountDetailsType
     entityName : Maybe EntityName

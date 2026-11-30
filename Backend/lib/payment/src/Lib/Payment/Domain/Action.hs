@@ -2837,6 +2837,7 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
         createPayoutOrderResp.idAssignedByServiceProvider
         createPayoutOrderResp.transferStatus
         createPayoutOrderResp.transferId
+        (Just (createPayoutServiceReq.transferAmount + fromMaybe 0 createPayoutOrderResp.merchantTopUpAmount))
         createPayoutOrderResp.merchantTopUpAmount
       latestPayoutOrder <- QPayoutOrder.findByOrderId createPayoutServiceReq.orderId
       forM_ latestPayoutOrder $ \order ->
@@ -2867,6 +2868,7 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
             city = city,
             amount = mkPrice Nothing req.amount,
             transferAmount = Just req.transferAmount,
+            ledgerTransferAmount = Just req.transferAmount,
             idAssignedByServiceProvider = Nothing,
             entityIds = mbEntityIds,
             entityName = mbEntityName,

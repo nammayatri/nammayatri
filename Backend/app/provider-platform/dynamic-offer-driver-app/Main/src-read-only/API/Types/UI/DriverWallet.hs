@@ -40,6 +40,7 @@ data PayoutHistoryItem = PayoutHistoryItem
     bankReference :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     bankReferenceType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     entityName :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Common.EntityName,
+    ledgerTransferAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     merchantTopUpAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     payoutFee :: Kernel.Types.Common.HighPrecMoney,
     payoutMethod :: Kernel.Prelude.Text,
@@ -48,7 +49,8 @@ data PayoutHistoryItem = PayoutHistoryItem
     status :: Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus,
     statusUpdatedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     timestamp :: Data.Time.UTCTime,
-    transactionId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    transactionId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    transferAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -264,4 +266,4 @@ data WalletTransactionHistoryResponse = WalletTransactionHistoryResponse {items 
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum (''AggregationLevel))
+$(mkHttpInstancesForEnum ''AggregationLevel)

@@ -111,6 +111,8 @@ data PayoutOrderResp = PayoutOrderResp
     driverPhoneNo :: Text,
     amount :: Common.HighPrecMoney,
     transferAmount :: Maybe Common.HighPrecMoney,
+    ledgerTransferAmount :: Maybe Common.HighPrecMoney,
+    merchantTopUpAmount :: Maybe Common.HighPrecMoney,
     status :: Text,
     entityName :: Maybe EntityName,
     entityIds :: Maybe [Text],
@@ -136,7 +138,10 @@ data PayoutHistoryItem = PayoutHistoryItem
     payoutOrderId :: Text,
     responseMessage :: Maybe Text,
     responseCode :: Maybe Text,
-    payoutRetriedOrderId :: Maybe Text
+    payoutRetriedOrderId :: Maybe Text,
+    transferAmount :: Maybe Common.HighPrecMoney,
+    ledgerTransferAmount :: Maybe Common.HighPrecMoney,
+    merchantTopUpAmount :: Maybe Common.HighPrecMoney
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

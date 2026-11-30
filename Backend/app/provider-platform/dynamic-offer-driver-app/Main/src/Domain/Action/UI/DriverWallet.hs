@@ -1416,6 +1416,8 @@ getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mb
           bankReference = i.bankReference,
           bankReferenceType = i.bankReferenceType,
           statusUpdatedAt = Just i.statusUpdatedAt,
+          transferAmount = rounded <$> i.transferAmount,
+          ledgerTransferAmount = rounded <$> i.ledgerTransferAmount,
           merchantTopUpAmount = rounded <$> i.merchantTopUpAmount
         }
 

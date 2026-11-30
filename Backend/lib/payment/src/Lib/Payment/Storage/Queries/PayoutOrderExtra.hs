@@ -99,8 +99,9 @@ updatePostCreateFieldsSafely ::
   Maybe Payout.TransferStatus ->
   Maybe Payout.TransferId ->
   Maybe HighPrecMoney ->
+  Maybe HighPrecMoney ->
   m ()
-updatePostCreateFieldsSafely orderId status mbResponseCode mbResponseMessage mbAccountDetailsType mbPgBaseFee mbPgGst idAssignedByServiceProvider transferStatus transferId mbMerchantTopUpAmount = do
+updatePostCreateFieldsSafely orderId status mbResponseCode mbResponseMessage mbAccountDetailsType mbPgBaseFee mbPgGst idAssignedByServiceProvider transferStatus transferId mbTransferAmount mbMerchantTopUpAmount = do
   now <- getCurrentTime
   -- Update status only if still in initial placeholder state.
   updateWithKV
@@ -112,6 +113,7 @@ updatePostCreateFieldsSafely orderId status mbResponseCode mbResponseMessage mbA
       Se.Set Beam.idAssignedByServiceProvider idAssignedByServiceProvider,
       Se.Set Beam.transferStatus transferStatus,
       Se.Set Beam.transferId (transferId <&> (.getTransferId)),
+      Se.Set Beam.transferAmount mbTransferAmount,
       Se.Set Beam.merchantTopUpAmount mbMerchantTopUpAmount
     ]
     [ Se.And
