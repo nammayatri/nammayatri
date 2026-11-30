@@ -30,3 +30,24 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"PostTicketPlaceViolationRespond","migration":"capability","param":"city-operations.parking_violation.approve","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_violation.approve', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_VIOLATION_RESPOND' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetTicketPlaceTowings","migration":"capability","param":"city-operations.parking_towing.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWINGS' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketPlaceTowing","migration":"capability","param":"city-operations.parking_towing.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWING' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceTowingManage","migration":"capability","param":"city-operations.parking_towing.manage","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.manage', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_MANAGE' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceTowingMedia","migration":"capability","param":"city-operations.parking_towing.field","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_MEDIA' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceTowingField","migration":"capability","param":"city-operations.parking_towing.field","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_FIELD' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostTicketPlaceTowingWaiveFee","migration":"capability","param":"city-operations.parking_towing.waive","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.parking_towing.waive', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_WAIVE_FEE' ) ON CONFLICT DO NOTHING;

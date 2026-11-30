@@ -1,0 +1,129 @@
+imports:
+  Text: Data.Text
+  Merchant: DashboardAlert.Domain.Types.Common
+  MerchantOperatingCity: DashboardAlert.Domain.Types.Common
+  HighPrecMoney: Kernel.Types.Common
+  DbHash: Kernel.External.Encryption
+  Value: Data.Aeson
+
+# One recovery of a vehicle by a truck: parking towing now (recoveryType Towing, sourceType ViolationRequest), shuttle breakdown recovery later.
+# The fee, payment, cash and receiver columns are used by Towing only and stay empty for other types.
+# Ids of rider data (place, violation, payment order) are plain text: this library cannot use rider-only types.
+VehicleRecovery:
+  tableName: vehicle_recovery
+  derives: "Generic,Show,FromJSON,ToJSON"
+
+  types:
+    RecoveryType:
+      enum: "Towing, BreakdownRecovery"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+
+    RecoverySourceType:
+      enum: "ViolationRequest, Trip"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+
+    RecoveryStatus:
+      enum: "Requested, Assigned, EnRoute, OnSite, InTransit, Delivered, Closed, Cancelled"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+
+    RecoveryPaymentStatus:
+      enum: "Unpaid, Paid, Waived, NotRequired"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+
+    RecoveryPhoto:
+      stage: Text # Pickup, Yard or Other
+      mediaFileId: Text
+      caption: Maybe Text
+      lat: Maybe Double
+      lon: Maybe Double
+      capturedBy: Text
+      capturedAt: UTCTime
+      derive: "Eq"
+
+  fields:
+    id: Id VehicleRecovery
+    recoveryType: RecoveryType
+    sourceType: RecoverySourceType
+    sourceId: Text # for Towing, the approval_request row of the violation
+    ticketPlaceId: Maybe Text # the parking cluster; Nothing when the recovery has no cluster
+    vehicleNumber: Text
+    vehicleType: Maybe Text
+    pickupLat: Maybe Double
+    pickupLon: Maybe Double
+    destinationName: Maybe Text
+    destinationLat: Maybe Double
+    destinationLon: Maybe Double
+    status: RecoveryStatus
+    agencyEntityId: Maybe Text
+    assignedBy: Maybe Text
+    agentId: Maybe Text
+    truckRegistration: Maybe Text
+    assignedAt: Maybe UTCTime
+    deliveredAt: Maybe UTCTime
+    closedAt: Maybe UTCTime
+    cancelledAt: Maybe UTCTime
+    cancelReason: Maybe Text
+    towingFee: HighPrecMoney
+    storageFeePerDay: HighPrecMoney
+    parkingFine: HighPrecMoney
+    totalFee: HighPrecMoney
+    paymentStatus: RecoveryPaymentStatus
+    paymentOrderId: Maybe Text
+    cashReceivedBy: Maybe Text
+    cashReceivedAt: Maybe UTCTime
+    receiptNumber: Maybe Text
+    waivedBy: Maybe Text
+    waiveReason: Maybe Text
+    photos: "[RecoveryPhoto]"
+    releasedToName: Maybe Text
+    releasedToIdType: Maybe Text
+    releasedToRelation: Maybe Text
+    releasedToPhoneEncrypted: Maybe Text
+    releasedToPhoneHash: Maybe DbHash
+    releasedToIdNumberEncrypted: Maybe Text
+    releasedToIdNumberHash: Maybe DbHash
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  beamType:
+    photos: Value
+
+  sqlType:
+    photos: json
+
+  fromTType:
+    photos: (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> x; Data.Aeson.Error _ -> []) photos|E
+
+  toTType:
+    photos: Data.Aeson.toJSON photos|E
+
+  default:
+    status: "'Requested'"
+    paymentStatus: "'NotRequired'"
+    towingFee: "0"
+    storageFeePerDay: "0"
+    parkingFine: "0"
+    totalFee: "0"
+    photos: "'[]'"
+
+  defaultQueryTypeConstraint: "(VehicleRecovery.Storage.BeamFlow.BeamFlow m r)"
+  beamInstance: MakeTableInstancesGenericSchema
+
+  constraints:
+    id: PrimaryKey
+    sourceId: "!SecondaryKey"
+    ticketPlaceId: "!SecondaryKey"
+    agentId: "!SecondaryKey"
+    paymentOrderId: "!SecondaryKey"
+
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <RecoveryType>
+    - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <RecoveryType>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <RecoverySourceType>
+    - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <RecoverySourceType>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <RecoveryStatus>
+    - Custom Kernel.Utils.TH.mkHttpInstancesForEnum <RecoveryStatus>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <RecoveryPaymentStatus>
+    - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <RecoveryPaymentStatus>
