@@ -899,8 +899,14 @@ verifyWaybillAssignment integratedBPPConfig anchor claimedWaybillNo = do
           gimsDriverId = anchor.gimsDriverId,
           vehicleNumber = anchor.vehicleNumber
         }
+  -- Attendance is marked before the first trip of the day starts, when there is no
+  -- "current" trip yet -- only "upcoming" ones. Every trip on this waybill shares the
+  -- same duty date, so falling back to upcoming (then history, for symmetry once the
+  -- day's last trip has ended) is correct, not just a current-trip-only reading.
   dutyDate <-
     (tripResp.current >>= (.duty_date))
+      <|> (listToMaybe tripResp.upcoming >>= (.duty_date))
+      <|> (listToMaybe tripResp.history >>= (.duty_date))
       & fromMaybeM (InvalidRequest "Could not determine the duty date for this waybill")
   pure (dutyDate, tripResp.vehicleNumber)
 
