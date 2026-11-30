@@ -835,9 +835,7 @@ postFrfsFleetOperatorSubmitInspection (mbPersonId, _merchantId, merchantOpCityId
   -- Always BUS: the role check above already rejects anything but BUS_DRIVER/BUS_CONDUCTOR,
   -- so there is no third role for a vehicle-category lookup to fall through to here.
   mbIbppConfig <- findMaybeIntegratedBPPConfig Nothing merchantOpCityId (show BUS) MULTIMODAL
-  (mbGimsVehicle, mbRouteId) <- case mbIbppConfig of
-    Just integratedBPPConfig -> resolveReportedVehicle integratedBPPConfig anchor
-    Nothing -> pure (Nothing, Nothing)
+  mbGimsVehicle <- resolveReportedVehicle merchantOpCityId anchor
   busId <-
     (mbGimsVehicle <|> req.vehicleNumber)
       & fromMaybeM (InvalidRequest "Could not determine which bus this inspection is for")
@@ -851,7 +849,7 @@ postFrfsFleetOperatorSubmitInspection (mbPersonId, _merchantId, merchantOpCityId
         { idempotencyKey = idempotencyKey,
           busId = busId,
           gtfsId = mbGtfsId,
-          routeId = mbRouteId,
+          routeId = Nothing,
           depotId = Nothing,
           checklistItems = req.checklistItems,
           overallNote = req.overallNote,
