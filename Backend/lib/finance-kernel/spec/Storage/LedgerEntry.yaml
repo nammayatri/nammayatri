@@ -69,6 +69,7 @@ LedgerEntry:
     settlementStatus: Maybe SettlementStatus
     settlementId: Maybe Text
     settlementTimestamp: Maybe UTCTime
+    isOnline: Maybe Bool
     createdAt: UTCTime
     reconciliationStatus: Maybe Value
 

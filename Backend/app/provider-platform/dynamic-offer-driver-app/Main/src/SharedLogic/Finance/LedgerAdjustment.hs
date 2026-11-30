@@ -1061,7 +1061,7 @@ buildRideAdjustmentCtx transporterConfig booking ride = do
     Nothing
     Nothing
     transporterConfig
-    True
+    False
     Nothing
 
 postRideRelatedAdjustment :: PostLedgerAdjustment
@@ -1234,7 +1234,7 @@ mkFinanceContextWithoutInvoice transporterConfig adjustmentRequest person =
         { merchantId = adjustmentRequest.merchantId.getId,
           merchantOpCityId = adjustmentRequest.merchantOperatingCityId.getId,
           currency = adjustmentRequest.currency,
-          isOnline = True,
+          isOnline = False,
           counterpartyType,
           counterpartyId = adjustmentRequest.personId.getId,
           concernedIndividualId =
