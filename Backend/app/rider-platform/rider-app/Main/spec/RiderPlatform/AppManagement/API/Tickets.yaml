@@ -36,6 +36,16 @@ imports:
   BusinessHour: Domain.Types.BusinessHour
   ServiceCategory: Domain.Types.ServiceCategory
   ServicePeopleCategory: Domain.Types.ServicePeopleCategory
+  MediaFile: IssueManagement.Domain.Types.MediaFile
+  IssueMediaUploadReq: IssueManagement.Common.UI.Issue
+  IssueMediaUploadRes: IssueManagement.Common.UI.Issue
+  DashboardAlert: DashboardAlert.Domain.Types.DashboardAlert
+  RequestorType: DashboardAlert.Domain.Types.DashboardAlert
+  AlertRequestStatus: Domain.Types.Alert.AlertRequestStatus
+  VehicleViolationType: Domain.Types.Alert.VehicleViolation
+  ViolationSource: Domain.Types.Alert.VehicleViolation
+  LatLong: Kernel.External.Maps.Types
+  Currency: Kernel.Types.Common
 
 importPackageOverrides:
   API.Types.UI.TicketService: "rider-app"
@@ -49,6 +59,9 @@ importPackageOverrides:
   Domain.Types.BusinessHour: "rider-app"
   Domain.Types.ServiceCategory: "rider-app"
   Domain.Types.ServicePeopleCategory: "rider-app"
+  IssueManagement.Domain.Types.MediaFile: "shared-services"
+  IssueManagement.Common.UI.Issue: "shared-services"
+  DashboardAlert.Domain.Types.DashboardAlert: "shared-services"
 
 
 module: Tickets
@@ -405,7 +418,140 @@ apis:
       migrate:
         capability: city-operations.parking.read
 
+  # Parking violations: approval_request rows (requestType VehicleViolationAlert, requestee = the place)
+  - POST:
+      endpoint: /ticket/places/{placeId}/violations/media
+      name: PostTicketPlaceViolationMedia
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      multipart:
+        type: IssueMediaUploadReq
+      response:
+        type: IssueMediaUploadRes
+      migrate:
+        capability: city-operations.parking_violation.write
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/violations
+      name: PostTicketPlaceViolations
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      request:
+        type: ParkingViolationReq
+      response:
+        type: ParkingViolation
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_violation.write
+
+  - GET:
+      endpoint: /ticket/places/{placeId}/violations
+      name: GetTicketPlaceViolations
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      query:
+        - status: AlertRequestStatus
+        - from: UTCTime
+        - to: UTCTime
+        - serviceId: Id TicketService
+        - vehicleNumber: Text
+        - violationType: VehicleViolationType
+        - limit: Int
+        - offset: Int
+      response:
+        type: "[ParkingViolation]"
+      migrate:
+        capability: city-operations.parking_violation.read
+
+  - GET:
+      endpoint: /ticket/places/{placeId}/violations/{violationId}
+      name: GetTicketPlaceViolation
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        violationId: Id DashboardAlert
+      response:
+        type: ParkingViolation
+      migrate:
+        capability: city-operations.parking_violation.read
+
+  - POST:
+      endpoint: /ticket/places/{placeId}/violations/{violationId}/respond
+      name: PostTicketPlaceViolationRespond
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        violationId: Id DashboardAlert
+      request:
+        type: ParkingViolationRespondReq
+      response:
+        type: APISuccess
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_violation.approve
+
+  - GET:
+      endpoint: /ticket/violations
+      name: GetTicketCityViolations
+      auth: ApiAuthV2
+      query:
+        - status: AlertRequestStatus
+        - from: UTCTime
+        - to: UTCTime
+        - vehicleNumber: Text
+        - violationType: VehicleViolationType
+        - limit: Int
+        - offset: Int
+      response:
+        type: "[ParkingViolation]"
+      migrate:
+        capability: city-operations.parking.read
+
 types:
+  ParkingViolationReq:
+    serviceId: Maybe (Id TicketService) # the zone; Nothing = in the place, outside a zone
+    vehicleNumber: Text
+    violationType: VehicleViolationType
+    vehicleType: Maybe Text
+    mediaFileIds: "[Id MediaFile]" # uploaded through /violations/media of the same place
+    location: Maybe LatLong
+    derive: "'HideSecrets"
+
+  ParkingViolationRespondReq:
+    status: AlertRequestStatus # ACCEPTED (approve) or REJECTED
+    reason: Maybe Text # required to reject
+    derive: "'HideSecrets"
+
+  ParkingViolation:
+    id: Id DashboardAlert
+    placeId: Id TicketPlace
+    serviceId: Maybe (Id TicketService)
+    vehicleNumber: Text
+    violationType: VehicleViolationType
+    vehicleType: Maybe Text
+    fineAmount: HighPrecMoney
+    currency: Currency
+    mediaFileIds: "[Id MediaFile]"
+    photos: Maybe [Text] # base64, in mediaFileIds order; only on GET of one violation
+    location: Maybe LatLong
+    source: ViolationSource
+    stayPaid: Bool # a paid stay covered the vehicle when it was reported
+    paidBookingServiceId: Maybe (Id TicketBookingService)
+    status: AlertRequestStatus
+    reason: Maybe Text # rejection reason
+    reportedBy: Text # dashboard person id, or rider person id for citizen reports
+    reporterType: RequestorType
+    createdAt: UTCTime
+    updatedAt: UTCTime
   TicketServiceOccupancyResp:
     serviceId: Id TicketService
     name: Text

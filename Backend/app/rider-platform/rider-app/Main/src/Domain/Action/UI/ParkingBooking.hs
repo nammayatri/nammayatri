@@ -6,13 +6,17 @@ module Domain.Action.UI.ParkingBooking
     parkingBookingOrderStatusHandler,
     postTicketBookingExtend,
     postTicketBookingStop,
+    postTicketPlacesViolationsMedia,
+    postTicketPlacesViolationsReport,
   )
 where
 
 import qualified API.Types.UI.ParkingBooking
 import qualified API.Types.UI.TicketService as TicketAPI
+import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import qualified Data.Text
 import qualified Domain.Action.UI.TicketService as TicketService
+import qualified Domain.Types.Alert.VehicleViolation as DVV
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
 import qualified Domain.Types.ParkingTransaction as DPT
@@ -21,9 +25,11 @@ import qualified Domain.Types.Person as SP
 import qualified Domain.Types.ServiceCategory as Fields
 import qualified Domain.Types.TicketBooking as Fields
 import qualified Domain.Types.TicketBookingService as DTB
+import qualified Domain.Types.TicketPlace as DTP
 import qualified Domain.Types.TicketService as Fields
 import qualified Environment
 import EulerHS.Prelude hiding (id)
+import qualified IssueManagement.Common.UI.Issue as IssueCommon
 import Kernel.External.Encryption
 import qualified Kernel.External.Payment.Interface as Payment
 import qualified Kernel.External.Payment.Interface.Types
@@ -35,6 +41,7 @@ import Kernel.Utils.Common
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
+import qualified SharedLogic.ParkingViolation as PV
 import qualified SharedLogic.TimeWindowBooking as TWB
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
@@ -364,3 +371,33 @@ postTicketBookingStop (mbPersonId, _) bookingServiceId = do
       { finalAmount = TWB.calculateFee tz tariff stayStart now,
         durationMinutes = ceiling (realToFrac (diffUTCTime now stayStart) / 60 :: Double)
       }
+
+postTicketPlacesViolationsMedia :: AuthInfo -> Id DTP.TicketPlace -> IssueCommon.IssueMediaUploadReq -> Environment.Flow IssueCommon.IssueMediaUploadRes
+postTicketPlacesViolationsMedia (mbPersonId, merchantId) placeId req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  place <- PV.citizenPlace personId placeId
+  merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+  PV.uploadMedia merchant place req
+
+-- | A citizen's report is always a Warning with no fine; it needs a photo and the reporter's location.
+postTicketPlacesViolationsReport :: AuthInfo -> Id DTP.TicketPlace -> API.Types.UI.ParkingBooking.ParkingViolationReportReq -> Environment.Flow API.Types.UI.ParkingBooking.ParkingViolationReportResp
+postTicketPlacesViolationsReport (mbPersonId, merchantId) placeId req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  when (null req.mediaFileIds) $ throwError $ InvalidRequest "At least one photo is required"
+  place <- PV.citizenPlace personId placeId
+  violation <-
+    PV.prepare merchantId place $
+      PV.RaiseReq
+        { serviceId = req.serviceId,
+          vehicleNumber = req.vehicleNumber,
+          violationType = DVV.Warning,
+          vehicleType = req.vehicleType,
+          mediaFileIds = req.mediaFileIds,
+          location = Just req.location,
+          source = DVV.Citizen,
+          reporterId = personId.getId,
+          reporterType = DDA.CustomerGenerated
+        }
+  PV.checkCitizenLimits personId place req.vehicleNumber
+  PV.create violation
+  pure API.Types.UI.ParkingBooking.ParkingViolationReportResp {violationId = violation.id.getId}
