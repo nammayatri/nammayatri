@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
 
 module Domain.Action.UI.PartnerBookingStatement
   ( postCorporateBookingStatement,
@@ -31,15 +30,13 @@ import API.Types.UI.PartnerBookingStatementExtra ()
 
 import qualified BecknV2.OnDemand.Utils.Common as BecknUtils
 import Control.Monad.Extra (mapMaybeM)
-import Data.OpenApi (ToSchema)
 import qualified Data.Text as T
 import Data.Time.Calendar (Day, addDays)
 import Data.Time.Clock (UTCTime (..), secondsToDiffTime, utctDay)
 import qualified Domain.Action.UI.Location as SLoc
 import Domain.Types.Booking as DBooking
 import qualified Domain.Types.Booking as DRB
-import Domain.Types.Location (Location (..), LocationAPIEntity (..))
-import Domain.Types.LocationAddress (LocationAddress (..))
+import Domain.Types.Location (LocationAPIEntity (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.PartnerInvoiceDataLog as DPIL
 import qualified Domain.Types.Person as DP
@@ -53,14 +50,12 @@ import qualified Kernel.Prelude
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import Servant hiding (MissingHeader, throwError)
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.PartnerInvoiceDataLog as QPartnerInvoiceDataLog
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
-import Tools.Auth
 
 -- | Corporate Invoice Data API
 postCorporateInvoiceData :: (Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.PartnerBookingStatement.InvoiceDataReq -> Environment.Flow API.Types.UI.PartnerBookingStatement.InvoiceDataRes)

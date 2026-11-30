@@ -1,11 +1,9 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Shared so both rider-app and driver-app use one definition. Only the FRFS arms: these are
 -- the ones getFRFSAllStatuses can produce for a ticket booking.
 module Domain.Types.JourneyBookingStatus where
 
 import Data.Aeson
-import Data.OpenApi (ToParamSchema, ToSchema)
+import Data.OpenApi (ToSchema)
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSBooking
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import EulerHS.Prelude

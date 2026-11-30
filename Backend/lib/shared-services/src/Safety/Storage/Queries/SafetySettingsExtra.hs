@@ -1,5 +1,4 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Safety.Storage.Queries.SafetySettingsExtra
   ( UpdateEmergencyInfo (..),
@@ -15,14 +14,11 @@ where
 
 import Control.Applicative ((<|>))
 import Data.Aeson
-import Data.OpenApi (ToSchema)
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
-import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (MonadFlow, getCurrentTime)
 import qualified Safety.Domain.Types.Common as SafetyCommon
 import qualified Safety.Domain.Types.PersonDefaultEmergencyNumber as SafetyPDEN
 import qualified Safety.Domain.Types.SafetySettings as DSafety

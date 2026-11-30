@@ -1,10 +1,8 @@
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..)) where
 
-import Domain.Types.Common (UsageSafety (..))
 import Domain.Types.Extra.MerchantServiceConfig ()
 import qualified Domain.Types.MerchantServiceConfig as DMSC
 import Kernel.Prelude

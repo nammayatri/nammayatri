@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.PersonDefaultEmergencyContact
   ( getDriverPersonDefaultEmergencyContacts,
     putDriverPersonDefaultEmergencyContacts,
@@ -16,7 +14,6 @@ import Kernel.Beam.Functions (runInReplica)
 import Kernel.External.Encryption (decrypt, encrypt, getDbHash)
 import Kernel.Prelude (UTCTime)
 import qualified Kernel.Prelude
-import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Id (cast)
 import qualified Kernel.Types.Id
@@ -26,10 +23,8 @@ import qualified Safety.Domain.Types.PersonDefaultEmergencyNumber as SafetyPDEN
 import qualified Safety.Storage.Queries.PersonDefaultEmergencyNumber as LibQPDEN
 import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
-import Servant
 import Storage.Beam.Sos ()
 import qualified Storage.Queries.PersonExtra as QPersonExtra
-import Tools.Auth
 import Tools.Error
 
 getDriverPersonDefaultEmergencyContacts ::

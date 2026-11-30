@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.Dashboard.AppManagement.StopRouteDetails
   ( stopRouteDetailsGetRoutes,
     stopRouteDetailsGetStops,
@@ -15,7 +13,6 @@ import qualified "beckn-spec" BecknV2.OnDemand.Enums as Enums
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
-import qualified Domain.Types.RoutePolylines as Fields
 import qualified "this" Domain.Types.RouteStopMapping
 import qualified "this" Domain.Types.Station
 import qualified Environment

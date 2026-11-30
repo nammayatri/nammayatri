@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Hand-written handlers for direct-dashboard routes whose request needs more
 -- than the verified operator's id or name: fleet-owner resolution, fleet-owner
 -- verification, dashboard-database writes after the call, and similar.
@@ -18,7 +16,6 @@ where
 
 import qualified API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra
 import qualified API.Types.ProviderPlatform.Fleet.Onboarding
-import qualified API.Types.ProviderPlatform.Management.Endpoints.Account
 import qualified Dashboard.Common
 import qualified Domain.Action.Dashboard.Fleet.Onboarding
 import qualified Domain.Types.Merchant
@@ -30,10 +27,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common
-import Servant
 import qualified SharedLogic.Fleet
-import Tools.Auth
 import qualified Tools.Auth.DashboardRegistration
 import qualified Tools.Auth.DashboardUser as Fields
 import Tools.Auth.DashboardUserAuth

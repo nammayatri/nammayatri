@@ -1,19 +1,16 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.Queries.CancellationDuesDetailsExtra where
 
 import qualified Domain.Types.CancellationDuesDetails as DCDD
 import qualified Domain.Types.RiderDetails as DRD
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import qualified Kernel.Types.Id as Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, getCurrentTime)
 import qualified Sequelize as Se
 import qualified Storage.Beam.CancellationDuesDetails as Beam
-import Storage.Queries.OrphanInstances.CancellationDuesDetails
+import Storage.Queries.OrphanInstances.CancellationDuesDetails ()
 
 findAllPendingByRiderId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id.Id DRD.RiderDetails -> m [DCDD.CancellationDuesDetails]
 findAllPendingByRiderId riderId = do

@@ -1,19 +1,16 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.Queries.SpecialZoneQueueRequestExtra where
 
 import qualified Domain.Types.Person
 import qualified Domain.Types.SpecialZoneQueueRequest
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, getCurrentTime)
 import qualified Sequelize as Se
 import qualified Storage.Beam.SpecialZoneQueueRequest as Beam
-import Storage.Queries.OrphanInstances.SpecialZoneQueueRequest
+import Storage.Queries.OrphanInstances.SpecialZoneQueueRequest ()
 
 -- Extra code goes here --
 findActiveByStasusListAndDriverId ::

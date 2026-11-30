@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Client-facing projection of a persisted 'Domain.Types.RouteDetails.RouteDetails' row (one
 -- transit sub-leg). Shared by the multimodal journey response ('Domain.Action.UI.Quote') and the
 -- FRFS quote response so both surface route details in the exact same shape. Lives in a leaf
@@ -10,7 +8,6 @@ module Domain.Types.RouteDetailsAPI where
 import Control.Applicative ((<|>))
 import Data.Aeson
 import Domain.Types.FRFSRouteDetails (gtfsIdtoDomainCode)
-import qualified Domain.Types.RiderConfig as Fields
 import Domain.Types.RouteDetails (RouteDetails (..))
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude

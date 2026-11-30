@@ -1,5 +1,4 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
 
 module Domain.Action.UI.PassDetails
   ( getGetOrganizations,
@@ -27,7 +26,6 @@ import qualified Domain.Types.FRFSRouteFareProduct as Fields
 import qualified Domain.Types.FRFSRouteStopStageFare as Fields
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DMerchant
-import qualified Domain.Types.MerchantOnboardingStepConfig as Fields
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.PassDetails as DPassDetails
 import qualified Domain.Types.PassOrganization as DPassOrganization
@@ -42,7 +40,6 @@ import EulerHS.Prelude hiding (id)
 import qualified EulerHS.Prelude as EHP (withFile)
 import EulerHS.Types (base64Encode)
 import GHC.IO.Handle (hFileSize)
-import GHC.IO.IOMode (IOMode (..))
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
 import Kernel.Beam.Functions as B

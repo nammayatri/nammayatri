@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Hand-written handlers for the direct-dashboard merchant/operating-city
 -- creation routes.
 --

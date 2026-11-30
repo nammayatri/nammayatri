@@ -1,5 +1,4 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.Queries.NyRegularSubscriptionExtra where
 
@@ -15,10 +14,7 @@ module Storage.Queries.NyRegularSubscriptionExtra where
 import qualified Data.Time as Time
 import qualified Domain.Types.Location as Fields
 import qualified Domain.Types.MerchantOperatingCity as MerchantOperatingCity
-import Domain.Types.NyRegularSubscription
-  ( NyRegularSubscription,
-    NyRegularSubscriptionStatus,
-  )
+import Domain.Types.NyRegularSubscription (NyRegularSubscription)
 import qualified Domain.Types.NyRegularSubscription as NySub
 import Domain.Types.Person (Person)
 import Environment (Flow)

@@ -85,10 +85,10 @@ import qualified WhatsappBot.Messages as Fields
 -- The flow-agnostic ride lifecycle lives in Ride (Flow.Booking -> Ride -> Env).
 import WhatsappBot.Ride (BookingWindow (..), bumpStage, handleStatus, isValidBookingId, listedBookings, registerRide')
 import WhatsappBot.Types
-import WhatsappBot.Util (fmtInt, fmtNum, placeOrPin)
 import qualified WhatsappBot.Types as BotAddress (BotAddress (..))
 import qualified WhatsappBot.Types as BotPlace (BotPlace (..))
 import qualified WhatsappBot.Types as FlowContext (FlowContext (..))
+import WhatsappBot.Util (fmtInt, fmtNum, placeOrPin)
 
 -- ---------------------------------------------------------------------------
 -- Booking entry (engine.ts:583-603, 714-725, 276-292)

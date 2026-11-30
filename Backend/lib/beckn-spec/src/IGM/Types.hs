@@ -1,6 +1,6 @@
 {-# LANGUAGE DeriveDataTypeable #-}
 {-# LANGUAGE DeriveGeneric #-}
-{-# OPTIONS_GHC -fno-warn-unused-binds -fno-warn-unused-imports #-}
+{-# OPTIONS_GHC -fno-warn-unused-binds #-}
 
 module IGM.Types
   ( Ack (..),
@@ -52,18 +52,11 @@ module IGM.Types
   )
 where
 
-import Data.Aeson (FromJSON (..), ToJSON (..), Value, genericParseJSON, genericToJSON)
+import Data.Aeson (FromJSON (..), ToJSON (..), genericParseJSON, genericToJSON)
 import Data.Aeson.Types (Options (..), defaultOptions)
-import qualified Data.Char as Char
 import Data.Data (Data)
-import Data.List (lookup)
-import qualified Data.Map as Map
 import Data.Maybe (fromMaybe)
-import Data.Set (Set)
 import Data.Text (Text)
-import qualified Data.Text as T
-import Data.Time
-import Data.UUID (UUID)
 import GHC.Generics (Generic)
 import Kernel.Types.TimeRFC339 (UTCTimeRFC3339)
 import Prelude

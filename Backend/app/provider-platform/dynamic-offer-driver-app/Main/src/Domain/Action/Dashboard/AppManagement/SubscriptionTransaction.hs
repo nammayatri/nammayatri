@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.Dashboard.AppManagement.SubscriptionTransaction (getSubscriptionTransactionSubscriptionTransactions) where
 
 import qualified API.Types.ProviderPlatform.Fleet.Driver

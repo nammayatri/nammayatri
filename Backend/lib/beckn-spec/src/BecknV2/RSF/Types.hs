@@ -13,7 +13,7 @@
 -}
 {-# LANGUAGE DeriveDataTypeable #-}
 {-# LANGUAGE DeriveGeneric #-}
-{-# OPTIONS_GHC -fno-warn-unused-binds -fno-warn-unused-imports #-}
+{-# OPTIONS_GHC -fno-warn-unused-binds #-}
 
 module BecknV2.RSF.Types
   ( ReceiverReconReq (..),
@@ -46,7 +46,6 @@ import BecknV2.RSF.Enums
 import Data.Aeson (FromJSON (..), ToJSON (..), Value (..), genericParseJSON, genericToJSON)
 import Data.Aeson.Types (Options (..), defaultOptions, typeMismatch)
 import Data.Data (Data)
-import Data.List (lookup)
 import Data.Maybe (fromMaybe)
 import Data.Scientific (FPFormat (Fixed), Scientific, formatScientific, isInteger)
 import Data.Text (Text)

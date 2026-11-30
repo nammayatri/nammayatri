@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.DriverSafetySettings
   ( getDriverGetSafetySettings,
     putDriverUpdateSafetySettings,
@@ -16,7 +14,6 @@ import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Id
-import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Safety.Domain.Types.Common as SafetyCommon
 import qualified Safety.Domain.Types.PersonDefaultEmergencyNumber as Fields
@@ -24,9 +21,7 @@ import qualified Safety.Domain.Types.SafetySettings as DSafety
 import qualified Safety.Storage.Queries.PersonDefaultEmergencyNumber as QPDEN
 import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import qualified Safety.Storage.Queries.SafetySettingsExtra as QSafetyExtra
-import Servant hiding (throwError)
 import Storage.Beam.Sos ()
-import Tools.Auth
 import Tools.Error
 
 -- | Derive aggregatedRideShareSetting from emergency contacts (first contact's option), same as rider.

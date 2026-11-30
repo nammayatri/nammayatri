@@ -2,7 +2,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
-{-# OPTIONS_GHC -fno-warn-unused-binds -fno-warn-unused-imports #-}
+{-# OPTIONS_GHC -fno-warn-unused-binds #-}
 
 module BecknV2.FRFS.Types
   ( Ack (..),
@@ -79,16 +79,11 @@ import Data.Aeson (FromJSON (..), ToJSON (..), Value, genericParseJSON, genericT
 import qualified Data.Aeson as A
 import Data.Aeson.Types (Options (..), defaultOptions)
 import qualified Data.Aeson.Types as A
-import qualified Data.Char as Char
 import Data.Data (Data)
-import Data.List (lookup)
-import qualified Data.Map as Map
 import Data.Maybe (fromMaybe)
-import Data.Set (Set)
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Time
-import Data.UUID (UUID)
+import Data.Time (UTCTime)
 import GHC.Generics (Generic)
 import Kernel.Types.TimeRFC339 hiding (Domain)
 import Prelude
