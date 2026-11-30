@@ -380,9 +380,10 @@ auth req' mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDe
         return (person, otpChannel)
       SP.EMAIL -> do
         email <- req.email & fromMaybeM (InvalidRequest "Email is required for email auth")
+        let reqWithoutUnverifiedPhone = (req :: AuthReq) {mobileNumber = Nothing, mobileCountryCode = Nothing}
         person <-
           SSL.findPersonByEmail merchant.id email
-            >>= maybe (createPerson req SP.EMAIL Nothing mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion (getDeviceFromText mbDevice) cloudType merchant Nothing Nothing) return
+            >>= maybe (createPerson reqWithoutUnverifiedPhone SP.EMAIL Nothing mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion (getDeviceFromText mbDevice) cloudType merchant Nothing Nothing) return
         return (person, SOTP.EMAIL)
       SP.AADHAAR -> throwError $ InvalidRequest "Aadhaar auth is not supported"
       _ -> throwError $ InvalidRequest "Conductor token auth is not supported"
