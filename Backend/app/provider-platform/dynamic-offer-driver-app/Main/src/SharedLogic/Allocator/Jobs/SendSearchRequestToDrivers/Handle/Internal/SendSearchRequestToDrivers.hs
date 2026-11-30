@@ -296,24 +296,27 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
 
   -- Count one "request sent" per driver in this batch for the SRDStats sliding-window counters
   -- and reset each driver's idle clock, both surfaced in the POOLING dynamic-logic data.
-  forM_ dispatchPool $ \dPoolRes -> do
-    let personId = cast dPoolRes.driverPoolResult.driverId
-        -- Reuse pool driverTags (same source as MG perk resolution) — no Person KV/DB per dispatch.
-        ijMemberships = MgCampaign.extractIjCampaignMemberships dPoolRes.driverPoolResult.driverTags
-    SDP.incrementSrdSentCount personId
-    DriverIdleTime.resetIdleOnRequestSent personId
-    -- Each batch send counts as rrReceived (same searchTry in a later batch → +1 again).
-    -- Attribution: Lib.BehaviorTracker.CampaignQuote.quoteReceiveBump
-    let recvBump = BTQuote.quoteReceiveBump
-    SLJourney.bumpCampaignBehaviorMetricFromMemberships
-      personId
-      searchReq.providerId
-      searchReq.merchantOperatingCityId
-      transporterConfig.timeDiffFromUtc
-      recvBump.metric
-      1
-      recvBump.actionType
-      ijMemberships
+  -- Forked because it takes several Redis calls per driver and nothing later in this dispatch
+  -- reads the result: it must not delay (or fail) the notifications below.
+  fork "dispatchDriverCounters" $
+    forM_ dispatchPool $ \dPoolRes -> do
+      let personId = cast dPoolRes.driverPoolResult.driverId
+          -- Reuse pool driverTags (same source as MG perk resolution) — no Person KV/DB per dispatch.
+          ijMemberships = MgCampaign.extractIjCampaignMemberships dPoolRes.driverPoolResult.driverTags
+      SDP.incrementSrdSentCount personId
+      DriverIdleTime.resetIdleOnRequestSent personId
+      -- Each batch send counts as rrReceived (same searchTry in a later batch → +1 again).
+      -- Attribution: Lib.BehaviorTracker.CampaignQuote.quoteReceiveBump
+      let recvBump = BTQuote.quoteReceiveBump
+      SLJourney.bumpCampaignBehaviorMetricFromMemberships
+        personId
+        searchReq.providerId
+        searchReq.merchantOperatingCityId
+        transporterConfig.timeDiffFromUtc
+        recvBump.metric
+        1
+        recvBump.actionType
+        ijMemberships
 
   isValueAddNP <- CQVAN.isValueAddNP searchReq.bapId
   let isPrepaidEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
