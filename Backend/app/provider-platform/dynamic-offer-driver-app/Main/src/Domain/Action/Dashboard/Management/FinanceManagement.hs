@@ -878,10 +878,8 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
     toReconEntry :: ReconT.ReconciliationSpec -> ReconciliationEntry.ReconciliationEntry -> API.ReconciliationEntry
     toReconEntry spec entry =
       let meta = decodeEntityMeta entry.entityMeta
+          targetSide = targetMeta entry meta
           remainingBal = metaField meta "remainingSubscriptionBalance"
-          isPurchaseVsTxn =
-            (spec.source == ReconT.SUBSCRIPTION_PURCHASE)
-              && (spec.target == ReconT.LEDGER)
           mSubId = subscriptionPurchaseIdFromReconEntry entry
           baseEntry =
             API.ReconciliationEntry
@@ -922,8 +920,9 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 entitledAmount = Nothing,
                 consumedAmount = Nothing,
                 remainingAmount = Nothing,
-                transactionType = targetTxnTypes meta,
+                transactionType = targetTxnTypes targetSide,
                 linkedEntityId = Nothing,
+                rideCompletedAt = Nothing,
                 -- ── Report fields ─────────────────────────────────
                 rideId = metaField meta "rideId",
                 fleetOwnerId = metaField meta "fleetOwnerId",
@@ -943,8 +942,8 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 groupSourceTotal = entry.groupSourceTotal,
                 groupTargetAmount = entry.groupTargetAmount
               }
-       in if isPurchaseVsTxn
-            then
+       in case (spec.source, spec.target) of
+            (ReconT.SUBSCRIPTION_PURCHASE, ReconT.LEDGER) ->
               baseEntry
                 { API.subscriptionPurchaseId = mSubId,
                   API.purchaseTimestamp = entry.transactionDate,
@@ -955,7 +954,23 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                   API.remainingAmount = remainingBal,
                   API.linkedEntityId = mSubId
                 }
-            else baseEntry
+            -- The row is a booking; its ride is the linked entity. The purchases are
+            -- the ones the ride debit drew from; a ride can span two.
+            (ReconT.DSR, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.linkedEntityId = metaField meta "rideId",
+                  API.rideCompletedAt = metaField meta "rideCompletedAt",
+                  API.subscriptionPurchaseId = case metaField targetSide "subscriptionPurchaseIds" of
+                    Just purchaseIds@(_ : _) -> Just (T.intercalate ", " purchaseIds)
+                    _ -> Nothing
+                }
+            (ReconT.DSSR, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.subscriptionPurchaseId = entry.entityId,
+                  API.purchaseTimestamp = metaField meta "purchaseTimestamp",
+                  API.purchaseStatus = metaField meta "purchaseStatus"
+                }
+            _ -> baseEntry
 
     -- Decode the entity's meta blob once per entry; recipes serialize it as
     -- an object, so anything else (unlikely) parses as an empty map.
@@ -970,13 +985,18 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
         AT.Success x -> Just x
         _ -> Nothing
 
-    -- Target-side transaction type(s), from the target meta the runner keeps under "target".
+    -- Target-side meta: the runner keeps it under "target" on a source's entry; an orphan target's entry holds it whole.
+    targetMeta :: ReconciliationEntry.ReconciliationEntry -> AKM.KeyMap A.Value -> AKM.KeyMap A.Value
+    targetMeta entry obj
+      | isNothing entry.sourceRecordId = obj
+      | otherwise = case AKM.lookup "target" obj of
+        Just (A.Object tgt) -> tgt
+        _ -> AKM.empty
+
     targetTxnTypes :: AKM.KeyMap A.Value -> Maybe Text
-    targetTxnTypes obj = case AKM.lookup "target" obj of
-      Just (A.Object tgt) -> case metaField tgt "referenceTypes" of
-        Just types@(_ : _) -> Just (T.intercalate ", " types)
-        _ -> metaField tgt "referenceType"
-      _ -> Nothing
+    targetTxnTypes tgt = case metaField tgt "referenceTypes" of
+      Just types@(_ : _) -> Just (T.intercalate ", " types)
+      _ -> metaField tgt "referenceType"
 
 -- | Trigger a reconciliation job.
 --

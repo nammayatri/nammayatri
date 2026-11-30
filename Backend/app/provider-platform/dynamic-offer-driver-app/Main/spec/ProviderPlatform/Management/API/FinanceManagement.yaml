@@ -693,6 +693,7 @@ types:
     - remainingAmount: Maybe HighPrecMoney
     - transactionType: "Maybe !Text"
     - linkedEntityId: "Maybe !Text"
+    - rideCompletedAt: Maybe UTCTime
     # ── Report fields (decoded from entityMeta) ─────────────────────
     - rideId: "Maybe !Text"
     - fleetOwnerId: "Maybe !Text"
