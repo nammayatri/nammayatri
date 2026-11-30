@@ -601,7 +601,7 @@ settleCancellationLedger booking ride transporterConfig =
     entries <- concat <$> mapM (`getEntriesByReference` refId) cancellationLedgerRefs
     Kernel.Prelude.forM_ entries $ \e ->
       when (e.status == PENDING || e.status == DUE) $
-        if collectedOnNextRide then voidEntry e.id "CancellationDuesPostedAtRideEnd" else settleEntry e.id
+        if collectedOnNextRide then voidEntry e.id cancellationDuesCarriedVoidReason else settleEntry e.id
     logInfo $ "Settled cancellation ledger entries for bookingId: " <> refId
     SCD.settleCustomerCancellationDues booking ride
     markBookingInvoicesStatus FInvoice.Paid RideCancellation booking.id

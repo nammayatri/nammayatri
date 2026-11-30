@@ -48,6 +48,7 @@ import qualified Kernel.Types.Id as KTI
 import Kernel.Utils.Common (getCurrentTime, logInfo, logWarning)
 import qualified Lib.Finance.Domain.Types.ReconciliationEntry as DRE
 import Lib.Finance.Reconciliation.Recipe
+import Lib.Finance.Reconciliation.Runner (entryMeta)
 import Lib.Finance.Reconciliation.Types
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.ReconciliationEntryExtra as QReconEntryExtra
@@ -379,6 +380,7 @@ applyReclassification e s totalTgt mbTgt result isOpen now =
       DRE.reconStatus = result.reconStatus,
       DRE.mismatchReason = result.mismatchReason,
       DRE.targetRecordId = tgtId <$> mbTgt,
+      DRE.entityMeta = entryMeta s mbTgt,
       DRE.settlementId = mbTgt >>= (.tgtSettlementId),
       DRE.settlementDate = mbTgt >>= (.tgtSettlementDate),
       DRE.settlementMode = mbTgt >>= (.tgtSettlementMode),

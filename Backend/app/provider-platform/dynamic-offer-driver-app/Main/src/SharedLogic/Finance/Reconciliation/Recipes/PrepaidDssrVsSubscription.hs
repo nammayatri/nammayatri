@@ -90,7 +90,9 @@ fetchSources scope range = do
           srcMeta =
             Just . A.object $
               [ "planFee" .= sub.planFee,
-                "purchaseTimestamp" .= sub.purchaseTimestamp
+                "purchaseTimestamp" .= sub.purchaseTimestamp,
+                "createdAt" .= sub.createdAt,
+                "purchaseStatus" .= sub.status
               ]
                 <> extraPairs,
           srcTimestamp = sub.createdAt,

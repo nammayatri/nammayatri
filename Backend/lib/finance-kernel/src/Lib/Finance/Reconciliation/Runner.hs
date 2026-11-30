@@ -32,9 +32,15 @@ module Lib.Finance.Reconciliation.Runner
     -- * Totals over entries
     EntryTotals (..),
     entryTotals,
+    aggregateTotals,
+
+    -- * Entry meta (shared with the sweep)
+    entryMeta,
   )
 where
 
+import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as AKM
 import qualified Data.HashMap.Strict as HM
 import qualified Data.HashSet as HS
 import Data.List (partition)
@@ -410,7 +416,7 @@ mkEntry ctx s tgts groupKey groupSrcTotal groupTgtAmount result =
           sourceRecordId = Just s.srcId,
           targetRecordId = tgtId <$> mbTgt,
           component = s.srcComponent,
-          entityMeta = encodeToText <$> s.srcMeta,
+          entityMeta = entryMeta s mbTgt,
           settlementId = mbTgt >>= (.tgtSettlementId),
           settlementDate = mbTgt >>= (.tgtSettlementDate),
           settlementMode = mbTgt >>= (.tgtSettlementMode),
@@ -434,6 +440,15 @@ mkEntry ctx s tgts groupKey groupSrcTotal groupTgtAmount result =
           -- ever writes 'closeReason', and only when it force-closes on age.
           closeReason = Nothing
         }
+
+-- | Source meta, with the first target's meta under @target@ so both sides reach the dashboard.
+--   The sweep re-projects with it too, so a re-classified entry carries the same meta as a fresh one.
+entryMeta :: SourceRecord -> Maybe TargetRecord -> Maybe Text
+entryMeta s mbTgt =
+  encodeToText <$> case (s.srcMeta, mbTgt >>= (.tgtMeta)) of
+    (Just (A.Object src), Just tgt) -> Just . A.Object $ AKM.insert "target" tgt src
+    (Nothing, Just tgt) -> Just $ A.object ["target" A..= tgt]
+    (src, _) -> src
 
 -- | Build an entry for an orphan target (a target row with no matching source).
 --   The status comes from @recipe.classify [] [t]@ so recipes that want a
@@ -571,8 +586,34 @@ entryTotals entries =
           targetTotal = tgtTotal,
           varianceAmount = srcTotal - tgtTotal,
           disputeAmountTotal = disputeTotal,
-          matchRate =
-            if terminal > 0
-              then show ((fromIntegral matched * 100 / fromIntegral terminal) :: Double) <> "%"
-              else "0%"
+          matchRate = matchRateText matched terminal
         }
+
+-- | 'entryTotals' over the database's per-status and per-group sums, for a range too large to load.
+--   The amount columns are float8, so the database's sums are rounded back to the paisa.
+aggregateTotals :: [QReconEntryExtra.StatusAggregate] -> [QReconEntryExtra.GroupAggregate] -> EntryTotals
+aggregateTotals statuses groups =
+  let isDecided s = s.aggStatus /= AWAITING_SETTLEMENT
+      matched = sum [s.aggCount | s <- statuses, s.aggStatus == MATCHED]
+      terminal = sum [s.aggCount | s <- statuses, isDecided s]
+      srcTotal = toPaise $ sum (map (.aggExpected) statuses)
+      tgtTotal = toPaise $ sum (map (.aggIndividualActual) statuses) + sum (map (.groupTarget) groups)
+      disputeTotal =
+        toPaise $
+          sum [s.aggIndividualDispute | s <- statuses, isDecided s]
+            + sum [abs (g.groupExpected - g.groupTarget) | g <- groups, g.groupAwaiting == 0]
+   in EntryTotals
+        { totalRecords = sum (map (.aggCount) statuses),
+          matchedRecords = matched,
+          totalDiscrepancies = terminal - matched,
+          sourceTotal = srcTotal,
+          targetTotal = tgtTotal,
+          varianceAmount = srcTotal - tgtTotal,
+          disputeAmountTotal = disputeTotal,
+          matchRate = matchRateText matched terminal
+        }
+
+matchRateText :: Int -> Int -> Text
+matchRateText matched terminal
+  | terminal > 0 = show ((fromIntegral matched * 100 / fromIntegral terminal) :: Double) <> "%"
+  | otherwise = "0%"
