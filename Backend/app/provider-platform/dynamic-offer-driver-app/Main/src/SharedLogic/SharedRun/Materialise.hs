@@ -412,6 +412,7 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
                 insuredAmount = Nothing,
                 isSafetyPlus = False,
                 isReferredRide = Nothing,
+                isSpotRide = Nothing,
                 isAutoAccepted = Nothing,
                 isPickupOrDestinationEdited = Just False,
                 preferenceMatchScore = Nothing,

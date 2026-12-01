@@ -358,6 +358,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
 
   mbSpecialLocation <- maybe (pure Nothing) (QSpecialLocation.findById . Id) (searchRequest.area >>= SL.pickupSpecialZoneIdFromArea)
   let fareSettlementType = mbSpecialLocation >>= (.fareSettlementType)
+      isSpotRide = (\fp -> fp.isDerived == Just True) <$> mbFarePolicy
   let bapUri = showBaseUrl searchRequest.bapUri
       displayBookingId = bArgs.displayBookingId
   (initiatedAs, senderDetails, receiverDetails) <- do
@@ -423,6 +424,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         toLocGeohash = searchRequest.toLocGeohash,
         hasStops = searchRequest.hasStops,
         isReferredRide = searchRequest.driverIdForSearch $> True,
+        isSpotRide = isSpotRide,
         dynamicPricingLogicVersion = searchRequest.dynamicPricingLogicVersion,
         parcelType = searchRequest.parcelType,
         parcelQuantity = searchRequest.parcelQuantity,
