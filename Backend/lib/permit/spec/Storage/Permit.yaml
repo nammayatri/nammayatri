@@ -42,7 +42,7 @@ PermitApplication:
 
   types:
     PermitStatus:
-      enum: "DRAFT, SUBMITTED, APPROVED, REJECTED, WITHDRAWN"
+      enum: "DRAFT, SUBMITTED, AWAITING_DC, APPROVED, REJECTED, CHECKPOINT_REJECTED, WITHDRAWN"
       derive: "HttpInstance"
     ApprovalLevel:
       enum: "STANDARD, DC"
@@ -237,9 +237,6 @@ PermitConfig:
       kvFunction: findOneWithKV
       where:
         and: [merchantOperatingCityId, permitType]
-    findAllByMerchantOpCityId:
-      kvFunction: findAllWithKV
-      where: merchantOperatingCityId
 
   excludedFields: [merchantId, merchantOperatingCityId]
   beamInstance: MakeTableInstancesGenericSchema
@@ -277,9 +274,6 @@ PermitDocumentConfig:
       kvFunction: findAllWithKV
       where:
         and: [merchantOperatingCityId, permitType]
-    findAllByMerchantOpCityId:
-      kvFunction: findAllWithKV
-      where: merchantOperatingCityId
 
   excludedFields: [merchantId, merchantOperatingCityId]
   beamInstance: MakeTableInstancesGenericSchema
@@ -321,9 +315,6 @@ PermitRule:
       kvFunction: findAllWithKV
       where:
         and: [merchantOperatingCityId, permitType]
-    findAllByMerchantOpCityId:
-      kvFunction: findAllWithKV
-      where: merchantOperatingCityId
 
   extraOperations:
     - GENERATE_INDEXES

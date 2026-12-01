@@ -15,3 +15,9 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"PostPermitPassVerify","migration":"capability","param":"permit.pass.verify","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'permit.pass.verify', 'DASHBOARD', 'PROVIDER_PERMIT/PERMIT/POST_PERMIT_PASS_VERIFY' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"PostPermitPassReject","migration":"capability","param":"permit.pass.reject","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'permit.pass.reject', 'DASHBOARD', 'PROVIDER_PERMIT/PERMIT/POST_PERMIT_PASS_REJECT' ) ON CONFLICT DO NOTHING;
