@@ -82,6 +82,7 @@ import qualified API.UI.Issue as Issue
 import qualified API.UI.Maps as MapsProxy
 import qualified API.UI.ParkingBooking as ParkingBooking
 import qualified API.UI.PartnerOrganizationFRFS as PartnerOrgFRFS
+import qualified API.UI.PartnerOrganizationOffer as PartnerOrgOffer
 import qualified API.UI.Pass as Pass
 import qualified API.UI.Payment as Payment
 import qualified API.UI.PersonStats as PersonStats
@@ -183,6 +184,7 @@ type API =
            :<|> BlackListDriver.API
            :<|> PartnerOrgFRFS.API
            :<|> FleetSync.API
+           :<|> PartnerOrgOffer.API
            :<|> TriggerFCM.API
            :<|> MultimodalConfirm.API
            :<|> AssetManifest.API
@@ -328,6 +330,7 @@ handler =
     :<|> BlackListDriver.handler
     :<|> PartnerOrgFRFS.handler
     :<|> FleetSync.handler
+    :<|> PartnerOrgOffer.handler
     :<|> TriggerFCM.handler
     :<|> MultimodalConfirm.handler
     :<|> AssetManifest.handler
