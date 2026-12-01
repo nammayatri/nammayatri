@@ -15,3 +15,24 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"GetShuttleInterestSubscriptions","migration":"capability","param":"corporate-shuttle.interest.read","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'corporate-shuttle.interest.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/GET_SHUTTLE_INTEREST_SUBSCRIPTIONS' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetShuttleInterestSessionStatus","migration":"capability","param":"corporate-shuttle.interest.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'corporate-shuttle.interest.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/GET_SHUTTLE_INTEREST_SESSION_STATUS' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"PostShuttleInterestSessionAssign","migration":"capability","param":"corporate-shuttle.interest.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'corporate-shuttle.interest.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_SESSION_ASSIGN' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetShuttleInterestAnalysis","migration":"capability","param":"corporate-shuttle.interest.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'corporate-shuttle.interest.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/GET_SHUTTLE_INTEREST_ANALYSIS' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostShuttleInterestAnalysisCancel","migration":"capability","param":"corporate-shuttle.interest.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'corporate-shuttle.interest.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/SHUTTLE_INTEREST/POST_SHUTTLE_INTEREST_ANALYSIS_CANCEL' ) ON CONFLICT DO NOTHING;

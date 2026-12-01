@@ -338,6 +338,7 @@ let RiderJobType =
       | SharedCabDegradedSweep
       | SendRideInvoiceEmail
       | IssueSharedCabPassTickets
+      | FinaliseShuttleSessions
       >
 
 let jobRetryOnExceptionMapx =
@@ -389,6 +390,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.FRFSSeatHoldReaper, mapValue = True }
       , { mapKey = RiderJobType.DailyPassStatusUpdate, mapValue = True }
       , { mapKey = RiderJobType.IssueSharedCabPassTickets, mapValue = True }
+      , { mapKey = RiderJobType.FinaliseShuttleSessions, mapValue = True }
       , { mapKey = RiderJobType.PassExpiryReminderMaster, mapValue = True }
       , { mapKey = RiderJobType.SettlementReportIngestion, mapValue = True }
       , { mapKey = RiderJobType.ReconcileRewardInflight, mapValue = False }

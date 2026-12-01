@@ -4,10 +4,46 @@ imports:
   TimeOfDay: Data.Time.LocalTime
   ShuttleTripType: Domain.Types.ShuttleInterest
   ShuttleLocationSource: Domain.Types.ShuttleInterest
+  ShuttleSession: Domain.Types.ShuttleTrip
+  ShuttleTripStatus: Domain.Types.ShuttleTrip
+  Day: Data.Time
+  HighPrecMoney: Kernel.Types.Common
 
 module: ShuttleInterest
 
 types:
+  # The company's shuttle stops as GIMS serves them (the routes fixed and loaded there): the pickup stops, nearest to the
+  # employee's home first, and the office stop every trip ends (morning) or starts (evening) at.
+  ShuttleStopItem:
+    stopCode: Text
+    name: Text
+    lat: Double
+    lon: Double
+    distanceMeters: Maybe Int # from the employee's home (their interest form)
+
+  ShuttleStopsResp:
+    companyName: Maybe Text
+    officeStopCode: Maybe Text
+    officeName: Maybe Text
+    stops: "[ShuttleStopItem]"
+
+  # Cancel (or take back the cancellation of) one trip: a service date and session, before its cancellation window closes.
+  ShuttleTripCancelReq:
+    serviceDate: Day
+    session: ShuttleSession
+    cancel: Bool
+
+  # The employee's trip on a date and session: its route and trip once the session is planned, its ticket once issued.
+  ShuttleTripResp:
+    serviceDate: Day
+    session: ShuttleSession
+    status: Maybe ShuttleTripStatus # none: not cancelled, not planned yet
+    finalised: Bool
+    stopCode: Maybe Text
+    routeId: Maybe Text
+    tripId: Maybe Text
+    ticketId: Maybe Text
+
   # Corporate shuttle interest form. The person and the company come from the auth token and the verified work email.
   ShuttleInterestReq:
     pickupLat: Double
@@ -24,6 +60,29 @@ types:
     pickupTime: Maybe TimeOfDay # required for TO_OFFICE and ROUND_TRIP
     dropTime: Maybe TimeOfDay # required for TO_HOME and ROUND_TRIP
     daysOfWeek: "[DayOfWeek]"
+
+  # The subscription page's commute choices: the days the employee rides and which way (both ways, to office or to home).
+  # Saved on their interest form, so each session's riders follow them.
+  ShuttleCommute:
+    daysOfWeek: "[DayOfWeek]"
+    tripType: ShuttleTripType
+
+  # Subscribe for a month (mock payment, local demo): the pickup stop (one of /shuttle/stops), the days and the direction.
+  ShuttleSubscribeReq:
+    stopCode: Text
+    daysOfWeek: "[DayOfWeek]"
+    tripType: ShuttleTripType
+
+  ShuttleSubscription:
+    passCode: Text
+    stopCode: Maybe Text
+    amount: HighPrecMoney
+    startDate: Day
+    endDate: Day
+    status: Text
+
+  ShuttleSubscriptionResp:
+    subscription: Maybe ShuttleSubscription # the active term covering today, if any
 
   # Whether the caller can fill the form: their work email is verified and belongs to an onboarded company.
   ShuttleEligibilityResp:
@@ -51,3 +110,58 @@ apis:
       auth: TokenAuth
       response:
         type: ShuttleEligibilityResp
+
+  - POST:
+      endpoint: /shuttle/trip/cancel
+      auth: TokenAuth
+      request:
+        type: ShuttleTripCancelReq
+      response:
+        type: APISuccess
+
+  - GET:
+      endpoint: /shuttle/trip
+      auth: TokenAuth
+      mandatoryQuery:
+        serviceDate: Day
+        session: ShuttleSession
+      response:
+        type: ShuttleTripResp
+
+  - GET:
+      endpoint: /shuttle/stops
+      auth: TokenAuth
+      response:
+        type: ShuttleStopsResp
+
+  # GET /shuttle/commute  (the caller's days and direction, from their interest form)
+  - GET:
+      endpoint: /shuttle/commute
+      auth: TokenAuth
+      response:
+        type: ShuttleCommute
+
+  # POST /shuttle/commute  (change the days and direction, on the subscription page)
+  - POST:
+      endpoint: /shuttle/commute
+      auth: TokenAuth
+      request:
+        type: ShuttleCommute
+      response:
+        type: APISuccess
+
+  # POST /shuttle/subscribe  (a month's subscription for the chosen stop, days and direction; mock payment)
+  - POST:
+      endpoint: /shuttle/subscribe
+      auth: TokenAuth
+      request:
+        type: ShuttleSubscribeReq
+      response:
+        type: ShuttleSubscriptionResp
+
+  # GET /shuttle/subscription  (the caller's active subscription)
+  - GET:
+      endpoint: /shuttle/subscription
+      auth: TokenAuth
+      response:
+        type: ShuttleSubscriptionResp

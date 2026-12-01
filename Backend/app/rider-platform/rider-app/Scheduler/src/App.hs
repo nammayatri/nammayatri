@@ -64,6 +64,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
+import "rider-app" SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
 import "rider-app" SharedLogic.Scheduler.Jobs.IssueSharedCabPassTickets
 import "rider-app" SharedLogic.Scheduler.Jobs.MetroBusinessHour
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularInstance
@@ -188,6 +189,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env sharedCabSessionExpiry
           & putJobHandlerInListWrapper flowRt env sharedCabDegradedSweep
           & putAppJobHandlerInListWrapper flowRt appEnv issueSharedCabPassTickets
+          & putAppJobHandlerInListWrapper flowRt appEnv finaliseShuttleSessions
     }
 
 runRiderAppScheduler ::

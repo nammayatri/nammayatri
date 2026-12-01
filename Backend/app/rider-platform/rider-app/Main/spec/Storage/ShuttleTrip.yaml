@@ -1,0 +1,62 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  UTCTime: Data.Time
+  Day: Data.Time
+
+# Corporate shuttle: one employee's trip on one service date and session (morning to the office, evening home).
+# Written when the employee cancels it (CANCELLED), then by the session's finalise job once its cancellation window
+# closes (CONFIRMED, with the stop, route and trip of that session's recomputed plan), then TICKETED once the plan is
+# live in GIMS and the ticket is booked on that trip.
+ShuttleTrip:
+  tableName: shuttle_trip
+
+  fields:
+    id: Id ShuttleTrip
+    personId: Id Person
+    serviceDate: Day
+    session: ShuttleSession
+    status: ShuttleTripStatus
+    stopCode: Maybe Text # the employee's pickup (morning) or drop (evening) stop
+    routeId: Maybe Text # route of the session's plan, e.g. CORP-NY-1-AM
+    tripId: Maybe Text # trip of that route, e.g. CORP-NY-1-AM-0830
+    ticketId: Maybe Text # the FRFS ticket booking, once issued
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  types:
+    ShuttleSession:
+      enum: "MORNING, EVENING"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+    ShuttleTripStatus:
+      enum: "CANCELLED, CONFIRMED, TICKETED"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleSession>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleTripStatus>
+    - Custom Kernel.Utils.TH.mkHttpInstancesForEnum <ShuttleSession>
+
+  constraints:
+    id: PrimaryKey
+    personId: SecondaryKey
+
+  queries:
+    findAllByMerchantOperatingCityIdAndServiceDateAndSession:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantOperatingCityId, serviceDate, session]
+
+    findByPersonIdAndServiceDateAndSession:
+      kvFunction: findOneWithKV
+      where:
+        and: [personId, serviceDate, session]
+
+    deleteById:
+      kvFunction: deleteWithKV
+      where: id
+
+  excludedFields: [merchantOperatingCityId, merchantId, createdAt, updatedAt]

@@ -5,11 +5,15 @@ imports:
   Person: Domain.Types.Person
   PassOrganization: Domain.Types.PassOrganization
   ShuttleTripType: Domain.Types.ShuttleInterest
+  ShuttleSession: Domain.Types.ShuttleTrip
+  Day: Data.Time
+  APISuccess: Kernel.Types.APISuccess
 
 importPackageOverrides:
   Domain.Types.Person: "rider-app"
   Domain.Types.PassOrganization: "rider-app"
   Domain.Types.ShuttleInterest: "rider-app"
+  Domain.Types.ShuttleTrip: "rider-app"
 
 module: ShuttleInterest
 
@@ -110,7 +114,8 @@ types:
     startDate: Maybe Text # YYYY-MM-DD of the current term
     endDate: Maybe Text
     amount: Maybe Double
-    routeId: Maybe Text
+    routeId: Maybe Text # the route of the session's plan (with serviceDate and session)
+    tripId: Maybe Text
     sourceStopCode: Maybe Text
     destinationStopCode: Maybe Text
     pickupAddress: Text
@@ -121,10 +126,65 @@ types:
 
   ShuttleSubscriptionListResp:
     subscriptions: "[ShuttleSubscriptionItem]"
+    finalised: Bool # the session's cancellation window closed and its plan is fixed
 
   ShuttlePublishedRoutesResp:
     feedKey: Maybe Text # corp_<city>, or none when the city has no published corporate feed
     routes: "[ShuttlePublishedRoute]"
+
+  # One date and session's cancellation window and what the job did after it (the control centre's demo panel polls it).
+  ShuttleSessionStatusResp:
+    serviceDate: Day
+    session: ShuttleSession
+    cutoff: Maybe UTCTime # when the session's cancellation window closes, from the job's current config
+    finalised: Bool # the window closed and the job fixed the session's plan
+    routes: "[Text]" # the fixed plan's route ids
+    droppedStops: "[Text]" # stops of the interest forms' plan nobody coming uses: left out of the fixed plan
+    coming: Int # trips recorded for riders coming (CONFIRMED or TICKETED)
+    cancelled: Int
+    confirmed: Int # on a route and trip, waiting for the routes to be live in GIMS
+    ticketed: Int
+
+  # What fetching the routes from GIMS now did for one date and session (the control centre's Fetch from GIMS button).
+  ShuttleSessionAssignResp:
+    ticketed: Int # tickets issued by this fetch
+    waiting: Int # riders on a route still without a ticket
+    missingRoutes: "[Text]" # the fixed plan's routes GIMS does not serve yet
+    gimsError: Maybe Text # GIMS could not be reached (or answered with an error)
+
+  # Recompute analysis (control centre): one date and session's subscribed riders, the interest forms' plan and the
+  # plan recomputed for the riders still coming (the same recompute the finalise job runs), and each rider's time.
+  ShuttleAnalysisLeg:
+    routeCode: Text
+    tripId: Maybe Text
+    stopCode: Text
+    stopName: Text
+    walkMeters: Int # straight line home to the stop, times 1.3
+    walkMinutes: Int # at 4.5 km/h
+    rideMinutes: Maybe Int # on the shuttle, stop to office (morning) or office to stop (evening)
+    totalMinutes: Maybe Int # walk plus ride
+
+  ShuttleAnalysisRider:
+    personId: Id Person
+    employeeName: Maybe Text
+    companyName: Maybe Text
+    attendance: Text # COMING or CANCELLED
+    homeAddress: Text
+    homeLat: Double
+    homeLon: Double
+    directMinutes: Maybe Int # by car without the shuttle: home to office (morning) or office to home (evening)
+    directMeters: Maybe Int
+    baseline: Maybe ShuttleAnalysisLeg # on the interest forms' plan
+    recomputed: Maybe ShuttleAnalysisLeg # on the recomputed plan (cancelled riders have none)
+
+  ShuttleAnalysisResp:
+    serviceDate: Day
+    session: ShuttleSession
+    finalised: Bool # the session's window closed: cancellations can no longer change
+    riders: "[ShuttleAnalysisRider]"
+    baselineRoutes: "[ShuttlePublishedRoute]" # the interest forms' plan, that weekday and direction
+    recomputedRoutes: "[ShuttlePublishedRoute]" # empty unless recompute was asked
+    recomputed: Bool
 
 apis:
   - GET:
@@ -157,6 +217,8 @@ apis:
       query:
         - day: Text # e.g. monday: only the routes with a trip that day, with that day's trips
         - subscribedOnly: Bool # only the riders subscribed and coming
+        - serviceDate: Day # with session: that session's plan (the riders coming that date and session)
+        - session: ShuttleSession
       response:
         type: ShuttlePublishedRoutesResp
   - POST:
@@ -166,6 +228,7 @@ apis:
         capability: corporate-shuttle.routes.write
       query:
         - subscribedOnly: Bool # only the riders subscribed and coming
+        - serviceDate: Day # that date's morning and evening plans
       response:
         type: ShuttleRoutesPublishResp
   - GET:
@@ -173,5 +236,52 @@ apis:
       auth: ApiAuthV2
       migrate:
         capability: corporate-shuttle.interest.read
+      query:
+        - serviceDate: Day # with session: who is coming or cancelled on that trip
+        - session: ShuttleSession
       response:
         type: ShuttleSubscriptionListResp
+  - GET:
+      endpoint: /sessionStatus
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      mandatoryQuery:
+        - serviceDate: Day
+        - session: ShuttleSession
+      response:
+        type: ShuttleSessionStatusResp
+  - POST:
+      endpoint: /sessionAssign
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      mandatoryQuery:
+        - serviceDate: Day
+        - session: ShuttleSession
+      response:
+        type: ShuttleSessionAssignResp
+  - GET:
+      endpoint: /analysis
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      mandatoryQuery:
+        - serviceDate: Day
+        - session: ShuttleSession
+      query:
+        - recompute: Bool # also recompute the plan for the riders coming now
+      response:
+        type: ShuttleAnalysisResp
+  - POST:
+      endpoint: /analysis/cancel
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      mandatoryQuery:
+        - personId: Id Person
+        - serviceDate: Day
+        - session: ShuttleSession
+        - cancel: Bool # true: cancel the rider's trip; false: take the cancellation back
+      response:
+        type: APISuccess

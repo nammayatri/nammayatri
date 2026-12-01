@@ -18,6 +18,7 @@
 module SharedLogic.JobScheduler where
 
 import Data.Singletons.TH
+import Data.Time (Day, TimeOfDay (..))
 import Domain.Types.Booking
 import qualified Domain.Types.BookingStatus as DEB
 import qualified Domain.Types.EmailTemplate as DET
@@ -32,6 +33,7 @@ import qualified Domain.Types.PolicyAndComplianceDocument as DPCD
 import qualified Domain.Types.Ride as DR
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
+import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Price
@@ -87,6 +89,7 @@ data RiderJobType
   | SharedCabDegradedSweep
   | SendRideInvoiceEmail
   | IssueSharedCabPassTickets
+  | FinaliseShuttleSessions
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 genSingletons [''RiderJobType]
@@ -141,6 +144,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SSharedCabSessionExpiry jobData = AnyJobInfo <$> restoreJobInfo SSharedCabSessionExpiry jobData
   restoreAnyJobInfo SSharedCabDegradedSweep jobData = AnyJobInfo <$> restoreJobInfo SSharedCabDegradedSweep jobData
   restoreAnyJobInfo SIssueSharedCabPassTickets jobData = AnyJobInfo <$> restoreJobInfo SIssueSharedCabPassTickets jobData
+  restoreAnyJobInfo SFinaliseShuttleSessions jobData = AnyJobInfo <$> restoreJobInfo SFinaliseShuttleSessions jobData
   restoreAnyJobInfo SSendRideInvoiceEmail jobData = AnyJobInfo <$> restoreJobInfo SSendRideInvoiceEmail jobData
 
 instance JobInfoProcessor 'Daily
@@ -588,3 +592,33 @@ data IssueSharedCabPassTicketsJobData = IssueSharedCabPassTicketsJobData
 instance JobInfoProcessor 'IssueSharedCabPassTickets
 
 type instance JobContent 'IssueSharedCabPassTickets = IssueSharedCabPassTicketsJobData
+
+-- | Corporate shuttle: once a session's cancellation window closes, fixes its plan and records every rider's trip; once
+-- ops load that day's feed into GIMS, books the riders' tickets on it. Runs every intervalSeconds per city.
+data FinaliseShuttleSessionsJobData = FinaliseShuttleSessionsJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    config :: ShuttleSessionConfig
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+-- | When the cancellation windows close (the city's local time): tomorrow's morning trips at morningCutoff, today's
+-- evening trips at eveningCutoff.
+-- target: one date and session whose window closes at targetCutoff, whatever the date (the control centre's demo
+-- window); the daily cutoffs above still apply to tomorrow's morning and today's evening.
+data ShuttleSessionConfig = ShuttleSessionConfig
+  { morningCutoff :: TimeOfDay,
+    eveningCutoff :: TimeOfDay,
+    intervalSeconds :: Int,
+    targetDate :: Maybe Day,
+    targetSession :: Maybe DShuttleTrip.ShuttleSession,
+    targetCutoff :: Maybe UTCTime
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+defaultShuttleSessionConfig :: ShuttleSessionConfig
+defaultShuttleSessionConfig = ShuttleSessionConfig {morningCutoff = TimeOfDay 21 0 0, eveningCutoff = TimeOfDay 14 0 0, intervalSeconds = 300, targetDate = Nothing, targetSession = Nothing, targetCutoff = Nothing}
+
+instance JobInfoProcessor 'FinaliseShuttleSessions
+
+type instance JobContent 'FinaliseShuttleSessions = FinaliseShuttleSessionsJobData

@@ -697,6 +697,7 @@ library
       SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
       SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
       SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
+      SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
       SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
       SharedLogic.Scheduler.Jobs.IssueSharedCabPassTickets
       SharedLogic.Scheduler.Jobs.MetroBusinessHour
@@ -1525,6 +1526,7 @@ library
       Domain.Types.SharedCabSlotCapacity
       Domain.Types.ShuttleInterest
       Domain.Types.ShuttlePublishedTrip
+      Domain.Types.ShuttleTrip
       Domain.Types.SpecialOccasion
       Domain.Types.SpecialZoneQuote
       Domain.Types.StationsExtraInformation
@@ -1708,6 +1710,7 @@ library
       Storage.Beam.SharedCabSlotCapacity
       Storage.Beam.ShuttleInterest
       Storage.Beam.ShuttlePublishedTrip
+      Storage.Beam.ShuttleTrip
       Storage.Beam.SpecialOccasion
       Storage.Beam.SpecialZoneQuote
       Storage.Beam.StationsExtraInformation
@@ -1978,6 +1981,7 @@ library
       Storage.Queries.SharedCabSlotCapacity
       Storage.Queries.ShuttleInterest
       Storage.Queries.ShuttlePublishedTrip
+      Storage.Queries.ShuttleTrip
       Storage.Queries.SpecialOccasion
       Storage.Queries.SpecialZoneQuote
       Storage.Queries.StationsExtraInformation

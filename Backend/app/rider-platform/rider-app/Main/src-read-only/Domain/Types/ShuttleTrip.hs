@@ -1,0 +1,49 @@
+{-# LANGUAGE ApplicativeDo #-}
+{-# OPTIONS_GHC -Wno-unused-imports #-}
+
+module Domain.Types.ShuttleTrip where
+
+import Data.Aeson
+import qualified Data.Time
+import qualified Domain.Types.Merchant
+import qualified Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.Person
+import qualified Kernel.Beam.Lib.UtilsTH
+import Kernel.Prelude
+import qualified Kernel.Types.Id
+import qualified Kernel.Utils.TH
+import qualified Tools.Beam.UtilsTH
+
+data ShuttleTrip = ShuttleTrip
+  { createdAt :: Data.Time.UTCTime,
+    id :: Kernel.Types.Id.Id Domain.Types.ShuttleTrip.ShuttleTrip,
+    merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
+    personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
+    routeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    serviceDate :: Data.Time.Day,
+    session :: Domain.Types.ShuttleTrip.ShuttleSession,
+    status :: Domain.Types.ShuttleTrip.ShuttleTripStatus,
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    ticketId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    updatedAt :: Data.Time.UTCTime
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data ShuttleSession
+  = MORNING
+  | EVENING
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
+
+data ShuttleTripStatus
+  = CANCELLED
+  | CONFIRMED
+  | TICKETED
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
+
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleSession))
+
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleTripStatus))
+
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''ShuttleSession))
