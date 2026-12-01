@@ -3026,6 +3026,8 @@ linkExistingDriverToFleet :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTC
 linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorActor fleetOwnerId person = do
   checkAssoc <- B.runInReplica $ QFDV.findByDriverIdAndFleetOwnerId person.id fleetOwnerId True
   when (isJust checkAssoc) $ throwError (InvalidRequest "Driver already associated with fleet")
+  -- Read before endDriverAssociations below ends any link the driver has to another fleet.
+  wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig person.id
 
   SOnboardingComms.guardFleetMovesDriver transporterConfig requestorActor person
   SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
@@ -3047,6 +3049,9 @@ linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorA
       ( \driverInfo -> do
           DDriverMode.incrementFleetOperatorStatusKeyForDriver DP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
       )
+  when wasIndividual $
+    fork "Fleet subscription activated notification" $
+      SA.notifyOnFleetSubscriptionActivated merchantOpCityId person fleetOwnerId
 
 -- | The code in a fleet driver's shared link is their consent, so they are linked as active with no consent SMS.
 postDriverFleetOnboardingLinkConsent ::
@@ -4580,6 +4585,8 @@ acceptDriverRequest :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTCConfig
 acceptDriverRequest merchant merchantOpCityId transporterConfig driver fleetDriverAssociation reason = do
   let driverId = driver.id
       fleetOwnerId = fleetDriverAssociation.fleetOwnerId
+  -- Read before endDriverAssociationsKeepingInviteFrom below ends any link to another fleet.
+  wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig driverId
   SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) driverId) SGuard.ActivateToFleet (SGuard.TargetDriver driverId) $ do
     void $ QFDV.findPendingById fleetDriverAssociation.id >>= fromMaybeM (InvalidRequest "No pending fleet association found")
     SA.endDriverAssociationsKeepingInviteFrom merchantOpCityId transporterConfig driver (Just (Id fleetOwnerId))
@@ -4600,6 +4607,9 @@ acceptDriverRequest merchant merchantOpCityId transporterConfig driver fleetDriv
       ( \driverInfo ->
           DDriverMode.incrementFleetOperatorStatusKeyForDriver DP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
       )
+  when wasIndividual $
+    fork "Fleet subscription activated notification" $
+      SA.notifyOnFleetSubscriptionActivated merchantOpCityId driver fleetOwnerId
   mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Driver_FleetRequestApproved Nothing Nothing driver.language Nothing
   whenJust mbMerchantPN $ \merchantPN -> do
     let notification = Notification.mkNotifReq driverId.getId (Notification.prebuiltPushContent merchantPN.title merchantPN.body)
