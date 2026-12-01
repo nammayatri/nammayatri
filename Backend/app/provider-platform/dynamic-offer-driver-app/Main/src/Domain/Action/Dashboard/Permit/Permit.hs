@@ -8,6 +8,7 @@ module Domain.Action.Dashboard.Permit.Permit
     postPermitApplicationDecision,
     postPermitApplicationDcDecision,
     postPermitPassVerify,
+    postPermitPassReject,
   )
 where
 
@@ -95,3 +96,8 @@ postPermitPassVerify :: ShortId DM.Merchant -> Context.City -> Text -> Text -> P
 postPermitPassVerify merchantShortId city requestorId requestorName req = do
   scope <- scopeOf merchantShortId city
   Review.verifyPass scope (official requestorId requestorName) req
+
+postPermitPassReject :: ShortId DM.Merchant -> Context.City -> Text -> Text -> PermitRejectPassReq -> Flow APISuccess
+postPermitPassReject merchantShortId city requestorId requestorName req = do
+  scope <- scopeOf merchantShortId city
+  Review.rejectAtCheckpoint scope (official requestorId requestorName) req

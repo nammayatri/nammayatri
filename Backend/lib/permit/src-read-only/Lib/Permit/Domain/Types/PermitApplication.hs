@@ -122,8 +122,10 @@ data ApprovalLevel
 data PermitStatus
   = DRAFT
   | SUBMITTED
+  | AWAITING_DC
   | APPROVED
   | REJECTED
+  | CHECKPOINT_REJECTED
   | WITHDRAWN
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 

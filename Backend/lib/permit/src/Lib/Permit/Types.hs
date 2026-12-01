@@ -64,17 +64,6 @@ data RuleFinding = RuleFinding
 codeFinding :: Text -> Text -> Text -> RuleFinding
 codeFinding code clause message = RuleFinding {code, outcome = BLOCK, clause = Just clause, conditions = Nothing, message = Just message}
 
--- | A district rule as the citizen portal and the console see it.
-data RuleView = RuleView
-  { code :: Text,
-    stages :: [PermitRuleStage],
-    conditions :: A.Value,
-    outcome :: PermitRuleOutcome,
-    outcomeValue :: Maybe Text,
-    clause :: Maybe Text
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
-
 data ScanResult = GREEN | AMBER | RED
   deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
 
