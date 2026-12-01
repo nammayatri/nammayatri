@@ -34,6 +34,8 @@ import qualified Data.List as DL
 import qualified Data.List as List
 import qualified Data.Map as M
 import qualified Data.Map as Map
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import qualified Database.Redis as Hedis
 import Domain.Action.UI.DriverAcceptOffer (AcceptDynamicOfferFlow, acceptDynamicOfferDriverRequest)
 import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
@@ -42,12 +44,10 @@ import qualified Domain.Types as DVST
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Coins.CoinsConfig as Fields
 import Domain.Types.Common
-import qualified Domain.Types.ConditionalCharges as DAC
 import qualified Domain.Types.ConditionalCharges as DCC
 import qualified Domain.Types.DriverIntelligentPoolConfig as Fields
-import qualified Domain.Types.DriverPlan as Fields
 import Domain.Types.DriverPoolConfig
-import qualified Domain.Types.DriverStats as Fields
+import qualified Domain.Types.DriverStats as DDS
 import Domain.Types.EmptyDynamicParam
 import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.FleetConfig as DFC
@@ -55,7 +55,6 @@ import Domain.Types.GoHomeConfig (GoHomeConfig)
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.Person (Driver)
-import qualified Domain.Types.Plan as DPlan
 import Domain.Types.RiderDetails
 import qualified Domain.Types.RiderDriverCorrelation as Fields
 import qualified Domain.Types.SearchRequest as DSR
@@ -125,7 +124,6 @@ import Storage.ConfigPilot.Config.FleetConfig (fleetForbidsDriverCancellation, g
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.BookingExtra as QBE
 import qualified Storage.Queries.Coins.CoinsConfig as SQCC
-import qualified Storage.Queries.DriverPlan as QDP
 import qualified Storage.Queries.DriverQuote as QDrQt
 import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.Person as QPerson
@@ -240,7 +238,8 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
   dispatchPool <- attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolConfig batchNumber transporterConfig coinConfigCache fleetConfigs localTime driverPool
   dynamicPickupMetrics <- fetchDynamicPickupMetrics driverPoolConfig searchReq dispatchPool
   languageDictionary <- foldM (addLanguageToDictionary transporterConfig searchReq) M.empty dispatchPool
-  searchRequestsForDrivers <- mapM (\dp -> buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs localTime False driverPoolConfig.autoAssignMaxPickupDistance (M.lookup dp.driverPoolResult.driverId.getId dynamicPickupMetrics) dp) dispatchPool
+  dispatchData <- fetchDriverDispatchData searchReq dispatchPool
+  searchRequestsForDrivers <- mapM (\dp -> buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber validTill transporterConfig coinConfigCache fleetConfigs localTime False driverPoolConfig.autoAssignMaxPickupDistance (M.lookup dp.driverPoolResult.driverId.getId dynamicPickupMetrics) dispatchData dp) dispatchPool
   let driverPoolZipSearchRequests = zip dispatchPool searchRequestsForDrivers
   (merchantLabel, cityLabel) <- SML.getMetricsLabels searchReq.providerId searchReq.merchantOperatingCityId
   let metricsDistanceBucketEdges = SML.distanceBucketEdges transporterConfig
@@ -468,6 +467,44 @@ getBaseFare searchTry searchReq farePolicy vehicleAge tripQuoteDetail transporte
         }
   pure $ Fare.fareSum fareParams $ Just []
 
+-- | Per-driver data 'buildSearchRequestForDriver' needs, read once for the whole batch
+-- (one query or pipeline per kind) instead of once per driver. Keyed by driver id.
+data DriverDispatchData = DriverDispatchData
+  { statsByDriver :: M.Map Text DDS.DriverStats,
+    parallelCountByDriver :: M.Map Text Int,
+    favouriteByDriver :: M.Map Text Bool
+  }
+
+fetchDriverDispatchData ::
+  ( MonadFlow m,
+    Redis.HedisFlow m r,
+    EsqDBFlow m r,
+    Esq.EsqDBReplicaFlow m r,
+    CacheFlow m r
+  ) =>
+  DSR.SearchRequest ->
+  [SDP.DriverPoolWithActualDistResult] ->
+  m DriverDispatchData
+fetchDriverDispatchData searchReq pool = do
+  let driverIds = (.driverPoolResult.driverId) <$> pool
+  now <- getCurrentTime
+  stats <- runInReplica $ QDriverStats.findAllByDriverIdList driverIds
+  let toScore = realToFrac . utcTimeToPOSIXSeconds :: UTCTime -> Double
+  -- Same window as SDP.getValidSearchRequestCount, one pipeline for all drivers.
+  counts <-
+    if null driverIds
+      then pure []
+      else
+        Redis.withMasterRedis . Redis.withCrossAppRedis $
+          Redis.runPipelinedByKey "zCountPipelined" (\key -> Hedis.zcount key (toScore now) (toScore (addUTCTime 5000 now))) (DPD.mkParallelSearchRequestKey searchReq.providerId <$> driverIds)
+  correlations <- maybe (pure []) findAllCorrelationsForRider searchReq.riderId
+  pure
+    DriverDispatchData
+      { statsByDriver = M.fromList [(s.driverId.getId, s) | s <- stats],
+        parallelCountByDriver = M.fromList [(dId.getId, fromIntegral c) | (dId, Just c) <- zip driverIds counts],
+        favouriteByDriver = M.fromList [(c.driverId.getId, c.favourite) | c <- correlations]
+      }
+
 -- | Extracted from sendSearchRequestToDrivers' where-clause so DriverPoolUnified's priority-assign path can reuse it too.
 buildSearchRequestForDriver ::
   ( MonadFlow m,
@@ -487,27 +524,25 @@ buildSearchRequestForDriver ::
   Int ->
   UTCTime ->
   DTR.TransporterConfig ->
-  Maybe (Id RiderDetails) ->
   M.Map DVST.ServiceTierType (Maybe Int) ->
   M.Map Text DFC.FleetConfig ->
   UTCTime ->
   Bool ->
   Maybe Meters ->
   Maybe (Meters, Seconds) ->
+  DriverDispatchData ->
   SDP.DriverPoolWithActualDistResult ->
   m SearchRequestForDriver
-buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber defaultValidTill transporterConfig riderId coinConfigCache fleetConfigs localTime isAutoAccepted autoAssignMaxPickupDistance mbDynamicPickup dpwRes = do
+buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber defaultValidTill transporterConfig coinConfigCache fleetConfigs localTime isAutoAccepted autoAssignMaxPickupDistance mbDynamicPickup dispatchData dpwRes = do
   let currency = searchTry.currency
   guid <- generateGUID
   now <- getCurrentTime
   let dpRes = dpwRes.driverPoolResult
-  driverStats <- runInReplica $ QDriverStats.findById dpRes.driverId
-  driverPlanSafetyPlus <- QDP.findByDriverIdWithServiceName dpRes.driverId (DPlan.DASHCAM_RENTAL DPlan.CAUTIO)
+      driverKey = dpRes.driverId.getId
+      driverStats = M.lookup driverKey dispatchData.statsByDriver
+      parallelSearchRequestCount = M.lookup driverKey dispatchData.parallelCountByDriver
+      isFavourite = M.lookup driverKey dispatchData.favouriteByDriver
   tripQuoteDetail <- HashMap.lookup dpRes.serviceTier tripQuoteDetailsHashMap & fromMaybeM (VehicleServiceTierNotFound $ show dpRes.serviceTier)
-  let isEligibleForSafetyPlusCharge = maybe False (.enableServiceUsageCharge) driverPlanSafetyPlus && searchReq.preferSafetyPlus
-      additionalChargesEligiblFor = additionalChargeConditional isEligibleForSafetyPlusCharge tripQuoteDetail.conditionalCharges
-      additionalCharges = sum $ map (\ac -> if ac.chargeCategory `elem` additionalChargesEligiblFor then ac.charge else 0.0) tripQuoteDetail.conditionalCharges
-  parallelSearchRequestCount <- Just <$> SDP.getValidSearchRequestCount searchReq.providerId dpRes.driverId now
 
   let driverCoinsRewardedOnGoldTierRideRequest = join $ M.lookup dpRes.serviceTier coinConfigCache
 
@@ -517,9 +552,8 @@ buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum
     DTC.Ambulance _ -> do
       farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory dpRes.serviceTier searchReq.area searchTry.estimateId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just (TransactionId (Id searchReq.transactionId))) searchReq.configInExperimentVersions searchReq.specialLocationName
       getBaseFare searchTry searchReq farePolicy dpRes.vehicleAge tripQuoteDetail transporterConfig
-    _ -> pure $ tripQuoteDetail.baseFare + additionalCharges
+    _ -> pure tripQuoteDetail.baseFare
   deploymentVersion <- asks (.version)
-  isFavourite <- maybe (pure Nothing) (\riderid -> findByRiderIdAndDriverId riderid (cast dpRes.driverId) <&> fmap (.favourite)) riderId
   mgSource <- MgCampaign.resolveMgPerkSourceFromDriverTags localTime dpRes.driverTags
   let fleetForbidsCancellation =
         case MgCampaign.mgForbidsDriverCancellation mgSource of
@@ -609,8 +643,8 @@ buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum
             preferenceMatchScore = Just dpwRes.preferenceMatchScore,
             hasApplicablePreferences = Just dpwRes.hasApplicablePreferences,
             autoAssignMaxPickupDistance = autoAssignMaxPickupDistance,
-            conditionalCharges = additionalChargesEligiblFor,
-            isSafetyPlus = Just isEligibleForSafetyPlusCharge,
+            conditionalCharges = [],
+            isSafetyPlus = Just False,
             coinsRewardedOnGoldTierRide = driverCoinsRewardedOnGoldTierRideRequest,
             commissionCharges = tripQuoteDetail.commissionCharges,
             driverCancellationNotAllowed = if fleetForbidsCancellation then Just True else tripQuoteDetail.driverCancellationNotAllowed,
@@ -629,10 +663,6 @@ buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum
            in case driverTags of
                 Object keymap -> Object $ AKM.insert tagKey tagValue keymap
                 _ -> Object $ AKM.singleton tagKey tagValue
-
-    additionalChargeConditional isEligibleForSafetyPlusCharge conditionalCharges = do
-      let safetyCharges = if isEligibleForSafetyPlusCharge then find (\ac -> ac == DAC.SAFETY_PLUS_CHARGES) $ map (.chargeCategory) conditionalCharges else Nothing
-      catMaybes $ [safetyCharges]
 
 buildTranslatedSearchReqLocation :: (TranslateFlow m r, EsqDBFlow m r, CacheFlow m r) => DLoc.Location -> Maybe Maps.Language -> m DLoc.Location
 buildTranslatedSearchReqLocation DLoc.Location {..} mbLanguage = do
@@ -805,7 +835,8 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             if onRide || inCoolOff || not isStillLive || not (null activeQuotes) || isJust mbActiveBooking
               then pure False
               else do
-                sReqFD <- buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs localTime True driverPoolCfg.autoAssignMaxPickupDistance Nothing dp
+                dispatchData <- fetchDriverDispatchData searchReq [dp]
+                sReqFD <- buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum validTill transporterConfig coinConfigCache fleetConfigs localTime True driverPoolCfg.autoAssignMaxPickupDistance Nothing dispatchData dp
                 -- Nested try: a failure after the SRFD row exists must retract it, otherwise the
                 -- driver can still poll and manually accept an offer this loop already abandoned.
                 assignResult :: Either SomeException [SearchRequestForDriver] <- C.try $ do
