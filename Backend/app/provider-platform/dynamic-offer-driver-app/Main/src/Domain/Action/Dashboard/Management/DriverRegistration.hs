@@ -3086,9 +3086,9 @@ postDriverRegistrationDocumentsUpdate _merchantShortId _opCity _req = do
         mbDoc <- QCommonDriverOnboardingDocuments.findById (Id req.documentId.getId)
         case mbDoc of
           Just doc | isVehicleDocType doc.documentType ->
-            case doc.documentImageId of
-              Just imageId -> resolveRcIdFromDocument doc.documentType imageId
-              Nothing -> pure Nothing
+            case doc.rcId of
+              Just rcId -> pure (Just rcId)
+              Nothing -> maybe (pure Nothing) (resolveRcIdFromDocument doc.documentType) doc.documentImageId
           _ -> pure Nothing
       req
         | (imgId : _) <- getImageIdsFromApproveDetails req -> do
@@ -3110,9 +3110,9 @@ postDriverRegistrationDocumentsUpdate _merchantShortId _opCity _req = do
         mbDoc <- QCommonDriverOnboardingDocuments.findById (Id req.documentId.getId)
         case mbDoc of
           Just doc | isVehicleDocType doc.documentType ->
-            case doc.documentImageId of
-              Just imageId -> resolveRcIdFromDocument doc.documentType imageId
-              Nothing -> pure Nothing
+            case doc.rcId of
+              Just rcId -> pure (Just rcId)
+              Nothing -> maybe (pure Nothing) (resolveRcIdFromDocument doc.documentType) doc.documentImageId
           _ -> pure Nothing
       _ -> pure Nothing
 
