@@ -745,16 +745,32 @@ riderTempAppCodeCfg =
       globalFailureWindowSeconds = 60
     }
 
+-- | The settings before the code was made unguessable and single use, kept while enforceSecurityChecks is off.
+legacyRiderTempAppCodeCfg :: TempAppCodeCfg
+legacyRiderTempAppCodeCfg =
+  riderTempAppCodeCfg
+    { codeStrategy = NumericCounter 10000,
+      consumeOnRead = False,
+      globalFailureLimit = maxBound
+    }
+
+getRiderTempAppCodeCfg :: HasFlowEnv m r '["enforceSecurityChecks" ::: Bool] => m TempAppCodeCfg
+getRiderTempAppCodeCfg = do
+  enforce <- asks (.enforceSecurityChecks)
+  pure $ if enforce then riderTempAppCodeCfg else legacyRiderTempAppCodeCfg
+
 generateTempAppCode ::
   ( CacheFlow m r,
     EsqDBFlow m r,
-    Redis.HedisFlow m r
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["enforceSecurityChecks" ::: Bool]
   ) =>
   Id SP.Person ->
   m TempCodeRes
 generateTempAppCode personId = do
   person <- Person.findById personId >>= fromMaybeM (PersonNotFound $ personId.getId)
-  res <- TempAppCode.generateTempAppCode riderTempAppCodeCfg (getId person.id)
+  cfg <- getRiderTempAppCodeCfg
+  res <- TempAppCode.generateTempAppCode cfg (getId person.id)
   return $ TempCodeRes res.code
 
 makeSignature ::
@@ -795,12 +811,13 @@ getToken ::
     EsqDBFlow m r,
     EncFlow m r,
     EsqDBFlow m r,
-    HasFlowEnv m r '["apiRateLimitOptions" ::: APIRateLimitOptions]
+    HasFlowEnv m r '["apiRateLimitOptions" ::: APIRateLimitOptions, "enforceSecurityChecks" ::: Bool]
   ) =>
   GetTokenReq ->
   m AuthRes
 getToken req = do
-  mbPersonId <- TempAppCode.redeemTempAppCode riderTempAppCodeCfg req.appSecretCode
+  cfg <- getRiderTempAppCodeCfg
+  mbPersonId <- TempAppCode.redeemTempAppCode cfg req.appSecretCode
   case Id <$> mbPersonId of
     Just personId -> do
       person <- Person.findById personId >>= fromMaybeM (PersonNotFound $ personId.getId)

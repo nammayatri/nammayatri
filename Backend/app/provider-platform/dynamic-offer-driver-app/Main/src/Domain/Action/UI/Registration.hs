@@ -42,6 +42,8 @@ module Domain.Action.UI.Registration
     operatorLinkTempCodeTtl,
     shareLinkTempAppCodeCfg,
     driverTempAppCodeCfg,
+    getDriverTempAppCodeCfg,
+    getRedeemTempAppCodeCfg,
     operatorLinkTempAppCodeCfg,
     extractClientIP,
     isIPBlocked,
@@ -1265,6 +1267,25 @@ driverTempAppCodeCfg =
       globalFailureWindowSeconds = 60
     }
 
+-- | The settings before the code was made unguessable and single use, kept while enforceSecurityChecks is off.
+legacyDriverTempAppCodeCfg :: TempAppCodeCfg
+legacyDriverTempAppCodeCfg =
+  driverTempAppCodeCfg
+    { codeStrategy = NumericCounter 10000,
+      consumeOnRead = False
+    }
+
+getDriverTempAppCodeCfg :: HasFlowEnv m r '["enforceSecurityChecks" ::: Bool] => m TempAppCodeCfg
+getDriverTempAppCodeCfg = do
+  enforce <- asks (.enforceSecurityChecks)
+  pure $ if enforce then driverTempAppCodeCfg else legacyDriverTempAppCodeCfg
+
+-- | Redemption had no global failure limit before; it applies only while enforceSecurityChecks is on.
+getRedeemTempAppCodeCfg :: HasFlowEnv m r '["enforceSecurityChecks" ::: Bool] => TempAppCodeCfg -> m TempAppCodeCfg
+getRedeemTempAppCodeCfg cfg = do
+  enforce <- asks (.enforceSecurityChecks)
+  pure $ if enforce then cfg else cfg {globalFailureLimit = maxBound}
+
 operatorLinkTempAppCodeCfg :: TempAppCodeCfg
 operatorLinkTempAppCodeCfg =
   driverTempAppCodeCfg
@@ -1296,7 +1317,8 @@ generateTempAppCode cfg personId = do
 
 getToken :: GetTokenReq -> Flow AuthRes
 getToken req = do
-  mbPersonId <- TempAppCode.redeemTempAppCode operatorLinkTempAppCodeCfg req.appSecretCode
+  redeemCfg <- getRedeemTempAppCodeCfg operatorLinkTempAppCodeCfg
+  mbPersonId <- TempAppCode.redeemTempAppCode redeemCfg req.appSecretCode
   personId <- Id <$> mbPersonId & fromMaybeM (InvalidRequest "Invalid or expired code")
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   -- An unverified token (a pending or failed OTP login) is refused by every authenticated API.

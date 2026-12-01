@@ -144,9 +144,9 @@ resend tokenId mbSenderHash mbXForwardedFor =
 
 generateTempAppCode :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> FlowHandler DRegistration.TempCodeRes
 generateTempAppCode (personId, _, _) =
-  withFlowHandlerAPI $
-    DRegistration.TempCodeRes . (.code)
-      <$> DRegistration.generateTempAppCode DRegistration.driverTempAppCodeCfg personId
+  withFlowHandlerAPI $ do
+    cfg <- DRegistration.getDriverTempAppCodeCfg
+    DRegistration.TempCodeRes . (.code) <$> DRegistration.generateTempAppCode cfg personId
 
 getToken :: DRegistration.GetTokenReq -> FlowHandler DRegistration.AuthRes
 getToken = withFlowHandlerAPI . DRegistration.getToken

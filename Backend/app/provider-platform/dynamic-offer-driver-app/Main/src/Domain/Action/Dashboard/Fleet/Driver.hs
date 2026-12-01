@@ -3045,7 +3045,8 @@ postDriverFleetOnboardingLinkConsent merchantShortId opCity fleetOwnerId mbReque
   let driverId = cast @Common.Driver @DP.Person req.driverId
   person <- QP.findById driverId >>= fromMaybeM (PersonDoesNotExist driverId.getId)
   unless (person.merchantId == merchant.id && person.merchantOperatingCityId == merchantOpCityId) $ throwError (PersonDoesNotExist driverId.getId)
-  mbCodeOwner <- TempAppCode.redeemTempAppCode DReg.shareLinkTempAppCodeCfg req.code
+  redeemCfg <- DReg.getRedeemTempAppCodeCfg DReg.shareLinkTempAppCodeCfg
+  mbCodeOwner <- TempAppCode.redeemTempAppCode redeemCfg req.code
   unless (mbCodeOwner == Just driverId.getId) $ throwError (InvalidRequest "This onboarding link is invalid or code has expired")
   driverInfo <- QDriverInfo.findById driverId >>= fromMaybeM DriverInfoNotFound
   unless (driverInfo.onboardingAs == Just DI.FLEET_DRIVER) $ throwError (InvalidRequest "Driver is no longer onboarding as a fleet driver")

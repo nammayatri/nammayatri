@@ -613,9 +613,55 @@ issueMediaUpload (personId, merchantId) issueHandle Common.IssueMediaUploadReq {
         QMF.updateStatusById D.FAILED uploadRes.fileId
   return uploadRes
 
-fetchMedia :: (HasField "s3Env" r (S3.S3Env m), MonadReader r m, BeamFlow m r) => (Id Person, Id Merchant) -> Text -> m Text
-fetchMedia _personId filePath =
+-- | Returns a media file as base64. Stored media urls point here with the raw storage key, so the key
+-- is checked against the caller before it is read; otherwise any logged-in user could read any object
+-- in the bucket.
+fetchMedia ::
+  (HasField "s3Env" r (S3.S3Env m), MonadReader r m, BeamFlow m r) =>
+  (Id Person, Id Merchant) ->
+  ServiceHandle m ->
+  Text ->
+  m Text
+fetchMedia (personId, merchantId) issueHandle filePath = do
+  allowed <- mayFetchMedia (personId, merchantId) issueHandle filePath
+  unless allowed $ do
+    logWarning $ "fetchMedia denied for person " <> personId.getId <> ", key prefix: " <> T.takeWhile (/= '/') filePath
+    throwError (InvalidRequest "This media file does not belong to the caller.")
   S3.get $ T.unpack filePath
+
+-- | Whether the caller may read this key. Each rule matches a key family written by an upload path whose
+-- urls point at 'fetchMedia' (keys are @pathPrefix <> domain <> identifier <> "/" ...@, see
+-- 'S3.createFilePath'); anything else is allowed only when it is attached to one of the caller's issues.
+mayFetchMedia ::
+  (HasField "s3Env" r (S3.S3Env m), MonadReader r m, BeamFlow m r) =>
+  (Id Person, Id Merchant) ->
+  ServiceHandle m ->
+  Text ->
+  m Bool
+mayFetchMedia (personId, merchantId) issueHandle filePath = do
+  pathPrefix <- asks (.s3Env.pathPrefix)
+  case T.stripPrefix pathPrefix filePath of
+    Nothing -> pure False
+    Just relKey
+      | T.null relKey || "/" `T.isPrefixOf` relKey || ".." `elem` T.splitOn "/" relKey -> pure False
+      | "issue-media/faqMedia/" `T.isPrefixOf` relKey -> pure True
+      | Just ownerIdText <- idAfter relKey ["issue-media/driver-", "issue-media/xyne-", "driver-profile-images/driverId-"] ->
+        pure (ownerIdText == personId.getId)
+      | Just rideIdText <- idAfter relKey ["odometer-reading/rideId-", "delivery/rideId-"] -> do
+        mbRide <- issueHandle.findRideById (Id rideIdText) merchantId
+        pure $ (mbRide >>= (.driverId)) == Just personId
+      | otherwise -> attachedToOwnIssue
+  where
+    idAfter k prefixes = listToMaybe [T.takeWhile (/= '/') rest | p <- prefixes, Just rest <- [T.stripPrefix p k]]
+    -- e.g. an agent's chat attachment (issue-media/operator-*): its key names no owner, so look for it on
+    -- the caller's own issues. Only reached for keys outside the families above.
+    attachedToOwnIssue = do
+      ownReports <- QIR.findAllByPerson personId Nothing Nothing Nothing
+      ownChatMessages <- concat <$> mapM (\r -> QCM.findChatMessagesAfter r.id Nothing Nothing) ownReports
+      let ownMediaIds = concatMap (.mediaFiles) ownReports <> concatMap (.mediaFileIds) ownChatMessages
+      if null ownMediaIds
+        then pure False
+        else any ((== Just filePath) . (.s3FilePath)) <$> QMF.findAllIn ownMediaIds
 
 -- | Presigned, time-limited link for opening a media file outside the app.
 --

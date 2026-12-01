@@ -924,6 +924,16 @@ partnerOrgAuth ticketBookingId = do
         maskMobileNumber :: Text -> Text
         maskMobileNumber text = if (T.length text) > 4 then T.take 2 text <> "XXXXXX" <> T.takeEnd 2 text else "XXXXXX"
 
+-- | Keyed on the rider and the partner org, not the token: partnerOrgAuth replaces a token that is not yet verified,
+-- so a counter on the token id would start again with every new OTP.
+partnerOrgAuthVerifyAttemptsKey :: Text -> Maybe (Id PartnerOrganization) -> Text
+partnerOrgAuthVerifyAttemptsKey riderId mbPartnerOrgId =
+  "FRFS:PartnerOrgAuthVerify:" <> riderId <> ":" <> maybe "none" (.getId) mbPartnerOrgId <> ":attempts"
+
+-- | Incorrect OTP submissions allowed per rider and partner org before verify is blocked.
+maxPartnerOrgAuthVerifyAttempts :: Integer
+maxPartnerOrgAuthVerifyAttempts = 5
+
 partnerOrgAuthVerify ::
   PartnerOrgAuthVerifyReq ->
   Flow PartnerOrgAuthVerifyRes
@@ -932,7 +942,14 @@ partnerOrgAuthVerify req = do
   regToken@SR.RegistrationToken {..} <- DReg.getRegistrationTokenE req.tokenId
   when verified $ throwError $ AuthBlocked "Already verified."
   checkForExpiry authExpiry updatedAt
+  -- Every attempt is counted, and neither a new OTP nor a new token from partnerOrgAuth resets the count, so the short
+  -- OTP cannot be guessed by retrying. The TTL is refreshed on each attempt, so the block lasts authExpiry after the last guess.
+  let attemptsKey = partnerOrgAuthVerifyAttemptsKey entityId createdViaPartnerOrgId
+  attemptsUsed <- Redis.incr attemptsKey
+  Redis.expire attemptsKey (authExpiry * 60)
+  when (attemptsUsed > maxPartnerOrgAuthVerifyAttempts) $ throwError (AuthBlocked "Too many incorrect OTP attempts. Please try again later.")
   unless (regToken.authValueHash == req.otp && isJust regToken.createdViaPartnerOrgId) $ throwError InvalidAuthData
+  Redis.del attemptsKey
   void $ RegistrationToken.setDirectAuth regToken.id SR.SMS
   return $ PartnerOrgAuthVerifyRes regToken.token
   where

@@ -770,7 +770,8 @@ sendOnConfirmToBAP ::
     HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
     HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools]
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
+    HasFlowEnv m r '["enforceSecurityChecks" ::: Bool]
   ) =>
   DRB.Booking ->
   SRide.Ride ->
@@ -785,7 +786,7 @@ sendOnConfirmToBAP booking ride driver veh transporter context transporterConfig
   let bppId = context.contextBppId
       txnId = Just transactionId
   bapId <- Utils.getContextBapId context
-  callbackUrl <- Utils.getBookingBapUri booking
+  callbackUrl <- Utils.getRequestCallbackBapUri context >>= (`Utils.getBookingBapUri` booking)
   bppUri <- Utils.getContextBppUri context
   msgId <- Utils.getMessageId context
   city <- Utils.getContextCity context

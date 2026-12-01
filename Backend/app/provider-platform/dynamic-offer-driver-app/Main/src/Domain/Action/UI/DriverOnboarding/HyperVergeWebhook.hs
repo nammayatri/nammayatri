@@ -55,8 +55,23 @@ hyperVergeResultWebhookHandler payload = do
     Success pyload -> return pyload
   when (isNothing parsedPayload.reviewerEmail) $ logError "Warning !!!!! Missing Field reviewerEmail in HyperVerge webhook Payload!!!!. Continuing the flow as other necessary fields are present."
   vstatus <- convertHVStatusToPanValidationStatus parsedPayload.applicationStatus
-  QImage.updateVerificationStatus (Just vstatus) parsedPayload.reviewerEmail (Just parsedPayload.transactionId)
-  imageEntity <- QImage.findByWrokflowTransactionId (Just parsedPayload.transactionId) >>= fromMaybeM (ImageNotFoundForWorkflowId parsedPayload.transactionId) . listToMaybe
+  -- The webhook carries no credential and the driver picks the transaction id, so the result is taken from HyperVerge, not from the body.
+  -- Checked only while enforceSecurityChecks is on; with it off the body is trusted as before.
+  enforce <- asks (.enforceSecurityChecks)
+  imageEntity <-
+    if enforce
+      then do
+        imageEntity <- QImage.findByWrokflowTransactionId (Just parsedPayload.transactionId) >>= fromMaybeM (ImageNotFoundForWorkflowId parsedPayload.transactionId) . listToMaybe
+        person <- QPerson.findById imageEntity.personId >>= fromMaybeM (PersonNotFound imageEntity.personId.getId)
+        hvResp <- Verification.verifySdkResp person.merchantId person.merchantOperatingCityId (KEV.VerifySdkDataReq parsedPayload.transactionId)
+        unless (hvResp.transactionId == Just parsedPayload.transactionId && hvResp.status == Just parsedPayload.applicationStatus) $ do
+          logError $ "HyperVerge result webhook does not match HyperVerge for transaction " <> parsedPayload.transactionId <> ": payload " <> parsedPayload.applicationStatus <> ", HyperVerge " <> show hvResp.status
+          throwError $ InvalidWebhookPayload "HyperVerge" "result does not match HyperVerge"
+        QImage.updateVerificationStatus (Just vstatus) parsedPayload.reviewerEmail (Just parsedPayload.transactionId)
+        pure imageEntity
+      else do
+        QImage.updateVerificationStatus (Just vstatus) parsedPayload.reviewerEmail (Just parsedPayload.transactionId)
+        QImage.findByWrokflowTransactionId (Just parsedPayload.transactionId) >>= fromMaybeM (ImageNotFoundForWorkflowId parsedPayload.transactionId) . listToMaybe
   case imageEntity.imageType of
     DVC.PanCard -> do
       QDPC.updateVerificationStatus vstatus imageEntity.personId

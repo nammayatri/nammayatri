@@ -68,7 +68,7 @@ status transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerB
       dStatusReq <- ACL.buildStatusReqV2 subscriber reqV2
       let context = reqV2.statusReqContext
       dStatusRes <- DStatus.handler transporterId dStatusReq
-      callbackUrl <- Utils.getBookingBapUri dStatusRes.booking
+      callbackUrl <- Utils.getRequestCallbackBapUri context >>= (`Utils.getBookingBapUri` dStatusRes.booking)
       logDebug $ "BPP_STATUS_API_DEBUG: Built status request, callback URL: " <> show callbackUrl
       logDebug $ "BPP_STATUS_API_DEBUG: Status handler completed for booking: " <> dStatusRes.booking.id.getId
       fork "status received pushing ondc logs" do
