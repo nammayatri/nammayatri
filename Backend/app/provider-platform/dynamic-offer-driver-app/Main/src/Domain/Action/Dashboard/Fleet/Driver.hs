@@ -3007,6 +3007,8 @@ linkExistingDriverToFleet :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTC
 linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorActor fleetOwnerId person = do
   checkAssoc <- B.runInReplica $ QFDV.findByDriverIdAndFleetOwnerId person.id fleetOwnerId True
   when (isJust checkAssoc) $ throwError (InvalidRequest "Driver already associated with fleet")
+  -- Read before endDriverAssociations below ends any link the driver has to another fleet.
+  wasIndividual <- isNothing <$> QFDV.findByDriverId person.id True
 
   -- onboarded operator required only for new drivers
   SOnboardingComms.setOnboardingAs transporterConfig requestorActor person DI.FLEET_DRIVER
@@ -3027,6 +3029,9 @@ linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorA
       ( \driverInfo -> do
           DDriverMode.incrementFleetOperatorStatusKeyForDriver DP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
       )
+  when wasIndividual $
+    fork "Fleet subscription activated notification" $
+      SA.notifyOnFleetSubscriptionActivated merchantOpCityId person fleetOwnerId
 
 -- | The code in a fleet driver's shared link is their consent, so they are linked as active with no consent SMS.
 postDriverFleetOnboardingLinkConsent ::
@@ -4544,6 +4549,8 @@ postDriverFleetApproveDriver merchantShortId opCity fleetOwnerId req = do
 
   (pnType, messageBuilder) <- case req.approve of
     Just True -> do
+      -- Read before endDriverAssociationsKeepingInviteFrom below ends any link to another fleet.
+      wasIndividual <- isNothing <$> QFDV.findByDriverId driverId True
       SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) driverId) SGuard.ActivateToFleet (SGuard.TargetDriver driverId) $ do
         void $ QFDV.findPendingById fleetDriverAssociation.id >>= fromMaybeM (InvalidRequest "No pending fleet association found")
         SA.endDriverAssociationsKeepingInviteFrom merchantOpCityId transporterConfig driver (Just (Id fleetOwnerId))
@@ -4564,6 +4571,9 @@ postDriverFleetApproveDriver merchantShortId opCity fleetOwnerId req = do
           ( \driverInfo ->
               DDriverMode.incrementFleetOperatorStatusKeyForDriver DP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
           )
+      when wasIndividual $
+        fork "Fleet subscription activated notification" $
+          SA.notifyOnFleetSubscriptionActivated merchantOpCityId driver fleetOwnerId
       pure (DriverPush_Driver_FleetRequestApproved, \pn -> pn.body)
     _ -> do
       SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) driverId) SGuard.UnlinkFromFleet (SGuard.TargetDriver driverId) $

@@ -340,6 +340,7 @@ data DriverPushKey
   | DriverPush_Driver_DeclinedFleetInvite
   | DriverPush_FleetOwner_DriverDeclinedInvite
   | DriverPush_Driver_FleetRequestApproved
+  | DriverPush_Driver_FleetSubscriptionActivated
   | DriverPush_Driver_FleetRequestRejected
   | DriverPush_Driver_ApprovalRequestRejected
   | DriverPush_Operator_DriverUnlinked
@@ -482,6 +483,7 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Driver_DeclinedFleetInvite,
            DriverPush_FleetOwner_DriverDeclinedInvite,
            DriverPush_Driver_FleetRequestApproved,
+           DriverPush_Driver_FleetSubscriptionActivated,
            DriverPush_Driver_FleetRequestRejected,
            DriverPush_Driver_ApprovalRequestRejected,
            DriverPush_Operator_DriverUnlinked,
@@ -608,6 +610,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Driver_DeclinedFleetInvite -> Just "DRIVER_DECLINED_FLEET_INVITE"
     DriverPush_FleetOwner_DriverDeclinedInvite -> Just "FLEET_OWNER_DRIVER_DECLINED_INVITE"
     DriverPush_Driver_FleetRequestApproved -> Just "FLEET_REQUEST_APPROVED"
+    DriverPush_Driver_FleetSubscriptionActivated -> Nothing
     DriverPush_Driver_FleetRequestRejected -> Just "FLEET_REQUEST_REJECTED"
     DriverPush_Driver_ApprovalRequestRejected -> Nothing
     DriverPush_Operator_DriverUnlinked -> Just "DRIVER_UNLINK_FROM_OPERATOR"
@@ -723,6 +726,7 @@ pushNotificationType = \case
   DriverPush_Driver_OnboardingAsChanged -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverOnboardingAsChanged -> Just FCM.DRIVER_NOTIFY
   DriverPush_Driver_FleetOwnerChanged -> Just FCM.DRIVER_NOTIFY
+  DriverPush_Driver_FleetSubscriptionActivated -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverAdded -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverRemoved -> Just FCM.DRIVER_NOTIFY
   DriverPush_FleetOwner_DriverUnlinked -> Just FCM.DRIVER_UNLINK_FROM_FLEET

@@ -560,6 +560,9 @@ postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
   mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId DriverPush_Driver_FleetConsent Nothing Nothing driver.language Nothing
   whenJust mbMerchantPN $ \merchantPN -> do
     TN.notifyDriver merchantOperatingCityId merchantPN.fcmNotificationType (TN.pushContentOfRow merchantPN [("fleetOwnerName", fleetOwner.firstName)]) driver driver.deviceToken
+  -- No active fleet link reaches here (FleetConsentAlreadyGiven above), so the driver was individual.
+  fork "Fleet subscription activated notification" $
+    SA.notifyOnFleetSubscriptionActivated merchantOperatingCityId driver fleetOwner.id.getId
   pure Success
 
 driverRequestLockKey :: Text -> Text
