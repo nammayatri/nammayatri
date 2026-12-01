@@ -16,6 +16,7 @@ import Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Action.UI.Search as DSearch
 import Domain.Types.Booking
 import qualified Domain.Types.Estimate as DEstimate
+import qualified Domain.Types.EstimateStatus as DEstimateStatus
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.Person as DPerson
 import Domain.Types.ServiceTierType ()
@@ -106,9 +107,15 @@ cancelSearchUtil (personId, merchantId) estimateId = do
           when dCancelSearch.sendToBpp . void . withShortRetry $ do
             CallBPP.cancelV2 merchantId dCancelSearch.providerUrl =<< CACL.buildCancelSearchReqV2 dCancelSearch
       case result of
-        Left err -> do
-          logTagInfo "Failed to cancel" $ show err
-          throwError (FailedToCancelSearch estimateId.getId)
+        Left err ->
+          if dCancelSearch.estimateStatus == DEstimateStatus.NEW
+            then do
+              logTagInfo "Failed to cancel NEW search on BPP, proceeding with local cancellation" $ show err
+              DCancel.cancelSearch personId dCancelSearch
+              pure Success
+            else do
+              logTagInfo "Failed to cancel" $ show err
+              throwError (FailedToCancelSearch estimateId.getId)
         Right _ -> do
           DCancel.cancelSearch personId dCancelSearch
           pure Success

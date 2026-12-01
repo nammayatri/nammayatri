@@ -164,6 +164,9 @@ onConfirm ::
   ValidatedOnConfirmReq ->
   m ()
 onConfirm (ValidatedBookingConfirmed ValidatedBookingConfirmedReq {..}) = do
+  mbLatestBooking <- B.runInMasterDbAndRedis $ QRB.findById booking.id
+  when ((mbLatestBooking <&> (.status)) == Just DRB.CANCELLED) $
+    throwError $ InvalidRequest ("Booking has already been cancelled: " <> booking.id.getId)
   whenJust specialZoneOtp $ \otp -> do
     void $ QRB.updateOtpCodeBookingId booking.id otp
     fork "notify otp ride confirmed" $ Notify.notifyOtpRideConfirmed booking otp
@@ -192,6 +195,8 @@ onConfirm (ValidatedRideAssigned req) = DCommon.rideAssignedReqHandler req
 validateRequest :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, EsqDBReplicaFlow m r, HasHttpClientOptions r c, HasLongDurationRetryCfg r c, HasField "minTripDistanceForReferralCfg" r (Maybe Distance)) => OnConfirmReq -> Text -> Bool -> m ValidatedOnConfirmReq
 validateRequest (BookingConfirmed BookingConfirmedInfo {..}) _txnId _isValueAddNP = do
   booking <- runInReplica $ QRB.findByBPPBookingId bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId-" <> bppBookingId.getId)
+  when (booking.status == DRB.CANCELLED) $
+    throwError $ InvalidRequest ("Booking has already been cancelled: " <> booking.id.getId)
   return $ ValidatedBookingConfirmed ValidatedBookingConfirmedReq {..}
 validateRequest (RideAssigned RideAssignedInfo {..}) transactionId isValueAddNP = do
   let bookingDetails = DCommon.BookingDetails {otp = rideOtp, isInitiatedByCronJob = False, isBetterDriverSwap = False, ..}

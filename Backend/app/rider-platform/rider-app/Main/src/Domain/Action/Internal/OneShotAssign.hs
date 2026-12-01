@@ -197,6 +197,9 @@ processAssignment req = do
                   acquireInitLock (attemptsLeft - 1)
       acquireInitLock 6
       creationResult <- withTryCatch "oneShotBookingCreation" $ do
+        mbFreshEstimate <- B.runInMasterDbAndRedis $ QEstimate.findById estimate.id
+        when (maybe True UEstimate.isCancelled (mbFreshEstimate <&> (.status))) $
+          throwError $ EstimateCancelled estimate.id.getId
         quote <- DOnSelect.buildSelectedQuote estimate (mkProviderInfo estimate) now searchRequest (mkQuoteInfo estimate)
         -- @hemant: The BPP priced this ride without any BAP-side offer, so applying one here would
         -- make the customer's fare diverge from the driver's. Offers stay off for one-shot
