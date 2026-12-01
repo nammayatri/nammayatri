@@ -835,9 +835,7 @@ postFrfsFleetOperatorSubmitInspection (mbPersonId, _merchantId, merchantOpCityId
   -- Always BUS: the role check above already rejects anything but BUS_DRIVER/BUS_CONDUCTOR,
   -- so there is no third role for a vehicle-category lookup to fall through to here.
   mbIbppConfig <- findMaybeIntegratedBPPConfig Nothing merchantOpCityId (show BUS) MULTIMODAL
-  (mbGimsVehicle, mbRouteId) <- case mbIbppConfig of
-    Just integratedBPPConfig -> resolveReportedVehicle integratedBPPConfig anchor
-    Nothing -> pure (Nothing, Nothing)
+  mbGimsVehicle <- resolveReportedVehicle merchantOpCityId anchor
   busId <-
     (mbGimsVehicle <|> req.vehicleNumber)
       & fromMaybeM (InvalidRequest "Could not determine which bus this inspection is for")
@@ -851,7 +849,7 @@ postFrfsFleetOperatorSubmitInspection (mbPersonId, _merchantId, merchantOpCityId
         { idempotencyKey = idempotencyKey,
           busId = busId,
           gtfsId = mbGtfsId,
-          routeId = mbRouteId,
+          routeId = Nothing,
           depotId = Nothing,
           checklistItems = req.checklistItems,
           overallNote = req.overallNote,
@@ -880,8 +878,14 @@ verifyWaybillAssignment integratedBPPConfig anchor claimedWaybillNo = do
           gimsDriverId = anchor.gimsDriverId,
           vehicleNumber = anchor.vehicleNumber
         }
+  -- Attendance is marked before the first trip of the day starts, when there is no
+  -- "current" trip yet -- only "upcoming" ones. Every trip on this waybill shares the
+  -- same duty date, so falling back to upcoming (then history, for symmetry once the
+  -- day's last trip has ended) is correct, not just a current-trip-only reading.
   dutyDate <-
     (tripResp.current >>= (.duty_date))
+      <|> (listToMaybe tripResp.upcoming >>= (.duty_date))
+      <|> (listToMaybe tripResp.history >>= (.duty_date))
       & fromMaybeM (InvalidRequest "Could not determine the duty date for this waybill")
   pure (dutyDate, tripResp.vehicleNumber)
 
