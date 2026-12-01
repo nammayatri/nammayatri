@@ -1770,6 +1770,8 @@ isAssociationWithDriver requestedPersonDetails driverDetails =
     (DP.OPERATOR, DP.DRIVER) -> checkDriverOperatorAssociation driverDetails.id requestedPersonDetails.id
     (DP.FLEET_OWNER, DP.DRIVER) -> checkFleetDriverAssociation requestedPersonDetails.id driverDetails.id
     (DP.FLEET_BUSINESS, DP.DRIVER) -> checkFleetDriverAssociation requestedPersonDetails.id driverDetails.id
+    (requestorRole, _)
+      | requestorRole `elem` [DP.FLEET_OWNER, DP.FLEET_BUSINESS] -> pure $ requestedPersonDetails.id == driverDetails.id
     _ -> return False
 
 getDriverEarnings :: ShortId DM.Merchant -> Context.City -> Day -> Day -> Common.EarningType -> Id Common.Driver -> Text -> Flow Common.EarningPeriodStatsRes

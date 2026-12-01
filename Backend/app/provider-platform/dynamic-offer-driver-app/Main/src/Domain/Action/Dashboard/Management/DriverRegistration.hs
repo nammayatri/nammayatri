@@ -3563,4 +3563,6 @@ checkRequestorDriverAccess merchantShortId opCity driverId requestorId = do
         (DP.OPERATOR, DP.DRIVER) -> DFOA.checkDriverOperatorAssociation driver.id requestor.id
         (DP.FLEET_OWNER, DP.DRIVER) -> DFOA.checkFleetDriverAssociationIgnoringActive requestor.id driver.id
         (DP.FLEET_BUSINESS, DP.DRIVER) -> DFOA.checkFleetDriverAssociationIgnoringActive requestor.id driver.id
+        (requestorRole, _)
+          | requestorRole `elem` [DP.FLEET_OWNER, DP.FLEET_BUSINESS] -> pure $ requestor.id == driver.id
         _ -> pure False
