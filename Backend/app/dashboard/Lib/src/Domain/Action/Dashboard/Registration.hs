@@ -329,7 +329,7 @@ generateLoginRes person merchant otp city = do
   (isToken, msg) <- check2FA person twoFaRequired otp
   token <-
     if isToken
-      then generateToken person.id
+      then generateToken False person.id
       else pure ""
   (mbRoleName, personEntities) <- lookupRoleAndEntities person merchant.id
   pure
@@ -362,7 +362,7 @@ generateLoginResWithoutOtp ::
   m LoginRes
 generateLoginResWithoutOtp person merchant city = do
   _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM AccessDenied
-  token <- generateToken person.id
+  token <- generateToken False person.id
   twoFaRequired <- is2FARequired person
   deadline <- asks (.twoFaEnforcementDeadline)
   (mbRoleName, personEntities) <- lookupRoleAndEntities person merchant.id
@@ -663,21 +663,25 @@ verify2FASetup Verify2FASetupReq {..} = do
       Redis.setExp attemptsKey (attempts + 1) otpTTL
       throwError (InvalidRequest "Invalid OTP")
 
--- | One token per person, identity-only. Wipes any existing tokens for the
--- person and mints exactly one, so @merchant.singleActiveSessionOnly@ is moot --
--- every login is single-session. The token carries no merchant/city; URL +
+-- | One token per person, identity-only. By default wipes any existing tokens
+-- for the person and mints exactly one, so every login is single-session. When
+-- @allowMultiSession@ is True the existing tokens are kept and the new one is
+-- added alongside them, so the person can be logged in from several places at
+-- once (used for fleet owners). The token carries no merchant/city; URL +
 -- merchant_access govern access on every request.
 generateToken ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   ) =>
+  Bool ->
   Id DP.Person ->
   m Text
-generateToken personId = do
+generateToken allowMultiSession personId = do
   regToken <- buildRegistrationToken personId
-  Auth.cleanCachedTokens personId
-  QR.deleteAllByPersonId personId
+  unless allowMultiSession $ do
+    Auth.cleanCachedTokens personId
+    QR.deleteAllByPersonId personId
   QR.create regToken
   pure $ regToken.token
 

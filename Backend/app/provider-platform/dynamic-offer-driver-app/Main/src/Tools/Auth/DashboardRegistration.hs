@@ -27,6 +27,8 @@ module Tools.Auth.DashboardRegistration
     dashboardPersonIdByMobile,
     fleetLoginDashboardPersonId,
     assertFleetLoginRole,
+    resolveDashboardAccessType,
+    personAllowsMultiSession,
     createFleetOwnerDashboardPerson,
     markDashboardPersonVerifiedOnOnboarding,
     adminApprovalRequiredForDriver,
@@ -105,11 +107,14 @@ issueFleetOwnerAuthToken merchantShortId opCity mobileNumber mobileCountryCode =
   person <-
     QDashboardPerson.findByMobileNumber mobileNumber mobileCountryCode
       >>= fromMaybeM (PersonDoesNotExist mobileNumber)
-  assertFleetLoginRole person
+  accessType <- resolveDashboardAccessType person
+  assertFleetLoginAccessType accessType
   merchant <- merchantByShortId merchantShortId
   unless (opCity `elem` merchant.supportedOperatingCities) $
     throwError (InvalidRequest "Invalid request city is not supported by Merchant")
-  token <- DRegistration.generateToken person.id
+  -- Fleet owners are allowed concurrent logins from multiple places; every other
+  -- dashboard role stays single-session.
+  token <- DRegistration.generateToken (allowsMultiSession accessType) person.id
   when
     ( person.verified /= Just True
         && merchant.verifyFleetWhileLogin == Just True
@@ -136,13 +141,31 @@ fleetLoginDashboardPersonId mobileNumber mobileCountryCode = runInDashboardDb $ 
   whenJust mbPerson assertFleetLoginRole
   pure $ (.id.getId) <$> mbPerson
 
-assertFleetLoginRole :: BeamFlow m r => DDashboardPerson.Person -> m ()
-assertFleetLoginRole person = do
-  accessType <- case person.dashboardAccessType of
-    Just accessType -> pure accessType
-    Nothing -> (.dashboardAccessType) <$> (QDashboardRole.findById person.roleId >>= fromMaybeM (DashboardError.RoleNotFound person.roleId.getId))
+-- | Resolve a dashboard person's access type, falling back to their role row
+-- when the denormalised @dashboardAccessType@ column is not set.
+resolveDashboardAccessType :: BeamFlow m r => DDashboardPerson.Person -> m DDashboardRole.DashboardAccessType
+resolveDashboardAccessType person = case person.dashboardAccessType of
+  Just accessType -> pure accessType
+  Nothing -> (.dashboardAccessType) <$> (QDashboardRole.findById person.roleId >>= fromMaybeM (DashboardError.RoleNotFound person.roleId.getId))
+
+assertFleetLoginAccessType :: BeamFlow m r => DDashboardRole.DashboardAccessType -> m ()
+assertFleetLoginAccessType accessType =
   unless (accessType `elem` [DDashboardRole.FLEET_OWNER, DDashboardRole.RENTAL_FLEET_OWNER, DDashboardRole.DASHBOARD_OPERATOR]) $
     throwError (InvalidRequest "A user with this mobile number already exists with a different role.")
+
+assertFleetLoginRole :: BeamFlow m r => DDashboardPerson.Person -> m ()
+assertFleetLoginRole person = resolveDashboardAccessType person >>= assertFleetLoginAccessType
+
+-- | Dashboard roles allowed to hold several concurrent login sessions. Fleet
+-- owners log in from multiple places at once; every other role is single-session
+-- (the previous token is wiped on each login). This is the single source of
+-- truth for that policy -- all fleet login/registration paths consult it.
+allowsMultiSession :: DDashboardRole.DashboardAccessType -> Bool
+allowsMultiSession accessType = accessType `elem` [DDashboardRole.FLEET_OWNER, DDashboardRole.RENTAL_FLEET_OWNER]
+
+-- | 'allowsMultiSession' for a person, resolving their access type first.
+personAllowsMultiSession :: BeamFlow m r => DDashboardPerson.Person -> m Bool
+personAllowsMultiSession person = allowsMultiSession <$> resolveDashboardAccessType person
 
 -- | Create the dashboard-side fleet owner, mirroring
 -- @createFleetOwnerDashboardOnly@ as provider-dashboard called it after the
