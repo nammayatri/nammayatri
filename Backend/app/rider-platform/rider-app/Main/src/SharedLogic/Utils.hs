@@ -74,7 +74,7 @@ hasPhoneBasedStaticCustomerId person = do
 getStaticCustomerId :: (MonadFlow m, EsqDBReplicaFlow m r, EsqDBFlow m r, CacheFlow m r) => DP.Person -> Text -> m Text
 getStaticCustomerId person phone = do
   isPhoneBased <- hasPhoneBasedStaticCustomerId person
-  pure $ if isPhoneBased then getPureStaticCustomerId person phone else perbson.id.getId
+  pure $ if isPhoneBased then getPureStaticCustomerId person phone else person.id.getId
 
 -- | Twilio identity for a person's in-app calls: MD5 of the person id, as 32 lowercase hex characters.
 generateTwillioCallerIdentity :: Fields.Id DP.Person -> Text
