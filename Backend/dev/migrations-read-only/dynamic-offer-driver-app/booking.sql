@@ -328,3 +328,8 @@ ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN integrated_bpp_config_id t
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN payment_status text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN is_spot_ride boolean ;
