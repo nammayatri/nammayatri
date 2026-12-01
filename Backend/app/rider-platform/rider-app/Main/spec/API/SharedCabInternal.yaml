@@ -1,7 +1,5 @@
 imports:
   ServiceTierType: BecknV2.FRFS.Enums
-  SharedCabRouteDataResp: SharedLogic.SharedCab.SessionView
-  SharedCabDemandResp: SharedLogic.SharedCab.SessionView
   SharedCabSession: SharedLogic.SharedCab.SessionView
   FRFSTicketBooking: Domain.Types.FRFSTicketBooking
   APISuccess: Kernel.Types.APISuccess
@@ -11,22 +9,18 @@ module: SharedCabInternal
 
 # SharedCabSession lives in SharedLogic.SharedCab.SessionView because its `route` field clashes with Servant.route.
 types:
-  SharedCabDemandReq:
-    agencyId: Text
-    routeCodes: "[Text]"
-
   NearbyStandDemand:
-    stopCode: Text
+    stopCode: "!Text"
     lat: Double
     lon: Double
     searching: Int
 
   SharedRunPassenger:
-    ticketBookingId: Text
-    firstName: Text
+    ticketBookingId: "!Text"
+    firstName: "!Text"
     seats: Int
-    boardStopCode: Text
-    dropStopCode: Text
+    boardStopCode: "!Text"
+    dropStopCode: "!Text"
     boarded: Bool
     fare: HighPrecMoney
 
@@ -44,7 +38,7 @@ types:
     otp: Maybe Text
 
   RiderCallNumberResp:
-    riderNumber: Text
+    riderNumber: "!Text"
 
   SharedCabMessageReq:
     driverId: Text
@@ -52,24 +46,6 @@ types:
     message: Text
 
 apis:
-  - GET:
-      endpoint: /sharedCab/routes/data
-      auth: NoAuth
-      headers:
-        token: Text
-      mandatoryQuery:
-        agencyId: Text
-      response:
-        type: SharedCabRouteDataResp
-  - POST:
-      endpoint: /sharedCab/routes/demand
-      auth: NoAuth
-      headers:
-        token: Text
-      request:
-        type: SharedCabDemandReq
-      response:
-        type: SharedCabDemandResp
   - GET:
       endpoint: /sharedCab/nearbyDemand
       auth: NoAuth

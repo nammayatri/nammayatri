@@ -1,14 +1,11 @@
 imports:
-  CallRes: Domain.Action.UI.Call
-  GetCallStatusRes: Domain.Action.UI.Call
-  CallStatus: Domain.Types.CallStatus
   SharedCabRouteDataResp: Domain.Types.SharedCabSession
 
 module: SharedCab
 
 types:
   SharedCabSuggestedRoute:
-    routeCode: Text
+    routeCode: "!Text"
     tripCount: Int
     derive: "Show,Eq"
 
@@ -22,20 +19,6 @@ apis:
       auth: TokenAuth PROVIDER_TYPE
       response:
         type: SharedCabRouteDataResp
-  - POST:
-      endpoint: /sharedCab/booking/{bookingId}/call
-      auth: TokenAuth PROVIDER_TYPE
-      params:
-        bookingId: Text
-      response:
-        type: CallRes
-  - GET:
-      endpoint: /sharedCab/call/{callId}/status
-      auth: TokenAuth PROVIDER_TYPE
-      params:
-        callId: Id CallStatus
-      response:
-        type: GetCallStatusRes
   - GET:
       endpoint: /sharedCab/routes/suggested
       auth: TokenAuth PROVIDER_TYPE

@@ -324,8 +324,7 @@ withSharedCabInfo :: Id DMOC.MerchantOperatingCity -> DDriver.DriverInformationR
 withSharedCabInfo merchantOpCityId res = do
   let isSharedCab = isJust res.activeRideType
   version <- SharedCab.sharedCabFeedVersion merchantOpCityId isSharedCab
-  tripActive <- SharedCab.sharedCabTripActive res.id isSharedCab res.linkedVehicle
-  pure res {DDriver.publicTransportVersion = version, DDriver.sharedCabTripActive = tripActive}
+  pure res {DDriver.publicTransportVersion = version}
 
 marketingEventsPostLogin :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> DRegistration.MarketEventReq -> FlowHandler APISuccess
 marketingEventsPostLogin auth req = withFlowHandlerAPI $ DRegistration.marketingEventsPostLogin auth req

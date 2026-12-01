@@ -38,10 +38,6 @@ data SharedCabBookingOperationReq = SharedCabBookingOperationReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data SharedCabDemandReq = SharedCabDemandReq {agencyId :: Kernel.Prelude.Text, routeCodes :: [Kernel.Prelude.Text]}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
 data SharedCabMessageReq = SharedCabMessageReq {driverId :: Kernel.Prelude.Text, message :: Kernel.Prelude.Text, vehicleNumber :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

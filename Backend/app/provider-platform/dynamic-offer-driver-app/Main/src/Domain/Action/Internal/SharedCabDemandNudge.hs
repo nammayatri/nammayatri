@@ -7,7 +7,6 @@ import API.Types.UI.SharedCabInternal
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
 import qualified Data.Set as Set
-import Domain.Action.Internal.SharedCabTrip (authMerchant)
 import qualified Domain.Types.Common as DCommon
 import Domain.Types.DriverInformation (DriverInformationE (..))
 import Domain.Types.DriverLocation (DriverLocation (..))
@@ -19,10 +18,12 @@ import EulerHS.Prelude hiding (id)
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.External.Types (Language (..))
 import Kernel.Types.APISuccess
+import Kernel.Types.Error (AuthError (AuthBlocked))
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
+import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.Queries.DriverInformation as QDriverInformation
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVehicle
@@ -33,6 +34,13 @@ sharedCabDemandNudge merchantId apiKey req = do
   authMerchant merchantId apiKey
   fork "sharedCabDemandNudge" $ nudgeDrivers merchantId req
   pure Success
+
+authMerchant :: Id DM.Merchant -> Maybe Text -> Flow ()
+authMerchant merchantId apiKey = do
+  mbMerchant <- QM.findById merchantId
+  case mbMerchant of
+    Just m | Just m.internalApiKey == apiKey -> pure ()
+    _ -> throwError $ AuthBlocked "Invalid BPP internal api key"
 
 nudgeDrivers :: Id DM.Merchant -> SharedCabDemandNudgeReq -> Flow ()
 nudgeDrivers merchantId req = do

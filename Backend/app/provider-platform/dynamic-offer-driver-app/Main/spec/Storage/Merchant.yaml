@@ -1688,8 +1688,6 @@ TransporterConfig:
     takeoverScoring: Maybe TakeoverScoring # Scoring of the RC takeover photo check. Must be set before requireRcTakeoverPhoto; Nothing = verify fails with RC_TAKEOVER_CHECK_UNAVAILABLE
     appAttestationConfig: Maybe AppAttestationConfig
     peerBapMerchantShortId: Maybe Text # BAP merchant whose FRFS bookings anna-checker ticket-verify validates against; no default since proxying to the wrong BAP would check another operator's tickets
-    sharedCabDailyTripTarget: Maybe Int
-    sharedCabTripEarningsTarget: Maybe HighPrecMoney
     enableManualArrival: Maybe Bool # When True, the driver marks arrival in the app: LTS never auto-marks the driver as reached, scheduled-ride activation doesn't auto-arrive, and arrivedAtPickup skips the arrivedPickupThreshold distance check
     rentalNextStopLockThreshold: Maybe HighPrecMeters
     useKaptureAsSourceForOngoingIssues: Maybe Bool

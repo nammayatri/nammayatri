@@ -34,10 +34,7 @@ data DriverRideSummaryResp = DriverRideSummaryResp
     noOfRides :: Int,
     tipAmount :: PriceAPIEntity,
     cancellationCharges :: PriceAPIEntity,
-    rideDuration :: Seconds,
-    sharedCabTrips :: Int,
-    sharedCabEarnings :: PriceAPIEntity,
-    sharedCabRideTime :: Seconds
+    rideDuration :: Seconds
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -65,9 +62,6 @@ mkRideSummaryList =
             noOfRides = x.numRides,
             tipAmount = PriceAPIEntity x.tipAmount x.currency,
             cancellationCharges = PriceAPIEntity (roundAmountByCurrency' x.currency x.cancellationCharges) x.currency,
-            rideDuration = x.totalRideTime,
-            sharedCabTrips = x.sharedCabTrips,
-            sharedCabEarnings = PriceAPIEntity (roundAmountByCurrency' x.currency x.sharedCabEarnings) x.currency,
-            sharedCabRideTime = x.sharedCabRideTime
+            rideDuration = x.totalRideTime
           }
     )
