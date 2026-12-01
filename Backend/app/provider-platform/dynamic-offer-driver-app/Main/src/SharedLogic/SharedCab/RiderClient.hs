@@ -3,14 +3,9 @@
 -- | driver-app -> rider-app client for the shared-cab internal API (/internal/sharedCab/*). Every call maps the rider app's
 -- APIError envelope onto BapProxyError, so the driver app surfaces the rider app's errorCode and HTTP status unchanged.
 module SharedLogic.SharedCab.RiderClient
-  ( BAPDemandReq (..),
-    getSharedCabRouteData,
-    postSharedCabRoutesDemand,
-    NearbyStandDemand (..),
+  ( NearbyStandDemand (..),
     getSharedCabNearbyDemand,
     getSharedCabSession,
-    RiderCallNumberResp (..),
-    getRiderCallNumber,
     riderClientTimeoutMs,
     prepareRiderClientHttpManager,
   )
@@ -37,27 +32,9 @@ type BAPFlow m r =
     HasRequestId r
   )
 
-data BAPDemandReq = BAPDemandReq
-  { agencyId :: Text,
-    routeCodes :: [Text]
-  }
-  deriving stock (Generic, Show)
-  deriving anyclass (ToJSON)
-
 type InternalAPI api = "internal" :> "sharedCab" :> api
 
 type TokenHeader = Header "token" Text
-
-type RouteDataAPI =
-  InternalAPI
-    ( "routes"
-        :> "data"
-        :> QueryParam' '[Required, Strict] "agencyId" Text
-        :> TokenHeader
-        :> Get '[JSON] SharedCabRouteDataResp
-    )
-
-type DemandAPI = InternalAPI ("routes" :> "demand" :> TokenHeader :> ReqBody '[JSON] BAPDemandReq :> Post '[JSON] SharedCabDemandResp)
 
 data NearbyStandDemand = NearbyStandDemand
   { stopCode :: Text,
@@ -93,21 +70,6 @@ type SessionAPI res =
         :> Get '[JSON] res
     )
 
-newtype RiderCallNumberResp = RiderCallNumberResp {riderNumber :: Text}
-  deriving stock (Generic, Show, Eq)
-  deriving anyclass (ToJSON, FromJSON)
-
-type CallNumberAPI =
-  InternalAPI
-    ( "booking"
-        :> Capture "bookingId" Text
-        :> "callNumber"
-        :> QueryParam' '[Required, Strict] "driverId" Text
-        :> QueryParam' '[Required, Strict] "vehicleNumber" Text
-        :> TokenHeader
-        :> Get '[JSON] RiderCallNumberResp
-    )
-
 sessionClient :: Text -> Text -> Text -> Maybe Text -> Maybe Text -> EulerClient (Maybe SharedCabSession)
 sessionClient = client (Proxy @(SessionAPI (Maybe SharedCabSession)))
 
@@ -127,14 +89,6 @@ prepareRiderClientHttpManager :: HM.HashMap Text Http.ManagerSettings
 prepareRiderClientHttpManager =
   HM.singleton riderClientManagerKey $ Http.tlsManagerSettings {Http.managerResponseTimeout = Http.responseTimeoutMicro (riderClientTimeoutMs * 1000)}
 
-getSharedCabRouteData :: BAPFlow m r => Text -> BaseUrl -> Text -> m SharedCabRouteDataResp
-getSharedCabRouteData apiKey internalUrl agencyId = do
-  callRider internalUrl "GetSharedCabRouteData" (client (Proxy @RouteDataAPI) agencyId (Just apiKey)) (Proxy @RouteDataAPI)
-
-postSharedCabRoutesDemand :: BAPFlow m r => Text -> BaseUrl -> BAPDemandReq -> m SharedCabDemandResp
-postSharedCabRoutesDemand apiKey internalUrl req = do
-  callRider internalUrl "PostSharedCabRoutesDemand" (client (Proxy @DemandAPI) (Just apiKey) req) (Proxy @DemandAPI)
-
 getSharedCabNearbyDemand :: BAPFlow m r => Text -> BaseUrl -> Text -> Double -> Double -> Text -> m [NearbyStandDemand]
 getSharedCabNearbyDemand apiKey internalUrl agencyId latitude longitude vehicleNumber =
   callRider internalUrl "GetSharedCabNearbyDemand" (client (Proxy @NearbyDemandAPI) agencyId latitude longitude (Just vehicleNumber) (Just apiKey)) (Proxy @NearbyDemandAPI)
@@ -149,8 +103,3 @@ getSharedCabSession apiKey internalUrl driverId vehicleNumber agencyId mbRideId 
 
 sessionNotFoundErrorCode :: Text
 sessionNotFoundErrorCode = "SHARED_CAB_SESSION_NOT_FOUND"
-
--- | The rider's phone for a driver-initiated masked call; rider-app answers only for the driver whose live cab holds the booking.
-getRiderCallNumber :: BAPFlow m r => Text -> BaseUrl -> Text -> Text -> Text -> m RiderCallNumberResp
-getRiderCallNumber apiKey internalUrl bookingId driverId vehicleNumber =
-  callRider internalUrl "GetSharedCabRiderCallNumber" (client (Proxy @CallNumberAPI) bookingId driverId vehicleNumber (Just apiKey)) (Proxy @CallNumberAPI)

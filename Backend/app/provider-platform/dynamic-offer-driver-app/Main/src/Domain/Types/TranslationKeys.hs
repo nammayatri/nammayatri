@@ -381,7 +381,6 @@ data DriverPushKey
   | DriverPush_Ride_TollCrossed
   | DriverPush_Ride_MissedCall
   | DriverPush_Ride_EkdLiveCallFeedback
-  | DriverPush_SharedCab_Allocation
   | DriverPush_SharedCab_CheckIn
   | DriverPush_SharedCab_DemandNudge
   | -- Bus trips
@@ -524,7 +523,6 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Ride_TollCrossed,
            DriverPush_Ride_MissedCall,
            DriverPush_Ride_EkdLiveCallFeedback,
-           DriverPush_SharedCab_Allocation,
            DriverPush_SharedCab_CheckIn,
            DriverPush_SharedCab_DemandNudge,
            DriverPush_BusTrip_Assigned,
@@ -648,7 +646,6 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Ride_TollCrossed -> Just "TOLL_CROSSED"
     DriverPush_Ride_MissedCall -> Just "FCM_CHAT_MESSAGE"
     DriverPush_Ride_EkdLiveCallFeedback -> Just "EKD_LIVE_CALL_FEEDBACK"
-    DriverPush_SharedCab_Allocation -> Just "SHARED_CAB_ALLOCATION"
     DriverPush_SharedCab_CheckIn -> Just "SHARED_CAB_CHECK_IN"
     DriverPush_SharedCab_DemandNudge -> Just "SHARED_CAB_DEMAND_NUDGE"
     DriverPush_BusTrip_Assigned -> Nothing

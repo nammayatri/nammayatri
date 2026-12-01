@@ -27,21 +27,12 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.GtfsDataServer.Types as Fields
-import qualified SharedLogic.DriverPool as DP
 import SharedLogic.IntegratedBPPConfig (findIntegratedBPPConfig)
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.Queries.Person as QPerson
 import qualified Tools.Fields as Fields
 import Tools.Notifications
-
-sharedCabAllocationFCM :: SharedCabAllocationEntityData -> Maybe Text -> Flow APISuccess
-sharedCabAllocationFCM req apiKey = do
-  person <- verifiedDriver req.driverId apiKey
-  notifySharedCabAllocation person.merchantOperatingCityId person.id person.deviceToken (fromMaybe ENGLISH person.language) req
-  -- an offer is a request the driver answers, counted like a ride request so the accept and reject rates stay true
-  when (isJust req.offerExpiresAt) $ DP.incrementSrdSentCount person.id
-  pure Success
 
 sharedCabCheckInFCM :: SharedCabCheckInReq -> Maybe Text -> Flow APISuccess
 sharedCabCheckInFCM req apiKey = do

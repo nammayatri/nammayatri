@@ -22,7 +22,6 @@ module Tools.Notifications
     FeedbackBadgeEntityData (..),
     CancelNotificationEntityData (..),
     RideAssignedNotificationData (..),
-    SharedCabAllocationEntityData (..),
     EditDestinationPayload (..),
     UnhygienicVehicleWarningData (..),
     VehicleUnsafeWarningData (..),
@@ -60,7 +59,6 @@ module Tools.Notifications
     sendNotificationToDriver,
     sendMessageToDriver,
     notifyDriverNewAllocation,
-    notifySharedCabAllocation,
     notifySharedCabCheckIn,
     notifySharedCabDemandNudge,
     SharedCabDemandStopCount (..),
@@ -835,56 +833,6 @@ notifyDriverNewAllocation merchantOpCityId booking personId lang mbToken = do
     (createFCMReq DriverPush_Ride_AllocationRequest (getId booking.id) FCM.Product identity)
     (Just ())
     []
-    Nothing
-
-data SharedCabAllocationEntityData = SharedCabAllocationEntityData
-  { bookingId :: Text,
-    driverId :: Text,
-    seats :: Maybe Int,
-    boardingCode :: Maybe Text,
-    vehicleNumber :: Maybe Text,
-    boardStopCode :: Maybe Text,
-    etaSeconds :: Maybe Int,
-    fare :: HighPrecMoney,
-    -- set only for an offer the driver accepts or declines: when it lapses and what the accept sheet shows
-    offerExpiresAt :: Maybe UTCTime,
-    firstName :: Maybe Text,
-    dropStopCode :: Maybe Text,
-    boardStop :: Maybe Text,
-    dropStop :: Maybe Text,
-    boardStopAddress :: Maybe Text,
-    dropStopAddress :: Maybe Text
-  }
-  deriving (Generic, ToJSON, Eq, FromJSON, ToSchema, Show)
-
--- Shared-cab allocation offer pushed by the internal FCM endpoint, with the dedicated SHARED_CAB_ALLOCATION key/type so the
--- driver app renders a shared-cab card; createFCMReq sets the HIGH priority.
-notifySharedCabAllocation ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    Hedis.HedisLTSFlowEnv r
-  ) =>
-  Id DMOC.MerchantOperatingCity ->
-  Id Person ->
-  Maybe FCM.FCMRecipientToken ->
-  Language ->
-  SharedCabAllocationEntityData ->
-  m ()
-notifySharedCabAllocation merchantOpCityId personId mbDeviceToken lang entityData = do
-  dynamicFCMNotifyPerson
-    merchantOpCityId
-    personId
-    mbDeviceToken
-    lang
-    Nothing
-    (createFCMReq DriverPush_SharedCab_Allocation entityData.bookingId FCM.Product identity)
-    (Just entityData)
-    [ ("seats", maybe "" show entityData.seats),
-      ("boardingCode", fromMaybe "" entityData.boardingCode),
-      ("vehicleNumber", fromMaybe "" entityData.vehicleNumber),
-      ("boardStopCode", fromMaybe "" entityData.boardStopCode),
-      ("etaSeconds", maybe "" show entityData.etaSeconds)
-    ]
     Nothing
 
 -- | rider-app asks the driver of a cab gone off route to confirm the route; the app answers from its session view.

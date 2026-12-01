@@ -25,7 +25,6 @@ module Domain.Action.UI.Call
     initiateCallToCustomer,
     driverCallReq,
     buildDriverCallStatus,
-    sharedCabCallEntity,
     callStatusCallback,
     getCallStatus,
     directCallStatusCallback,
@@ -210,7 +209,7 @@ initiateCallToCustomer rideId merchantOpCityId = do
   _ <- QCallStatus.create callStatus
   return $ CallRes callStatusId
 
--- | A driver -> rider call keyed by `entityId` (a ride id, or 'sharedCabCallEntity' of a booking), which the status callback carries back.
+-- | A driver -> rider call keyed by `entityId` (a ride id), which the status callback carries back.
 driverCallReq :: Text -> Text -> Id SCS.CallStatus -> Text -> InitiateCallReq CallAttachments
 driverCallReq fromPhone toPhone callStatusId entityId =
   InitiateCallReq
@@ -219,11 +218,6 @@ driverCallReq fromPhone toPhone callStatusId entityId =
       attachments = Attachments $ CallAttachments {callStatusId = callStatusId, entityId = entityId},
       appletId = Nothing
     }
-
--- | The call entity of a shared-cab driver's call to a rider: the rider-app booking id, marked so the failed-call path can tell it from a
--- ride id (every other entity keeps main's ride lookup).
-sharedCabCallEntity :: Text -> Text
-sharedCabCallEntity bookingId = sharedCabCallPrefix <> bookingId
 
 isSharedCabCallEntity :: Text -> Bool
 isSharedCabCallEntity = T.isPrefixOf sharedCabCallPrefix
