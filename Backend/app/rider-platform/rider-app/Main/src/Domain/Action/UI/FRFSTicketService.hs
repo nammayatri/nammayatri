@@ -2086,7 +2086,10 @@ getFrfsTripRouteManifest ::
   Text ->
   Environment.Flow FRFSTripPassengerManifestResp
 getFrfsTripRouteManifest (mbPersonId, _merchantId) tripId routeId = do
-  _ <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  -- Conductor view (passenger names and phones): only a GIMS-verified conductor login may read it.
+  unless (person.identifierType == DP.CONDUCTORTOKEN && isJust person.operatorBadgeToken) $ throwError AccessDenied
   buildTripRouteManifest tripId routeId
 
 buildTripRouteManifest ::

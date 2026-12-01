@@ -48,7 +48,7 @@ import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.APISuccess (APISuccess (..))
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Common (Meters (..), Minutes (..), Seconds (..))
-import Kernel.Types.Error (PersonError (..))
+import Kernel.Types.Error (AuthError (AccessDenied), PersonError (..))
 import Kernel.Types.Id (Id (..), cast, getId)
 import Kernel.Types.TimeBound (TimeBound (..))
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
@@ -236,8 +236,15 @@ getV2FrfsTripRouteManifest ::
     Text ->
     Flow FRFSTripPassengerManifestResp
   )
-getV2FrfsTripRouteManifest (_, _merchantId, _merchantOpCityId) tripId routeId = do
+getV2FrfsTripRouteManifest (mbPersonId, _merchantId, _merchantOpCityId) tripId routeId = do
   logInfo $ "FRFSFleetOperator: Getting trip manifest for tripId: " <> tripId <> ", routeId: " <> routeId
+  -- Passenger names and phones: only a bus driver/conductor with a GIMS badge.
+  void $ resolveEmployeeGimsAnchor mbPersonId >>= fromMaybeM AccessDenied
+  fetchTripManifest tripId routeId
+
+-- | Proxy to rider-app's internal manifest; callers must already have checked the caller is bus crew.
+fetchTripManifest :: Text -> Text -> Flow FRFSTripPassengerManifestResp
+fetchTripManifest tripId routeId = do
   bapInternal <- asks (.appBackendBapInternal)
   let riderAppUrl = bapInternal.url
       riderAppApiKey = bapInternal.apiKey
@@ -595,9 +602,9 @@ postFrfsFleetOperatorCurrentOperation' (mbPersonId, _merchantId, merchantOpCityI
 -- | Resolve the caller's own currently active trip and return its manifest in the same call -- no
 -- client-supplied tripId needed to know what to poll, and no client-supplied GIMS identity either:
 -- the driver calling this is always resolved server-side from the authenticated session, via
--- `resolveEmployeeGimsAnchor`. Falls back to the client's own last-known tripId/routeId whenever that
--- resolution can't happen (no matching Person/badge token, or GIMS itself is down), so a GIMS blip
--- degrades to stale-but-working rather than losing the passenger list.
+-- `resolveEmployeeGimsAnchor`; only bus drivers/conductors with a badge token get a manifest. Falls back
+-- to the client's own last-known tripId/routeId whenever GIMS can't resolve the active trip, so a GIMS
+-- blip degrades to stale-but-working rather than losing the passenger list.
 postFrfsFleetOperatorActiveManifest ::
   ( ( Maybe (Id Domain.Types.Person.Person),
       Id Domain.Types.Merchant.Merchant,
@@ -608,16 +615,14 @@ postFrfsFleetOperatorActiveManifest ::
   )
 postFrfsFleetOperatorActiveManifest (mbPersonId, _merchantId, merchantOpCityId) req = do
   logInfo "FRFSFleetOperator: Active manifest"
+  anchor <- resolveEmployeeGimsAnchor mbPersonId >>= fromMaybeM AccessDenied
   integratedBPPConfig <-
     findFirstIbppConfigByCityAndVehicle
       merchantOpCityId
       (show BUS)
   baseUrl <- getGimsBaseUrl integratedBPPConfig
-  mbAnchor <- resolveEmployeeGimsAnchor mbPersonId
   let gtfsId = DIBC.feedKey integratedBPPConfig
-  mbActiveTrip <- case mbAnchor of
-    Just anchor -> NandiFlow.gimsActiveTrip baseUrl gtfsId anchor
-    Nothing -> pure Nothing
+  mbActiveTrip <- NandiFlow.gimsActiveTrip baseUrl gtfsId anchor
   let (mbTripId, mbRouteId) = case mbActiveTrip of
         Just activeTrip ->
           ( makeTripIdFromWaybillNoAndTripNo activeTrip.waybill_no <$> activeTrip.active_trip_number,
@@ -625,7 +630,7 @@ postFrfsFleetOperatorActiveManifest (mbPersonId, _merchantId, merchantOpCityId) 
           )
         Nothing -> (req.tripId, req.routeId)
   mbManifest <- case (mbTripId, mbRouteId) of
-    (Just tripId, Just routeId) -> Just <$> getV2FrfsTripRouteManifest (mbPersonId, _merchantId, merchantOpCityId) tripId routeId
+    (Just tripId, Just routeId) -> Just <$> fetchTripManifest tripId routeId
     _ -> pure Nothing
   pure
     FRFSActiveManifestResp

@@ -24,6 +24,7 @@ import Data.List (groupBy, nub, sortOn, (\\))
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Capability as DCap
+import qualified Domain.Types.Capability as DC
 import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.DeletedUser as DDU
 import qualified Domain.Types.Entity as DE
@@ -72,7 +73,7 @@ import qualified Storage.Queries.Transaction as QT
 -- export list, so it re-exports only what it defines, not what it imports.
 
 import qualified Tools.Auth.ApiAuth as ApiAuth
-import Tools.Auth.Capability (isSuperAdmin)
+import Tools.Auth.Capability (adminTierOf, isSuperAdmin)
 import qualified Tools.Auth.Common as Auth
 import Tools.Auth.Dashboard
 import Tools.Auth.Merchant
@@ -1341,6 +1342,9 @@ bulkUpsert tokenInfo merchantShortId req = do
     unless (isAdmin || r.id `elem` allowedRoleIds) $
       throwError (InvalidRequest $ rowTag <> "role " <> r.name <> " is not assignable by your account")
     pure r
+  -- Same tier rule as createPerson/assignRole: only a SUPER_ADMIN hands out an admin-tier role.
+  forM_ (nubOrd (map (.dashboardAccessType) rowRoles)) $ DCap.guardAdminMutation actorPersonId
+  actorIsSuperAdmin <- isSuperAdmin actorPersonId
   -- HashSet dedup: O(N) vs Data.List.nub's O(N^2).
   let phoneKeys = mapMaybe (\p -> (,) <$> p.mobileCountryCode <*> p.mobileNumber) persons
       emails = mapMaybe (.email) persons
@@ -1370,7 +1374,7 @@ bulkUpsert tokenInfo merchantShortId req = do
           requestedEntities <- QEntity.findAllByIds (Id <$> requestedEntityIds)
           let entityById = M.fromList [(e.id.getId, e) | e <- requestedEntities]
           builtOps <- forM (zip3 [0 :: Int ..] (zip persons rowRoles) (zip encryptedTokenNos encryptedVpas)) $ \(idx, (p, role), (mbTokenEnc, mbVpaEnc)) ->
-            resolvePersonOp merchant role conflicts entityById req.operatingCity now idx p mbTokenEnc mbVpaEnc
+            resolvePersonOp tokenInfo actorIsSuperAdmin merchant role conflicts entityById req.operatingCity now idx p mbTokenEnc mbVpaEnc
           -- Held grants, loaded once: they decide which retired depots are re-sends rather than new
           -- attachments, and the sync below reuses them instead of re-querying.
           heldGrants <- QEntityAccess.findAllByPersonIdsAndMerchantId (opPersonId <$> builtOps) merchant.id
@@ -1406,6 +1410,8 @@ bulkUpsert tokenInfo merchantShortId req = do
 
 resolvePersonOp ::
   (BeamFlow m r, EncFlow m r) =>
+  TokenInfo ->
+  Bool ->
   DMerchant.Merchant ->
   DRole.Role ->
   M.Map DbHash [Id DPT.Person] ->
@@ -1417,7 +1423,7 @@ resolvePersonOp ::
   Maybe (EncryptedHashedField 'AsEncrypted Text) ->
   Maybe (EncryptedHashedField 'AsEncrypted Text) ->
   m PersonOp
-resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncrypted mbVpaEncrypted = do
+resolvePersonOp tokenInfo actorIsSuperAdmin merchant role conflicts entityById reqCity now idx p mbTokenEncrypted mbVpaEncrypted = do
   let rowTag = "Row " <> T.pack (show idx) <> ": "
       require label = fromMaybeM (InvalidRequest $ rowTag <> label <> " is missing or blank")
   mobileNumber <- require "mobileNumber" p.mobileNumber
@@ -1441,6 +1447,15 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
               rowTag <> "mobileNumber " <> mobileNumber
                 <> " is already registered under a different merchant"
           )
+      -- An update rewrites role, email and tokenNo, so it gets assignRole's guards: never your own
+      -- account, and an administrator's (admin-tier role or admin tier) only by a SUPER_ADMIN.
+      when (existing.id == tokenInfo.personId) $
+        throwError (InvalidRequest (rowTag <> "cannot modify your own account"))
+      unless actorIsSuperAdmin $ do
+        oldRole <- QRole.findById existing.roleId >>= fromMaybeM (RoleDoesNotExist existing.roleId.getId)
+        targetTier <- adminTierOf existing.id
+        when (isAdminTier oldRole.dashboardAccessType || targetTier /= DC.userTier) $
+          throwError (InvalidRequest (rowTag <> "only a super admin can modify an administrator account"))
       whenJust p.email $ \email -> do
         mbEmailOwner <- QP.findByEmail email
         whenJust mbEmailOwner $ \owner ->
@@ -1448,6 +1463,9 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
             throwError (InvalidRequest (rowTag <> "email " <> email <> " is registered to a different person"))
       whenJust mbTokenEncrypted $ \tokenEnc ->
         QP.requireTokenNoFree conflicts tokenEnc.hash (Just existing.id) rowTag
+      when (isAdminTier role.dashboardAccessType) $ do
+        decExisting <- decrypt existing
+        assertAdminEmailDomainForPerson tokenInfo existing role (maybe decExisting.email Just p.email)
       encryptedEmail <- forM p.email encrypt
       let updated =
             existing
@@ -1468,6 +1486,7 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
         mbEmailOwner <- QP.findByEmail email
         whenJust mbEmailOwner $ \_ ->
           throwError (InvalidRequest (rowTag <> "email " <> email <> " is already registered"))
+      assertAdminEmailDomain merchant.id role p.email
       whenJust mbTokenEncrypted $ \tokenEnc ->
         QP.requireTokenNoFree conflicts tokenEnc.hash Nothing rowTag
       personId <- generateGUID

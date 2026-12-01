@@ -335,10 +335,8 @@ storeFleetOwnerOtp otpKeys countryCode mobileNumber otp = do
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
   allowLegacy <- asks (.allowLegacyFleetOtpKey)
   void $ Redis.setExp key otp expTime
-  Redis.del $ otpAttemptsKey key
-  when allowLegacy $ do
+  when allowLegacy $
     void $ Redis.setExp legacyKey otp expTime
-    Redis.del $ otpAttemptsKey legacyKey
 
 buildFleetOwnerAuthReq ::
   Id DMerchant.Merchant ->
@@ -376,12 +374,19 @@ fleetOwnerVerifyHandler otpKeys req = do
   let otpKey = otpKeys.mkMobileNumberOtpKey req.mobileCountryCode req.mobileNumber
       legacyKey = otpKeys.mkLegacyMobileNumberOtpKey req.mobileNumber
       attemptsKey = otpAttemptsKey otpKey
+      blockKey = otpBlockKey otpKey
+      strikesKey = otpStrikesKey otpKey
       burnOtp = do
         Redis.del otpKey
         Redis.del legacyKey
         Redis.del attemptsKey
         Redis.del $ otpAttemptsKey legacyKey
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
+  -- Checked before anything else, a correct OTP included, and kept when a new OTP is requested,
+  -- so cycling OTPs cannot outrun it.
+  mbBlockedFor :: Maybe Int <- Redis.safeGet blockKey
+  whenJust mbBlockedFor $ \blockSeconds ->
+    throwError $ AuthBlocked $ "Too many incorrect OTP attempts. Please try again after " <> show (blockSeconds `div` 60) <> " minutes."
   storedOtp :: Text <-
     Redis.safeGet otpKey >>= \case
       Just stored -> pure stored
@@ -396,9 +401,14 @@ fleetOwnerVerifyHandler otpKeys req = do
   -- its OTP and means a crash between the two commands cannot strand the key permanently.
   Redis.expire attemptsKey expTime
   when (attempts > maxOtpVerifyAttempts) $ do
-    -- Budget exhausted: burn the OTP so it cannot be guessed by requesting a fresh window.
+    -- Budget exhausted: burn the OTP so it cannot be guessed by requesting a fresh window, and
+    -- block the number for a period that doubles with every exhaustion inside the strike window.
     burnOtp
-    throwError $ AuthBlocked "Too many incorrect OTP attempts. Please request a new OTP."
+    strikes <- Redis.incr strikesKey
+    Redis.expire strikesKey otpStrikeWindowSeconds
+    let blockSeconds = min otpMaxBlockSeconds (otpBaseBlockSeconds * 2 ^ min 10 (fromIntegral strikes - 1 :: Int))
+    Redis.setExp blockKey blockSeconds blockSeconds
+    throwError $ AuthBlocked $ "Too many incorrect OTP attempts. Please try again after " <> show (blockSeconds `div` 60) <> " minutes."
   unless (constantTimeEqText storedOtp otp) $ throwError InvalidAuthData
   -- OTP is single use: drop it so the same verified request cannot be replayed.
   burnOtp
@@ -421,7 +431,8 @@ legacyStoredOtp legacyKey req = do
   logInfo $ "LegacyFleetOtpKeyUsed for country code " <> req.mobileCountryCode
   pure storedOtp
 
--- | Incorrect OTP submissions allowed per issued OTP before it is invalidated.
+-- | Incorrect OTP submissions allowed per number before it is blocked. Issuing a new OTP does
+-- not reset the count; only a successful verify or the counter's expiry does.
 maxOtpVerifyAttempts :: Integer
 maxOtpVerifyAttempts = 5
 
@@ -430,6 +441,25 @@ maxOtpVerifyAttempts = 5
 -- flows use different OTP namespaces; deriving keeps their budgets independent.
 otpAttemptsKey :: Text -> Text
 otpAttemptsKey otpKey = otpKey <> ":verifyAttempts"
+
+-- | Set while the number is blocked from verifying; the value is the block length in seconds.
+otpBlockKey :: Text -> Text
+otpBlockKey otpKey = otpKey <> ":verifyBlock"
+
+-- | How many times the attempt budget has been exhausted within 'otpStrikeWindowSeconds'.
+otpStrikesKey :: Text -> Text
+otpStrikesKey otpKey = otpKey <> ":verifyStrikes"
+
+-- | First block is 15 minutes, then 30, 60, ... capped at a day.
+otpBaseBlockSeconds :: Int
+otpBaseBlockSeconds = 15 * 60
+
+otpMaxBlockSeconds :: Int
+otpMaxBlockSeconds = 24 * 60 * 60
+
+-- | Strikes are forgotten after a day without another exhaustion.
+otpStrikeWindowSeconds :: Int
+otpStrikeWindowSeconds = 24 * 60 * 60
 
 -- | Compare in time independent of how many leading characters match. Length is not secret for a
 -- fixed-width OTP, so an early length check is fine.

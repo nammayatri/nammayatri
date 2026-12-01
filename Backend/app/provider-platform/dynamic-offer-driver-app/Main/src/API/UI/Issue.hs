@@ -388,7 +388,7 @@ issueReportDriverList :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatin
 issueReportDriverList (driverId, merchantId, merchantOpCityId) language mbIssueListType mbLimit mbOffset = withFlowHandlerAPI $ Common.issueReportList (cast driverId, cast merchantId, cast merchantOpCityId) language driverIssueHandle Common.DRIVER mbIssueListType mbLimit mbOffset
 
 fetchMedia :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Text -> FlowHandler Text
-fetchMedia (driverId, merchantId, _) filePath = withFlowHandlerAPI $ Common.fetchMedia (cast driverId, cast merchantId) filePath
+fetchMedia (driverId, merchantId, _) filePath = withFlowHandlerAPI $ Common.fetchMedia (cast driverId, cast merchantId) driverIssueHandle filePath
 
 mediaFileDownloadLink :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Id Domain.IssueReport -> Text -> FlowHandler Common.MediaFileDownloadLinkRes
 mediaFileDownloadLink (driverId, merchantId, _) issueReportId mediaFileId =

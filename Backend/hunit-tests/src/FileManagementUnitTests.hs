@@ -55,6 +55,14 @@ testCanReadFile =
         canReadFile "d1" "ride-evidence/d1/g1/Image/\x661.png" @?= False,
       testCase "a path with an encoded separator left in it is refused" $
         canReadFile "d1" "ride-evidence/d1/g1/Image/x.png%3Bls" @?= False,
-      testCase "a path outside the ride proofs folder is not restricted here" $
-        canReadFile "d1" "ride-chat/someone/Image/x.png" @?= True
+      testCase "a ride chat file can be read by anyone in the chat" $
+        canReadFile "d1" "ride-chat/Image/2026-10-19T10-00-00.000Z.png" @?= True,
+      testCase "a ride chat file can be read under an environment prefix" $
+        canReadFile "d1" "dev/ride-chat/Image/2026-10-19T10-00-00.000Z.png" @?= True,
+      testCase "a ride chat path that climbs out of the folder is refused" $
+        canReadFile "d1" "ride-chat/../issue-media/driver-d2/Image/x.png" @?= False,
+      testCase "a path outside the file domains is refused" $
+        canReadFile "d1" "issue-media/driver-d2/Image/2026-10-19T10-00-00.000Z.png" @?= False,
+      testCase "a document path is refused" $
+        canReadFile "d1" "driver-profile-images/driverId-d2/Image/x.png" @?= False
     ]

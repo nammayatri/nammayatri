@@ -20,6 +20,7 @@ import qualified Data.Aeson.KeyMap as A
 import qualified Data.Aeson.Types as A
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.Char as Char
 import Data.List (nub, partition)
 import qualified Data.Map as M
 import Data.Scientific (fromFloatDigits, toRealFloat)
@@ -626,7 +627,10 @@ validateChakraQueryForSave ::
 validateChakraQueryForSave chakraQuery template = do
   queryResult <- runQueryRequestTemplate chakraQuery template
   case mapM (Parse.parseQueryResultObject chakraQuery) queryResult.queryResultObjects of
-    Left err -> throwError $ InvalidRequest err
+    -- The parse error quotes result values, so it stays in the logs.
+    Left err -> do
+      logError err
+      throwError $ InvalidRequest $ "Chakra query " <> show chakraQuery.queryName <> " returned results that could not be parsed; see server logs"
     Right _ -> pure ()
 
 runQueryRequestTemplate ::
@@ -658,12 +662,83 @@ runClickhouseQueryRequest ::
   m [A.Object]
 runClickhouseQueryRequest queryRequest = do
   logDebug $ "Run ClickHouse query request: name:" <> show queryRequest.queryName <> "; raw query: '" <> queryRequest.queryText <> "'"
+  whenJust (chakraQueryProblem queryRequest.queryText) $ \problem ->
+    throwError $ InvalidRequest $ "Chakra query rejected: " <> problem
   eQueryResult :: Either String [A.Object] <- CH.runRawQuery (Proxy @CH.APP_SERVICE_CLICKHOUSE) $ CH.RawQuery $ T.unpack queryRequest.queryText
   case eQueryResult of
     Right queryResult -> do
       checkForMissingFieldsInQueryResponse (queryRequest.queryResults <&> (.resultName)) queryResult
       pure queryResult
-    Left err -> throwError (InvalidRequest $ "Error while run clickhouse query: " <> T.pack err <> " query: " <> queryRequest.queryText)
+    -- ClickHouse error text can carry data the query pulled out, so it stays in the logs.
+    Left err -> do
+      logError $ "ClickHouse chakra query " <> show queryRequest.queryName <> " failed: " <> T.pack err <> "; query: " <> queryRequest.queryText
+      throwError (InvalidRequest $ "Error while running ClickHouse query " <> show queryRequest.queryName <> "; see server logs")
+
+-- | Static checks before a chakra query reaches ClickHouse. Chakra queries are free-form SQL written in
+-- the dashboard and run with the app's ClickHouse credentials, so they are held to one read statement that
+-- cannot call out of the cluster or read ClickHouse's own system tables. These are text checks, not a
+-- parser; the real sandbox is a read-only ClickHouse user with table functions disabled.
+chakraQueryProblem :: Text -> Maybe Text
+chakraQueryProblem queryText
+  | not (startsWithKeyword "select" || startsWithKeyword "with") = Just "only a single SELECT (or WITH ... SELECT) statement is allowed"
+  | T.any (== ';') (T.dropWhileEnd (\c -> c == ';' || Char.isSpace c) normalisedSql) = Just "only a single statement is allowed"
+  | Just fn <- find (`isFollowedBy` '(') forbiddenTableFunctions = Just $ "table function " <> fn <> "() is not allowed"
+  | "system" `isFollowedBy` '.' = Just "system tables are not allowed"
+  | "into outfile" `T.isInfixOf` T.unwords (T.words normalisedSql) = Just "INTO OUTFILE is not allowed"
+  | otherwise = Nothing
+  where
+    -- Lower-cased, comments removed and identifier quotes dropped, so `url`( or /**/ can't hide a name.
+    normalisedSql = T.strip . T.toLower . T.filter (\c -> c /= '`' && c /= '"') $ stripSqlComments queryText
+    isIdentChar c = Char.isAlphaNum c || c == '_'
+    startsWithKeyword kw = case T.stripPrefix kw (T.dropWhile (\c -> c == '(' || Char.isSpace c) normalisedSql) of
+      Just rest -> maybe True (not . isIdentChar . fst) (T.uncons rest)
+      Nothing -> False
+    -- Whether the whole word @word@ appears followed (after optional spaces) by @nextChar@.
+    isFollowedBy word nextChar = any matches (T.breakOnAll word normalisedSql)
+      where
+        matches (before, rest) =
+          maybe True (not . isIdentChar . snd) (T.unsnoc before)
+            && maybe False ((== nextChar) . fst) (T.uncons (T.dropWhile Char.isSpace (T.drop (T.length word) rest)))
+    forbiddenTableFunctions =
+      [ "url",
+        "urlcluster",
+        "remote",
+        "remotesecure",
+        "cluster",
+        "clusterallreplicas",
+        "s3",
+        "s3cluster",
+        "gcs",
+        "hdfs",
+        "hdfscluster",
+        "azureblobstorage",
+        "azureblobstoragecluster",
+        "file",
+        "filecluster",
+        "input",
+        "mysql",
+        "postgresql",
+        "mongodb",
+        "redis",
+        "sqlite",
+        "jdbc",
+        "odbc",
+        "executable",
+        "iceberg",
+        "deltalake",
+        "hudi"
+      ]
+
+stripSqlComments :: Text -> Text
+stripSqlComments = T.pack . go . T.unpack
+  where
+    go ('-' : '-' : rest) = ' ' : go (dropWhile (/= '\n') rest)
+    go ('/' : '*' : rest) = ' ' : go (afterBlock rest)
+    go (c : rest) = c : go rest
+    go [] = []
+    afterBlock ('*' : '/' : rest) = rest
+    afterBlock (_ : rest) = afterBlock rest
+    afterBlock [] = []
 
 -- Helper type for userId-key mapping
 type UserIdKeyMapping = [(Id Yudhishthira.User, Text)]
