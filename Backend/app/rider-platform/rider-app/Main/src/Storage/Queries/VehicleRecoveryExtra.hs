@@ -29,17 +29,18 @@ findByPaymentOrderId ::
   m (Maybe DVR.VehicleRecovery)
 findByPaymentOrderId orderId = findOneWithKV [Se.Is Beam.paymentOrderId $ Se.Eq (Just orderId)]
 
--- | Towings of one parking place, newest first; optionally of one status, normalized plate and assigned agent.
+-- | Towings of one parking place, newest first; optionally of one status, normalized plate, assigned agent and agency.
 findTowingsOfPlace ::
   BeamFlow m r =>
   Text ->
   Maybe DVR.RecoveryStatus ->
   Maybe Text ->
   Maybe Text ->
+  Maybe Text ->
   Maybe Int ->
   Maybe Int ->
   m [DVR.VehicleRecovery]
-findTowingsOfPlace placeId mbStatus mbPlate mbAgentId limit offset =
+findTowingsOfPlace placeId mbStatus mbPlate mbAgentId mbAgencyId limit offset =
   findAllWithOptionsKV
     [ Se.And $
         [ Se.Is Beam.recoveryType $ Se.Eq DVR.Towing,
@@ -48,6 +49,7 @@ findTowingsOfPlace placeId mbStatus mbPlate mbAgentId limit offset =
           <> [Se.Is Beam.status $ Se.Eq status | Just status <- [mbStatus]]
           <> [Se.Is Beam.vehicleNumber $ Se.Eq plate | Just plate <- [mbPlate]]
           <> [Se.Is Beam.agentId $ Se.Eq (Just agentId) | Just agentId <- [mbAgentId]]
+          <> [Se.Is Beam.agencyId $ Se.Eq (Just agencyId) | Just agencyId <- [mbAgencyId]]
     ]
     (Se.Desc Beam.createdAt)
     limit

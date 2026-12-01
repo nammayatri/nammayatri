@@ -1,12 +1,20 @@
 -- | Parking towing is a vehicle_recovery row (recoveryType Towing). It is created when a Towing violation is approved and moves
--- Requested -> Assigned -> EnRoute -> OnSite -> InTransit -> Delivered -> Closed, or to Cancelled before the vehicle is on site.
+-- Requested -> Accepted -> Assigned -> EnRoute -> OnSite -> InTransit -> Delivered -> Closed, or to Cancelled before the vehicle is on site.
+-- The agency is chosen when the towing is created (the first agency that holds the cluster) or by the city manager, accepts it, and then
+-- gives it to one of its agents.
 -- Who may call what is decided by the dashboard (one capability per route); this module only checks the state of the towing.
 module SharedLogic.Towing
   ( createFromViolation,
+    isTowingViolation,
+    checkReady,
     getOfPlace,
     list,
     detail,
     uploadMedia,
+    accept,
+    assignAgency,
+    agencies,
+    checkVisible,
     assign,
     cancel,
     pay,
@@ -49,6 +57,7 @@ import Kernel.External.Encryption
 import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.External.Payment.Interface.Types as Payment
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -56,8 +65,11 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
+import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
+import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
 import qualified SharedLogic.ParkingViolation as PV
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.TowingAgency as TA
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.DashboardAlert ()
 import Storage.Beam.IssueManagement ()
@@ -83,13 +95,30 @@ towingFees place = do
   let amountOf name def = fromMaybe def $ parkingConfig >>= A.parseMaybe (A.withObject "parkingConfig" (A..: AK.fromString name))
   pure (amountOf "towingFee" 500, amountOf "storageFeePerDay" 100)
 
--- | Creates the towing of an approved Towing violation, once: a violation that already has one is left alone.
-createFromViolation :: DTP.TicketPlace -> DDA.DashboardAlert -> Flow ()
-createFromViolation place alert = case alert.requestData of
-  DARD.VehicleViolation violation | violation.violationType == DVV.Towing -> do
+-- | Whether the violation is one that gets a towing.
+isTowingViolation :: DDA.DashboardAlert -> Bool
+isTowingViolation alert = case alert.requestData of
+  DARD.VehicleViolation violation -> violation.violationType == DVV.Towing
+  _ -> False
+
+-- | For a Towing violation, reads what its towing needs (the city's fees), so that an approval fails before the violation is marked
+-- approved and not after, which would leave it approved with no towing.
+checkReady :: DTP.TicketPlace -> DDA.DashboardAlert -> Flow ()
+checkReady place alert = when (isTowingViolation alert) $ void (towingFees place)
+
+towingCreateLockKey :: Text -> Text
+towingCreateLockKey violationId = "Towing:create:violationId-" <> violationId
+
+-- | Creates the towing of an approved Towing violation, once: a violation that already has one is left alone. One request at a time per
+-- violation, so that two approvals at the same moment do not both find no towing and both create one.
+createFromViolation :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DDA.DashboardAlert -> Flow ()
+createFromViolation city place alert = case alert.requestData of
+  DARD.VehicleViolation violation | violation.violationType == DVV.Towing -> Redis.whenWithLockRedis (towingCreateLockKey alert.id.getId) 10 $ do
     mbExisting <- QVRE.findBySource DVR.ViolationRequest alert.id.getId
     when (isNothing mbExisting) $ do
       (towingFee, storageFeePerDay) <- towingFees place
+      -- The first agency that holds the cluster; Nothing when none does, and then the city manager chooses one.
+      mbAgencyId <- TA.agencyForPlace city place
       recoveryId <- generateGUID
       now <- getCurrentTime
       QVR.create
@@ -107,7 +136,8 @@ createFromViolation place alert = case alert.requestData of
             destinationLat = Nothing,
             destinationLon = Nothing,
             status = DVR.Requested,
-            agencyEntityId = Nothing,
+            agencyId = mbAgencyId,
+            acceptedAt = Nothing,
             assignedBy = Nothing,
             agentId = Nothing,
             truckRegistration = Nothing,
@@ -149,12 +179,17 @@ getOfPlace place recoveryId = do
   unless (recovery.recoveryType == DVR.Towing && recovery.ticketPlaceId == Just place.id.getId) $ throwError $ InvalidRequest "Towing not found"
   pure recovery
 
-list :: DTP.TicketPlace -> Maybe DVR.RecoveryStatus -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Int -> Flow API.TowingListResp
-list place mbStatus mbVehicleNumber mbAgentId mbLimit mbOffset = do
+-- | An agency lists only the towings given to it and an agent only its own, whatever is asked; any other caller may filter by agent.
+list :: DTP.TicketPlace -> TA.TowingCaller -> Text -> Maybe DVR.RecoveryStatus -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Int -> Flow API.TowingListResp
+list place caller requestorId mbStatus mbVehicleNumber mbAgentId mbLimit mbOffset = do
   let limit = max 1 . min 100 $ fromMaybe 50 mbLimit
       offset = max 0 $ fromMaybe 0 mbOffset
       plate = mfilter (not . T.null) $ TicketService.normalizePlate <$> mbVehicleNumber
-  rows <- QVRE.findTowingsOfPlace place.id.getId mbStatus plate mbAgentId Nothing Nothing
+  let (mbAgentFilter, mbAgencyFilter) = case caller of
+        TA.CallerAgency -> (mbAgentId, Just requestorId)
+        TA.CallerAgent -> (Just requestorId, Nothing)
+        TA.CallerStaff -> (mbAgentId, Nothing)
+  rows <- QVRE.findTowingsOfPlace place.id.getId mbStatus plate mbAgentFilter mbAgencyFilter Nothing Nothing
   let page = take limit . drop offset $ rows
   pure API.TowingListResp {requests = map toSummary page, summary = Common.Summary {totalCount = length rows, count = length page}}
 
@@ -165,6 +200,7 @@ toSummary recovery =
       vehicleNumber = recovery.vehicleNumber,
       vehicleType = recovery.vehicleType,
       status = recovery.status,
+      agencyId = recovery.agencyId,
       agentId = recovery.agentId,
       truckRegistration = recovery.truckRegistration,
       destinationName = recovery.destinationName,
@@ -208,7 +244,6 @@ detail recovery = do
         destinationLat = recovery.destinationLat,
         destinationLon = recovery.destinationLon,
         assignedBy = recovery.assignedBy,
-        agencyEntityId = recovery.agencyEntityId,
         cancelReason = recovery.cancelReason,
         fee = if feeRunning then currentFee recovery now else storedFee recovery,
         payment =
@@ -231,6 +266,7 @@ timelineOf :: DVR.VehicleRecovery -> [API.TowingTimelineEntry]
 timelineOf recovery =
   L.sortOn (.time) $
     [API.TowingTimelineEntry {label = "Requested", time = recovery.createdAt}]
+      <> [API.TowingTimelineEntry {label = "Accepted", time = time} | Just time <- [recovery.acceptedAt]]
       <> [API.TowingTimelineEntry {label = "Assigned", time = time} | Just time <- [recovery.assignedAt]]
       <> [API.TowingTimelineEntry {label = "Delivered", time = time} | Just time <- [recovery.deliveredAt]]
       <> [API.TowingTimelineEntry {label = "Closed", time = time} | Just time <- [recovery.closedAt]]
@@ -286,11 +322,66 @@ required name = maybe (throwError $ InvalidRequest (name <> " is required")) pur
 save :: DVR.VehicleRecovery -> Flow DVR.VehicleRecovery
 save recovery = QVR.updateByPrimaryKey recovery $> recovery
 
--- | Hands a requested towing to an agent, with the truck and the yard it goes to.
+-- | The agency takes the towing that was given to it.
+accept :: DVR.VehicleRecovery -> Text -> Flow DVR.VehicleRecovery
+accept recovery requestorId = do
+  unless (recovery.agencyId == Just requestorId) $ throwError $ InvalidRequest "Only the agency of this towing can accept it"
+  unless (recovery.status == DVR.Requested) $ throwError $ InvalidRequest "Only a requested towing can be accepted"
+  now <- getCurrentTime
+  save recovery {DVR.status = DVR.Accepted, DVR.acceptedAt = Just now}
+
+-- | The city manager gives a towing to an agency, or changes its agency, until the field work starts. A change after the first agency
+-- accepted or gave it to an agent starts it over: the towing goes back to Requested, and the new agency accepts it and chooses its agent.
+assignAgency :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DVR.VehicleRecovery -> Text -> Flow DVR.VehicleRecovery
+assignAgency city place recovery agencyLoginId = do
+  unless (recovery.status `elem` [DVR.Requested, DVR.Accepted, DVR.Assigned]) $ throwError $ InvalidRequest "The agency can be chosen or changed only until the field work starts"
+  when (recovery.agencyId == Just agencyLoginId) $ throwError $ InvalidRequest "This towing already has this agency"
+  choices <- TA.agenciesOfPlace city place
+  choice <- find ((== agencyLoginId) . (.agencyId)) choices & fromMaybeM (InvalidRequest "Agency not found")
+  unless (choice.coversPlace || choice.unrestricted) $ throwError $ InvalidRequest "This agency is not assigned to this cluster"
+  if recovery.status == DVR.Requested
+    then save recovery {DVR.agencyId = Just agencyLoginId}
+    else
+      save
+        recovery
+          { DVR.agencyId = Just agencyLoginId,
+            DVR.status = DVR.Requested,
+            DVR.acceptedAt = Nothing,
+            DVR.assignedAt = Nothing,
+            DVR.assignedBy = Nothing,
+            DVR.agentId = Nothing,
+            DVR.truckRegistration = Nothing,
+            DVR.destinationName = Nothing,
+            DVR.destinationLat = Nothing,
+            DVR.destinationLon = Nothing
+          }
+
+-- | The agencies the city manager can choose from for a towing of this place.
+agencies :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> Flow API.TowingAgenciesResp
+agencies city place = do
+  choices <- TA.agenciesOfPlace city place
+  pure
+    API.TowingAgenciesResp
+      { agencies = [API.TowingAgencyView {id = choice.agencyId, name = choice.agencyName, coversPlace = choice.coversPlace, unrestricted = choice.unrestricted} | choice <- choices]
+      }
+
+-- | An agency sees and works only the towings given to it, an agent only its own; any other caller is not narrowed.
+checkVisible :: TA.TowingCaller -> Text -> DVR.VehicleRecovery -> Flow ()
+checkVisible caller requestorId recovery = do
+  let visible = case caller of
+        TA.CallerAgency -> recovery.agencyId == Just requestorId
+        TA.CallerAgent -> recovery.agentId == Just requestorId
+        TA.CallerStaff -> True
+  unless visible $ throwError $ InvalidRequest "Towing not found"
+
+-- | Hands an accepted towing to one of the agency's agents, with the truck and the yard it goes to. The agent can be changed until the
+-- first field step.
 assign :: DVR.VehicleRecovery -> Text -> API.TowingManageReq -> Flow DVR.VehicleRecovery
 assign recovery requestorId req = do
-  unless (recovery.status == DVR.Requested) $ throwError $ InvalidRequest "Only a requested towing can be assigned"
-  agentId <- required "agentId" req.agentId
+  unless (recovery.agencyId == Just requestorId) $ throwError $ InvalidRequest "Only the agency of this towing can assign its agent"
+  unless (recovery.status `elem` [DVR.Accepted, DVR.Assigned]) $ throwError $ InvalidRequest "An agent can be assigned after the agency has accepted the towing, and until the first field step"
+  agentId <- T.strip <$> required "agentId" req.agentId
+  TA.checkAgentOfAgency requestorId agentId
   truck <- required "truckRegistration" req.truckRegistration
   yard <- required "destinationName" req.destinationName
   now <- getCurrentTime
@@ -299,7 +390,7 @@ assign recovery requestorId req = do
       { DVR.status = DVR.Assigned,
         DVR.assignedBy = Just requestorId,
         DVR.assignedAt = Just now,
-        DVR.agentId = Just (T.strip agentId),
+        DVR.agentId = Just agentId,
         DVR.truckRegistration = Just (T.toUpper (T.strip truck)),
         DVR.destinationName = Just (T.strip yard),
         DVR.destinationLat = req.destinationLat,
@@ -308,7 +399,7 @@ assign recovery requestorId req = do
 
 cancel :: DVR.VehicleRecovery -> API.TowingManageReq -> Flow DVR.VehicleRecovery
 cancel recovery req = do
-  unless (recovery.status `elem` [DVR.Requested, DVR.Assigned, DVR.EnRoute]) $ throwError $ InvalidRequest "A towing can be cancelled only before the vehicle is on site"
+  unless (recovery.status `elem` [DVR.Requested, DVR.Accepted, DVR.Assigned, DVR.EnRoute]) $ throwError $ InvalidRequest "A towing can be cancelled only before the vehicle is on site"
   reason <- required "reason" req.reason
   now <- getCurrentTime
   save recovery {DVR.status = DVR.Cancelled, DVR.cancelledAt = Just now, DVR.cancelReason = Just (T.strip reason)}
@@ -336,7 +427,10 @@ pay city place recovery requestorId req = do
     API.Online -> (\(updated, order) -> (updated, Just order)) <$> payOnline city place recovery now req
 
 -- | Online payment, the way the on-spot booking takes it: the payer is found or created from the phone number, and the order is of the
--- Normal type for the place. Every try is a new order for the current total; the payment webhook finds the towing again by the order id.
+-- Normal type for the place. The order of an earlier try is reused while it can still be paid, as the on-spot booking has one order per
+-- booking, so a payment on an older link still finds its towing; the fee stays as it was when that order was made. A new order is made
+-- for the current total only when there is none or the payment library calls it expired (the rule every service shares). The order has
+-- the gateway's configured validity, so the framework refunds a payment that lands after it. The webhook finds the towing by the order id.
 payOnline :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DVR.VehicleRecovery -> UTCTime -> API.TowingManageReq -> Flow (DVR.VehicleRecovery, Payment.CreateOrderResp)
 payOnline city place recovery now req = do
   payerPhone <- required "payerPhone" req.payerPhone
@@ -356,7 +450,7 @@ payOnline city place recovery now req = do
   person <- QPerson.findById payerId >>= fromMaybeM (PersonNotFound payerId.getId)
   personEmail <- mapM decrypt person.email
   personPhone <- person.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber") >>= decrypt
-  (orderId :: Text) <- generateGUID
+  (newOrderId :: Text) <- generateGUID
   (orderShortId :: ShortId DVR.VehicleRecovery) <- generateShortId
   isSplitEnabled <- Payment.getIsSplitEnabled merchantId city.id (Just place.id) Payment.Normal
   splitSettlementDetails <- Payment.mkSplitSettlementDetails isSplitEnabled total [] False False
@@ -364,7 +458,7 @@ payOnline city place recovery now req = do
   nwAddress <- asks (.nwAddress)
   udf1 <- SLUtils.getPersonUdf1 person
   offerBasket <- Payment.mkOfferBasket merchantId city.id (Just place.id) Payment.Normal total 1
-  let createOrderReq =
+  let createOrderReqFor orderId =
         Payment.CreateOrderReq
           { orderId = orderId,
             orderShortId = orderShortId.getShortId,
@@ -397,19 +491,53 @@ payOnline city place recovery now req = do
       createOrderCall = Payment.createOrder merchantId city.id (Just place.id) Payment.Normal (Just person.id.getId) person.clientSdkVersion Nothing
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
   let createWalletCall = Wallet.createWallet merchantId city.id
-  mbOrder <- DPayment.createOrderService commonMerchantId (Just $ cast city.id) commonPersonId Nothing Nothing Payment.Normal isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) False Nothing False
-  order <- mbOrder & fromMaybeM (InternalError "Failed to create order")
-  updated <- save recovery {DVR.totalFee = total, DVR.paymentOrderId = Just orderId}
-  pure (updated, order)
+  -- The gateway's configured order validity, as the FRFS orders pass it: the order gets a validTill, and the payment framework refunds a
+  -- payment that lands after it or that no longer matches a towing.
+  mbPaymentOrderValidity <- Payment.getPaymentOrderValidity merchantId city.id (Just place.id) Payment.Normal
+  let createOrderWithId orderId = DPayment.createOrderService commonMerchantId (Just $ cast city.id) commonPersonId mbPaymentOrderValidity Nothing Payment.Normal isMetroTestTransaction (createOrderReqFor orderId) createOrderCall (Just createWalletCall) False Nothing False
+  mbOpenOrder <- openOrder recovery
+  -- Nothing back from the payment library means that the open order has expired, by the library's own rule (the same for every service).
+  mbReused <- join <$> traverse (createOrderWithId . (.id.getId)) mbOpenOrder
+  case mbReused of
+    Just order -> pure (recovery, order)
+    Nothing -> do
+      mbOrder <- createOrderWithId newOrderId
+      order <- mbOrder & fromMaybeM (InternalError "Failed to create order")
+      updated <- save recovery {DVR.totalFee = total, DVR.paymentOrderId = Just newOrderId}
+      pure (updated, order)
 
--- | The payment webhook of an online towing payment: a charged order marks the towing paid, a failed one leaves it unpaid.
+-- | The order of an earlier online try, while it has not been paid: it is reused. A paid one is refused, because the payment is being
+-- confirmed.
+openOrder :: DVR.VehicleRecovery -> Flow (Maybe DOrder.PaymentOrder)
+openOrder recovery = case recovery.paymentOrderId of
+  Nothing -> pure Nothing
+  Just orderId -> do
+    mbOrder <- QOrder.findById (Id orderId)
+    case mbOrder of
+      Just order
+        | order.status `elem` [Payment.CHARGED, Payment.AUTO_REFUNDED] ->
+          throwError $ InvalidRequest "A payment for this towing was already received and is being confirmed"
+      Just order -> pure (Just order)
+      Nothing -> pure Nothing
+
+-- | The payment webhook of an online towing payment: a charged order marks the towing paid, a failed one leaves it unpaid. A charged
+-- order for a towing that was already settled another way (cash, waived, or another order) is reported as failed, which makes the
+-- payment framework refund the payer; a repeat of the callback that settled the towing is still a success.
 settlePayment :: DVR.VehicleRecovery -> DPayment.PaymentStatusResp -> Flow (DPayment.PaymentFulfillmentStatus, Maybe Text, Maybe Text)
 settlePayment recovery paymentStatusResp = do
   status <- DPayment.getTransactionStatus paymentStatusResp
+  let paidOrderId = case paymentStatusResp of
+        DPayment.PaymentStatus {orderId = paidOrder} -> Just paidOrder.getId
+        _ -> Nothing
+      succeeded = (DPayment.FulfillmentSucceeded, Just recovery.id.getId, Nothing)
+      settledByThisOrder = recovery.paymentStatus == DVR.Paid && isNothing recovery.cashReceivedAt && recovery.paymentOrderId == paidOrderId
   case status of
-    Payment.CHARGED -> do
-      when (recovery.paymentStatus == DVR.Unpaid) $ void $ save recovery {DVR.paymentStatus = DVR.Paid}
-      pure (DPayment.FulfillmentSucceeded, Just recovery.id.getId, Nothing)
+    Payment.CHARGED
+      | recovery.paymentStatus == DVR.Unpaid -> do
+        void $ save recovery {DVR.paymentStatus = DVR.Paid}
+        pure succeeded
+      | settledByThisOrder -> pure succeeded
+      | otherwise -> pure (DPayment.FulfillmentFailed, Just recovery.id.getId, Nothing)
     Payment.AUTO_REFUNDED -> SPayment.fallbackOrderStatusHandler paymentStatusResp
     Payment.AUTHENTICATION_FAILED -> pure (DPayment.FulfillmentFailed, Just recovery.id.getId, Nothing)
     Payment.AUTHORIZATION_FAILED -> pure (DPayment.FulfillmentFailed, Just recovery.id.getId, Nothing)
@@ -422,6 +550,10 @@ release :: DVR.VehicleRecovery -> API.TowingManageReq -> Flow DVR.VehicleRecover
 release recovery req = do
   unless (recovery.status == DVR.Delivered) $ throwError $ InvalidRequest "A vehicle can be released only after it is delivered"
   unless (recovery.paymentStatus `elem` [DVR.Paid, DVR.Waived]) $ throwError $ InvalidRequest "The fee must be paid or waived before the vehicle is released"
+  -- As ParkWise requires: a photo of the vehicle before it is released and one of the receiver's ID document, each with where it was taken.
+  let located stage = any (\photo -> photo.stage == stage && isJust photo.lat && isJust photo.lon) recovery.photos
+  unless (located "ReleaseVehicle") $ throwError $ InvalidRequest "A photo of the vehicle before release, with its location, is required"
+  unless (located "ReleaseId") $ throwError $ InvalidRequest "A photo of the receiver's ID document, with its location, is required"
   name <- required "receiverName" req.receiverName
   phone <- required "receiverPhone" req.receiverPhone
   idType <- required "receiverIdType" req.receiverIdType
@@ -466,13 +598,15 @@ fieldSteps =
 
 -- | A field step: moves the status one step, adds photos, or both. Only the assigned agent, or the person who assigned the
 -- towing, may do it. At least 4 Pickup photos are needed before InTransit and at least 2 Yard photos before Delivered.
-field :: DTP.TicketPlace -> DVR.VehicleRecovery -> Text -> API.TowingFieldReq -> Flow (DVR.VehicleRecovery, Int)
-field place recovery requestorId req = do
-  unless (Just requestorId `elem` [recovery.agentId, recovery.assignedBy]) $ throwError $ InvalidRequest "Only the assigned agent can update this towing"
+field :: DTP.TicketPlace -> TA.TowingCaller -> DVR.VehicleRecovery -> Text -> API.TowingFieldReq -> Flow (DVR.VehicleRecovery, Int)
+field place caller recovery requestorId req = do
+  -- Other staff (the city manager) may add photos, as ParkWise lets anyone upload evidence, but cannot move the towing on.
+  let mayAddPhotos = caller == TA.CallerStaff && isNothing req.status
+  unless (Just requestorId `elem` [recovery.agentId, recovery.assignedBy] || mayAddPhotos) $ throwError $ InvalidRequest "Only the assigned agent can update this towing"
   unless (isJust req.status || not (null req.newPhotos)) $ throwError $ InvalidRequest "Send a status, photos, or both"
   now <- getCurrentTime
   forM_ req.newPhotos $ \photo -> do
-    unless (photo.stage `elem` ["Pickup", "Yard", "Other"]) $ throwError $ InvalidRequest "stage must be Pickup, Yard or Other"
+    unless (photo.stage `elem` ["Pickup", "Yard", "ReleaseVehicle", "ReleaseId", "Other"]) $ throwError $ InvalidRequest "stage must be Pickup, Yard, ReleaseVehicle, ReleaseId or Other"
     mbMedia <- mediaFileOf photo.mediaFileId
     unless (maybe False (mediaOfPlace place.id.getId) (mbMedia >>= (.s3FilePath))) $ throwError $ InvalidRequest "Photo not found"
   let added =

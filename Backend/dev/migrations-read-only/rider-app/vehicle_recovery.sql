@@ -46,3 +46,14 @@ ALTER TABLE atlas_app.vehicle_recovery ADD COLUMN vehicle_type text ;
 ALTER TABLE atlas_app.vehicle_recovery ADD COLUMN waive_reason text ;
 ALTER TABLE atlas_app.vehicle_recovery ADD COLUMN waived_by text ;
 ALTER TABLE atlas_app.vehicle_recovery ADD PRIMARY KEY ( id);
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.vehicle_recovery ADD COLUMN agency_id text ;
+ALTER TABLE atlas_app.vehicle_recovery ADD COLUMN accepted_at timestamp with time zone ;
+
+
+------- SQL updates -------
+

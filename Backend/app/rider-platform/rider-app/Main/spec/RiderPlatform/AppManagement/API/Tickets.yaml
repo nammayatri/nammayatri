@@ -534,6 +534,10 @@ apis:
         - offset: Int
       response:
         type: TowingListResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
       migrate:
         capability: city-operations.parking_towing.read
 
@@ -558,6 +562,19 @@ apis:
       migrate:
         capability: city-operations.parking_towing.field
 
+  # The agencies the city manager can give a towing to: logins with the TOWING_AGENCY role, and whether each holds this cluster.
+  # Declared before /towing/{recoveryId} so that "agencies" is never read as a towing id.
+  - GET:
+      endpoint: /ticket/places/{placeId}/towing/agencies
+      name: GetTicketPlaceTowingAgencies
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      response:
+        type: TowingAgenciesResp
+      migrate:
+        capability: city-operations.parking_towing.dispatch
+
   - GET:
       endpoint: /ticket/places/{placeId}/towing/{recoveryId}
       name: GetTicketPlaceTowing
@@ -567,6 +584,10 @@ apis:
         recoveryId: Id VehicleRecovery
       response:
         type: TowingDetail
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
       migrate:
         capability: city-operations.parking_towing.read
 
@@ -587,6 +608,25 @@ apis:
         actorInfo: requestorId
       migrate:
         capability: city-operations.parking_towing.manage
+
+  # The city manager gives a towing to an agency, or changes its agency until the field work starts (the towing then starts over).
+  - POST:
+      endpoint: /ticket/places/{placeId}/towing/{recoveryId}/agency
+      name: PostTicketPlaceTowingAgency
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+        recoveryId: Id VehicleRecovery
+      request:
+        type: TowingAgencyReq
+      response:
+        type: TowingResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_towing.dispatch
 
   - POST:
       endpoint: /ticket/places/{placeId}/towing/media
@@ -674,7 +714,7 @@ types:
     createdAt: UTCTime
     updatedAt: UTCTime
   TowingManageAction:
-    enum: "Assign,Cancel,Pay,Release"
+    enum: "Accept,Assign,Cancel,Pay,Release"
     derive: "HttpInstance"
 
   TowingPaymentMethod:
@@ -716,11 +756,25 @@ types:
     reason: Text
     derive: "'HideSecrets"
 
+  TowingAgencyReq:
+    agencyId: Text # the dashboard person id of the agency login
+    derive: "'HideSecrets"
+
+  TowingAgencyView:
+    id: Text
+    name: Text
+    coversPlace: Bool # holds this cluster, or all clusters, explicitly
+    unrestricted: Bool # has no cluster assignment at all, so the dashboard lets it work in any cluster
+
+  TowingAgenciesResp:
+    agencies: "[TowingAgencyView]"
+
   TowingSummary:
     id: Id VehicleRecovery
     vehicleNumber: Text
     vehicleType: Maybe Text
     status: RecoveryStatus
+    agencyId: Maybe Text
     agentId: Maybe Text
     truckRegistration: Maybe Text
     destinationName: Maybe Text
@@ -789,7 +843,6 @@ types:
     destinationLat: Maybe Double
     destinationLon: Maybe Double
     assignedBy: Maybe Text
-    agencyEntityId: Maybe Text
     cancelReason: Maybe Text
     fee: TowingFeeView
     payment: TowingPaymentView

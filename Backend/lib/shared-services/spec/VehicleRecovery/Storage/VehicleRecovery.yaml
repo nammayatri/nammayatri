@@ -23,7 +23,7 @@ VehicleRecovery:
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
 
     RecoveryStatus:
-      enum: "Requested, Assigned, EnRoute, OnSite, InTransit, Delivered, Closed, Cancelled"
+      enum: "Requested, Accepted, Assigned, EnRoute, OnSite, InTransit, Delivered, Closed, Cancelled"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
 
     RecoveryPaymentStatus:
@@ -54,10 +54,11 @@ VehicleRecovery:
     destinationLat: Maybe Double
     destinationLon: Maybe Double
     status: RecoveryStatus
-    agencyEntityId: Maybe Text
+    agencyId: Maybe Text # the towing agency: the dashboard person id of its login, chosen when the towing is created or by the city manager
     assignedBy: Maybe Text
     agentId: Maybe Text
     truckRegistration: Maybe Text
+    acceptedAt: Maybe UTCTime # the agency accepted the towing
     assignedAt: Maybe UTCTime
     deliveredAt: Maybe UTCTime
     closedAt: Maybe UTCTime
