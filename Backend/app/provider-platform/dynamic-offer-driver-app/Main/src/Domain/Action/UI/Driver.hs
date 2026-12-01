@@ -246,6 +246,7 @@ import qualified Kernel.Types.APISuccess as APISuccess
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Beckn.Domain as Domain
 import qualified Kernel.Types.Documents as Documents
+import qualified Kernel.Types.Geofencing as Geofencing
 import Kernel.Types.Id
 import Kernel.Types.Predicate
 import Kernel.Types.Price
@@ -3524,64 +3525,73 @@ listScheduledBookings ::
   Maybe DTC.TripCategory ->
   Maybe LatLong ->
   Flow ScheduledBookingRes
-listScheduledBookings (personId, _, cityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc = do
+listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc = do
+  driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  driverInfo <- runInReplica $ QDriverInformation.findById personId >>= fromMaybeM DriverInfoNotFound
+  let isDriverOnline = driverInfo.mode `elem` [Just DriverInfo.ONLINE, Just DriverInfo.SILENT]
+  mbDLoc' <- case (mbDLoc, isDriverOnline) of
+    (Just dLoc, _) -> pure $ Just dLoc
+    (Nothing, True) -> getCurrentDriverLocUsingLTS driver
+    _ -> pure Nothing
+  cityId <- maybe (pure registeredCityId) findCityOfLocation mbDLoc'
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound cityId.getId)
   if transporterConfig.disableListScheduledBookingAPI
     then pure $ ScheduledBookingRes []
-    else do
-      driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
-      driverInfo <- runInReplica $ QDriverInformation.findById personId >>= fromMaybeM DriverInfoNotFound
-      let isDriverOnline = driverInfo.mode `elem` [Just DriverInfo.ONLINE, Just DriverInfo.SILENT]
-      mbDLoc' <- do
-        case (mbDLoc, isDriverOnline) of
-          (Just dLoc, _) -> pure $ Just dLoc
-          (Nothing, True) -> getCurrentDriverLocUsingLTS driver
-          _ -> pure Nothing
-      case (mbFromDay, mbToDay, mbDLoc') of
-        (Just from, Just to, Just dLoc) -> do
-          when (from > to) $ throwError (InvalidRequest "From date should be less than to date")
-          -- no commitment -> full board; at hold cap -> empty; else filter per-booking feasibility vs committed set
-          mbCommittedForBoard <-
-            if isNothing driverInfo.latestScheduledBooking && not driverInfo.onRide
-              then pure (Just [])
-              else do
-                committed <- SBOC.getDriverCommittedRides personId
-                pure $
-                  if SBOC.countActiveHolds committed >= transporterConfig.scheduledRideConfig.maxHoldsPerDriver
-                    then Nothing
-                    else Just committed
-          case mbCommittedForBoard of
-            Nothing -> pure $ ScheduledBookingRes []
-            Just committed -> do
-              mbVehicle <- QVehicle.findById personId
-              serviceTierItems <- fetchVehicleTierForDriverWithUsageRestriction AllowedVariants (Just driverInfo) mbVehicle Nothing Nothing personId cityId
-              let availableServiceTierItems = map fst $ filter (not . snd) serviceTierItems
-              let availableServiceTiers = (.serviceTierType) <$> availableServiceTierItems
-              now <- getCurrentTime
-              let driverActiveTags = LYT.getTagNameValue . Yudhishthira.removeTagExpiry <$> Yudhishthira.filterExpiredTags' now (fromMaybe [] driver.driverTag)
-                  tripCategory = maybe possibleScheduledTripCategories (: []) mbTripCategory
-                  limit = fromMaybe 10 mbLimit
-                  offset = fromMaybe 0 mbOffset
-                  safelimit = toInteger transporterConfig.recentScheduledBookingsSafeLimit
-              scheduledBookings <- getReachableScheduledBookingsInPickupOrder from cityId availableServiceTiers dLoc transporterConfig tripCategory safelimit
-              visibleBookings <- filterBookingsByVisibilityStages driver transporterConfig now driverActiveTags dLoc (catMaybes scheduledBookings)
-              stageVisibleBookings <- filterBookingsByPassengerLuggage (mbVehicle >>= (.luggageCapacity)) availableServiceTierItems visibleBookings
-              -- Board feasibility: drop candidates that overlap the driver's already-committed intervals.
-              feasibleBookings <-
-                if null committed
-                  then pure stageVisibleBookings
-                  else do
-                    let committedIntervals = SBOC.mkCommittedIntervals now Nothing committed
-                        isBookingFeasibleForBoard scheduledBooking =
-                          either (const False) identity
-                            <$> withTryCatch "boardScheduledOverlap" (SBOC.isCandidateFeasible driver.merchantId cityId transporterConfig (SBOC.mkCandidateFromBooking scheduledBooking) committedIntervals)
-                    filterM isBookingFeasibleForBoard stageVisibleBookings
-              -- Offset and limit count the bookings that pass every filter.
-              bookings <- mapM (buildBookingAPIEntityFromBooking mbDLoc) (take (fromIntegral limit) (drop (fromIntegral offset) feasibleBookings))
-              let sortedBookings = sortBookingsByDistance (catMaybes bookings)
-              return $ ScheduledBookingRes sortedBookings
-        _ -> pure $ ScheduledBookingRes []
+    else case (mbFromDay, mbToDay, mbDLoc') of
+      (Just from, Just to, Just dLoc) -> do
+        when (from > to) $ throwError (InvalidRequest "From date should be less than to date")
+        -- no commitment -> full board; at hold cap -> empty; else filter per-booking feasibility vs committed set
+        mbCommittedForBoard <-
+          if isNothing driverInfo.latestScheduledBooking && not driverInfo.onRide
+            then pure (Just [])
+            else do
+              committed <- SBOC.getDriverCommittedRides personId
+              pure $
+                if SBOC.countActiveHolds committed >= transporterConfig.scheduledRideConfig.maxHoldsPerDriver
+                  then Nothing
+                  else Just committed
+        case mbCommittedForBoard of
+          Nothing -> pure $ ScheduledBookingRes []
+          Just committed -> do
+            mbVehicle <- QVehicle.findById personId
+            serviceTierItems <- fetchVehicleTierForDriverWithUsageRestriction AllowedVariants (Just driverInfo) mbVehicle Nothing Nothing personId cityId
+            let availableServiceTierItems = map fst $ filter (not . snd) serviceTierItems
+            let availableServiceTiers = (.serviceTierType) <$> availableServiceTierItems
+            now <- getCurrentTime
+            let driverActiveTags = LYT.getTagNameValue . Yudhishthira.removeTagExpiry <$> Yudhishthira.filterExpiredTags' now (fromMaybe [] driver.driverTag)
+                tripCategory = maybe possibleScheduledTripCategories (: []) mbTripCategory
+                limit = fromMaybe 10 mbLimit
+                offset = fromMaybe 0 mbOffset
+                safelimit = toInteger transporterConfig.recentScheduledBookingsSafeLimit
+            scheduledBookings <- getReachableScheduledBookingsInPickupOrder from cityId availableServiceTiers dLoc transporterConfig tripCategory safelimit
+            visibleBookings <- filterBookingsByVisibilityStages driver transporterConfig now driverActiveTags dLoc (catMaybes scheduledBookings)
+            stageVisibleBookings <- filterBookingsByPassengerLuggage (mbVehicle >>= (.luggageCapacity)) availableServiceTierItems visibleBookings
+            -- Board feasibility: drop candidates that overlap the driver's already-committed intervals.
+            feasibleBookings <-
+              if null committed
+                then pure stageVisibleBookings
+                else do
+                  let committedIntervals = SBOC.mkCommittedIntervals now Nothing committed
+                      isBookingFeasibleForBoard scheduledBooking =
+                        either (const False) identity
+                          <$> withTryCatch "boardScheduledOverlap" (SBOC.isCandidateFeasible driver.merchantId cityId transporterConfig (SBOC.mkCandidateFromBooking scheduledBooking) committedIntervals)
+                  filterM isBookingFeasibleForBoard stageVisibleBookings
+            -- Offset and limit count the bookings that pass every filter.
+            bookings <- mapM (buildBookingAPIEntityFromBooking mbDLoc) (take (fromIntegral limit) (drop (fromIntegral offset) feasibleBookings))
+            let sortedBookings = sortBookingsByDistance (catMaybes bookings)
+            return $ ScheduledBookingRes sortedBookings
+      _ -> pure $ ScheduledBookingRes []
   where
+    findCityOfLocation dLoc = do
+      merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantDoesNotExist merchantId.getId)
+      case merchant.geofencingConfig.origin of
+        Geofencing.Unrestricted -> pure registeredCityId
+        Geofencing.Regions _ -> do
+          nearestAndSourceCity <- withTryCatch "getNearestOperatingAndSourceCity:listScheduledBookings" $ getNearestOperatingAndSourceCity merchant dLoc
+          case nearestAndSourceCity of
+            Left _ -> pure registeredCityId
+            Right nearestSourceCity -> maybe registeredCityId (.id) <$> CQMOC.findByMerchantIdAndCity merchant.id nearestSourceCity.nearestOperatingCity.city
+
     getCurrentDriverLocUsingLTS person = do
       result <- withTryCatch "driversLocation:getCurrentDriverLocUsingLTS" $ LTF.driversLocationByCloudType [person.id] person.cloudType
       return $ case result of
@@ -3861,10 +3871,14 @@ acceptScheduledBooking ::
   Flow APISuccess
 acceptScheduledBooking (personId, merchantId, merchantOpCityId) clientId bookingId mbForcedAcceptanceMode = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist merchantOpCityId.getId)
-  -- the list-disable flag also gates assignment, so one switch turns the board feature fully off
-  when transporterConfig.disableListScheduledBookingAPI $ throwError (InvalidRequest "Scheduled booking assignment is disabled")
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantDoesNotExist merchantId.getId)
   booking <- runInReplica $ QBooking.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+  bookingCityConfig <-
+    if booking.merchantOperatingCityId == merchantOpCityId
+      then pure transporterConfig
+      else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist booking.merchantOperatingCityId.getId)
+  -- the list-disable flag also gates assignment, so one switch turns the board feature fully off
+  when bookingCityConfig.disableListScheduledBookingAPI $ throwError (InvalidRequest "Scheduled booking assignment is disabled")
   driver <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   acceptScheduledBookingWithPreFetched merchant transporterConfig booking driver clientId (Just booking) mbForcedAcceptanceMode
 
