@@ -107,6 +107,7 @@ Booking:
     parcelQuantity: Maybe Int
     initiatedAs: Maybe TripParty
     isReferredRide: Maybe Bool
+    isSpotRide: Maybe Bool
     isSafetyPlus : Bool
     # A shared-route run (trip category SharedRoute) is a booking the materialiser creates from a GTFS trip, not a rider's
     # search: the trip it materialises, its route, and the feed's integrated bpp config (the rider platform's row has the same
