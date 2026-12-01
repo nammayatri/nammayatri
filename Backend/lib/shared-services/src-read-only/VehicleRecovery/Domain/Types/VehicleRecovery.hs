@@ -15,7 +15,8 @@ import qualified Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data VehicleRecovery = VehicleRecovery
-  { agencyEntityId :: Kernel.Prelude.Maybe Data.Text.Text,
+  { acceptedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    agencyId :: Kernel.Prelude.Maybe Data.Text.Text,
     agentId :: Kernel.Prelude.Maybe Data.Text.Text,
     assignedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     assignedBy :: Kernel.Prelude.Maybe Data.Text.Text,
@@ -88,6 +89,7 @@ data RecoverySourceType
 
 data RecoveryStatus
   = Requested
+  | Accepted
   | Assigned
   | EnRoute
   | OnSite

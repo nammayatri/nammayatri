@@ -7,9 +7,10 @@
 -- read (see), manage (assign, cancel, pay, release), field (photos and field steps), waive (waive the fee).
 INSERT INTO atlas_dashboard.capability (id, domain, description, is_system, resource_type) VALUES
     ('city-operations.parking_towing.read', 'city-operations', 'See the towings of a parking cluster, with their photos and fee', false, 'TICKET_PLACE'),
-    ('city-operations.parking_towing.manage', 'city-operations', 'Assign, cancel, take payment for and release the towings of a parking cluster', false, 'TICKET_PLACE'),
+    ('city-operations.parking_towing.manage', 'city-operations', 'Accept, assign an agent to, cancel, take payment for and release the towings of a parking cluster', false, 'TICKET_PLACE'),
     ('city-operations.parking_towing.field', 'city-operations', 'Move a towing through its field steps and add photos', false, 'TICKET_PLACE'),
-    ('city-operations.parking_towing.waive', 'city-operations', 'Waive the fee of a towing', false, 'TICKET_PLACE')
+    ('city-operations.parking_towing.waive', 'city-operations', 'Waive the fee of a towing', false, 'TICKET_PLACE'),
+    ('city-operations.parking_towing.dispatch', 'city-operations', 'Give a towing to one of the towing agencies, or change its agency until the field work starts', false, 'TICKET_PLACE')
 ON CONFLICT (id) DO UPDATE SET resource_type = EXCLUDED.resource_type, description = EXCLUDED.description;
 
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id, resource_id_param) VALUES
@@ -21,7 +22,9 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
     ('city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWINGS_MINE', 'param:places'),
     ('city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_MEDIA', 'param:places'),
     ('city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_FIELD', 'param:places'),
-    ('city-operations.parking_towing.waive', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_WAIVE_FEE', 'param:places')
+    ('city-operations.parking_towing.waive', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_WAIVE_FEE', 'param:places'),
+    ('city-operations.parking_towing.dispatch', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWING_AGENCIES', 'param:places'),
+    ('city-operations.parking_towing.dispatch', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_AGENCY', 'param:places')
 ON CONFLICT (capability_id, server_name, endpoint_id) DO UPDATE SET resource_id_param = EXCLUDED.resource_id_param;
 
 INSERT INTO atlas_dashboard.role (id, name, dashboard_access_type, description, created_at, updated_at)
@@ -31,10 +34,11 @@ INSERT INTO atlas_dashboard.role (id, name, dashboard_access_type, description, 
 SELECT '20eece9d-433b-460b-8c04-c4582dcebdc3', 'TOWING_AGENT', 'DASHBOARD_USER', 'Moves a towing through its field steps, with photos, in the parking clusters assigned to them', now(), now()
 WHERE NOT EXISTS (SELECT 1 FROM atlas_dashboard.role WHERE name = 'TOWING_AGENT');
 
--- City manager: sees every towing, assigns, cancels, takes payment, releases and is the only one who waives a fee.
+-- City manager: sees every towing, gives a towing to an agency or changes its agency, cancels, takes payment, adds the release photos and
+-- releases, and is the only one who waives a fee. (`field` lets it add photos only: moving a towing on stays with its agent and agency.)
 INSERT INTO atlas_dashboard.role_capability (role_id, capability_id)
 SELECT r.id, c.cap FROM atlas_dashboard.role r,
-     (VALUES ('city-operations.parking_towing.read'), ('city-operations.parking_towing.manage'), ('city-operations.parking_towing.waive')) AS c(cap)
+     (VALUES ('city-operations.parking_towing.read'), ('city-operations.parking_towing.manage'), ('city-operations.parking_towing.waive'), ('city-operations.parking_towing.dispatch'), ('city-operations.parking_towing.field')) AS c(cap)
 WHERE r.name = 'PARKING_CITY_MANAGER' ON CONFLICT DO NOTHING;
 
 -- Area manager: sees the towings of their clusters.
