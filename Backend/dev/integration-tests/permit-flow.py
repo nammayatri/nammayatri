@@ -88,7 +88,8 @@ def sign_in(number):
 def picnic(travel_date, registration, licence, drive_minutes=40):
     return {
         "picnic": {
-            "leaderName": "Test Leader",
+            "leaderFirstName": "Test",
+            "leaderLastName": "Leader",
             "travelDate": travel_date,
             "departureTime": "07:30",
             "returnTime": "15:30",
@@ -103,7 +104,8 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
                 "category": "SUV_VAN",
                 "usage": "PRIVATE_USE",
                 "seatingCapacity": 7,
-                "ownerName": "Test Owner",
+                "ownerFirstName": "Test",
+                "ownerLastName": "Owner",
                 "ownerMobileNumber": mobile(),
                 "fitnessRequired": False,
                 "permitRequired": False,
@@ -111,7 +113,8 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
             },
             "challans": {"onRecord": 0, "unpaid": 0, "unpaidAmount": 0},
             "driver": {
-                "name": "Test Driver",
+                "firstName": "Test",
+                "lastName": "Driver",
                 "mobileNumber": mobile(),
                 "licenceNo": licence,
                 "licenceClass": "LMV",
@@ -121,8 +124,12 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
                 "medicallyFit": True,
                 "knowsRoute": True,
             },
-            "handymanName": None,
-            "passengerNames": ["Test Leader", "Passenger Two", "Passenger Three"],
+            "handyman": None,
+            "passengers": [
+                {"firstName": "Test", "lastName": "Leader", "age": 30, "gender": "FEMALE"},
+                {"firstName": "Passenger", "lastName": "Two", "age": 31, "gender": "MALE"},
+                {"firstName": "Passenger", "lastName": "Three", "age": 8, "gender": "OTHER"},
+            ],
         }
     }
 

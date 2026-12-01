@@ -19,7 +19,8 @@ newtype PermitDetails = PermitDetails
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
 data PicnicSummary = PicnicSummary
-  { leaderName :: Text,
+  { leaderFirstName :: Text,
+    leaderLastName :: Maybe Text,
     vehicleRegistrationNo :: Text,
     spot :: Text
   }
@@ -83,7 +84,16 @@ data PermitApplicationDetailsRes = PermitApplicationDetailsRes
     ruleFailures :: [RuleFinding],
     decision :: Maybe PermitDecisionInfo,
     history :: [PermitHistoryItem],
-    rejectionReasons :: [Text]
+    rejectionReasons :: [Text],
+    -- | How many more times the citizen may submit again after a rejection; a rejection at 0 is final.
+    resubmissionsLeft :: Int
+  }
+  deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | A rejection as the citizen sees it, without the official's name.
+data PermitRejection = PermitRejection
+  { reason :: Text,
+    rejectedAt :: UTCTime
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -114,11 +124,13 @@ instance HideSecrets PermitVerifyPassReq where
 
 data PicnicPassInfo = PicnicPassInfo
   { vehicleRegistrationNo :: Text,
-    driverName :: Text,
+    driverFirstName :: Text,
+    driverLastName :: Maybe Text,
     driverLicenceNo :: Text,
-    leaderName :: Text,
-    passengerNames :: [Text],
-    handymanName :: Maybe Text,
+    leaderFirstName :: Text,
+    leaderLastName :: Maybe Text,
+    passengers :: [PicnicPerson],
+    handyman :: Maybe PicnicPerson,
     travelDate :: Day,
     departureTime :: Text,
     returnTime :: Text,
@@ -206,11 +218,15 @@ data PermitMyApplicationRes = PermitMyApplicationRes
     details :: PermitDetails,
     documents :: [PermitDocumentInfo],
     requiredDocuments :: [PermitDocumentType],
-    -- | For a draft: everything that currently stops submission. Otherwise empty.
+    -- | For a draft, or a rejected application that can be submitted again: everything that
+    -- currently stops submission. Otherwise empty.
     ruleFailures :: [RuleFinding],
     decisionReason :: Maybe Text,
     decidedAt :: Maybe UTCTime,
-    editable :: Bool
+    editable :: Bool,
+    -- | Every rejection, oldest first.
+    rejections :: [PermitRejection],
+    resubmissionsLeft :: Int
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 

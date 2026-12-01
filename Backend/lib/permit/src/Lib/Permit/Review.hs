@@ -34,10 +34,10 @@ import Lib.Permit.Domain.Types.PermitApplication
 import Lib.Permit.Domain.Types.PermitApplicationDocument
 import Lib.Permit.Domain.Types.PermitApplicationEvent
 import qualified Lib.Permit.Domain.Types.PermitConfig as Fields
+import qualified Lib.Permit.History as History
 import qualified Lib.Permit.Picnic.Rules as Picnic
 import Lib.Permit.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Permit.Storage.Queries.PermitApplication as QApplication
-import qualified Lib.Permit.Storage.Queries.PermitApplicationEvent as QEvent
 import qualified Lib.Permit.Storage.Queries.PermitApplicationExtra as QApplicationExtra
 import Lib.Permit.Store
 import Lib.Permit.Types
@@ -107,7 +107,7 @@ openForReview scope official application
         current <- findReviewable scope application.id
         openedMeanwhile <- wasOpenedForReview current.id
         when (current.status == SUBMITTED && not openedMeanwhile) $
-          recordEvent current.id OFFICIAL official.officialId (Just official.officialName) reviewOpenedAction Nothing
+          recordEvent current.id OFFICIAL official.officialId (Just official.officialName) History.reviewOpenedAction Nothing
         pure current
 
 getForReview :: (BeamFlow m r, EncFlow m r, MonadMask m) => Scope -> Official -> Id PermitApplication -> m PermitApplicationDetailsRes
@@ -115,7 +115,7 @@ getForReview scope official applicationId = do
   application <- findReviewable scope applicationId >>= openForReview scope official
   (_, details) <- loadDetails application
   documents <- findDocuments applicationId
-  events <- QEvent.findAllByApplicationId Nothing Nothing applicationId
+  events <- findEvents applicationId
   now <- getCurrentTime
   let failures = case application.permitType of
         PICNIC
@@ -154,7 +154,8 @@ getForReview scope official applicationId = do
                   }
             )
             events,
-        rejectionReasons = scope.settings.config.rejectionReasons
+        rejectionReasons = scope.settings.config.rejectionReasons,
+        resubmissionsLeft = History.resubmissionsLeft scope.settings.config.maxResubmissions events
       }
 
 getDocument ::
@@ -218,7 +219,7 @@ decide level scope official applicationId req = do
           decidedAt = Just now,
           qrToken = qrToken
         }
-    recordEvent applicationId OFFICIAL official.officialId (Just official.officialName) (if req.approve then "APPROVED" else "REJECTED") (Just reason)
+    recordEvent applicationId OFFICIAL official.officialId (Just official.officialName) (if req.approve then "APPROVED" else History.rejectedAction) (Just reason)
   pure Success
 
 verifyPass :: (BeamFlow m r, EncFlow m r) => Scope -> Official -> PermitVerifyPassReq -> m PermitVerifyPassRes

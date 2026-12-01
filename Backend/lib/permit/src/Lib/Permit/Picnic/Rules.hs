@@ -86,6 +86,14 @@ cleanText = T.unwords . T.words . T.map (straight . spaced) . T.filter visible
     straight c = if c `elem` ['\x2019', '\x2018', '\x02BC'] then '\'' else c
     visible c = Char.isSpace c || not (Char.isControl c || Char.generalCategory c == Char.Format)
 
+-- | Cleaned text, or Nothing when nothing is left of it.
+cleanOptional :: Maybe Text -> Maybe Text
+cleanOptional = mfilter (not . T.null) . fmap cleanText
+
+-- | First and last name as one cleaned text.
+fullName :: Text -> Maybe Text -> Text
+fullName given mbLast = cleanText (T.unwords (given : maybeToList mbLast))
+
 data Run = Run (Char -> Bool) Int Int
 
 matchesRuns :: [Run] -> Text -> Bool
@@ -131,11 +139,11 @@ withLetter shortest allowed value = madeOf shortest allowed value && hasLetter v
 checkForm :: UTCTime -> PicnicDetails -> [RuleFinding]
 checkForm now details =
   concat
-    [ name "Group leader name" details.leaderName,
+    [ personName "Group leader" details.leaderFirstName details.leaderLastName,
       [ invalid ("List the group leader, " <> leader <> ", as a passenger, or change the leader's name.")
         | not (T.null leader),
-          not (null details.passengerNames),
-          T.toCaseFold leader `notElem` map (T.toCaseFold . cleanText) details.passengerNames
+          not (null details.passengers),
+          T.toCaseFold leader `notElem` map (\person -> T.toCaseFold (fullName person.firstName person.lastName)) details.passengers
       ],
       place "Starting point" details.startPoint,
       textField "Destination district" 80 (madeOf 3 districtChar) "Enter the district name, like Kamrup Metropolitan." details.destinationDistrict,
@@ -143,8 +151,9 @@ checkForm now details =
       route "Route to the spot" details.routeOut,
       route "Return route" details.routeBack,
       identifier "Vehicle registration number" registrationProblem details.vehicle.registrationNo,
-      textField "Vehicle owner name" 80 (withLetter 2 ownerChar) "Enter the owner's name as on the RC." details.vehicle.ownerName,
-      name "Driver name" details.driver.name,
+      ownerName (withLetter 1 ownerChar) details.vehicle.ownerFirstName,
+      maybe (required "Vehicle owner last name") (ownerName (madeOf 1 ownerChar)) (cleanOptional details.vehicle.ownerLastName),
+      personName "Driver" details.driver.firstName details.driver.lastName,
       identifier "Driving licence number" (licenceProblem currentYear) details.driver.licenceNo,
       licenceClass,
       mobile "Vehicle owner mobile" details.vehicle.ownerMobileNumber,
@@ -165,18 +174,18 @@ checkForm now details =
           details.challans.unpaid > details.challans.onRecord
       ],
       unpaidAmount,
-      [invalid "List every passenger, including the group leader." | null details.passengerNames],
-      [ invalid ("Remove " <> show (length details.passengerNames - maxListedPassengers) <> " names: you can list up to " <> show maxListedPassengers <> " passengers.")
-        | length details.passengerNames > maxListedPassengers
+      [invalid "List every passenger, including the group leader." | null details.passengers],
+      [ invalid ("Remove " <> show (length details.passengers - maxListedPassengers) <> " names: you can list up to " <> show maxListedPassengers <> " passengers.")
+        | length details.passengers > maxListedPassengers
       ],
-      concat (zipWith (\index -> name ("Passenger " <> show index <> " name")) [1 :: Int ..] (take maxListedPassengers details.passengerNames)),
-      maybe [] (name "Handyman name") details.handymanName
+      concat (zipWith (\index -> traveller ("Passenger " <> show index)) [1 :: Int ..] (take maxListedPassengers details.passengers)),
+      maybe [] (traveller "Handyman") details.handyman
     ]
   where
     invalid = codeFinding "FORM_INVALID" "FORM"
     today = istDay now
     (currentYear, _, _) = toGregorian today
-    leader = cleanText details.leaderName
+    leader = fullName details.leaderFirstName details.leaderLastName
     outside low high value = value < low || value > high
     oneOf :: String -> Char -> Bool
     oneOf = flip elem
@@ -186,16 +195,31 @@ checkForm now details =
     classChar c = isLetterOrMark c || anyDigit c || oneOf " -()/" c
     anyDigit c = Char.generalCategory c == Char.DecimalNumber
     required label = [invalid (label <> " is required.")]
-    textField label longest wellFormed message = sizedField label longest wellFormed message message
-    sizedField label longest wellFormed message tooLong raw
+    textField label longest wellFormed message raw
       | T.null value = required label
-      | T.length value > longest = [invalid tooLong]
-      | not (wellFormed value) = [invalid message]
+      | T.length value > longest || not (wellFormed value) = [invalid message]
       | otherwise = []
       where
         value = cleanText raw
-    name label =
-      sizedField label 80 (withLetter 2 nameChar) (label <> ": Enter a name using letters only, like Ananya Das.") (label <> ": Name must be 80 characters or fewer.")
+    personName label given mbLast =
+      namePart label "Enter the first name using letters only, like Ananya." given
+        <> maybe (required (label <> " last name")) (namePart label "Enter the last name using letters only, like Das.") (cleanOptional mbLast)
+    namePart label message raw
+      | T.length value > 80 = [invalid (label <> ": Name must be 80 characters or fewer.")]
+      | not (withLetter 1 nameChar value) = [invalid (label <> ": " <> message)]
+      | otherwise = []
+      where
+        value = cleanText raw
+    ownerName wellFormed raw = [invalid "Enter the owner's name as on the RC." | T.length value > 80 || not (wellFormed value)]
+      where
+        value = cleanText raw
+    traveller :: Text -> PicnicPerson -> [RuleFinding]
+    traveller label person =
+      concat
+        [ personName label person.firstName person.lastName,
+          [invalid (label <> ": Enter the age in whole years, from 0 to 120.") | maybe True (outside 0 120) person.age],
+          [invalid (label <> ": Choose the gender.") | isNothing person.gender]
+        ]
     place label = textField label 200 (withLetter 3 (const True)) (label <> ": Enter the place name, like Ganeshguri, Guwahati.")
     route label = textField label 600 (withLetter 5 (const True)) (label <> ": Describe the route, like Guwahati - Boko - Chandubi.")
     registrationProblem value
@@ -225,7 +249,8 @@ checkForm now details =
 normaliseDetails :: PicnicDetails -> PicnicDetails
 normaliseDetails PicnicDetails {..} =
   PicnicDetails
-    { leaderName = cleanText leaderName,
+    { leaderFirstName = cleanText leaderFirstName,
+      leaderLastName = cleanOptional leaderLastName,
       startPoint = cleanText startPoint,
       destinationDistrict = cleanText destinationDistrict,
       spot = cleanText spot,
@@ -233,42 +258,48 @@ normaliseDetails PicnicDetails {..} =
       routeBack = cleanText routeBack,
       vehicle = normaliseVehicle vehicle,
       driver = normaliseDriver driver,
-      handymanName = handymanName >>= \helper -> let cleaned = cleanText helper in if T.null cleaned then Nothing else Just cleaned,
-      passengerNames = map cleanText passengerNames,
+      handyman = mfilter isFilledIn (normalisePerson <$> handyman),
+      passengers = map normalisePerson passengers,
       ..
     }
   where
-    normaliseVehicle PicnicVehicle {registrationNo = vehicleNo, ownerName = owner, ..} =
-      PicnicVehicle {registrationNo = cleanText vehicleNo, ownerName = cleanText owner, ..}
-    normaliseDriver PicnicDriver {name = driverName, licenceNo = licence, licenceClass = chosenClass, ..} =
-      PicnicDriver {name = cleanText driverName, licenceNo = cleanText licence, licenceClass = cleanText chosenClass, ..}
+    normalisePerson PicnicPerson {firstName = given, lastName = mbLast, ..} =
+      PicnicPerson {firstName = cleanText given, lastName = cleanOptional mbLast, ..}
+    isFilledIn :: PicnicPerson -> Bool
+    isFilledIn person = not (T.null person.firstName) || isJust person.lastName || isJust person.age || isJust person.gender
+    normaliseVehicle PicnicVehicle {registrationNo = vehicleNo, ownerFirstName = given, ownerLastName = mbLast, ..} =
+      PicnicVehicle {registrationNo = cleanText vehicleNo, ownerFirstName = cleanText given, ownerLastName = cleanOptional mbLast, ..}
+    normaliseDriver PicnicDriver {firstName = given, lastName = mbLast, licenceNo = licence, licenceClass = chosenClass, ..} =
+      PicnicDriver {firstName = cleanText given, lastName = cleanOptional mbLast, licenceNo = cleanText licence, licenceClass = cleanText chosenClass, ..}
 
 -- | The most names a form can carry. The district's own limit is a rule.
 maxListedPassengers :: Int
 maxListedPassengers = 200
 
-verdictAt :: PermitRuleStage -> PermitSettings -> UTCTime -> PicnicDetails -> Verdict
-verdictAt stage settings now details = evaluateRules stage settings.rules (tripFacts now details)
+verdictAt :: PermitRuleStage -> PermitSettings -> UTCTime -> UTCTime -> PicnicDetails -> Verdict
+verdictAt stage settings appliedAt now details = evaluateRules stage settings.rules (tripFacts appliedAt now details)
 
 -- | The level a matching ESCALATE rule names, else STANDARD.
 approvalLevelFor :: PermitSettings -> UTCTime -> PicnicDetails -> ApprovalLevel
-approvalLevelFor settings now details = fromMaybe STANDARD (verdictAt SUBMIT settings now details).escalateTo
+approvalLevelFor settings now details = fromMaybe STANDARD (verdictAt SUBMIT settings now now details).escalateTo
 
 requiredDocuments :: PermitSettings -> UTCTime -> PicnicDetails -> [PermitDocumentType]
-requiredDocuments settings now details = Config.requiredDocuments settings (verdictAt SUBMIT settings now details).extraDocuments
+requiredDocuments settings now details = Config.requiredDocuments settings (verdictAt SUBMIT settings now now details).extraDocuments
 
-findingsAt :: PermitRuleStage -> PermitSettings -> UTCTime -> PicnicDetails -> [DocumentFact] -> [RuleFinding]
-findingsAt stage settings now details facts =
+findingsAt :: PermitRuleStage -> PermitSettings -> UTCTime -> UTCTime -> PicnicDetails -> [DocumentFact] -> [RuleFinding]
+findingsAt stage settings appliedAt now details facts =
   verdict.blocks <> Config.checkDocuments settings (Config.requiredDocuments settings verdict.extraDocuments) details.travelDate facts
   where
-    verdict = verdictAt stage settings now details
+    verdict = verdictAt stage settings appliedAt now details
 
-checkSubmission :: PermitSettings -> UTCTime -> PicnicDetails -> [DocumentFact] -> [RuleFinding]
-checkSubmission settings now details facts = checkForm now details <> findingsAt SUBMIT settings now details facts
+-- | Notice is counted from 'appliedAt': now, or after a rejection, when the travel date was
+-- first accepted. Everything else is checked as it stands now.
+checkSubmission :: PermitSettings -> UTCTime -> UTCTime -> PicnicDetails -> [DocumentFact] -> [RuleFinding]
+checkSubmission settings appliedAt now details facts = checkForm now details <> findingsAt SUBMIT settings appliedAt now details facts
 
 -- | Checked again before approval, at the time of the decision.
 checkApproval :: PermitSettings -> UTCTime -> PicnicDetails -> [DocumentFact] -> [RuleFinding]
-checkApproval = findingsAt REVIEW
+checkApproval settings now = findingsAt REVIEW settings now now
 
 -- | Returns the colour, the reasons, and whether checks are intensified.
 evaluateScan :: PermitSettings -> UTCTime -> PermitStatus -> PicnicDetails -> Bool -> (ScanResult, [RuleFinding], Bool)
