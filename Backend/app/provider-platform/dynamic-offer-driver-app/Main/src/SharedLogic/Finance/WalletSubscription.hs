@@ -20,10 +20,10 @@ module SharedLogic.Finance.WalletSubscription
   ( WalletDebitKind (..),
     walletCollectedBy,
     walletReferenceSubscriptionFee,
-    walletReferenceSubscriptionGST,
+    walletReferenceSubscriptionTax,
     walletReferenceSubscriptionPenalty,
     walletReferenceMigratedDues,
-    walletReferenceMigratedDuesGST,
+    walletReferenceMigratedDuesTax,
     walletReferenceMigratedDuesPenalty,
     walletReferenceAutopayRecharge,
     walletReferenceLatePaymentCredit,
@@ -36,6 +36,7 @@ module SharedLogic.Finance.WalletSubscription
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified Domain.Types.DriverFee as DDF
 import qualified Domain.Types.Invoice as INV
 import qualified Domain.Types.Person as DP
@@ -65,15 +66,23 @@ data WalletDebitKind = DailySubscription | MigratedDues
 walletCollectedBy :: Text
 walletCollectedBy = "WALLET"
 
-walletReferenceSubscriptionFee, walletReferenceSubscriptionGST, walletReferenceSubscriptionPenalty :: Text
+walletReferenceSubscriptionFee, walletReferenceSubscriptionPenalty :: Text
 walletReferenceSubscriptionFee = "WalletSubscriptionFee"
-walletReferenceSubscriptionGST = "WalletSubscriptionGST"
 walletReferenceSubscriptionPenalty = "WalletSubscriptionPenalty"
 
-walletReferenceMigratedDues, walletReferenceMigratedDuesGST, walletReferenceMigratedDuesPenalty :: Text
+walletReferenceSubscriptionTax :: Tax.Regime -> Text
+walletReferenceSubscriptionTax taxRegime = case taxRegime of
+  Tax.VAT -> "WalletSubscriptionVAT"
+  Tax.GST -> "WalletSubscriptionGST"
+
+walletReferenceMigratedDues, walletReferenceMigratedDuesPenalty :: Text
 walletReferenceMigratedDues = "WalletMigratedDues"
-walletReferenceMigratedDuesGST = "WalletMigratedDuesGST"
 walletReferenceMigratedDuesPenalty = "WalletMigratedDuesPenalty"
+
+walletReferenceMigratedDuesTax :: Tax.Regime -> Text
+walletReferenceMigratedDuesTax taxRegime = case taxRegime of
+  Tax.VAT -> "WalletMigratedDuesVAT"
+  Tax.GST -> "WalletMigratedDuesGST"
 
 walletReferenceAutopayRecharge, walletReferenceLatePaymentCredit :: Text
 walletReferenceAutopayRecharge = "WalletAutopayRecharge"
@@ -83,10 +92,10 @@ walletReferenceLatePaymentCredit = "WalletLatePaymentCredit"
 walletReferenceBehaviourPenalty :: Text
 walletReferenceBehaviourPenalty = "WalletBehaviourPenalty"
 
-referenceTypes :: WalletDebitKind -> (Text, Text, Text)
-referenceTypes = \case
-  DailySubscription -> (walletReferenceSubscriptionFee, walletReferenceSubscriptionGST, walletReferenceSubscriptionPenalty)
-  MigratedDues -> (walletReferenceMigratedDues, walletReferenceMigratedDuesGST, walletReferenceMigratedDuesPenalty)
+referenceTypes :: Tax.Regime -> WalletDebitKind -> (Text, Text, Text)
+referenceTypes taxRegime = \case
+  DailySubscription -> (walletReferenceSubscriptionFee, walletReferenceSubscriptionTax taxRegime, walletReferenceSubscriptionPenalty)
+  MigratedDues -> (walletReferenceMigratedDues, walletReferenceMigratedDuesTax taxRegime, walletReferenceMigratedDuesPenalty)
 
 -- | The three amounts a fee is debited as: its platform fee, the GST on it (cgst + sgst + govt charges)
 --   and any cancellation penalty folded onto it, in paise. The nightly run debits the fee before it is
@@ -111,16 +120,17 @@ feeDebitAmounts fee =
 --   component is judged on its own reference type, all from one read of the fee's entries.
 missingDebitComponents ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, BeamFlow m r) =>
+  Tax.Regime ->
   DDF.DriverFee ->
   m (Bool, Bool, Bool)
-missingDebitComponents fee = do
-  let (dailyFee, dailyGst, dailyPenalty) = referenceTypes DailySubscription
-      (migratedFee, migratedGst, migratedPenalty) = referenceTypes MigratedDues
+missingDebitComponents taxRegime fee = do
+  let (dailyFee, dailyTax, dailyPenalty) = referenceTypes taxRegime DailySubscription
+      (migratedFee, migratedTax, migratedPenalty) = referenceTypes taxRegime MigratedDues
   posted <- getEntriesByReferenceId fee.id.getId
   let isPosted refTypes = any (\entry -> entry.referenceType `elem` refTypes) posted
   pure
     ( not (isPosted [dailyFee, migratedFee]),
-      not (isPosted [dailyGst, migratedGst]),
+      not (isPosted [dailyTax, migratedTax]),
       not (isPosted [dailyPenalty, migratedPenalty])
     )
 
@@ -128,10 +138,12 @@ missingDebitComponents fee = do
 --   yet, or only part of it.
 walletDebitIncomplete ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, BeamFlow m r) =>
+  DTC.TransporterConfig ->
   DDF.DriverFee ->
   m Bool
-walletDebitIncomplete fee = do
-  (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents fee
+walletDebitIncomplete transporterConfig fee = do
+  let taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
+  (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents taxRegime fee
   let (feeAmount, gstAmount, penaltyAmount) = feeDebitAmounts fee
   pure $ (feeAmount > 0 && feeMissing) || (gstAmount > 0 && gstMissing) || (penaltyAmount > 0 && penaltyMissing)
 
@@ -157,20 +169,21 @@ debitDriverFeeFromWallet ::
   m ()
 debitDriverFeeFromWallet transporterConfig kind fee = do
   (counterpartyType, ownerId) <- resolveWalletOwner (cast fee.driverId)
-  let (feeRef, gstRef, penaltyRef) = referenceTypes kind
+  let taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
+      (feeRef, taxRef, penaltyRef) = referenceTypes taxRegime kind
       (feeAmount, gstAmount, penaltyAmount) = feeDebitAmounts fee
       ctx = buildDriverChargeCtx counterpartyType ownerId fee.merchantId.getId fee.merchantOperatingCityId.getId fee.currency fee.id.getId (fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck)
   withOwnerLock ownerId $ do
     -- Each component is posted only if it is not already in the ledger (under either kind), so a retry after
     -- a crash between the three transfers posts exactly what is missing and never debits twice.
-    (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents fee
+    (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents taxRegime fee
     let postFee = feeMissing && feeAmount > 0
         postGst = gstMissing && gstAmount > 0
         postPenalty = penaltyMissing && penaltyAmount > 0
     when (postFee || postGst || postPenalty) $ do
       result <- runFinance ctx $ do
         when postFee $ void $ transfer OwnerLiability SellerRevenue feeAmount feeRef Nothing
-        when postGst $ void $ transfer OwnerLiability GovtIndirect gstAmount gstRef Nothing
+        when postGst $ void $ transfer OwnerLiability GovtIndirect gstAmount taxRef Nothing
         when postPenalty $ void $ transfer OwnerLiability OwnerExpense penaltyAmount penaltyRef Nothing
       case result of
         Left err -> throwError $ InternalError ("Wallet debit failed for driver fee " <> fee.id.getId <> ": " <> show err)

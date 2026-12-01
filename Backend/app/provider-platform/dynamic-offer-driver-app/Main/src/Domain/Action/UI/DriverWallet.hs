@@ -696,10 +696,8 @@ allWalletReferences =
     walletReferencePGPayoutCharges,
     walletReferenceConnectAccountCharges,
     WalletSubscription.walletReferenceSubscriptionFee,
-    WalletSubscription.walletReferenceSubscriptionGST,
     WalletSubscription.walletReferenceSubscriptionPenalty,
     WalletSubscription.walletReferenceMigratedDues,
-    WalletSubscription.walletReferenceMigratedDuesGST,
     WalletSubscription.walletReferenceMigratedDuesPenalty,
     WalletSubscription.walletReferenceAutopayRecharge,
     WalletSubscription.walletReferenceLatePaymentCredit,
@@ -741,7 +739,9 @@ allWalletReferences =
         walletReferenceParkingRefundTax,
         walletReferenceRideFareRefundCommissionTax,
         walletReferenceCancellationFeeRefundTax,
-        walletReferenceCancellationRefundCommissionTax
+        walletReferenceCancellationRefundCommissionTax,
+        WalletSubscription.walletReferenceSubscriptionTax,
+        WalletSubscription.walletReferenceMigratedDuesTax
       ]
 
 referenceTypeToItemName :: Bool -> Text -> Text
@@ -779,10 +779,10 @@ referenceTypeToItemName isVat storedRef
   | ref == walletReferencePGPayoutCharges = "Payout Charge"
   | ref == walletReferenceConnectAccountCharges = "Connect Account Charge"
   | ref == WalletSubscription.walletReferenceSubscriptionFee = "Subscription Fee"
-  | ref == WalletSubscription.walletReferenceSubscriptionGST = "Subscription Fee " <> taxLabel
+  | ref `elem` [WalletSubscription.walletReferenceSubscriptionTax Tax.VAT, WalletSubscription.walletReferenceSubscriptionTax Tax.GST] = "Subscription Fee " <> taxLabel
   | ref == WalletSubscription.walletReferenceSubscriptionPenalty = "Cancellation Penalty"
   | ref == WalletSubscription.walletReferenceMigratedDues = "Pending Dues"
-  | ref == WalletSubscription.walletReferenceMigratedDuesGST = "Pending Dues " <> taxLabel
+  | ref `elem` [WalletSubscription.walletReferenceMigratedDuesTax Tax.VAT, WalletSubscription.walletReferenceMigratedDuesTax Tax.GST] = "Pending Dues " <> taxLabel
   | ref == WalletSubscription.walletReferenceMigratedDuesPenalty = "Pending Cancellation Penalty"
   | ref == WalletSubscription.walletReferenceAutopayRecharge = "Wallet Recharge (Autopay)"
   | ref == WalletSubscription.walletReferenceLatePaymentCredit = "Late Payment Credited"
