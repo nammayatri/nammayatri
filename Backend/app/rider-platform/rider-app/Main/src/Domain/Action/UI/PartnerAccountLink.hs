@@ -77,11 +77,13 @@ import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.PartnerOrgConfig as CQPOC
 import Storage.ConfigPilot.Config.MerchantConfig (MerchantConfigDimensions (..))
+import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.PartnerOrganizationExtra as QPO
 import qualified Storage.Queries.Person as Person
 import qualified Storage.Queries.RegistrationToken as RegistrationToken
 import Tools.Auth (authTokenCacheKey, verifyPartnerOrganization)
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 ---------------------------------------------------------------------------------------
 -- Pending state (Redis)
@@ -319,6 +321,8 @@ sendOtpFor cfg st = do
   mocId <- defaultCityId merchant
   -- The app's per-number OTP limits apply here too.
   merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing
+  -- The city's SMS country-code restriction applies here too; sendOTP enforces it.
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist $ "merchantOperatingCityId:- " <> mocId.getId)
   phoneHash <- phoneHashText st.mobileNumber
   mbResetSeconds <- SMC.checkAuthLimitExceededByPhone merchantConfigs phoneHash
   whenJust mbResetSeconds $ \resetSeconds -> throwError (HitsLimitError resetSeconds)
@@ -326,8 +330,9 @@ sendOtpFor cfg st = do
   smsCfg <- asks (.smsCfg)
   -- A resend repeats the OTP already sent, as the app's resend does.
   otpCode <- maybe (maybe generateOTPCode pure (show <$> useFakeSms smsCfg)) pure st.otp
-  -- sendOTP uses the person id only as a log tag; a new rider has no person yet.
-  SOTP.sendOTP SOTP.SMS otpCode (Id $ "account-link:" <> st.requestId) merchant.id mocId (Just st.mobileCountryCode) (Just st.mobileNumber) Nothing Nothing Nothing
+  -- sendOTP uses the person id only as a log tag; a new rider has no person yet, so the
+  -- message also goes in the default language.
+  SOTP.sendOTP SOTP.SMS otpCode (Id $ "account-link:" <> st.requestId) merchant.id mocId Nothing (Just st.mobileCountryCode) (Just st.mobileNumber) Nothing Nothing riderConfig.smsOtpAllowedCountryCodes Nothing
   pure (st :: LinkState) {otp = Just otpCode, otpSends = st.otpSends + 1}
 
 toPageInfo :: LinkState -> Flow API.LinkPageInfo
