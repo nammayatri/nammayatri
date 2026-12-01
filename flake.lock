@@ -6428,11 +6428,11 @@
         "prometheus-haskell": "prometheus-haskell_2"
       },
       "locked": {
-        "lastModified": 1796205785,
-        "narHash": "sha256-/KZYM+LAzzhRHoSGLtRLd0ZA42DZXVrRU9NxbQP6+3k=",
+        "lastModified": 1796209982,
+        "narHash": "sha256-5sbzaQsKVt3E4q3f8xPSVZ7eBIK1EZar/eJ8JeOy1u0=",
         "owner": "nammayatri",
         "repo": "shared-kernel",
-        "rev": "af07a6fb06a5b0d35c7bb008e00fdbf12224a67f",
+        "rev": "1dae3daee4c7c2418b456484a7e195589cb341f4",
         "type": "github"
       },
       "original": {
