@@ -349,6 +349,10 @@ notifyOnRideSearchExpired searchReq = do
   person <- Person.findById searchReq.riderId
   mbJourneyLeg <- QJourneyLeg.findByLegSearchId (Just searchReq.id.getId)
   whenJust (mbJourneyLeg >>= (.legPricingId)) $ QEstimate.updateStatus DEstimate.RIDE_SEARCH_EXPIRED . Id
+  estimates <- QEstimate.findAllBySRId searchRequestId
+  forM_ estimates $ \est ->
+    when (est.status `elem` [DEstimate.NEW, DEstimate.DRIVER_QUOTE_REQUESTED, DEstimate.GOT_DRIVER_QUOTE]) $
+      QEstimate.updateStatus DEstimate.RIDE_SEARCH_EXPIRED est.id
   case person of
     Just personObj -> do
       let entity = Notification.Entity Notification.SearchRequest searchRequestId.getId ()

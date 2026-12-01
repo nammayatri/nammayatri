@@ -543,7 +543,10 @@ rideAssignedReqHandler ::
   m ()
 rideAssignedReqHandler req = do
   let BookingDetails {..} = req.bookingDetails
-  unless req.bookingPrePersisted $
+  unless req.bookingPrePersisted $ do
+    mbLatestBooking <- B.runInMasterDbAndRedis $ QRB.findById req.booking.id
+    when ((mbLatestBooking <&> (.status)) == Just DRB.CANCELLED) $
+      throwError $ InvalidRequest ("Booking has already been cancelled: " <> req.booking.id.getId)
     void $ QRBE.updateBPPBookingIdAndProviderUrl req.booking.id bppBookingId req.bppUri req.bppInvoiceProviderFields
   let bppInfo = req.bppInvoiceProviderFields
       booking =
@@ -734,7 +737,11 @@ rideAssignedReqHandler req = do
       -- cache that getBookingList serves active rides from. Register it directly.
       if req'.bookingPrePersisted
         then QRB.addActiveBookingAvailableInCache booking.riderId booking.id
-        else QRB.updateStatus booking.riderId booking.id DRB.TRIP_ASSIGNED
+        else do
+          QRB.updateStatus booking.riderId booking.id DRB.TRIP_ASSIGNED
+          mbLatestAfterUpdate <- B.runInMasterDbAndRedis $ QRB.findById booking.id
+          when ((mbLatestAfterUpdate <&> (.status)) == Just DRB.CANCELLED) $
+            throwError $ InvalidRequest ("Booking has already been cancelled: " <> booking.id.getId)
       -- "find a better driver" rollout gate: rolled once per booking at assignment time and
       -- never re-rolled (Domain.Action.UI.BetterDriverSearch enforces the persisted value).
       -- Gated on the city switch too, not just the probability: this value is what the app

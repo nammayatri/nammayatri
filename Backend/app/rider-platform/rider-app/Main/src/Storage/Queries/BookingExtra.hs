@@ -143,6 +143,7 @@ updateStatus personId rbId rbStatus = do
     possibleStateTransitions =
       case rbStatus of
         CONFIRMED -> Just [NEW]
+        TRIP_ASSIGNED -> Just [NEW, CONFIRMED, AWAITING_REASSIGNMENT, REALLOCATED]
         -- TODO :: Handle other status race conditions if observed
         _ -> Nothing
 
