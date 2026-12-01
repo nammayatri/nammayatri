@@ -158,11 +158,12 @@ triggerDummyRideRequest driver merchantOperatingCityId isDashboardTrigger = do
           let dummyServiceTier = DVeh.castVariantToServiceTier vehicle.variant
           dummyServiceTierName <- CQTranslations.findTranslatedText (Just merchantOperatingCityId) (fromMaybe ENGLISH driver.language) (ServiceTier_Name dummyServiceTier) (show dummyServiceTier)
           let entityData = mkDummyNotificationEntityData (Just driver.merchantId) (Just merchantOperatingCityId) now vehicle.variant dummyServiceTierName dummyFromLocation dummyToLocation dummyShowDriverAdditions isValueAddNP transporterConfig.currency
-          notificationData <- TN.buildSendSearchRequestNotificationData merchantOperatingCityId transporterConfig.timeDiffFromUtc driver.id driver.deviceToken driver.language entityData EmptyDynamicParam Nothing
+          pushTemplate <- TN.findSearchRequestPushTemplate merchantOperatingCityId Nothing driver.language
+          let notificationData = TN.buildSendSearchRequestNotificationData pushTemplate transporterConfig.timeDiffFromUtc driver.id driver.deviceToken entityData EmptyDynamicParam
           logDebug $ "Sending dummy notification to driver:-" <> show driver.id <> ",entityData:-" <> show entityData <> ",triggeredByDashboard:-" <> show isDashboardTrigger
           let otherMerchantIds = ["840327a8-f17c-4d7c-8199-a583cfaadc5f", "7e6a2982-f8b5-4c67-b8af-bf41f1b4a2c9", "8c91f173-a0e3-4c5b-b3a1-2a58d00f29b2"] -- Array Contents are : [Dev/Master , UAT , Prod]
               fallBackCity = bool (TN.getNewMerchantOpCityId driver.clientSdkVersion merchantOperatingCityId) (TN.cityFallback driver.clientSdkVersion merchantOperatingCityId) (driver.merchantId `elem` otherMerchantIds) -- TODO: Remove this fallback once YATRI_PARTNER_APP is updated To Newer Version
-          void $ TN.sendSearchRequestToDriverNotification driver.merchantId fallBackCity driver.id notificationData
+          void $ TN.sendSearchRequestToDriverNotification driver.merchantId fallBackCity driver.id (Just driver) notificationData
           pure $ Common.DummyRideRequestRes {result = "SUCCESS", reason = Nothing}
   where
     skipWithLog skipReason mbExtra = do
