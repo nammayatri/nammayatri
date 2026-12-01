@@ -15,6 +15,7 @@ imports:
   FileType: AWS.S3
   PaymentOrder: Lib.Payment.Domain.Types.PaymentOrder
   Ride: Domain.Types.Ride
+  SupportReferences: Lib.Payment.Domain.Types.SupportReferences
 
 module: RidePayment
 types:
@@ -50,6 +51,7 @@ types:
     responseDescription: "Maybe !Text"
     refundsAmount: Maybe PriceAPIEntity
     evidence: "Maybe !Text"
+    supportReferences: Maybe SupportReferences
     createdAt: UTCTime
     updatedAt: UTCTime
   RefundRequestListResp:

@@ -11,6 +11,7 @@ import qualified Kernel.Types.Id as Id
 import Lib.Payment.Domain.Types.Common (EntityName)
 import Lib.Payment.Domain.Types.PayoutOrder (PayoutOrder)
 import Lib.Payment.Domain.Types.PayoutRequest (PayoutRequest, PayoutRequestStatus)
+import Lib.Payment.Domain.Types.SupportReferences (SupportReferences)
 
 data PayoutStatusEvent = PayoutStatusEvent
   { status :: PayoutRequestStatus,
@@ -121,6 +122,7 @@ data PayoutOrderResp = PayoutOrderResp
     retriedOrderId :: Maybe Text,
     vpa :: Maybe Text,
     payoutTime :: LocalTime,
+    supportReferences :: Maybe SupportReferences,
     createdAt :: UTCTime,
     updatedAt :: UTCTime
   }

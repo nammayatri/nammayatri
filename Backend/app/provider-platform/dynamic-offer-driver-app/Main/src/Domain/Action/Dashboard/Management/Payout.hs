@@ -72,6 +72,7 @@ import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
 import qualified Lib.Payment.Domain.Types.PayoutOrder as PayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as PayoutRequest
+import Lib.Payment.Domain.Types.SupportReferences (payoutSupportReferences)
 import qualified Lib.Payment.Payout.HoldRelease as TransferReview
 import Lib.Payment.Payout.StatusCheck (isPayoutOrderSuccess)
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
@@ -277,6 +278,7 @@ buildPayoutOrderResp merchantShortId opCity payoutOrder = do
         retriedOrderId = payoutOrder.retriedOrderId,
         vpa = payoutOrder.vpa,
         payoutTime = utcToLocalTime timeZone payoutOrder.createdAt,
+        supportReferences = Just $ payoutSupportReferences payoutOrder,
         createdAt = payoutOrder.createdAt,
         updatedAt = payoutOrder.updatedAt
       }

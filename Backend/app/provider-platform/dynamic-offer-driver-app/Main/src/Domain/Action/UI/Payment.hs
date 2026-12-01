@@ -250,6 +250,7 @@ getStatus (personId, merchantId, merchantOperatingCityId) paymentOrderId = do
         when (any ((/= DTransfer.SUCCEEDED) . (.status)) mbTransfer) $ do
           driver <- B.runInReplica $ QP.findById (cast order.personId) >>= fromMaybeM (PersonDoesNotExist order.personId.getId)
           processWalletTopupWebhook driver order Payment.CHARGED
+      paymentReferences <- DPayment.fetchPaymentSupportReferences order
       return $
         DPayment.PaymentStatus
           { orderId = order.id,
@@ -274,7 +275,8 @@ getStatus (personId, merchantId, merchantOperatingCityId) paymentOrderId = do
             validTill = order.validTill,
             paymentFulfillmentStatus = Nothing,
             domainEntityId = Nothing,
-            orderLoyaltyInfo = Nothing
+            orderLoyaltyInfo = Nothing,
+            supportReferences = Just paymentReferences
           }
     else do
       -- Check if this is a STCL membership payment order
@@ -501,7 +503,8 @@ juspayWebhookHandler merchantShortId mbOpCity mbServiceName authData value = do
                           domainEntityId = order.domainEntityId,
                           amount = order.amount,
                           validTill = order.validTill,
-                          orderLoyaltyInfo = Nothing
+                          orderLoyaltyInfo = Nothing,
+                          supportReferences = Nothing
                         }
                 DStclMembership.stclMemberShipOrderStatusHandler stclPaymentStatusResp order.id
               when (order.status /= Payment.CHARGED || order.status == transactionStatus) $ do

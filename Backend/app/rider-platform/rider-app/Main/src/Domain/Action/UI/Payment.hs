@@ -1148,7 +1148,8 @@ paytmEdcCallbackHandler req = do
                   domainEntityId = paymentOrder.domainEntityId,
                   amount = paymentOrder.amount,
                   validTill = paymentOrder.validTill,
-                  orderLoyaltyInfo = Nothing
+                  orderLoyaltyInfo = Nothing,
+                  supportReferences = Nothing
                 }
             fulfillmentHandler = mkFulfillmentHandler paymentServiceType (cast paymentOrder.merchantId) paymentOrder.id
         void $

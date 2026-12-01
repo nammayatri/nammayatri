@@ -86,6 +86,20 @@ findLatestPaidPayoutByCustomerId customerId = do
     Nothing
     <&> listToMaybe
 
+updateSettlementRefIfUnset :: BeamFlow m r => Text -> Payout.SettlementRefType -> Text -> m ()
+updateSettlementRefIfUnset settlementRef settlementRefType orderId = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.settlementRef (Just settlementRef),
+      Se.Set Beam.settlementRefType (Just settlementRefType),
+      Se.Set Beam.updatedAt now
+    ]
+    [ Se.And
+        [ Se.Is Beam.orderId $ Se.Eq orderId,
+          Se.Is Beam.settlementRef $ Se.Eq Nothing
+        ]
+    ]
+
 updatePostCreateFieldsSafely ::
   BeamFlow m r =>
   Text ->

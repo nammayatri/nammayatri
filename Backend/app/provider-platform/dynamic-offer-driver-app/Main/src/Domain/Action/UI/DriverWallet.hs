@@ -1073,7 +1073,7 @@ getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, moc
   now <- getCurrentTime
   let fromDate = fromMaybe (Data.Time.UTCTime (Data.Time.utctDay now) 0) mbFromDate
       toDate = fromMaybe now mbToDate
-  when (Data.Time.diffUTCTime toDate fromDate > fromIntegral (ledgerHistoryMaxDays * 24 * 3600)) $
+  when (Data.Time.diffUTCTime toDate fromDate > fromIntegral (ledgerHistoryMaxDays * 24 * 3600 + 3600)) $
     throwError $ LedgerHistoryRangeTooLong ledgerHistoryMaxDays
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
@@ -1418,7 +1418,8 @@ getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mb
           statusUpdatedAt = Just i.statusUpdatedAt,
           transferAmount = rounded <$> i.transferAmount,
           ledgerTransferAmount = rounded <$> i.ledgerTransferAmount,
-          merchantTopUpAmount = rounded <$> i.merchantTopUpAmount
+          merchantTopUpAmount = rounded <$> i.merchantTopUpAmount,
+          supportReferences = i.supportReferences
         }
 
 -- | When the city's automatic wallet payout will next run, for the payout history screen. Nothing

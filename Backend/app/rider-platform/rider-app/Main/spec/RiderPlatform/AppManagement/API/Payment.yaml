@@ -4,6 +4,7 @@ imports:
   Person: Domain.Types.Person
   PaymentOrder: Lib.Payment.Domain.Types.PaymentOrder
   Refunds: Lib.Payment.Domain.Types.Refunds
+  SupportReferences: Lib.Payment.Domain.Types.SupportReferences
   Summary: Dashboard.Common
   RefundStatus: Kernel.External.Payment.Interface.Types
   RefundRequestCode: Domain.Types.RefundRequest
@@ -22,6 +23,7 @@ importPackageOverrides:
   Domain.Types.FareBreakup: "rider-app"
   Lib.Payment.Domain.Types.PaymentOrder: "payment"
   Lib.Payment.Domain.Types.Refunds: "payment"
+  Lib.Payment.Domain.Types.SupportReferences: "payment"
 
 module: Payment
 # requestorId/actorInfo applied for each api by default
@@ -135,6 +137,7 @@ types:
     - evidence: "Maybe !Text"
     - refundStatus: Maybe RefundStatus
     - errorCode: "Maybe !Text"
+    - supportReferences: Maybe SupportReferences
     - createdAt: UTCTime
     - updatedAt: UTCTime
   RefundRequestRespondReq:

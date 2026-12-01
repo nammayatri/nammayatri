@@ -35,6 +35,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified "payment" Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
+import Lib.Payment.Domain.Types.SupportReferences (SupportReferences)
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.Finance.Rails as FinanceRails
@@ -118,8 +119,9 @@ mkRefundRequestInfoResp ::
   Maybe Text ->
   Maybe Kernel.External.Payment.Interface.RefundStatus ->
   Maybe Text ->
+  Maybe SupportReferences ->
   Common.RefundRequestInfoResp
-mkRefundRequestInfoResp rideId translatedDescription DRefundRequest.RefundRequest {..} evidence refundStatus errorCode =
+mkRefundRequestInfoResp rideId translatedDescription DRefundRequest.RefundRequest {..} evidence refundStatus errorCode supportReferences =
   Common.RefundRequestInfoResp
     { description = translatedDescription,
       refundsAmount = flip PriceAPIEntity currency <$> refundsAmount,

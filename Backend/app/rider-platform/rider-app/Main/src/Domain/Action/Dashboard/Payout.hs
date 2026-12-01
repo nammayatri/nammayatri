@@ -28,6 +28,7 @@ import qualified Lib.Finance.Storage.Queries.Transfer as QTransfer
 import qualified Lib.Payment.API.Payout.Types as PayoutTypes
 import qualified Lib.Payment.Domain.Types.PayoutOrder as PayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as Fields
+import Lib.Payment.Domain.Types.SupportReferences (payoutSupportReferences)
 import qualified Lib.Payment.Payout.HoldRelease as TransferReview
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPayoutRequest
@@ -96,6 +97,7 @@ buildPayoutOrderResp timeZoneDiff payoutOrder = do
         retriedOrderId = payoutOrder.retriedOrderId,
         vpa = payoutOrder.vpa,
         payoutTime = utcToLocalTime timeZone payoutOrder.createdAt,
+        supportReferences = Just $ payoutSupportReferences payoutOrder,
         createdAt = payoutOrder.createdAt,
         updatedAt = payoutOrder.updatedAt
       }

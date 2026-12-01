@@ -16,6 +16,7 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import qualified Lib.Payment.Domain.Types.PaymentOrder
+import qualified Lib.Payment.Domain.Types.SupportReferences
 import Servant
 import Tools.Auth
 
@@ -116,6 +117,7 @@ data RefundRequestResp = RefundRequestResp
     responseDescription :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rideId :: Kernel.Types.Id.Id Domain.Types.Ride.Ride,
     status :: Domain.Types.RefundRequest.RefundRequestStatus,
+    supportReferences :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.SupportReferences.SupportReferences,
     transactionAmount :: Kernel.Types.Common.PriceAPIEntity,
     updatedAt :: Kernel.Prelude.UTCTime
   }

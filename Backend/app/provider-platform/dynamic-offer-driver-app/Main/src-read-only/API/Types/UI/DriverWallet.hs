@@ -19,6 +19,7 @@ import qualified Lib.Finance.Domain.Types.LedgerEntry
 import qualified Lib.Payment.Domain.Types.Common
 import qualified Lib.Payment.Domain.Types.PaymentOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest
+import qualified Lib.Payment.Domain.Types.SupportReferences
 import Servant
 import Tools.Auth
 
@@ -48,6 +49,7 @@ data PayoutHistoryItem = PayoutHistoryItem
     payoutVpa :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     status :: Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus,
     statusUpdatedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
+    supportReferences :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.SupportReferences.SupportReferences,
     timestamp :: Data.Time.UTCTime,
     transactionId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     transferAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney

@@ -48,7 +48,9 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as DPaymentTransaction
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
+import Lib.Payment.Domain.Types.SupportReferences (SupportReferences, refundSupportReferences)
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
+import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
@@ -687,7 +689,8 @@ getPaymentRefundRequest (mbPersonId, _merchantId) rideId = do
         description <- case mbPerson of
           Just person -> refundDescriptionText person.merchantOperatingCityId person.language rr.description
           Nothing -> pure (textAsReceived rr.description)
-        pure $ mkRefundRequestResp rideId rr description evidence
+        mbRefunds <- join <$> mapM HQRefunds.findById rr.refundsId
+        pure $ mkRefundRequestResp rideId rr description evidence (refundSupportReferences <$> mbRefunds)
       pure $ API.Types.UI.RidePayment.RefundRequestListResp {refundRequests = items}
 
 -- | The description an admin- or agent-initiated refund is saved with when none is typed, and the key
@@ -766,8 +769,9 @@ mkRefundRequestResp ::
   DRefundRequest.RefundRequest ->
   TranslatedText ->
   Maybe Text ->
+  Maybe SupportReferences ->
   API.Types.UI.RidePayment.RefundRequestResp
-mkRefundRequestResp rideId DRefundRequest.RefundRequest {..} translatedDescription evidence =
+mkRefundRequestResp rideId DRefundRequest.RefundRequest {..} translatedDescription evidence supportReferences =
   API.Types.UI.RidePayment.RefundRequestResp
     { rideId = rideId,
       description = translatedDescription,
@@ -779,7 +783,7 @@ mkRefundRequestResp rideId DRefundRequest.RefundRequest {..} translatedDescripti
 
 data RefundRequestInfoHandler resp = RefundRequestInfoHandler
   { validateRefundRequestOwner :: DRefundRequest.RefundRequest -> Environment.Flow (),
-    mkRefundRequestInfoResp :: DRefundRequest.RefundRequest -> Maybe Text -> Maybe PaymentInterface.RefundStatus -> Maybe Text -> resp,
+    mkRefundRequestInfoResp :: DRefundRequest.RefundRequest -> Maybe Text -> Maybe PaymentInterface.RefundStatus -> Maybe Text -> Maybe SupportReferences -> resp,
     fetchRefunds :: Kernel.Types.Id.Id DRefunds.Refunds -> Environment.Flow (Maybe DRefunds.Refunds) -- required only for error code and status
   }
 
@@ -804,18 +808,19 @@ fetchPaymentRefundRequestInfo h refreshRefunds refundRequest = do
         booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
         mbResult <- SPayment.getRefundStatusForOrder refundRequest.merchantId refundRequest.merchantOperatingCityId booking.paymentMode refundRequest.orderId refundRequest.refundsId
         case mbResult of
-          Nothing -> pure $ h.mkRefundRequestInfoResp refundRequest evidence Nothing Nothing
+          Nothing -> pure $ h.mkRefundRequestInfoResp refundRequest evidence Nothing Nothing Nothing
           Just result -> do
             let updStatus = SPayment.refundStatusToRequestStatus result.status
                 refundId = Kernel.Types.Id.Id result.refundId
             processRefundResult refundRequest updStatus (Just refundId)
             let updRefundRequest = refundRequest{DRefundRequest.refundsId = Just refundId, DRefundRequest.status = updStatus}
-            pure $ h.mkRefundRequestInfoResp updRefundRequest evidence (Just result.status) result.errorCode
+            mbRefunds <- h.fetchRefunds refundId
+            pure $ h.mkRefundRequestInfoResp updRefundRequest evidence (Just result.status) result.errorCode (refundSupportReferences <$> mbRefunds)
       else do
         mbRefunds <- case refundRequest.refundsId of
           Just refundsId -> h.fetchRefunds refundsId
           Nothing -> pure Nothing
-        pure $ h.mkRefundRequestInfoResp refundRequest evidence (mbRefunds <&> (.status)) (mbRefunds >>= (.errorCode))
+        pure $ h.mkRefundRequestInfoResp refundRequest evidence (mbRefunds <&> (.status)) (mbRefunds >>= (.errorCode)) (refundSupportReferences <$> mbRefunds)
 
   case eResult of
     Left () -> do

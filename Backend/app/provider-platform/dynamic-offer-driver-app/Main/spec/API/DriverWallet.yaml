@@ -15,6 +15,7 @@ imports:
   PayoutType: Lib.Payment.Domain.Types.PayoutRequest
   EntityName: Lib.Payment.Domain.Types.Common
   PaymentOrder: Lib.Payment.Domain.Types.PaymentOrder
+  SupportReferences: Lib.Payment.Domain.Types.SupportReferences
   WalletTransactionStatus: Domain.Types.WalletTransaction
   DriverAutoPayStatus: Domain.Types.DriverInformation
 
@@ -76,6 +77,7 @@ types:
     transferAmount: Maybe HighPrecMoney
     ledgerTransferAmount: Maybe HighPrecMoney
     merchantTopUpAmount: Maybe HighPrecMoney
+    supportReferences: Maybe SupportReferences
   PayoutHistoryResponse:
     totalPaidOut: HighPrecMoney
     lastPayout: Maybe PayoutHistoryItem
