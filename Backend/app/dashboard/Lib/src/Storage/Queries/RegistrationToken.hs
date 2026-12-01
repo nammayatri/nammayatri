@@ -43,6 +43,9 @@ findAllByPersonId personId =
 deleteAllByPersonId :: BeamFlow m r => Id Person -> m ()
 deleteAllByPersonId personId = deleteWithKV [Se.Is BeamRT.personId $ Se.Eq $ getId personId]
 
+deleteByToken :: BeamFlow m r => RegToken -> m ()
+deleteByToken token = deleteWithKV [Se.Is BeamRT.token $ Se.Eq token]
+
 updateEnabledStatusByPersonId :: BeamFlow m r => Id Person -> Bool -> m ()
 updateEnabledStatusByPersonId personId enabled =
   updateWithKV
