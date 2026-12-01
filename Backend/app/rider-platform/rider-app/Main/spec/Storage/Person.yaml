@@ -106,6 +106,7 @@ Person:
     falseSafetyAlarmCount : Int
     safetyCenterDisabledOnDate : Maybe UTCTime
     referredByCustomer: Maybe Text
+    referralFlaggedAsDriver: Maybe Bool
     customerReferralCode: Maybe Text
     clientSdkVersion : Maybe Version
     clientBundleVersion : Maybe Version

@@ -38,7 +38,8 @@ data ReferrerInfo = ReferrerInfo
     vehicleNumber :: Text,
     vehicleVariant :: Text,
     applicableServiceTiers :: [Text],
-    driverImage :: Maybe Text
+    driverImage :: Maybe Text,
+    customerExistsAsDriver :: Maybe Bool
   }
   deriving (Generic, FromJSON, ToSchema)
 

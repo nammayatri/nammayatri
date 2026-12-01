@@ -961,6 +961,7 @@ buildPerson req identifierType notificationToken clientBundleVersion clientSdkVe
         falseSafetyAlarmCount = 0,
         safetyCenterDisabledOnDate = Nothing,
         referredByCustomer = Nothing,
+        referralFlaggedAsDriver = Nothing,
         customerReferralCode = Nothing,
         blockedCount = Just 0,
         deviceId = Nothing,

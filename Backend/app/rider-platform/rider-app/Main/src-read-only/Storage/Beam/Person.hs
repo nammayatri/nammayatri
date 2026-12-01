@@ -105,6 +105,7 @@ data PersonT f = PersonT
     payoutVpa :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     profilePicture :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     referralCode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    referralFlaggedAsDriver :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     referredAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     referredByCustomer :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     registeredViaPartnerOrgId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
