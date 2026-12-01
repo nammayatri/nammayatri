@@ -34,11 +34,12 @@ module Domain.Action.UI.Ride.EndRide.Internal
     getMonth,
     pickedWaypointsForEditDestination,
     pickNWayPoints,
-    makeWalletRunningBalanceLockKey,
     makeSubscriptionRunningBalanceLockKey,
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import qualified BecknV2.OnDemand.Settlement as Fields
 import qualified Data.HashMap.Strict as HM
 import qualified Data.List as DL
 import qualified Data.Map as M
@@ -47,7 +48,6 @@ import Data.Time hiding (getCurrentTime, secondsToNominalDiffTime)
 import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Action.Internal.DriverMode as DDriverMode
 import qualified Domain.Action.UI.Plan as Plan
-import qualified Domain.SharedLogic.RideDiscount as RD
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.CancellationCharges as DCC
 import qualified Domain.Types.ConditionalCharges as DAC
@@ -64,18 +64,22 @@ import qualified Domain.Types.LeaderBoardConfigs as LConfig
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.MerchantPaymentMethod as Fields
+import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan
 import qualified Domain.Types.Ride as Ride
 import qualified Domain.Types.RiderDetails as RD
 import Domain.Types.SubscriptionConfig as DSC
 import qualified Domain.Types.SubscriptionPurchase as DSP
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import Domain.Types.TransporterConfig hiding (InvoiceConfig)
 import qualified Domain.Types.VehicleCategory as DVC
 import qualified Domain.Types.VehicleVariant as Variant
 import qualified Domain.Types.VendorFee as DVF
+import qualified Domain.Types.VendorSplitDetails as Fields
 import qualified Environment
-import EulerHS.Prelude hiding (elem, foldr, id, length, map, mapM_, null)
+import EulerHS.Prelude hiding (elem, foldr, id, length, map, mapM_, null, readMaybe)
 import GHC.Float (double2Int)
 import Kernel.External.Maps
 import qualified Kernel.External.Notification.FCM.Types as FCM
@@ -93,12 +97,14 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.DriverScore as DS
 import qualified Lib.DriverScore.Types as DST
-import Lib.Finance (AccountRole (..), InvoiceConfig (..), InvoiceLineItem (..), ItemType (..), LineItemDescription (..), invoice, transfer, transferPending, transferWithoutAttribution, transfer_)
+import Lib.Finance (AccountRole (..), FinanceCtx (supplierId), InvoiceConfig (..), InvoiceLineItem (..), ItemType (..), LineItemDescription (..), invoice, transfer, transferPending, transfer_, withMasterReads, withOwnerLock)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.Finance.Domain.Types.LedgerEntry (LedgerEntryMetadata (..))
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler.Environment (JobCreatorEnv)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.Scheduler.Types (SchedulerType)
@@ -110,7 +116,7 @@ import SharedLogic.Allocator
 import SharedLogic.CallBAPInternal (AppBackendBapInternal)
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.CancellationDues as SCD
-import SharedLogic.DriverFee (calculatePlatformFeeAttr)
+import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr)
 import qualified SharedLogic.DriverFyEarnings as SDFE
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverSupplyCounter as DSC
@@ -120,14 +126,16 @@ import qualified SharedLogic.FareCalculator as FC
 import SharedLogic.FarePolicy
 import qualified SharedLogic.Finance.B2CQRCode as B2CQRCode
 import SharedLogic.Finance.GstBreakdown
-import SharedLogic.Finance.PostActions (runFinance)
+import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import SharedLogic.Finance.Prepaid
+import SharedLogic.Finance.RideInvoice (markBookingInvoicesStatus)
 import qualified SharedLogic.Finance.TdsRate as STds
 import SharedLogic.Finance.Wallet
 import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
 import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.Ride (makeSubscriptionRunningBalanceLockKey, multipleRouteKey, searchRequestKey, updateOnRideStatusWithAdvancedRideCheck)
 import qualified SharedLogic.RideEvents.Publisher as RideEventsPublisher
+import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.Toll ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
@@ -155,6 +163,7 @@ import qualified Storage.Queries.SubscriptionPurchaseExtra as QSPE
 import qualified Storage.Queries.VendorFee as QVF
 import Toll.SharedLogic.TollsDetector
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Maps as Maps
 import qualified Tools.Metrics as Metrics
 import Tools.Notifications
@@ -185,10 +194,13 @@ endRideTransaction ::
     HasFlowEnv m r '["appBackendBapInternal" ::: AppBackendBapInternal],
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasField "rideEventsPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     HasKafkaProducer r,
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r,
-    CoreMetrics m
+    CoreMetrics m,
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r
   ) =>
   Id DP.Driver ->
   SRB.Booking ->
@@ -274,8 +286,8 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
                 (CallBAPInternal.UpdateCancellationFeeStatusReq {bppRideIds = bppRideIds})
       _ -> logWarning $ "Unable to update customer cancellation dues as RiderDetailsId is NULL with rideId " <> ride.id.getId
 
-  -- A wallet-subscription city runs the end-ride finance (fee accrual, wallet postings incl. GST) as an
-  -- allocator job instead of a fork. Every other city keeps the fork.
+  -- A wallet-subscription city runs the end-ride finance (fee accrual, wallet postings incl. GST) as a
+  -- retried job, so a crash after the ride is COMPLETED can't lose it. Every other city keeps the fork.
   walletSubscriptionCity <- isWalletSubscriptionCity thresholdConfig
   if walletSubscriptionCity
     then
@@ -320,14 +332,15 @@ processEndRideFinance ::
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
     LT.HasLocationService m r,
     HasShortDurationRetryCfg r c,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    PostActionsEnv r,
     HasField "blackListedJobs" r [Text],
     HasField "activeDriversListKeyShards" r Int,
     HasField "enableDriverFeeShardedFanOut" r Bool,
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r,
-    BeamFlow m r
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
+    CoreMetrics m
   ) =>
   Merchant ->
   Ride.Ride ->
@@ -360,12 +373,42 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
   allActivePrepaidPurchases <- QSPE.findAllActiveByOwnerAndServiceName ownerId ownerType PREPAID_SUBSCRIPTION mbVehicleCategory
   nowForPrepaidExpiry <- getCurrentTime
   let expiredPrepaidPurchases = filter (\p -> maybe False (<= nowForPrepaidExpiry) p.expiryDate) allActivePrepaidPurchases
-      serviceName = if not (null allActivePrepaidPurchases) then PREPAID_SUBSCRIPTION else YATRI_SUBSCRIPTION
+      liveServiceName = if not (null allActivePrepaidPurchases) then PREPAID_SUBSCRIPTION else YATRI_SUBSCRIPTION
+      routeKey = "EndRideFinanceRoute:" <> ride.id.getId
+  -- A retried job keeps the first run's route: that run's prepaid debit can exhaust the last purchase,
+  -- and a retry routed by the live purchases would then accrue a subscription fee for a prepaid ride.
+  _ <- Redis.setNxExpire routeKey (3 * 24 * 3600) liveServiceName
+  serviceName <- fromMaybe liveServiceName <$> Redis.withMasterRedis (Redis.get routeKey)
+
+  let rideTax = fromMaybe 0 newFareParams.govtCharges
+      isVat = fromMaybe False newFareParams.isVatTaxType
+  rideTaxOnFee <-
+    if rideTax == 0 || isVat || walletFinanceEnabled
+      then pure 0
+      else do
+        let forceOnline = fromMaybe False thresholdConfig.driverWalletConfig.forceOnlineLedger
+        mbPaymentMethod <- forM booking.paymentMethodId $ \paymentMethodId ->
+          CQMPM.findByIdAndMerchantOpCityId paymentMethodId booking.merchantOperatingCityId
+            >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
+        let paidOnline = forceOnline || maybe False (isOnlinePaymentInstrument . (.paymentInstrument)) mbPaymentMethod
+        pure (if paidOnline then 0 else rideTax)
 
   -- 1. Subscription Flow — route by serviceName.
   case serviceName of
     PREPAID_SUBSCRIPTION -> processEndRidePrepaidSubscription baseFare mbVehicleCategory expiredPrepaidPurchases
-    _ | thresholdConfig.subscription -> createDriverFee booking.providerId booking.merchantOperatingCityId driverId ride.fare ride.currency newFareParams driverInfo booking serviceName
+    _ | thresholdConfig.subscription -> do
+      -- createDriverFee adds this ride onto the day's ongoing fee; the marker keeps a retried
+      -- end-ride finance job from adding it twice. createDriverFee sets it right after the fee write, so a
+      -- failure in the steps after it can't re-add the ride. Check, accrual and marker run under a per-driver
+      -- lock, so two runs of the job can't both see "not accrued" and two rides can't both add onto the same
+      -- fee. The fee is a driver_fee row, not a ledger posting, so the kernel's once-per-reference posting
+      -- can't guard it.
+      let accrualKey = "DriverFeeAccrued:" <> ride.id.getId
+      Redis.withWaitAndLockRedis ("DriverFeeAccrualLock:" <> driverId.getId) 10 1000 $ do
+        -- Read from the master: the previous run's marker may not be on a replica yet.
+        alreadyAccrued <- fromMaybe False <$> Redis.withMasterRedis (Redis.get accrualKey)
+        unless alreadyAccrued $
+          createDriverFee booking.providerId booking.merchantOperatingCityId driverId ride.fare ride.currency newFareParams rideTaxOnFee driverInfo booking serviceName (Redis.setExp accrualKey True (3 * 24 * 3600))
     _ -> pure ()
 
   -- 2. Wallet Flow
@@ -444,9 +487,8 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
                 mbVC
                 >>= fromEitherM (\err -> InternalError ("Failed to debit prepaid balance: " <> show err))
             driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-            let balanceUpdateMessage = "Thank you for taking the ride. Your updated subscription balance is Rs." <> show newBalance
-                balanceUpdatedTitle = "Subscription balance updated!"
-            sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.PREPAID_BALANCE_UPDATE balanceUpdatedTitle balanceUpdateMessage driver driver.deviceToken
+            content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Prepaid_BalanceUpdated [("balance", show newBalance)] ("Subscription balance updated!", "Thank you for taking the ride. Your updated subscription balance is Rs." <> show newBalance)
+            sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.PREPAID_BALANCE_UPDATE content driver driver.deviceToken
             (contributingPurchaseIds, anyExhausted) <- checkAndMarkExhaustedSubscriptions counterpartyDriver ride.driverId.getId DSP.DRIVER mbVC
             unless (null contributingPurchaseIds) $
               QRide.updateSubscriptionPurchaseIds (Just contributingPurchaseIds) ride.id
@@ -466,9 +508,8 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
             let prepaidSubscriptionThreshold = subscriptionConfig.prepaidSubscriptionThreshold
             when (newBalance < fromMaybe 0 prepaidSubscriptionThreshold) $ do
               logInfo $ "Prepaid subscription balance is less than threshold for driver: " <> show driverId.getId
-              let unsubscribedMessage = "Your subscription balance is low. Please recharge to get rides"
-                  unsubscribedTitle = "Low Balance Alert!"
-              sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_UNSUBSCRIBED unsubscribedTitle unsubscribedMessage driver driver.deviceToken
+              lowBalanceContent <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Prepaid_LowBalance [] ("Low Balance Alert!", "Your subscription balance is low. Please recharge to get rides")
+              sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_UNSUBSCRIBED lowBalanceContent driver driver.deviceToken
             finalizeDeferredExpiry expiredPurchases ride.driverId.getId DSP.DRIVER mbVC
 
     mkRideDebitAllocationMetadata counterpartyType ownerId ownerType fare mbVC = do
@@ -530,7 +571,10 @@ createDriverWalletTransaction ::
     HasField "schedulerSetName" r Text,
     HasField "schedulerType" r SchedulerType,
     HasField "jobInfoMap" r (M.Map Text Bool),
-    HasField "blackListedJobs" r [Text]
+    HasField "blackListedJobs" r [Text],
+    PostActionsEnv r,
+    IJBeamFlow.BeamFlow m r,
+    CoreMetrics m
   ) =>
   Ride.Ride ->
   SRB.Booking ->
@@ -540,56 +584,31 @@ createDriverWalletTransaction ::
   Maybe DP.Person ->
   m ()
 createDriverWalletTransaction ride booking fareParams driverInfo transporterConfig mbDriver = do
+  mbFarePolicy <- getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
   let isVat = fromMaybe False fareParams.isVatTaxType
+      taxRegime = if isVat then Tax.VAT else Tax.GST
       totalFare = fromMaybe 0 ride.fare
-      rawTaxAmount = fromMaybe 0 fareParams.govtCharges -- GST or VAT (merged by FareCalculatorV2), pre-discount
+      taxAmount = fromMaybe 0 fareParams.govtCharges
       tollAmount = fromMaybe 0 fareParams.tollCharges
-      tollVatAmount = fromMaybe 0 fareParams.tollFareTax -- discount does NOT apply to toll, so not scaled
+      tollVatAmount = fromMaybe 0 fareParams.tollFareTax
       edcParkingCollected = SL.edcCollectsParking fareParams.fareSettlementType
       parkingAmount = if edcParkingCollected then 0 else fromMaybe 0 fareParams.parkingCharge
       parkingVatAmount = if edcParkingCollected then 0 else fromMaybe 0 fareParams.parkingChargeTax
-      commissionAmount = fromMaybe 0 (ride.commission <|> booking.commission)
-      -- Commission is stored ALV-inclusive; split only at emission (pct unset ⇒ vat 0, behaviour unchanged).
-      (commissionBaseAmount, commissionVatAmount) = splitGrossByVatPct transporterConfig.taxConfig.commissionVatPercentage commissionAmount
-      -- A past cancellation due folded into this ride's fare, commissioned at its own rate
-      -- (fare_policy.cancellation_commission_charge_config). Gross, split at emission.
-      cancellationCommissionAmount = fromMaybe 0 (ride.cancellationCommission <|> booking.cancellationCommission)
-      (cancellationCommissionBase, cancellationCommissionVat) = splitGrossByVatPct transporterConfig.taxConfig.commissionVatPercentage cancellationCommissionAmount
-      mbProjectedBreakup = FC.projectFareParamsBreakup fareParams
-      rawBaseFare = case mbProjectedBreakup of
-        Just b -> b.discountApplicableRideFareTaxExclusive + b.nonDiscountApplicableRideFareTaxExclusive
-        Nothing -> totalFare - rawTaxAmount - tollAmount - tollVatAmount - parkingAmount - parkingVatAmount - fromMaybe 0 fareParams.paymentProcessingFee - fromMaybe 0 fareParams.paymentProcessingFeeVat
+      airportFeeAmount = if edcParkingCollected then 0 else fromMaybe 0 fareParams.airportEntryFee
+      airportFeeTaxAmount = if edcParkingCollected then 0 else fromMaybe 0 fareParams.airportEntryFeeTax
+      carriedDuesTaxAmount = fromMaybe 0 fareParams.cancellationDuesTax
+      carriedDuesBaseAmount = max 0 (fromMaybe 0 fareParams.customerCancellationDues - carriedDuesTaxAmount)
+      commissionTaxPct = (.tax) <$> (mbFarePolicy >>= (.commissionTaxConfig))
+      commissionAmount = fromMaybe 0 ride.commission
+      (commissionBaseAmount, commissionVatAmount) = splitGrossByTaxPct commissionTaxPct commissionAmount
+      cancellationCommissionAmount = fromMaybe 0 ride.cancellationDuesCommission
+      cancellationCommissionVat = Tax.taxTotal ride.cancellationDuesCommissionTaxBreakup
+      cancellationCommissionBase = cancellationCommissionAmount - cancellationCommissionVat
+      rawBaseFare = totalFare - taxAmount - tollAmount - tollVatAmount - parkingAmount - parkingVatAmount - airportFeeAmount - airportFeeTaxAmount - fromMaybe 0 fareParams.customerCancellationDues - fromMaybe 0 fareParams.paymentProcessingFee - fromMaybe 0 fareParams.paymentProcessingFeeTax
       customerDiscountAmount = fromMaybe 0 ride.discountAmount
       tipAmount = fromMaybe 0 ride.tipAmount
-      -- ServiceVAT (international): platform-service VAT input credit. The base
-      -- is the driver's NET taxable earning routed through the platform,
-      -- which differs by payment mode:
-      --   * online: full pre-discount fare flows BAP → BPP → driver; base is
-      --     totalFare − commission.
-      --   * cash + discount: only the BAP-subsidised discount amount actually
-      --     flows through BPP (the rider's cash stays with the driver), so
-      --     base is customerDiscountAmount − commission.
-      --   * cash, no discount: nothing flows through BPP, so VATInput is gated
-      --     off at post time ('isOnline || discount > 0'); base is effectively 0.
-      -- taxAmount = VAT the customer actually paid (post-discount only), used
-      -- for the VATOnline ledger leg. absorbedVat = VAT share inside the
-      -- discount that BAP absorbs on the driver's behalf; posted under its
-      -- own ref so it doesn't inflate the VATOnline cash path.
-      (taxAmount, baseFare, absorbedVat) = case mbProjectedBreakup of
-        Just b ->
-          let r = RD.applyRideDiscount b customerDiscountAmount
-              newBaseFare = r.postDiscountApplicableTaxExclusive + b.nonDiscountApplicableRideFareTaxExclusive
-           in (r.postDiscountApplicableTax, newBaseFare, r.rideVatAbsorbedOnDiscount)
-        Nothing ->
-          -- Legacy GST-mode fallback: preserve exact numerical behavior
-          -- (ratio on rawTaxAmount, no V2 split).
-          let inclusive = rawBaseFare + rawTaxAmount
-              ratio
-                | customerDiscountAmount <= 0 || inclusive <= 0 = 1
-                | otherwise = toRational (max 0 (inclusive - customerDiscountAmount)) / toRational inclusive
-              postTax = fromRational (toRational rawTaxAmount * ratio)
-              vatAbsorbed = rawTaxAmount - postTax
-           in (postTax, max 0 (rawBaseFare - customerDiscountAmount), vatAbsorbed)
+      discountSubsidyAmount = min customerDiscountAmount (max 0 rawBaseFare)
+      baseFare = rawBaseFare - discountSubsidyAmount
 
   let driverOrFleetPersonId = fromMaybe ride.driverId ride.fleetOwnerId
       (holdCounterparty, holdOwnerId) = case ride.fleetOwnerId of
@@ -608,7 +627,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
   isExternalBap <- if requireBapConfirm && isCollectedByBap then not <$> CQVAN.isValueAddNP booking.bapId else pure False
   let shouldSetBapPending = requireBapConfirm && isCollectedByBap && isExternalBap
       initialSettlementStatus = if shouldSetBapPending then Just LE.EXTERNAL_PENDING else Nothing
-  Redis.withWaitAndLockRedisWithTimeout (makeWalletRunningBalanceLockKey driverOrFleetPersonId.getId) 10 10 50000 $ do
+  withOwnerLock driverOrFleetPersonId.getId $ do
     voidWalletHoldByReference holdCounterparty holdOwnerId booking.id.getId "Ride completed - replaced by actual deductions"
 
     isOnline <- do
@@ -631,17 +650,13 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
         pure (Nothing, rate)
 
     mbPanCard <- QPanCard.findByDriverId driverOrFleetPersonId
-    -- TDS base = Total Ride Fare - GST. Tolls and parking stay IN the base (they
-    -- are part of the amount paid/credited); only tax comes out. Summing the
-    -- tax-exclusive components gets that on both the GST and the VAT path, where
-    -- the tax figure differs -- see the (taxAmount, baseFare, absorbedVat) binding
-    -- above. NOTE: distinct from 'baseFare', which excludes tolls/parking and
-    -- drives the walletReferenceBaseRide ledger posting; do not conflate them.
-    let tdsBaseAmount = max 0 (baseFare + tollAmount + parkingAmount)
+    let tdsBaseAmount = max 0 (baseFare + tollAmount + parkingAmount + airportFeeAmount + carriedDuesBaseAmount)
         effectiveTdsRate = computeEffectiveTdsRate mbPanCard mbTdsRate transporterConfig.taxConfig
         fyStartMonth = transporterConfig.analyticsConfig.financialYearStartMonth
-    -- Bucket by the ride's own merchant-local date, never by "now" elsewhere.
-    rideLocalDate <- utctDay <$> getLocalCurrentTime transporterConfig.timeDiffFromUtc
+    -- Bucket by the ride's own merchant-local date (its end time), never by "now": a retried job that runs
+    -- after a quarter or FY boundary must still count the ride in its own period.
+    nowForTds <- getCurrentTime
+    let rideLocalDate = utctDay (addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) (fromMaybe nowForTds ride.tripEndTime))
     -- Threshold gating (section 194O) against FY-to-date net take home.
     -- Keyed on driverOrFleetPersonId so a fleet owner's threshold is their own;
     -- this read-decide-write must be serialised per person, hence the dedicated
@@ -652,38 +667,32 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       -- the gate's decision has to come back out of the lock. 10s expiry, 1ms retry backoff
       -- slept only while the lock is contended.
       Redis.withWaitAndLockRedis (SDFE.makeFyEarningsLockKey driverOrFleetPersonId.getId) 10 1000 $ do
-        mbPersistedFareParams <- join <$> forM ride.fareParametersId QFare.findById
+        -- Read from the master, so a retry sees the previous run's TDS stamp.
+        mbPersistedFareParams <- join <$> forM ride.fareParametersId (withMasterReads . QFare.findById)
         case mbPersistedFareParams of
           Just fp | isJust fp.tdsProcessedAt -> pure fp.tdsAmount
           _ -> do
-            fyToDate <- SDFE.getFyToDateNetEarnings driverOrFleetPersonId (financialYearOf fyStartMonth rideLocalDate)
-            let mbAmount = do
-                  rate <- effectiveTdsRate
-                  let rawAmount = tdsBaseAmount * realToFrac rate -- tdsRate is already decimal (0.01 = 1%)
-                      gatedAmount = applyThresholdBenefit transporterConfig.taxConfig (Just fyToDate) mbPanCard tdsBaseAmount rawAmount
-                  if gatedAmount > 0 then Just gatedAmount else Nothing
-            -- Net take home = TDS base - TDS. Written after the gate, since the
-            -- deduction is not known until it runs.
-            SDFE.addQuarterNetEarnings driverOrFleetPersonId fyStartMonth rideLocalDate (tdsBaseAmount - fromMaybe 0 mbAmount) (fromMaybe 0 mbAmount)
+            -- A retried job that already added this ride's earnings (but failed before the TDS stamp below)
+            -- reuses that run's amount, so the ride is counted in the FY earnings once.
+            let earningsAddedKey = "TdsEarningsAdded:" <> ride.id.getId
+            mbAddedAmount <- Redis.withMasterRedis (Redis.get earningsAddedKey)
+            mbAmount <- case mbAddedAmount of
+              Just addedAmount -> pure $ if addedAmount > 0 then Just addedAmount else Nothing
+              Nothing -> do
+                fyToDate <- SDFE.getFyToDateNetEarnings driverOrFleetPersonId (financialYearOf fyStartMonth rideLocalDate)
+                let gated = do
+                      rate <- effectiveTdsRate
+                      let rawAmount = tdsBaseAmount * realToFrac rate -- tdsRate is already decimal (0.01 = 1%)
+                          gatedAmount = applyThresholdBenefit transporterConfig.taxConfig (Just fyToDate) mbPanCard tdsBaseAmount rawAmount
+                      if gatedAmount > 0 then Just gatedAmount else Nothing
+                -- Net take home = TDS base - TDS. Written after the gate, since the
+                -- deduction is not known until it runs.
+                SDFE.addQuarterNetEarnings driverOrFleetPersonId fyStartMonth rideLocalDate (tdsBaseAmount - fromMaybe 0 gated) (fromMaybe 0 gated)
+                Redis.setExp earningsAddedKey (fromMaybe 0 gated) (3 * 24 * 3600)
+                pure gated
             processedAt <- getCurrentTime
             whenJust ride.fareParametersId $ QFare.updateTdsDeduction mbAmount effectiveTdsRate processedAt
             pure mbAmount
-
-    let serviceVatAmount =
-          case transporterConfig.taxConfig.serviceVatPercentage of
-            Just pct
-              | isVat ->
-                let baseForServiceVat =
-                      if isOnline
-                        then case mbProjectedBreakup of
-                          -- fareOnlyTotal, not the full twelve slots: the payment
-                          -- charge is a pass-through, not driver taxable earning,
-                          -- and including it would over-credit the VAT input.
-                          Just b -> RD.fareOnlyTotal b - commissionAmount
-                          Nothing -> totalFare - commissionAmount
-                        else max 0 (customerDiscountAmount - commissionAmount)
-                 in HighPrecMoney (baseForServiceVat.getHighPrecMoney * (toRational pct / 100))
-            _ -> HighPrecMoney 0.0
 
     rideGstBreakdown <-
       computeGstBreakdownForRideOwner
@@ -692,26 +701,15 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
         ride
         mbFleetInfo
         (Just driverInfo)
-        (taxAmount + absorbedVat)
+        (taxAmount + tollVatAmount + parkingVatAmount + airportFeeTaxAmount + carriedDuesTaxAmount + fromMaybe 0 fareParams.paymentProcessingFeeTax)
     ctx <- buildFinanceCtx booking ride mbDriver mbPanCard (Just driverInfo) transporterConfig isOnline initialSettlementStatus
-    let tollWithVat = tollAmount + tollVatAmount
-    let parkingWithVat = parkingAmount + parkingVatAmount
-    let mbPaymentBearer =
-          (Kernel.Prelude.readMaybe . T.unpack =<< ride.paymentChargeBearer)
-            <|> transporterConfig.driverWalletConfig.paymentChargeBearer
+    let mbPaymentBearer = (readMaybe . T.unpack =<< ride.paymentChargeBearer) <|> (booking.paymentChargeDetails <&> (.bearer))
         paymentChargeGross = fromMaybe 0 ride.paymentCharge
-        (paymentChargeAmt, paymentChargeVatAmt) =
-          splitGrossByVatPct transporterConfig.driverWalletConfig.paymentChargeVat paymentChargeGross
+        (paymentChargeAmt, paymentChargeVatAmt) = splitGrossByTaxPct ((.tax) <$> (booking.paymentChargeDetails >>= (.chargeTax))) paymentChargeGross
         customerBearsPayment = mbPaymentBearer == Just PAYMENT_CUSTOMER
-        -- The OwnerLiability -> SellerLiability deduction legs below fire for the
-        -- driver bearer as well as the customer one, so the driver funds the
-        -- gateway fee either way and their invoice must show it as a deduction.
-        driverBearsPayment = mbPaymentBearer `elem` [Just PAYMENT_CUSTOMER, Just PAYMENT_DRIVER]
-    let mkRideLineItems clubVatInclusive issuedToType =
-          let rideInclusiveLine = rawBaseFare + rawTaxAmount
-              tollInclusiveLine = tollAmount + tollVatAmount
-              parkingInclusiveLine = parkingAmount + parkingVatAmount
-              -- Tagged Fare/Tax pair: groupId pairs the two lines so the renderer
+        paymentChargeTaxRef = walletReferencePGPaymentChargesTax taxRegime
+    let rideLineItems =
+          let -- Tagged Fare/Tax pair: groupId pairs the two lines so the renderer
               -- collapses them into one main-table row.
               mkPair gId ty isExt desc descType amt =
                 if amt > 0
@@ -726,22 +724,6 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
                           isExternalCharge = isExt,
                           groupId = Just gId,
                           itemType = Just ty
-                        }
-                  else Nothing
-              -- Standalone Fare line, no Tax pair (groupId = Nothing).
-              mkStandaloneFare desc descType amt =
-                if amt > 0
-                  then
-                    Just
-                      InvoiceLineItem
-                        { description = desc,
-                          descriptionType = Just descType,
-                          quantity = 1,
-                          unitPrice = amt,
-                          lineTotal = amt,
-                          isExternalCharge = False,
-                          groupId = Nothing,
-                          itemType = Just Fare
                         }
                   else Nothing
               -- Adjustment line (Tip positive / Platform Commission negative).
@@ -762,51 +744,35 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
                         }
                   else Nothing
               rideAndTollLines =
-                if clubVatInclusive
-                  then
-                    [ mkPair "g-ride" Fare False "Ride Fare (Incl. VAT)" RideFareInclVat rideInclusiveLine,
-                      mkPair "g-toll" Fare True "Toll Fare (Incl. VAT)" TollFareInclVat tollInclusiveLine,
-                      mkPair "g-parking" Fare True "Parking Charges (Incl. VAT)" ParkingChargesInclVat parkingInclusiveLine
-                    ]
-                  else
-                    [ mkPair "g-ride" Fare False "Base Fare" BaseFare rawBaseFare,
-                      mkPair "g-ride" Tax False "Tax" RideTax rawTaxAmount,
-                      mkPair "g-toll" Fare True "Toll Charges" TollCharges tollAmount,
-                      mkPair "g-toll" Tax True "Toll Charges Tax" TollChargesTax tollVatAmount,
-                      mkPair "g-parking" Fare True "Parking Charges" ParkingCharges parkingAmount,
-                      mkPair "g-parking" Tax True "Parking Charges Tax" ParkingChargesTax parkingVatAmount
-                    ]
-              showVatInput = isVat && maybe False (fromMaybe False . (.showVatInputLineItem)) transporterConfig.invoiceConfig
+                [ mkPair "g-ride" Fare False "Ride Fare" BaseFare rawBaseFare,
+                  mkPair "g-ride" Tax False "Ride Tax" RideTax taxAmount,
+                  mkPair "g-toll" Fare True "Toll Charges" TollCharges tollAmount,
+                  mkPair "g-toll" Tax True "Toll Charges Tax" TollChargesTax tollVatAmount,
+                  mkPair "g-parking" Fare True "Parking Charges" ParkingCharges parkingAmount,
+                  mkPair "g-parking" Tax True "Parking Charges Tax" ParkingChargesTax parkingVatAmount,
+                  mkPair "g-airport" Fare True "Airport Entry Fee" AirportEntryFeeCharge airportFeeAmount,
+                  mkPair "g-airport" Tax True "Airport Entry Fee Tax" AirportEntryFeeChargeTax airportFeeTaxAmount,
+                  mkPair "g-cancel" Fare False "Customer Cancellation Fee" CustomerCancellationFee carriedDuesBaseAmount,
+                  mkPair "g-cancel" Tax False "Customer Cancellation Fee Tax" (if isVat then CancellationFeeVat else GstOnCancellationFee) carriedDuesTaxAmount
+                ]
               commonLines =
-                [ -- Customer copy mirrors the BAP rider invoice: pre-discount fare/tax
-                  -- lines above, the offer discount as a deduction here.
-                  if issuedToType == CUSTOMER then mkAdjustment "Discount" OfferDiscount (negate customerDiscountAmount) else Nothing,
-                  mkAdjustment "Tip" Tip tipAmount,
-                  if issuedToType == CUSTOMER then Nothing else mkAdjustment "Platform Commission" PlatformCommission (negate commissionBaseAmount),
-                  if issuedToType == CUSTOMER then Nothing else mkAdjustment "Commission VAT" PlatformCommissionTax (negate commissionVatAmount),
-                  if issuedToType == CUSTOMER then Nothing else mkAdjustment "Cancellation Commission" CancellationCommission (negate cancellationCommissionBase),
-                  if issuedToType == CUSTOMER then Nothing else mkAdjustment "Cancellation Commission VAT" CancellationCommissionTax (negate cancellationCommissionVat),
-                  if showVatInput then mkStandaloneFare "VAT Input" VatInput serviceVatAmount else Nothing,
-                  -- Customer copy: part of what the rider paid, so a positive Fare/Tax pair.
-                  if issuedToType == CUSTOMER && customerBearsPayment then mkPair "g-payment" Fare False "Payment Charge" PaymentCharge paymentChargeAmt else Nothing,
-                  if issuedToType == CUSTOMER && customerBearsPayment then mkPair "g-payment" Tax False "Payment Charge VAT" PaymentChargeTax paymentChargeVatAmt else Nothing,
-                  -- Supplier copy: a deduction, like commission above.
-                  if issuedToType /= CUSTOMER && driverBearsPayment then mkAdjustment "Payment Charge" PaymentCharge (negate paymentChargeAmt) else Nothing,
-                  if issuedToType /= CUSTOMER && driverBearsPayment then mkAdjustment "Payment Charge VAT" PaymentChargeTax (negate paymentChargeVatAmt) else Nothing
+                [ if customerBearsPayment then mkPair "g-payment" Fare False "Payment Charge" PaymentCharge (fromMaybe 0 fareParams.paymentProcessingFee) else Nothing,
+                  if customerBearsPayment then mkPair "g-payment" Tax False "Payment Charge VAT" PaymentChargeTax (fromMaybe 0 fareParams.paymentProcessingFeeTax) else Nothing,
+                  mkAdjustment "Discount" OfferDiscount (negate discountSubsidyAmount),
+                  mkAdjustment "Tip" Tip tipAmount
                 ]
            in catMaybes (rideAndTollLines <> commonLines)
         -- GST place of supply = the pickup State.
         mbPlaceOfSupply = gstPlaceOfSupply booking.fromLocation
-        -- CUSTOMER invoice: never club VAT into the ride/toll/parking lines —
-        -- riders get the itemised view regardless of transporter config.
-        customerInvoiceConfig =
+        rideInvoiceConfig =
           InvoiceConfig
             { invoiceType = BeckInvoice.Ride,
               issuedToType = CUSTOMER,
               issuedToId = maybe "" (.getId) booking.riderId,
               issuedToName = booking.riderName,
               issuedToAddress = booking.fromLocation.address.fullAddress,
-              lineItems = mkRideLineItems False CUSTOMER,
+              issuedById = ctx.supplierId,
+              lineItems = rideLineItems,
               gstBreakdown = rideGstBreakdown,
               referenceId = Just booking.id.getId,
               isVat = isVat,
@@ -816,45 +782,38 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
               periodStart = Nothing,
               periodEnd = Nothing
             }
-        -- DRIVER / FLEET_OWNER copy of the same Ride invoice. Honors
-        -- driverInvoiceLineItemsVatInclusive so the supplier-side invoice
-        -- can club VAT into a single inclusive line per the transporter
-        -- config. Created standalone (no extra ledger entries) so it doesn't
-        -- duplicate the indirect-tax transactions emitted for the customer
-        -- invoice's linked entries.
-        driverClubVatInclusive = maybe False (.driverInvoiceLineItemsVatInclusive) transporterConfig.invoiceConfig
-        driverInvoiceConfig =
-          InvoiceConfig
-            { invoiceType = BeckInvoice.Ride,
-              issuedToType = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER,
-              issuedToId = driverOrFleetPersonId.getId,
-              issuedToName = mbDriver <&> (.firstName),
-              issuedToAddress = Nothing,
-              lineItems = mkRideLineItems driverClubVatInclusive (if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER),
-              gstBreakdown = rideGstBreakdown,
-              referenceId = Just booking.id.getId,
-              isVat = isVat,
-              issuedToTaxNo = Nothing,
-              issuedByTaxNo = Nothing,
-              paymentMode = Just (if isOnline then "ONLINE" else "CASH"),
-              periodStart = Nothing,
-              periodEnd = Nothing
-            }
-    let taxRefOnline = if isVat then walletReferenceVATOnline else walletReferenceGSTOnline
-        taxRefCash = if isVat then walletReferenceVATCash else walletReferenceGSTCash
-        tdsRef = if isOnline then walletReferenceTDSDeductionOnline else walletReferenceTDSDeductionCash
+    let taxRef = walletReferenceRideTax taxRegime
+        tdsRef = walletReferenceTDSDeduction
     -- Uniform accounting model — same ledger entries are posted regardless of
     -- payment mode; for cash rides, the ride-earning + Tips entries are
     -- immediately reversed so the net balance lands at 0 (driver got the
     -- money from the rider directly; BPP's books didn't hold it). See the
     -- module-level table at the top of this file for the full matrix.
+    -- Retry safety (a retried end-ride finance job): the kernel posts each leg at most once (a leg already in
+    -- the ledger is returned, not posted again), so a run that stopped part way is completed and never
+    -- doubled; the invoices are created only if missing.
+    -- From the master, like the ledger once-checks: a retry must see invoices the previous run created.
+    existingRideInvoices <- withMasterReads (QFInvoice.findByReferenceId (Just booking.id.getId))
+    let existingRideInvoice = find (\inv -> inv.invoiceType == BeckInvoice.Ride && inv.status `Kernel.Prelude.notElem` [FInvoice.Voided, FInvoice.Cancelled]) existingRideInvoices
     result <- runFinance ctx $ do
       -- Ride-earning components. Online: 2-leg pass-through (BAP cash in via
       -- BuyerExternal, then credited to driver wallet). Cash: single leg
       -- BuyerControl → OwnerControl — dedicated tracking accounts so A/R and
       -- driver wallet stay untouched for cash that flowed rider → driver
       -- directly.
-      let postEarning (amt, ref) =
+      let passThroughTaxComponents =
+            [ (tollVatAmount, walletReferenceTollChargesTax taxRegime),
+              (parkingVatAmount, walletReferenceParkingChargesTax taxRegime),
+              (airportFeeTaxAmount, walletReferenceAirportEntryFeeChargesTax taxRegime)
+            ]
+          passThroughComponents =
+            filter ((> 0) . fst) $
+              [ (tollAmount, walletReferenceTollCharges),
+                (parkingAmount, walletReferenceParkingCharges),
+                (airportFeeAmount, walletReferenceAirportEntryFeeCharges)
+              ]
+                <> (if isVat then passThroughTaxComponents else [])
+          postEarning (amt, ref) =
             if isOnline
               then do
                 if shouldSetBapPending
@@ -866,83 +825,87 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
         then do
           let rideEarningComponents =
                 [ (baseFare, walletReferenceBaseRide),
-                  (taxAmount, if isOnline then taxRefOnline else taxRefCash),
-                  (tollWithVat, walletReferenceTollCharges),
-                  (parkingWithVat, walletReferenceParkingCharges)
+                  (taxAmount, taxRef)
                 ]
+                  <> passThroughComponents
           forM_ rideEarningComponents postEarning
         else do
           let rideEarningComponents =
-                [ (baseFare, walletReferenceBaseRide),
-                  (tollWithVat, walletReferenceTollCharges),
-                  (parkingWithVat, walletReferenceParkingCharges)
-                ]
+                (baseFare, walletReferenceBaseRide) : passThroughComponents
           forM_ rideEarningComponents postEarning
           -- GST tax: online → BAP routes customer's GST to govt via BPP (2-leg);
           --          cash   → driver remits cash-collected GST from wallet.
-          if isOnline
-            then do
-              if shouldSetBapPending
-                then void $ transferPending BuyerAsset BuyerExternal taxAmount taxRefOnline
-                else transfer_ BuyerAsset BuyerExternal taxAmount taxRefOnline
-              void $ transfer BuyerExternal GovtIndirect taxAmount taxRefOnline Nothing
-            else void $ transfer OwnerLiability GovtIndirect taxAmount taxRefCash Nothing
+          forM_ ((taxAmount, taxRef) : filter ((> 0) . fst) passThroughTaxComponents) $ \(govtTaxAmount, govtTaxRef) ->
+            if isOnline
+              then do
+                if shouldSetBapPending
+                  then void $ transferPending BuyerAsset BuyerExternal govtTaxAmount govtTaxRef
+                  else transfer_ BuyerAsset BuyerExternal govtTaxAmount govtTaxRef
+                void $ transfer BuyerExternal GovtIndirect govtTaxAmount govtTaxRef Nothing
+              else void $ transfer OwnerLiability GovtIndirect govtTaxAmount govtTaxRef Nothing
+      let carriedDuesTaxRef = walletReferenceCustomerCancellationTax taxRegime
+      when (carriedDuesBaseAmount > 0) $
+        if isOnline
+          then void $ transfer BuyerAsset OwnerLiability carriedDuesBaseAmount walletReferenceCustomerCancellationCharges Nothing
+          else void $ transfer BuyerControl OwnerControl carriedDuesBaseAmount walletReferenceCustomerCancellationCharges Nothing
+      when (carriedDuesTaxAmount > 0) $
+        case (isVat, isOnline) of
+          (True, True) -> void $ transfer BuyerAsset OwnerLiability carriedDuesTaxAmount carriedDuesTaxRef Nothing
+          (True, False) -> void $ transfer BuyerControl OwnerControl carriedDuesTaxAmount carriedDuesTaxRef Nothing
+          (False, True) -> void $ transfer BuyerAsset GovtIndirect carriedDuesTaxAmount carriedDuesTaxRef Nothing
+          (False, False) -> void $ transfer OwnerLiability GovtIndirect carriedDuesTaxAmount carriedDuesTaxRef Nothing
       -- TDS — driver wallet reduces in both modes (cash driver owes platform).
       whenJust mbTdsAmount $ \tdsAmount ->
         void $ transfer OwnerLiability GovtDirect tdsAmount tdsRef Nothing
-      when (isVat && serviceVatAmount > 0) $
-        void $ transferWithoutAttribution GovtExpense OwnerLiability serviceVatAmount walletReferenceVATInput
       -- BAP subsidy — BAP remits to BPP in both modes (2-leg pass-through); credits driver wallet.
-      let discountsRef = if isOnline then walletReferenceDiscountsOnline else walletReferenceDiscountsCash
-      when (customerDiscountAmount > 0) $ do
+      let discountsRef = walletReferenceDiscounts
+      when (discountSubsidyAmount > 0) $ do
         if shouldSetBapPending
-          then void $ transferPending BuyerAsset BuyerExternal customerDiscountAmount discountsRef
-          else transfer_ BuyerAsset BuyerExternal customerDiscountAmount discountsRef
-        void $ transfer BuyerExternal OwnerLiability customerDiscountAmount discountsRef Nothing
+          then void $ transferPending BuyerAsset BuyerExternal discountSubsidyAmount discountsRef
+          else transfer_ BuyerAsset BuyerExternal discountSubsidyAmount discountsRef
+        void $ transfer BuyerExternal OwnerLiability discountSubsidyAmount discountsRef Nothing
       -- Tip — online: BuyerAsset → OwnerLiability (1 leg). Cash: Control.
       when (tipAmount > 0) $
         if isOnline
           then void $ transfer BuyerAsset OwnerLiability tipAmount walletReferenceTips Nothing
           else void $ transfer BuyerControl OwnerControl tipAmount walletReferenceTips Nothing
-      invoice customerInvoiceConfig
+      if isJust existingRideInvoice then pure Nothing else invoice rideInvoiceConfig
     case result of
       Left err -> fromEitherM (\e -> InternalError ("Failed to create wallet transaction: " <> show e)) (Left err)
-      Right (mbInvoiceId, _entryIds) -> do
-        let mbInvoiceIdText = (.getId) <$> mbInvoiceId
-        QRB.updateFinanceInvoiceId booking.id mbInvoiceIdText
-        whenJust mbInvoiceId $ \invId -> do
-          QFInvoice.updatePlaceOfSupply mbPlaceOfSupply Nothing Nothing invId
-          -- B2C self-generated unsigned QR (no IRN) on the customer tax invoice.
-          B2CQRCode.generateB2CQRForInvoice transporterConfig invId
-          -- Render + store the PDF off the ride-end path, after the place-of-supply and
-          -- QR stamps above (a stored PDF is final), so ONDC on_status can attach it.
-          when (fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoicePdfS3Storage))) $
-            createJobIn @_ @'GenerateInvoicePdf (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
-              GenerateInvoicePdfJobData {invoiceId = invId.getId}
+      Right (mbPostedInvoiceId, _entryIds) -> do
+        let mbInvoiceId = mbPostedInvoiceId <|> (existingRideInvoice <&> (.id))
+        -- A newly created invoice, or a retry of a run that stopped before the booking was linked to its
+        -- invoice. The booking link is written last, so it also marks these steps as finished; the steps
+        -- themselves are safe to repeat.
+        when (isNothing existingRideInvoice || isNothing booking.financeInvoiceId) $ do
+          whenJust mbInvoiceId $ \invId -> do
+            QFInvoice.updatePlaceOfSupply mbPlaceOfSupply Nothing Nothing invId
+            -- B2C self-generated unsigned QR (no IRN) on the customer tax invoice.
+            B2CQRCode.generateB2CQRForInvoice transporterConfig invId
+            -- Render + store the PDF off the ride-end path, after the place-of-supply and
+            -- QR stamps above (a stored PDF is final), so ONDC on_status can attach it.
+            when (fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoicePdfS3Storage))) $
+              createJobIn @_ @'GenerateInvoicePdf (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
+                GenerateInvoicePdfJobData {invoiceId = invId.getId}
+          QRB.updateFinanceInvoiceId booking.id ((.getId) <$> mbInvoiceId)
 
-    -- Standalone driver / fleet-owner Ride invoice mirroring the customer
-    -- invoice. No transfers in this block → no ledger entries are linked,
-    -- so no duplicate IndirectTaxTransaction is emitted.
-    let generateDriverInvoice = maybe True (fromMaybe True . (.enableDriverInvoice)) transporterConfig.invoiceConfig
-    when generateDriverInvoice $ do
-      driverInvoiceResult <- runFinance ctx $ invoice driverInvoiceConfig
-      case driverInvoiceResult of
-        Left err -> fromEitherM (\e -> InternalError ("Failed to create driver ride invoice: " <> show e)) (Left err)
-        Right (mbDriverInvoiceId, _) -> whenJust mbDriverInvoiceId $ \invId -> QFInvoice.updatePlaceOfSupply mbPlaceOfSupply Nothing Nothing invId
+    unless (maybe False (isOnlinePaymentInstrument . (.paymentInstrument)) mbPaymentMethod) $
+      markBookingInvoicesStatus FInvoice.Paid BeckInvoice.Ride booking.id
 
     let commissionAlreadyCollectedAtBooth = SL.commissionCollectedAtBooth booking.fareSettlementType
+        existingCommissionInvoice = find (\inv -> inv.invoiceType == BeckInvoice.Commission) existingRideInvoices
     when (commissionAmount + cancellationCommissionAmount > 0) $ do
-      let commissionRef = if isOnline then walletReferenceCommissionOnline else walletReferenceCommissionCash
-          commissionVatRef = if isOnline then walletReferenceCommissionVATOnline else walletReferenceCommissionVATCash
-          onlineCommissionPaidOutDirectly = isOnline && fromMaybe False transporterConfig.driverWalletConfig.onlineCommissionPaidOutDirectly
-          shouldReverseCommissionWalletDebit = onlineCommissionPaidOutDirectly || commissionAlreadyCollectedAtBooth
+      (commissionPartyName, commissionPartyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
+      let commissionRef = walletReferenceCommission
+          commissionVatRef = walletReferenceCommissionTax taxRegime
           commissionInvoiceConfig =
             InvoiceConfig
               { invoiceType = BeckInvoice.Commission,
                 issuedToType = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER,
                 issuedToId = driverOrFleetPersonId.getId,
-                issuedToName = mbDriver <&> (.firstName),
-                issuedToAddress = Nothing,
+                issuedToName = commissionPartyName,
+                issuedToAddress = commissionPartyAddress,
+                issuedById = Nothing,
                 referenceId = Just booking.id.getId,
                 lineItems =
                   catMaybes
@@ -969,28 +932,26 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
               }
       commissionResult <- runFinance ctx $ do
         void $ transfer OwnerLiability SellerRevenue commissionBaseAmount commissionRef Nothing
-        when (commissionVatAmount > 0) $
-          void $ transfer OwnerLiability SellerRevenue commissionVatAmount commissionVatRef Nothing
-        when (cancellationCommissionBase > 0) $
-          void $ transfer OwnerLiability SellerRevenue cancellationCommissionBase walletReferenceCancellationCommission Nothing
-        when (cancellationCommissionVat > 0) $
-          void $ transfer OwnerLiability SellerRevenue cancellationCommissionVat walletReferenceCancellationCommissionVAT Nothing
-        -- Reversal mirrors every posted leg; shared refType, so the wallet still shows one summed row.
-        when shouldReverseCommissionWalletDebit $ do
-          void $ transfer SellerRevenue OwnerLiability (commissionBaseAmount + commissionVatAmount) walletReferenceDeductedAtPaymentByPlatform Nothing
-          when (cancellationCommissionBase + cancellationCommissionVat > 0) $
-            void $ transfer SellerRevenue OwnerLiability (cancellationCommissionBase + cancellationCommissionVat) walletReferenceDeductedAtPaymentByPlatform Nothing
-        invoice commissionInvoiceConfig
+        void $ transfer OwnerLiability SellerRevenue commissionVatAmount commissionVatRef Nothing
+        void $ transfer OwnerLiability SellerRevenue cancellationCommissionBase walletReferenceCancellationCommission Nothing
+        void $ transfer OwnerLiability SellerRevenue cancellationCommissionVat (walletReferenceCancellationCommissionTax taxRegime) Nothing
+        when commissionAlreadyCollectedAtBooth $
+          void $ transfer SellerRevenue OwnerLiability (commissionBaseAmount + commissionVatAmount + cancellationCommissionBase + cancellationCommissionVat) walletReferenceDeductedAtPaymentByPlatform Nothing
+        if isJust existingCommissionInvoice then pure Nothing else invoice commissionInvoiceConfig
       case commissionResult of
         Left err -> fromEitherM (\e -> InternalError ("Failed to create commission invoice: " <> show e)) (Left err)
         Right _ -> pure ()
 
     whenJust mbPaymentBearer $ \paymentBearer ->
       when (paymentChargeGross > 0) $ case paymentBearer of
-        PAYMENT_PLATFORM ->
+        PAYMENT_PLATFORM -> do
           void $
-            recordStripeChargeLedger ctx FundByPlatform paymentChargeGross walletReferencePGPaymentCharges
+            recordStripeChargeLedger ctx FundByPlatform paymentChargeAmt walletReferencePGPaymentCharges
               >>= fromEitherM (\e -> InternalError ("Failed to post PG payment charge: " <> show e))
+          when (paymentChargeVatAmt > 0) $
+            void $
+              recordStripeChargeLedger ctx FundByPlatform paymentChargeVatAmt paymentChargeTaxRef
+                >>= fromEitherM (\e -> InternalError ("Failed to post PG payment charge: " <> show e))
         _ -> do
           paymentChargeResult <- runFinance ctx $ do
             let postChargePaidByCustomer amt ref =
@@ -1002,10 +963,9 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
             when customerBearsPayment $ do
               postChargePaidByCustomer paymentChargeAmt walletReferencePaymentChargePaidByCustomer
               when (paymentChargeVatAmt > 0) $
-                postChargePaidByCustomer paymentChargeVatAmt walletReferencePaymentChargeVatPaidByCustomer
+                postChargePaidByCustomer paymentChargeVatAmt (walletReferencePaymentChargeTaxPaidByCustomer taxRegime)
             void $ transfer OwnerLiability SellerLiability paymentChargeAmt walletReferencePGPaymentCharges Nothing
-            when (paymentChargeVatAmt > 0) $
-              void $ transfer OwnerLiability SellerLiability paymentChargeVatAmt walletReferencePGPaymentChargesVAT Nothing
+            void $ transfer OwnerLiability SellerLiability paymentChargeVatAmt paymentChargeTaxRef Nothing
           case paymentChargeResult of
             Left err -> fromEitherM (\e -> InternalError ("Failed to post PG payment charge: " <> show e)) (Left err)
             Right _ -> pure ()
@@ -1065,17 +1025,18 @@ getRouteAndDistanceBetweenPoints ::
   ) =>
   Id Merchant ->
   Id DMOC.MerchantOperatingCity ->
+  Maybe Text ->
   LatLong ->
   LatLong ->
   [LatLong] ->
   Meters ->
   m ([LatLong], Meters)
-getRouteAndDistanceBetweenPoints merchantId merchantOpCityId origin destination interpolatedPoints estimatedDistance = do
+getRouteAndDistanceBetweenPoints merchantId merchantOpCityId entityId origin destination interpolatedPoints estimatedDistance = do
   -- somehow interpolated points pushed to redis in reversed order, so we need to reverse it back
   let pickedWaypoints = origin :| (pickWaypoints interpolatedPoints <> [destination])
   logTagInfo "endRide" $ "pickedWaypoints: " <> show pickedWaypoints
   routeResponse <-
-    Maps.getRoutes merchantId merchantOpCityId Nothing $
+    Maps.getRoutes merchantId merchantOpCityId entityId $
       Maps.GetRoutesReq
         { waypoints = pickedWaypoints,
           mode = Just Maps.CAR,
@@ -1172,34 +1133,48 @@ createDriverFee ::
   Maybe HighPrecMoney ->
   Currency ->
   DFare.FareParameters ->
+  HighPrecMoney ->
   DI.DriverInformation ->
   SRB.Booking ->
   ServiceNames ->
+  m () -> -- marks the ride accrued; run right after the fee and vendor-fee writes
   m ()
-createDriverFee merchantId merchantOpCityId driverId rideFare currency newFareParams driverInfo booking serviceName = do
+createDriverFee merchantId merchantOpCityId driverId rideFare currency newFareParams govtCharges driverInfo booking serviceName markAccrued = do
   unless (newFareParams.platformFeeChargesBy == DFP.None) $ do
     transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
     fleetDriverAssoc <- QFDAE.findByDriverId driverId True
     fleetOwnerInfo <- maybe (pure Nothing) (\fda -> QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) fleetDriverAssoc
     let fleetIsSubscriptionEligble = maybe True (.isEligibleForSubscription) fleetOwnerInfo
     freeTrialDaysLeft' <- getFreeTrialDaysLeft transporterConfig.freeTrialDays driverInfo
-    let govtCharges = fromMaybe 0.0 newFareParams.govtCharges
     let chargeBy = if not fleetIsSubscriptionEligble then DFP.NoCharge else newFareParams.platformFeeChargesBy
     case chargeBy of
       DFP.NoCharge -> pure ()
-      _ -> createDriverFee' transporterConfig freeTrialDaysLeft' govtCharges
+      _ -> createDriverFee' transporterConfig freeTrialDaysLeft'
   where
-    createDriverFee' transporterConfig freeTrialDaysLeft' govtCharges = do
+    createDriverFee' transporterConfig freeTrialDaysLeft' = do
+      let currentVehicleCategory = Just $ Variant.castVehicleVariantToVehicleCategory $ Variant.castServiceTierToVariant booking.vehicleServiceTier
+      -- PlanBased behaves like FixedAmount, except the charge is dropped when the driver's plan
+      -- waives special ride charges. The plan is resolved here rather than reusing mbDriverPlan
+      -- below, because that lookup consumes isSpecialZoneCharge, which this branch is what decides.
       (platformFee, cgst, sgst, isSpecialZoneCharge) <- case newFareParams.platformFeeChargesBy of
         DFP.SlabBased -> case newFareParams.fareParametersDetails of
           DFare.SlabDetails fpDetails -> return (fromMaybe 0 fpDetails.platformFee, fromMaybe 0 fpDetails.cgst, fromMaybe 0 fpDetails.sgst, True)
           _ -> return (0, 0, 0, False)
         DFP.Subscription -> return (0, 0, 0, False)
         DFP.FixedAmount -> return (fromMaybe 0.0 newFareParams.platformFee, fromMaybe 0.0 newFareParams.cgst, fromMaybe 0.0 newFareParams.sgst, True)
+        DFP.PlanBased -> do
+          let fee = fromMaybe 0.0 newFareParams.platformFee
+              feeCgst = fromMaybe 0.0 newFareParams.cgst
+              feeSgst = fromMaybe 0.0 newFareParams.sgst
+          mbPlanForWaiver <- do
+            mbDriverPlanForWaiver <- findByDriverIdWithServiceName (cast driverId) serviceName
+            getPlan mbDriverPlanForWaiver serviceName merchantOpCityId Nothing currentVehicleCategory
+          if fromMaybe False (mbPlanForWaiver >>= (.waivesSpecialRideCharges))
+            then return (0, 0, 0, False)
+            else return (fee, feeCgst, feeSgst, True)
         _ -> return (0, 0, 0, False)
       let totalDriverFee = govtCharges + platformFee + cgst + sgst
       now <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
-      let currentVehicleCategory = Just $ Variant.castVehicleVariantToVehicleCategory $ Variant.castServiceTierToVariant booking.vehicleServiceTier
       subscriptionConfig <- CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId (Just booking.configInExperimentVersions) serviceName
       let isPlanMandatoryForVariant = maybe False (\vcList -> isJust $ DL.find (\enabledVc -> maybe False (enabledVc ==) currentVehicleCategory) vcList) (subscriptionConfig >>= (.executionEnabledForVehicleCategories))
       (mbDriverPlan, isOnFreeTrial) <- getPlanAndPushToDefualtIfEligible transporterConfig subscriptionConfig freeTrialDaysLeft' isSpecialZoneCharge isPlanMandatoryForVariant currentVehicleCategory
@@ -1222,7 +1197,10 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
           Just ldFee ->
             if now >= ldFee.startTime && now < ldFee.endTime
               then do
-                QDF.updateFee ldFee.id rideFare govtCharges platformFee cgst sgst True booking isSpecialZoneCharge
+                planForAccrual <- getPlan mbDriverPlan serviceName merchantOpCityId Nothing currentVehicleCategory
+                let perRideCountSoFar = max 0 (calcNumRides ldFee transporterConfig - ldFee.dailyBaseCount)
+                    baseAccrual = basePlanAccrual planForAccrual isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges perRideCountSoFar (fromMaybe 0 ldFee.perRideBaseAmount) ldFee.dailyBaseCount (fromMaybe 0 ldFee.dailyBaseAmount)
+                QDF.updateFee ldFee.id rideFare govtCharges platformFee cgst sgst True booking isSpecialZoneCharge baseAccrual
                 return (ldFee.numRides + 1)
               else do
                 createWithMbSibling driverFee lastElderSiblingDriverFee ldFee
@@ -1253,6 +1231,8 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
               case lastDriverFee of
                 Just ldFee | now >= ldFee.startTime && now < ldFee.endTime -> QVF.updateManyVendorFeeWithMaxLimit merchantOpCityId vendorFeesWithLimit
                 _ -> QVF.createManyWithMaxLimit vendorFeesWithLimit
+        -- The rest is a nudge and a once-per-window job, safe to skip on a retry.
+        markAccrued
 
         plan <- getPlan mbDriverPlan serviceName merchantOpCityId Nothing currentVehicleCategory
         fork "Sending switch plan nudge" $ PaymentNudge.sendSwitchPlanNudge transporterConfig driverInfo plan mbDriverPlan numRides serviceName
@@ -1300,7 +1280,7 @@ createDriverFee merchantId merchantOpCityId driverId rideFare currency newFarePa
     createWithMbSibling driverFee lastElderSiblingDriverFee ldFee = do
       let elderSiblingId = if (lastElderSiblingDriverFee <&> (.id)) == Just ldFee.id then Nothing else lastElderSiblingDriverFee <&> (.id)
       whenJust elderSiblingId $ \elderSiblingId' -> QDF.updateHasSiblingInDriverFee elderSiblingId'
-      let driverFeeToCreate = driverFee{siblingFeeId = elderSiblingId}
+      let driverFeeToCreate = driverFee{DF.siblingFeeId = elderSiblingId}
       QDF.create driverFeeToCreate
 
 scheduleJobs :: (CacheFlow m r, EsqDBFlow m r, JobCreatorEnv r, HasField "schedulerType" r SchedulerType, HasField "activeDriversListKeyShards" r Int, HasField "enableDriverFeeShardedFanOut" r Bool) => TransporterConfig -> DF.DriverFee -> Id Merchant -> Id MerchantOperatingCity -> UTCTime -> m ()
@@ -1371,13 +1351,18 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId rideFare gov
       endTime = addUTCTime transporterConfig.driverPaymentCycleDuration startTime
       payBy = if isNothing transporterConfig.driverFeeCalculationTime then addUTCTime transporterConfig.driverPaymentCycleBuffer endTime else addUTCTime (transporterConfig.driverAutoPayNotificationTime + transporterConfig.driverAutoPayExecutionTime) endTime
       platformFee_ = if isNothing transporterConfig.driverFeeCalculationTime then DF.PlatformFee {fee = platformFee, cgst, sgst, currency} else DF.PlatformFee {fee = 0, cgst = 0, sgst = 0, currency}
-      govtCharges_ = if isNothing transporterConfig.driverFeeCalculationTime then govtCharges else 0
       isPlanMandatory = maybe False (\vcList -> isJust $ DL.find (\enabledVc -> maybe False (enabledVc ==) currentVehicleCategory) vcList) (subsConfig >>= (.executionEnabledForVehicleCategories))
       totalFee = platformFee + cgst + sgst
       (specialZoneRideCount, specialZoneAmount) = specialZoneMetricsIntialization totalFee
       numRides = if serviceName == YATRI_SUBSCRIPTION then 1 else 0
   mbDriverPlan <- findByDriverIdWithServiceName (cast driverId) serviceName -- what if its changed? needed inside lock?
   plan <- getPlan mbDriverPlan serviceName transporterConfig.merchantOperatingCityId Nothing currentVehicleCategory
+  -- Wrapped in Just, not left bare: this is a brand-new row that basePlanAccrual has genuinely
+  -- run for (even if the result is 0, e.g. still within free rides), so it must be distinguishable
+  -- from a legacy/non-ride DriverFee's NULL -- see calcFinalOrderAmounts in DriverFeeUpdates.
+  let (perRideBaseAmountAccrued, dailyBaseCount, dailyBaseAmountAccrued) = basePlanAccrual plan isSpecialZoneCharge transporterConfig.considerSpecialZoneRidesForPlanCharges 0 0 0 0
+      perRideBaseAmount = Just perRideBaseAmountAccrued
+      dailyBaseAmount = Just dailyBaseAmountAccrued
   return $
     DF.DriverFee
       { status = DF.ONGOING,
@@ -1391,7 +1376,7 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId rideFare gov
           (Nothing, _) -> DF.RECURRING_INVOICE
           (Just plan_, True) -> if plan_.paymentMode == MANUAL then DF.RECURRING_INVOICE else DF.RECURRING_EXECUTION_INVOICE
           (Just _, False) -> DF.RECURRING_INVOICE,
-        govtCharges = govtCharges_,
+        govtCharges,
         offerId = Nothing,
         planOfferTitle = Nothing,
         autopayPaymentStage = Nothing,
@@ -1430,6 +1415,45 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId rideFare gov
   where
     specialZoneMetricsIntialization totalFee' = do
       if isSpecialZoneCharge then (1, totalFee') else (0, 0)
+
+-- | Base subscription charge contributed by one ride, given the plan in effect at that moment and
+-- what the fee row has accrued so far this window. Returns (perRideAmountInc, dailyCountInc,
+-- dailyAmountInc).
+--
+-- Both sides are accrued incrementally, at ride time, using whichever plan was actually active for
+-- that ride -- not derived later from a single frequency branch. A driver can switch plans
+-- mid-window, and calcFinalOrderAmounts picks one branch for the whole row based on the plan the
+-- row currently points at (which planSwitchGeneric rewrites retroactively), so neither branch can
+-- be trusted to have the other frequency's rate in scope: the ("PER_RIDE", RIDE) branch has no
+-- daily flat rate available, and ("DAILY", RIDE) has no per-ride rate available. Capturing both
+-- amounts here, when each rate actually is in scope, is what survives the switch.
+--
+-- dailyBaseCount is stored (driver_fee.dailyBaseCount); perRideCountSoFar is not -- the caller
+-- derives it from calcNumRides(driverFee, transporterConfig) - driverFee.dailyBaseCount, reusing
+-- the existing numRides/specialZoneRideCount columns instead of a fourth new one. Only the count
+-- for the *current* ride's own frequency needs to be exact for the freeRideCount gating below, so
+-- this derivation is enough even though the tuple's amount fields feed calcFinalOrderAmounts and
+-- its count field does not.
+--
+-- freeRideCount is a ride-count rule, so it is applied against the running count rather than the
+-- final one. Special rides are billed through specialZoneAmount regardless, but whether they also
+-- accrue toward the base plan charge mirrors calcNumRides's own considerSpecialZoneRidesForPlanCharges
+-- gate: when that config is on, calcNumRides counts them into the ride total, so accrual must count
+-- them too, or the two would disagree about whether a special ride counts.
+basePlanAccrual :: Maybe Plan -> Bool -> Bool -> Int -> HighPrecMoney -> Int -> HighPrecMoney -> (HighPrecMoney, Int, HighPrecMoney)
+basePlanAccrual mbPlan isSpecialZoneCharge considerSpecialZoneRidesForPlanCharges perRideCountSoFar perRideAmountSoFar dailyCountSoFar dailyAmountSoFar =
+  case mbPlan of
+    Just plan | not isSpecialZoneCharge || considerSpecialZoneRidesForPlanCharges -> case plan.planBaseAmount of
+      PERRIDE_BASE baseAmount ->
+        let chargeable = if perRideCountSoFar + 1 <= plan.freeRideCount then 0 else baseAmount
+            newTotal = min plan.maxAmount (perRideAmountSoFar + chargeable)
+         in (newTotal - perRideAmountSoFar, 0, 0)
+      DAILY_BASE baseAmount ->
+        -- Flat for the day: charge it once, the first time a daily-plan ride clears free rides.
+        let newTotal = if dailyCountSoFar + 1 <= plan.freeRideCount then 0 else baseAmount
+         in (0, 1, max 0 (newTotal - dailyAmountSoFar))
+      _ -> (0, 0, 0)
+    _ -> (0, 0, 0)
 
 getPlan ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>

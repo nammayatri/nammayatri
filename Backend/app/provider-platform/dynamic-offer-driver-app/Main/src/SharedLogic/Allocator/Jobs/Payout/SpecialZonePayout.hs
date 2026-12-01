@@ -15,12 +15,15 @@
 module SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout where
 
 import qualified Domain.Action.UI.Ride.EndRide as RideEnd
+import qualified Domain.Types.DriverRidePayoutBankAccount as Fields
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
 import qualified Domain.Types.Ride as Ride
 import qualified Domain.Types.ScheduledPayout as DSP
 import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
+import qualified Environment
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Payout.Interface as IPayout
+import qualified Kernel.External.Payout.Juspay.Types.Payout as Fields
 import Kernel.External.Types (SchedulerFlow)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -29,9 +32,11 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.LocationUpdates
 import qualified Lib.Payment.Domain.Action as Payout
 import qualified Lib.Payment.Domain.Types.Common as DLP
+import qualified Lib.Payment.Domain.Types.PayoutOrder as Fields
 import qualified Lib.Payment.Domain.Types.PayoutRequest as DPR
 import qualified Lib.Payment.Payout.Request as PayoutRequest
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
@@ -42,6 +47,7 @@ import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
 import SharedLogic.Ride (getRcIdForRide)
 import qualified SharedLogic.Ride as SharedRide
 import Storage.Beam.Finance ()
+import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.DriverRidePayoutBankAccount as QDRPB
@@ -49,9 +55,10 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.ScheduledPayout as QSP
 import qualified Storage.Queries.ScheduledPayoutExtra as QSPE
+import qualified Tools.Fields as Fields
 import qualified Tools.Payout as TP
 
-sendSpecialZonePayout ::
+type SpecialZonePayoutFlow m r c =
   ( EncFlow m r,
     FinanceBeamFlow.BeamFlow m r,
     PaymentBeamFlow.BeamFlow m r,
@@ -62,9 +69,14 @@ sendSpecialZonePayout ::
     LocationUpdateFlow m r c,
     HasField "activeDriversListKeyShards" r Int,
     HasField "enableDriverFeeShardedFanOut" r Bool,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    IJBeamFlow.BeamFlow m r,
     SchedulerFlow r,
     HasField "blackListedJobs" r [Text]
-  ) =>
+  )
+
+sendSpecialZonePayout ::
+  SpecialZonePayoutFlow m r c =>
   Job 'SpecialZonePayout ->
   m ExecutionResult
 sendSpecialZonePayout Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) do
@@ -82,19 +94,7 @@ sendSpecialZonePayout Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) do
 -- ---------------------------------------------------------------------------
 
 handleNewFlow ::
-  ( EncFlow m r,
-    FinanceBeamFlow.BeamFlow m r,
-    PaymentBeamFlow.BeamFlow m r,
-    Redis.HedisFlow m r,
-    HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],
-    HasKafkaProducer r,
-    RideEnd.EndRideFlow m r,
-    LocationUpdateFlow m r c,
-    HasField "activeDriversListKeyShards" r Int,
-    HasField "enableDriverFeeShardedFanOut" r Bool,
-    SchedulerFlow r,
-    HasField "blackListedJobs" r [Text]
-  ) =>
+  SpecialZonePayoutFlow m r c =>
   Id DPR.PayoutRequest ->
   m ExecutionResult
 handleNewFlow payoutRequestId = do
@@ -115,19 +115,7 @@ handleNewFlow payoutRequestId = do
             executeSpecialZonePayout payoutRequest
 
 executeSpecialZonePayout ::
-  ( EncFlow m r,
-    FinanceBeamFlow.BeamFlow m r,
-    PaymentBeamFlow.BeamFlow m r,
-    Redis.HedisFlow m r,
-    HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],
-    HasKafkaProducer r,
-    RideEnd.EndRideFlow m r,
-    LocationUpdateFlow m r c,
-    HasField "activeDriversListKeyShards" r Int,
-    HasField "enableDriverFeeShardedFanOut" r Bool,
-    SchedulerFlow r,
-    HasField "blackListedJobs" r [Text]
-  ) =>
+  SpecialZonePayoutFlow m r c =>
   DPR.PayoutRequest ->
   m ExecutionResult
 executeSpecialZonePayout payoutRequest = do
@@ -175,19 +163,7 @@ executeSpecialZonePayout payoutRequest = do
 -- ---------------------------------------------------------------------------
 
 handleOldFlow ::
-  ( EncFlow m r,
-    FinanceBeamFlow.BeamFlow m r,
-    PaymentBeamFlow.BeamFlow m r,
-    Redis.HedisFlow m r,
-    HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],
-    HasKafkaProducer r,
-    RideEnd.EndRideFlow m r,
-    LocationUpdateFlow m r c,
-    HasField "activeDriversListKeyShards" r Int,
-    HasField "enableDriverFeeShardedFanOut" r Bool,
-    SchedulerFlow r,
-    HasField "blackListedJobs" r [Text]
-  ) =>
+  SpecialZonePayoutFlow m r c =>
   Id DSP.ScheduledPayout ->
   m ExecutionResult
 handleOldFlow scheduledPayoutId = do
@@ -234,19 +210,7 @@ handleOldFlow scheduledPayoutId = do
                 executeOldSpecialZonePayout scheduledPayout
 
 executeOldSpecialZonePayout ::
-  ( EncFlow m r,
-    FinanceBeamFlow.BeamFlow m r,
-    PaymentBeamFlow.BeamFlow m r,
-    Redis.HedisFlow m r,
-    HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],
-    HasKafkaProducer r,
-    RideEnd.EndRideFlow m r,
-    LocationUpdateFlow m r c,
-    HasField "activeDriversListKeyShards" r Int,
-    HasField "enableDriverFeeShardedFanOut" r Bool,
-    SchedulerFlow r,
-    HasField "blackListedJobs" r [Text]
-  ) =>
+  SpecialZonePayoutFlow m r c =>
   DSP.ScheduledPayout ->
   m ExecutionResult
 executeOldSpecialZonePayout scheduledPayout = do

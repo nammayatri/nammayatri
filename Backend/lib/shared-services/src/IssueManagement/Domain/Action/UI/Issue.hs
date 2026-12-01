@@ -42,6 +42,7 @@ import qualified IssueManagement.Storage.Queries.MediaFile as QMF
 import qualified IssueManagement.Tools.ApiIntegrationExecutor as Executor
 import IssueManagement.Tools.Error
 import qualified IssueManagement.Tools.JsonLogic as JsonLogic
+import qualified IssueManagement.Tools.LookupGuard as LookupGuard
 import qualified Kernel.Beam.Functions as B
 import Kernel.External.Encryption (DbHash, decrypt)
 import qualified Kernel.External.Ticket.Interface.Types as TIT
@@ -86,9 +87,10 @@ data ServiceHandle m = ServiceHandle
     getTicketStatus :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.SearchTicketByIdReq -> m [TIT.GetTicketStatusResp]),
     findMerchantConfig :: Id Merchant -> Id MerchantOperatingCity -> Maybe (Id Person) -> m MerchantConfig,
     mbGetRideCardInfoByRideIds :: Maybe ([Id Ride] -> m [(Id Ride, Common.IssueReportRideInfo)]),
-    -- | rider-app: resolves driver-app's dashboard base URL + dashboard token
-    -- for a merchant so InternalDriver lookups can call across; Nothing where
-    -- unsupported (driver-app itself, or deployments without the config).
+    -- | rider-app: resolves driver-app's base URL and the driver-side merchant
+    -- short id for a merchant, so InternalDriver lookups can call driver-app's
+    -- /direct-dashboard tree with the same lookup token; Nothing where
+    -- unsupported (driver-app itself, or a merchant without the mapping).
     mbCounterpartDashboardInfo :: Maybe (Id Merchant -> m (Maybe (BaseUrl, Text))),
     selfLookupToken :: m (Maybe Text),
     mbReportACIssue :: Maybe (BaseUrl -> Text -> Text -> m APISuccess), -- Deprecated
@@ -146,7 +148,9 @@ data ServiceHandle m = ServiceHandle
     -- or a status change. The domain-level 'updateTicketCsat' invokes this
     -- when a status update carries a 'Common.CustomerRating'. @Nothing@ makes
     -- the call a no-op. Only XyneSpaces has a matching endpoint.
-    mbUpdateTicketCsat :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.UpdateTicketCsatReq -> m ())
+    mbUpdateTicketCsat :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.UpdateTicketCsatReq -> m ()),
+    mbKapturePullTicket :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.KapturePullTicketReq -> m TIT.KapturePullTicketResp),
+    mbUseKaptureAsSourceForOngoingIssues :: Maybe (Id MerchantOperatingCity -> m Bool)
   }
 
 data IssueReportCreationContext = IssueReportCreationContext
@@ -193,7 +197,8 @@ getIssueCategory (personId, merchantId, merchantOpCityId) mbLanguage mbEnableXyn
         defaults <- CQIC.findAllActiveByMerchantOpCityIdAndLanguage defaultMerchantOpCityId language identifier
         case identifier of
           CUSTOMER -> pure $ filter (\(c, _) -> c.showInDefault == Just True) defaults
-          _ -> pure defaults
+          DRIVER -> pure defaults
+          IGM -> pure defaults
       _ -> return categoriesWithTranslations
   let visibleIssueCategories
         | xyneEnabled == Just True = filter (\(c, _) -> c.categoryType == DIC.FAQ) issueCategoryTranslationList
@@ -216,8 +221,9 @@ getIssueCategory (personId, merchantId, merchantOpCityId) mbLanguage mbEnableXyn
         }
 
     shortId = case identifier of
-      DRIVER -> ShortId "NAMMA_YATRI_PARTNER"
       CUSTOMER -> ShortId "NAMMA_YATRI"
+      DRIVER -> ShortId "NAMMA_YATRI_PARTNER"
+      IGM -> ShortId "NAMMA_YATRI_PARTNER"
 
 getIssueOption ::
   ( BeamFlow m r,
@@ -329,20 +335,44 @@ issueReportList ::
   Maybe Language ->
   ServiceHandle m ->
   Identifier ->
+  Maybe Common.IssueListType ->
+  Maybe Int ->
+  Maybe Int ->
   m Common.IssueReportListRes
-issueReportList (personId, _, merchantOpCityId) mbLanguage issueHandle identifier = do
+issueReportList (personId, merchantId, merchantOpCityId) mbLanguage issueHandle identifier mbIssueListType mbLimit mbOffset = do
+  useKaptureForOngoing <- case issueHandle.mbUseKaptureAsSourceForOngoingIssues of
+    Just getFlag -> getFlag merchantOpCityId
+    Nothing -> pure False
+  let useKapture = useKaptureForOngoing && mbIssueListType /= Just Common.ISSUES_COMPLETED
+      statusFilter
+        | useKaptureForOngoing && mbIssueListType == Just Common.ISSUES_COMPLETED = Just [CLOSED, RESOLVED]
+        | otherwise = Nothing
+  issueReports <-
+    if useKapture
+      then fetchIssueReportsFromKapture
+      else fetchIssueReportsFromDomain statusFilter
   language <- getLanguage personId mbLanguage issueHandle
-  issueReports <- QIR.findAllByPerson personId
-  let validIssueReports = filter (\r -> isJust r.categoryId || isJust r.categoryName) issueReports
   issueConfig <- issueHandle.findIssueConfig merchantOpCityId identifier >>= fromMaybeM (IssueConfigNotFound merchantOpCityId.getId)
   now <- getCurrentTime
-  let rideIds = mapMaybe (.rideId) validIssueReports
+  let rideIds = mapMaybe (.rideId) issueReports
   rideInfoMap <- case issueHandle.mbGetRideCardInfoByRideIds of
     Just getRideCardInfo | not (null rideIds) -> Map.fromList <$> getRideCardInfo rideIds
     _ -> pure mempty
-  issues <- mapM (processIssueReport issueConfig now language rideInfoMap) validIssueReports
+  issues <- mapM (processIssueReport issueConfig now language rideInfoMap) issueReports
   return $ Common.IssueReportListRes {issues}
   where
+    fetchIssueReportsFromKapture = do
+      case issueHandle.mbKapturePullTicket of
+        Just pullTicket -> do
+          let pullReq = TIT.KapturePullTicketReq {customerCode = personId.getId, status = "P", offset = show (fromMaybe 0 mbOffset), limit = show (fromMaybe 10 mbLimit)}
+          resp <- pullTicket merchantId merchantOpCityId pullReq
+          logDebug $ "Pull ticket resp: " <> show resp
+          QIR.findAllByTicketIds (map (.ticketId) resp.message)
+        Nothing -> fetchIssueReportsFromDomain Nothing
+
+    fetchIssueReportsFromDomain mbStatuses =
+      filter (\r -> isJust r.categoryId || isJust r.categoryName) <$> QIR.findAllByPerson personId mbStatuses mbLimit mbOffset
+
     processIssueReport ::
       ( BeamFlow m r,
         EncFlow m r
@@ -384,6 +414,7 @@ issueReportList (personId, _, merchantOpCityId) mbLanguage issueHandle identifie
             category = fromMaybe (fromMaybe "" rowCategory) issueReport.categoryName,
             rideId = issueReport.rideId,
             ticketBookingId = issueReport.ticketBookingId,
+            ticketId = issueReport.ticketId,
             optionLabel = mbIssueOption >>= (.label),
             status = fromMaybe issueReport.status issueStatus,
             createdAt = issueReport.createdAt,
@@ -733,6 +764,7 @@ createIssueReport ::
   ServiceHandle m ->
   Identifier ->
   Maybe Text ->
+  Maybe IssueFlowType ->
   m Common.IssueReportRes
 createIssueReport = createIssueReportWithContext Nothing
 
@@ -754,8 +786,9 @@ createIssueReportWithContext ::
   ServiceHandle m ->
   Identifier ->
   Maybe Text ->
+  Maybe IssueFlowType ->
   m Common.IssueReportRes
-createIssueReportWithContext creationContext args@(personId, _merchantId) mbLanguage req0 issueHandle identifier becknIssueId = do
+createIssueReportWithContext creationContext args@(personId, _merchantId) mbLanguage req0 issueHandle identifier becknIssueId issueFlowType = do
   let req@Common.IssueReportReq {..} = normalizeCategoryName req0
   validateIssueDescription description
   -- Guard against a client retrying the same submission (e.g. after a
@@ -776,7 +809,7 @@ createIssueReportWithContext creationContext args@(personId, _merchantId) mbLang
   wonClaim <- Redis.setNxExpire dedupKey 60 (Nothing :: Maybe Common.IssueReportRes)
   if wonClaim
     then do
-      result <- withTryCatch "createIssueReportImpl:dedup" (createIssueReportImpl creationContext args mbLanguage req issueHandle identifier becknIssueId)
+      result <- withTryCatch "createIssueReportImpl:dedup" (createIssueReportImpl creationContext args mbLanguage req issueHandle identifier becknIssueId issueFlowType)
       case result of
         Right response -> do
           Redis.setExp dedupKey (Just response) 60
@@ -793,7 +826,7 @@ createIssueReportWithContext creationContext args@(personId, _merchantId) mbLang
         Just Nothing -> do
           threadDelaySec $ Seconds 1
           awaitDedupedResponse dedupKey
-        Nothing -> createIssueReportWithContext creationContext args mbLanguage req0 issueHandle identifier becknIssueId
+        Nothing -> createIssueReportWithContext creationContext args mbLanguage req0 issueHandle identifier becknIssueId issueFlowType
 
 botTranscriptHistory :: UTCTime -> Text -> Maybe ([(Chat, Either Text Text)], Maybe Text)
 botTranscriptHistory now description
@@ -827,8 +860,9 @@ createIssueReportImpl ::
   ServiceHandle m ->
   Identifier ->
   Maybe Text ->
+  Maybe IssueFlowType ->
   m Common.IssueReportRes
-createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.IssueReportReq {..} issueHandle identifier becknIssueId = do
+createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.IssueReportReq {..} issueHandle identifier becknIssueId issueFlowType = do
   mbCategory <- forM categoryId \catId -> CQIC.findById catId identifier >>= fromMaybeM (IssueCategoryDoesNotExist catId.getId)
   -- What the ticket and the customer's own views call this category. A name sent by
   -- the client (the menu the rider picked in a pre-ticket bot) wins over the row's
@@ -930,6 +964,9 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
           ((chat, Left botMessage) : rest) -> (Just botMessage, Just "Auto Reply", xyneChatExternalId issueReport.id chat, rest)
           ((chat, Right userText) : rest) -> (Just userText, Nothing, xyneChatExternalId issueReport.id chat, rest)
     ticket <- buildTicket issueReport categoryText mbCategory mbSubCategoryOption mbRide mbRideInfoRes mbFRFSTicketBooking person moCity config now issueHandle uploadedMediaFiles mbTicketBody mbSenderName ticketExternalId botLabel
+    withTryCatch "createTicket:storeFormFields" (QIR.updateTicketFormFields issueReport.id (xyneTicketFormFields ticket)) >>= \case
+      Left err -> logWarning $ "Could not store ticket form fields for issue " <> issueReport.id.getId <> ": " <> show err
+      Right _ -> pure ()
     ticketResponse <- withTryCatch "createTicket:issueReport" (issueHandle.createTicket merchantId mocId ticket)
     case ticketResponse of
       Right (primaryResp, additionalId) -> do
@@ -984,6 +1021,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             deleted = False,
             ticketId = Nothing,
             additionalTicketIds = Nothing,
+            ticketFormFields = Nothing,
             createdAt = now,
             updatedAt = now,
             description,
@@ -992,6 +1030,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             reopenedCount = 0,
             becknIssueId,
             customerResponse = Nothing,
+            issueFlowType,
             submitLabel
           }
     createJsonMessage :: Text -> T.Text
@@ -1271,6 +1310,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
     castIdentifierToClassification = \case
       DRIVER -> TIT.DRIVER
       CUSTOMER -> TIT.CUSTOMER
+      IGM -> TIT.IGM
 
     generateDashboardRideInfoUrl :: MerchantConfig -> Maybe Ride -> Text -> Text -> Maybe Text
     generateDashboardRideInfoUrl merchantConfig mbRide merchantShortId cityCode =
@@ -1592,7 +1632,14 @@ mkIssueMessageList ::
   D.IssueConfig ->
   Maybe RideInfoRes ->
   [Common.Message]
-mkIssueMessageList mbList language issueConfig mbRideInfoRes = case mbList of
+mkIssueMessageList mbList language issueConfig mbRideInfoRes =
+  mkIssueMessageListWith (getConfigValue language issueConfig mbRideInfoRes) mbList
+
+mkIssueMessageListWith ::
+  (Text -> Text) ->
+  Maybe [(D.IssueMessage, D.DetailedTranslation, [Text])] ->
+  [Common.Message]
+mkIssueMessageListWith resolvePlaceholder mbList = case mbList of
   Nothing -> []
   Just list ->
     map
@@ -1614,7 +1661,7 @@ mkIssueMessageList mbList language issueConfig mbRideInfoRes = case mbList of
       list
   where
     messageTransformer :: [Text] -> Text -> Text
-    messageTransformer = transformText (getConfigValue language issueConfig mbRideInfoRes)
+    messageTransformer = transformText resolvePlaceholder
 
 transformText :: (Text -> Text) -> [Text] -> Text -> Text
 transformText getCfgValue mediaFileUrls text =
@@ -1645,9 +1692,12 @@ transformText getCfgValue mediaFileUrls text =
     replaceFirstImage :: Text -> [Text] -> Text -> Text
     replaceFirstImage pattern_ urls txt =
       let (before, after) = T.breakOn pattern_ txt
-       in if T.null after || null urls
-            then txt
-            else before <> (" {SUBPART}{IMAGE}{!!!} " <> head urls <> " ") <> T.drop (T.length pattern_) after
+       in case urls of
+            [] -> txt
+            (u0 : _)
+              | T.null after -> txt
+              | otherwise ->
+                before <> (" {SUBPART}{IMAGE}{!!!} " <> u0 <> " ") <> T.drop (T.length pattern_) after
 
     replaceImageGroup :: T.Text -> [T.Text] -> T.Text -> (T.Text, [T.Text])
     replaceImageGroup pattern_ urls txt
@@ -1660,6 +1710,11 @@ transformText getCfgValue mediaFileUrls text =
             replacement = T.unwords $ map (\url -> "{IMAGE} " <> url <> " ") groupUrls
             newText = before <> "{SUBPART}{IMAGE_GROUP}{!!!} " <> replacement <> T.drop (T.length pattern_) after
          in (newText, remainingUrls)
+
+getConfigValueWithoutRideInfo :: Language -> D.IssueConfig -> Text -> Text
+getConfigValueWithoutRideInfo language issueConfig key
+  | key `elem` ["MERCHANT", "SUPPORT_MAIL", "HEADING", "BODY"] = getConfigValue language issueConfig Nothing key
+  | otherwise = "{#" <> key <> "#}"
 
 getConfigValue :: Language -> D.IssueConfig -> Maybe RideInfoRes -> Text -> Text
 getConfigValue language issueConfig mbRideInfoRes key = do
@@ -1689,6 +1744,7 @@ getConfigValue language issueConfig mbRideInfoRes key = do
       estimateFareBreakup = maybe [] (.estimateFareBreakup) mbRideInfoRes
       freeWaitingMinutes = maybe 0.0 (.amount) (getEstimateFromArray "FREE_WAITING_TIME_IN_MINUTES" estimateFareBreakup)
       waitingChargeRatePerMin = maybe 0.0 (.amount) (getEstimateFromArray "WAITING_CHARGE_RATE_PER_MIN" estimateFareBreakup)
+      fareDecimals = getDisplayAccuracy $ maybe INR (.amount.currency) (listToMaybe fareBreakup)
       vehicleNo = maybe "" (formatVehicleNo . (.vehicleNo)) mbRideInfoRes
       driverName = maybe "" (.driverName) mbRideInfoRes
       driverPhoneNo = fromMaybe "" $ (.driverPhoneNo) =<< mbRideInfoRes
@@ -1725,9 +1781,9 @@ getConfigValue language issueConfig mbRideInfoRes key = do
         "BOOTH_CHARGE" -> show boothCharges
         "RETURN_FEE" -> show returnCharges
         "SCHEDULING_CHARGE" -> show schedulingCharges
-        "WAITING_CHARGES" -> formatMoney "" waitingCharges
+        "WAITING_CHARGES" -> formatMoney fareDecimals "" waitingCharges
         "FREE_WAITING_TIME_IN_MINUTES" -> show (round freeWaitingMinutes :: Int)
-        "WAITING_CHARGE_RATE_PER_MIN" -> formatMoney "" waitingChargeRatePerMin
+        "WAITING_CHARGE_RATE_PER_MIN" -> formatMoney fareDecimals "" waitingChargeRatePerMin
         "WAITING_TIME" -> waitingTimeText freeWaitingMinutes waitingChargeRatePerMin waitingCharges mbRideInfoRes
         "FARE_INVOICE" -> maybe "" fareInvoiceText mbRideInfoRes
         "HEADING" -> "{SUBPART}{HEADING}{!!!}"
@@ -1755,13 +1811,14 @@ getConfigValue language issueConfig mbRideInfoRes key = do
                in T.pack formatted
             _ -> vehicleNo
 
-toCents :: HighPrecMoney -> Integer
-toCents money = round (money * 100)
+toCents :: Int -> HighPrecMoney -> Integer
+toCents decimals money = round (money * 10 ^ decimals)
 
-formatMoney :: Text -> HighPrecMoney -> Text
-formatMoney symbol money =
-  let cents = toCents money
-   in (if cents < 0 then "-" else "") <> symbol <> show (abs cents `div` 100) <> "." <> T.justifyRight 2 '0' (show (abs cents `mod` 100))
+formatMoney :: Int -> Text -> HighPrecMoney -> Text
+formatMoney decimals symbol money =
+  let cents = toCents decimals money
+      centsPerUnit = 10 ^ decimals
+   in (if cents < 0 then "-" else "") <> symbol <> show (abs cents `div` centsPerUnit) <> "." <> T.justifyRight decimals '0' (show (abs cents `mod` centsPerUnit))
 
 waitingTimeText :: HighPrecMoney -> HighPrecMoney -> HighPrecMoney -> Maybe RideInfoRes -> Text
 waitingTimeText freeMinutes ratePerMin charges mbRideInfoRes =
@@ -1782,11 +1839,13 @@ fareInvoiceText rideInfo = maybe "" breakdownText rideInfo.fareBreakdown
     breakdownText breakdown =
       T.intercalate "<br><br>" $ [totalText] <> distanceText <> [breakupText]
       where
-        money = formatMoney $ case breakdown.currency of
+        decimals = getDisplayAccuracy breakdown.currency
+        money = formatMoney decimals $ case breakdown.currency of
           EUR -> "€"
           INR -> "₹"
           USD -> "$"
-        moneyDiff amount = (if toCents amount > 0 then "+" else "") <> money amount
+          JOD -> "JD"
+        moneyDiff amount = (if toCents decimals amount > 0 then "+" else "") <> money amount
         totalText = section "TOTAL_FARE" $ case breakdown.finalTotal of
           Just finalTotal -> compareText (money breakdown.estimatedTotal) (money finalTotal) <> "<br>" <> valueText "DIFFERENCE" (moneyDiff (finalTotal - breakdown.estimatedTotal))
           Nothing -> valueText "ESTIMATED" (money breakdown.estimatedTotal)
@@ -1843,7 +1902,12 @@ getRideInfoWithFareLabels issueHandle language merchantId merchantOpCityId rideI
 
 mkIssueOptionList ::
   D.IssueConfig -> Language -> Maybe RideInfoRes -> (D.IssueOption, Maybe D.IssueTranslation) -> Common.IssueOptionRes
-mkIssueOptionList issueConfig language mbRideInfoRes (issueOption, issueTranslation) =
+mkIssueOptionList issueConfig language mbRideInfoRes =
+  mkIssueOptionListWith (getConfigValue language issueConfig mbRideInfoRes)
+
+mkIssueOptionListWith ::
+  (Text -> Text) -> (D.IssueOption, Maybe D.IssueTranslation) -> Common.IssueOptionRes
+mkIssueOptionListWith resolvePlaceholder (issueOption, issueTranslation) =
   Common.IssueOptionRes
     { issueOptionId = issueOption.id,
       label = fromMaybe (issueOption.option & T.toUpper & T.replace " " "_") issueOption.label,
@@ -1852,21 +1916,25 @@ mkIssueOptionList issueConfig language mbRideInfoRes (issueOption, issueTranslat
     }
   where
     transformOption :: Text -> Text
-    transformOption = transformText (getConfigValue language issueConfig mbRideInfoRes) []
+    transformOption = transformText resolvePlaceholder []
 
 recreateIssueChats :: BeamFlow m r => D.IssueReport -> D.IssueConfig -> Maybe RideInfoRes -> Language -> Identifier -> m [ChatDetail]
-recreateIssueChats issueReport issueConfig mbRideInfoRes language identifier =
+recreateIssueChats issueReport issueConfig mbRideInfoRes language =
+  recreateIssueChatsWith (getConfigValue language issueConfig mbRideInfoRes) issueReport language
+
+recreateIssueChatsWith :: BeamFlow m r => (Text -> Text) -> D.IssueReport -> Language -> Identifier -> m [ChatDetail]
+recreateIssueChatsWith resolvePlaceholder issueReport language identifier =
   concat
     <$> mapM
       ( \item -> case item.chatType of
           IssueMessage -> do
             mbIssueMessageTranslation <- CQIM.findByIdAndLanguage (Id item.chatId) language identifier
-            let mbMessage = (\messageList -> listToMaybe $ mkIssueMessageList (Just messageList) language issueConfig mbRideInfoRes) . (: []) =<< mbIssueMessageTranslation
+            let mbMessage = (\messageList -> listToMaybe $ mkIssueMessageListWith resolvePlaceholder (Just messageList)) . (: []) =<< mbIssueMessageTranslation
             let label = (.label) . fst_ =<< mbIssueMessageTranslation
             pure [mkChatDetail item.chatId item.timestamp Text BOT (mbMessage <&> (.message)) (mbMessage >>= (.messageTitle)) (mbMessage >>= (.messageAction)) label]
           IssueOption -> do
             mbIssueOptionTranslation <- CQIO.findByIdAndLanguage (Id item.chatId) language identifier
-            let mbIssueOption = mkIssueOptionList issueConfig language mbRideInfoRes <$> mbIssueOptionTranslation
+            let mbIssueOption = mkIssueOptionListWith resolvePlaceholder <$> mbIssueOptionTranslation
                 label = (.label) . fst =<< mbIssueOptionTranslation
             pure [mkChatDetail item.chatId item.timestamp Text USER (mbIssueOption <&> (.option)) Nothing Nothing label]
           IssueDescription -> pure [mkChatDetail item.chatId item.timestamp Text USER (Just issueReport.description) Nothing Nothing Nothing]
@@ -1953,6 +2021,7 @@ createChatMessage personId issueReportId identifier issueHandle req = do
       senderType = case identifier of
         CUSTOMER -> DCM.SENDER_RIDER
         DRIVER -> DCM.SENDER_DRIVER
+        IGM -> DCM.SENDER_DRIVER
       chatMsg =
         DCM.ChatMessage
           { id = msgId,
@@ -1982,6 +2051,40 @@ xyneHistoricalExternalId templateId threadId ts = templateId <> "|" <> threadId.
 
 xyneChatExternalId :: Id D.IssueReport -> Chat -> Text
 xyneChatExternalId threadId chat = xyneHistoricalExternalId chat.chatId threadId chat.timestamp
+
+xyneTicketFormFields :: TIT.CreateTicketReq -> Map.Map Text Text
+xyneTicketFormFields req =
+  Map.fromList $
+    catMaybes $
+      [ nonEmpty "Category" req.category,
+        req.subCategory >>= nonEmpty "Sub Category",
+        req.name >>= nonEmpty "Customer Name",
+        req.phoneNo >>= nonEmpty "Customer Phone Number",
+        req.xyneBotLabel >>= nonEmpty "Bot Label"
+      ]
+        <> maybe [] rideFields req.rideDescription
+        <> mediaField req.mediaFiles
+  where
+    rideFields r =
+      [ nonEmpty "Ride ID" r.rideShortId,
+        nonEmpty "Ride City" r.rideCity,
+        nonEmpty "Ride Status" r.status,
+        r.rideType >>= nonEmpty "Ride Type",
+        nonEmpty "Vehicle Number" r.vehicleNo,
+        r.vehicleCategory >>= nonEmpty "Vehicle Category",
+        r.vehicleServiceTier >>= nonEmpty "Vehicle Service Tier",
+        Just ("Ride Created At", showTimeIst r.rideCreatedAt),
+        (\f -> ("Fare", T.pack $ show f)) <$> r.fare,
+        r.driverName >>= nonEmpty "Driver Name",
+        r.driverPhoneNo >>= nonEmpty "Driver Phone Number"
+      ]
+    nonEmpty k v =
+      let stripped = T.strip v
+       in if T.null stripped then Nothing else Just (k, stripped)
+    mediaField Nothing = []
+    mediaField (Just urls) =
+      let hosted = filter (not . ("data:" `T.isPrefixOf`)) urls
+       in if null hosted then [] else [Just ("Media URLs", T.intercalate ", " hosted)]
 
 xyneDescriptionExternalId :: Id D.IssueReport -> Text
 xyneDescriptionExternalId threadId = "description|" <> threadId.getId
@@ -2274,21 +2377,6 @@ resolveApiCallSteps ::
   Int ->
   m ([(D.IssueMessage, D.DetailedTranslation, [Text])], Map.Map Text A.Value)
 resolveApiCallSteps personId categoryId mbRideId mbMerchantOpCity language identifier issueHandle initialList maxHops = do
-  let builtins =
-        Map.fromList $
-          [ ("personId", A.String personId.getId),
-            ("categoryId", A.String categoryId.getId)
-          ]
-            <> maybe [] (\rideId -> [("rideId", A.String rideId.getId)]) mbRideId
-            <> maybe
-              []
-              ( \moCity ->
-                  [ ("merchantShortId", A.String moCity.merchantShortId.getShortId),
-                    ("city", A.String (show moCity.city)),
-                    ("merchantOperatingCityId", A.String moCity.id.getId)
-                  ]
-              )
-              mbMerchantOpCity
   -- Fast path: most steps have no lookup, so skip the Redis read of stored
   -- flow context entirely; the pure builtins are still available for {{var}}
   -- interpolation on ordinary messages.
@@ -2300,6 +2388,22 @@ resolveApiCallSteps personId categoryId mbRideId mbMerchantOpCity language ident
       -- anything a previously stored flow context happens to contain.
       go initialList maxHops (Map.union builtins storedCtx)
   where
+    builtins =
+      Map.fromList $
+        [ ("personId", A.String personId.getId),
+          ("categoryId", A.String categoryId.getId)
+        ]
+          <> maybe [] (\rideId -> [("rideId", A.String rideId.getId)]) mbRideId
+          <> maybe
+            []
+            ( \moCity ->
+                [ ("merchantShortId", A.String moCity.merchantShortId.getShortId),
+                  ("city", A.String (show moCity.city)),
+                  ("merchantOperatingCityId", A.String moCity.id.getId)
+                ]
+            )
+            mbMerchantOpCity
+
     go list hops ctx = case find (\(msg, _, _) -> msg.messageType == D.ApiCall) list of
       Nothing -> pure (list, ctx)
       Just (apiMsg, _, _)
@@ -2320,38 +2424,23 @@ resolveApiCallSteps personId categoryId mbRideId mbMerchantOpCity language ident
       mbIntegration <- QAI.findById (Id action.integrationId)
       case mbIntegration of
         Just integration | integration.isActive -> do
-          let params = buildParams action.paramMapping ctx
-              headers = maybe [] (map (\h -> (h.key, h.value))) (decodeJsonText =<< integration.headersJson :: Maybe [DAI.ApiHeaderSpec])
-              fields = maybe [] (map (\f -> (f.name, f.path))) (decodeJsonText integration.responseFieldsJson :: Maybe [DAI.ResponseFieldSpec])
+          let fields = maybe [] (map (\f -> (f.name, f.path))) (decodeJsonText integration.responseFieldsJson :: Maybe [DAI.ResponseFieldSpec])
           result <- case integration.kind of
-            DAI.External ->
-              Executor.executeIntegration (show integration.method) integration.urlTemplate headers integration.bodyTemplate integration.timeoutMs fields params
+            DAI.InternalRider -> case mbMerchantOpCity of
+              Nothing -> pure (internalFailure "Internal lookup: merchant operating city could not be resolved")
+              Just moCity -> do
+                selfBaseUrl <- asks (.selfBaseUrl)
+                runInternalLookup integration fields moCity.city selfBaseUrl moCity.merchantShortId.getShortId
             DAI.InternalDriver -> case mbMerchantOpCity of
               Nothing -> pure (internalFailure "Internal lookup: merchant operating city could not be resolved")
               Just moCity -> do
                 counterpart <- maybe (pure Nothing) (\f -> f moCity.merchantId) issueHandle.mbCounterpartDashboardInfo
                 case counterpart of
-                  Nothing -> pure (internalFailure "Driver-side internal lookups are not configured on this deployment")
-                  Just (driverBase, driverToken) -> do
-                    let base = showBaseUrl driverBase
-                        basePadded = if "/" `T.isSuffixOf` base then base else base <> "/"
-                        url = basePadded <> "dashboard/" <> moCity.merchantShortId.getShortId <> "/" <> show moCity.city <> "/" <> integration.urlTemplate
-                        internalHeaders = ("token", driverToken) : filter (\(k, _) -> T.toLower k /= "token") headers
-                    Executor.executeIntegration (show integration.method) url internalHeaders integration.bodyTemplate integration.timeoutMs fields params
-            DAI.InternalRider -> case mbMerchantOpCity of
-              Nothing -> pure (internalFailure "Internal lookup: merchant operating city could not be resolved")
-              Just moCity -> do
-                mbLookupToken <- issueHandle.selfLookupToken
-                case mbLookupToken of
-                  Nothing -> pure (internalFailure "Internal lookups are not configured on this deployment")
-                  Just lookupToken -> do
-                    selfBaseUrl <- asks (.selfBaseUrl)
-                    let base = showBaseUrl selfBaseUrl
-                        basePadded = if "/" `T.isSuffixOf` base then base else base <> "/"
-                        url = basePadded <> "direct-dashboard/" <> moCity.merchantShortId.getShortId <> "/" <> show moCity.city <> "/" <> integration.urlTemplate
-                        -- The engine's token must win: drop any author-supplied token header.
-                        internalHeaders = ("token", lookupToken) : filter (\(k, _) -> T.toLower k /= "token") headers
-                    Executor.executeIntegration (show integration.method) url internalHeaders integration.bodyTemplate integration.timeoutMs fields params
+                  Nothing -> pure (internalFailure "Driver-side lookups are not configured for this merchant")
+                  Just (driverBaseUrl, driverMerchantShortId) -> runInternalLookup integration fields moCity.city driverBaseUrl driverMerchantShortId
+            -- External calls let a flow author reach any URL from inside the
+            -- cluster; they are disabled outright.
+            DAI.External -> pure (internalFailure "External lookups are disabled; use an internal lookup")
           case result.errorMessage of
             Nothing -> do
               let extracted = Map.mapMaybe identity result.extractedFields
@@ -2365,6 +2454,26 @@ resolveApiCallSteps personId categoryId mbRideId mbMerchantOpCity language ident
           logError $ "ApiCall engine: integration " <> action.integrationId <> " missing or inactive"
           pure (action.onErrorNextOptionId, ctx)
 
+    -- Both internal kinds call a /direct-dashboard tree (rider-app's own, or
+    -- driver-app's) with the engine's lookup token. The URL is rendered from
+    -- the parsed template (built-ins only, safe path segments, encoded query)
+    -- and sent as GET with only that token: no author headers or body. Which
+    -- endpoint it reaches is then checked against the receiving app's
+    -- issue_config.allowed_lookup_endpoints by its dashboard auth.
+    runInternalLookup integration fields city baseUrl merchantShortId
+      | integration.method /= DAI.GET = pure (internalFailure "Internal lookups are GET-only")
+      | otherwise = do
+        mbLookupToken <- issueHandle.selfLookupToken
+        case mbLookupToken of
+          Nothing -> pure (internalFailure "Internal lookups are not configured on this deployment")
+          Just lookupToken -> case LookupGuard.renderLookupTemplate (Map.map valueToParamText builtins) integration.urlTemplate of
+            Left err -> pure (internalFailure ("Lookup path rejected: " <> err))
+            Right endpointTail -> do
+              let base = showBaseUrl baseUrl
+                  basePadded = if "/" `T.isSuffixOf` base then base else base <> "/"
+                  url = basePadded <> "direct-dashboard/" <> merchantShortId <> "/" <> show city <> "/" <> endpointTail
+              Executor.executeIntegration "GET" url [("token", lookupToken)] Nothing integration.timeoutMs fields Map.empty
+
     internalFailure msg =
       Executor.ExecutionResult
         { statusCode = Nothing,
@@ -2373,10 +2482,6 @@ resolveApiCallSteps personId categoryId mbRideId mbMerchantOpCity language ident
           rawResponse = Nothing,
           errorMessage = Just msg
         }
-
-    buildParams mbMapping ctx = case mbMapping of
-      Nothing -> Map.map valueToParamText ctx
-      Just mapping -> Map.mapMaybe (\ctxKey -> valueToParamText <$> Map.lookup ctxKey ctx) mapping
 
     decodeJsonText :: A.FromJSON a => Text -> Maybe a
     decodeJsonText = A.decode . BSL.fromStrict . TE.encodeUtf8
@@ -2403,3 +2508,52 @@ interpolateMessage ctx msg =
     valueText (A.Number n) = T.pack (show n)
     valueText (A.Bool b) = bool "false" "true" b
     valueText v = TL.toStrict (TLE.decodeUtf8 (A.encode v))
+
+getTicketDetails ::
+  ( BeamFlow m r,
+    EncFlow m r
+  ) =>
+  Id D.IssueReport ->
+  ServiceHandle m ->
+  Bool ->
+  m Common.IssueTicketDetailsRes
+getTicketDetails issueReportId issueHandle includeDashboardFields = do
+  issueReport <- QIR.findById issueReportId >>= fromMaybeM (IssueReportDoesNotExist issueReportId.getId)
+  let ticketId = issueReport.ticketId
+  mbKaptureResp <- case (ticketId, issueHandle.kaptureGetTicket) of
+    (Just tid, Just getTicket) -> do
+      merchantId <- issueReport.merchantId & fromMaybeM (InvalidRequest "MerchantId not found on issue report")
+      merchantOpCityId <- issueReport.merchantOperatingCityId & fromMaybeM (InvalidRequest "MerchantOperatingCityId not found on issue report")
+      listToMaybe <$> getTicket (cast merchantId) (cast merchantOpCityId) (TIT.GetTicketReq tid "all")
+    _ -> pure Nothing
+  pure $ mapToTicketDetailsRes issueReport mbKaptureResp includeDashboardFields
+
+mapToTicketDetailsRes :: D.IssueReport -> Maybe TIT.GetTicketResp -> Bool -> Common.IssueTicketDetailsRes
+mapToTicketDetailsRes issueReport mbResp includeDashboardFields =
+  let td :: Maybe TIT.TicketTaskDetails
+      td = mbResp >>= (.taskDetails)
+      dashField :: (TIT.TicketTaskDetails -> Maybe Text) -> Maybe Text
+      dashField f = if includeDashboardFields then td >>= f else Nothing
+   in Common.IssueTicketDetailsRes
+        { issueReportId = Just issueReport.id,
+          issueReportShortId = issueReport.shortId,
+          personId = Just issueReport.personId.getId,
+          rideId = (.getId) <$> issueReport.rideId,
+          categoryId = (.getId) <$> issueReport.categoryId,
+          issueDescription = Just issueReport.description,
+          issueStatus = Just $ show issueReport.status,
+          createdAt = Just issueReport.createdAt,
+          updatedAt = Just issueReport.updatedAt,
+          ticketId = issueReport.ticketId,
+          kaptureStatus = td >>= (.status),
+          kaptureCategory = td >>= (.title),
+          lastFollowUp = td >>= (.lastFollowUp),
+          substatus = dashField (.substatus),
+          assignedToName = dashField (.assignedToName),
+          disposition = dashField (.disposition),
+          slaStatus = dashField (.slaStatus),
+          tat = dashField (.tat),
+          sla = dashField (.sla),
+          ticketUrl = dashField (.url),
+          priority = dashField (.priority)
+        }

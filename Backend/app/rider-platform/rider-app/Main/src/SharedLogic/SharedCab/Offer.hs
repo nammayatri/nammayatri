@@ -12,12 +12,13 @@ module SharedLogic.SharedCab.Offer
 where
 
 import qualified Domain.Types.FRFSTicketBooking as DFTB
+import qualified Domain.Types.RouteStopMapping as Fields
 import qualified Environment
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.SharedCab.Allocation as Allocation
-import SharedLogic.SharedCab.Allocation.Select (CabStance (..), ClaimPush (..), cabStance, isFreshPosition, pushForStance, timerForStance)
+import SharedLogic.SharedCab.Allocation.Select (CabStance (..), ClaimPush (..), cabStance, isFreshPosition, pushForStance, pushedStage, timerForStance)
 import SharedLogic.SharedCab.Allocation.Types
 import SharedLogic.SharedCab.Booking (withBookingLock)
 import SharedLogic.SharedCab.BookingState (readAlloc, writeAlloc)
@@ -74,7 +75,7 @@ acceptOffer driver plate bookingId = do
         AlreadyAccepted -> pure Nothing
         AcceptNow st -> do
           stance <- cabStanceNow cfg now s booking.fromStationCode
-          writeAlloc (allocKeyTtl cfg) bookingId st {timer = timerForStance cfg now stance}
+          writeAlloc (allocKeyTtl cfg) bookingId st {timer = timerForStance cfg now stance, approachStage = Just (pushedStage (pushForStance stance))}
           pure (Just (booking, stance, cfg))
   forM_ accepted $ \(booking, stance, cfg) -> case pushForStance stance of
     PushArriving -> Notify.notifyArriving plate cfg.standTimerSec booking
@@ -83,14 +84,14 @@ acceptOffer driver plate bookingId = do
   where
     -- where the cab stands now decides the timer; without a fresh fix the wait is bounded like an away cab's
     cabStanceNow cfg now s boardStopCode = do
-      mbTrack <- Lts.readRoutePosition s.routeCode plate
+      mbTrack <- Lts.readRoutePosition s.integratedBppConfigId s.routeCode plate
       stops <- Seats.routeStopRows s.integratedBppConfigId s.routeCode
       pure . fromMaybe CabAway $ do
         cab <- mbTrack
         guard (isFreshPosition now cfg.ltsMaxAgeSec cab)
         guard (isJust (Lts.etaAt boardStopCode cab)) -- the board stop is still ahead of it
         boardPoint <- (.stopPoint) <$> find ((== boardStopCode) . (.stopCode)) stops
-        pure (cabStance cfg cab boardPoint)
+        pure (cabStance cfg cab boardStopCode boardPoint)
 
 declineOffer :: Text -> Text -> Id DFTB.FRFSTicketBooking -> Environment.Flow Session
 declineOffer driver plate bookingId = do

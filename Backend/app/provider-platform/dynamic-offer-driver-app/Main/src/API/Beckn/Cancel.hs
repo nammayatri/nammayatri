@@ -21,6 +21,7 @@ import qualified Beckn.OnDemand.Utils.Common as Utils
 import qualified Beckn.Types.Core.Taxi.API.Cancel as Cancel
 import Beckn.Types.Core.Taxi.API.OnCancel as OnCancel
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Utils.Context as ContextV2
@@ -34,6 +35,7 @@ import Domain.Types.Merchant (Merchant)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.OnCancel as OC
 import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.SearchTry as Fields
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
@@ -47,7 +49,10 @@ import Kernel.Utils.Common
 import Kernel.Utils.Servant.SignatureAuth
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Servant hiding (throwError)
+import qualified SharedLogic.CancellationOrchestrator as SCO
+import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.Finance.InvoiceDocument as InvoiceDocument
+import qualified SharedLogic.FindAnotherDriver as FindAnotherDriver
 import qualified SharedLogic.OndcCancellationReason as SOCR
 import qualified SharedLogic.SearchTryLocker as STL
 import SharedLogic.SyncRide (rideSync)
@@ -61,6 +66,7 @@ import qualified Storage.Queries.Ride as QRide
 import Storage.Queries.SearchTry as QST
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
+import qualified Tools.Fields as Fields
 import TransactionLogs.PushLogs
 
 type API =
@@ -77,20 +83,19 @@ cancel ::
   Cancel.CancelReqV2 ->
   FlowHandler AckResponse
 cancel transporterId subscriber reqV2 = withFlowHandlerBecknAPI subscriber.subscriber.subscriber_id . ActorInfo.withRequestIdActorInfo $ do
-  (dCancelReq, callbackUrl, bapId, msgId, city, country, txnId, bppId, bppUri) <- do
+  (dCancelReq, bapId, msgId, city, country, txnId, bppId, bppUri) <- do
     transactionId <- Utils.getTransactionId reqV2.cancelReqContext
     L.setOptionLocal TxnIdKey transactionId
     Utils.withTransactionIdLogTag transactionId $ do
       logTagInfo "Cancel APIV2 Flow" "Reached"
       dCancelReq <- ACL.buildCancelReqV2 reqV2
       let context = reqV2.cancelReqContext
-      callbackUrl <- Utils.getContextBapUri context
       bppUri <- Utils.getContextBppUri context
       messageId <- Utils.getMessageId context
       bapId <- Utils.getContextBapId context
       city <- Utils.getContextCity context
       country <- Utils.getContextCountry context
-      pure (dCancelReq, callbackUrl, bapId, messageId, city, country, Just transactionId, context.contextBppId, bppUri)
+      pure (dCancelReq, bapId, messageId, city, country, Just transactionId, context.contextBppId, bppUri)
 
   logDebug $ "Cancel Request: " <> T.pack (show dCancelReq)
   case dCancelReq of
@@ -98,6 +103,7 @@ cancel transporterId subscriber reqV2 = withFlowHandlerBecknAPI subscriber.subsc
       internalEndPointHashMap <- asks (.internalEndPointHashMap)
       merchant <- CQM.findById transporterId >>= fromMaybeM (MerchantDoesNotExist transporterId.getId)
       booking <- QRB.findById cancelRideReq.bookingId >>= fromMaybeM (BookingDoesNotExist cancelRideReq.bookingId.getId)
+      callbackUrl <- Utils.getBookingBapUri booking
       if (booking.status == DBooking.COMPLETED)
         then do
           logError $ "Completed booking cancel request received for ride id : " <> cancelRideReq.bookingId.getId
@@ -148,21 +154,30 @@ cancel transporterId subscriber reqV2 = withFlowHandlerBecknAPI subscriber.subsc
                   cancelRideReq.cancellationReason
               mbChargesOutcome <- maybe (return Nothing) (\ride -> DCancel.getCancellationCharges booking ride DBCR.ByUser (DTCR.CancellationReasonCode <$> resolvedReasonCode)) mbRide
               -- getCancellationCharges returns the base (tax-exclusive); add tax to get the total fee
-              let cancellationCharges = (\base -> PriceAPIEntity {amount = base + fromMaybe 0 (mbChargesOutcome >>= (.tax)), currency = booking.currency}) <$> (mbChargesOutcome >>= (.fee))
+              let mbFeeTax = mbChargesOutcome >>= (.feeTax)
+                  cancellationCharges = (\base -> PriceAPIEntity {amount = base + Tax.taxTotal mbFeeTax, currency = booking.currency}) <$> (mbChargesOutcome >>= (.fee))
+                  customerPaymentCharge = maybe 0 (\(charge, chargeTax) -> FC.customerBorneCancellationCharge booking.paymentChargeDetails (Just charge) chargeTax) $ do
+                    outcome <- mbChargesOutcome
+                    total <- (.amount) <$> cancellationCharges
+                    SCO.cancellationPaymentChargeOf booking outcome.collectionMode total
+                  grossCancellationCharges = (\charges -> PriceAPIEntity {amount = charges.amount + customerPaymentCharge, currency = charges.currency}) <$> cancellationCharges
               let mbQuotedRide =
                     mbRide <&> \ride ->
                       ride
                         { DRide.cancellationFeeIfCancelled = (.amount) <$> cancellationCharges,
-                          DRide.cancellationFeeTaxIfCancelled = mbChargesOutcome >>= (.tax),
+                          DRide.cancellationFeeTaxIfCancelled = (.total) <$> mbFeeTax,
                           DRide.cancellationConsequenceRowIdIfCancelled = mbChargesOutcome >>= (.consequenceRowId)
                         }
               whenJust mbQuotedRide $ \ride ->
                 QRide.updateCancellationQuoteIfCancelled ride.cancellationFeeIfCancelled ride.cancellationFeeTaxIfCancelled ride.cancellationConsequenceRowIdIfCancelled ride.id
+              -- A trip whose driver was swapped away while a fee applied is cancelled at fault until a new
+              -- driver accepts (Domain.Action.Beckn.Cancel); the swap mark says so
+              mbSwapCancelQuote <- FindAnotherDriver.swapCancelQuote booking mbRide
               let onCancelBuildReq =
                     OC.DBookingCancelledReqV2
                       { booking = booking,
                         cancellationSource = DBCR.ByUser,
-                        cancellationFee = cancellationCharges,
+                        cancellationFee = grossCancellationCharges <|> mbSwapCancelQuote,
                         cancellationReasonCode = resolvedReasonCode,
                         mbRide = mbQuotedRide,
                         -- soft-cancel is a pre-cancel fee preview; no invoice exists yet

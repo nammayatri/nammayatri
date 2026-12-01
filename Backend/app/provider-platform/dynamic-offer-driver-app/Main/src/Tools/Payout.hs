@@ -31,6 +31,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantServiceConfig as DMSC
 import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.SubscriptionConfig as Fields
 import qualified Kernel.External.Payout.Interface as Payout
 import qualified Kernel.External.Payout.Types as PT
 import Kernel.External.Types (ServiceFlow)
@@ -50,6 +51,7 @@ import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions
 import qualified Storage.Queries.DriverBankAccount as QDBA
 import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 data PayoutServiceNameOption = MerchantServiceUsageConfigOption | SubscriptionConfigOption DPlan.ServiceNames
 
@@ -61,7 +63,30 @@ createPayoutOrder ::
   Maybe DDBA.DriverBankAccount ->
   DPayment.CreatePayoutServiceReq ->
   m Payout.CreatePayoutOrderResp
-createPayoutOrder = runWithServiceConfigAndName Payout.createPayoutOrder DPayment.mkCreatePayoutOrderReq
+createPayoutOrder payoutServiceName merchantOperatingCityId personId mbPersonBankAccount serviceReq = do
+  serviceConfig <-
+    withTryCatch "createPayoutOrder:serviceConfig" (getPayoutServiceConfig payoutServiceName merchantOperatingCityId)
+      >>= either (throwError . PayoutNotSent . show) pure
+  case serviceConfig of
+    Payout.HdfcCbxConfig _ -> throwError $ PayoutNotSent "HDFC CBX has no single-order API; use submitBulkPayout"
+    Payout.JuspayConfig _ -> do
+      -- Encryption is opt-in per city: only a JuspayPayoutEncryption row switches Juspay to the encrypted API.
+      mbEncryptionConfig <- getJuspayPayoutEncryptionConfig merchantOperatingCityId
+      callWithServiceConfig (Payout.createPayoutOrderWithEncryption mbEncryptionConfig) DPayment.mkCreatePayoutOrderReq payoutServiceName personId mbPersonBankAccount serviceConfig serviceReq
+    _ -> callWithServiceConfig Payout.createPayoutOrder DPayment.mkCreatePayoutOrderReq payoutServiceName personId mbPersonBankAccount serviceConfig serviceReq
+
+-- | The city's Juspay payout encryption config, if it has one.
+getJuspayPayoutEncryptionConfig ::
+  ServiceFlow m r =>
+  Id DMOC.MerchantOperatingCity ->
+  m (Maybe Payout.JuspayPayoutEncryptionConfig)
+getJuspayPayoutEncryptionConfig merchantOperatingCityId = do
+  mbMerchantServiceConfig <-
+    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = Nothing, serviceName = Just DMSC.JuspayPayoutEncryptionService}) Nothing
+  case (.serviceConfig) <$> mbMerchantServiceConfig of
+    Nothing -> pure Nothing
+    Just (DMSC.JuspayPayoutEncryptionServiceConfig cfg) -> pure (Just cfg)
+    Just _ -> throwError $ InternalError "Unexpected service config shape for JuspayPayoutEncryptionService"
 
 payoutOrderStatus ::
   ServiceFlow m r =>
@@ -86,14 +111,20 @@ runWithServiceConfigAndName ::
   serviceReq ->
   m resp
 runWithServiceConfigAndName func mkReq payoutServiceName merchantOperatingCityId personId mbPersonBankAccount serviceReq = do
-  merchantServiceConfig <-
-    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = Nothing, serviceName = Just payoutServiceName}) Nothing
-      >>= fromMaybeM (uncurry (MerchantServiceConfigNotFound merchantOperatingCityId.getId) (showPayoutServiceType payoutServiceName))
-  case merchantServiceConfig.serviceConfig of
-    DMSC.PayoutServiceConfig vsc -> callFunc vsc
-    DMSC.RentalPayoutServiceConfig vsc -> callFunc vsc
-    DMSC.RidePayoutServiceConfig vsc -> callFunc vsc
-    _ -> throwError $ InternalError "Unknown Service Config"
+  serviceConfig <- getPayoutServiceConfig payoutServiceName merchantOperatingCityId
+  callWithServiceConfig func mkReq payoutServiceName personId mbPersonBankAccount serviceConfig serviceReq
+
+callWithServiceConfig ::
+  ServiceFlow m r =>
+  (Payout.PayoutServiceConfig -> req -> m resp) ->
+  (Maybe Text -> Maybe Text -> serviceReq -> req) ->
+  DMSC.ServiceName ->
+  Id DP.Person ->
+  Maybe DDBA.DriverBankAccount ->
+  Payout.PayoutServiceConfig ->
+  serviceReq ->
+  m resp
+callWithServiceConfig func mkReq payoutServiceName personId mbPersonBankAccount serviceConfig serviceReq = callFunc serviceConfig
   where
     mRoutingId = Just personId.getId
 

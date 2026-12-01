@@ -14,7 +14,6 @@ module Processor.RideEvents.InternalHelpers
   )
 where
 
-import qualified Data.Text as T
 import Data.Time
   ( Day,
     LocalTime (..),
@@ -32,17 +31,25 @@ import Data.Time.Calendar.OrdinalDate (sundayStartWeek)
 import qualified "dynamic-offer-driver-app" Domain.Action.UI.Ride.EndRide.Internal as EndRideInt
 import qualified "dynamic-offer-driver-app" Domain.Types.Booking as SRB
 import qualified "dynamic-offer-driver-app" Domain.Types.DailyStats as DDS
+import qualified Domain.Types.DriverInformation as Fields
+import qualified Domain.Types.DriverStats as Fields
+import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified "dynamic-offer-driver-app" Domain.Types.LeaderBoardConfigs as LConfig
 import "dynamic-offer-driver-app" Domain.Types.Merchant (Merchant)
 import qualified "dynamic-offer-driver-app" Domain.Types.MerchantOperatingCity as DMOC
+import qualified "dynamic-offer-driver-app" Domain.Types.MerchantPushNotification as Fields
 import qualified "dynamic-offer-driver-app" Domain.Types.PayoutConfig as DPC
 import qualified "dynamic-offer-driver-app" Domain.Types.Person as DP
 import qualified "dynamic-offer-driver-app" Domain.Types.Ride as Ride
 import qualified "dynamic-offer-driver-app" Domain.Types.RiderDetails as RD
+import "dynamic-offer-driver-app" Domain.Types.TranslationKeys (DriverPushKey (..))
+import qualified Domain.Types.TransporterConfig as Fields
 import "dynamic-offer-driver-app" Domain.Types.TransporterConfig (TransporterConfig)
+import qualified Domain.Types.Vehicle as Fields
 import qualified "beckn-spec" Domain.Types.VehicleCategory as DVC
 import GHC.Num.Integer (integerFromInt, integerToInt)
 import Kernel.External.Encryption (DbHash, EncFlow)
+import qualified Kernel.External.Encryption as Fields
 import qualified Kernel.External.Notification.FCM.Types as FCM
 import Kernel.Prelude
 import qualified Kernel.Storage.Clickhouse.Config as CHConfig
@@ -67,6 +74,7 @@ import qualified "dynamic-offer-driver-app" Lib.DriverCoins.Types as DCT
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Domain.Types.LedgerEntry (LedgerEntryMetadata (..))
 import "dynamic-offer-driver-app" SharedLogic.FareCalculator (timeZoneIST)
+import "dynamic-offer-driver-app" SharedLogic.Finance.PostActions (PostActionsEnv)
 import "dynamic-offer-driver-app" SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
 import "dynamic-offer-driver-app" SharedLogic.Finance.Wallet (createWalletEntryDelta, walletReferenceD2DReferral)
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.Merchant.LeaderBoardConfig as QLeaderConfig
@@ -81,7 +89,7 @@ import qualified "dynamic-offer-driver-app" Storage.Queries.Ride as QRide
 import qualified "dynamic-offer-driver-app" Storage.Queries.RiderDetails as QRD
 import qualified "dynamic-offer-driver-app" Storage.Queries.Vehicle as QV
 import "dynamic-offer-driver-app" Tools.Error
-import "dynamic-offer-driver-app" Tools.Notifications (NotifReq (..), notifyDriverOnEvents, sendNotificationToDriver)
+import "dynamic-offer-driver-app" Tools.Notifications (buildMerchantPNContentWithFallback, mkNotifReq, notifyDriverOnEvents, pushContentOfRow, sendNotificationToDriver)
 
 ------------------------------------------------------------
 -- Default reference time
@@ -102,7 +110,8 @@ sendReferralFCM ::
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
     CHConfig.ClickhouseFlow m r,
     Redis.HedisLTSFlowEnv r,
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    PostActionsEnv r
   ) =>
   Bool ->
   Ride.Ride ->
@@ -120,9 +129,8 @@ sendReferralFCM validRide ride booking mbRiderDetails transporterConfig = do
         Just referredDriverId -> do
           driver <- SQP.findById referredDriverId >>= fromMaybeM (PersonNotFound referredDriverId.getId)
           when shouldUpdateRideComplete $ do
-            let referralMessage = "Congratulations!"
-                referralTitle = "Your referred customer has completed their first ride"
-            sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.REFERRAL_ACTIVATED referralTitle referralMessage driver driver.deviceToken
+            content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Referral_CustomerFirstRide [] ("Your referred customer has completed their first ride", "Congratulations!")
+            sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.REFERRAL_ACTIVATED content driver driver.deviceToken
             fork "DriverToCustomerReferralCoin Event : " $ do
               DC.driverCoinsEvent driver.id Nothing driver.merchantId driver.merchantOperatingCityId (DCT.DriverToCustomerReferral ride) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) Nothing
           mbVehicle <- QV.findById referredDriverId
@@ -134,25 +142,23 @@ sendReferralFCM validRide ride booking mbRiderDetails transporterConfig = do
             mbDailyStats <- QDailyStats.findByDriverIdAndDate referredDriverId (utctDay localTime)
             (isValidRideForPayout, mbFlagReason) <- fraudChecksForReferralPayout validRide transporterConfig mobileNumberHash riderDetails mbDailyStats
             QRD.updateFirstRideIdAndFlagReason (Just ride.id.getId) mbFlagReason riderDetails.id
-            when (isValidRideForPayout && isConsideredForPayout payoutConfig riderDetails) $ fork "Updating Payout Stats of Driver : " $ updateReferralStats referredDriverId mbDailyStats localTime driver driver.merchantOperatingCityId payoutConfig driver
+            when (isValidRideForPayout && isConsideredForPayout payoutConfig riderDetails) $ fork "Updating Payout Stats of Driver : " $ updateReferralStats riderDetails.id.getId referredDriverId mbDailyStats localTime driver driver.merchantOperatingCityId payoutConfig driver
         Nothing -> pure ()
   where
     isConsideredForPayout payoutConfig riderDetails = do
       let programStartDate = fromMaybe getDefaultTime payoutConfig.referralProgramStartDate
       maybe False (\referredAt -> referredAt >= programStartDate) riderDetails.referredAt
 
-    updateReferralStats referredDriverId mbDailyStats localTime driver merchantOpCityId payoutConfig referredDriver = do
+    updateReferralStats referredCustomerId referredDriverId mbDailyStats localTime driver merchantOpCityId payoutConfig referredDriver = do
       driverInfo <- QDI.findById (cast referredDriverId) >>= fromMaybeM (PersonNotFound referredDriverId.getId)
       when (isNothing driverInfo.payoutVpa) do
-        mbMerchantPN_ <- CPN.findMatchingMerchantPN merchantOpCityId "PAYOUT_VPA_ALERT" Nothing Nothing driver.language Nothing
+        mbMerchantPN_ <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Payout_VpaAlert Nothing Nothing driver.language Nothing
         whenJust mbMerchantPN_ $ \merchantPN_ -> do
-          let title = T.replace "{#rewardAmount#}" (show payoutConfig.referralRewardAmountPerRide) merchantPN_.title
-              entityData = NotifReq {entityId = referredDriverId.getId, title = title, message = merchantPN_.body}
+          let entityData = mkNotifReq referredDriverId.getId (pushContentOfRow merchantPN_ [("rewardAmount", show payoutConfig.referralRewardAmountPerRide)])
           notifyDriverOnEvents merchantOpCityId driver.id driver.deviceToken entityData merchantPN_.fcmNotificationType
-      mbMerchantPN <- CPN.findMatchingMerchantPN merchantOpCityId "PAYOUT_REFERRAL_REWARD" Nothing Nothing driver.language Nothing
+      mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Payout_ReferralReward Nothing Nothing driver.language Nothing
       whenJust mbMerchantPN $ \merchantPN -> do
-        let title = T.replace "{#rewardAmount#}" (show payoutConfig.referralRewardAmountPerRide) merchantPN.title
-            entityData = NotifReq {entityId = referredDriverId.getId, title = title, message = merchantPN.body}
+        let entityData = mkNotifReq referredDriverId.getId (pushContentOfRow merchantPN [("rewardAmount", show payoutConfig.referralRewardAmountPerRide)])
         notifyDriverOnEvents merchantOpCityId driver.id driver.deviceToken entityData merchantPN.fcmNotificationType
       let baseReferralAmount = payoutConfig.referralRewardAmountPerRide
           (deltaReferralEarnings, newPayoutStatus) =
@@ -169,7 +175,7 @@ sendReferralFCM validRide ride booking mbRiderDetails transporterConfig = do
           Redis.withWaitAndLockRedisWithTimeout (payoutProcessingLockKey referredDriverId.getId) 3 3 50000 $ do
             QDailyStats.updateReferralStatsByDriverId (stats.activatedValidRides + 1) (stats.referralEarnings + deltaReferralEarnings) newPayoutStatus referredDriverId (utctDay localTime)
           when (payoutConfig.d2dPayoutType == DPC.WALLET) $
-            creditReferralWallet deltaReferralEarnings referredDriverId stats.id D2CReferralEarnings ride.currency referredDriver.merchantId.getId referredDriver.merchantOperatingCityId.getId
+            creditReferralWallet deltaReferralEarnings referredDriverId stats.id referredCustomerId D2CReferralEarnings ride.currency referredDriver.merchantId.getId referredDriver.merchantOperatingCityId.getId
         Nothing -> do
           newId <- generateGUIDText
           now <- getCurrentTime
@@ -207,7 +213,7 @@ sendReferralFCM validRide ride booking mbRiderDetails transporterConfig = do
                   }
           QDailyStats.create dailyStatsOfDriver'
           when (payoutConfig.d2dPayoutType == DPC.WALLET) $
-            creditReferralWallet deltaReferralEarnings referredDriverId newId D2CReferralEarnings ride.currency referredDriver.merchantId.getId referredDriver.merchantOperatingCityId.getId
+            creditReferralWallet deltaReferralEarnings referredDriverId newId referredCustomerId D2CReferralEarnings ride.currency referredDriver.merchantId.getId referredDriver.merchantOperatingCityId.getId
 
     payoutProcessingLockKey driverId = "Payout:Processing:DriverId" <> driverId
 
@@ -249,7 +255,8 @@ sendDriverToDriverReferralReward ::
     Esq.EsqDBFlow m r,
     Esq.EsqDBReplicaFlow m r,
     Redis.HedisLTSFlowEnv r,
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    PostActionsEnv r
   ) =>
   Bool ->
   Ride.Ride ->
@@ -274,9 +281,8 @@ sendDriverToDriverReferralReward validRide ride _booking mbRiderDetails transpor
           QRide.updateReferralFlagReason mbFlagReason ride.id
           pure isValid
     when passedFraudCheck $ do
-      let referralMessage = "Congratulations!"
-          referralTitle = "Your referred driver has completed their first ride"
-      sendNotificationToDriver referringDriver.merchantOperatingCityId FCM.SHOW Nothing FCM.REFERRAL_ACTIVATED referralTitle referralMessage referringDriver referringDriver.deviceToken
+      content <- buildMerchantPNContentWithFallback referringDriver.merchantOperatingCityId referringDriver.language DriverPush_Referral_DriverFirstRide [] ("Your referred driver has completed their first ride", "Congratulations!")
+      sendNotificationToDriver referringDriver.merchantOperatingCityId FCM.SHOW Nothing FCM.REFERRAL_ACTIVATED content referringDriver referringDriver.deviceToken
       mbVehicle <- QV.findById referringDriverId
       let vehicleCategory = fromMaybe DVC.AUTO_CATEGORY ((.category) =<< mbVehicle)
       payoutConfig <- CPC.findByPrimaryKey referringDriver.merchantOperatingCityId vehicleCategory Nothing >>= fromMaybeM (PayoutConfigNotFound (show vehicleCategory) referringDriver.merchantOperatingCityId.getId)
@@ -313,7 +319,7 @@ sendDriverToDriverReferralReward validRide ride _booking mbRiderDetails transpor
             QDailyStats.updateD2dReferralCount (stats.d2dReferralCounts + 1) referringDriverId (utctDay localTime)
 
           when (payoutConfig.d2dPayoutType == DPC.WALLET) $
-            creditReferralWallet deltaD2dEarnings referringDriverId stats.id D2DReferralEarnings ride.currency referringDriver.merchantId.getId referringDriver.merchantOperatingCityId.getId
+            creditReferralWallet deltaD2dEarnings referringDriverId stats.id ride.driverId.getId D2DReferralEarnings ride.currency referringDriver.merchantId.getId referringDriver.merchantOperatingCityId.getId
         Nothing -> do
           newId <- generateGUIDText
           now <- getCurrentTime
@@ -352,7 +358,7 @@ sendDriverToDriverReferralReward validRide ride _booking mbRiderDetails transpor
           QDailyStats.create dailyStatsOfDriver'
 
           when (payoutConfig.d2dPayoutType == DPC.WALLET) $
-            creditReferralWallet deltaD2dEarnings referringDriverId newId D2DReferralEarnings ride.currency referringDriver.merchantId.getId referringDriver.merchantOperatingCityId.getId
+            creditReferralWallet deltaD2dEarnings referringDriverId newId ride.driverId.getId D2DReferralEarnings ride.currency referringDriver.merchantId.getId referringDriver.merchantOperatingCityId.getId
 
     getD2DRewardAmount payoutConfig = do
       let mbAmount = payoutConfig.referralRewardAmountPerRideForD2DPayout
@@ -370,17 +376,19 @@ creditReferralWallet ::
   ( CacheFlow m r,
     Esq.EsqDBFlow m r,
     Redis.HedisLTSFlowEnv r,
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    PostActionsEnv r
   ) =>
   HighPrecMoney ->
   Id DP.Person ->
-  Text ->
+  Text -> -- daily stats id
+  Text -> -- referee (referred customer / driver): each referral is credited once, so this is the ledger reference
   EarningsKey ->
   Currency ->
   Text ->
   Text ->
   m ()
-creditReferralWallet amount driverId_ dailyStatsId earningKey currency merchantId merchantOperatingCityId =
+creditReferralWallet amount driverId_ dailyStatsId refereeId earningKey currency merchantId merchantOperatingCityId =
   when (amount > 0) $ do
     mbFleetDriverAssociation <- QFDAE.findByDriverId driverId_ True
     let mbFleetOwnerId = (\fda -> Id fda.fleetOwnerId) <$> mbFleetDriverAssociation
@@ -409,7 +417,7 @@ creditReferralWallet amount driverId_ dailyStatsId earningKey currency merchantI
         merchantId
         merchantOperatingCityId
         walletReferenceD2DReferral
-        dailyStatsId
+        refereeId
         (Just metadata)
     case resp of
       Left err -> do

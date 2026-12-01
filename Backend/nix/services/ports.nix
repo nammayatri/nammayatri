@@ -19,6 +19,7 @@
   # Kafka
   zookeeper = 2181;
   kafka = 29092;
+  kafkaController = 29093;
 
   # Infrastructure
   nginx = 8085;
@@ -66,11 +67,13 @@
   driver-offer-allocator-metrics = 8056;
   rider-app-scheduler-metrics = 8057;
   kafka-ride-events-consumer-metrics = 9995;
+  kafka-ij-behavior-tick-consumer-metrics = 9994;
   kafka-fleet-analytics-consumer-metrics = 9989;
 
   # Dev tools
   caddy-reverse-proxy = 9090;
   test-context-api = 7082;
+  process-compose = 7085;
   config-sync-server = 8090;
   metabase = 3001;
   victoria-metrics = 8428;

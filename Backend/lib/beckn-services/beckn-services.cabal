@@ -1,6 +1,6 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.35.2.
+-- This file has been generated from package.yaml by hpack version 0.38.3.
 --
 -- see: https://github.com/sol/hpack
 
@@ -35,6 +35,7 @@ library
       AWS.S3.Utils
       Storage
       Storage.CloudRouter
+      Storage.DocumentVault
       Storage.Flow
       Storage.GCS.Flow
       Storage.Types
@@ -76,10 +77,12 @@ library
       BlockArguments
       TypeSynonymInstances
       UndecidableInstances
-  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -fplugin=RecordDotPreprocessor -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields
   build-depends:
       aeson
     , amazonka
+    , amazonka-kms
     , amazonka-s3
     , base >=4.7 && <5
     , base16-bytestring
@@ -88,6 +91,9 @@ library
     , case-insensitive
     , containers
     , cryptohash
+    , crypton
+    , crypton-x509
+    , cryptostore >=0.2.3.0
     , directory
     , euler-hs
     , filepath
@@ -96,11 +102,11 @@ library
     , http-media
     , http-types
     , lens
+    , memory
     , mobility-core
     , openapi3
     , process
-    , record-dot-preprocessor
-    , record-hasfield
+    , resourcet
     , servant
     , servant-client
     , servant-openapi3

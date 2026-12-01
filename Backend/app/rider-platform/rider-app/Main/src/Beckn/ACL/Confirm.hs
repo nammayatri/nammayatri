@@ -24,7 +24,6 @@ import BecknV2.OnDemand.Utils.Constructors
 import qualified BecknV2.OnDemand.Utils.Context as ContextV2
 import qualified BecknV2.OnDemand.Utils.Payment as OUP
 import BecknV2.Utils
-import Control.Lens ((%~))
 import qualified Data.List as DL
 import qualified Data.Text as T
 import qualified Domain.Action.Beckn.OnInit as DOnInit
@@ -41,6 +40,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
+import qualified Tools.Fields as Fields
 
 buildConfirmReqV2 ::
   (MonadFlow m, HasFlowEnv m r '["nwAddress" ::: BaseUrl], CacheFlow m r, EsqDBFlow m r) =>
@@ -80,8 +80,8 @@ tfOrder res bapConfig = do
 tfOrderTags :: DOnInit.OnInitRes -> Maybe [Spec.TagGroup]
 tfOrderTags res =
   Tags.buildTagGroups
-    [ Tags.DISCOUNT_AMOUNT Tags.~=? (encodeToText <$> mbDiscountAmount),
-      Tags.BOOKING_DEPOSIT_HELD Tags.~=? (show <$> res.bookingDepositAmount)
+    [ Tags.DISCOUNT_AMOUNT Tags.~=? (highPrecMoneyToText <$> mbDiscountAmount),
+      Tags.BOOKING_DEPOSIT_HELD Tags.~=? (highPrecMoneyToText <$> res.bookingDepositAmount)
     ]
   where
     mbDiscountAmount = case res.discount of
@@ -128,8 +128,8 @@ tfQuotationPrice res =
   Just $
     emptyPrice
       { Spec.priceCurrency = Just $ show res.estimatedTotalFare.currency,
-        Spec.priceOfferedValue = Just $ encodeToText res.estimatedTotalFare.amount,
-        Spec.priceValue = Just $ encodeToText res.estimatedFare.amount
+        Spec.priceOfferedValue = Just $ highPrecMoneyToText res.estimatedTotalFare.amount,
+        Spec.priceValue = Just $ highPrecMoneyToText res.estimatedFare.amount
       }
 
 tfCustomer :: DOnInit.OnInitRes -> Maybe Spec.Customer
@@ -161,6 +161,7 @@ tfCustomer res =
         Tags.buildTagGroups
           [ Tags.NIGHT_SAFETY_CHECK Tags.~= show res.nightSafetyCheck,
             Tags.CONSENT_TO_SHARE_MOBILE_NUMBER Tags.~=? (show <$> res.consentToShareMobileNumber),
+            Tags.CUSTOMER_CALL_IDENTITY Tags.~=? res.riderCallIdentity,
             Tags.ENABLE_FREQUENT_LOCATION_UPDATES Tags.~= show res.enableFrequentLocationUpdates,
             Tags.ENABLE_OTP_LESS_RIDE Tags.~= show res.enableOtpLessRide,
             Tags.DRIVER_PREFERENCE Tags.~=? (T.intercalate "&" <$> res.driverPreference),

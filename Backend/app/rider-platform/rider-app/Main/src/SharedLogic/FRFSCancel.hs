@@ -6,7 +6,9 @@ import qualified Domain.Action.Beckn.FRFS.GWLink as GWLink
 import qualified Domain.Action.Beckn.FRFS.GWLink as GWSA
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
 import qualified Domain.Types.FRFSQuoteCategory as FRFSQuoteCategory
+import qualified Domain.Types.FRFSTicket as Fields
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
+import qualified Domain.Types.FRFSTicketBookingPayment as Fields
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import Domain.Types.Merchant as Merchant
@@ -14,7 +16,7 @@ import qualified Domain.Types.PartnerOrgConfig as DPOC
 import Environment
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
-import Kernel.External.Types (SchedulerFlow)
+import Kernel.External.Types (Language, SchedulerFlow)
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -39,6 +41,7 @@ import qualified Storage.Queries.FRFSTicketBooking as QTBooking
 import qualified Storage.Queries.FRFSTicketBookingPayment as QTBP
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
 import qualified Tools.SMS as Sms
 import qualified UrlShortner.Common as UrlShortner
@@ -70,7 +73,7 @@ handleCancelledStatus ::
   HighPrecMoney ->
   Text ->
   Bool ->
-  m (Maybe Text, Maybe Text, FRFSUtils.FRFSFareParameters)
+  m (Maybe Text, Maybe Text, Maybe Language, FRFSUtils.FRFSFareParameters)
 handleCancelledStatus _merchant booking refundAmount cancellationCharges _messageId isCounterCancellation = do
   person <- runInReplica $ QPerson.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
   mbPaymentBooking <- QTBP.findTicketBookingPayment booking
@@ -142,13 +145,13 @@ handleCancelledStatus _merchant booking refundAmount cancellationCharges _messag
     case quotaResult of
       Left err -> logError $ "FRFS cancellation quota not recorded for bookingId-" <> booking.id.getId <> ": " <> show err
       Right () -> pure ()
-  return (mRiderNumber, person.mobileCountryCode, fareParameters)
+  return (mRiderNumber, person.mobileCountryCode, person.language, fareParameters)
 
 -- | Side effects (SMS + Google Wallet) that require concrete Flow due to generic-lens constraints.
 -- Call this after handleCancelledStatus from a Flow context.
-handleCancelledSideEffects :: DFRFSTicketBooking.FRFSTicketBooking -> Maybe Text -> Maybe Text -> FRFSUtils.FRFSFareParameters -> Flow ()
-handleCancelledSideEffects booking mRiderNumber mRiderMobileCountryCode fareParameters = do
-  sendTicketCancelSMS mRiderNumber mRiderMobileCountryCode booking fareParameters
+handleCancelledSideEffects :: DFRFSTicketBooking.FRFSTicketBooking -> Maybe Text -> Maybe Text -> Maybe Language -> FRFSUtils.FRFSFareParameters -> Flow ()
+handleCancelledSideEffects booking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters = do
+  sendTicketCancelSMS mRiderNumber mRiderMobileCountryCode mRiderLanguage booking fareParameters
   handleGoogleWalletStatusUpdate booking
 
 releaseSeatsIfHeld :: (MonadFlow m, Redis.HedisFlow m r) => DFRFSTicketBooking.FRFSTicketBooking -> [FRFSQuoteCategory.FRFSQuoteCategory] -> m ()
@@ -171,8 +174,8 @@ checkRefundAndCancellationCharges bookingId refundAmount cancellationCharges = d
         throwError $ InternalError $ "Cancellation Charges mismatch in onCancel Req " <> "cancellationCharges: " <> show cancellationCharges <> " charges: " <> show charges
     _ -> throwError $ InternalError "Refund Amount or Cancellation Charges not found in booking"
 
-sendTicketCancelSMS :: Maybe Text -> Maybe Text -> DFRFSTicketBooking.FRFSTicketBooking -> FRFSUtils.FRFSFareParameters -> Flow ()
-sendTicketCancelSMS mRiderNumber mRiderMobileCountryCode booking fareParameters =
+sendTicketCancelSMS :: Maybe Text -> Maybe Text -> Maybe Language -> DFRFSTicketBooking.FRFSTicketBooking -> FRFSUtils.FRFSFareParameters -> Flow ()
+sendTicketCancelSMS mRiderNumber mRiderMobileCountryCode mRiderLanguage booking fareParameters =
   whenJust booking.partnerOrgId $ \pOrgId -> do
     fork "send ticket cancel sms" $
       withLogTag ("SMS:FRFSBookingId:" <> booking.id.getId) $ do
@@ -182,7 +185,7 @@ sendTicketCancelSMS mRiderNumber mRiderMobileCountryCode booking fareParameters 
             phoneNumber = countryCode <> mobileNumber
 
         mbBuildSmsReq <-
-          MessageBuilder.buildFRFSTicketCancelMessage mocId pOrgId $
+          MessageBuilder.buildFRFSTicketCancelMessage mocId pOrgId mRiderLanguage $
             MessageBuilder.BuildFRFSTicketCancelMessageReq
               { countOfTickets = fareParameters.totalQuantity,
                 bookingId = booking.id

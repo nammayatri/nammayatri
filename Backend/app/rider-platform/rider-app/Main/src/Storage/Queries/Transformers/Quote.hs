@@ -3,10 +3,14 @@ module Storage.Queries.Transformers.Quote where
 import qualified Data.Aeson as A
 import qualified Data.Text as T
 import Domain.Types.Common
+import qualified Domain.Types.DriverOffer as Fields
+import qualified Domain.Types.InterCityDetails as Fields
 import qualified Domain.Types.MerchantOperatingCity
 import Domain.Types.Quote as DQ
 import qualified Domain.Types.Quote
 import qualified Domain.Types.QuoteBreakup as DQB
+import qualified Domain.Types.RentalDetails as Fields
+import qualified Domain.Types.SpecialZoneQuote as Fields
 import Kernel.Prelude
 import Kernel.Tools.Metrics.CoreMetrics
 import Kernel.Types.Common
@@ -55,6 +59,7 @@ toQuoteDetails fareProductType mbTripCategory distanceToNearestDriver rentalDeta
         OneWay OneWayOnDemandStaticOffer -> do
           distanceToNearestDriver' <- (mkDistanceWithDefault distanceUnit distanceToNearestDriverValue <$> distanceToNearestDriver) & fromMaybeM (QuoteFieldNotPresent "distanceToNearestDriver")
           getOneWayStaticQuoteDetails distanceToNearestDriver' staticQuoteId & fromMaybeM (InternalError "No static bpp quote details")
+        SharedRoute _ -> throwError $ InternalError "SharedRoute has no rider quote; passengers are FRFS tickets"
         _ -> getDriverOfferDetails driverOfferId >>= fromMaybeM (InternalError "No driver offer details")
     -- TODO :: For backward compatibility, please do not maintain this in future. `fareProductType` is replaced with `tripCategory`.
     Nothing ->

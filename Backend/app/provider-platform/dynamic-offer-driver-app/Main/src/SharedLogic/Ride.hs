@@ -17,11 +17,13 @@ module SharedLogic.Ride where
 import Control.Applicative ((<|>))
 import Data.String.Conversions (cs)
 import qualified Data.Text as T
+import qualified Domain.Types as DTrip
 import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.BookingUpdateRequest as DBUR
 import qualified Domain.Types.Common as SReqD
 import qualified Domain.Types.DriverGoHomeRequest as DGetHomeRequest
 import qualified Domain.Types.DriverInformation as DDI
+import qualified Domain.Types.DriverQuote as Fields
 import qualified Domain.Types.DriverRidePayoutBankAccount as DDPBA
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DTMM
@@ -34,9 +36,11 @@ import Domain.Types.SearchRequestForDriver
 import qualified Domain.Types.SearchRequestForDriver as SReqD
 import Domain.Types.SearchTry
 import qualified Domain.Types.ServiceTierType as DST
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
+import qualified Domain.Types.VehicleServiceTier as Fields
 import Domain.Types.VehicleVariant (castServiceTierToVehicleCategory)
 import Domain.Utils
 import Environment
@@ -47,17 +51,25 @@ import qualified Kernel.External.Notification as Notification
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import qualified Kernel.Storage.Clickhouse.Config as CH
+import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics, DeploymentVersion)
 import Kernel.Types.Id
+import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.DriverScore as DS
 import qualified Lib.DriverScore.Types as DST
+import Lib.Finance.Balance (withOwnerLock)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Domain.Types.Account as Fields
+import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified "location-updates" Lib.LocationUpdates as LocUpd
 import qualified Lib.Payment.Domain.Types.PayoutRequest as DPR
+import Lib.Scheduler.Environment (JobCreator)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
+import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
 import SharedLogic.Allocator (AllocatorJobType (..), CheckDriverPickupProgressJobData (..))
 import qualified SharedLogic.Analytics as Analytics
@@ -67,10 +79,13 @@ import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.FarePolicy as SFP
+import SharedLogic.Finance.PostActions (PostActionsEnv)
 import SharedLogic.Finance.Prepaid
-import SharedLogic.Finance.Wallet (getPrepaidOfferHoldTotalExcluding, makeWalletRunningBalanceLockKey, removePrepaidOfferHold, reserveWalletForCashRide, resolveIsOnlineFromBooking, voidWalletHoldByReference)
+import SharedLogic.Finance.Wallet (getPrepaidOfferHoldTotalExcluding, removePrepaidOfferHold, reserveWalletForCashRide, resolveIsOnlineFromBooking, voidWalletHoldByReference)
+import qualified SharedLogic.FindAnotherDriver as FindAnotherDriver
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.MetricsLabels as SML
+import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -93,6 +108,7 @@ import Storage.Queries.Vehicle as QVeh
 import Storage.Queries.VehicleRegistrationCertificate as QVRC
 import Tools.Error
 import Tools.Event
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
 import qualified Tools.Notifications as Notify
 
@@ -109,7 +125,34 @@ validateRideLocation point =
     logError "Invalid ride location (0, 0) received"
     throwError InvalidRideLocation
 
+-- | What creating a ride asks of its environment. The driver app's Flow has all of it, and so does the allocator's,
+-- which is how the shared-run engine hands a run to its bound vehicle in-process instead of calling the driver app.
+type InitializeRideFlow m r c =
+  ( ServiceFlow m r,
+    MonadCatch m,
+    EsqDBReplicaFlow m r,
+    BeamFlow m r,
+    Finance.HasActorInfo m r,
+    Redis.HedisFlow m r,
+    Redis.HedisLTSFlowEnv r,
+    CoreMetrics m,
+    HasRequestId r,
+    HasShortDurationRetryCfg r c,
+    LT.HasLocationService m r,
+    EventStreamFlow m r,
+    JobCreator r m,
+    FleetEngine.FleetEngineRetryFlow m r,
+    Metrics.HasBPPMetrics m r,
+    CH.ClickhouseFlow m r,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    PostActionsEnv r,
+    HasField "selfUIUrl" r BaseUrl,
+    HasField "cloudType" r (Maybe CloudType),
+    HasField "version" r DeploymentVersion
+  )
+
 initializeRide ::
+  InitializeRideFlow m r c =>
   Merchant ->
   DPerson.Person ->
   DBooking.Booking ->
@@ -126,10 +169,11 @@ initializeRide ::
   -- fixed acceptance mode, for accept paths that aren't a driver's own self-accept (e.g. an
   -- ops or fleet-owner dashboard assignment). Nothing at every ordinary self-accept call site.
   Maybe DRide.ScheduledAcceptanceMode ->
-  Flow (DRide.Ride, SRD.RideDetails, DVeh.Vehicle)
+  m (DRide.Ride, SRD.RideDetails, DVeh.Vehicle)
 initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates mbClientId enableOtpLessRide mFleetOwnerId monitorPickupProgress bookingPreAssigned mbForcedScheduledAcceptanceMode = releaseHoldsOnInitializeRideFailure booking driver.id mFleetOwnerId $ do
   let merchantId = merchant.id
       isPrepaidSubscriptionAndWalletEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
+      isSharedRun = DTrip.isSharedRouteTrip booking.tripCategory
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
   mbSearchTryId <- fmap ((.getId) . (.searchTryId)) <$> QDQ.findById (Id booking.quoteId)
   when isPrepaidSubscriptionAndWalletEnabled $ do
@@ -186,6 +230,8 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
   otpCode <-
     case mbOtpCode of
       Just otp -> pure otp
+      -- a shared-route run has no rider to hold an OTP: the driver starts it without one (enableOtpLessRide below)
+      Nothing | isSharedRun -> generateOTPCode
       Nothing -> do
         riderId <- booking.riderId & fromMaybeM (BookingFieldNotPresent "riderId")
         riderDetails <- QRiderD.findById riderId >>= fromMaybeM (RiderDetailsNotFound riderId.getId)
@@ -202,7 +248,7 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
   vehicle <- QVeh.findById driver.id >>= fromMaybeM (VehicleNotFound driver.id.getId)
   mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
   commission <- FC.calculateCommission booking.fareParams mbFarePolicy
-  cancellationCommission <- FC.calculateCancellationCommission booking.fareParams mbFarePolicy
+  let cancellationDuesCommission = FC.calculateCancellationDuesCommission booking.cancellationDuesCommission booking.fareParams
   let (mbPaymentCharge, mbPaymentChargeBearer) = (booking.paymentCharge, booking.paymentChargeBearer)
       -- A dashboard/fleet assignment always wins regardless of timing; only a genuine
       -- driver self-accept falls back to the broadcast-window timing check. A driver
@@ -213,10 +259,11 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
         | isJust mbForcedScheduledAcceptanceMode = mbForcedScheduledAcceptanceMode
         | DP.isScheduledOpenToAll transporterConfig.scheduledRideOpenToAllThresholdMinutes booking.startTime now = Just DRide.AcceptedFromBroadcast
         | otherwise = Just DRide.AcceptedAsScheduled
-  ride <- buildRide driver booking ghrId otpCode enableFrequentLocationUpdates mbClientId previousRideInprogress now vehicle merchant.onlinePayment enableOtpLessRide mFleetOwnerId commission cancellationCommission mbPaymentCharge mbPaymentChargeBearer mbScheduledAcceptanceMode
+  ride <- buildRide driver booking ghrId otpCode enableFrequentLocationUpdates mbClientId previousRideInprogress now vehicle merchant.onlinePayment (if isSharedRun then Just True else enableOtpLessRide) mFleetOwnerId commission cancellationDuesCommission mbPaymentCharge mbPaymentChargeBearer mbScheduledAcceptanceMode
   rideDetails <- buildRideDetails booking ride driver vehicle
   unless bookingPreAssigned $ QRB.updateStatus booking.id DBooking.TRIP_ASSIGNED
   QRide.createRide ride
+  when booking.isScheduled $ FindAnotherDriver.clearSwap booking
   cityLabel <- SML.getCityLabel booking.merchantOperatingCityId
   let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
   Metrics.incrementRideCreatedCount merchant.shortId.getShortId cityLabel (show booking.vehicleServiceTier) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) pickupZone dropZone
@@ -241,7 +288,7 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
   -- reallocated before start would otherwise leave waypoints and a cumulative distance
   -- behind for the keys' TTL, and this ride's distanceToPickup would include them.
   LocUpd.resetPickupLegState ride.driverId
-  unless booking.isScheduled $ void $ LF.rideDetails ride.id DRide.NEW merchantId ride.driverId booking.fromLocation.lat booking.fromLocation.lon (Just ride.isAdvanceBooking) (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops}))
+  unless booking.isScheduled $ void $ LF.rideDetails ride.id DRide.NEW merchantId ride.driverId booking.fromLocation.lat booking.fromLocation.lon (Just ride.isAdvanceBooking) (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = transporterConfig.enableManualArrival}))
   -- Monitoring is opted in by the caller: remote-driver assignments (Beckn confirm) monitor;
   -- OTP/meter rides (customer is already with the driver) and scheduled-booking accepts don't.
   when (monitorPickupProgress && not booking.isScheduled) $
@@ -261,8 +308,15 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
   QBE.logDriverAssignedEvent (cast driver.id) booking.id ride.id booking.distanceUnit
 
   if booking.isScheduled
-    then Notify.driverScheduledRideAcceptanceAlert booking.merchantOperatingCityId Notification.SCHEDULED_RIDE_NOTIFICATION notificationTitle (messageForScheduled booking) driver driver.deviceToken
-    else Notify.notifyDriverWithProviders booking.merchantOperatingCityId notificationType notificationTitle (message booking) driver driver.deviceToken (Just ride.id) (Notify.RideAssignedNotificationData {isAutoAccepted = fromMaybe False booking.isAutoAccepted})
+    then do
+      -- A booking with passenger or luggage counts gets the text that carries its group line.
+      let mbGroup = luggageGroup booking
+          pushKey = maybe DriverPush_Ride_ScheduledAssigned (const DriverPush_Ride_ScheduledAssignedWithGroup) mbGroup
+      content <- Notify.buildMerchantPNContentWithFallback booking.merchantOperatingCityId driver.language pushKey (templateParams transporterConfig.timeDiffFromUtc booking <> [("group", fromMaybe "" mbGroup)]) (notificationTitle, messageForScheduled transporterConfig.timeDiffFromUtc booking)
+      Notify.driverScheduledRideAcceptanceAlert booking.merchantOperatingCityId Notification.SCHEDULED_RIDE_NOTIFICATION content driver driver.deviceToken
+    else do
+      content <- Notify.buildMerchantPNContentWithFallback booking.merchantOperatingCityId driver.language DriverPush_Ride_Assigned (templateParams transporterConfig.timeDiffFromUtc booking) (notificationTitle, message transporterConfig.timeDiffFromUtc booking)
+      Notify.notifyDriverWithProviders booking.merchantOperatingCityId notificationType content driver driver.deviceToken (Just ride.id) (Notify.RideAssignedNotificationData {isAutoAccepted = fromMaybe False booking.isAutoAccepted})
 
   fork "DriverScoreEventHandler OnNewRideAssigned" $
     DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnNewRideAssigned {merchantId = merchantId, driverId = ride.driverId, currency = ride.currency, distanceUnit = booking.distanceUnit}
@@ -276,21 +330,25 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
   where
     notificationType = Notification.DRIVER_ASSIGNMENT
     notificationTitle = "Driver has been assigned the ride!"
+    templateParams timeDiffFromUtc uBooking = [("startTime", Notify.showLocalTime timeDiffFromUtc uBooking.startTime)]
+    luggageGroup uBooking = SPL.passengerLuggageSummary uBooking.numberOfPassengers uBooking.numberOfCheckInBags uBooking.numberOfCabinBags
 
-    message uBooking =
+    message timeDiffFromUtc uBooking =
       cs $
         unwords
           [ "You have been assigned a ride for",
-            cs (showTimeIst uBooking.startTime) <> ".",
+            cs (Notify.showLocalTime timeDiffFromUtc uBooking.startTime) <> ".",
             "Check the app for more details."
           ]
-    messageForScheduled uBooking =
+    messageForScheduled timeDiffFromUtc uBooking =
       cs $
         unwords
-          [ "You have been assigned a scheduled ride for",
-            cs (showTimeIst uBooking.startTime) <> ".",
-            "Check the app for more details."
-          ]
+          ( [ "You have been assigned a scheduled ride for",
+              cs (Notify.showLocalTime timeDiffFromUtc uBooking.startTime) <> "."
+            ]
+              <> maybe [] (\group -> ["Group: " <> cs group <> "."]) (luggageGroup uBooking)
+              <> ["Check the app for more details."]
+          )
 
     notifyRideRelatedNotificationOnEvent ride now timeDiffEvent = do
       rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
@@ -305,29 +363,15 @@ recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq = do
   newFareParams <- QFP.findById bookingUpdateReq.fareParamsId >>= fromMaybeM (FareParametersNotFound bookingUpdateReq.fareParamsId.getId)
   mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
   newCommission <- FC.calculateCommission newFareParams mbFarePolicy
-  newCancellationCommission <- FC.calculateCancellationCommission newFareParams mbFarePolicy
+  let newCancellationDuesCommission = FC.calculateCancellationDuesCommission booking.cancellationDuesCommission newFareParams
   let softStaleAgainstBooking = booking.estimatedFare /= bookingUpdateReq.oldEstimatedFare
       currentDiscount = if softStaleAgainstBooking then ride.discountAmount else bookingUpdateReq.discountAmount <|> ride.discountAmount
   rawDiscountAmount <-
-    if softStaleAgainstBooking && isJust currentDiscount && bookingUpdateReq.estimatedFare /= booking.estimatedFare
-      then do
-        appBackendBapInternal <- asks (.appBackendBapInternal)
-        let reqBody =
-              CallBAPInternal.OfferDiscountReq
-                { fareAmount = Just bookingUpdateReq.estimatedFare,
-                  projectFareParamsBreakup = FC.projectFareParamsBreakup newFareParams
-                }
-        result <-
-          withTryCatch "getOfferDiscount:recomputeRideFinancialsForFareUpdate" $
-            CallBAPInternal.getOfferDiscount appBackendBapInternal.apiKey appBackendBapInternal.url booking.id.getId reqBody
-        case result of
-          Right resp -> pure resp.discountAmount
-          Left err -> do
-            logError $ "Error getting offer discount on fare update, falling back to current discount: " <> show err
-            pure currentDiscount
+    if softStaleAgainstBooking
+      then CallBAPInternal.refreshOfferDiscount booking currentDiscount Nothing booking.fareParams newFareParams
       else pure currentDiscount
   let finalDiscount = FC.clampDiscountToDiscountable newFareParams rawDiscountAmount
-  QRide.updateCommissionAndDiscount newCommission newCancellationCommission finalDiscount ride.id
+  QRide.updateCommissionAndDiscount newCommission newCancellationDuesCommission (FC.calculateCancellationDuesCommissionTax booking.cancellationDuesCommissionTaxBreakup newFareParams) finalDiscount ride.id
 
 releaseLien ::
   ( Finance.HasActorInfo m r,
@@ -340,7 +384,13 @@ releaseLien ::
 releaseLien booking ride =
   releaseBookingHolds booking ride.driverId ride.fleetOwnerId "Ride cancelled" ("releaseLien failed for rideId " <> getId ride.id)
 
-releaseHoldsOnInitializeRideFailure :: DBooking.Booking -> Id Person -> Maybe (Id Person) -> Flow a -> Flow a
+releaseHoldsOnInitializeRideFailure ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, BeamFlow m r, Finance.HasActorInfo m r, MonadCatch m) =>
+  DBooking.Booking ->
+  Id Person ->
+  Maybe (Id Person) ->
+  m a ->
+  m a
 releaseHoldsOnInitializeRideFailure booking driverId mbFleetOwnerId action = do
   result <- try action
   case result of
@@ -391,7 +441,9 @@ releaseBookingHolds booking driverId mbFleetOwnerId reason failureLogTag = do
           booking.id.getId
           reason
           mbVehicleCategory
-      Redis.withWaitAndLockRedisWithTimeout (makeWalletRunningBalanceLockKey ownerId) 10 10 50000 $
+      -- Waits for the lock: nothing else releases a cancelled booking's hold, so a skip would keep it
+      -- reducing the balance for good.
+      withOwnerLock ownerId $
         voidWalletHoldByReference counterpartyType ownerId booking.id.getId reason
   case result of
     Left (e :: SomeException) ->
@@ -528,11 +580,12 @@ safeApplyVehicleBalanceForPayout pr = do
           QDRPB.updateByPrimaryKey (rcAccount {DDPBA.vehicleBalance = Just newBalance})
 
 buildRideDetails ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>
   DBooking.Booking ->
   DRide.Ride ->
   DPerson.Person ->
   DVeh.Vehicle ->
-  Flow SRD.RideDetails
+  m SRD.RideDetails
 buildRideDetails booking ride driver vehicle = do
   now <- getCurrentTime
   vehicleRegCert <- QVRC.findLastVehicleRCWrapper vehicle.registrationNo
@@ -559,6 +612,16 @@ buildRideDetails booking ride driver vehicle = do
       }
 
 buildRide ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    EncFlow m r,
+    BeamFlow m r,
+    Redis.HedisFlow m r,
+    HasField "selfUIUrl" r BaseUrl,
+    HasField "cloudType" r (Maybe CloudType),
+    HasField "version" r DeploymentVersion
+  ) =>
   DPerson.Person ->
   DBooking.Booking ->
   Maybe (Id DGetHomeRequest.DriverGoHomeRequest) ->
@@ -576,8 +639,8 @@ buildRide ::
   Maybe HighPrecMoney ->
   Maybe Text ->
   Maybe DRide.ScheduledAcceptanceMode ->
-  Flow DRide.Ride
-buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo now vehicle onlinePayment enableOtpLessRide mFleetOwnerId commission cancellationCommission mbPaymentCharge mbPaymentChargeBearer mbScheduledAcceptanceMode = do
+  m DRide.Ride
+buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo now vehicle onlinePayment enableOtpLessRide mFleetOwnerId commission cancellationDuesCommission mbPaymentCharge mbPaymentChargeBearer mbScheduledAcceptanceMode = do
   guid <- Id <$> generateGUID
   shortId <- generateShortId
   envCloudType <- asks (.cloudType)
@@ -668,6 +731,10 @@ buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo 
         backendConfigVersion = driver.backendConfigVersion,
         backendAppVersion = Just deploymentVersion.getDeploymentVersion,
         tripCategory = booking.tripCategory,
+        -- the run's GTFS trip, route and feed, set on the booking by the shared-run materialiser; Nothing on every other ride
+        tripId = booking.tripId,
+        routeCode = booking.routeCode,
+        integratedBppConfigId = booking.integratedBppConfigId,
         vehicleServiceTierName = Just booking.vehicleServiceTierName,
         vehicleVariant = Just $ vehicle.variant,
         onlinePayment = onlinePayment,
@@ -687,7 +754,8 @@ buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo 
         isPickupOrDestinationEdited = Just False,
         isInsured = booking.isInsured,
         commission = commission,
-        cancellationCommission = cancellationCommission,
+        cancellationDuesCommission = cancellationDuesCommission,
+        cancellationDuesCommissionTaxBreakup = FC.calculateCancellationDuesCommissionTax booking.cancellationDuesCommissionTaxBreakup booking.fareParams,
         paymentCharge = mbPaymentCharge,
         paymentChargeBearer = mbPaymentChargeBearer,
         discountAmount = booking.discountAmount,
@@ -713,10 +781,14 @@ buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo 
         cancelledBy = Nothing,
         cancellationReasonCode = Nothing,
         cancellationAdditionalInfo = Nothing,
-        bapSettled = if isOnlinePayment then Just False else Nothing
+        bapSettled = if isOnlinePayment then Just False else Nothing,
+        -- Collect-payment snapshot: set only by the collect-payment API during the ride.
+        collectedFare = Nothing,
+        collectedChargeableDistance = Nothing,
+        collectedFareAt = Nothing
       }
 
-buildTrackingUrl :: Id DRide.Ride -> Flow BaseUrl
+buildTrackingUrl :: (MonadReader r m, HasField "selfUIUrl" r BaseUrl) => Id DRide.Ride -> m BaseUrl
 buildTrackingUrl rideId = do
   bppUIUrl <- asks (.selfUIUrl)
   let rideid = T.unpack (getId rideId)

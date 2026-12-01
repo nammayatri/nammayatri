@@ -56,6 +56,7 @@ default-extensions:
   - StandaloneDeriving
   - PackageImports
   - TemplateHaskell
+  - OverloadedRecordDot
 
 dependencies:
   - aeson
@@ -63,6 +64,9 @@ dependencies:
   - generic-lens
   - bytestring
   - cryptonite
+  - hedis
+  - regex-base
+  - regex-posix
   - containers
   - euler-hs
   - exceptions
@@ -85,8 +89,6 @@ dependencies:
   - resource-pool
   - uuid
   - prometheus-client
-  - record-hasfield
-  - record-dot-preprocessor
   - servant-openapi3
   - openapi3
   - string-conversions
@@ -127,7 +129,6 @@ dependencies:
 ghc-options:
   - -fwrite-ide-info
   - -hiedir=.hie
-  - -fplugin=RecordDotPreprocessor
 
 library:
   source-dirs: src
@@ -166,3 +167,23 @@ library:
     - sessionizer-metrics
     - haskell-cac
 
+
+tests:
+  utils-rate-limit-test:
+    main: Main.hs
+    source-dirs: test
+    ghc-options:
+      - -Wall
+      - -threaded
+      - -Wno-ambiguous-fields
+    dependencies:
+      - utils
+      - mobility-core
+      - hspec
+      - wai
+      - http-types
+      - containers
+      - text
+      - bytestring
+      - record-dot-preprocessor
+      - record-hasfield

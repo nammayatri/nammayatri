@@ -296,3 +296,35 @@ ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN booking_deposit double pre
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN number_share_consent boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN payment_charge_details json ;
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN cancellation_dues_commission_tax_breakup json ;
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN cancellation_dues_commission double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN tax_rates json ;
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN number_of_check_in_bags integer ;
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN number_of_cabin_bags integer ;
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN number_of_passengers integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN rider_call_identity text ;
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN trip_id text ;
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN route_code text ;
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN integrated_bpp_config_id text ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN payment_status text ;

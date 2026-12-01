@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# OPTIONS_GHC -Wno-orphans #-}
 
 module Environment where
 
@@ -24,11 +25,13 @@ import Database.PostgreSQL.Simple as PG
 import Domain.Types (GatewayAndRegistryService (..))
 import Domain.Types.External.LiveEKD
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.RegistryMapFallback as Fields
 import "lib-dashboard" Domain.Types.ServerName (DataServer)
 import Email.Types (EmailServiceConfig)
 import EulerHS.Prelude
 import Kernel.External.BapHostRedirect (BapHostRedirectMap)
 import Kernel.External.Encryption (EncTools)
+import qualified Kernel.External.Encryption as Fields
 import qualified Kernel.External.MasterCloudForward as MCF
 import Kernel.External.Slack.Types (SlackConfig)
 import Kernel.External.SocialLogin.Types (SocialLoginConfig)
@@ -43,7 +46,7 @@ import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.App
 import Kernel.Types.Cache
 import qualified Kernel.Types.CacheFlow as KTC
-import Kernel.Types.Common (Days, HighPrecMeters, Seconds)
+import Kernel.Types.Common (Days, HighPrecMeters, Seconds (..))
 import Kernel.Types.Credentials (PrivateKey)
 import Kernel.Types.Error
 import Kernel.Types.Flow (FlowR)
@@ -75,6 +78,7 @@ import Slack.Types (SlackNotificationConfig)
 import Storage
 import Storage.CachedQueries.Merchant as CM
 import Storage.CachedQueries.RegistryMapFallback as CRM
+import Storage.DocumentVault (DocumentVault, DocumentVaultConfig, buildDocumentVault)
 import System.Environment (lookupEnv)
 import Tools.Metrics
 import TransactionLogs.Types hiding (ONDC)
@@ -103,10 +107,8 @@ data AppCfg = AppCfg
     hedisMigrationStage :: Bool, -- TODO: remove once data migration is done.
     cutOffHedisCluster :: Bool,
     hedisCfg :: HedisCfg,
-    hedisClusterCfg :: HedisCfg,
-    hedisSecondaryClusterCfg :: HedisCfg,
-    ltsRedisCfg :: HedisCfg,
-    secondaryLTSRedisCfg :: Maybe HedisCfg,
+    hedisClusterCfgs :: [HedisCloudCfg],
+    ltsRedisCfgs :: [HedisCloudCfg],
     ltsReplicaRedisCfg :: Maybe HedisCfg,
     hedisNonCriticalCfg :: HedisCfg,
     hedisNonCriticalClusterCfg :: HedisCfg,
@@ -124,6 +126,7 @@ data AppCfg = AppCfg
     s3PublicConfig :: S3Config,
     storageServiceConfig :: StorageServiceConfig,
     storagePublicServiceConfig :: StorageServiceConfig,
+    documentVaultConfig :: Maybe DocumentVaultConfig,
     migrationPath :: [FilePath],
     autoMigrate :: Bool,
     coreVersion :: Text,
@@ -157,6 +160,7 @@ data AppCfg = AppCfg
     -- Dashboard routes this server now serves directly that are not part of the
     -- login tree: the internal-auth probe, the Exotel heartbeat, and the CAC shim.
     internalAuthAPIKey :: Text,
+    internalAuthAPIOldKeys :: [Text],
     exotelToken :: Text,
     -- Opt-in second connection to atlas_dashboard. Absent = this server never
     -- enters runInDashboardDb and behaves exactly as before.
@@ -179,6 +183,10 @@ data AppCfg = AppCfg
     longDurationRetryCfg :: RetryCfg,
     driverUnlockDelay :: Seconds,
     dashboardToken :: Text,
+    -- | Session token of the read-only issue lookup service operator (the
+    -- same one rider-app sends). Requests carrying it are restricted to the
+    -- endpoints in issue_config.allowed_lookup_endpoints for the city.
+    issueLookupToken :: Maybe Text,
     cloudSwitchPassword :: Maybe Text,
     cacheConfig :: CacheConfig,
     metricsSearchDurationTimeout :: Seconds,
@@ -203,6 +211,7 @@ data AppCfg = AppCfg
     eventStreamMap :: [EventStreamMap],
     kvConfigUpdateFrequency :: Int,
     locationTrackingServiceKey :: Text,
+    locationTrackingServiceOldKeys :: [Text],
     enforcingInternalAuth :: Bool,
     schedulerSetName :: Text,
     schedulerType :: SchedulerType,
@@ -248,6 +257,8 @@ data AppCfg = AppCfg
     masterCloudProxyConfig :: MCF.MasterCloudProxyConfig,
     enableLtsPoolDataForPooling :: Bool,
     rideEventsPublisherCfg :: Maybe RideEventsPublisherCfg,
+    -- | Same shape as ride-events publisher; stream prefix for BehaviourMetricTick.
+    ijBehaviorTickPublisherCfg :: Maybe RideEventsPublisherCfg,
     xyneWebhookSigningSecret :: Text,
     xyneWebhookBearerToken :: Text
   }
@@ -275,12 +286,12 @@ data AppEnv = AppEnv
     cutOffHedisCluster :: Bool,
     hedisEnv :: HedisEnv,
     ltsHedisEnv :: HedisEnv,
-    secondaryLTSHedisEnv :: Maybe HedisEnv,
+    peerLTSHedisEnvs :: [(CloudType, HedisEnv)],
     ltsReplicaHedisEnv :: Maybe HedisEnv,
     hedisNonCriticalEnv :: HedisEnv,
     hedisNonCriticalClusterEnv :: HedisEnv,
     hedisClusterEnv :: HedisEnv,
-    secondaryHedisClusterEnv :: Maybe HedisEnv,
+    peerHedisClusterEnvs :: [(CloudType, HedisEnv)],
     isShuttingDown :: TMVar (),
     loggerEnv :: LoggerEnv,
     encTools :: EncTools,
@@ -307,6 +318,7 @@ data AppEnv = AppEnv
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
     internalAuthAPIKey :: Text,
+    internalAuthAPIOldKeys :: [Text],
     exotelToken :: Text,
     -- Read from AUTH_MAP. Absent means "no CAC tokens configured" rather than a
     -- boot failure: provider-dashboard errors out without it, but refusing to
@@ -335,10 +347,15 @@ data AppEnv = AppEnv
     driverQuoteExpirationSeconds :: NominalDiffTime,
     driverUnlockDelay :: Seconds,
     dashboardToken :: Text,
+    -- | Session token of the read-only issue lookup service operator (the
+    -- same one rider-app sends). Requests carrying it are restricted to the
+    -- endpoints in issue_config.allowed_lookup_endpoints for the city.
+    issueLookupToken :: Maybe Text,
     cloudSwitchPassword :: Maybe Text,
     cacheConfig :: CacheConfig,
     s3Env :: S3Env Flow,
     s3EnvPublic :: S3Env Flow,
+    documentVault :: Maybe DocumentVault,
     driverLocationUpdateRateLimitOptions :: APIRateLimitOptions,
     cacheTranslationConfig :: CacheTranslationConfig,
     kafkaProducerCfg :: KafkaProducerCfg,
@@ -354,6 +371,7 @@ data AppEnv = AppEnv
     gateNotifiedKeyShards :: Int,
     activeDriversListKeyShards :: Int,
     enableDriverFeeShardedFanOut :: Bool,
+    allowLegacyFleetOtpKey :: Bool,
     version :: Metrics.DeploymentVersion,
     enableRedisLatencyLogging :: Bool,
     enablePrometheusMetricLogging :: Bool,
@@ -361,6 +379,7 @@ data AppEnv = AppEnv
     enableAPIPrometheusMetricLogging :: Bool,
     eventStreamMap :: [EventStreamMap],
     locationTrackingServiceKey :: Text,
+    locationTrackingServiceOldKeys :: [Text],
     enforcingInternalAuth :: Bool,
     eventRequestCounter :: EventCounterMetric,
     schedulerSetName :: Text,
@@ -417,6 +436,7 @@ data AppEnv = AppEnv
     masterCloudForwarderManager :: Http.Manager,
     enableLtsPoolDataForPooling :: Bool,
     rideEventsPublisherCfg :: Maybe RideEventsPublisherCfg,
+    ijBehaviorTickPublisherCfg :: Maybe RideEventsPublisherCfg,
     xyneWebhookSigningSecret :: Text,
     xyneWebhookBearerToken :: Text,
     actorInfo :: Finance.ActorInfo
@@ -455,15 +475,7 @@ buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpiratio
   eventRequestCounter <- registerEventRequestCounterMetric
   let modifierFunc = ("dynamic-offer-driver-app:" <>)
   hedisEnv <- connectHedis hedisCfg modifierFunc -- will be depreciated once data is migrated to cluster
-  ltsHedisEnv <- connectHedis ltsRedisCfg ("dynamic-offer-driver-app-lts:" <>)
-  secondaryLTSHedisEnv <- case secondaryLTSRedisCfg of
-    Nothing -> pure Nothing
-    Just cfg' ->
-      try (connectHedis cfg' ("dynamic-offer-driver-app-lts:" <>)) >>= \case
-        Left (e :: SomeException) -> do
-          putStrLn $ "ERROR: Failed to connect to secondary LTS hedis: " ++ show e
-          pure Nothing
-        Right env -> pure (Just env)
+  (ltsHedisEnv, peerLTSHedisEnvs) <- connectHedisStandaloneClouds ltsRedisCfgs ("dynamic-offer-driver-app-lts:" <>)
   ltsReplicaHedisEnv <- case ltsReplicaRedisCfg of
     Nothing -> pure Nothing
     Just replicaCfg ->
@@ -473,23 +485,19 @@ buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpiratio
           pure Nothing
         Right env -> pure (Just env)
   hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg modifierFunc
+  (localHedisClusterEnv, peerHedisClusterEnvs) <- connectHedisClusterClouds hedisClusterCfgs modifierFunc
   hedisClusterEnv <-
     if cutOffHedisCluster
-      then pure hedisEnv
-      else connectHedisCluster hedisClusterCfg modifierFunc
+      then disconnectHedis localHedisClusterEnv >> pure hedisEnv
+      else pure localHedisClusterEnv
   hedisNonCriticalClusterEnv <-
     if cutOffHedisCluster
       then pure hedisNonCriticalEnv
       else connectHedisCluster hedisNonCriticalClusterCfg modifierFunc
-  secondaryHedisClusterEnv <-
-    try (connectHedisCluster hedisSecondaryClusterCfg modifierFunc) >>= \case
-      Left (e :: SomeException) -> do
-        putStrLn $ "ERROR: Failed to connect to secondary hedis cluster: " ++ show e
-        pure Nothing
-      Right env -> pure (Just env)
   let requestId = Nothing
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   enableDriverFeeShardedFanOut <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "ENABLE_DRIVER_FEE_SHARDED_FAN_OUT"
+  allowLegacyFleetOtpKey <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "ALLOW_LEGACY_FLEET_OTP_KEY"
   let sessionId = Nothing
   let kafkaProducerForART = Just kafkaProducerTools
   bppMetrics <- registerBPPMetricsContainer metricsSearchDurationTimeout
@@ -506,6 +514,7 @@ buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpiratio
       searchRequestExpirationSecondsForMultimodal = fromIntegral cfg.searchRequestExpirationSecondsForMultimodal
   s3Env <- buildStorageEnvIO loggerEnv cfg.storageServiceConfig
   s3EnvPublic <- buildStorageEnvIO loggerEnv cfg.storagePublicServiceConfig
+  documentVault <- mapM buildDocumentVault cfg.documentVaultConfig
   let internalEndPointHashMap = HMS.fromList $ M.toList internalEndPointMap
   let ondcTokenHashMap = HMS.fromList $ M.toList ondcTokenMap
       serviceClickhouseCfg = driverClickhouseCfg
@@ -540,10 +549,10 @@ releaseAppEnv AppEnv {..} = do
   releaseLoggerEnv loggerEnv
   disconnectHedis hedisEnv
   disconnectHedis ltsHedisEnv
-  maybe (pure ()) disconnectHedis secondaryLTSHedisEnv
+  mapM_ (disconnectHedis . snd) peerLTSHedisEnvs
   maybe (pure ()) disconnectHedis ltsReplicaHedisEnv
   disconnectHedis hedisClusterEnv
-  maybe (pure ()) disconnectHedis secondaryHedisClusterEnv
+  mapM_ (disconnectHedis . snd) peerHedisClusterEnvs
 
 type Env = EnvR AppEnv
 

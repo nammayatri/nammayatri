@@ -19,7 +19,7 @@ import Data.List.Split (chunksOf)
 import qualified Data.Map as M
 import qualified Data.Text as T
 import Domain.Types.TDSDistributionBatch (TDSDistributionBatch)
-import Domain.Types.TDSDistributionPdfFile (TDSDistributionPdfFile)
+import Domain.Types.TDSDistributionPdfFile (TDSDistributionPdfFile (..))
 import Domain.Types.TDSDistributionRecord
 import Domain.Utils (mapConcurrently)
 import qualified Email.Flow as Email
@@ -37,6 +37,7 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.TDSDistributionPdfFile as QPdfFile
 import qualified Storage.Queries.TDSDistributionRecord as QTDS
 import qualified Storage.Queries.TDSDistributionRecordExtra as QTDSExtra
+import qualified Tools.Fields as Fields
 
 -- | Reschedule interval: 24 hours
 tdsRescheduleInterval :: NominalDiffTime
@@ -226,8 +227,9 @@ sendTDSCertificate fromEmail record pdfFile recipientEmail = do
   logInfo $ "Sending TDS certificate to " <> recipientEmail <> " for " <> record.quarter <> " " <> record.assessmentYear
 
   downloadUrl <- S3.generateDownloadUrl (T.unpack pdfFile.s3FilePath) (Seconds 300)
-  let subject = "TDS Certificate for " <> record.quarter <> " - " <> record.assessmentYear
-      body =
+  let period = record.quarter <> " - " <> record.assessmentYear
+      fallbackSubject = "TDS Certificate for " <> period
+      fallbackBody =
         "Dear Driver,\n\n"
           <> "Please find attached your TDS Certificate for "
           <> record.quarter
@@ -236,6 +238,8 @@ sendTDSCertificate fromEmail record pdfFile recipientEmail = do
           <> ".\n\n"
           <> "This is a system-generated email. Please do not reply.\n\n"
           <> "Regards,\nNammayatri"
+  -- The job has no recipient language (the record carries an address, or a driver id used only to find one), so the row is read in English.
+  (subject, body) <- Delivery.certificateEmailText record.merchantOperatingCityId Nothing period "Driver" (fallbackSubject, fallbackBody)
   void $
     EmailDelivery.sendEmail
       EmailDelivery.EmailRequest

@@ -50,7 +50,9 @@ where
 
 import qualified Data.Map.Strict as Map
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Translations as Fields
 import Environment (Flow)
+import qualified Environment as Fields
 import Kernel.External.Types as Lang
 import Kernel.Prelude
 import Kernel.Types.Id (Id)
@@ -86,7 +88,7 @@ toKernelLanguage = \case
 lookupKey :: Id DMOC.MerchantOperatingCity -> SupportedLanguage -> Text -> Flow (Maybe Text)
 lookupKey mocId lang key = do
   let wantLang = toKernelLanguage lang
-  mRow <- CQTranslations.findByMerchantOpCityIdMessageKeyLanguageWithInMemcache mocId key wantLang
+  mRow <- CQTranslations.findByOpsKeyInTable mocId wantLang key
   case mRow of
     Just row | row.language == wantLang -> pure (Just row.message)
     Just row -> do

@@ -1,6 +1,6 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.35.2.
+-- This file has been generated from package.yaml by hpack version 0.38.3.
 --
 -- see: https://github.com/sol/hpack
 
@@ -33,6 +33,7 @@ library
       Lib.Payment.Domain.Types.Common
       Lib.Payment.Domain.Types.PaymentOrder
       Lib.Payment.Domain.Types.PaymentTransaction
+      Lib.Payment.Domain.Types.SupportReferences
       Lib.Payment.Offer.Counters
       Lib.Payment.Offer.Frequency
       Lib.Payment.Payment.History
@@ -42,6 +43,7 @@ library
       Lib.Payment.Payout.Bulk.Schedule
       Lib.Payment.Payout.Bulk.StatusCheck
       Lib.Payment.Payout.Bulk.Submit
+      Lib.Payment.Payout.Bulk.Transaction
       Lib.Payment.Payout.Bulk.Types
       Lib.Payment.Payout.History
       Lib.Payment.Payout.HoldRelease
@@ -167,7 +169,8 @@ library
       TypeSynonymInstances
       UndecidableInstances
       DerivingStrategies
-  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -fplugin=RecordDotPreprocessor -Wall -Wcompat -Widentities -fhide-source-paths -Werror
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wall -Wcompat -Widentities -fhide-source-paths -Werror
   build-depends:
       aeson
     , base >=4.7 && <5
@@ -188,8 +191,6 @@ library
     , mtl
     , openapi3
     , postgresql-simple
-    , record-dot-preprocessor
-    , record-hasfield
     , scheduler
     , sequelize
     , servant
@@ -214,6 +215,7 @@ test-suite payment-tests
       OfferCountersTests
       OfferFrequencyTests
       PayoutItemsTests
+      PayoutRejectionTests
       Paths_payment
   hs-source-dirs:
       test/app
@@ -255,7 +257,8 @@ test-suite payment-tests
       TypeSynonymInstances
       UndecidableInstances
       DerivingStrategies
-  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -fplugin=RecordDotPreprocessor
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror
   build-depends:
       aeson
     , base >=4.7 && <5
@@ -277,8 +280,6 @@ test-suite payment-tests
     , openapi3
     , payment
     , postgresql-simple
-    , record-dot-preprocessor
-    , record-hasfield
     , scheduler
     , sequelize
     , servant

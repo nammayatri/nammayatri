@@ -4,7 +4,10 @@
 
 module Domain.Types.TransporterConfig (module Domain.Types.TransporterConfig, module ReExport) where
 
+import qualified AppAttestation.Domain.Types.AppAttestationConfig
+import qualified BecknV2.OnDemand.FareBreakup.Tax
 import Data.Aeson
+import qualified Data.Time.Calendar
 import qualified Domain.Types.Common
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.Extra.MerchantPaymentMethod
@@ -14,6 +17,7 @@ import qualified Domain.Types.Location
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
+import qualified Domain.Types.SharedRoute
 import qualified Domain.Types.VehicleCategory
 import qualified Domain.Types.VehicleVariant
 import qualified Email.Types
@@ -60,6 +64,7 @@ data TransporterConfig = TransporterConfig
     allowedPaymentInstrumentForPayout :: Kernel.Prelude.Maybe [Domain.Types.Extra.MerchantPaymentMethod.PaymentInstrument],
     allowedReferralEntities :: [Domain.Types.Person.Role],
     analyticsConfig :: Domain.Types.TransporterConfig.AnalyticsConfig,
+    appAttestationConfig :: Kernel.Prelude.Maybe AppAttestation.Domain.Types.AppAttestationConfig.AppAttestationConfig,
     areaPreferenceMinCells :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     arrivalTimeBufferOfVehicle :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.ArrivalTimeBufferOfVehicle,
     arrivedPickupThreshold :: Kernel.Types.Common.HighPrecMeters,
@@ -86,7 +91,7 @@ data TransporterConfig = TransporterConfig
     badDebtSchedulerTime :: Kernel.Prelude.NominalDiffTime,
     badDebtTimeThreshold :: Kernel.Prelude.Int,
     bankErrorExpiry :: Kernel.Prelude.NominalDiffTime,
-    betterDriverProximityAbortRadiusMeters :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters,
+    betterDriverProximityAbortRadiusMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     betterDriverSearchMaxRadiusMeters :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters,
     blockDriverOwnRCForFleetDrivers :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     bookAnyVehicleDowngradeLevel :: Kernel.Prelude.Int,
@@ -127,6 +132,7 @@ data TransporterConfig = TransporterConfig
     crossTravelCities :: [Kernel.Types.Beckn.City.City],
     currency :: Kernel.Types.Common.Currency,
     customerPayableFareBreakupSubItemsConfig :: Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.FareBreakupNode],
+    customerPayableFareBreakupSubItemsDashboardConfig :: Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.FareBreakupNode],
     dailyConditionCooldownTimeHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     dailyMinRidesForBlocking :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     dailyMinRidesForNudging :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -203,6 +209,7 @@ data TransporterConfig = TransporterConfig
     enableGoOnlinePolicyBlocker :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableGpsTollBehavior :: Kernel.Prelude.Bool,
     enableLegalComplianceDocuments :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    enableManualArrival :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableMobileNumberValidation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableMobilityBilling :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableOndcScheduledRideSupport :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -215,6 +222,7 @@ data TransporterConfig = TransporterConfig
     enableUdfForOffers :: Kernel.Prelude.Bool,
     enableVendorCheckForCollectingDues :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enforceUploadFileTypeCheck :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    eventsWindowSize :: Kernel.Prelude.Int,
     exotelAppIdMapping :: Kernel.Prelude.Maybe Domain.Types.Extra.TransporterConfig.ExotelMapping,
     exotelStatusCheckSchedulerDelay :: Kernel.Prelude.Int,
     fakeOtpEmails :: [Kernel.Prelude.Text],
@@ -325,7 +333,9 @@ data TransporterConfig = TransporterConfig
     referralLinkPassword :: Kernel.Prelude.Text,
     refillVehicleModel :: Kernel.Prelude.Bool,
     reminderSystemEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    rentalNextStopLockThreshold :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters,
     requireFleetOwnerRegistrationForEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    requireRcTakeoverPhoto :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     requireRouteMappingInVehicle :: Kernel.Prelude.Bool,
     requiresDriverOnboardingInspection :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     requiresOnboardingInspection :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -348,7 +358,9 @@ data TransporterConfig = TransporterConfig
     sendMembershipIdInProfile :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     sendSmsOnEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     separateDriverVehicleEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    sharedRunConfig :: Kernel.Prelude.Maybe Domain.Types.SharedRoute.SharedSupplyKnobs,
     showRoutePerRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    smsOtpAllowedCountryCodes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     snapToRoadConfidenceThreshold :: Kernel.Prelude.Double,
     specialDrivers :: [Kernel.Prelude.Text],
     specialLocationTags :: [Kernel.Prelude.Text],
@@ -361,6 +373,7 @@ data TransporterConfig = TransporterConfig
     subscriptionConfig :: Domain.Types.TransporterConfig.SubscriptionConfig,
     subscriptionStartTime :: Kernel.Prelude.UTCTime,
     supportedMapProviders :: Kernel.Prelude.Maybe [Domain.Types.DriverInformation.MapProvider],
+    takeoverScoring :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.TakeoverScoring,
     taxConfig :: Domain.Types.TransporterConfig.TaxConfig,
     tdsEmailConfigurationSet :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tdsFromEmail :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -380,6 +393,7 @@ data TransporterConfig = TransporterConfig
     upgradeTierDropRetentionTime :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     useCategoryBasedVerificationPriorityList :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     useDBForAnalytics :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    useKaptureAsSourceForOngoingIssues :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     useOfferListCache :: Kernel.Prelude.Bool,
     useSilentFCMForForwardBatch :: Kernel.Prelude.Bool,
     useSurgeConfigPricing :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -389,6 +403,8 @@ data TransporterConfig = TransporterConfig
     vehicleCategoryExcludedFromVerification :: Kernel.Prelude.Maybe [Domain.Types.VehicleCategory.VehicleCategory],
     videoFileSizeUpperLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     volunteerSmsSendingLimit :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.DashboardMediaSendingLimit,
+    walletItemGroupsConfig :: Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode],
+    walletItemGroupsDashboardConfig :: Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode],
     weeklyConditionCooldownTimeHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     weeklyMinRidesForBlocking :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     weeklyMinRidesForNudging :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -403,8 +419,11 @@ data AnalyticsConfig = AnalyticsConfig
     earningsWindowSize :: Kernel.Prelude.Int,
     enableFleetOperatorDashboardAnalytics :: Kernel.Prelude.Bool,
     financialYearStartMonth :: Kernel.Prelude.Int,
+    inactiveAvgLoginHoursPerDayThreshold :: Kernel.Prelude.Double,
+    lowSubscriptionBalanceThreshold :: Kernel.Types.Common.HighPrecMoney,
     maxOnlineDurationDays :: Kernel.Prelude.Int,
     onlineDurationCalculateFrom :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    onlineDurationClickhouseFrom :: Kernel.Prelude.Maybe Data.Time.Calendar.Day,
     useDbForEarningAndMetrics :: Kernel.Prelude.Bool,
     weekStartMode :: Kernel.Prelude.Int
   }
@@ -437,7 +456,12 @@ data ArrivalTimeBufferOfVehicle = ArrivalTimeBufferOfVehicle
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
-data CallingOption = AnonymousCall | DirectCall | DualCall | ForceDirectCall deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data CallingOption
+  = AnonymousCall
+  | DirectCall
+  | DualCall
+  | ForceDirectCall
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data CancellationRateBasedNudgingAndBlockingConfig = CancellationRateBasedNudgingAndBlockingConfig
   { cancellationRateSlabConfig :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.CancellationRateSlabConfig,
@@ -460,9 +484,17 @@ data CancellationRateSlab = CancellationRateSlab {cancellationPercentageThreshol
 data CancellationRateSlabConfig = CancellationRateSlabConfig {dailySlabs :: [Domain.Types.TransporterConfig.SlabType], weeklySlabs :: [Domain.Types.TransporterConfig.SlabType]}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
-data ChargeFrequency = CHARGE_DAILY | CHARGE_WEEKLY | CHARGE_MONTHLY deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data ChargeFrequency
+  = CHARGE_DAILY
+  | CHARGE_WEEKLY
+  | CHARGE_MONTHLY
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data CommissionAggregationFrequency = DAILY | WEEKLY | MONTHLY deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data CommissionAggregationFrequency
+  = DAILY
+  | WEEKLY
+  | MONTHLY
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data CommunicationChannelCharLimits = CommunicationChannelCharLimits
   { pushBodyLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -472,7 +504,10 @@ data CommunicationChannelCharLimits = CommunicationChannelCharLimits
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
-data ConnectChargeBearer = CONNECT_PLATFORM | CONNECT_DRIVER deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data ConnectChargeBearer
+  = CONNECT_PLATFORM
+  | CONNECT_DRIVER
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data DashboardMediaSendingLimit = DashboardMediaSendingLimit {alert :: Kernel.Prelude.Int, overlay :: Kernel.Prelude.Int, sms :: Kernel.Prelude.Int, whatsapp :: Kernel.Prelude.Int}
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
@@ -490,11 +525,7 @@ data DemandHotspotsConfig = DemandHotspotsConfig
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data DriverWalletConfig = DriverWalletConfig
-  { clubProjectFareInEarnings :: Kernel.Prelude.Maybe [Domain.Types.TransporterConfig.ProjectFareParamsComponent],
-    clubProjectFareInPayouts :: Kernel.Prelude.Maybe [Domain.Types.TransporterConfig.ProjectFareParamsComponent],
-    clubProjectFareInRefundsInvoice :: Kernel.Prelude.Maybe [Domain.Types.TransporterConfig.ProjectFareParamsComponent],
-    clubProjectFareInRideInvoice :: Kernel.Prelude.Maybe [Domain.Types.TransporterConfig.ProjectFareParamsComponent],
-    connectAccountCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+  { connectAccountCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     connectAccountChargeBearer :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.ConnectChargeBearer,
     connectAccountChargeDayOfMonth :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     connectAccountChargeDayOfWeek :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -514,10 +545,6 @@ data DriverWalletConfig = DriverWalletConfig
     minWalletAmountForCashRides :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     minWalletAmountForScheduledRides :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     minimumWalletPayoutAmount :: Kernel.Types.Common.HighPrecMoney,
-    onlineCommissionPaidOutDirectly :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    paymentChargeBearer :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.PaymentChargeBearer,
-    paymentChargeRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
-    paymentChargeVat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     payoutCutOffDays :: Kernel.Prelude.Int,
     payoutFee :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.PayoutFeeConfig,
     requireBapSettlementConfirmation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
@@ -527,7 +554,11 @@ data DriverWalletConfig = DriverWalletConfig
 data FeedbackNotificationConfig = FeedbackNotificationConfig {allowNotificationOnEmptyBadge :: Kernel.Prelude.Bool, enableFeedbackNotification :: Kernel.Prelude.Bool, feedbackNotificationDelayInSec :: Kernel.Prelude.Int}
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
-data FleetLinkedDriverWalletView = FLEET_ACCOUNT | OWN_ACCOUNT | HIDDEN deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data FleetLinkedDriverWalletView
+  = FLEET_ACCOUNT
+  | OWN_ACCOUNT
+  | HIDDEN
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data GstBreakup = GstBreakup
   { cgstPercentage :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
@@ -544,7 +575,6 @@ data InvoiceConfig = InvoiceConfig
     commissionAggregationBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     commissionAggregationEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     commissionAggregationFrequency :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.CommissionAggregationFrequency,
-    driverInvoiceLineItemsVatInclusive :: Kernel.Prelude.Bool,
     ecoAddress :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     ecoGstin :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     ecoName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -552,6 +582,7 @@ data InvoiceConfig = InvoiceConfig
     enableB2CUnsignedQR :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableDriverInvoice :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableInvoicePdfS3Storage :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    enablePostpaidFeeInvoice :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     hsnSacCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     invoiceAppName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     invoiceSellerAddress :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -559,8 +590,9 @@ data InvoiceConfig = InvoiceConfig
     invoiceSellerTradeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     logoUrl :: Kernel.Prelude.Maybe Kernel.Prelude.BaseUrl,
     reverseCharge :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    showVatInputLineItem :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    signatureImageUrl :: Kernel.Prelude.Maybe Kernel.Prelude.BaseUrl
+    signatureImageUrl :: Kernel.Prelude.Maybe Kernel.Prelude.BaseUrl,
+    walletInvoiceSupplierAddress :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    walletInvoiceSupplierName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, Eq)
 
@@ -584,9 +616,10 @@ data ManualTollChargeConfig = ManualTollChargeConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
-data PaymentChargeBearer = PAYMENT_CUSTOMER | PAYMENT_DRIVER | PAYMENT_PLATFORM deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
-
-data PayoutChargeBearer = DRIVER_BEARER | PLATFORM_BEARER deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PayoutChargeBearer
+  = DRIVER_BEARER
+  | PLATFORM_BEARER
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data PayoutFeeConfig = PayoutFeeConfig
   { feeBearer :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.PayoutChargeBearer,
@@ -597,7 +630,10 @@ data PayoutFeeConfig = PayoutFeeConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Read, Eq)
 
-data PayoutFeeType = PERCENTAGE | FIXED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PayoutFeeType
+  = PERCENTAGE
+  | FIXED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data PickupDarkStage = PickupDarkStage
   { afterDarkSec :: Kernel.Prelude.Int,
@@ -607,7 +643,10 @@ data PickupDarkStage = PickupDarkStage
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
-data PickupNudgeChannel = OVERLAY | CHAT_MESSAGE deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+data PickupNudgeChannel
+  = OVERLAY
+  | CHAT_MESSAGE
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data PickupStallMonitoringConfig = PickupStallMonitoringConfig
   { darkStages :: [Domain.Types.TransporterConfig.PickupDarkStage],
@@ -632,9 +671,11 @@ data PickupStallStage = PickupStallStage
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
-data PickupStallTerminalAction = REALLOCATE_RIDE | RECORD_ONLY | REALLOCATE_SCHEDULED_RIDE deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
-
-data ProjectFareParamsComponent = RIDE_FARE | TOLL_FARE | CANCELLATION_FARE | PARKING_CHARGE | PAYMENT_CHARGE deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PickupStallTerminalAction
+  = REALLOCATE_RIDE
+  | RECORD_ONLY
+  | REALLOCATE_SCHEDULED_RIDE
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data RideEvidenceConfig = RideEvidenceConfig
   { completedRideWindowHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -644,7 +685,10 @@ data RideEvidenceConfig = RideEvidenceConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
-data ScheduledPickupMonitoringMode = DISTANCE_BASED | TIME_BASED deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+data ScheduledPickupMonitoringMode
+  = DISTANCE_BASED
+  | TIME_BASED
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data ScheduledRideConfig = ScheduledRideConfig
   { avgSpeedKmph :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -697,19 +741,31 @@ data SubscriptionConfig = SubscriptionConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
+data TakeoverScoring = TakeoverScoring
+  { formulaVersion :: Kernel.Prelude.Text,
+    isRealPhotoFloor :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    isRealPhotoWeight :: Kernel.Prelude.Double,
+    photoQualityWeight :: Kernel.Prelude.Double,
+    plateMatchesRcFloor :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    plateMatchesRcWeight :: Kernel.Prelude.Double,
+    plateVisibleWeight :: Kernel.Prelude.Double,
+    takeoverScoreThreshold :: Kernel.Prelude.Double
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+
 data TaxConfig = TaxConfig
   { airportEntryFeeGst :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.GstBreakup,
+    airportEntryFeeTaxConfig :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxConfig,
     businessTds :: Kernel.Prelude.Maybe Domain.Types.Extra.TransporterConfig.TdsConfig,
-    commissionVatPercentage :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     defaultTdsRate :: Kernel.Prelude.Maybe Domain.Types.Extra.TransporterConfig.TdsConfig,
     individualLinked :: Kernel.Prelude.Maybe Domain.Types.Extra.TransporterConfig.TdsConfig,
     individualNotLinked :: Kernel.Prelude.Maybe Domain.Types.Extra.TransporterConfig.TdsConfig,
     invalidPanTdsRate :: Domain.Types.Extra.TransporterConfig.TdsConfig,
     rideGst :: Domain.Types.TransporterConfig.GstBreakup,
     securityDepositGst :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.GstBreakup,
-    serviceVatPercentage :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     subscriptionGst :: Domain.Types.TransporterConfig.GstBreakup,
-    subscriptionTdsRate :: Kernel.Prelude.Maybe Domain.Types.Extra.TransporterConfig.TdsConfig
+    subscriptionTdsRate :: Kernel.Prelude.Maybe Domain.Types.Extra.TransporterConfig.TdsConfig,
+    taxRegime :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.Regime
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
@@ -725,10 +781,6 @@ $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ConnectChargeBearer)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''FleetLinkedDriverWalletView)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PaymentChargeBearer)
-
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PayoutChargeBearer)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PayoutFeeType)
-
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ProjectFareParamsComponent)

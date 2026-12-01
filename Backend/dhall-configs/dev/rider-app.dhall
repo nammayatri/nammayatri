@@ -336,6 +336,8 @@ let RiderJobType =
       | SharedCabAllocationTick
       | SharedCabSessionExpiry
       | SharedCabDegradedSweep
+      | SharedCabDemandNudge
+      | SendRideInvoiceEmail
       >
 
 let jobRetryOnExceptionMapx =
@@ -345,6 +347,7 @@ let jobInfoMapx =
       [ { mapKey = RiderJobType.SharedCabAllocationTick, mapValue = False }
       , { mapKey = RiderJobType.SharedCabSessionExpiry, mapValue = False }
       , { mapKey = RiderJobType.SharedCabDegradedSweep, mapValue = False }
+      , { mapKey = RiderJobType.SharedCabDemandNudge, mapValue = False }
       , { mapKey = RiderJobType.CheckPNAndSendSMS, mapValue = True }
       , { mapKey = RiderJobType.ScheduledRidePopupToRider, mapValue = False }
       , { mapKey = RiderJobType.ScheduledRideNotificationsToRider
@@ -392,6 +395,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.BookingDepositExpiry, mapValue = True }
       , { mapKey = RiderJobType.SilentReallocationExpiry, mapValue = True }
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
+      , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
       ]
 
 let cacConfig =
@@ -416,7 +420,10 @@ let superPositionConfig =
       }
 
 let LocationTrackingeServiceConfig =
-      { url = "http://localhost:${ltsPort}/", secondaryUrl = None Text }
+      { clouds =
+        [ { cloud = common.CloudType.AWS, url = "http://localhost:${ltsPort}/" }
+        ]
+      }
 
 let kafkaClickhouseCfg =
       { username = sec.clickHouseUsername
@@ -528,13 +535,17 @@ in  { esqDBCfg
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
     , hedisCfg = hcfg
-    , hedisClusterCfg = hccfg
-    , hedisSecondaryClusterCfg = hccfgSecondary
+    , hedisClusterCfgs =
+      [ { hedisCloud = common.CloudType.AWS, hedisCloudCfg = hccfg }
+      , { hedisCloud = common.CloudType.GCP, hedisCloudCfg = hccfgSecondary }
+      ]
     , hedisNonCriticalCfg = hcfg
     , hedisNonCriticalClusterCfg = hccfg
     , hedisMigrationStage = False
-    , ltsRedis
-    , ltsSecondaryRedis
+    , ltsRedisCfgs =
+      [ { hedisCloud = common.CloudType.AWS, hedisCloudCfg = ltsRedis }
+      , { hedisCloud = common.CloudType.GCP, hedisCloudCfg = ltsSecondaryRedis }
+      ]
     , ltsReplicaRedis = Some ltsReplicaRedisCfg
     , cutOffHedisCluster = False
     , cutOffNonCriticalHedisCluster = False
@@ -636,6 +647,7 @@ in  { esqDBCfg
     , nammayatriRegistryConfig = common.nammayatriRegistryConfig
     , googleSAPrivateKey = sec.googleSAPrivateKey
     , locationTrackingServiceKey = sec.locationTrackingServiceKey
+    , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
     , zendeskWebhookToken = sec.zendeskWebhookToken
     , nearByDriverAPIRateLimitOptions
@@ -665,7 +677,7 @@ in  { esqDBCfg
     , storagePublicServiceConfig
     , masterCloudProxyConfig =
       { masterUrl = Some "http://localhost:${driverAppInternalPort}"
-      , masterSecret = Some "123"
+      , masterSecret = None Text
       }
     , bapHostRedirectMap = [] : List { mapKey : Text, mapValue : Optional Text }
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"

@@ -15,6 +15,7 @@
 
 module SharedLogic.CallBAP
   ( sendRideAssignedUpdateToBAP,
+    betterDriverCutoffRadius,
     sendRideEnroutePickupStatusToBAP,
     notifyDriverOnScheduledRideAssigned,
     sendRideStartedUpdateToBAP,
@@ -22,7 +23,9 @@ module SharedLogic.CallBAP
     sendBookingCancelledUpdateToBAP,
     sendDriverArrivalUpdateToBAP,
     sendStopArrivalUpdateToBAP,
+    sendStopsUpdatedToBAP,
     sendDestinationArrivalUpdateToBAP,
+    sendRideFareUpdatedToBAP,
     sendDriverNearPickupUpdateToBAP,
     sendReturnTripStartedUpdateToBAP,
     sendEstimateRepetitionUpdateToBAP,
@@ -76,11 +79,11 @@ import qualified BecknV2.OnDemand.Tags as Tags
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Utils.Context as ContextV2
-import Control.Lens ((%~))
 import qualified Data.Aeson as A
 import Data.Default.Class
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.List as DL
+import qualified Data.List.NonEmpty as NE
 import Data.String.Conversions (cs)
 import qualified Data.Text as T
 import qualified Data.Text as Text
@@ -88,6 +91,7 @@ import qualified Data.Text.Lazy as TL
 import qualified Data.Text.Lazy.Encoding as TLE
 import Data.Time hiding (getCurrentTime)
 import qualified Data.UUID as UUID
+import qualified Domain.Types as DTC
 import Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as SRBCR
@@ -95,12 +99,14 @@ import qualified Domain.Types.BookingUpdateRequest as DBUR
 import qualified Domain.Types.CancellationReason as DCR
 import qualified Domain.Types.ConditionalCharges as DTCC
 import qualified Domain.Types.DocumentVerificationConfig as DIT
+import qualified Domain.Types.DriverBankAccount as Fields
 import qualified Domain.Types.DriverInformation as DDInfo
 import qualified Domain.Types.DriverQuote as DDQ
 import qualified Domain.Types.DriverStats as DDriverStats
 import qualified Domain.Types.Estimate as DEst
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
 import qualified Domain.Types.FareParameters as Fare
+import qualified Domain.Types.IdfyVerification as Fields
 import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant as DM
@@ -116,12 +122,14 @@ import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchRequestForDriver as DSRFD
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.ServiceTierType as DST
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import Domain.Types.TransporterConfig (TransporterConfig)
 import qualified Domain.Types.TransporterConfig as DTMT
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.VehicleServiceTier as DVST
 import qualified Domain.Types.VehicleVariant as Variant
 import qualified EulerHS.Types as Euler
+import qualified IssueManagement.Domain.Types.MediaFile as Fields
 import qualified IssueManagement.Storage.Queries.MediaFile as MFQuery
 import Kernel.Beam.Functions
 import Kernel.External.Encryption (decrypt)
@@ -162,6 +170,7 @@ import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.ValueAddNP as CValueAddNP
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.DriverBankAccount as QDBA
 import qualified Storage.Queries.DriverInformation as QDI
@@ -173,8 +182,10 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.RideDetails as QRideDetails
 import qualified Storage.Queries.RiderDetails as QRD
 import Storage.Queries.RiderDriverCorrelation as SQR
+import qualified Storage.Queries.SearchRequestForDriverExtra as QSRDE
 import qualified Storage.Queries.Vehicle as QVeh
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.Metrics (CoreMetrics)
 import qualified Tools.Notifications as Notify
 import TransactionLogs.PushLogs
@@ -461,9 +472,9 @@ splitOn :: Char -> String -> [String]
 splitOn _ "" = [""]
 splitOn delim str =
   let (firstV, remainder) = DL.break (== delim) str
-   in firstV : case remainder of
-        [] -> []
-        _ -> splitOn delim (DL.tail remainder)
+   in firstV : case NE.nonEmpty remainder of
+        Nothing -> []
+        Just remainderNE -> splitOn delim (NE.tail remainderNE)
 
 -- | Pre-loaded context for rideAssignedCommon. The one-shot assign flow already holds
 -- all of these from the accept request, so re-reading them here is wasted round trips —
@@ -477,6 +488,14 @@ data RideAssignedPrefetch = RideAssignedPrefetch
     transporterConfig :: Maybe TransporterConfig,
     rideDetails :: Maybe DRD.RideDetails
   }
+
+-- | A shared-route run (trip category SharedRoute) has no rider-platform Booking behind it: its passengers are FRFS
+-- tickets, and the rider platform learns about the run through the manifest calls, never through Beckn callbacks.
+-- Every sender below skips such a booking instead of posting to a BAP that has nothing to update.
+unlessSharedRun :: MonadFlow m => DRB.Booking -> Text -> m () -> m ()
+unlessSharedRun booking what action
+  | DTC.isSharedRouteTrip booking.tripCategory = logDebug $ "shared run " <> booking.id.getId <> ": " <> what <> " is not sent to a rider platform"
+  | otherwise = action
 
 noRideAssignedPrefetch :: RideAssignedPrefetch
 noRideAssignedPrefetch = RideAssignedPrefetch Nothing Nothing Nothing Nothing Nothing
@@ -639,7 +658,7 @@ rideAssignedCommonPrefetched prefetch booking ride driver veh = do
             if isUpgrade then (.name) <$> mbAssignedCfg else Nothing
           )
       _ -> pure (False, Nothing, Nothing)
-  let betterDriverAbortRadiusMeters = highPrecMetersToMeters <$> (mbTransporterConfig >>= (.betterDriverProximityAbortRadiusMeters))
+  betterDriverAbortRadiusMeters <- forM (mbTransporterConfig >>= (.betterDriverSearchMaxRadiusMeters)) $ \searchRadius -> highPrecMetersToMeters <$> betterDriverCutoffRadius searchRadius (mbTransporterConfig >>= (.betterDriverProximityAbortRadiusMeters)) booking ride.driverId
   pure $ (if ride.status == SRide.UPCOMING then ACL.ScheduledRideAssignedBuildReq else ACL.RideAssignedBuildReq) ACL.DRideAssignedReq {vehicleAge = rideDetails.vehicleAge, ..}
   where
     extractRCManufacturerModel :: Idfy.VerificationResponse -> Maybe Text
@@ -766,7 +785,7 @@ sendOnConfirmToBAP booking ride driver veh transporter context transporterConfig
   let bppId = context.contextBppId
       txnId = Just transactionId
   bapId <- Utils.getContextBapId context
-  callbackUrl <- Utils.getContextBapUri context
+  callbackUrl <- Utils.getBookingBapUri booking
   bppUri <- Utils.getContextBppUri context
   msgId <- Utils.getMessageId context
   city <- Utils.getContextCity context
@@ -800,7 +819,7 @@ sendRideAssignedUpdateToBAP ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendRideAssignedUpdateToBAP booking ride driver veh = do
+sendRideAssignedUpdateToBAP booking ride driver veh = unlessSharedRun booking "sendRideAssignedUpdateToBAP" $ do
   merchant <-
     CQM.findById booking.providerId
       >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
@@ -836,7 +855,7 @@ sendRideEnroutePickupStatusToBAP ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendRideEnroutePickupStatusToBAP booking ride driver veh = do
+sendRideEnroutePickupStatusToBAP booking ride driver veh = unlessSharedRun booking "sendRideEnroutePickupStatusToBAP" $ do
   merchant <-
     CQM.findById booking.providerId
       >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
@@ -863,16 +882,18 @@ notifyDriverOnScheduledRideAssigned ::
   SRide.Ride ->
   DP.Person ->
   m ()
-notifyDriverOnScheduledRideAssigned booking ride driver =
-  Notify.notifyDriverWithProviders booking.merchantOperatingCityId notificationType notificationTitle (message booking) driver driver.deviceToken (Just ride.id) (Notify.RideAssignedNotificationData {isAutoAccepted = fromMaybe False booking.isAutoAccepted})
+notifyDriverOnScheduledRideAssigned booking ride driver = do
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
+  content <- Notify.buildMerchantPNContentWithFallback booking.merchantOperatingCityId driver.language DriverPush_Ride_Assigned [("startTime", Notify.showLocalTime transporterConfig.timeDiffFromUtc booking.startTime)] (notificationTitle, message transporterConfig.timeDiffFromUtc booking)
+  Notify.notifyDriverWithProviders booking.merchantOperatingCityId notificationType content driver driver.deviceToken (Just ride.id) (Notify.RideAssignedNotificationData {isAutoAccepted = fromMaybe False booking.isAutoAccepted})
   where
     notificationType = Notification.DRIVER_ASSIGNMENT
     notificationTitle = "Driver has been assigned the ride!"
-    message uBooking =
+    message timeDiffFromUtc uBooking =
       cs $
         unwords
           [ "You have been assigned a ride for",
-            cs (showTimeIst uBooking.startTime) <> ".",
+            cs (Notify.showLocalTime timeDiffFromUtc uBooking.startTime) <> ".",
             "Check the app for more details."
           ]
 
@@ -895,7 +916,7 @@ sendRideStartedUpdateToBAP ::
   SRide.Ride ->
   Maybe Maps.LatLong ->
   m ()
-sendRideStartedUpdateToBAP booking ride tripStartLocation = do
+sendRideStartedUpdateToBAP booking ride tripStartLocation = unlessSharedRun booking "sendRideStartedUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   merchant <-
     CQM.findById booking.providerId
@@ -935,7 +956,7 @@ sendRideEstimatedEndTimeRangeUpdateToBAP ::
   DRB.Booking ->
   SRide.Ride ->
   m ()
-sendRideEstimatedEndTimeRangeUpdateToBAP booking ride = do
+sendRideEstimatedEndTimeRangeUpdateToBAP booking ride = unlessSharedRun booking "sendRideEstimatedEndTimeRangeUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   merchant <-
     CQM.findById booking.providerId
@@ -1011,12 +1032,15 @@ sendRideCompletedUpdateToBAP ::
   Maybe Maps.LatLong ->
   Bool ->
   m ()
-sendRideCompletedUpdateToBAP booking ride fareParams paymentMethodInfo paymentUrl tripEndLocation allowSnapshotVehicleFallback = do
+sendRideCompletedUpdateToBAP bookingAtEnd ride fareParams paymentMethodInfo paymentUrl tripEndLocation allowSnapshotVehicleFallback = unlessSharedRun bookingAtEnd "sendRideCompletedUpdateToBAP" $ do
+  merchant <-
+    CQM.findById bookingAtEnd.providerId
+      >>= fromMaybeM (MerchantNotFound bookingAtEnd.providerId.getId)
+  bppConfig <- QBC.findByMerchantIdDomainAndVehicle merchant.id "MOBILITY" (Utils.mapServiceTierToCategory bookingAtEnd.vehicleServiceTier) >>= fromMaybeM (InternalError "Beckn Config not found")
+  -- Everything below (RIDE_ENDED on_update, and later on_status from the stored row) reports the updated status.
+  booking <- markBppCollectedPaymentPaid bookingAtEnd paymentMethodInfo bppConfig
   fork "FleetEngine: complete trip on ride completed" $ FleetEngine.notifyRideCompleted booking ride
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
-  merchant <-
-    CQM.findById booking.providerId
-      >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
   driverStats <- QDriverStats.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
   mbVehicle <- QVeh.findById ride.driverId
@@ -1028,7 +1052,6 @@ sendRideCompletedUpdateToBAP booking ride fareParams paymentMethodInfo paymentUr
         rideDetails <- runInReplica $ QRideDetails.findById ride.id >>= fromMaybeM (RideNotFound ride.id.getId)
         pure $ buildVehicleFromRideDetailsSnapshot booking ride rideDetails
       | otherwise -> throwError (DriverWithoutVehicle ride.driverId.getId)
-  bppConfig <- QBC.findByMerchantIdDomainAndVehicle merchant.id "MOBILITY" (Utils.mapServiceTierToCategory booking.vehicleServiceTier) >>= fromMaybeM (InternalError "Beckn Config not found")
   riderDetails <- maybe (return Nothing) (runInReplica . QRD.findById) booking.riderId
   riderPhone <- fmap (fmap (.mobileNumber)) (traverse decrypt riderDetails)
   let bookingDetails = ACL.BookingDetails {..}
@@ -1041,6 +1064,20 @@ sendRideCompletedUpdateToBAP booking ride fareParams paymentMethodInfo paymentUr
   patchedOnUpdateReqMessage <- OSRCommon.applyOndcScheduledRideOrderOverridesIfEnabled booking.merchantOperatingCityId booking.isScheduled booking.quoteId True booking.addOnData rideCompletedMsgV2'.onUpdateReqMessage
   let rideCompletedMsgV2 = rideCompletedMsgV2' {Spec.onUpdateReqMessage = patchedOnUpdateReqMessage}
   void $ callOnUpdateV2 rideCompletedMsgV2 retryConfig merchant.id
+
+-- | BPP-collected payment (the driver takes the fare at drop): once the ride has ended the fare is
+-- settled, so mark the booking PAID and report that in RIDE_ENDED and every callback after it.
+-- collected_by is resolved exactly as the on_* payment builders do (payment method, else BecknConfig).
+-- BAP-collected bookings are left alone: their status is whatever the BAP sent (init / confirm / update).
+markBppCollectedPaymentPaid :: (CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> Maybe DMPM.PaymentMethodInfo -> DBC.BecknConfig -> m DRB.Booking
+markBppCollectedPaymentPaid booking paymentMethodInfo bppConfig
+  | Utils.resolvePaymentCollectedBy paymentMethodInfo bppConfig == show DBC.BPP && booking.paymentStatus /= Just paidStatus = do
+    logTagInfo "markBppCollectedPaymentPaid" ("bookingId " <> booking.id.getId <> ": " <> show booking.paymentStatus <> " -> " <> paidStatus)
+    QRB.updatePaymentStatus (Just paidStatus) booking.id
+    pure booking {DRB.paymentStatus = Just paidStatus}
+  | otherwise = pure booking
+  where
+    paidStatus = show Enums.PAID
 
 sendBookingCancelledUpdateToBAP ::
   ( EsqDBFlow m r,
@@ -1064,7 +1101,7 @@ sendBookingCancelledUpdateToBAP ::
   Maybe HighPrecMoney ->
   Maybe DRide.Ride ->
   m ()
-sendBookingCancelledUpdateToBAP booking transporter cancellationSource cancellationFeeBase cancellationFeeTax mbRide = do
+sendBookingCancelledUpdateToBAP booking transporter cancellationSource cancellationFeeBase cancellationFeeTax mbRide = unlessSharedRun booking "sendBookingCancelledUpdateToBAP" $ do
   mbBookingCancellationReason <- QBCR.findByBookingId booking.id
   let cancellationReasonCode = mbBookingCancellationReason >>= (.reasonCode) <&> (\(DCR.CancellationReasonCode code) -> code)
       -- base + tax kept separate by callers; total built only here for the CancellationTerm
@@ -1177,7 +1214,7 @@ sendDriverArrivalUpdateToBAP ::
   SRide.Ride ->
   Maybe UTCTime ->
   m ()
-sendDriverArrivalUpdateToBAP booking ride arrivalTime = do
+sendDriverArrivalUpdateToBAP booking ride arrivalTime = unlessSharedRun booking "sendDriverArrivalUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   merchant <-
     CQM.findById booking.providerId
@@ -1220,7 +1257,7 @@ sendPhoneCallRequestUpdateToBAP ::
   DRB.Booking ->
   SRide.Ride ->
   m ()
-sendPhoneCallRequestUpdateToBAP booking ride = do
+sendPhoneCallRequestUpdateToBAP booking ride = unlessSharedRun booking "sendPhoneCallRequestUpdateToBAP" $ do
   mbBookingDetails <- buildBookingDetails booking ride
   whenJust mbBookingDetails $ \bookingDetails -> do
     let phoneCallRequestReq = ACL.PhoneCallRequestBuildReq ACL.DPhoneCallRequestReq {..}
@@ -1243,7 +1280,7 @@ sendPhoneCallCompletedUpdateToBAP ::
   DRB.Booking ->
   SRide.Ride ->
   m ()
-sendPhoneCallCompletedUpdateToBAP booking ride = do
+sendPhoneCallCompletedUpdateToBAP booking ride = unlessSharedRun booking "sendPhoneCallCompletedUpdateToBAP" $ do
   mbBookingDetails <- buildBookingDetails booking ride
   whenJust mbBookingDetails $ \bookingDetails -> do
     let phoneCallCompletedReq = ACL.PhoneCallCompletedBuildReq ACL.DPhoneCallCompletedReq {..}
@@ -1300,7 +1337,7 @@ sendStopArrivalUpdateToBAP ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendStopArrivalUpdateToBAP booking ride driver vehicle = do
+sendStopArrivalUpdateToBAP booking ride driver vehicle = unlessSharedRun booking "sendStopArrivalUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   paymentMethodInfo <- DMPM.resolveBookingPaymentMethodInfo booking
   let paymentUrl = Nothing
@@ -1315,6 +1352,31 @@ sendStopArrivalUpdateToBAP booking ride driver vehicle = do
     stopArrivedMsgV2 <- ACL.buildOnUpdateMessageV2 merchant booking Nothing stopArrivedBuildReq
     retryConfig <- asks (.shortDurationRetryCfg)
     void $ callOnUpdateV2 stopArrivedMsgV2 retryConfig merchant.id
+
+sendStopsUpdatedToBAP ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    EncFlow m r,
+    HasHttpClientOptions r c,
+    HasShortDurationRetryCfg r c,
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
+    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools]
+  ) =>
+  DRB.Booking ->
+  SRide.Ride ->
+  Int ->
+  [DOU.RentalStop] ->
+  m ()
+sendStopsUpdatedToBAP booking ride stopsVersion stops = do
+  mbBookingDetails <- buildBookingDetails booking ride
+  whenJust mbBookingDetails $ \bookingDetails -> do
+    let stopsUpdatedBuildReq = ACL.StopsUpdatedBuildReq ACL.DStopsUpdatedBuildReq {..}
+    stopsUpdatedMsgV2 <- ACL.buildOnUpdateMessageV2 bookingDetails.merchant booking Nothing stopsUpdatedBuildReq
+    retryConfig <- asks (.shortDurationRetryCfg)
+    void $ callOnUpdateV2 stopsUpdatedMsgV2 retryConfig bookingDetails.merchant.id
 
 sendNewMessageToBAP ::
   ( CacheFlow m r,
@@ -1332,7 +1394,7 @@ sendNewMessageToBAP ::
   SRide.Ride ->
   T.Text ->
   m ()
-sendNewMessageToBAP booking ride message = do
+sendNewMessageToBAP booking ride message = unlessSharedRun booking "sendNewMessageToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -1371,7 +1433,7 @@ sendUpdateEditDestToBAP ::
   Maybe Maps.LatLong ->
   DOU.UpdateType ->
   m ()
-sendUpdateEditDestToBAP booking mbRide bookingUpdateReqDetails newDestination currentLocation updateType = do
+sendUpdateEditDestToBAP booking mbRide bookingUpdateReqDetails newDestination currentLocation updateType = unlessSharedRun booking "sendUpdateEditDestToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -1407,16 +1469,16 @@ sendUpdateEditDestErrToBAP ::
   ) =>
   DRB.Booking ->
   Text ->
-  Text ->
+  Enums.EditDestinationError ->
   Text ->
   m ()
-sendUpdateEditDestErrToBAP booking bapBookingUpdateRequestId errorCode errorMessage = do
+sendUpdateEditDestErrToBAP booking bapBookingUpdateRequestId errorReason errorMessage = unlessSharedRun booking "sendUpdateEditDestErrToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
       CQM.findById booking.providerId
         >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
-    let errorObject = DOU.DErrorObject {..}
+    let errorObject = DOU.DErrorObject {errorCode = show errorReason, errorMessage}
     retryConfig <- asks (.shortDurationRetryCfg)
     updateEditDestErrToBAP <- ACL.buildOnUpdateError merchant booking (Just bapBookingUpdateRequestId) errorObject
     void $ callOnUpdateV2 updateEditDestErrToBAP retryConfig merchant.id
@@ -1439,7 +1501,7 @@ sendSafetyAlertToBAP ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendSafetyAlertToBAP booking ride reason driver vehicle = do
+sendSafetyAlertToBAP booking ride reason driver vehicle = unlessSharedRun booking "sendSafetyAlertToBAP" $ do
   logDebug $ "sendSafetyAlertToBAP: reason: " <> T.pack (show reason)
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   -- Re-routes through on_support for pilot cities (everyone else keeps on_update), since ONDC v2.1.0 categorizes this event under on_support, not on_update, for pilot merchants only.
@@ -1504,7 +1566,7 @@ sendEstimateRepetitionUpdateToBAP ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendEstimateRepetitionUpdateToBAP booking ride estimateId cancellationSource driver vehicle = do
+sendEstimateRepetitionUpdateToBAP booking ride estimateId cancellationSource driver vehicle = unlessSharedRun booking "sendEstimateRepetitionUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -1541,7 +1603,7 @@ sendQuoteRepetitionUpdateToBAP ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendQuoteRepetitionUpdateToBAP booking ride newBookingId cancellationSource driver vehicle = do
+sendQuoteRepetitionUpdateToBAP booking ride newBookingId cancellationSource driver vehicle = unlessSharedRun booking "sendQuoteRepetitionUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -1577,7 +1639,7 @@ sendReallocationUpdateToBAP ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendReallocationUpdateToBAP booking ride cancellationSource driver vehicle = do
+sendReallocationUpdateToBAP booking ride cancellationSource driver vehicle = unlessSharedRun booking "sendReallocationUpdateToBAP" $ do
   merchant <-
     CQM.findById booking.providerId
       >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
@@ -1647,7 +1709,7 @@ sendDestinationArrivalUpdateToBAP ::
   SRide.Ride ->
   Maybe UTCTime ->
   m ()
-sendDestinationArrivalUpdateToBAP booking ride destinationArrivalTime = do
+sendDestinationArrivalUpdateToBAP booking ride destinationArrivalTime = unlessSharedRun booking "sendDestinationArrivalUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   merchant <-
     CQM.findById booking.providerId
@@ -1665,6 +1727,50 @@ sendDestinationArrivalUpdateToBAP booking ride destinationArrivalTime = do
   driverReachedDestMsgV2 <- ACL.buildOnUpdateMessageV2 merchant booking Nothing driverReachedDestBuildReq
   void $ callOnUpdateV2 driverReachedDestMsgV2 retryConfig merchant.id
 
+-- | Collect payment: tells the BAP the fare the rider would pay if the ride ended now (RIDE_FARE_UPDATED).
+-- Custom on-us event, so it is sent only to our own BAP (an external ONDC BAP would reject the unknown
+-- event). The ride is not ended; the fare is put on the ride copy only to build the quote.
+sendRideFareUpdatedToBAP ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    EncFlow m r,
+    HasHttpClientOptions r c,
+    HasShortDurationRetryCfg r c,
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
+    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools]
+  ) =>
+  DRB.Booking ->
+  SRide.Ride ->
+  HighPrecMoney ->
+  Fare.FareParameters ->
+  UTCTime ->
+  Bool ->
+  m ()
+sendRideFareUpdatedToBAP booking ride' fare fareParams computedAt tollPendingConfirmation = unlessSharedRun booking "sendRideFareUpdatedToBAP" $ do
+  isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
+  if not isValueAddNP
+    then logTagInfo "on_update_req" $ "Skipping RIDE_FARE_UPDATED for non value-add NP " <> booking.bapId <> ", rideId: " <> ride'.id.getId
+    else do
+      merchant <-
+        CQM.findById booking.providerId
+          >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+      bppConfig <- QBC.findByMerchantIdDomainAndVehicle merchant.id "MOBILITY" (Utils.mapServiceTierToCategory booking.vehicleServiceTier) >>= fromMaybeM (InternalError "Beckn Config not found")
+      driver <- QPerson.findById ride'.driverId >>= fromMaybeM (PersonNotFound ride'.driverId.getId)
+      driverStats <- QDriverStats.findById ride'.driverId >>= fromMaybeM DriverInfoNotFound
+      vehicle <- QVeh.findById ride'.driverId >>= fromMaybeM (DriverWithoutVehicle ride'.driverId.getId)
+      let ride = ride' {SRide.fare = Just fare} -- quote.price is read from ride.fare; not persisted
+          riderPhone = Nothing
+          paymentMethodInfo = Nothing
+          paymentUrl = Nothing
+          bookingDetails = ACL.BookingDetails {..}
+          rideFareUpdatedBuildReq = ACL.RideFareUpdatedBuildReq ACL.DRideFareUpdatedReq {..}
+      retryConfig <- asks (.shortDurationRetryCfg)
+      rideFareUpdatedMsgV2 <- ACL.buildOnUpdateMessageV2 merchant booking Nothing rideFareUpdatedBuildReq
+      void $ callOnUpdateV2 rideFareUpdatedMsgV2 retryConfig merchant.id
+
 sendDriverNearPickupUpdateToBAP ::
   ( CacheFlow m r,
     EsqDBFlow m r,
@@ -1680,7 +1786,7 @@ sendDriverNearPickupUpdateToBAP ::
   DRB.Booking ->
   SRide.Ride ->
   m ()
-sendDriverNearPickupUpdateToBAP booking ride = do
+sendDriverNearPickupUpdateToBAP booking ride = unlessSharedRun booking "sendDriverNearPickupUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -1715,7 +1821,7 @@ sendReturnTripStartedUpdateToBAP ::
   SRide.Ride ->
   Maybe UTCTime ->
   m ()
-sendReturnTripStartedUpdateToBAP booking ride returnStartedAt = do
+sendReturnTripStartedUpdateToBAP booking ride returnStartedAt = unlessSharedRun booking "sendReturnTripStartedUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   merchant <-
     CQM.findById booking.providerId
@@ -1748,7 +1854,7 @@ notfyDeliveryImageUploadedToBAP ::
   DRB.Booking ->
   SRide.Ride ->
   m ()
-notfyDeliveryImageUploadedToBAP booking ride = do
+notfyDeliveryImageUploadedToBAP booking ride = unlessSharedRun booking "notfyDeliveryImageUploadedToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   merchant <-
     CQM.findById booking.providerId
@@ -1806,8 +1912,9 @@ sendChangeServiceTierUpdateToBAP ::
   DST.ServiceTierType ->
   HighPrecMoney ->
   Text ->
+  Fare.FareParameters ->
   m ()
-sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare bppQuoteId = do
+sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare bppQuoteId fareParams = unlessSharedRun booking "sendChangeServiceTierUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -1819,7 +1926,8 @@ sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare 
               { bookingId = booking.id,
                 newVehicleServiceTier,
                 newEstimatedFare,
-                bppQuoteId
+                bppQuoteId,
+                fareParams
               }
     retryConfig <- asks (.shortDurationRetryCfg)
     onUpdateMsg <- ACL.buildOnUpdateMessageV2 merchant booking Nothing changeServiceTierReq
@@ -1842,7 +1950,7 @@ sendAddBaggageUpdateToBAP ::
   HighPrecMoney ->
   Fare.FareParameters ->
   m ()
-sendAddBaggageUpdateToBAP booking numberOfLuggages newEstimatedFare fareParams = do
+sendAddBaggageUpdateToBAP booking numberOfLuggages newEstimatedFare fareParams = unlessSharedRun booking "sendAddBaggageUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -1879,3 +1987,14 @@ callBecknAPIUnsigned action baseUrl body = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   let urlWithAction = baseUrl {baseUrlPath = baseUrlPath baseUrl <> "/" <> T.unpack action}
   Beckn.callBecknAPI Nothing Nothing action fabricUnsignedAPI urlWithAction internalEndPointHashMap body
+
+betterDriverCutoffRadius :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => HighPrecMeters -> Maybe Double -> DRB.Booking -> Id DP.Person -> m HighPrecMeters
+betterDriverCutoffRadius searchRadius mbProgressFraction booking driverId = do
+  mbInitialDistance <- case booking.searchTryId of
+    Nothing -> pure Nothing
+    Just searchTryId -> fmap (metersToHighPrecMeters . (.straightLineDistanceToPickup)) . listToMaybe <$> QSRDE.findAllByDriverAndSearchTryId driverId searchTryId
+  pure $ case mbInitialDistance of
+    Just initialDistance | initialDistance > searchRadius -> initialDistance - realToFrac progressFraction * (initialDistance - searchRadius)
+    _ -> searchRadius
+  where
+    progressFraction = max 0 . min 1 $ fromMaybe 0.5 mbProgressFraction

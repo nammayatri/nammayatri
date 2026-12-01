@@ -21,6 +21,7 @@ module SharedLogic.SharedCab.Allocation.Select
     timerForStance,
     armedTimer,
     pushForStance,
+    pushedStage,
     ClaimPush (..),
     claimPush,
     silentReleaseMult,
@@ -40,7 +41,7 @@ module SharedLogic.SharedCab.Allocation.Select
   )
 where
 
-import Data.List (sortOn)
+import Data.List (nub, sortOn)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import qualified Domain.Types.FRFSTicketBooking as DFTB
@@ -55,7 +56,7 @@ import Kernel.Utils.Common (addUTCTime, diffUTCTime)
 import SharedLogic.SharedCab.Allocation.Types
 import qualified SharedLogic.SharedCab.Config as Config
 import SharedLogic.SharedCab.LegState (fallbackReached, fallbackTimeElapsed)
-import SharedLogic.SharedCab.Lts (CabTrack (..), etaAt)
+import SharedLogic.SharedCab.Lts (CabTrack (..), etaAt, nextStopCode)
 import SharedLogic.SharedCab.SessionState (Session (..), SessionStatus (..))
 
 data FindingBooking = FindingBooking
@@ -136,13 +137,17 @@ data RankedCandidate = RankedCandidate
   }
   deriving (Show, Generic)
 
--- | Per the cab's fresh position; decides the claim's timer. Only a stationary cab within atStopRadiusM of the board stop is waiting for the rider.
+-- | Per the cab's fresh position; decides the claim's timer. A cab gps-processor holds at the board stop (`is_on_stop`, which it sets only
+-- within its on-stop radius) and not reported moving is waiting for the rider, speed or not. Otherwise `is_on_stop` with a speed says
+-- away; without either, only a cab within atStopRadiusM of the board stop is at it, so a parked cab with no speed still gets a bounded timer.
 data CabStance = CabMoving | CabAtStop | CabAway
   deriving (Show, Eq)
 
-cabStance :: Config.SharedCabTunables -> CabTrack -> LatLong -> CabStance
-cabStance cfg cab stopPoint
+cabStance :: Config.SharedCabTunables -> CabTrack -> Text -> LatLong -> CabStance
+cabStance cfg cab boardStopCode stopPoint
+  | cab.onStop == Just True && nextStopCode cab == Just boardStopCode && not (isMovingSpeed cab.speed) = CabAtStop
   | isMovingSpeed cab.speed = CabMoving
+  | isJust cab.onStop && isJust cab.speed = CabAway
   | distanceBetweenInMeters cab.position stopPoint <= fromIntegral cfg.atStopRadiusM = CabAtStop
   | otherwise = CabAway
 
@@ -164,7 +169,7 @@ eligibleCandidates ::
 eligibleCandidates now cfg tracking sessions booking boardPoint =
   sortOn
     rcEtaToBoardStopSec
-    [ RankedCandidate {rcSession = s, rcEtaToBoardStopSec = etaSec, rcStance = cabStance cfg cab boardPoint}
+    [ RankedCandidate {rcSession = s, rcEtaToBoardStopSec = etaSec, rcStance = cabStance cfg cab booking.boardStopCode boardPoint}
       | s <- sessions,
         s.status == ACTIVE,
         s.capacity >= booking.seats,
@@ -214,6 +219,12 @@ pushForStance = \case
   CabMoving -> PushAssigned
   CabAway -> PushAssigned
 
+-- | The approach stage the rider is at once told of the cab by this push.
+pushedStage :: ClaimPush -> ApproachStage
+pushedStage = \case
+  PushArriving -> ApproachArrived
+  PushAssigned -> ApproachAssigned
+
 silentReleaseMult :: Int
 silentReleaseMult = 5
 
@@ -226,10 +237,12 @@ silentCab now maxAgeSec plate tracking =
 withoutSkipped :: [Text] -> [RankedCandidate] -> [RankedCandidate]
 withoutSkipped skipped = filter ((`notElem` skipped) . (.rcSession.vehicleNumber))
 
-skippedWhileFinding :: Config.SharedCabTunables -> UTCTime -> Int -> UTCTime -> [Text] -> [Text]
-skippedWhileFinding cfg now attempts findingSince skipped
-  | fallbackReached now cfg.maxAttempts attempts findingSince cfg.fallbackAfterSec = []
-  | otherwise = skipped
+-- | The plates a claim must pass over. While FINDING, every skipped plate; in FALLBACK the system's skips (declines, lapsed offers,
+-- missed timers) are released so any cab can take the rider, but not the plates the rider skipped within riderSkipTtlSec (`riderSkipped`).
+skippedWhileFinding :: Config.SharedCabTunables -> UTCTime -> Int -> UTCTime -> [Text] -> [Text] -> [Text]
+skippedWhileFinding cfg now attempts findingSince riderSkipped skipped
+  | fallbackReached now cfg.maxAttempts attempts findingSince cfg.fallbackAfterSec = riderSkipped
+  | otherwise = nub (riderSkipped <> skipped)
 
 -- | Why a rider's picked cab stopped counting. PrefSkipped is a cab the booking already lost (it lapsed or the rider skipped it), which the
 -- rider heard about then.

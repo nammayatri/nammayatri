@@ -13,6 +13,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
+import qualified Kernel.Types.Price
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Kernel.Utils.JSON
 import qualified Kernel.Utils.Version
@@ -94,6 +95,7 @@ instance FromTType' Beam.FRFSTicketBooking Domain.Types.FRFSTicketBooking.FRFSTi
             recentLocationId = Kernel.Types.Id.Id <$> recentLocationId,
             refundAmount = refundAmount,
             rescheduleCount = rescheduleCount,
+            rideId = rideId,
             riderId = Kernel.Types.Id.Id riderId,
             routeCode = routeCode,
             routeName = routeName,
@@ -101,6 +103,7 @@ instance FromTType' Beam.FRFSTicketBooking Domain.Types.FRFSTicketBooking.FRFSTi
             searchId = Kernel.Types.Id.Id searchId,
             seatSelectionType = seatSelectionType,
             serviceTierType = serviceTierType,
+            settleableAmount = settleableAmount,
             sharedCabNoShows = Kernel.Prelude.fromMaybe 0 sharedCabNoShows,
             startTime = startTime,
             stationsJson = stationsJson,
@@ -159,8 +162,8 @@ instance ToTType' Beam.FRFSTicketBooking Domain.Types.FRFSTicketBooking.FRFSTick
         Beam.fromStationAddress = fromStationAddress,
         Beam.fromStationId = fromStationCode,
         Beam.fromStationName = fromStationName,
-        Beam.fromStationLat = (.lat) <$> fromStationPoint,
-        Beam.fromStationLon = (.lon) <$> fromStationPoint,
+        Beam.fromStationLat = Kernel.External.Maps.Types.lat <$> fromStationPoint,
+        Beam.fromStationLon = Kernel.External.Maps.Types.lon <$> fromStationPoint,
         Beam.fromStopIdx = fromStopIdx,
         Beam.googleWalletJWTUrl = googleWalletJWTUrl,
         Beam.holdId = holdId,
@@ -194,6 +197,7 @@ instance ToTType' Beam.FRFSTicketBooking Domain.Types.FRFSTicketBooking.FRFSTick
         Beam.recentLocationId = Kernel.Types.Id.getId <$> recentLocationId,
         Beam.refundAmount = refundAmount,
         Beam.rescheduleCount = rescheduleCount,
+        Beam.rideId = rideId,
         Beam.riderId = Kernel.Types.Id.getId riderId,
         Beam.routeCode = routeCode,
         Beam.routeName = routeName,
@@ -201,6 +205,7 @@ instance ToTType' Beam.FRFSTicketBooking Domain.Types.FRFSTicketBooking.FRFSTick
         Beam.searchId = Kernel.Types.Id.getId searchId,
         Beam.seatSelectionType = seatSelectionType,
         Beam.serviceTierType = serviceTierType,
+        Beam.settleableAmount = settleableAmount,
         Beam.sharedCabNoShows = Kernel.Prelude.Just sharedCabNoShows,
         Beam.startTime = startTime,
         Beam.stationsJson = stationsJson,
@@ -208,11 +213,11 @@ instance ToTType' Beam.FRFSTicketBooking Domain.Types.FRFSTicketBooking.FRFSTick
         Beam.toStationAddress = toStationAddress,
         Beam.toStationId = toStationCode,
         Beam.toStationName = toStationName,
-        Beam.toStationLat = (.lat) <$> toStationPoint,
-        Beam.toStationLon = (.lon) <$> toStationPoint,
+        Beam.toStationLat = Kernel.External.Maps.Types.lat <$> toStationPoint,
+        Beam.toStationLon = Kernel.External.Maps.Types.lon <$> toStationPoint,
         Beam.toStopIdx = toStopIdx,
-        Beam.currency = (Kernel.Prelude.Just . (.currency)) totalPrice,
-        Beam.price = (.amount) totalPrice,
+        Beam.currency = (Kernel.Prelude.Just . Kernel.Types.Price.getPriceCurrency) totalPrice,
+        Beam.price = Kernel.Types.Price.getPriceAmount totalPrice,
         Beam.tripId = tripId,
         Beam.validTill = validTill,
         Beam.vehicleNumber = vehicleNumber,

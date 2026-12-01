@@ -28,6 +28,7 @@ imports:
   BillingCategory: SharedLogic.Type
   Value: Data.Aeson
   FareSettlementType: Lib.Types.SpecialLocation
+  RiderTaxRates: BecknV2.OnDemand.FareBreakup.Tax
 
 Quote:
   dataName: quote
@@ -92,6 +93,7 @@ Quote:
     vehicleServiceTierType : ServiceTierType
     vehicleServiceTierSeatingCapacity : Maybe Int
     vehicleServiceTierLuggageCapacity : Maybe Int
+    luggageFitEnabled: Maybe Bool
     vehicleServiceTierAirConditioned : Maybe Double
     isAirConditioned: Maybe Bool
     driverCancellationNotAllowed: Maybe Bool
@@ -121,6 +123,8 @@ Quote:
     vehicleIconUrl: Maybe BaseUrl
     isSafetyPlus : Bool
     selectedOfferId: Maybe Text
+    selectedOfferDiscountAmount: Maybe HighPrecMoney
+    riderTaxRates: Maybe RiderTaxRates
   derives: "Generic, Show"
 
   beamFields:
@@ -167,6 +171,7 @@ Quote:
     vehicleIconUrl: Maybe Text
     isSafetyPlus: Maybe Bool
     billingCategory: Maybe BillingCategory
+    riderTaxRates: Maybe Value
 
 
   fromTType:
@@ -188,15 +193,16 @@ Quote:
     vehicleIconUrl: (Kernel.Prelude.maybe (return Kernel.Prelude.Nothing) (Kernel.Prelude.fmap Kernel.Prelude.Just . parseBaseUrl))|MI
     isSafetyPlus : Kernel.Prelude.fromMaybe False isSafetyPlus | E
     billingCategory: Kernel.Prelude.fromMaybe SharedLogic.Type.PERSONAL billingCategory|E
+    riderTaxRates: Kernel.Utils.JSON.valueToMaybe =<< riderTaxRates|E
 
   # distanceUnit should be the same for all fields
   toTType:
     fareProductType: (Storage.Queries.Transformers.Quote.getfareProduct (Storage.Queries.Transformers.Quote.fromQuoteDetails quoteDetails))|E
-    discount: (discount <&> (.amount))|E
-    currency: (Just ((.currency) estimatedFare))|E
-    estimatedFare: ((.amount) estimatedFare)|E
-    estimatedTotalFare: ((.amount) estimatedTotalFare)|E
-    tollCharges: (tollChargesInfo <&> ((.amount) . (.tollCharges)))|E
+    discount: (discount <&> Kernel.Types.Price.getPriceAmount)|E
+    currency: (Just (Kernel.Types.Price.getPriceCurrency estimatedFare))|E
+    estimatedFare: (Kernel.Types.Price.getPriceAmount estimatedFare)|E
+    estimatedTotalFare: (Kernel.Types.Price.getPriceAmount estimatedTotalFare)|E
+    tollCharges: (tollChargesInfo <&> (Kernel.Types.Price.getPriceAmount . Domain.Types.Extra.Quote.getTollChargesInfoPrice))|E
     tollNames: (tollChargesInfo <&> (.tollNames))|E
     merchantOperatingCityId: (Just $ Kernel.Types.Id.getId merchantOperatingCityId)|E
     distanceToNearestDriver: (Kernel.Types.Common.distanceToHighPrecMeters <$> (Storage.Queries.Transformers.Quote.getDistanceToNearestDriver (Storage.Queries.Transformers.Quote.fromQuoteDetails quoteDetails)))|E
@@ -212,15 +218,16 @@ Quote:
     clientSdkVersion: fmap Kernel.Utils.Version.versionToText clientSdkVersion|E
     clientConfigVersion: fmap Kernel.Utils.Version.versionToText clientConfigVersion|E
     backendConfigVersion: fmap Kernel.Utils.Version.versionToText backendConfigVersion|E
-    clientOsVersion:  (clientDevice <&> (.deviceVersion))|E
-    clientOsType:  (clientDevice <&> (.deviceType))|E
-    clientModelName: (clientDevice <&> (.deviceModel))|E
-    clientManufacturer: (clientDevice >>= (.deviceManufacturer))|E
+    clientOsVersion:  (clientDevice <&> Kernel.Types.Version.deviceVersion)|E
+    clientOsType:  (clientDevice <&> Kernel.Types.Version.deviceType)|E
+    clientModelName: (clientDevice <&> Kernel.Types.Version.deviceModel)|E
+    clientManufacturer: (clientDevice >>= Kernel.Types.Version.deviceManufacturer)|E
     distanceUnit: Kernel.Prelude.Just|I
     vehicleIconUrl: (Kernel.Prelude.fmap showBaseUrl)|I
     isSafetyPlus: Kernel.Prelude.Just|I
     billingCategory: Kernel.Prelude.Just|I
     quoteBreakupListJson: Storage.Queries.Transformers.Quote.encodeQuoteBreakupList quoteBreakupList|E
+    riderTaxRates: Kernel.Prelude.toJSON <$> riderTaxRates|E
 
   sqlType:
     requestId: character varying(255)
@@ -241,6 +248,7 @@ Quote:
     currency: character varying(255)
     distanceUnit: character varying(255)
     quoteBreakupListJson: "json"
+    riderTaxRates: "json"
 
   default:
     fareProductType: "'ONE_WAY'"

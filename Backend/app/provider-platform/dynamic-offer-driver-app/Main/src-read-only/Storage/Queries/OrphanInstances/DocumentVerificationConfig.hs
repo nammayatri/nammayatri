@@ -22,7 +22,8 @@ instance FromTType' Beam.DocumentVerificationConfig Domain.Types.DocumentVerific
     pure $
       Just
         Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig
-          { allowLicenseTransfer = allowLicenseTransfer,
+          { aiImageVerificationEnabled = aiImageVerificationEnabled,
+            allowLicenseTransfer = allowLicenseTransfer,
             allowNonTransportVehicle = allowNonTransportVehicle,
             applicableTo = fromMaybe Domain.Types.DocumentVerificationConfig.FLEET_AND_INDIVIDUAL applicableTo,
             checkExpiry = checkExpiry,
@@ -38,7 +39,10 @@ instance FromTType' Beam.DocumentVerificationConfig Domain.Types.DocumentVerific
             documentOnboardingStage = documentOnboardingStage,
             documentType = documentType,
             faceMatchSourceDoc = faceMatchSourceDoc,
+            failedAttemptLimit = failedAttemptLimit,
+            failedAttemptWindowSeconds = failedAttemptWindowSeconds,
             filterForOldApks = filterForOldApks,
+            forceImageVerification = forceImageVerification,
             isApprovalSupported = isApprovalSupported,
             isDefaultEnabledOnManualVerification = isDefaultEnabledOnManualVerification,
             isDefaultVerifiedOnManualVerification = isDefaultVerifiedOnManualVerification,
@@ -67,7 +71,8 @@ instance FromTType' Beam.DocumentVerificationConfig Domain.Types.DocumentVerific
 instance ToTType' Beam.DocumentVerificationConfig Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig where
   toTType' (Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig {..}) = do
     Beam.DocumentVerificationConfigT
-      { Beam.allowLicenseTransfer = allowLicenseTransfer,
+      { Beam.aiImageVerificationEnabled = aiImageVerificationEnabled,
+        Beam.allowLicenseTransfer = allowLicenseTransfer,
         Beam.allowNonTransportVehicle = allowNonTransportVehicle,
         Beam.applicableTo = Kernel.Prelude.Just applicableTo,
         Beam.checkExpiry = checkExpiry,
@@ -83,7 +88,10 @@ instance ToTType' Beam.DocumentVerificationConfig Domain.Types.DocumentVerificat
         Beam.documentOnboardingStage = documentOnboardingStage,
         Beam.documentType = documentType,
         Beam.faceMatchSourceDoc = faceMatchSourceDoc,
+        Beam.failedAttemptLimit = failedAttemptLimit,
+        Beam.failedAttemptWindowSeconds = failedAttemptWindowSeconds,
         Beam.filterForOldApks = filterForOldApks,
+        Beam.forceImageVerification = forceImageVerification,
         Beam.isApprovalSupported = isApprovalSupported,
         Beam.isDefaultEnabledOnManualVerification = isDefaultEnabledOnManualVerification,
         Beam.isDefaultVerifiedOnManualVerification = isDefaultVerifiedOnManualVerification,

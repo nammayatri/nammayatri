@@ -42,6 +42,7 @@ import qualified Storage.CachedQueries.Maps.PlaceNameCache as CM
 import qualified Storage.CachedQueries.Merchant as QMerchant
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as QMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Tools.Fields as Fields
 import qualified Tools.Maps as Maps
 
 data AutoCompleteReq = AutoCompleteReq
@@ -153,4 +154,5 @@ autoComplete merchantId merchantOpCityId entityId AutoCompleteReq {..} = do
       Context.USA -> Maps.USA
       Context.Netherlands -> Maps.Netherlands
       Context.Finland -> Maps.Finland
+      Context.Jordan -> Maps.Jordan
       Context.AnyCountry -> Maps.India

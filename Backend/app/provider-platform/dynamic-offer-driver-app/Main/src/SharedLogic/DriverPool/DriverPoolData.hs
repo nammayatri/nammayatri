@@ -12,12 +12,13 @@ module SharedLogic.DriverPool.DriverPoolData
   )
 where
 
+import qualified Data.Aeson as A
 import qualified Data.HashMap.Strict as HashMap
 import qualified Data.Time.Calendar as Days
 import Domain.Types.Common (DriverMode)
 import qualified Domain.Types.DriverGoHomeRequest as DDGR
 import qualified Domain.Types.DriverInformation as DI
-import Domain.Types.DriverPoolConfig (DriverPoolConfig)
+import Domain.Types.DriverPoolConfig (DriverPoolConfig (..))
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import Domain.Types.Extra.Plan (ServiceNames)
 import Domain.Types.Merchant (Merchant)
@@ -121,7 +122,10 @@ data DriverPoolData = DriverPoolData
     -- 'Nothing' means a pre-timestamp record (treated as oldest).
     lastUpdatedAt :: Maybe Milliseconds
   }
-  deriving (Generic, Show, FromJSON, ToJSON)
+  deriving (Generic, Show, ToJSON)
+
+instance FromJSON DriverPoolData where
+  parseJSON = A.genericParseJSON A.defaultOptions
 
 driverPoolDataKey :: Id Driver -> Text
 driverPoolDataKey driverId = "driver-pool-data:" <> driverId.getId
@@ -174,8 +178,8 @@ getDriverPoolDataBatch ::
 getDriverPoolDataBatch driverIds = do
   let keys = map driverPoolDataKey driverIds
   primaryResults <- Redis.withLTSReplicaRedis $ Redis.mGetStandalone keys
-  secondaryResults <- Redis.withSecondaryLTSRedis $ Redis.mGetStandalone keys
-  pure $ pickLatestPerDriver (primaryResults <> secondaryResults)
+  peerResults <- Redis.runOnAllPeerLTSRedis $ Redis.mGetStandalone keys
+  pure $ pickLatestPerDriver (primaryResults <> concat peerResults)
 
 -- | Deduplicate pool entries by driverId, keeping the most recently written copy.
 -- The same driver key can live in both primary and secondary LTS (e.g. right after
@@ -285,4 +289,4 @@ setDriverPoolDataByCloud deploymentCloudType dpd = do
       expiry = 2592000 * 12 -- 1 year
   if deploymentCloudType == Just (fromMaybe GCP driverCloud)
     then Redis.withLTSRedis $ Redis.setExp key dpd expiry
-    else Redis.withSecondaryLTSRedis $ Redis.setExp key dpd expiry
+    else Redis.withPeerLTSRedis (Just (fromMaybe GCP driverCloud)) $ Redis.setExp key dpd expiry

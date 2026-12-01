@@ -25,6 +25,7 @@ module SharedLogic.BetterDriverSwap
 where
 
 import qualified Domain.Action.Beckn.Init as DInit
+import Domain.Action.UI.Ride.CancelRide.Internal (cancelRideTransaction)
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
@@ -39,27 +40,37 @@ import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchTry as DST
 import Domain.Types.TransporterConfig (TransporterConfig)
 import Environment
+import Kernel.External.Maps (HasCoordinates (getCoordinates))
+import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
+import SharedLogic.Allocator.Jobs.CheckBetterDriverSearchProximity (cancelBetterDriverSearchAndPullOffers)
 import SharedLogic.Booking (cancelBooking)
 import qualified SharedLogic.CallBAP as BP
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import SharedLogic.Cancel (mkCancelSearchInitLockKey)
+import qualified SharedLogic.External.LocationTrackingService.Flow as LTSF
+import qualified SharedLogic.External.LocationTrackingService.Types as Fields
 import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.OneShotAssign (buildAssignedDriverRideRes, buildOneShotAssignPayload)
 import SharedLogic.QuickRetry (withQuickRetry)
 import SharedLogic.Ride (deactivateExistingQuotes, initializeRide)
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingCancellationReason as QBCR
+import qualified Storage.Queries.FareParameters as QFP
 import qualified Storage.Queries.FleetDriverAssociation as QFDA
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RiderDetails as QRD
 import qualified Storage.Queries.SearchTry as QST
 import Tools.Error
 import Tools.Event
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
+import qualified Tools.Notifications as Notify
 
 data BetterDriverSwapReq = BetterDriverSwapReq
   { merchant :: DM.Merchant,
@@ -81,6 +92,17 @@ betterDriverSwapAssign BetterDriverSwapReq {..} = do
       & fromMaybeM (InternalError $ "BETTER_DRIVER_SEARCH searchTry " <> searchTry.id.getId <> " has no standInForBookingId")
   oldBooking <- QRB.findById (Id oldBookingIdText) >>= fromMaybeM (BookingDoesNotExist oldBookingIdText)
   oldRide <- QRide.findActiveByRBId oldBooking.id >>= fromMaybeM (RideNotFound $ "no active ride for old booking: " <> oldBookingIdText)
+  when (oldRide.status `elem` [DRide.INPROGRESS, DRide.COMPLETED]) $ throwError (RideRequestAlreadyAcceptedOrCancelled oldRide.id.getId)
+  forM_ transporterConfig.betterDriverSearchMaxRadiusMeters $ \searchRadius -> do
+    locResult <- withTryCatch "betterDriverSwapOldDriverLocation" $ LTSF.pickupDriverLocation oldRide.id merchant.id oldRide.driverId
+    case locResult of
+      Left err -> logError $ "Better-driver swap: old driver location for ride " <> oldRide.id.getId <> " failed: " <> show err
+      Right locResp -> do
+        cutoffRadius <- BP.betterDriverCutoffRadius searchRadius transporterConfig.betterDriverProximityAbortRadiusMeters oldBooking oldRide.driverId
+        forM_ (listToMaybe $ reverse locResp.loc) $ \latest ->
+          when (distanceBetweenInMeters (LatLong latest.lat latest.lon) (getCoordinates oldBooking.fromLocation) < cutoffRadius) $ do
+            cancelBetterDriverSearchAndPullOffers merchant.id oldBooking.id
+            throwError (RideRequestAlreadyAcceptedOrCancelled oldRide.id.getId)
   -- Same lock Beckn init takes: a concurrent cancel-search would deactivate the quote.
   isLockAcquired <- Redis.tryLockRedis (mkCancelSearchInitLockKey searchReq.transactionId) 30
   unless isLockAcquired $ throwError CustomerCancelled
@@ -96,15 +118,18 @@ betterDriverSwapAssign BetterDriverSwapReq {..} = do
               isInsured = Nothing,
               insuredAmount = Nothing,
               displayBookingId = Nothing,
-              discountAmount = Nothing,
+              discountAmount = oldBooking.discountAmount,
               initialStatus = DRB.TRIP_ASSIGNED,
               riderId = searchReq.riderId,
-              riderName = searchReq.riderName
+              riderName = searchReq.riderName,
+              paymentChargeDetails = oldBooking.paymentChargeDetails,
+              paymentStatus = oldBooking.paymentStatus -- the rebooked ride keeps what the BAP told us about payment
             }
     mbRiderConsent <- maybe (pure Nothing) (fmap (>>= (.consentToShareMobileNumber)) . QRD.findById) searchReq.riderId
     booking <- (\b -> b {DRB.numberShareConsent = mbRiderConsent}) <$> DInit.buildBooking bArgs searchReq driverQuote searchTry.billingCategory driverQuote.id.getId driverQuote.tripCategory now Nothing Nothing (Just driverQuote.distanceToPickup) Nothing searchReq.configInExperimentVersions driverQuote.coinsRewardedOnGoldTierRide driverQuote.preferenceMatchScore (Just driverQuote.searchTryId) (Just driverQuote.durationToPickup) searchTry.emailDomain searchTry.businessEmailDomain driverQuote.isAutoAccepted searchTry.addOnData
     triggerBookingCreatedEvent BookingEventData {booking = booking, personId = driverQuote.driverId, merchantId = merchant.id}
     QRB.createBooking booking
+    QFP.updatePaymentCharge driverQuote.fareParams booking.fareParams
     cityLabel <- SML.getCityLabel booking.merchantOperatingCityId
     metricsDistanceBucketEdges <- SML.getDistanceBucketEdges booking.merchantOperatingCityId
     let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
@@ -176,6 +201,15 @@ betterDriverSwapAssign BetterDriverSwapReq {..} = do
       -- Booking goes with the ride, else the rider ends up holding two live bookings.
       QRB.updateStatus oldBooking.id DRB.CANCELLED
       logInfo $ "Better-driver swap: cancelled old ride " <> oldRide.id.getId <> " and booking " <> oldBooking.id.getId
+      cleanupResult <-
+        withTryCatch "betterDriverSwapOldDriverCleanup" $ do
+          oldDriver <- QPerson.findById oldRide.driverId >>= fromMaybeM (PersonNotFound oldRide.driverId.getId)
+          cancelRideTransaction oldBooking oldRide bookingCReason merchant DRide.Allocator transporterConfig oldDriver
+          fork "better-driver-swap notify old driver" $
+            Notify.notifyOnCancel oldBooking.merchantOperatingCityId oldRide.id oldBooking oldDriver SBCR.ByUser
+      case cleanupResult of
+        Right _ -> pure ()
+        Left err -> logError $ "Better-driver swap: freeing old driver for ride " <> oldRide.id.getId <> " failed: " <> show err
       -- Best-effort: the swap is already committed and the rider already points at the new booking.
       fork "better-driver-swap cancel old booking on BAP" $ do
         cancelUpdateResult <-

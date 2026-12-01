@@ -4,13 +4,14 @@ imports:
   Person: Domain.Types.Person
   PaymentOrder: Lib.Payment.Domain.Types.PaymentOrder
   Refunds: Lib.Payment.Domain.Types.Refunds
+  SupportReferences: Lib.Payment.Domain.Types.SupportReferences
   Summary: Dashboard.Common
   RefundStatus: Kernel.External.Payment.Interface.Types
   RefundRequestCode: Domain.Types.RefundRequest
   RefundPurpose: Domain.Types.RefundRequest
   Ride: Domain.Types.Ride
   Booking: Dashboard.Common
-  FareComponent: Domain.Types.FareBreakup
+  RefundFareComponent: Domain.Types.FareBreakup
   FareBreakupRes: API.Types.UI.RidePayment
   FileType: AWS.S3
 
@@ -22,6 +23,7 @@ importPackageOverrides:
   Domain.Types.FareBreakup: "rider-app"
   Lib.Payment.Domain.Types.PaymentOrder: "payment"
   Lib.Payment.Domain.Types.Refunds: "payment"
+  Lib.Payment.Domain.Types.SupportReferences: "payment"
 
 module: Payment
 # requestorId/actorInfo applied for each api by default
@@ -35,6 +37,7 @@ default:
 apis:
   - GET:
       endpoint: refundRequest/list
+      appServerHandler: custom
       auth: ApiAuthV2
       query:
         - limit: Int
@@ -49,6 +52,7 @@ apis:
         type: RefundRequestResp
   - GET:
       endpoint: refundRequest/{refundRequestId}/info
+      appServerHandler: custom
       auth: ApiAuthV2
       params:
         refundRequestId: Id RefundRequest
@@ -108,8 +112,8 @@ types:
     - refundPurpose: RefundPurpose
     - status: RefundRequestStatus
     - code: RefundRequestCode
-    - description: Text
-    - responseDescription: Maybe Text
+    - description: TranslatedText
+    - responseDescription: "Maybe !Text"
     - refundsId: Maybe (Id Refunds)
     - refundsAmount: Maybe PriceAPIEntity
     - refundsTries: Int
@@ -125,14 +129,15 @@ types:
     - refundPurpose: RefundPurpose
     - status: RefundRequestStatus
     - code: RefundRequestCode
-    - description: Text
-    - responseDescription: Maybe Text
+    - description: TranslatedText
+    - responseDescription: "Maybe !Text"
     - refundsId: Maybe (Id Refunds)
     - refundsAmount: Maybe PriceAPIEntity
     - refundsTries: Int
-    - evidence: Maybe Text
+    - evidence: "Maybe !Text"
     - refundStatus: Maybe RefundStatus
-    - errorCode: Maybe Text
+    - errorCode: "Maybe !Text"
+    - supportReferences: Maybe SupportReferences
     - createdAt: UTCTime
     - updatedAt: UTCTime
   RefundRequestRespondReq:
@@ -145,10 +150,10 @@ types:
   RefundRequestRespondResp:
     - status: RefundRequestStatus
     - refundStatus: Maybe RefundStatus
-    - errorCode: Maybe Text
+    - errorCode: "Maybe !Text"
     - derive: "'HideSecrets"
   RefundComponentItem:
-    - component: FareComponent
+    - component: RefundFareComponent
     - amount: PriceAPIEntity
   RefundRequestInitiateReq:
     - refundComponents: "[RefundComponentItem]"  # per-component amounts (required) — same as customer create; component-wise cap; total = sum

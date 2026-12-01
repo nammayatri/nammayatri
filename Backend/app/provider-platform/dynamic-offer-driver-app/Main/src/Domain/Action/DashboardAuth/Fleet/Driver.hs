@@ -53,6 +53,7 @@ module Domain.Action.DashboardAuth.Fleet.Driver
     getDriverFleetVehicleListStats,
     getDriverFleetDriverOnboardedDriversAndUnlinkedVehicles,
     getDriverFleetStatusSummary,
+    getDriverVehicleInfo,
   )
 where
 
@@ -67,6 +68,7 @@ import qualified Domain.Types.Alert.AlertRequestStatus
 import qualified Domain.Types.Alert.AlertRequestType
 import qualified Domain.Types.FleetBadgeType
 import qualified Domain.Types.Merchant
+import qualified Domain.Types.Person.Type as Fields
 import qualified "lib-dashboard" Domain.Types.Role as DDashboardRole
 import qualified Environment
 import EulerHS.Prelude
@@ -82,7 +84,9 @@ import Servant
 import qualified SharedLogic.Fleet
 import Tools.Auth
 import qualified Tools.Auth.DashboardRegistration
+import qualified Tools.Auth.DashboardUser as Fields
 import Tools.Auth.DashboardUserAuth
+import qualified Tools.Fields as Fields
 
 postDriverFleetAddVehicles :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.CreateVehiclesReq -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.APISuccessWithUnprocessedEntities)
 postDriverFleetAddVehicles a5 a4 a3 a2 a1 = do
@@ -343,3 +347,6 @@ getDriverFleetStatusSummary :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Me
 getDriverFleetStatusSummary a5 a4 a3 a2 a1 = do
   (mbFleetOwnerId, _) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a1
   Domain.Action.Dashboard.Fleet.Driver.getDriverFleetStatusSummary a5 a4 a2 mbFleetOwnerId
+
+getDriverVehicleInfo :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.VehicleInfo)
+getDriverVehicleInfo a5 a4 a3 a2 a1 = Domain.Action.Dashboard.Fleet.Driver.getDriverVehicleInfo a5 a4 a3.person.language a2 a1

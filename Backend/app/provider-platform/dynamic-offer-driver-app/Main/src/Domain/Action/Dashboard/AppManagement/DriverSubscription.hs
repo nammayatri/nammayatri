@@ -28,17 +28,22 @@ import Domain.Types.DriverFee as DDF
 import qualified Domain.Types.Invoice as INV
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantMessage (MediaChannel (..))
+import qualified Domain.Types.MerchantMessage as Fields
 import qualified Domain.Types.MerchantOperatingCity as DMC
 import qualified Domain.Types.Message as Domain
+import qualified Domain.Types.MessageTranslation as Fields
+import Domain.Types.Overlay (OverlayD (..))
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan
 import Domain.Types.TransporterConfig hiding (PickupNudgeChannel (..))
+import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VendorFee as DVF
 import Environment
 import Kernel.Beam.Functions as B
 import Kernel.External.Encryption
 import Kernel.External.Types (Language (..))
 import Kernel.Prelude
+import qualified Kernel.Sms.Config as Fields
 import Kernel.Streaming.Kafka.Producer (produceMessage)
 import Kernel.Types.APISuccess (APISuccess (Success))
 import qualified Kernel.Types.Beckn.Context as Context
@@ -93,14 +98,14 @@ postDriverSubscriptionSendSms merchantShortId opCity driverId volunteerId _req@D
     case channel of
       SMS -> do
         mkey <- fromMaybeM (InvalidRequest "Message Key field is required for channel : SMS") messageKey --whenJust messageKey $ \mkey -> do
-        (mbSender, message, templateId, messageType) <- MessageBuilder.buildGenericMessage merchantOpCityId mkey mbVehicleCategory MessageBuilder.BuildGenericMessageReq {}
+        (mbSender, message, templateId, messageType) <- MessageBuilder.buildGenericMessage merchantOpCityId driver.language mkey mbVehicleCategory MessageBuilder.BuildGenericMessageReq {}
         let sender = fromMaybe smsCfg.sender mbSender
         Sms.sendSMS driver.merchantId merchantOpCityId (Sms.SendSMSReq message phoneNumber sender templateId messageType)
           >>= Sms.checkSmsResult
       WHATSAPP -> do
         mkey <- fromMaybeM (InvalidRequest "Message Key field is required for channel : WHATSAPP") messageKey -- whenJust messageKey $ \mkey -> do
         merchantMessage <-
-          QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCityId mkey mbVehicleCategory Nothing
+          QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCityId mkey driver.language mbVehicleCategory Nothing
             >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId (show mkey))
         let jsonData = merchantMessage.jsonData
         result <- Whatsapp.whatsAppSendMessageWithTemplateIdAPI driver.merchantId merchantOpCityId (Whatsapp.SendWhatsAppMessageWithTemplateIdApIReq phoneNumber merchantMessage.templateId [jsonData.var1, jsonData.var2, jsonData.var3] Nothing (Just merchantMessage.containsUrlButton) merchantMessage.mediaUrl) -- Accepts at most 7 variables using GupShup
@@ -121,6 +126,7 @@ postDriverSubscriptionSendSms merchantShortId opCity driverId volunteerId _req@D
         message <- B.runInReplica $ MQuery.findById (Id _mId) >>= fromMaybeM (InvalidRequest "Message Not Found")
         msg <- createMessageLanguageDict message
         produceMessage (topicName, Just (encodeUtf8 $ getId driverId)) msg
+      EMAIL -> throwError $ InvalidRequest "EMAIL channel is not supported for driver messages"
   -- if the message is sent successfuly then increment the count of both volunteer and driver
   void $ incrementVolunteerSMSSendingCount volunteerId channel
   void $ incrementDriverSMSReceivingCount driverId.getId channel
@@ -163,6 +169,7 @@ getLimitAccordingToChannel config channel =
     WHATSAPP -> config.whatsapp
     OVERLAY -> config.overlay
     ALERT -> config.alert
+    EMAIL -> 0
 
 incrementVolunteerSMSSendingCount :: (CacheFlow m r, MonadFlow m) => Text -> MediaChannel -> m ()
 incrementVolunteerSMSSendingCount volunteerId channel = SWC.incrementWindowCount (mkVolunteerSMSSendingLimitKey volunteerId channel) windowLimit

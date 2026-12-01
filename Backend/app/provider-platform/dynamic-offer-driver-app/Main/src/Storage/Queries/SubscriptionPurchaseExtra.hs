@@ -17,6 +17,7 @@ import Kernel.Types.Id
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as ITTDomain
 import qualified Lib.Finance.Domain.Types.Invoice
+import qualified Lib.Finance.Storage.Beam.IndirectTaxTransaction as Fields
 import qualified Sequelize as Se
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.SubscriptionPurchase as Beam
@@ -50,6 +51,28 @@ findActiveDistinctOwnersByOwnerIds ownerIds ownerType = do
       subs <-
         findAllWithKV
           [Se.And [Se.Is Beam.ownerId $ Se.In ownerIds, Se.Is Beam.ownerType $ Se.Eq ownerType, Se.Is Beam.status $ Se.Eq ACTIVE]]
+      pure $ Set.size $ Set.fromList $ map (.ownerId) subs
+
+-- | Distinct owners that have at least one purchase in the given statuses
+-- (used for "completed/active first subscription" — typically ACTIVE/EXPIRED/EXHAUSTED).
+findDistinctOwnersWithStatuses ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  [Text] ->
+  SubscriptionOwnerType ->
+  [SubscriptionPurchaseStatus] ->
+  m Int
+findDistinctOwnersWithStatuses ownerIds ownerType statuses = do
+  if null ownerIds || null statuses
+    then pure 0
+    else do
+      subs <-
+        findAllWithKV
+          [ Se.And
+              [ Se.Is Beam.ownerId $ Se.In ownerIds,
+                Se.Is Beam.ownerType $ Se.Eq ownerType,
+                Se.Is Beam.status $ Se.In statuses
+              ]
+          ]
       pure $ Set.size $ Set.fromList $ map (.ownerId) subs
 
 findActiveOwnerIdsByOwnerIds ::

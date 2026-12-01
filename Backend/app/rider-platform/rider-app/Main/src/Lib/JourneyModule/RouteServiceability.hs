@@ -7,6 +7,7 @@ import qualified Data.Map.Strict as Map
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 import qualified Domain.Types.FRFSVehicleServiceTier as DFRFSVehicleServiceTier
 import qualified Domain.Types.IntegratedBPPConfig as DIntegratedBPPConfig
+import qualified Domain.Types.Route as Fields
 import qualified Domain.Types.VehicleSeatLayoutMapping as DVSLM
 import Domain.Utils (mapConcurrently)
 import Environment
@@ -23,11 +24,13 @@ import qualified Lib.JourneyLeg.Common.FRFSJourneyUtils as JLCF
 import qualified Lib.JourneyModule.Utils as JMU
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.FRFSSeatBooking as SeatBooking
+import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper as SeatHold
 import qualified Storage.CachedQueries.Merchant.MultiModalBus as CQMMB
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.CachedQueries.VehicleSeatLayoutMappingExtra as CQVehicleSeatLayoutMapping
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
+import qualified Tools.Fields as Fields
 
 upcomingFreshnessThresholdSec :: Int
 upcomingFreshnessThresholdSec = 300
@@ -221,7 +224,8 @@ buildRouteWithLiveVehicle routeInfo busScheduleDetails integratedBPPConfig fromS
                             vehicleTagNumber = mbVehicleTagNumber,
                             vehicleVariant = mbVehicleVariant,
                             availableSeats = availableSeatsCount,
-                            seatSelectionType = seatSelType
+                            seatSelectionType = seatSelType,
+                            vehicleTags = riderVehicleTagsOf (snd <$> mbVehicleMetadata)
                           }
                 Nothing -> do
                   logError $ "Vehicle info not found for bus: " <> detail.vehicle_no
@@ -300,3 +304,6 @@ enrichBusStopETA integratedBPPConfig' eta =
           integratedBPPConfig'
       let fetchedName = fmap (.name) mbStation
       pure $ eta {CQMMB.stopName = fetchedName <|> eta.stopName}
+
+riderVehicleTagsOf :: Maybe NandiTypes.VehicleMetadataResponse -> [Text]
+riderVehicleTagsOf mbVehicleMetadata = FRFSUtils.riderVehicleTags (fromMaybe [] (mbVehicleMetadata >>= (.vehicleTags)))

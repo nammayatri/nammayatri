@@ -1,6 +1,6 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.35.2.
+-- This file has been generated from package.yaml by hpack version 0.38.3.
 --
 -- see: https://github.com/sol/hpack
 
@@ -38,6 +38,8 @@ library
       Utils.Common.Events
       Utils.Common.JWT.Config
       Utils.Common.JWT.TransitClaim
+      Utils.Common.RateLimit
+      Utils.Common.RateLimit.Redis
       Utils.QRCode.Encoder
       Utils.QRCode.Scanner
   other-modules:
@@ -79,7 +81,8 @@ library
       StandaloneDeriving
       PackageImports
       TemplateHaskell
-  ghc-options: -fwrite-ide-info -hiedir=.hie -fplugin=RecordDotPreprocessor -Wall -Wcompat -Widentities -fhide-source-paths -Werror
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror
   build-depends:
       JuicyPixels
     , JuicyPixels-extra
@@ -107,6 +110,7 @@ library
     , generic-lens
     , geohash ==1.0.1
     , haskell-cac
+    , hedis
     , hspec
     , http-client
     , http-client-tls
@@ -123,8 +127,8 @@ library
     , process
     , prometheus-client
     , random
-    , record-dot-preprocessor
-    , record-hasfield
+    , regex-base
+    , regex-posix
     , resource-pool
     , scheduler
     , sequelize
@@ -156,3 +160,118 @@ library
     ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
   else
     ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O2 -j4
+
+test-suite utils-rate-limit-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  other-modules:
+      Paths_utils
+  hs-source-dirs:
+      test
+  default-extensions:
+      ConstraintKinds
+      DataKinds
+      DefaultSignatures
+      DeriveAnyClass
+      DeriveFunctor
+      DeriveGeneric
+      DuplicateRecordFields
+      ExplicitNamespaces
+      FlexibleContexts
+      FlexibleInstances
+      FunctionalDependencies
+      GADTs
+      LambdaCase
+      MultiParamTypeClasses
+      MultiWayIf
+      NamedFieldPuns
+      NoImplicitPrelude
+      OverloadedStrings
+      PatternSynonyms
+      PolyKinds
+      RankNTypes
+      RecordWildCards
+      ScopedTypeVariables
+      TupleSections
+      TypeApplications
+      TypeFamilies
+      TypeOperators
+      ViewPatterns
+      BlockArguments
+      TypeSynonymInstances
+      UndecidableInstances
+      StandaloneDeriving
+      PackageImports
+      TemplateHaskell
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -threaded -Wno-ambiguous-fields
+  build-depends:
+      JuicyPixels
+    , JuicyPixels-extra
+    , aeson
+    , aeson-casing
+    , async
+    , base >=4.7 && <5
+    , base64-bytestring
+    , beam-core
+    , beam-mysql
+    , beam-postgres
+    , beckn-services
+    , bytestring
+    , casing
+    , cassava
+    , cereal
+    , containers
+    , cryptonite
+    , either
+    , esqueleto
+    , euler-hs
+    , exceptions
+    , extra
+    , generic-lens
+    , geohash ==1.0.1
+    , hedis
+    , hspec
+    , http-client
+    , http-client-tls
+    , http-conduit
+    , http-types
+    , jwt
+    , lens
+    , mobility-core
+    , openapi3
+    , persistent
+    , postgresql-simple
+    , process
+    , prometheus-client
+    , random
+    , record-dot-preprocessor
+    , record-hasfield
+    , regex-base
+    , regex-posix
+    , resource-pool
+    , scheduler
+    , sequelize
+    , servant
+    , servant-client
+    , servant-client-core
+    , servant-multipart
+    , servant-openapi3
+    , servant-server
+    , shared-services
+    , singletons
+    , stm
+    , string-conversions
+    , template-haskell
+    , temporary
+    , text
+    , text-conversions
+    , time
+    , unordered-containers
+    , utils
+    , uuid
+    , vector
+    , wai
+    , warp
+    , yudhishthira
+  default-language: Haskell2010

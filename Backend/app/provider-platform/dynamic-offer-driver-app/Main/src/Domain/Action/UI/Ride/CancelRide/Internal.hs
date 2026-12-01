@@ -16,7 +16,8 @@ module Domain.Action.UI.Ride.CancelRide.Internal
   ( cancelRideImpl,
     cancelRideTransaction,
     createCancellationLedgerEntries,
-    applyCancellationLedgerAction,
+    settleCancellationLedger,
+    markCancellationLedgerDue,
     -- re-exported from SharedLogic.CancellationOrchestrator for existing callers
     driverDistanceToPickup,
     buildCancellationContext,
@@ -26,6 +27,9 @@ module Domain.Action.UI.Ride.CancelRide.Internal
   )
 where
 
+import BecknV2.OnDemand.FareBreakup.Tax (TaxBreakup)
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import qualified BecknV2.OnDemand.Settlement as Fields
 import qualified Control.Monad.Catch as C
 import qualified Data.HashMap.Strict as HM
 import qualified Data.HashMap.Strict as HMS
@@ -42,10 +46,12 @@ import Domain.Types.FinancialYear (financialYearOf)
 import "beckn-spec" Domain.Types.Invoice (InvoiceType (..), IssuedToType (..))
 import qualified Domain.Types.Merchant as DMerc
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
+import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.VehicleVariant as Veh
+import qualified Environment
 import EulerHS.Prelude hiding (whenJust)
 import Kernel.External.Maps
 import Kernel.External.Types (ServiceFlow)
@@ -62,10 +68,14 @@ import Kernel.Types.Id
 import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import Lib.Finance (AccountRole (..), EntryStatus (..), FinanceCtx, InvoiceConfig (..), InvoiceLineItem (..), ItemType (..), LineItemDescription (..), createReversal, getEntriesByReference, invoice, settleEntry, transfer, transferPending, transferWithoutAttribution, transfer_, voidEntry)
+import Lib.Finance (AccountRole (..), EntryStatus (..), FinanceCtx (supplierId), FinanceM, InvoiceConfig (..), InvoiceLineItem (..), ItemType (..), LineItemDescription (..), getEntriesByReference, includeEntryIds, invoice, settleEntry, transferPending, updateEntryStatus, voidEntry, withOwnerLock)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
+import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
+import qualified Lib.Finance.Invoice.Service as InvoiceSvc
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import qualified "location-updates" Lib.LocationUpdates as LocUpd
 import Lib.Scheduler (SchedulerType)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
@@ -84,7 +94,8 @@ import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.Finance.B2CQRCode as B2CQRCode
 import SharedLogic.Finance.GstBreakdown
-import SharedLogic.Finance.PostActions (runFinance)
+import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
+import SharedLogic.Finance.RideInvoice (markBookingInvoicesStatus)
 import qualified SharedLogic.Finance.SubscriptionConsumption as SubscriptionConsumption
 import qualified SharedLogic.Finance.TdsRate as STds
 import SharedLogic.Finance.Wallet
@@ -96,6 +107,7 @@ import SharedLogic.RuleBasedTierUpgrade
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
@@ -115,6 +127,7 @@ import qualified Storage.Queries.RideDetails as QRideDetails
 import qualified Storage.Queries.Vehicle as QVeh
 import Tools.Error
 import Tools.Event
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
 import qualified Tools.Notifications as Notify
 import TransactionLogs.Types
@@ -160,10 +173,12 @@ cancelRideImpl ::
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
     HasField "blackListedJobs" r [Text],
     HasField "enableLtsPoolDataForPooling" r Bool,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Redis.HedisLTSFlowEnv r,
     ClickhouseFlow m r,
     Finance.HasActorInfo m r,
     BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
     CoreMetrics m,
     HasField "driverQuoteExpirationSeconds" r NominalDiffTime,
     HasFlowEnv m r '["version" ::: DeploymentVersion],
@@ -218,8 +233,10 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
             -- Matrix-row-driven consequences (SharedLogic.CancellationOrchestrator):
             -- blacklist, driver overlay, coin event, driver money, rate counting — then
             -- the customer-side charge (dues + counters + ledger entries).
+            -- Campaign dxCancel/dafCancel bumps live in applyImmediateConsequences
+            -- (cancellation behaviour framework) — do not re-publish here.
             applyImmediateConsequences consequenceCtx doCancellationRateBasedBlocking
-            chargesOutcome <- applyTerminalConsequences consequenceCtx (\base gst mbCreditDebit -> createCancellationLedgerEntries booking ride base gst transporterConfig mbCreditDebit)
+            chargesOutcome <- applyTerminalConsequences consequenceCtx (\base feeTax mbCreditDebit -> createCancellationLedgerEntries booking ride base feeTax transporterConfig mbCreditDebit)
             logTagInfo ("rideId-" <> getId rideId) ("Cancellation reason " <> show bookingCReason.source)
             -- Release pickup-zone counters (idempotent). ByDriver triggers reallocation,
             -- so demand stays live for the next match; every other source terminates the booking.
@@ -233,8 +250,8 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
                 (Just ride.driverId)
 
             fork "cancelRide - Notify driver" $ do
-              triggerRideCancelledEvent RideEventData {ride = ride{status = DRide.CANCELLED}, personId = driver.id, merchantId = merchantId}
-              triggerBookingCancelledEvent BookingEventData {booking = booking{status = SRB.CANCELLED}, personId = driver.id, merchantId = merchantId}
+              triggerRideCancelledEvent RideEventData {ride = ride{DRide.status = DRide.CANCELLED}, personId = driver.id, merchantId = merchantId}
+              triggerBookingCancelledEvent BookingEventData {booking = booking{SRB.status = SRB.CANCELLED}, personId = driver.id, merchantId = merchantId}
               Notify.notifyOnCancel ride.merchantOperatingCityId ride.id booking driver bookingCReason.source
             fork "cancelRide/ReAllocate - Notify BAP" $ do
               -- INSTANT_AUTO bookings reassign through the same broadcast path as every other tier.
@@ -242,7 +259,7 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
               unless isReallocated $ do
                 -- Reload ride to get persisted cancellationFee/cancellationFeeTax
                 updatedRide <- QRide.findById ride.id
-                BP.sendBookingCancelledUpdateToBAP booking merchant bookingCReason.source (chargesOutcome >>= (.fee)) (chargesOutcome >>= (.tax)) updatedRide
+                BP.sendBookingCancelledUpdateToBAP booking merchant bookingCReason.source (chargesOutcome >>= (.fee)) ((.total) <$> (chargesOutcome >>= (.feeTax))) updatedRide
             computeEligibleUpgradeTiers ride transporterConfig
         )
         ( do
@@ -284,7 +301,7 @@ cancelRideTransaction booking ride bookingCReason merchant rideEndedBy transport
     CS.withDriverScheduledHoldLock driverId $ do
       mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig driverId booking.id
       QDI.updateLatestScheduledBookingAndPickup (fst <$> mbNextHold) (snd <$> mbNextHold) driverId
-  void $ LF.rideDetails ride.id DRide.CANCELLED merchant.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just $ (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops}))
+  void $ LF.rideDetails ride.id DRide.CANCELLED merchant.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = Nothing}))
   void $ QRide.updateStatusAndRideEndedBy ride.id DRide.CANCELLED rideEndedBy
   QBCR.upsert bookingCReason
   -- Only a ride that started was ever counted; `ride` here is the pre-update snapshot,
@@ -311,8 +328,9 @@ createCancellationLedgerEntries ::
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    PostActionsEnv r,
+    IJBeamFlow.BeamFlow m r,
+    CoreMetrics m,
     HasField "maxShards" r Int,
     HasField "schedulerSetName" r Text,
     HasField "schedulerType" r SchedulerType,
@@ -322,163 +340,160 @@ createCancellationLedgerEntries ::
   SRB.Booking ->
   DRide.Ride ->
   HighPrecMoney ->
-  HighPrecMoney ->
+  Maybe TaxBreakup ->
   DTC.TransporterConfig ->
   Maybe HighPrecMoney ->
   m ()
-createCancellationLedgerEntries booking ride baseCancellation gstOnCancellation transporterConfig mbRideCreditDebit = do
+createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax transporterConfig mbRideCreditDebit = do
   let riderId = booking.riderId
+      taxOnCancellation = Tax.taxTotal cancellationFeeTax
   case riderId of
     Nothing -> logError "createCancellationLedgerEntries: riderId not present in booking"
-    Just rid -> do
+    Just _ -> do
       let driverOrFleetPersonId = fromMaybe ride.driverId ride.fleetOwnerId
-      mbPanCard <- QPanCard.findByDriverId driverOrFleetPersonId
-      driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
-      mbDriverInfo <- QDI.findById (cast ride.driverId)
-      -- Resolve the materialized tds_rate for the tax subject (fleet owner if
-      -- it's a fleet ride, else the driver), materialising it from the cohort if
-      -- the column is empty -- same contract as ride end, so a cancellation and a
-      -- completed ride can never price off different rates for the same person.
-      (mbFleetInfo, mbStoredTdsRate) <- case ride.fleetOwnerId of
-        Just fleetOwnerId -> do
-          mbFleetInfo' <- QFOI.findByPrimaryKey (cast fleetOwnerId)
-          rate <- STds.ensureTdsRateFor transporterConfig fleetOwnerId True (mbFleetInfo' >>= (.tdsRate))
-          pure (mbFleetInfo', rate)
-        Nothing -> do
-          rate <- STds.ensureTdsRateFor transporterConfig ride.driverId False (mbDriverInfo >>= (.tdsRate))
-          pure (Nothing, rate)
-      let rideGst = transporterConfig.taxConfig.rideGst
-          cancelIsVat = fromMaybe False booking.fareParams.isVatTaxType
-          -- VAT stays with the driver (OwnerLiability), GST is remitted to govt (GovtIndirect) — mirrors createDriverWalletTransaction.
-          cancellationTaxDest = if cancelIsVat then OwnerLiability else GovtIndirect
-          cancellationComponents =
-            [ (baseCancellation, walletReferenceCustomerCancellationCharges, OwnerLiability),
-              (gstOnCancellation, walletReferenceCustomerCancellationGST, cancellationTaxDest)
-            ]
-          mbTdsRate =
-            if panAadhaarLinkTdsEnabled transporterConfig.taxConfig
-              then computeEffectiveTdsRate mbPanCard mbStoredTdsRate transporterConfig.taxConfig
-              else (.rate) <$> transporterConfig.taxConfig.defaultTdsRate
-          fyStartMonth = transporterConfig.analyticsConfig.financialYearStartMonth
-      -- Cancellation charges the driver / FO receives are earnings and are subject
-      -- to TDS, treated like ride fare. baseCancellation is already net of GST
-      -- (gstOnCancellation is separate), so it is the TDS base as-is.
-      cancelLocalDate <- utctDay <$> getLocalCurrentTime transporterConfig.timeDiffFromUtc
-      mbTdsAmount <-
-        Redis.withWaitAndLockRedis (SDFE.makeFyEarningsLockKey driverOrFleetPersonId.getId) 10 1000 $ do
-          mbPersistedFareParams <- QFP.findById booking.fareParams.id
-          case mbPersistedFareParams of
-            Just fp | isJust fp.tdsProcessedAt -> pure fp.tdsAmount
-            _ -> do
-              fyToDate <- SDFE.getFyToDateNetEarnings driverOrFleetPersonId (financialYearOf fyStartMonth cancelLocalDate)
-              let mbAmount = do
-                    rate <- mbTdsRate
-                    let rawAmount = baseCancellation * realToFrac rate
-                        gatedAmount = applyThresholdBenefit transporterConfig.taxConfig (Just fyToDate) mbPanCard baseCancellation rawAmount
-                    if gatedAmount > 0 then Just gatedAmount else Nothing
-              SDFE.addQuarterNetEarnings driverOrFleetPersonId fyStartMonth cancelLocalDate (baseCancellation - fromMaybe 0 mbAmount) (fromMaybe 0 mbAmount)
-              processedAt <- getCurrentTime
-              QFP.updateTdsDeduction mbAmount mbTdsRate processedAt booking.fareParams.id
-              pure mbAmount
-      -- Resolve rider's payment-mode choice from booking.paymentMethodId — same logic as EndRide.
-      -- Cash → "CASH", anything else (Card/UPI/Wallet/NetBanking/BoothOnline) → "ONLINE".
-      isOnline <- do
-        let forceOnline = fromMaybe False transporterConfig.driverWalletConfig.forceOnlineLedger
-        if forceOnline
-          then pure True
-          else do
-            mbPaymentMethod <- forM booking.paymentMethodId $ \paymentMethodId ->
-              CQMPM.findByIdAndMerchantOpCityId paymentMethodId booking.merchantOperatingCityId
-                >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
-            case mbPaymentMethod of
-              Nothing -> pure False
-              Just paymentMethod -> case paymentMethod.paymentInstrument of
-                DMPM.Cash -> pure False
-                _ -> pure True
-      ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig True Nothing
-      rideGstBreakdown <-
-        computeGstBreakdownForRideOwner
-          rideGst
-          booking.fromLocation
-          ride
-          mbFleetInfo
-          mbDriverInfo
-          gstOnCancellation
-      result <- runFinance ctx $ do
-        -- Post ledger entries only when there is an actual charge. For a ₹0 valid buyer
-        -- cancellation we skip the transfers and still create a standalone ₹0 invoice below
-        -- (no linked entries → no GST tax transaction).
-        when (baseCancellation + gstOnCancellation > 0) $ do
-          mapM_
-            (\(amt, ref, dest) -> void $ transferPending BuyerAsset dest amt ref)
-            cancellationComponents
-          whenJust mbTdsAmount $ \tdsAmount ->
-            void $ transferPending OwnerLiability GovtDirect tdsAmount walletReferenceTDSDeductionCancellation
-        invoice
-          InvoiceConfig
-            { invoiceType = RideCancellation,
-              issuedToType = CUSTOMER,
-              issuedToId = rid.getId,
-              issuedToName = booking.riderName,
-              issuedToAddress = booking.fromLocation.address.fullAddress,
-              gstBreakdown = rideGstBreakdown,
-              lineItems =
-                let clubVatInclusive = maybe False (.driverInvoiceLineItemsVatInclusive) transporterConfig.invoiceConfig
-                    inclusiveCancellation = baseCancellation + gstOnCancellation
-                 in if clubVatInclusive
-                      then
-                        catMaybes
-                          [ if inclusiveCancellation >= 0
-                              then Just InvoiceLineItem {description = "Cancellation Fee (Incl. VAT)", descriptionType = Just CancellationFeeInclVat, quantity = 1, unitPrice = inclusiveCancellation, lineTotal = inclusiveCancellation, isExternalCharge = False, groupId = Just "g-cancel", itemType = Just Fare}
-                              else Nothing
-                          ]
-                      else
-                        catMaybes
-                          [ if baseCancellation > 0 || inclusiveCancellation == 0
-                              then Just InvoiceLineItem {description = "Customer Cancellation Fee", descriptionType = Just CustomerCancellationFee, quantity = 1, unitPrice = baseCancellation, lineTotal = baseCancellation, isExternalCharge = False, groupId = Just "g-cancel", itemType = Just Fare}
-                              else Nothing,
-                            if gstOnCancellation > 0
-                              then
-                                Just
-                                  InvoiceLineItem
-                                    { description = if cancelIsVat then "Cancellation Fee VAT" else "GST on Cancellation Fee",
-                                      descriptionType = Just (if cancelIsVat then CancellationFeeVat else GstOnCancellationFee),
-                                      quantity = 1,
-                                      unitPrice = gstOnCancellation,
-                                      lineTotal = gstOnCancellation,
-                                      isExternalCharge = False,
-                                      groupId = Just "g-cancel",
-                                      itemType = Just Tax
-                                    }
-                              else Nothing
-                          ],
-              referenceId = Just booking.id.getId,
-              isVat = cancelIsVat,
-              issuedToTaxNo = Nothing,
-              issuedByTaxNo = Nothing,
-              paymentMode = Just (if isOnline then "ONLINE" else "CASH"),
-              periodStart = Nothing,
-              periodEnd = Nothing
-            }
-      case result of
-        Left err -> logInfo $ "Failed to create cancellation ledger entries: " <> show err
-        Right (mbInvoiceId, _) ->
-          whenJust mbInvoiceId $ \invId -> do
-            -- GST place of supply = the pickup State.
-            QFInvoice.updatePlaceOfSupply (gstPlaceOfSupply booking.fromLocation) Nothing Nothing invId
-            -- B2C self-generated unsigned QR (no IRN) on the customer tax invoice.
-            B2CQRCode.generateB2CQRForInvoice transporterConfig invId
-            -- Link the cancellation invoice to the booking so the ONDC on_status
-            -- documents[] (and the invoice-PDF read paths) can resolve + attach it.
-            QRB.updateFinanceInvoiceId booking.id (Just invId.getId)
-            -- Render + store the PDF off the cancel path, after the place-of-supply and
-            -- QR stamps above (a stored PDF is final), so ONDC on_status can attach it.
-            when (fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoicePdfS3Storage))) $
-              createJobIn @_ @'GenerateInvoicePdf (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
-                GenerateInvoicePdfJobData {invoiceId = invId.getId}
-      logInfo $ "Created customer cancellation ledger entries for bookingId: " <> booking.id.getId <> " base=" <> show baseCancellation <> " gst=" <> show gstOnCancellation <> " tds=" <> show mbTdsAmount
-      whenJust mbRideCreditDebit $ \creditDebit ->
-        SubscriptionConsumption.consumeCancellationRideCredit booking ride creditDebit transporterConfig
+      -- One wallet's postings must not interleave (balance update is read-modify-write).
+      withOwnerLock driverOrFleetPersonId.getId $ do
+        mbPanCard <- QPanCard.findByDriverId driverOrFleetPersonId
+        driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+        mbDriverInfo <- QDI.findById (cast ride.driverId)
+        -- Resolve the materialized tds_rate for the tax subject (fleet owner if
+        -- it's a fleet ride, else the driver), materialising it from the cohort if
+        -- the column is empty -- same contract as ride end, so a cancellation and a
+        -- completed ride can never price off different rates for the same person.
+        (mbFleetInfo, mbStoredTdsRate) <- case ride.fleetOwnerId of
+          Just fleetOwnerId -> do
+            mbFleetInfo' <- QFOI.findByPrimaryKey (cast fleetOwnerId)
+            rate <- STds.ensureTdsRateFor transporterConfig fleetOwnerId True (mbFleetInfo' >>= (.tdsRate))
+            pure (mbFleetInfo', rate)
+          Nothing -> do
+            rate <- STds.ensureTdsRateFor transporterConfig ride.driverId False (mbDriverInfo >>= (.tdsRate))
+            pure (Nothing, rate)
+        let rideGst = transporterConfig.taxConfig.rideGst
+            cancelIsVat = fromMaybe False booking.fareParams.isVatTaxType
+            -- VAT stays with the driver (OwnerLiability), GST is remitted to govt (GovtIndirect) — mirrors createDriverWalletTransaction.
+            cancellationTaxDest = if cancelIsVat then OwnerLiability else GovtIndirect
+            cancellationComponents =
+              [ (baseCancellation, walletReferenceCustomerCancellationCharges, OwnerLiability),
+                (taxOnCancellation, walletReferenceCustomerCancellationTax (if cancelIsVat then Tax.VAT else Tax.GST), cancellationTaxDest)
+              ]
+            mbTdsRate =
+              if panAadhaarLinkTdsEnabled transporterConfig.taxConfig
+                then computeEffectiveTdsRate mbPanCard mbStoredTdsRate transporterConfig.taxConfig
+                else (.rate) <$> transporterConfig.taxConfig.defaultTdsRate
+            fyStartMonth = transporterConfig.analyticsConfig.financialYearStartMonth
+        -- Cancellation charges the driver / FO receives are earnings and are subject
+        -- to TDS, treated like ride fare. baseCancellation is already net of GST
+        -- (gstOnCancellation is separate), so it is the TDS base as-is.
+        cancelLocalDate <- utctDay <$> getLocalCurrentTime transporterConfig.timeDiffFromUtc
+        mbTdsAmount <-
+          Redis.withWaitAndLockRedis (SDFE.makeFyEarningsLockKey driverOrFleetPersonId.getId) 10 1000 $ do
+            mbPersistedFareParams <- QFP.findById booking.fareParams.id
+            case mbPersistedFareParams of
+              Just fp | isJust fp.tdsProcessedAt -> pure fp.tdsAmount
+              _ -> do
+                fyToDate <- SDFE.getFyToDateNetEarnings driverOrFleetPersonId (financialYearOf fyStartMonth cancelLocalDate)
+                let mbAmount = do
+                      rate <- mbTdsRate
+                      let rawAmount = baseCancellation * realToFrac rate
+                          gatedAmount = applyThresholdBenefit transporterConfig.taxConfig (Just fyToDate) mbPanCard baseCancellation rawAmount
+                      if gatedAmount > 0 then Just gatedAmount else Nothing
+                SDFE.addQuarterNetEarnings driverOrFleetPersonId fyStartMonth cancelLocalDate (baseCancellation - fromMaybe 0 mbAmount) (fromMaybe 0 mbAmount)
+                processedAt <- getCurrentTime
+                QFP.updateTdsDeduction mbAmount mbTdsRate processedAt booking.fareParams.id
+                pure mbAmount
+        -- Resolve rider's payment-mode choice from booking.paymentMethodId — same logic as EndRide.
+        -- Cash → "CASH", anything else (Card/UPI/Wallet/NetBanking/BoothOnline) → "ONLINE".
+        isOnline <- do
+          let forceOnline = fromMaybe False transporterConfig.driverWalletConfig.forceOnlineLedger
+          if forceOnline
+            then pure True
+            else do
+              mbPaymentMethod <- forM booking.paymentMethodId $ \paymentMethodId ->
+                CQMPM.findByIdAndMerchantOpCityId paymentMethodId booking.merchantOperatingCityId
+                  >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
+              case mbPaymentMethod of
+                Nothing -> pure False
+                Just paymentMethod -> case paymentMethod.paymentInstrument of
+                  DMPM.Cash -> pure False
+                  _ -> pure True
+        ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig isOnline Nothing
+        rideGstBreakdown <-
+          computeGstBreakdownForRideOwner
+            rideGst
+            booking.fromLocation
+            ride
+            mbFleetInfo
+            mbDriverInfo
+            taxOnCancellation
+        mbDues <- QCDD.findByRideId ride.id
+        let mbPendingDues = mfilter ((== DCDD.PENDING) . (.paymentStatus)) mbDues
+            mbPaymentBearer = booking.paymentChargeDetails <&> (.bearer)
+            customerBearsPayment = mbPaymentBearer == Just PAYMENT_CUSTOMER
+            paymentChargeAmt = fromMaybe 0 (mbDues >>= (.paymentCharge))
+            paymentChargeVatAmt = Tax.taxTotal (mbDues >>= (.paymentChargeTaxBreakup))
+            mkLine gId ty desc descType amt = InvoiceLineItem {description = desc, descriptionType = Just descType, quantity = 1, unitPrice = amt, lineTotal = amt, isExternalCharge = False, groupId = gId, itemType = Just ty}
+            mkPair desc descType ty amt = if amt > 0 then Just (mkLine (Just "g-payment") ty desc descType amt) else Nothing
+            cancellationLines =
+              catMaybes
+                [ if baseCancellation > 0 || baseCancellation + taxOnCancellation == 0
+                    then Just (mkLine (Just "g-cancel") Fare "Customer Cancellation Fee" CustomerCancellationFee baseCancellation)
+                    else Nothing,
+                  if taxOnCancellation > 0
+                    then Just (mkLine (Just "g-cancel") Tax (if cancelIsVat then "Cancellation Fee VAT" else "GST on Cancellation Fee") (if cancelIsVat then CancellationFeeVat else GstOnCancellationFee) taxOnCancellation)
+                    else Nothing,
+                  if customerBearsPayment then mkPair "Payment Charge" PaymentCharge Fare paymentChargeAmt else Nothing,
+                  if customerBearsPayment then mkPair "Payment Charge VAT" PaymentChargeTax Tax paymentChargeVatAmt else Nothing
+                ]
+            cancellationInvoiceConfig =
+              InvoiceConfig
+                { invoiceType = RideCancellation,
+                  issuedToType = CUSTOMER,
+                  issuedToId = maybe "" (.getId) booking.riderId,
+                  issuedToName = booking.riderName,
+                  issuedToAddress = booking.fromLocation.address.fullAddress,
+                  issuedById = ctx.supplierId,
+                  gstBreakdown = rideGstBreakdown,
+                  lineItems = cancellationLines,
+                  referenceId = Just booking.id.getId,
+                  isVat = cancelIsVat,
+                  issuedToTaxNo = Nothing,
+                  issuedByTaxNo = Nothing,
+                  paymentMode = Just (if isOnline then "ONLINE" else "CASH"),
+                  periodStart = Nothing,
+                  periodEnd = Nothing
+                }
+        result <- runFinance ctx $ do
+          -- Post ledger entries only when there is an actual charge. For a ₹0 valid buyer
+          -- cancellation we skip the transfers and still create a standalone ₹0 invoice below
+          -- (no linked entries → no GST tax transaction).
+          when (baseCancellation + taxOnCancellation > 0) $ do
+            mapM_
+              (\(amt, ref, dest) -> void $ transferPending BuyerAsset dest amt ref)
+              cancellationComponents
+            whenJust mbTdsAmount $ \tdsAmount ->
+              void $ transferPending OwnerLiability GovtDirect tdsAmount walletReferenceTDSDeductionCancellation
+            cancellationChargeTransfers booking (mbPendingDues >>= (.cancellationCommission)) (mbPendingDues >>= (.cancellationCommissionTaxBreakup)) mbPendingDues
+          invoice cancellationInvoiceConfig
+        case result of
+          Left err -> logInfo $ "Failed to create cancellation ledger entries: " <> show err
+          Right (mbInvoiceId, _) ->
+            whenJust mbInvoiceId $ \invId -> do
+              when (baseCancellation + taxOnCancellation == 0) $ InvoiceSvc.updateInvoiceStatus invId FInvoice.Paid
+              -- GST place of supply = the pickup State.
+              QFInvoice.updatePlaceOfSupply (gstPlaceOfSupply booking.fromLocation) Nothing Nothing invId
+              -- B2C self-generated unsigned QR (no IRN) on the customer tax invoice.
+              B2CQRCode.generateB2CQRForInvoice transporterConfig invId
+              -- Link the cancellation invoice to the booking so the ONDC on_status
+              -- documents[] (and the invoice-PDF read paths) can resolve + attach it.
+              QRB.updateFinanceInvoiceId booking.id (Just invId.getId)
+              -- Render + store the PDF off the cancel path, after the place-of-supply and
+              -- QR stamps above (a stored PDF is final), so ONDC on_status can attach it.
+              when (fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoicePdfS3Storage))) $
+                createJobIn @_ @'GenerateInvoicePdf (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
+                  GenerateInvoicePdfJobData {invoiceId = invId.getId}
+        logInfo $ "Created customer cancellation ledger entries for bookingId: " <> booking.id.getId <> " base=" <> show baseCancellation <> " gst=" <> show taxOnCancellation <> " tds=" <> show mbTdsAmount
+        whenJust mbRideCreditDebit $ \creditDebit ->
+          SubscriptionConsumption.consumeCancellationRideCredit booking ride creditDebit transporterConfig
 
 buildCancellationFinanceCtx ::
   ( EsqDBFlow m r,
@@ -493,133 +508,127 @@ buildCancellationFinanceCtx booking ride transporterConfig = do
   driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
   mbPanCard <- QPanCard.findByDriverId ride.driverId
   mbDriverInfo <- QDI.findById (cast ride.driverId)
-  buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig True Nothing
+  isOnline <- (fromMaybe False transporterConfig.driverWalletConfig.forceOnlineLedger ||) <$> resolveIsOnlineFromBooking booking
+  buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig isOnline Nothing
 
 cancellationLedgerRefs :: [Text]
 cancellationLedgerRefs =
   [ walletReferenceCustomerCancellationCharges,
-    walletReferenceCustomerCancellationGST,
+    walletReferenceCustomerCancellationTax Tax.GST,
+    walletReferenceCustomerCancellationTax Tax.VAT,
     walletReferenceTDSDeductionCancellation,
-    walletReferenceCancellationVATInput
+    walletReferencePaymentChargePaidByCustomer,
+    walletReferencePaymentChargeTaxPaidByCustomer Tax.GST,
+    walletReferencePaymentChargeTaxPaidByCustomer Tax.VAT,
+    walletReferencePGPaymentCharges,
+    walletReferencePGPaymentChargesTax Tax.GST,
+    walletReferencePGPaymentChargesTax Tax.VAT
+  ]
+    <> cancellationCommissionLedgerRefs
+
+cancellationCommissionLedgerRefs :: [Text]
+cancellationCommissionLedgerRefs =
+  [ walletReferenceCancellationCommission,
+    walletReferenceCancellationCommissionTax Tax.GST,
+    walletReferenceCancellationCommissionTax Tax.VAT
   ]
 
-applyCancellationLedgerAction ::
+cancellationChargeTransfers ::
+  forall m r.
+  (BeamFlow m r, Finance.HasActorInfo m r) =>
+  SRB.Booking ->
+  Maybe HighPrecMoney ->
+  Maybe TaxBreakup ->
+  Maybe DCDD.CancellationDuesDetails ->
+  FinanceM m ()
+cancellationChargeTransfers booking mbCommission mbCommissionTax mbDues = do
+  let taxRegime = if fromMaybe False booking.fareParams.isVatTaxType then Tax.VAT else Tax.GST
+      commissionTax = Tax.taxTotal mbCommissionTax
+      commissionBase = fromMaybe 0 mbCommission - commissionTax
+      charge = fromMaybe 0 (mbDues >>= (.paymentCharge))
+      chargeTax = Tax.taxTotal (mbDues >>= (.paymentChargeTaxBreakup))
+      mbBearer = (.bearer) <$> booking.paymentChargeDetails
+      postIfPositive :: AccountRole -> AccountRole -> HighPrecMoney -> Text -> FinanceM m ()
+      postIfPositive from to amount ref = when (amount > 0) $ void $ transferPending from to amount ref
+  postIfPositive OwnerLiability SellerRevenue commissionBase walletReferenceCancellationCommission
+  postIfPositive OwnerLiability SellerRevenue commissionTax (walletReferenceCancellationCommissionTax taxRegime)
+  when (mbBearer == Just PAYMENT_CUSTOMER) $ do
+    postIfPositive BuyerAsset OwnerLiability charge walletReferencePaymentChargePaidByCustomer
+    postIfPositive BuyerAsset OwnerLiability chargeTax (walletReferencePaymentChargeTaxPaidByCustomer taxRegime)
+  when (mbBearer `elem` [Just PAYMENT_CUSTOMER, Just PAYMENT_DRIVER]) $ do
+    postIfPositive OwnerLiability SellerLiability charge walletReferencePGPaymentCharges
+    postIfPositive OwnerLiability SellerLiability chargeTax (walletReferencePGPaymentChargesTax taxRegime)
+
+markCancellationLedgerDue ::
+  ( EsqDBFlow m r,
+    CacheFlow m r,
+    Finance.HasActorInfo m r
+  ) =>
+  SRB.Booking ->
+  m ()
+markCancellationLedgerDue booking = do
+  entries <- concat <$> mapM (`getEntriesByReference` booking.id.getId) cancellationLedgerRefs
+  Kernel.Prelude.forM_ (filter ((== PENDING) . (.status)) entries) $ \e -> updateEntryStatus e.id DUE
+  markBookingInvoicesStatus FInvoice.Issued RideCancellation booking.id
+  logInfo $ "Marked cancellation ledger entries due for bookingId: " <> booking.id.getId
+
+settleCancellationLedger ::
   ( EsqDBFlow m r,
     CacheFlow m r,
     EncFlow m r,
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
-    Redis.HedisLTSFlowEnv r
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r,
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
+    CoreMetrics m
   ) =>
   SRB.Booking ->
   DRide.Ride ->
-  SCD.CancellationLedgerAction ->
   DTC.TransporterConfig ->
   m ()
-applyCancellationLedgerAction booking ride action transporterConfig = do
-  mbCancellationDuesDetails <- QCDD.findByRideId ride.id
-  let refId = booking.id.getId
-      cancellationFee = fromMaybe 0 (mbCancellationDuesDetails >>= (.cancellationFee))
-      cancellationFeeTax = fromMaybe 0 (mbCancellationDuesDetails >>= (.cancellationFeeTax))
-      -- No overdue amounts configured => no reduction: the driver keeps the full fee.
-      overdueCharge = fromMaybe cancellationFee (mbCancellationDuesDetails >>= (.overdueCancellationCharge))
-      overdueTax = fromMaybe cancellationFeeTax (mbCancellationDuesDetails >>= (.overdueCancellationTax))
-      -- VAT stays with the driver (OwnerLiability), GST is remitted to govt (GovtIndirect) — mirrors createDriverWalletTransaction.
-      cancellationTaxDest = if fromMaybe False booking.fareParams.isVatTaxType then OwnerLiability else GovtIndirect
-      -- When a cancellation goes overdue the driver only gets the (lower) overdue charge; the
-      -- platform keeps the (cancellation - overdue) difference as SellerRevenue.
-      overdueBenefit = max 0 (cancellationFee - overdueCharge)
-      overdueBenefitTax = max 0 (cancellationFeeTax - overdueTax)
-      -- Benefit tax: VAT portion is the platform's revenue, GST is remitted to govt.
-      overdueBenefitTaxDest = if fromMaybe False booking.fareParams.isVatTaxType then SellerRevenue else GovtIndirect
-      -- Only the driver's entries reach a payout, so only these ever carry a settlementStatus.
-      overdueDriverRefs = [walletReferenceOverdueCancellationCharge, walletReferenceOverdueCancellationTax]
-      overdueAllRefs = overdueDriverRefs <> [walletReferenceCancellationOverdueBenefit, walletReferenceCancellationOverdueBenefitTax]
-  -- All four refs: a zero-amount entry is never written, so one ref alone can miss an overdue.
-  overdueEntries <- concat <$> mapM (`getEntriesByReference` refId) overdueAllRefs
-  let alreadyOverdue = not (Kernel.Prelude.null overdueEntries)
-  case action of
-    SCD.SettleCancellationLedger -> do
-      -- Decide once whether the settled charge is the actual cancellation fee (reversed overdue / never overdue)
-      -- or the overdue charge that still stands; this single choice drives fare params + service VAT.
-      let alreadyReversed = not (Kernel.Prelude.null (filter (\e -> isJust e.reversalOf) overdueEntries))
-          -- Reversal covers driver + benefit entries together, so it is only safe while none of the
-          -- driver's has been paid out. Benefit entries never reach a payout and must not be counted.
-          reversibleEntries = filter (\e -> isNothing e.reversalOf) overdueEntries
-          driverPaidOut = any (\e -> e.referenceType `elem` overdueDriverRefs && isJust e.settlementStatus) reversibleEntries
-          willReverse = not (alreadyReversed || driverPaidOut || Kernel.Prelude.null reversibleEntries)
-          useCancellationAmount = not alreadyOverdue || willReverse
-      if alreadyOverdue
-        then -- Settled after going overdue: reverse the overdue AND benefit entries, then book the actual cancellation charge.
-        when willReverse $ do
-          Kernel.Prelude.forM_ reversibleEntries $ \e -> void $ createReversal e.id "CancellationSettledAfterOverdue"
-          let baseCancellation = cancellationFee
-              gstCancellation = cancellationFeeTax
-          when (baseCancellation > 0 || gstCancellation > 0) $ do
-            ctx <- buildCancellationFinanceCtx booking ride transporterConfig
-            result <- runFinance ctx $ do
-              when (baseCancellation > 0) $ do
-                transfer_ BuyerAsset OwnerLiability baseCancellation walletReferenceCustomerCancellationCharges
-              when (gstCancellation > 0) $ do
-                transfer_ BuyerAsset cancellationTaxDest gstCancellation walletReferenceCustomerCancellationGST
-            case result of
-              Left err -> logError $ "Failed to book settled cancellation charge after overdue for bookingId: " <> refId <> " - " <> show err
-              Right _ -> logInfo $ "Reversed overdue and booked settled cancellation charge for bookingId: " <> refId <> " base=" <> show baseCancellation <> " tax=" <> show gstCancellation
-        else do
-          entries <- concat <$> mapM (`getEntriesByReference` refId) cancellationLedgerRefs
-          Kernel.Prelude.forM_ entries $ \e ->
-            when (e.status == PENDING || e.status == DUE) $ settleEntry e.id
-          logInfo $ "Settled cancellation ledger entries for bookingId: " <> refId
-      SCD.settleCustomerCancellationDues booking ride
-      -- Effective cancellation charge that now stands; drives both fare params and service VAT.
-      -- The overdue side reads the fallback-applied amounts, not the raw columns.
-      let (effectiveCancellationFee, effectiveCancellationTax) =
-            if useCancellationAmount
-              then (mbCancellationDuesDetails >>= (.cancellationFee), mbCancellationDuesDetails >>= (.cancellationFeeTax))
-              else (overdueCharge <$ mbCancellationDuesDetails, overdueTax <$ mbCancellationDuesDetails)
-      whenJust ride.fareParametersId $ QFP.updateCancellationCharges effectiveCancellationFee effectiveCancellationTax
-      let cancelInclusive = fromMaybe 0 effectiveCancellationFee + fromMaybe 0 effectiveCancellationTax
-          cancelServiceVatAmount = case transporterConfig.taxConfig.serviceVatPercentage of
-            Just pct -> HighPrecMoney (cancelInclusive.getHighPrecMoney * (toRational pct / 100))
-            Nothing -> 0
-      when (cancelServiceVatAmount > 0) $ do
-        ctx <- buildCancellationFinanceCtx booking ride transporterConfig
-        result <- runFinance ctx $ void $ transferWithoutAttribution GovtExpense OwnerLiability cancelServiceVatAmount walletReferenceCancellationVATInput
-        case result of
-          Left err -> logError $ "Failed to book cancellation service VAT for bookingId: " <> refId <> " - " <> show err
-          Right _ -> logInfo $ "Booked cancellation service VAT for bookingId: " <> refId <> " amount=" <> show cancelServiceVatAmount
-      -- Commission on the settled cancellation fee. The PENDING guard keeps it single: a fee folded
-      -- into the next ride's fare is marked PAID and commissioned at EndRide, yet can still reach
-      -- this branch afterwards. Never emitted at cancel time — an unpaid fee would leave a Draft
-      -- invoice in the monthly aggregate.
-      -- The commission follows the fee: no overdue charge configured means the driver keeps the full
-      -- fee, so the full commission applies. Hence the guard reads the charge, not the commission.
-      let effectiveCancellationCommission
-            | useCancellationAmount = mbCancellationDuesDetails >>= (.cancellationCommission)
-            | isNothing (mbCancellationDuesDetails >>= (.overdueCancellationCharge)) =
-              mbCancellationDuesDetails >>= (.cancellationCommission)
-            | otherwise = mbCancellationDuesDetails >>= (.overdueCancellationCommission)
-          cddWasPending = maybe False (\cdd -> cdd.paymentStatus == DCDD.PENDING) mbCancellationDuesDetails
-          cancellationCommissionGross = fromMaybe 0 effectiveCancellationCommission
-      when (cddWasPending && cancellationCommissionGross > 0) $ do
-        let (ccBase, ccVat) = splitGrossByVatPct transporterConfig.taxConfig.commissionVatPercentage cancellationCommissionGross
-        driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+settleCancellationLedger booking ride transporterConfig =
+  withOwnerLock (maybe ride.driverId.getId (.getId) ride.fleetOwnerId) $ do
+    mbCancellationDuesDetails <- QCDD.findByRideId ride.id
+    let refId = booking.id.getId
+        taxRegime = if fromMaybe False booking.fareParams.isVatTaxType then Tax.VAT else Tax.GST
+        cancellationPaymentCharge = fromMaybe 0 (mbCancellationDuesDetails >>= (.paymentCharge))
+        cancellationPaymentChargeTax = Tax.taxTotal (mbCancellationDuesDetails >>= (.paymentChargeTaxBreakup))
+        driverBearsPayment = ((.bearer) <$> booking.paymentChargeDetails) `elem` [Just PAYMENT_CUSTOMER, Just PAYMENT_DRIVER]
+        (driverPaymentCharge, driverPaymentChargeTax) = if driverBearsPayment then (cancellationPaymentCharge, cancellationPaymentChargeTax) else (0, 0)
+        collectedOnNextRide = maybe False (\cdd -> SCD.carriedInRiderBalance cdd && cdd.paymentStatus == DCDD.PAID) mbCancellationDuesDetails
+    entries <- concat <$> mapM (`getEntriesByReference` refId) cancellationLedgerRefs
+    Kernel.Prelude.forM_ entries $ \e ->
+      when (e.status == PENDING || e.status == DUE) $
+        if collectedOnNextRide then voidEntry e.id "CancellationDuesPostedAtRideEnd" else settleEntry e.id
+    logInfo $ "Settled cancellation ledger entries for bookingId: " <> refId
+    SCD.settleCustomerCancellationDues booking ride
+    markBookingInvoicesStatus FInvoice.Paid RideCancellation booking.id
+    whenJust ride.fareParametersId $ QFP.updateCancellationCharges (mbCancellationDuesDetails >>= (.cancellationFee)) (mbCancellationDuesDetails >>= (.cancellationFeeTax))
+    whenJust (mfilter ((== DCDD.PENDING) . (.paymentStatus)) mbCancellationDuesDetails) $ \_ -> do
+      commissionEntries <- filter ((== SETTLED) . (.status)) . concat <$> mapM (`getEntriesByReference` refId) cancellationCommissionLedgerRefs
+      let ccBase = Kernel.Prelude.sum [e.amount | e <- commissionEntries, e.referenceType == walletReferenceCancellationCommission]
+          ccVat = Kernel.Prelude.sum [e.amount | e <- commissionEntries, e.referenceType /= walletReferenceCancellationCommission]
+      unless (Kernel.Prelude.null commissionEntries && driverPaymentCharge + driverPaymentChargeTax <= 0) $ do
+        (partyName, partyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
         ctx <- buildCancellationFinanceCtx booking ride transporterConfig
         commissionResult <- runFinance ctx $ do
-          void $ transfer OwnerLiability SellerRevenue ccBase walletReferenceCancellationCommission Nothing
-          when (ccVat > 0) $
-            void $ transfer OwnerLiability SellerRevenue ccVat walletReferenceCancellationCommissionVAT Nothing
+          includeEntryIds ((.id) <$> commissionEntries)
           invoice
             InvoiceConfig
               { invoiceType = Commission,
                 issuedToType = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER,
                 issuedToId = maybe ride.driverId.getId (.getId) ride.fleetOwnerId,
-                issuedToName = Just driver.firstName,
-                issuedToAddress = Nothing,
+                issuedToName = partyName,
+                issuedToAddress = partyAddress,
+                issuedById = Nothing,
                 referenceId = Just booking.id.getId,
                 lineItems =
                   catMaybes
-                    [ Just InvoiceLineItem {description = "Cancellation Commission", descriptionType = Just CancellationCommission, quantity = 1, unitPrice = ccBase, lineTotal = ccBase, isExternalCharge = False, groupId = Just "g-commission-cancellation", itemType = Just Fare},
+                    [ if ccBase > 0
+                        then Just InvoiceLineItem {description = "Cancellation Commission", descriptionType = Just CancellationCommission, quantity = 1, unitPrice = ccBase, lineTotal = ccBase, isExternalCharge = False, groupId = Just "g-commission-cancellation", itemType = Just Fare}
+                        else Nothing,
                       if ccVat > 0
                         then Just InvoiceLineItem {description = "Cancellation Commission VAT", descriptionType = Just CancellationCommissionTax, quantity = 1, unitPrice = ccVat, lineTotal = ccVat, isExternalCharge = False, groupId = Just "g-commission-cancellation", itemType = Just Tax}
                         else Nothing
@@ -634,27 +643,11 @@ applyCancellationLedgerAction booking ride action transporterConfig = do
               }
         case commissionResult of
           Left err -> logError $ "Failed to book cancellation commission for bookingId: " <> refId <> " - " <> show err
-          Right _ -> logInfo $ "Booked cancellation commission for bookingId: " <> refId <> " gross=" <> show cancellationCommissionGross
-    SCD.OverdueCancellationLedger ->
-      unless alreadyOverdue $ do
-        entries <- concat <$> mapM (`getEntriesByReference` refId) cancellationLedgerRefs
-        Kernel.Prelude.forM_ entries $ \e ->
-          when (e.status == PENDING || e.status == DUE) $ voidEntry e.id "CancellationOverdue"
-        when (overdueCharge > 0 || overdueTax > 0 || overdueBenefit > 0 || overdueBenefitTax > 0) $ do
-          ctx <- buildCancellationFinanceCtx booking ride transporterConfig
-          result <- runFinance ctx $ do
-            when (overdueCharge > 0) $ do
-              transfer_ BuyerAsset OwnerLiability overdueCharge walletReferenceOverdueCancellationCharge
-            when (overdueTax > 0) $ do
-              transfer_ BuyerAsset cancellationTaxDest overdueTax walletReferenceOverdueCancellationTax
-            -- Platform keeps (cancellation - overdue) as SellerRevenue; funded by the customer.
-            when (overdueBenefit > 0) $ do
-              transfer_ BuyerAsset SellerRevenue overdueBenefit walletReferenceCancellationOverdueBenefit
-            when (overdueBenefitTax > 0) $ do
-              transfer_ BuyerAsset overdueBenefitTaxDest overdueBenefitTax walletReferenceCancellationOverdueBenefitTax
-          case result of
-            Left err -> logError $ "Failed to create overdue cancellation ledger entries: " <> show err
-            Right _ -> logInfo $ "Created overdue cancellation ledger entries for bookingId: " <> refId <> " charge=" <> show overdueCharge <> " tax=" <> show overdueTax <> " benefit=" <> show overdueBenefit <> " benefitTax=" <> show overdueBenefitTax
+          Right _ -> logInfo $ "Settled cancellation commission for bookingId: " <> refId <> " base=" <> show ccBase <> " tax=" <> show ccVat
+      when (cancellationPaymentCharge > 0 && ((.bearer) <$> booking.paymentChargeDetails) == Just PAYMENT_PLATFORM) $ do
+        ctx <- buildCancellationFinanceCtx booking ride transporterConfig
+        chargeResults <- mapM (\(chargeAmount, chargeRef) -> recordStripeChargeLedger ctx FundByPlatform chargeAmount chargeRef) [(cancellationPaymentCharge, walletReferencePGPaymentCharges), (cancellationPaymentChargeTax, walletReferencePGPaymentChargesTax taxRegime)]
+        Kernel.Prelude.forM_ chargeResults $ either (\err -> logError $ "Failed to book platform-borne cancellation payment charge for bookingId: " <> refId <> " - " <> show err) (const (pure ()))
 
 -- buildPenaltyCheckContext was removed: the driver penalty preview (postPenaltyCheck)
 -- now resolves the consequence matrix directly instead of simulating PenaltyCheck tags.

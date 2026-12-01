@@ -7,12 +7,15 @@ import qualified Domain.Action.UI.Registration as PR
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Domain.Types.Person as SP
+import qualified Domain.Types.PersonSocialIdentity as Fields
 import qualified Domain.Types.RegistrationToken as SR
 import qualified Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (DbHash, decrypt, getDbHash)
+import qualified Kernel.External.Encryption as Fields
 import qualified Kernel.Prelude
+import qualified Kernel.Sms.Config as Fields
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Id
@@ -33,6 +36,7 @@ import qualified Storage.Queries.Person as PQ
 import qualified Storage.Queries.PersonSocialIdentity as QPSI
 import qualified Storage.Queries.RegistrationToken as QR
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 googleTokenInfoUrl :: Text -> String -- TODO: change this to local validation as mentioned in this doc: https://developers.google.com/identity/sign-in/web/backend-auth#verify-the-integrity-of-the-id-token
 googleTokenInfoUrl token = "https://oauth2.googleapis.com/tokeninfo?id_token=" <> T.unpack token
@@ -227,7 +231,7 @@ postAuthEmailV2 mbXForwardedFor req = do
   SSL.findAccountByTrustedEmail merchant.id (Just req.email) >>= \case
     Just person -> do
       storedEmail <- maybe (pure req.email) decrypt person.email
-      authRes <- PR.auth (emailAuthReq req storedEmail) Nothing Nothing Nothing Nothing Nothing mbXForwardedFor Nothing Nothing
+      authRes <- PR.auth (emailAuthReq req storedEmail) Nothing Nothing Nothing Nothing Nothing mbXForwardedFor Nothing Nothing Nothing
       pure SL.EmailAuthV2Res {authId = authRes.authId.getId, attempts = authRes.attempts}
     Nothing -> do
       mbClientIP <- PR.extractClientIP mbXForwardedFor
@@ -253,7 +257,7 @@ postAuthEmailV2 mbXForwardedFor req = do
       otpHash <- getDbHash otp
       Redis.setExp (pendingEmailAuthKey authId) PendingEmailAuth {pendingMerchantId = merchant.id, pendingEmail = req.email, pendingOtpHash = otpHash, pendingMaxAttempts = sessionCfg.attempts} (sessionCfg.authExpiry * 60)
       when (isNothing mbFakeOtp) $
-        SOTP.sendOTP SOTP.EMAIL otp (Id authId) merchant.id merchantOpCity.id Nothing Nothing (Just req.email) riderConfig.emailOtpConfig Nothing
+        SOTP.sendOTP SOTP.EMAIL otp (Id authId) merchant.id merchantOpCity.id Nothing Nothing Nothing (Just req.email) riderConfig.emailOtpConfig riderConfig.smsOtpAllowedCountryCodes Nothing
       pure SL.EmailAuthV2Res {authId, attempts = sessionCfg.attempts}
 
 emailAuthReq :: SL.EmailAuthV2Req -> Text -> PR.AuthReq

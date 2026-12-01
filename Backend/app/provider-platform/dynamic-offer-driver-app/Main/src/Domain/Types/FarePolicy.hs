@@ -25,6 +25,7 @@ module Domain.Types.FarePolicy
 where
 
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as DPM
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Data.Aeson.Types
 import qualified Data.List as DL
 import Data.List.NonEmpty
@@ -39,12 +40,12 @@ import Domain.Types.FarePolicy.FarePolicyInterCityDetails as Reexport
 import Domain.Types.FarePolicy.FarePolicyProgressiveDetails as Reexport
 import Domain.Types.FarePolicy.FarePolicyRentalDetails as Reexport
 import Domain.Types.FarePolicy.FarePolicySlabsDetails as Reexport
+import Domain.Types.FarePolicy.PlatformFeeMethods as Reexport
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Kernel.Prelude as KP
 import Kernel.Types.Common
 import Kernel.Types.Id as KTI
-import Kernel.Utils.GenericPretty
 import qualified Lib.Types.SpecialLocation as SL
 import Tools.Beam.UtilsTH (mkBeamInstancesForEnum, mkBeamInstancesForJSON)
 
@@ -99,10 +100,11 @@ data FarePolicyD (s :: DTC.UsageSafety) = FarePolicy
     fareRecomputeCapConfig :: Maybe FareRecomputeCapConfig,
     perDistanceUnitInsuranceCharge :: Maybe HighPrecMoney,
     cardCharge :: Maybe CardCharge,
-    vatChargeConfig :: Maybe FareChargeConfig,
     commissionChargeConfig :: Maybe FareChargeConfig,
-    cancellationCommissionChargeConfig :: Maybe FareChargeConfig,
-    tollTaxChargeConfig :: Maybe FareChargeConfig,
+    rideTaxConfig :: Maybe Tax.TaxConfig,
+    tollTaxConfig :: Maybe Tax.TaxConfig,
+    parkingTaxConfig :: Maybe Tax.TaxConfig,
+    commissionTaxConfig :: Maybe Tax.TaxConfig,
     farePolicyDetails :: FarePolicyDetailsD s,
     cancellationFarePolicyId :: Maybe (Id DTC.CancellationFarePolicy),
     description :: Maybe Text,
@@ -110,6 +112,7 @@ data FarePolicyD (s :: DTC.UsageSafety) = FarePolicy
     sgst :: Maybe HighPrecMoney,
     cgst :: Maybe HighPrecMoney,
     platformFeeChargesBy :: PlatformFeeMethods,
+    platformFeeSlabSetId :: Maybe Text,
     createdAt :: UTCTime,
     updatedAt :: UTCTime,
     merchantId :: Maybe (Id Merchant),
@@ -117,7 +120,8 @@ data FarePolicyD (s :: DTC.UsageSafety) = FarePolicy
     conditionalCharges :: [DTAC.ConditionalCharges],
     driverCancellationNotAllowed :: Maybe Bool,
     negotiationFareMinTolerancePct :: Maybe Double,
-    negotiationFareMaxTolerancePct :: Maybe Double
+    negotiationFareMaxTolerancePct :: Maybe Double,
+    luggageFitEnabled :: Maybe Bool
   }
   deriving (Generic, Show, ToSchema)
 
@@ -224,6 +228,8 @@ data FareChargeComponent
   | GovtChargesComponent
   | PersonalDiscountComponent
   | BusinessDiscountComponent
+  | AirportEntryFeeComponent
+  | AirportEntryFeeTaxComponent
   deriving stock (Show, Read, Eq, Ord, Enum, Bounded, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
@@ -342,10 +348,6 @@ data CongestionChargeMultiplier
   deriving stock (Show, Eq, Read, Ord, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
-data PlatformFeeMethods = Subscription | FixedAmount | None | SlabBased | NoCharge
-  deriving (Generic, Show, Eq, FromJSON, Read, Ord, ToJSON, ToSchema)
-  deriving (PrettyShow) via Showable PlatformFeeMethods
-
 data FarePolicyType = Progressive | Slabs | Rental | InterCity | Ambulance
   deriving stock (Show, Eq, Read, Ord, Generic)
   deriving anyclass (FromJSON, ToJSON)
@@ -353,7 +355,6 @@ data FarePolicyType = Progressive | Slabs | Rental | InterCity | Ambulance
 $(mkBeamInstancesForEnum ''FarePolicyType)
 $(mkBeamInstancesForJSON ''CongestionChargeMultiplier)
 $(mkBeamInstancesForJSON ''FareRecomputeCapConfig)
-$(mkBeamInstancesForEnum ''PlatformFeeMethods)
 
 data FullFarePolicyD (s :: DTC.UsageSafety) = FullFarePolicy
   { id :: Id FarePolicy,
@@ -404,10 +405,11 @@ data FullFarePolicyD (s :: DTC.UsageSafety) = FullFarePolicy
     fareAdjustmentArm :: Maybe Text,
     perDistanceUnitInsuranceCharge :: Maybe HighPrecMoney,
     cardCharge :: Maybe CardCharge,
-    vatChargeConfig :: Maybe FareChargeConfig,
     commissionChargeConfig :: Maybe FareChargeConfig,
-    cancellationCommissionChargeConfig :: Maybe FareChargeConfig,
-    tollTaxChargeConfig :: Maybe FareChargeConfig,
+    rideTaxConfig :: Maybe Tax.TaxConfig,
+    tollTaxConfig :: Maybe Tax.TaxConfig,
+    parkingTaxConfig :: Maybe Tax.TaxConfig,
+    commissionTaxConfig :: Maybe Tax.TaxConfig,
     farePolicyDetails :: FarePolicyDetailsD s,
     description :: Maybe Text,
     cancellationFarePolicy :: Maybe DTC.CancellationFarePolicy,
@@ -415,6 +417,7 @@ data FullFarePolicyD (s :: DTC.UsageSafety) = FullFarePolicy
     sgst :: Maybe HighPrecMoney,
     cgst :: Maybe HighPrecMoney,
     platformFeeChargesBy :: PlatformFeeMethods,
+    platformFeeSlabSetId :: Maybe Text,
     disableRecompute :: Maybe Bool,
     disableDownwardRecompute :: Maybe Bool,
     createdAt :: UTCTime,
@@ -431,7 +434,8 @@ data FullFarePolicyD (s :: DTC.UsageSafety) = FullFarePolicy
     negotiationFareMinTolerancePct :: Maybe Double,
     negotiationFareMaxTolerancePct :: Maybe Double,
     -- Not stored: Just True only on the spot-ride copies made by addSpotRidePolicies.
-    isDerived :: Maybe Bool
+    isDerived :: Maybe Bool,
+    luggageFitEnabled :: Maybe Bool
   }
   deriving (Generic, Show)
 
@@ -535,3 +539,13 @@ getFarePolicyType farePolicy = case farePolicy.farePolicyDetails of
 congestionChargeMultiplierToCentesimal :: CongestionChargeMultiplier -> Centesimal
 congestionChargeMultiplierToCentesimal (BaseFareAndExtraDistanceFare charge) = charge
 congestionChargeMultiplierToCentesimal (ExtraDistanceFare charge) = charge
+
+-- The default price of one unit bag. A check-in bag is one unit and a cabin bag half.
+defaultPerLuggageCharge :: HighPrecMoney
+defaultPerLuggageCharge = 0
+
+-- A policy with the feature on and no rate uses the default. A rate of 0 stays free.
+perUnitLuggageCharge :: Maybe Bool -> Maybe HighPrecMoney -> Maybe HighPrecMoney
+perUnitLuggageCharge luggageFitEnabled mbPerLuggageCharge
+  | luggageFitEnabled == Just True = Just $ fromMaybe defaultPerLuggageCharge mbPerLuggageCharge
+  | otherwise = mbPerLuggageCharge

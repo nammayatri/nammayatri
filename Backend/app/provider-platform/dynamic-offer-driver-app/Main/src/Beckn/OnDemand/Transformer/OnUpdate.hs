@@ -31,8 +31,10 @@ import qualified Data.List as List
 import qualified Data.Text as T
 import qualified Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.Booking as DRB
+import qualified Domain.Types.BookingUpdateRequest as Fields
 import qualified Domain.Types.FarePolicy as FarePolicyD
 import qualified Domain.Types.OnUpdate as OU
+import qualified Domain.Types.Ride as Fields
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context as Context
@@ -43,6 +45,7 @@ import qualified SharedLogic.FarePolicy as SFP
 import qualified Storage.CachedQueries.BecknConfig as QBC
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.Queries.FareParameters as QFP
+import qualified Tools.Fields as Fields
 
 buildOnUpdateReqV2 ::
   (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r) =>
@@ -99,6 +102,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
   OU.BookingCancelledBuildReq req -> Common.tfCancelReqToOrder req becknConfig
   OU.DriverArrivedBuildReq req -> Common.tfArrivedReqToOrder req mbFarePolicy becknConfig
   OU.DriverReachedDestinationBuildReq req -> Common.tfReachedDestinationReqToOrder req
+  OU.RideFareUpdatedBuildReq req -> Common.tfRideFareUpdatedReqToOrder req
   OU.DriverNearPickupBuildReq req -> Common.tfNearPickupReqToOrder req
   OU.ReturnTripStartedBuildReq req -> Common.tfReturnTripStartedReqToOrder req
   OU.EstimateRepetitionBuildReq OU.DEstimateRepetitionReq {..} -> do
@@ -122,7 +126,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
                   itemLocationIds = Nothing,
                   itemPaymentIds = Nothing,
                   itemPrice = Nothing,
-                  itemTags = Utils.mkRateCardTag Nothing booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp (Just . FarePolicyD.fullFarePolicyToFarePolicy =<< mbFarePolicy) Nothing Nothing Nothing Nothing (not $ null booking.stops)
+                  itemTags = Utils.mkRateCardTag Nothing booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp (Just . FarePolicyD.fullFarePolicyToFarePolicy =<< mbFarePolicy) Nothing Nothing Nothing (not $ null booking.stops)
                 },
           orderBilling = Nothing,
           orderCancellation = Nothing,
@@ -237,6 +241,37 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
           orderCreatedAt = Just booking.createdAt,
           orderUpdatedAt = Just booking.updatedAt
         }
+  OU.StopsUpdatedBuildReq OU.DStopsUpdatedBuildReq {..} -> do
+    let BookingDetails {..} = bookingDetails
+    fulfillment <- Utils.mkFulfillmentV2 Nothing Nothing ride booking Nothing Nothing Nothing Nothing False False Nothing (Just $ show EventEnum.STOPS_UPDATED) isValueAddNP Nothing False 0
+    let lastOrder = (.order) <$> Kernel.Prelude.listToMaybe (reverse stops)
+        mkUpdatedStop parentOrder stop =
+          (Utils.mkIntermediateStop stop.location stop.order parentOrder)
+            { Spec.stopType = Just $ show (if Just stop.order == lastOrder then EventEnum.END else EventEnum.INTERMEDIATE_STOP),
+              Spec.stopTime = stop.reachedAt <&> \reachedAt -> Spec.Time {timeTimestamp = Just reachedAt, timeDuration = Nothing}
+            }
+        stopsUpdatedTags =
+          [ Tag.getFullTagGroup
+              Tag.UPDATE_DETAILS
+              [Tag.getFullTag Tag.STOPS_VERSION (Just . T.pack $ show stopsVersion)]
+          ]
+    pure $
+      Spec.Order
+        { orderDocuments = Nothing,
+          orderId = Just ride.bookingId.getId,
+          orderFulfillments = Just [fulfillment {Spec.fulfillmentStops = Just $ zipWith mkUpdatedStop (0 : map (.order) stops) stops}],
+          orderBilling = Nothing,
+          orderCancellation = Nothing,
+          orderCancellationTerms = Nothing,
+          orderItems = Nothing,
+          orderPayments = Nothing,
+          orderProvider = Nothing,
+          orderQuote = Nothing,
+          orderTags = Just stopsUpdatedTags,
+          orderStatus = Nothing,
+          orderCreatedAt = Just booking.createdAt,
+          orderUpdatedAt = Just booking.updatedAt
+        }
   OU.EditDestinationUpdate OU.DEditDestinationUpdateReq {..} -> do
     let booking = outerBooking
     fareParameters <- QFP.findById bookingUpdateReqDetails.fareParamsId >>= fromMaybeM (InternalError "Fare Parameters not found")
@@ -250,7 +285,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
               OU.SOFT_UPDATE -> do
                 let items' = Utils.tfItemsSoftUpdate booking merchant.shortId.getShortId bookingUpdateReqDetails.estimatedDistance farePolicy Nothing bookingUpdateReqDetails ride.id.getId
                     quote' = Utils.tfQuotationSU isValueAddNP fareParameters bookingUpdateReqDetails.estimatedFare
-                    payment' = UtilsOU.mkPaymentParamsSoftUpdate paymentMethodInfo paymentUrl merchant bppConfig bookingUpdateReqDetails.estimatedFare fareParameters.currency
+                    payment' = Utils.withBapPaymentStatus booking.paymentStatus $ UtilsOU.mkPaymentParamsSoftUpdate paymentMethodInfo paymentUrl merchant bppConfig bookingUpdateReqDetails.estimatedFare fareParameters.currency
                 (items', quote', payment')
               OU.CONFIRM_UPDATE -> do
                 let items' = Utils.tfItems booking merchant.shortId.getShortId booking.estimatedDistance farePolicy Nothing
@@ -276,7 +311,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
               orderCancellationTerms = Nothing,
               orderItems = items,
               orderPayments = Just [payment],
-              orderProvider = Utils.tfProvider becknConfig,
+              orderProvider = Utils.tfProvider (Just merchant) becknConfig,
               orderQuote = quote,
               orderCreatedAt = Just booking.createdAt,
               orderUpdatedAt = Just booking.updatedAt
@@ -309,6 +344,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
                   fulfillmentType = Nothing,
                   fulfillmentVehicle = Nothing
                 }
+        mbProvider <- Utils.tfProviderM becknConfig
         pure $
           Spec.Order
             { orderDocuments = Nothing,
@@ -321,7 +357,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
               orderCancellationTerms = Nothing,
               orderItems = Nothing,
               orderPayments = Nothing,
-              orderProvider = Utils.tfProvider becknConfig,
+              orderProvider = mbProvider,
               orderQuote = quote,
               orderCreatedAt = Just booking.createdAt,
               orderUpdatedAt = Just booking.updatedAt
@@ -347,7 +383,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
                   itemLocationIds = Nothing,
                   itemPaymentIds = Nothing,
                   itemPrice = Nothing,
-                  itemTags = Utils.mkRateCardTag Nothing booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp (Just . FarePolicyD.fullFarePolicyToFarePolicy =<< mbFarePolicy) Nothing Nothing Nothing Nothing (not $ null booking.stops)
+                  itemTags = Utils.mkRateCardTag Nothing booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp (Just . FarePolicyD.fullFarePolicyToFarePolicy =<< mbFarePolicy) Nothing Nothing Nothing (not $ null booking.stops)
                 },
           orderBilling = Nothing,
           orderCancellation = Nothing,
@@ -446,6 +482,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
           orderUpdatedAt = Just booking.updatedAt
         }
   OU.ChangeServiceTierBuildReq OU.DChangeServiceTierReq {..} -> do
+    isValueAddNP <- CQVAN.isValueAddNP outerBooking.bapId
     let changeServiceTierTags =
           [ Tag.getFullTagGroup
               Tag.CHANGE_SERVICE_TIER_DETAILS
@@ -503,12 +540,12 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
           orderQuote =
             Just $
               Spec.Quotation
-                { quotationBreakup = Nothing,
+                { quotationBreakup = Utils.mkQuotationBreakup isValueAddNP fareParams,
                   quotationPrice =
                     Just $
                       Spec.Price
                         { priceComputedValue = Just $ show newEstimatedFare,
-                          priceCurrency = Just "INR",
+                          priceCurrency = Just (show fareParams.currency),
                           priceMaximumValue = Nothing,
                           priceMinimumValue = Nothing,
                           priceOfferedValue = Nothing,
@@ -571,7 +608,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
                     Just $
                       Spec.Price
                         { priceComputedValue = Just $ show newEstimatedFare,
-                          priceCurrency = Just "INR",
+                          priceCurrency = Just (show fareParams.currency),
                           priceMaximumValue = Nothing,
                           priceMinimumValue = Nothing,
                           priceOfferedValue = Nothing,

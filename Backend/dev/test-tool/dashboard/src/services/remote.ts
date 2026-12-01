@@ -51,8 +51,9 @@ export interface DevboxAssignment {
   usage?: { cpu?: string; ram?: string; storage?: string };
   created?: boolean;
   repinned?: boolean;
-  /** Which address answered: the machine's own 'local' one, or its 'vpn' one. */
-  route?: 'local' | 'vpn' | '';
+  /** Which address answered: the machine's own 'local' (office) one, or its
+   *  hopper 'overlay' (tailnet) one. */
+  route?: 'local' | 'overlay' | '';
   localIp?: string;
   vpnHost?: string;
   localSubnet?: string;
@@ -65,8 +66,9 @@ export interface DevboxAssignment {
   /** http://<host>:8888/<id> — this workspace through the dev-box front desk;
    *  stays the same when the workspace's own ports change. */
   workspaceUrl?: string;
-  /** <hopper gateway>/api/<dev-box>/8889/<id> — the same workspace from any
-   *  network, rider-app and driver-app only. */
+  /** <hopper gateway>/api/<dev-box>/8888/<id> — the same workspace from any
+   *  network: the front desk gives hopper's gateway only rider-app, driver-app,
+   *  location-tracking and the control centre. */
   publicUrl?: string;
   /** Whether the dev-box front desk answered its health check. */
   frontdeskOk?: boolean;
@@ -192,7 +194,7 @@ export type DataSourceName = 'master' | 'prod' | 'prod_international';
 /** One version DB Manager published for a source (<source>_to_local/metadata.json). */
 export interface PublishedVersion {
   version: number;
-  status?: 'verified' | 'not_verified' | 'not_stable';
+  status?: 'stable' | 'not_verified' | 'not_stable';
   metadata?: string;
   created_at?: string;
   uploaded_by?: string;
@@ -305,6 +307,27 @@ export const openRemoteEditor = (
   t: RemoteTarget,
 ): Promise<{ opened?: string; error?: string }> =>
   json('/api/remote/open-editor', t);
+
+// ── hopper (tailnet) ──
+// Dev-Box mode reaches the dev-boxes over hopper only, so the panel checks this
+// first and shows the Hopper card (install / join / connected).
+export interface HopperStatus {
+  installed: boolean;
+  connected: boolean;
+  /** This laptop as hopper lists it; null when its tailnet IP is not in the list. */
+  me: { name: string; overlayIp: string } | null;
+  devboxes: { name: string; overlayIp: string; reachable: boolean }[];
+  /** brew command that installs hopper. */
+  install: string;
+  error: string;
+}
+
+export const hopperStatus = (): Promise<HopperStatus> =>
+  fetch(`${LOCAL_API_BASE}/api/hopper/status`).then(r => r.json());
+
+// `hopper up` in a PTY the panel attaches its terminal to (Google login link).
+export const hopperUp = (): Promise<RemoteSessionResponse> =>
+  json('/api/hopper/up', {});
 
 // `code` on PATH? The panel only offers the open-in-editor button when it is.
 export const editorAvailable = (): Promise<{

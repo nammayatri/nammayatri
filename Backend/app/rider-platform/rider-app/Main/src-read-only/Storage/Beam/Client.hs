@@ -8,11 +8,13 @@ import Domain.Types.Common ()
 import Kernel.External.Encryption
 import Kernel.Prelude
 import qualified Kernel.Prelude
+import qualified Kernel.Types.Base64
 import Tools.Beam.UtilsTH
 
 data ClientT f = ClientT
   { id :: B.C f Kernel.Prelude.Text,
     shortId :: B.C f Kernel.Prelude.Text,
+    signingPublicKey :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Base64.Base64),
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     updatedAt :: B.C f Kernel.Prelude.UTCTime

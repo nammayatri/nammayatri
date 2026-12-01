@@ -30,6 +30,7 @@ apis:
         type: WalletBalanceResponse
   - GET:
       endpoint: /wallet/{driverId}/transactions
+      appServerHandler: custom
       auth: ApiAuthV2
       params:
         driverId: Id Driver
@@ -37,6 +38,7 @@ apis:
         - fromDate: UTCTime
         - toDate: UTCTime
         - aggBy: AggregationLevel
+        - fetchEarnings: Bool
       response:
         type: WalletSummaryResponse
   - POST:
@@ -87,6 +89,7 @@ apis:
         type: PayoutHistoryResponse
   - GET:
       endpoint: /wallet/{driverId}/transactionHistory
+      appServerHandler: custom
       auth: ApiAuthV2
       params:
         driverId: Id Driver
@@ -107,6 +110,8 @@ apis:
         - toDate: UTCTime
         - limit: Int
         - offset: Int
+        - entityId: Text
+        - fetchEarnings: Bool
       response:
         type: WalletLedgerEntriesResponse
       migrate:

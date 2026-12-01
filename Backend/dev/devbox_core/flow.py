@@ -32,10 +32,10 @@ def _hopper_name(t: ssh.Target) -> str:
     return ssh.run(t, "hostname").stdout.strip()
 
 
-def pick_target(user: str | None, host: str | None, key: str | None,
-                gateway: str = stack.GATEWAY_URL) -> tuple[ssh.Target, str, str]:
+def pick_target(user: str | None, host: str | None,
+                key: str | None) -> tuple[ssh.Target, str, str]:
     """The devbox to use: the given host, else the least-loaded reachable one
-    of the machines hopper's service discovery (at `gateway`) lists that has a
+    of the machines `hopper list` names that has a
     front desk and is published to hopper. Returns (target, devbox
     name, url host): the target is how we reach it (the overlay address when it
     answers), the devbox name is the one hopper's gateway URLs use, the url host
@@ -49,7 +49,7 @@ def pick_target(user: str | None, host: str | None, key: str | None,
         if not stack.is_public(devbox):
             raise RuntimeError(_not_public(devbox))
         return t, devbox, host
-    res = fleet.fetch_machines(gateway)
+    res = fleet.fetch_machines()
     if res.get("error"):
         raise RuntimeError(res["error"])
     boxes = [m for m in fleet.devboxes(res.get("machines", []))
@@ -102,7 +102,30 @@ def result_fields(t: ssh.Target, name: str, devbox: str = "", url_host: str = ""
         "cc_url": _cc_url(c, url_host, public),
         "data": f"{held.get('from')} {held.get('version')}" if held.get("from") else "",
         "cache_commit": commit,
+        "grpc_address": _grpc_address(t, wdir),
     }
+
+
+def _grpc_address(t: ssh.Target, wdir: str) -> str:
+    """host:port of the workspace's notification-service gRPC on the devbox's
+    tailnet address, for driver app builds (ny-react-native's grpc_address
+    input): ride requests reach the driver app over this stream, and the app
+    falls back to production gRPC without it. The tailnet address, not t.host,
+    because t.host can be the office address and the phone is on the tailnet.
+    "" when the port is not known yet.
+
+    DEVBOX_GRPC_PUBLIC_ADDRESS (e.g. service-discovery.devenv.movingtech.net:443)
+    gives the public relay instead, so the phone needs no Tailscale; the app uses
+    TLS for port 443. The relay must route gRPC to this workspace."""
+    port = stack.ports(t, wdir).get("notification-service-grpc")
+    if not port:
+        return ""
+    public = os.environ.get("DEVBOX_GRPC_PUBLIC_ADDRESS", "").strip()
+    if public:
+        return public
+    r = ssh.run(t, "tailscale ip -4 2>/dev/null | head -1")
+    ip = r.stdout.strip() if r.returncode == 0 else ""
+    return f"{ip or t.host}:{port}"
 
 
 def spawn(name: str, src: str, owner: dict | None, *, host: str | None = None,

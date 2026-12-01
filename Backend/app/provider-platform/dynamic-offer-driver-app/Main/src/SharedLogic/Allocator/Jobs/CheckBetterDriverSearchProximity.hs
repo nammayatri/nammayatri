@@ -19,11 +19,14 @@
 -- pickupStallMonitoringConfig and skips its distance maths for scheduled rides. Reads
 -- LTS directly each tick rather than waiting for bulkLocPickupUpdate, which only fires
 -- once ~100 points have piled up.
-module SharedLogic.Allocator.Jobs.CheckBetterDriverSearchProximity (checkBetterDriverSearchProximity, betterDriverSearchProximityInitialDelaySec) where
+module SharedLogic.Allocator.Jobs.CheckBetterDriverSearchProximity (checkBetterDriverSearchProximity, betterDriverSearchProximityInitialDelaySec, cancelBetterDriverSearchAndPullOffers) where
 
 import qualified AWS.S3 as S3
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.Map as M
+import qualified Domain.Types.Booking as DB
+import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.SearchRequestForDriver as DSRD
 import qualified Domain.Types.SearchTry as DST
 import Kernel.External.Maps (HasCoordinates (getCoordinates))
 import Kernel.External.Maps.Types
@@ -34,6 +37,7 @@ import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Streaming.Kafka.Producer.Types (KafkaProducerTools)
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics, DeploymentVersion)
+import Kernel.Types.Id
 import Kernel.Types.Version (CloudType)
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
@@ -43,14 +47,22 @@ import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Scheduler
 import Lib.SessionizerMetrics.Types.Event
 import SharedLogic.Allocator
+import SharedLogic.CallBAP (betterDriverCutoffRadius)
 import SharedLogic.CallBAPInternal (AppBackendBapInternal)
+import qualified SharedLogic.DriverPool as DP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
+import qualified Storage.Queries.DriverQuote as QDQ
+import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.SearchRequestForDriver as QSRD
 import qualified Storage.Queries.SearchTry as QST
+import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
+import qualified Tools.Notifications as Notify
 import TransactionLogs.Types
 
 betterDriverSearchProximityInitialDelaySec :: NominalDiffTime
@@ -157,21 +169,64 @@ checkBetterDriverSearchProximity Job {id, jobInfo} = withLogTag ("JobId-" <> id.
           Nothing -> return $ Terminate "Booking not found"
           Just booking -> do
             mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-            case mbTransporterConfig >>= (.betterDriverProximityAbortRadiusMeters) of
-              Nothing -> return $ Terminate "No proximity-abort radius configured for this city"
-              Just abortRadius -> do
+            case mbTransporterConfig >>= (.betterDriverSearchMaxRadiusMeters) of
+              Nothing -> return $ Terminate "No better-driver search radius configured for this city"
+              Just searchRadius -> do
                 driverLocationResp <- LTSF.pickupDriverLocation rideId merchantId driverId
                 case lastMaybe driverLocationResp.loc of
                   Nothing -> rescheduleIn betterDriverSearchProximityInitialDelaySec -- no fresh pickup-leg location yet
                   Just latest -> do
+                    cutoffRadius <- betterDriverCutoffRadius searchRadius (mbTransporterConfig >>= (.betterDriverProximityAbortRadiusMeters)) booking driverId
                     let pickupLoc = getCoordinates booking.fromLocation
                         distance = distanceBetweenInMeters (LatLong latest.lat latest.lon) pickupLoc
-                    if distance < abortRadius
+                    if distance < cutoffRadius
                       then do
                         QST.cancelBetterDriverSearchByBookingId bookingId.getId
+                        pullActiveRequests merchantId searchTry
                         return Complete
-                      else rescheduleIn $ nextCheckDelay (realToFrac (distance - abortRadius)) (observedSpeedMps driverLocationResp.loc)
+                      else rescheduleIn $ nextCheckDelay (realToFrac (distance - cutoffRadius)) (observedSpeedMps driverLocationResp.loc)
   where
     lastMaybe [] = Nothing
     lastMaybe [x] = Just x
     lastMaybe (_ : xs) = lastMaybe xs
+
+cancelBetterDriverSearchAndPullOffers ::
+  ( EsqDBFlow m r,
+    CacheFlow m r,
+    ServiceFlow m r,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    Redis.HedisFlow m r,
+    Redis.HedisLTSFlowEnv r
+  ) =>
+  Id DM.Merchant ->
+  Id DB.Booking ->
+  m ()
+cancelBetterDriverSearchAndPullOffers merchantId bookingId =
+  QST.findActiveBetterDriverSearchByBookingId bookingId.getId >>= \mbSearchTry ->
+    whenJust mbSearchTry $ \searchTry -> do
+      QST.cancelBetterDriverSearchByBookingId bookingId.getId
+      pullActiveRequests merchantId searchTry
+
+pullActiveRequests ::
+  ( EsqDBFlow m r,
+    CacheFlow m r,
+    ServiceFlow m r,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    Redis.HedisFlow m r,
+    Redis.HedisLTSFlowEnv r
+  ) =>
+  Id DM.Merchant ->
+  DST.SearchTry ->
+  m ()
+pullActiveRequests merchantId searchTry = do
+  activeSearchReqs <- QSRD.findAllActiveBySRId searchTry.requestId DSRD.Active
+  now <- getCurrentTime
+  let (driverSearchReqs, expiredSearchReqs) = QSRD.partitionRespondable now activeSearchReqs
+  QSRD.setInactiveAndPulledByIds driverSearchReqs
+  QSRD.setInactiveByIds expiredSearchReqs
+  QDQ.setInactiveBySRId searchTry.requestId
+  for_ driverSearchReqs $ \driverReq -> do
+    DP.removeSearchReqIdFromMap merchantId driverReq.driverId driverReq.requestId
+    DP.decrementSrdSentCount driverReq.createdAt driverReq.driverId
+    driver <- QPerson.findById driverReq.driverId >>= fromMaybeM (PersonNotFound driverReq.driverId.getId)
+    Notify.notifyOnCancelSearchRequest searchTry.merchantOperatingCityId driver driverReq.searchTryId searchTry.tripCategory

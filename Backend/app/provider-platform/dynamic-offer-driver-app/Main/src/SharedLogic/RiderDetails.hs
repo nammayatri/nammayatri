@@ -32,7 +32,7 @@ getRiderDetails currency merchantId mbMerchantOperatingCityId customerMobileCoun
       case riderD of
         Nothing -> fmap (,True) . encrypt =<< buildRiderDetails now
         Just riderDetails -> do
-          let updatedRiderDetails = riderDetails{bapId = Just bapId}
+          let updatedRiderDetails = riderDetails{DRD.bapId = Just bapId}
           QRD.updateByPrimaryKey updatedRiderDetails
           return (updatedRiderDetails, False)
     Just a -> return (a, False)
@@ -55,6 +55,9 @@ getRiderDetails currency merchantId mbMerchantOperatingCityId customerMobileCoun
             hasTakenValidRideAt = Nothing,
             otpCode = Just otp,
             cancellationDues = 0.0,
+            cancellationDuesTaxBreakup = Nothing,
+            cancellationDuesCommission = Nothing,
+            cancellationDuesCommissionTaxBreakup = Nothing,
             cancellationDuesPaid = 0.0,
             noOfTimesCanellationDuesPaid = 0,
             noOfTimesWaiveOffUsed = 0,

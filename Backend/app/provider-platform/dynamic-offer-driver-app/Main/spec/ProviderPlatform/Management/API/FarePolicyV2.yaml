@@ -10,6 +10,7 @@ imports:
   DistanceUnit: Kernel.Types.Common
   Months: Kernel.Types.Time
   TimeBound: Kernel.Types.TimeBound
+  TaxConfig: BecknV2.OnDemand.FareBreakup.Tax
   Area: Lib.Types.SpecialLocation
   IndianState: Kernel.Types.Beckn.Context
   TripCategory: Dashboard.Common
@@ -183,7 +184,7 @@ types:
   FPV2SchedulingCharge:
     - enum: "ProgressiveSchedulingCharge Double, ConstantSchedulingCharge HighPrecMoney"
   FPV2PlatformFeeMethod:
-    - enum: "Subscription, FixedAmount, None, SlabBased, NoCharge"
+    - enum: "Subscription, FixedAmount, None, SlabBased, NoCharge, PlanBased"
   FPV2NightShiftBounds:
     - nightShiftStart: TimeOfDay
     - nightShiftEnd: TimeOfDay
@@ -194,12 +195,12 @@ types:
     - perDistanceUnitMultiplier: Maybe Double
     - fixed: Maybe HighPrecMoney
   FPV2FareChargeComponent:
-    - enum: "RideFare, WaitingCharge, ServiceChargeComponent, TollChargesComponent, CongestionChargeComponent, ParkingChargeComponent, PetChargeComponent, PriorityChargeComponent, NightShiftChargeComponent, InsuranceChargeComponent, StopChargeComponent, LuggageChargeComponent, PlatformFeeComponent, CustomerCancellationChargeComponent, CustomerExtraFeeComponent, AddOnChargeComponent, DeadKmFareComponent, ExtraKmFareComponent, RideDurationFareComponent, TimeBasedFareComponent, DistBasedFareComponent, TimeFareComponent, DistanceFareComponent, PickupChargeComponent, ExtraDistanceFareComponent, ExtraTimeFareComponent, StateEntryPermitChargesComponent, AmbulanceDistBasedFareComponent, RideVatComponent, TollVatComponent, DriverAllowanceComponent, AirportConvenienceFeeComponent, ReturnFeeChargeComponent, BoothChargeComponent, RideExtraTimeFareComponent, SchedulingChargeComponent, SgstComponent, CgstComponent, ParkingTaxComponent, CardChargeOnFareComponent, CardChargeFixedComponent, ConditionalChargesComponent, CustomerGateFeeComponent, DriverSelectedFareComponent, NegotiatedFareDeltaComponent, NegativeFareAdjustmentComponent, PaymentChargePaidByCustomerComponent, GovtChargesComponent, PersonalDiscountComponent, BusinessDiscountComponent"
+    - enum: "RideFare, WaitingCharge, ServiceChargeComponent, TollChargesComponent, CongestionChargeComponent, ParkingChargeComponent, PetChargeComponent, PriorityChargeComponent, NightShiftChargeComponent, InsuranceChargeComponent, StopChargeComponent, LuggageChargeComponent, PlatformFeeComponent, CustomerCancellationChargeComponent, CustomerExtraFeeComponent, AddOnChargeComponent, DeadKmFareComponent, ExtraKmFareComponent, RideDurationFareComponent, TimeBasedFareComponent, DistBasedFareComponent, TimeFareComponent, DistanceFareComponent, PickupChargeComponent, ExtraDistanceFareComponent, ExtraTimeFareComponent, StateEntryPermitChargesComponent, AmbulanceDistBasedFareComponent, RideVatComponent, TollVatComponent, DriverAllowanceComponent, AirportConvenienceFeeComponent, ReturnFeeChargeComponent, BoothChargeComponent, RideExtraTimeFareComponent, SchedulingChargeComponent, SgstComponent, CgstComponent, ParkingTaxComponent, CardChargeOnFareComponent, CardChargeFixedComponent, ConditionalChargesComponent, CustomerGateFeeComponent, DriverSelectedFareComponent, NegotiatedFareDeltaComponent, NegativeFareAdjustmentComponent, PaymentChargePaidByCustomerComponent, GovtChargesComponent, PersonalDiscountComponent, BusinessDiscountComponent, AirportEntryFeeComponent, AirportEntryFeeTaxComponent"
   FPV2FareChargeConfig:
     - value: Text
     - appliesOn: "[FPV2FareChargeComponent]"
   FPV2ConditionalChargeCategory:
-    - enum: "SAFETY_PLUS_CHARGES, NYREGULAR_SUBSCRIPTION_CHARGE, NO_CHARGES, BOOKING_DEPOSIT, SCHEDULED_RIDE_MIN_WALLET_BALANCE"
+    - enum: "SAFETY_PLUS_CHARGES, NYREGULAR_SUBSCRIPTION_CHARGE, NO_CHARGES, BOOKING_DEPOSIT, SCHEDULED_RIDE_MIN_WALLET_BALANCE, PURPLE_RIDE_CHARGE, AUTO_INSTANT_CHARGE"
   FPV2ConditionalCharge:
     - chargeCategory: FPV2ConditionalChargeCategory
     - charge: HighPrecMoney
@@ -285,11 +286,16 @@ types:
   FPV2StateEntryPermitCharge:
     - state: IndianState
     - charge: HighPrecMoney
+  FPV2InterCityPerKmRateSection:
+    - startDistance: Meters
+    - perKmRate: HighPrecMoney
   FPV2InterCityDetails:
     - baseFare: HighPrecMoney
     - perHourCharge: HighPrecMoney
     - perKmRateOneWay: HighPrecMoney
     - perKmRateRoundTrip: HighPrecMoney
+    - perKmRateSectionsOneWay: "Maybe [FPV2InterCityPerKmRateSection]"
+    - perKmRateSectionsRoundTrip: "Maybe [FPV2InterCityPerKmRateSection]"
     - perExtraKmRate: HighPrecMoney
     - perExtraMinRate: HighPrecMoney
     - kmPerPlannedExtraHour: Kilometers
@@ -343,18 +349,21 @@ types:
     - congestionChargeMultiplier: Maybe FPV2CongestionChargeMultiplier
     - perDistanceUnitInsuranceCharge: Maybe HighPrecMoney
     - cardCharge: Maybe FPV2CardCharge
-    - vatChargeConfig: Maybe FPV2FareChargeConfig
     - commissionChargeConfig: Maybe FPV2FareChargeConfig
-    - cancellationCommissionChargeConfig: Maybe FPV2FareChargeConfig
-    - tollTaxChargeConfig: Maybe FPV2FareChargeConfig
+    - rideTaxConfig: Maybe TaxConfig
+    - tollTaxConfig: Maybe TaxConfig
+    - parkingTaxConfig: Maybe TaxConfig
+    - commissionTaxConfig: Maybe TaxConfig
     - platformFee: Maybe HighPrecMoney
     - platformFeeCgst: Maybe HighPrecMoney
     - platformFeeSgst: Maybe HighPrecMoney
     - platformFeeChargesBy: Maybe FPV2PlatformFeeMethod
+    - platformFeeSlabSetId: Maybe Text
     - conditionalCharges: Maybe [FPV2ConditionalCharge]
     - driverCancellationNotAllowed: Maybe Bool
     - negotiationFareMinTolerancePct: Maybe Double
     - negotiationFareMaxTolerancePct: Maybe Double
+    - luggageFitEnabled: Maybe Bool
     - cancellationFarePolicy: Maybe FPV2CancellationFarePolicy
     - description: Maybe Text
 
@@ -437,6 +446,8 @@ types:
     - serviceTier: Maybe ServiceTierType
     - tripCategory: Maybe TripCategory
     - sampleTrips: "[FPV2SampleTrip]"
+    - paymentInstrument: Maybe Text
+    - discountAmount: Maybe HighPrecMoney
     - derive: "'HideSecrets"
   FPV2FareBreakupItem:
     - title: Text
@@ -448,6 +459,10 @@ types:
     - minFare: HighPrecMoney
     - maxFare: HighPrecMoney
     - breakup: "[FPV2FareBreakupItem]"
+    - riderTotalFare: HighPrecMoney
+    - riderAdditions: "[FPV2FareBreakupItem]"
+    - netEarnings: HighPrecMoney
+    - driverDeductions: "[FPV2FareBreakupItem]"
   FPV2PreviewRes:
     - trips: "[FPV2TripPreview]"
 

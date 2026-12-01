@@ -8,6 +8,8 @@ module Domain.Action.UI.FRFSFleetOperator
     postFrfsFleetOperatorActiveManifest,
     getV2FrfsBusTripSchedule,
     postFrfsFleetOperatorReportIncident,
+    postFrfsFleetOperatorSubmitInspection,
+    postFrfsFleetOperatorMarkAttendance,
   )
 where
 
@@ -33,8 +35,11 @@ import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Message as DMessage
 import qualified Domain.Types.MessageReport as DMessageReport
 import qualified Domain.Types.Person
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import Environment (Flow)
+import qualified Environment as Fields
 import EulerHS.Prelude hiding (id, unpack)
+import qualified Kernel.External.Maps.Google.MapsClient.Types as Fields
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.External.MultiModal.Utils (decode)
 import qualified Kernel.External.Notification.FCM.Types as FCM
@@ -51,10 +56,12 @@ import Kernel.Utils.Common (fork, fromMaybeM, generateGUID, getCurrentTime, high
 import qualified Lib.BmsBackend.Flow as BmsFlow
 import qualified Lib.BmsBackend.Types as BmsTypes
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Lib.GtfsDataServer.Domain.Types.RouteStopMapping as Fields
 import qualified Lib.GtfsDataServer.Flow as NandiFlow
 import Lib.GtfsDataServer.Types
 import SharedLogic.CallBAPInternal (getFrfsTripManifest, notifyFrfsTripEnded, notifyFrfsTripStarted)
-import SharedLogic.IntegratedBPPConfig (findFirstIbppConfigByCityAndVehicle, findIntegratedBPPConfig, getGimsBaseUrl)
+import qualified SharedLogic.CallBAPInternal as Fields
+import SharedLogic.IntegratedBPPConfig (findFirstIbppConfigByCityAndVehicle, findIntegratedBPPConfig, findMaybeIntegratedBPPConfig, getGimsBaseUrl)
 import Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -62,7 +69,8 @@ import qualified Storage.Queries.Message as MQuery
 import qualified Storage.Queries.MessageReport as MRQuery
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error (FRFSFleetOperatorTripActionError (..), GenericError (InternalError, InvalidRequest), MerchantError (MerchantServiceConfigNotFound))
-import Tools.Notifications (NotifReq (..), notifyDriverOnEvents)
+import qualified Tools.Fields as Fields
+import Tools.Notifications (buildMerchantPNContentWithFallback, mkNotifReq, notifyDriverOnEvents)
 
 getV2FrfsRoute ::
   ( ( Maybe (Id Domain.Types.Person.Person),
@@ -495,12 +503,13 @@ notifyDriverOfTripChange merchantId req gimsOps =
       mbDriver <- QPerson.findByOperatorBadgeTokenAndMerchantId mbToken merchantId
       case mbDriver of
         Nothing -> logWarning "FRFSFleetOperator: dashboard trip-action notify skipped - no matching driver/conductor for token"
-        Just driver ->
+        Just driver -> do
+          content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_FrfsTrip_Updated [] ("Trip updated", "Your trip was updated. Tap to refresh.")
           notifyDriverOnEvents
             driver.merchantOperatingCityId
             driver.id
             driver.deviceToken
-            NotifReq {entityId = driver.id.getId, title = "Trip updated", message = "Your trip was updated. Tap to refresh."}
+            (mkNotifReq driver.id.getId content)
             FCM.TRIP_UPDATED
 
 -- | Get current operation details
@@ -780,12 +789,27 @@ fileIncident person messageId req merchantOpCityId mbPersonId = do
               vehicleNumber = req.vehicleNumber
             }
           mbDerivedAnchor
-  mbGimsVehicle <- resolveReportedVehicle merchantOpCityId anchor
+  -- Derived once from the reporter's own role, not assumed. integratedBPPConfig
+  -- is resolved once here too -- both the GIMS vehicle lookup and gtfs_id read
+  -- off this same value, so a GIMS failure never costs a second DB lookup.
+  let mbVehicleCategory = case person.role of
+        Domain.Types.Person.BUS_DRIVER -> Just BUS
+        Domain.Types.Person.BUS_CONDUCTOR -> Just BUS
+        _ -> Nothing
+  mbIbppConfig <- case mbVehicleCategory of
+    Just vehicleCategory -> findMaybeIntegratedBPPConfig Nothing merchantOpCityId (show vehicleCategory) MULTIMODAL
+    Nothing -> do
+      logWarning $ "fileIncident: unexpected role for a bus crew report: " <> show person.role
+      pure Nothing
+  (mbGimsVehicle, mbRouteId) <- case mbIbppConfig of
+    Just integratedBPPConfig -> resolveReportedVehicle integratedBPPConfig anchor
+    Nothing -> pure (Nothing, Nothing)
   busId <-
     (mbGimsVehicle <|> req.vehicleNumber)
       & fromMaybeM (InvalidRequest "Could not determine which bus this report is for")
   let reporterName = T.unwords $ catMaybes [Just person.firstName, person.middleName, person.lastName]
   bmsCfg <- getBmsBackendConfig merchantOpCityId
+  let mbGtfsId = DIBC.feedKey <$> mbIbppConfig
   BmsFlow.reportEvent
     bmsCfg
     BmsTypes.ReportEventReq
@@ -795,11 +819,148 @@ fileIncident person messageId req merchantOpCityId mbPersonId = do
         -- GIMS exposes no depot for a driver, so bms falls back to its no-depot routing.
         depotId = Nothing,
         description = mkBmsDescription req,
-        reportedByPersonId = Just person.id.getId,
-        reportedByName = Just reporterName
+        reportedByEmployeeToken = person.operatorBadgeToken,
+        reportedByName = Just reporterName,
+        gtfsId = mbGtfsId,
+        routeId = mbRouteId
       }
   persistIncidentReport person messageId.getId req busId
   logInfo $ "FRFSFleetOperator: incident reported - " <> show req.incidentType <> " bus " <> busId
+
+postFrfsFleetOperatorSubmitInspection ::
+  ( ( Maybe (Id Domain.Types.Person.Person),
+      Id Domain.Types.Merchant.Merchant,
+      Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    SubmitVehicleInspectionReq ->
+    Flow SubmitVehicleInspectionResp
+  )
+postFrfsFleetOperatorSubmitInspection (mbPersonId, _merchantId, merchantOpCityId) req = do
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Authenticated person required to submit an inspection")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  unless (person.role `elem` [Domain.Types.Person.BUS_DRIVER, Domain.Types.Person.BUS_CONDUCTOR]) $
+    throwError (InvalidRequest "Only bus crew can submit an inspection")
+  idempotencyKey <- req.idempotencyKey & fromMaybeM (InvalidRequest "idempotencyKey is required")
+  unless (isJust $ UUID.fromText idempotencyKey) $ throwError (InvalidRequest "idempotencyKey must be a UUID")
+  mbDerivedAnchor <- resolveEmployeeGimsAnchor mbPersonId
+  let anchor =
+        fromMaybe
+          GimsOperationAnchor
+            { gimsConductorId = req.gimsConductorId,
+              gimsDriverId = req.gimsDriverId,
+              vehicleNumber = req.vehicleNumber
+            }
+          mbDerivedAnchor
+  -- Always BUS: the role check above already rejects anything but BUS_DRIVER/BUS_CONDUCTOR,
+  -- so there is no third role for a vehicle-category lookup to fall through to here.
+  mbIbppConfig <- findMaybeIntegratedBPPConfig Nothing merchantOpCityId (show BUS) MULTIMODAL
+  (mbGimsVehicle, mbRouteId) <- case mbIbppConfig of
+    Just integratedBPPConfig -> resolveReportedVehicle integratedBPPConfig anchor
+    Nothing -> pure (Nothing, Nothing)
+  busId <-
+    (mbGimsVehicle <|> req.vehicleNumber)
+      & fromMaybeM (InvalidRequest "Could not determine which bus this inspection is for")
+  let reporterName = T.unwords $ catMaybes [Just person.firstName, person.middleName, person.lastName]
+      mbGtfsId = DIBC.feedKey <$> mbIbppConfig
+  bmsCfg <- getBmsBackendConfig merchantOpCityId
+  resp <-
+    BmsFlow.submitInspection
+      bmsCfg
+      BmsTypes.SubmitInspectionReq
+        { idempotencyKey = idempotencyKey,
+          busId = busId,
+          gtfsId = mbGtfsId,
+          routeId = mbRouteId,
+          depotId = Nothing,
+          checklistItems = req.checklistItems,
+          overallNote = req.overallNote,
+          reportedByEmployeeToken = person.operatorBadgeToken,
+          reportedByName = Just reporterName
+        }
+  logInfo $ "FRFSFleetOperator: inspection submitted - bus " <> busId <> ", hasIssues=" <> show resp.hasIssues
+  pure SubmitVehicleInspectionResp {id = resp.inspectionId, hasIssues = resp.hasIssues}
+
+-- | Returns (dutyDate, busId) -- both read off the same gimsCurrentTripDetails
+-- call this function already makes to check the waybill match; busId was
+-- sitting unused on the response until attendance history needed to filter by it.
+verifyWaybillAssignment :: DIBC.IntegratedBPPConfig -> GimsOperationAnchor -> Text -> Flow (Text, Text)
+verifyWaybillAssignment integratedBPPConfig anchor claimedWaybillNo = do
+  baseUrl <- getGimsBaseUrl integratedBPPConfig
+  let gtfsId = DIBC.feedKey integratedBPPConfig
+  currentOp <- NandiFlow.gimsCurrentOperation baseUrl gtfsId anchor
+  unless (currentOp.waybill_no == claimedWaybillNo) $
+    throwError (InvalidRequest "This token is not currently assigned to the given waybill")
+  mbPrevTrip <- Hedis.get (frfsCurrentTripRedisKey (getId integratedBPPConfig.id) currentOp.waybill_no)
+  tripResp <-
+    NandiFlow.gimsCurrentTripDetails baseUrl gtfsId $
+      GimsCurrentTripDetailsReq
+        { previousTripNumber = fromMaybe 0 (mbPrevTrip :: Maybe Int),
+          gimsConductorId = anchor.gimsConductorId,
+          gimsDriverId = anchor.gimsDriverId,
+          vehicleNumber = anchor.vehicleNumber
+        }
+  -- Attendance is marked before the first trip of the day starts, when there is no
+  -- "current" trip yet -- only "upcoming" ones. Every trip on this waybill shares the
+  -- same duty date, so falling back to upcoming (then history, for symmetry once the
+  -- day's last trip has ended) is correct, not just a current-trip-only reading.
+  dutyDate <-
+    (tripResp.current >>= (.duty_date))
+      <|> (listToMaybe tripResp.upcoming >>= (.duty_date))
+      <|> (listToMaybe tripResp.history >>= (.duty_date))
+      & fromMaybeM (InvalidRequest "Could not determine the duty date for this waybill")
+  pure (dutyDate, tripResp.vehicleNumber)
+
+postFrfsFleetOperatorMarkAttendance ::
+  ( ( Maybe (Id Domain.Types.Person.Person),
+      Id Domain.Types.Merchant.Merchant,
+      Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    AttendanceMarkReq ->
+    Flow AttendanceMarkResp
+  )
+postFrfsFleetOperatorMarkAttendance (mbPersonId, _merchantId, merchantOpCityId) req = do
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Authenticated person required to mark attendance")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  unless (person.role `elem` [Domain.Types.Person.BUS_DRIVER, Domain.Types.Person.BUS_CONDUCTOR]) $
+    throwError (InvalidRequest "Only bus crew can mark attendance")
+  idempotencyKey <- req.idempotencyKey & fromMaybeM (InvalidRequest "idempotencyKey is required")
+  unless (isJust $ UUID.fromText idempotencyKey) $ throwError (InvalidRequest "idempotencyKey must be a UUID")
+  mbDerivedAnchor <- resolveEmployeeGimsAnchor mbPersonId
+  let anchor =
+        fromMaybe
+          GimsOperationAnchor
+            { gimsConductorId = req.gimsConductorId,
+              gimsDriverId = req.gimsDriverId,
+              vehicleNumber = Nothing
+            }
+          mbDerivedAnchor
+  integratedBPPConfig <-
+    findMaybeIntegratedBPPConfig Nothing merchantOpCityId (show BUS) MULTIMODAL
+      >>= fromMaybeM (InvalidRequest "Could not resolve this merchant's transit configuration")
+  (dutyDate, busId) <- verifyWaybillAssignment integratedBPPConfig anchor req.waybillNo
+  employeeToken <-
+    (anchor.gimsDriverId <|> anchor.gimsConductorId)
+      & fromMaybeM (InvalidRequest "Could not resolve this person's GIMS identity")
+  let role = if isJust anchor.gimsDriverId then "driver" else "conductor"
+      reporterName = T.unwords $ catMaybes [Just person.firstName, person.middleName, person.lastName]
+  bmsCfg <- getBmsBackendConfig merchantOpCityId
+  resp <-
+    BmsFlow.markAttendance
+      bmsCfg
+      BmsTypes.MarkAttendanceReq
+        { idempotencyKey = idempotencyKey,
+          employeeToken = employeeToken,
+          role = role,
+          dutyDate = dutyDate,
+          waybillNo = req.waybillNo,
+          busId = busId,
+          gtfsId = Just (DIBC.feedKey integratedBPPConfig),
+          routeId = Nothing,
+          depotId = Nothing,
+          reportedByName = Just reporterName
+        }
+  logInfo $ "FRFSFleetOperator: attendance marked - waybill " <> req.waybillNo <> ", dutyDate=" <> resp.attendanceDutyDate
+  pure AttendanceMarkResp {dutyDate = resp.attendanceDutyDate}
 
 -- | Per-city, like every other external service; bms differs by deployment, not by build.
 getBmsBackendConfig :: Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Flow BmsTypes.BmsBackendConfig
@@ -818,11 +979,13 @@ reportLockTtlSeconds :: Int
 reportLockTtlSeconds = 60
 
 -- | Fails open: a crashed bus is exactly when GIMS may be unreachable, and the report
--- must still go through on the client-supplied vehicleNumber.
-resolveReportedVehicle :: Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> GimsOperationAnchor -> Flow (Maybe Text)
-resolveReportedVehicle merchantOpCityId anchor = do
+-- must still go through on the client-supplied vehicleNumber. Takes the already-resolved
+-- config rather than re-resolving it, so a GIMS failure here can't waste a prior lookup.
+-- Returns (vehicleNumber, routeId) -- route_id rides along for free off the same GIMS
+-- call that resolves the vehicle, read off the bus's current trip if it has one.
+resolveReportedVehicle :: DIBC.IntegratedBPPConfig -> GimsOperationAnchor -> Flow (Maybe Text, Maybe Text)
+resolveReportedVehicle integratedBPPConfig anchor = do
   result <- withTryCatch "FRFSFleetOperator:resolveReportedVehicle" $ do
-    integratedBPPConfig <- findFirstIbppConfigByCityAndVehicle merchantOpCityId (show BUS)
     baseUrl <- getGimsBaseUrl integratedBPPConfig
     let gtfsId = DIBC.feedKey integratedBPPConfig
     gimsOps <- NandiFlow.gimsCurrentOperation baseUrl gtfsId anchor
@@ -836,12 +999,12 @@ resolveReportedVehicle merchantOpCityId anchor = do
             gimsDriverId = anchor.gimsDriverId,
             vehicleNumber = anchor.vehicleNumber
           }
-    pure tripResp.vehicleNumber
+    pure (tripResp.vehicleNumber, (.route_id) <$> tripResp.current)
   case result of
-    Right vehicleNumber -> pure (Just vehicleNumber)
+    Right (vehicleNumber, mbRouteId) -> pure (Just vehicleNumber, mbRouteId)
     Left err -> do
       logWarning $ "FRFSFleetOperator: falling back to client vehicleNumber for incident report - " <> show err
-      pure Nothing
+      pure (Nothing, Nothing)
 
 -- | bms has no location field, so coordinates ride in the description rather than be lost.
 mkBmsDescription :: FleetOperatorIncidentReq -> Maybe Text

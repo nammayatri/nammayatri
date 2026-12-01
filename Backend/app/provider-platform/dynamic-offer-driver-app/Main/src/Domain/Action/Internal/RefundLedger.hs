@@ -14,10 +14,12 @@
 
 module Domain.Action.Internal.RefundLedger where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import Control.Applicative ((<|>))
 import qualified Domain.Types.Booking as DBooking
 import "beckn-spec" Domain.Types.Invoice (IssuedToType (..))
 import qualified "beckn-spec" Domain.Types.Invoice as BeckInvoice
-import Domain.Types.Ride (Ride)
+import Domain.Types.Ride (Ride (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import Environment
 import Kernel.Beam.Functions (runInReplica)
@@ -44,24 +46,21 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 -- | Defined here because rider-app's RefundRequestStatus can't be cross-imported.
 data RefundLedgerStatus = APPROVED | REFUNDED | FAILED
   deriving (Generic, Show, Eq, ToJSON, FromJSON, ToSchema)
 
--- | Per-component refund breakdown (BAP-split). 'component' is the FareComponent enum
---   (Generic JSON: "RIDE_FARE"/"TOLL"/"PARKING"/"CANCELLATION_FEE"). Field names byte-identical to BAP.
 data RefundLedgerComponent = RefundLedgerComponent
   { component :: RefundFareComponent,
     fareAmount :: HighPrecMoney,
-    vatAmount :: HighPrecMoney
+    taxAmount :: HighPrecMoney,
+    refundShare :: HighPrecMoney
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
--- | Mirrors rider-app's Domain.Types.FareBreakup.FareComponent (can't be cross-imported) with
---   identical constructors, so the Generic JSON wire is byte-compatible and FromJSON rejects any
---   unknown tag at decode.
-data RefundFareComponent = RIDE_FARE | TOLL | PARKING | CANCELLATION_FEE | PAYMENT_CHARGE deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
+data RefundFareComponent = RIDE_FARE | TOLL | PARKING | CANCELLATION_FEE deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
 
 -- | Field names must match the BAP-side request verbatim (Generic JSON wire).
 data RefundLedgerReq = RefundLedgerReq
@@ -69,9 +68,7 @@ data RefundLedgerReq = RefundLedgerReq
     refundsAmount :: HighPrecMoney,
     deductFromDriver :: Maybe Bool,
     refundRequestStatus :: RefundLedgerStatus,
-    refundComponents :: Maybe [RefundLedgerComponent], -- per-component split (always present for APPROVED/REFUNDED; Nothing only on FAILED, which just voids)
-    rideFareComponentTotal :: Maybe HighPrecMoney, -- ride-fare commission-slice denominator (BAP-supplied)
-    cancellationComponentTotal :: Maybe HighPrecMoney -- cancellation-fee commission-slice denominator (BAP-supplied): fee base+tax
+    refundComponents :: Maybe [RefundLedgerComponent] -- per-component split (always present for APPROVED/REFUNDED; Nothing only on FAILED, which just voids)
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -93,11 +90,14 @@ refundLedger rideId req apiKey = do
     ctx <- Wallet.buildFinanceCtx booking ride mbDriver Nothing mbDriverInfo transporterConfig True Nothing
     -- When the approval doesn't specify who bears the refund, the merchant config decides;
     -- with no config either, the platform absorbs.
-    cancellationCommissionGross <- cancellationCommissionFromLedger ride
-    overdueBenefit <- cancellationOverdueBenefitFromLedger ride
+    let isVatMarket = fromMaybe False booking.fareParams.isVatTaxType
+    cancellationCommissionGross <- cancellationCommissionFromLedger isVatMarket ride req.refundRequestId
+    driverCancellationCredit <- cancellationCreditFromLedger isVatMarket ride req.refundRequestId
+    discountSubsidy <- discountSubsidyFromLedger ride
+    rideCommission <- rideCommissionFromLedger isVatMarket ride
+    let totals = RefundTotals {discountSubsidy, cancellationCredit = driverCancellationCredit}
     let deductFromDriver = fromMaybe (fromMaybe False transporterConfig.defaultRefundDeductFromDriver) req.deductFromDriver
-        isVatMarket = fromMaybe False booking.fareParams.isVatTaxType
-        legs = refundLegs deductFromDriver transporterConfig.taxConfig.commissionVatPercentage cancellationCommissionGross overdueBenefit isVatMarket req ride
+        legs = refundLegs deductFromDriver rideCommission cancellationCommissionGross isVatMarket totals req
     existing <- getRefundRequestLegs req.refundRequestId
     case req.refundRequestStatus of
       APPROVED ->
@@ -118,8 +118,9 @@ refundLedger rideId req apiKey = do
             postLegs ctx Settled legs req.refundRequestId
         -- the fleet/driver-visible refund invoice + (if driver-deducted) the negative Commission invoice, once per refund
         unless alreadyDone $ do
-          createRefundInvoice ctx booking req.refundRequestId (fromMaybe [] req.refundComponents)
-          when deductFromDriver $ createCommissionRefundInvoice ctx req ride booking transporterConfig cancellationCommissionGross
+          createRefundInvoice ctx ride booking req.refundRequestId (fromMaybe [] req.refundComponents)
+          when deductFromDriver $
+            createCommissionRefundInvoice ctx req totals ride booking rideCommission cancellationCommissionGross
       FAILED ->
         -- Failed: void the pending APPROVED leg(s). Only PENDING → idempotent.
         forM_ (filter (\e -> e.status == LE.PENDING) existing) $ \e ->
@@ -140,99 +141,128 @@ postLegs ctx mode legs refundRequestId = do
     Left err -> throwError $ InternalError $ "Refund ledger write failed for " <> refundRequestId <> ": " <> show err
     Right _ -> pure ()
 
--- | The cancellation commission (incl. VAT) actually charged for this ride's booking: the sum of
---   its SETTLED CancellationCommission(+VAT) ledger legs. Nothing ever reverses these legs
---   (refund clawbacks post their own separate legs), so no reversal filtering is needed. The
---   ledger is the source of truth here — the cancellation_dues_details table stores two candidate
---   amounts (normal and overdue) without recording which one was actually charged.
-cancellationCommissionFromLedger :: Ride -> Flow HighPrecMoney
-cancellationCommissionFromLedger ride = do
-  baseLegs <- LedgerSvc.getEntriesByReference Wallet.walletReferenceCancellationCommission ride.bookingId.getId
-  vatLegs <- LedgerSvc.getEntriesByReference Wallet.walletReferenceCancellationCommissionVAT ride.bookingId.getId
-  let settledGross es = sum [e.amount | e <- es, e.status == LE.SETTLED]
-  pure (settledGross baseLegs + settledGross vatLegs)
+cancellationCommissionFromLedger :: Bool -> Ride -> Text -> Flow (HighPrecMoney, HighPrecMoney)
+cancellationCommissionFromLedger isVat ride refundRequestId = do
+  base <- remaining Wallet.walletReferenceCancellationCommission Wallet.walletReferenceCancellationRefundCommission
+  vat <- remaining (Wallet.walletReferenceCancellationCommissionTax (marketTaxRegime isVat)) (Wallet.walletReferenceCancellationRefundCommissionTax (marketTaxRegime isVat))
+  pure (base + vat, vat)
+  where
+    remaining postedRef rebateRef = do
+      posted <- entriesTotal <$> postedEntries ride [postedRef]
+      rebated <- entriesTotal <$> priorRefundLegs ride refundRequestId rebateRef
+      pure $ max 0 (posted - rebated)
 
--- | The (base, tax) overdue benefit the platform kept for this ride's booking and still holds.
---   Each is written as a pass-through PAIR of equal ledger legs under one reference, so ONE
---   un-reversed leg carries the full amount; reversal entries and the originals they point at
---   are skipped.
-cancellationOverdueBenefitFromLedger :: Ride -> Flow (HighPrecMoney, HighPrecMoney)
-cancellationOverdueBenefitFromLedger ride = do
-  let unreversedAmount ref = do
-        entries <- LedgerSvc.getEntriesByReference ref ride.bookingId.getId
-        let reversedIds = mapMaybe (.reversalOf) entries
-        pure $ maybe 0 (.amount) $ listToMaybe [e | e <- entries, e.status == LE.SETTLED, isNothing e.reversalOf, e.id `notElem` reversedIds]
-  (,) <$> unreversedAmount Wallet.walletReferenceCancellationOverdueBenefit <*> unreversedAmount Wallet.walletReferenceCancellationOverdueBenefitTax
+splitByPostedTax :: (HighPrecMoney, HighPrecMoney) -> HighPrecMoney -> (HighPrecMoney, HighPrecMoney)
+splitByPostedTax (postedGross, postedTax) slice =
+  let sliceTax = if postedGross > 0 then slice * postedTax / postedGross else 0
+   in (slice - sliceTax, sliceTax)
 
--- | Per-component refund legs. Platform-absorbed (deductFromDriver = False): every component posts
---   from SellerExpense. Driver-deducted: each party gives back a prorated share of what it actually
---   received — the driver his net share, the platform its commission slice and (if the fee went
---   overdue) its kept benefit; toll/parking are fully driver-borne.
-refundLegs :: Bool -> Maybe Double -> HighPrecMoney -> (HighPrecMoney, HighPrecMoney) -> Bool -> RefundLedgerReq -> Ride -> [(AccountRole, AccountRole, HighPrecMoney, Text)]
-refundLegs deductFromDriver mbCommissionVatPct cancellationCommissionGross (overdueBenefit, overdueBenefitTax) isVatMarket req ride =
+rideCommissionFromLedger :: Bool -> Ride -> Flow (HighPrecMoney, HighPrecMoney)
+rideCommissionFromLedger isVat ride = do
+  base <- entriesTotal <$> postedEntries ride [Wallet.walletReferenceCommission]
+  vat <- entriesTotal <$> postedEntries ride [Wallet.walletReferenceCommissionTax (marketTaxRegime isVat)]
+  pure (base, vat)
+
+discountSubsidyFromLedger :: Ride -> Flow HighPrecMoney
+discountSubsidyFromLedger ride = do
+  entries <- postedEntries ride [Wallet.walletReferenceDiscounts]
+  let passThroughAccounts = (.fromAccountId) <$> entries
+  pure $ entriesTotal [e | e <- entries, e.toAccountId `notElem` passThroughAccounts]
+
+cancellationCreditFromLedger :: Bool -> Ride -> Text -> Flow (HighPrecMoney, HighPrecMoney)
+cancellationCreditFromLedger isVat ride refundRequestId = do
+  base <- remaining [Wallet.walletReferenceCustomerCancellationCharges] Wallet.walletReferenceCancellationFeeRefund
+  tax <- remaining [Wallet.walletReferenceCustomerCancellationTax (marketTaxRegime isVat)] (Wallet.walletReferenceCancellationFeeRefundTax (marketTaxRegime isVat))
+  pure (base, tax)
+  where
+    remaining creditRefs refundRef = do
+      credits <- postedEntries ride creditRefs
+      refunds <- priorRefundLegs ride refundRequestId refundRef
+      let creditedAccounts = (.toAccountId) <$> credits
+      pure $ max 0 (entriesTotal credits - entriesTotal [e | e <- refunds, e.fromAccountId `elem` creditedAccounts])
+
+postedEntries :: Ride -> [Text] -> Flow [LE.LedgerEntry]
+postedEntries ride refs = do
+  entries <- concat <$> mapM (`LedgerSvc.getEntriesByReference` ride.bookingId.getId) refs
+  let reversedIds = mapMaybe (.reversalOf) entries
+  pure [e | e <- entries, e.status == LE.SETTLED, isNothing e.reversalOf, e.id `notElem` reversedIds]
+
+priorRefundLegs :: Ride -> Text -> Text -> Flow [LE.LedgerEntry]
+priorRefundLegs ride refundRequestId ref =
+  filter (\e -> e.status /= LE.VOIDED && e.entityReferenceId /= Just refundRequestId) <$> LedgerSvc.getEntriesByReference ref ride.bookingId.getId
+
+entriesTotal :: [LE.LedgerEntry] -> HighPrecMoney
+entriesTotal = sum . map (.amount)
+
+marketTaxRegime :: Bool -> Tax.Regime
+marketTaxRegime isVat = if isVat then Tax.VAT else Tax.GST
+
+driverCancellationShare :: RefundTotals -> RefundLedgerComponent -> RefundLedgerComponent
+driverCancellationShare totals comp
+  | comp.component == CANCELLATION_FEE = comp {fareAmount = min comp.fareAmount (fst totals.cancellationCredit), taxAmount = min comp.taxAmount (snd totals.cancellationCredit)}
+  | otherwise = comp
+
+cancellationCommissionSlice :: RefundTotals -> HighPrecMoney -> RefundLedgerComponent -> HighPrecMoney
+cancellationCommissionSlice totals commissionGross driverComp =
+  let creditBase = fst totals.cancellationCredit
+   in if creditBase > 0 then commissionGross * driverComp.fareAmount / creditBase else 0
+
+refundLegs :: Bool -> (HighPrecMoney, HighPrecMoney) -> (HighPrecMoney, HighPrecMoney) -> Bool -> RefundTotals -> RefundLedgerReq -> [(AccountRole, AccountRole, HighPrecMoney, Text)]
+refundLegs deductFromDriver rideCommission cancellationCommissionGross isVatMarket totals req =
   concatMap componentLegs (fromMaybe [] req.refundComponents)
   where
-    commission = fromMaybe 0 ride.commission
-    rideFareTotal = fromMaybe 0 req.rideFareComponentTotal
-    cancellationTotal = fromMaybe 0 req.cancellationComponentTotal
     -- Taxes return to where they sat forward: driver in VAT markets, government in GST.
-    cancelTaxDest = if isVatMarket then OwnerLiability else GovtIndirect
-    benefitTaxSource = if isVatMarket then SellerExpense else GovtIndirect
+    remittedTaxSource = if isVatMarket then OwnerLiability else GovtIndirect
     -- Full precision, no rounding: legs must sum to the component exactly and a full refund must
     -- claw back exactly the charged commission (the commission aggregate nets to zero).
-    rideFareLegs comp baseRef vatRef =
-      -- ride-fare prorates by BASE (base/base); cancellation below prorates by GROSS (gross/gross)
-      let slice = if rideFareTotal > 0 then commission * comp.fareAmount / rideFareTotal else 0
-          (sliceBase, sliceVat) = Wallet.splitGrossByVatPct mbCommissionVatPct slice
-       in [ (OwnerLiability, BuyerExternal, comp.fareAmount - slice, baseRef),
-            (OwnerLiability, BuyerExternal, comp.vatAmount, vatRef),
-            (SellerExpense, BuyerExternal, sliceBase, Wallet.walletReferenceRideFareRefundCommission)
-          ]
-            <> [(SellerExpense, BuyerExternal, sliceVat, Wallet.walletReferenceRideFareRefundCommissionVAT) | sliceVat > 0]
-    -- Three buckets funded the fee (driver net share, charged commission, overdue benefit); each
-    -- returns the same fraction of the refunded gross, so a full refund zeroes every bucket.
-    cancellationFeeLegs comp baseRef vatRef =
-      let prorate amt = if cancellationTotal > 0 then amt * (comp.fareAmount + comp.vatAmount) / cancellationTotal else 0
-          commissionSlice = prorate cancellationCommissionGross
-          benefitSlice = prorate overdueBenefit
-          benefitTaxSlice = prorate overdueBenefitTax
-          (sliceBase, sliceVat) = Wallet.splitGrossByVatPct mbCommissionVatPct commissionSlice
-       in [ (OwnerLiability, BuyerExternal, comp.fareAmount - benefitSlice - commissionSlice, baseRef),
-            (cancelTaxDest, BuyerExternal, comp.vatAmount - benefitTaxSlice, vatRef)
-          ]
-            <> [(SellerExpense, BuyerExternal, sliceBase, Wallet.walletReferenceCancellationRefundCommission) | sliceBase > 0]
-            <> [(SellerExpense, BuyerExternal, sliceVat, Wallet.walletReferenceCancellationRefundCommissionVAT) | sliceVat > 0]
-            <> [(SellerExpense, BuyerExternal, benefitSlice, Wallet.walletReferenceCancellationOverdueBenefitRefund) | benefitSlice > 0]
-            <> [(benefitTaxSource, BuyerExternal, benefitTaxSlice, Wallet.walletReferenceCancellationOverdueBenefitRefundTax) | benefitTaxSlice > 0]
-    driverOnlyLegs comp baseRef vatRef =
-      [ (OwnerLiability, BuyerExternal, comp.fareAmount, baseRef),
-        (OwnerLiability, BuyerExternal, comp.vatAmount, vatRef)
+    taxRegime = marketTaxRegime isVatMarket
+    driverOnlyLegs taxSource base tax baseRef vatRef =
+      [ (OwnerLiability, BuyerExternal, base, baseRef),
+        (taxSource, BuyerExternal, tax, vatRef)
       ]
-    componentLegs comp =
-      let (baseRef, vatRef) = refundRefTypesForComponent comp.component
-       in if not deductFromDriver
-            then -- platform absorbs the whole component
-
-              [ (SellerExpense, BuyerExternal, comp.fareAmount, baseRef),
-                (SellerExpense, BuyerExternal, comp.vatAmount, vatRef)
+    platformLegs legs = [(source, BuyerExternal, amount, ref) | (source, amount, ref) <- legs, amount > 0]
+    platformToDriverRebateLegs legs = [(SellerExpense, OwnerLiability, amount, ref) | (amount, ref) <- legs, amount > 0]
+    rideFareLegs comp baseRef vatRef =
+      let sliceBase = fst rideCommission * comp.refundShare
+          sliceVat = snd rideCommission * comp.refundShare
+       in driverOnlyLegs remittedTaxSource comp.fareAmount comp.taxAmount baseRef vatRef
+            <> filter (\(_, _, amount, _) -> amount > 0) [(OwnerLiability, BuyerExternal, totals.discountSubsidy * comp.refundShare, Wallet.walletReferenceDiscountsRefund)]
+            <> platformToDriverRebateLegs
+              [ (sliceBase, Wallet.walletReferenceRideFareRefundCommission),
+                (sliceVat, Wallet.walletReferenceRideFareRefundCommissionTax taxRegime)
               ]
+    cancellationFeeLegs comp baseRef vatRef =
+      let driverComp = driverCancellationShare totals comp
+          (sliceBase, sliceVat) = splitByPostedTax cancellationCommissionGross (cancellationCommissionSlice totals (fst cancellationCommissionGross) driverComp)
+       in filter (\(_, _, amount, _) -> amount > 0) (driverOnlyLegs remittedTaxSource driverComp.fareAmount driverComp.taxAmount baseRef vatRef)
+            <> platformLegs [(SellerExpense, comp.fareAmount - driverComp.fareAmount, baseRef), (SellerExpense, comp.taxAmount - driverComp.taxAmount, vatRef)]
+            <> platformToDriverRebateLegs
+              [ (sliceBase, Wallet.walletReferenceCancellationRefundCommission),
+                (sliceVat, Wallet.walletReferenceCancellationRefundCommissionTax taxRegime)
+              ]
+    componentLegs comp =
+      let (baseRef, vatRef) = refundRefTypesForComponent isVatMarket comp.component
+       in if not deductFromDriver
+            then platformLegs [(SellerExpense, comp.fareAmount, baseRef), (SellerExpense, comp.taxAmount, vatRef)]
             else case comp.component of
               RIDE_FARE -> rideFareLegs comp baseRef vatRef
               CANCELLATION_FEE -> cancellationFeeLegs comp baseRef vatRef
-              TOLL -> driverOnlyLegs comp baseRef vatRef
-              PARKING -> driverOnlyLegs comp baseRef vatRef
-              -- The driver was debited the gateway fee at ride end, so refunding
-              -- it to the rider reverses that debit, exactly like toll/parking.
-              PAYMENT_CHARGE -> driverOnlyLegs comp baseRef vatRef
+              _ -> driverOnlyLegs OwnerLiability comp.fareAmount comp.taxAmount baseRef vatRef
+
+data RefundTotals = RefundTotals
+  { discountSubsidy :: HighPrecMoney,
+    cancellationCredit :: (HighPrecMoney, HighPrecMoney)
+  }
 
 -- | (base refType, VAT refType) for a refunded component — exhaustive over the enum.
-refundRefTypesForComponent :: RefundFareComponent -> (Text, Text)
-refundRefTypesForComponent fc = case fc of
-  RIDE_FARE -> (Wallet.walletReferenceRideFareRefund, Wallet.walletReferenceRideFareRefundVAT)
-  TOLL -> (Wallet.walletReferenceTollRefund, Wallet.walletReferenceTollRefundVAT)
-  PARKING -> (Wallet.walletReferenceParkingRefund, Wallet.walletReferenceParkingRefundVAT)
-  CANCELLATION_FEE -> (Wallet.walletReferenceCancellationFeeRefund, Wallet.walletReferenceCancellationFeeRefundVAT)
-  PAYMENT_CHARGE -> (Wallet.walletReferencePaymentChargeRefund, Wallet.walletReferencePaymentChargeRefundVAT)
+refundRefTypesForComponent :: Bool -> RefundFareComponent -> (Text, Text)
+refundRefTypesForComponent isVat fc = case fc of
+  RIDE_FARE -> (Wallet.walletReferenceRideFareRefund, Wallet.walletReferenceRideFareRefundTax taxRegime)
+  TOLL -> (Wallet.walletReferenceTollRefund, Wallet.walletReferenceTollRefundTax taxRegime)
+  PARKING -> (Wallet.walletReferenceParkingRefund, Wallet.walletReferenceParkingRefundTax taxRegime)
+  CANCELLATION_FEE -> (Wallet.walletReferenceCancellationFeeRefund, Wallet.walletReferenceCancellationFeeRefundTax taxRegime)
+  where
+    taxRegime = marketTaxRegime isVat
 
 -- | The legs of one refund request. Every entry here is a leg: BPP refund legs are real debits
 --   against the driver or the platform, so nothing reverses them (the zero-out is BAP-only).
@@ -243,41 +273,40 @@ getRefundRequestLegs = LedgerSvc.getEntriesByEntityReference LE.RefundRequest
 refundLedgerLockKey :: Text -> Text
 refundLedgerLockKey refundRequestId = "refundLedger:" <> refundRequestId
 
--- | One BPP (fleet/driver-visible) refund invoice per refund request — no void-prior, no cumulation.
---   Per-component negative line items (Fare + inline Tax via a shared groupId); issuedTo follows the
---   ride's CUSTOMER copy so it surfaces on the dashboard Refunds tab. Caller gates against re-fires.
 createRefundInvoice ::
   FinanceCtx ->
+  Ride ->
   DBooking.Booking ->
-  Text -> -- refundsRequestId
-  [RefundLedgerComponent] -> -- per-component split (always present; caller guarantees it)
+  Text ->
+  [RefundLedgerComponent] ->
   Flow ()
-createRefundInvoice ctx booking refundsRequestId comps = do
+createRefundInvoice ctx ride booking refundsRequestId comps = do
   let referenceId = ctx.referenceId -- booking.id
       lineItems = concatMap mkRefundInvoiceLineItems comps
-      anyVat = any (\c -> c.vatAmount > 0) comps
-  -- Parent = the ride's CUSTOMER invoice (keyed by bookingId); Nothing if none found.
-  mbParentRideInvoice <-
-    listToMaybe
-      <$> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId (Just BeckInvoice.Ride) (Just CUSTOMER) [FInvoice.Draft, FInvoice.Issued, FInvoice.Paid] (Just 1) (Just 0)
+      anyVat = any (\c -> c.taxAmount > 0) comps
+      issuedToType = CUSTOMER
+      parentInvoiceType = if booking.status == DBooking.CANCELLED then BeckInvoice.RideCancellation else BeckInvoice.Ride
+  mbParentInvoice <- listToMaybe <$> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId (Just parentInvoiceType) (Just CUSTOMER) [FInvoice.Draft, FInvoice.Issued, FInvoice.Paid] (Just 1) (Just 0)
   createRes <-
     InvoiceSvc.createInvoice
       InvoiceI.InvoiceInput
         { invoiceType = BeckInvoice.Refund,
           entityReferenceId = Just refundsRequestId,
-          referenceInvoiceNumber = (\inv -> inv.invoiceNumber) <$> mbParentRideInvoice,
-          issuedToType = CUSTOMER,
+          referenceInvoiceNumber = (.invoiceNumber) <$> mbParentInvoice,
+          issuedToType = issuedToType,
           issuedToId = maybe "" (.getId) booking.riderId,
           issuedToName = booking.riderName,
           issuedToAddress = booking.fromLocation.address.fullAddress,
           issuedByType = "BUYER",
-          issuedById = ctx.merchantId,
+          issuedById = fromMaybe ride.driverId.getId ctx.supplierId,
           issuedByName = ctx.merchantName,
           issuedByAddress = ctx.issuedByAddress,
           supplierName = ctx.supplierName,
-          supplierAddress = ctx.issuedByAddress,
+          supplierAddress =
+            (mbParentInvoice >>= (.supplierAddress))
+              <|> (if anyVat then ctx.supplierAddress <|> ctx.issuedByAddress else ctx.supplierAddress),
           supplierGSTIN = ctx.supplierGSTIN,
-          supplierTaxNo = Nothing,
+          supplierTaxNo = if anyVat then ctx.supplierVatNumber else ctx.supplierGSTIN,
           supplierId = ctx.supplierId,
           merchantGstin = ctx.merchantGstin,
           referenceId = Just referenceId,
@@ -298,15 +327,15 @@ createRefundInvoice ctx booking refundsRequestId comps = do
           merchantShortId = fromMaybe ctx.merchantId ctx.merchantShortId,
           isVat = anyVat,
           issuedToTaxNo = Nothing,
-          issuedByTaxNo = Nothing,
+          issuedByTaxNo = if anyVat then ctx.merchantVatNumber else ctx.merchantGstin,
           paymentMode = Nothing
         }
       []
   case createRes of
-    Left err -> logError $ "createRefundInvoice: failed to create BPP refund invoice for booking " <> referenceId <> ": " <> show err
+    Left err -> logError $ "createRefundInvoice: failed to create BPP " <> show issuedToType <> " refund invoice for booking " <> referenceId <> ": " <> show err
     Right newInv -> do
       InvoiceSvc.updateInvoiceStatus newInv.id FInvoice.Paid
-      logInfo $ "createRefundInvoice: created BPP refund invoice " <> newInv.id.getId <> " for booking " <> referenceId <> " refundRequest " <> refundsRequestId
+      logInfo $ "createRefundInvoice: created BPP " <> show issuedToType <> " refund invoice " <> newInv.id.getId <> " for booking " <> referenceId <> " refundRequest " <> refundsRequestId
 
 -- | Per-component BPP refund invoice lines (negative Fare + inline Tax, shared groupId).
 --   Ride fare and cancellation fee are regular taxable lines; toll/parking are flagged
@@ -314,12 +343,12 @@ createRefundInvoice ctx booking refundsRequestId comps = do
 mkRefundInvoiceLineItems :: RefundLedgerComponent -> [InvoiceI.InvoiceLineItem]
 mkRefundInvoiceLineItems c =
   let (fareDesc, fareType, taxDesc, taxType, gId) = refundInvoiceLineMeta c.component
-      isExt = case c.component of RIDE_FARE -> False; CANCELLATION_FEE -> False; _ -> True
+      isExt = c.component `elem` [TOLL, PARKING]
       mkNeg desc dtype amt typ =
         if amt > 0
           then Just InvoiceI.InvoiceLineItem {description = desc, descriptionType = Just dtype, quantity = 1, unitPrice = negate amt, lineTotal = negate amt, isExternalCharge = isExt, groupId = Just gId, itemType = Just typ}
           else Nothing
-   in catMaybes [mkNeg fareDesc fareType c.fareAmount InvoiceI.Fare, mkNeg taxDesc taxType c.vatAmount InvoiceI.Tax]
+   in catMaybes [mkNeg fareDesc fareType c.fareAmount InvoiceI.Fare, mkNeg taxDesc taxType c.taxAmount InvoiceI.Tax]
 
 refundInvoiceLineMeta :: RefundFareComponent -> (Text, InvoiceI.LineItemDescription, Text, InvoiceI.LineItemDescription, Text)
 refundInvoiceLineMeta fc = case fc of
@@ -327,23 +356,20 @@ refundInvoiceLineMeta fc = case fc of
   TOLL -> ("Toll Refund", InvoiceI.TollRefund, "Toll Refund VAT", InvoiceI.TollRefundTax, "g-refund-toll")
   PARKING -> ("Parking Refund", InvoiceI.ParkingRefund, "Parking Refund VAT", InvoiceI.ParkingRefundTax, "g-refund-parking")
   CANCELLATION_FEE -> ("Cancellation Fee Refund", InvoiceI.CancellationFeeRefund, "Cancellation Fee Refund VAT", InvoiceI.CancellationFeeRefundTax, "g-refund-cancellation")
-  PAYMENT_CHARGE -> ("Payment Charge Refund", InvoiceI.PaymentChargeRefund, "Payment Charge Refund VAT", InvoiceI.PaymentChargeRefundTax, "g-refund-payment")
 
 -- | On a driver-deducted refund, record the returned commission slice(s) — ride fare and/or
 --   cancellation fee — as a NEGATIVE Commission invoice, left Draft so the commission-aggregation
 --   scheduler nets it in. A record, not a second cash movement (the cash is the *RefundCommission
 --   ledger legs). Same operands as refundLegs' slices, so invoice and legs agree to the last digit.
-createCommissionRefundInvoice :: FinanceCtx -> RefundLedgerReq -> Ride -> DBooking.Booking -> DTC.TransporterConfig -> HighPrecMoney -> Flow ()
-createCommissionRefundInvoice ctx req ride booking transporterConfig cancellationCommissionGross = do
-  let commission = fromMaybe 0 ride.commission
-      rideFareTotal = fromMaybe 0 req.rideFareComponentTotal
-      cancellationTotal = fromMaybe 0 req.cancellationComponentTotal
-      refundedFor p f = maybe 0 (sum . map f . filter (\c -> c.component == p)) req.refundComponents
-      commissionSlice = if rideFareTotal > 0 then commission * refundedFor RIDE_FARE (.fareAmount) / rideFareTotal else 0
-      cancellationSlice = if cancellationTotal > 0 then cancellationCommissionGross * refundedFor CANCELLATION_FEE (\c -> c.fareAmount + c.vatAmount) / cancellationTotal else 0
-      splitPct = Wallet.splitGrossByVatPct transporterConfig.taxConfig.commissionVatPercentage
-      (commissionSliceBase, commissionSliceVat) = splitPct commissionSlice
-      (cancellationSliceBase, cancellationSliceVat) = splitPct cancellationSlice
+createCommissionRefundInvoice :: FinanceCtx -> RefundLedgerReq -> RefundTotals -> Ride -> DBooking.Booking -> (HighPrecMoney, HighPrecMoney) -> (HighPrecMoney, HighPrecMoney) -> Flow ()
+createCommissionRefundInvoice ctx req totals ride booking rideCommission cancellationCommissionGross = do
+  let refundedFor p f = maybe 0 (sum . map f . filter (\c -> c.component == p)) req.refundComponents
+      rideFareShare = refundedFor RIDE_FARE (.refundShare)
+      commissionSliceBase = fst rideCommission * rideFareShare
+      commissionSliceVat = snd rideCommission * rideFareShare
+      commissionSlice = commissionSliceBase + commissionSliceVat
+      cancellationSlice = refundedFor CANCELLATION_FEE (cancellationCommissionSlice totals (fst cancellationCommissionGross) . driverCancellationShare totals)
+      (cancellationSliceBase, cancellationSliceVat) = splitByPostedTax cancellationCommissionGross cancellationSlice
   when (commissionSlice > 0 || cancellationSlice > 0) $ do
     let issuedToType' = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER
         issuedToId' = maybe ride.driverId.getId (.getId) ride.fleetOwnerId
@@ -362,27 +388,30 @@ createCommissionRefundInvoice ctx req ride booking transporterConfig cancellatio
     -- by refundRequestId, so they don't collide here); Nothing if none found.
     mbParentCommissionInvoice <-
       listToMaybe <$> QFinanceInvoiceExtra.findByReferenceIdWithOptions ride.bookingId.getId (Just BeckInvoice.Commission) Nothing [FInvoice.Draft, FInvoice.Issued, FInvoice.Paid] (Just 1) (Just 0)
+    (partyName, partyAddress) <- Wallet.driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
+    let commissionIsVat = fromMaybe False booking.fareParams.isVatTaxType
     createRes <-
       InvoiceSvc.createInvoice
         InvoiceI.InvoiceInput
-          { invoiceType = BeckInvoice.Commission,
-            entityReferenceId = Nothing,
+          { invoiceType = BeckInvoice.CommissionRefund,
+            entityReferenceId = Just req.refundRequestId,
             referenceInvoiceNumber = (\inv -> inv.invoiceNumber) <$> mbParentCommissionInvoice,
             issuedToType = issuedToType',
             issuedToId = issuedToId',
-            issuedToName = Nothing,
-            issuedToAddress = Nothing,
+            issuedToName = partyName,
+            issuedToAddress = partyAddress,
             issuedByType = "BUYER",
             issuedById = ctx.merchantId,
             issuedByName = ctx.merchantName,
             issuedByAddress = ctx.issuedByAddress,
             supplierName = ctx.supplierName,
-            supplierAddress = ctx.issuedByAddress,
+            -- Mirror the parent commission invoice so both documents name the same supplier address.
+            supplierAddress = (mbParentCommissionInvoice >>= (.supplierAddress)) <|> ctx.issuedByAddress,
             supplierGSTIN = ctx.supplierGSTIN,
-            supplierTaxNo = Nothing,
+            supplierTaxNo = if commissionIsVat then ctx.supplierVatNumber else ctx.supplierGSTIN,
             supplierId = ctx.supplierId,
             merchantGstin = ctx.merchantGstin,
-            referenceId = Just req.refundRequestId,
+            referenceId = Just booking.id.getId,
             gstinOfParty = Nothing,
             panOfParty = Nothing,
             panType = Nothing,
@@ -398,9 +427,9 @@ createCommissionRefundInvoice ctx req ride booking transporterConfig cancellatio
             merchantId = ctx.merchantId,
             merchantOperatingCityId = ctx.merchantOpCityId,
             merchantShortId = fromMaybe ctx.merchantId ctx.merchantShortId,
-            isVat = fromMaybe False booking.fareParams.isVatTaxType,
+            isVat = commissionIsVat,
             issuedToTaxNo = Nothing,
-            issuedByTaxNo = Nothing,
+            issuedByTaxNo = if commissionIsVat then ctx.merchantVatNumber else ctx.merchantGstin,
             paymentMode = Nothing
           }
         []

@@ -70,6 +70,7 @@ Plan:
     validityInDays : Maybe Int
     isFleetOwnerPlan : Maybe Bool
     allowStrikeOff: Bool
+    waivesSpecialRideCharges : Maybe Bool
     productOwnershipAmount : HighPrecMoney
     originalRegistrationAmount : Maybe HighPrecMoney
     airportRideSubscription : Maybe HighPrecMoney
@@ -169,6 +170,7 @@ Plan:
     eligibleForCoinDiscount: "true"
     serviceName: "'YATRI_SUBSCRIPTION'"
     basedOnEntity: "'RIDE'"
+    waivesSpecialRideCharges: "false"
 
   fromTType:
     vehicleCategory: Storage.Queries.Transformers.Plan.getCategoryFromSubscriptionConfig vehicleCategory merchantOpCityId serviceName|EM

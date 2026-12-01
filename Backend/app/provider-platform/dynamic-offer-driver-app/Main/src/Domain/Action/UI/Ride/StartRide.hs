@@ -32,16 +32,20 @@ import qualified Domain.Action.UI.Ride.StartRide.Internal as SInternal
 import qualified Domain.Types as DTC
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.DriverInformation as DDI
+import qualified Domain.Types.DriverQuote as Fields
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
+import qualified Domain.Types.SearchRequest as Fields
 import qualified Domain.Types.TransporterConfig as DTConf
 import Domain.Types.Trip
 import qualified Domain.Types.VehicleVariant as Veh
 import Environment (Flow)
+import qualified Environment as Fields
 import qualified EulerHS.Language as L
 import EulerHS.Prelude
 import Kernel.Beam.Types (TxnIdKey (..))
@@ -50,7 +54,6 @@ import Kernel.External.Maps.HasCoordinates
 import Kernel.External.Maps.Types
 import Kernel.External.Types (SchedulerFlow, ServiceFlow)
 import Kernel.Prelude (roundToIntegral)
-import qualified Kernel.Storage.Clickhouse.Config as CH
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Tools.Metrics.CoreMetrics
@@ -62,6 +65,8 @@ import Kernel.Utils.DatastoreLatencyCalculator
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimit)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import qualified Lib.LocationUpdates as LocUpd
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PayoutRequest as DPR
@@ -78,6 +83,7 @@ import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.FarePolicy as SFP
+import SharedLogic.Finance.PostActions (PostActionsEnv)
 import qualified SharedLogic.IffcoTokioInsurance as IffcoInsurance
 import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.Ride (calculateEstimatedEndTimeRange, getPayoutDetailsForRide, isKaaliPeeliBooking, validateRideLocation)
@@ -86,6 +92,7 @@ import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.SearchTryLocker as CS
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import SharedLogic.Subscription.BillingModel (isExemptFromPostpaidDuesFlag)
+import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -100,6 +107,7 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.ScheduledPayout as QSP
 import qualified Storage.Queries.SearchRequest as QSR
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics.ARDUBPPMetrics as TMetrics
 import qualified Tools.Notifications as Notify
 
@@ -148,7 +156,16 @@ buildStartRideHandle merchantId merchantOpCityId rideId = do
 type StartRideFlow m r = (MonadThrow m, Log m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, MonadTime m, CoreMetrics m, MonadReader r m, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool, LT.HasLocationService m r, ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int], Redis.HedisLTSFlowEnv r, TMetrics.HasBPPMetrics m r)
 
 driverStartRide ::
-  (StartRideFlow m r, SchedulerFlow r, HasShortDurationRetryCfg r c, HasField "serviceClickhouseCfg" r CH.ClickhouseCfg, HasField "serviceClickhouseEnv" r CH.ClickhouseEnv, HasField "blackListedJobs" r [Text], HasField "activeDriversListKeyShards" r Int, Finance.HasActorInfo m r) =>
+  ( StartRideFlow m r,
+    SchedulerFlow r,
+    HasShortDurationRetryCfg r c,
+    PostActionsEnv r,
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
+    HasField "blackListedJobs" r [Text],
+    HasField "activeDriversListKeyShards" r Int,
+    Finance.HasActorInfo m r
+  ) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   DriverStartRideReq ->
@@ -159,7 +176,16 @@ driverStartRide handle rideId req =
     pure result
 
 dashboardStartRide ::
-  (StartRideFlow m r, SchedulerFlow r, HasShortDurationRetryCfg r c, HasField "serviceClickhouseCfg" r CH.ClickhouseCfg, HasField "serviceClickhouseEnv" r CH.ClickhouseEnv, HasField "blackListedJobs" r [Text], HasField "activeDriversListKeyShards" r Int, Finance.HasActorInfo m r) =>
+  ( StartRideFlow m r,
+    SchedulerFlow r,
+    HasShortDurationRetryCfg r c,
+    PostActionsEnv r,
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
+    HasField "blackListedJobs" r [Text],
+    HasField "activeDriversListKeyShards" r Int,
+    Finance.HasActorInfo m r
+  ) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   DashboardStartRideReq ->
@@ -170,7 +196,17 @@ dashboardStartRide handle rideId req =
     $ DashboardReq req
 
 startRide ::
-  (StartRideFlow m r, SchedulerFlow r, HasShortDurationRetryCfg r c, Redis.HedisLTSFlowEnv r, HasField "serviceClickhouseCfg" r CH.ClickhouseCfg, HasField "serviceClickhouseEnv" r CH.ClickhouseEnv, HasField "blackListedJobs" r [Text], HasField "activeDriversListKeyShards" r Int, Finance.HasActorInfo m r) =>
+  ( StartRideFlow m r,
+    SchedulerFlow r,
+    HasShortDurationRetryCfg r c,
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r,
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
+    HasField "blackListedJobs" r [Text],
+    HasField "activeDriversListKeyShards" r Int,
+    Finance.HasActorInfo m r
+  ) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   StartRideReq ->
@@ -190,7 +226,17 @@ startRide handle rideId req = withLogTag ("rideId-" <> rideId.getId) $ do
     mkLockKey = "StartTransaction:RID:-" <> rideId.getId
 
 startRideHandler ::
-  (StartRideFlow m r, SchedulerFlow r, HasShortDurationRetryCfg r c, Redis.HedisLTSFlowEnv r, HasField "serviceClickhouseCfg" r CH.ClickhouseCfg, HasField "serviceClickhouseEnv" r CH.ClickhouseEnv, HasField "blackListedJobs" r [Text], HasField "activeDriversListKeyShards" r Int, Finance.HasActorInfo m r) =>
+  ( StartRideFlow m r,
+    SchedulerFlow r,
+    HasShortDurationRetryCfg r c,
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r,
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
+    HasField "blackListedJobs" r [Text],
+    HasField "activeDriversListKeyShards" r Int,
+    Finance.HasActorInfo m r
+  ) =>
   ServiceHandle m ->
   Id DRide.Ride ->
   StartRideReq ->
@@ -296,7 +342,8 @@ startRideHandler ServiceHandle {..} rideId req = do
         let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
         TMetrics.incrementRideStartedCount merchantLabel cityLabel (show booking.vehicleServiceTier) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) pickupZone dropZone
       -- Schedule payout for special zone rides if enabled
-      let paymentInstrument = fromMaybe DMPM.Cash booking.paymentInstrument
+      -- Online pays out as UPI did before it existed.
+      let paymentInstrument = DMPM.bookablePaymentInstrument $ fromMaybe DMPM.Cash booking.paymentInstrument
       when
         ( booking.isDashboardRequest
             && isRideOtpTrip booking.tripCategory
@@ -311,9 +358,9 @@ startRideHandler ServiceHandle {..} rideId req = do
             when (isNothing existingPayout && isNothing existingScheduledPayout) $ do
               mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
               commission <- FC.calculateCommission booking.fareParams mbFarePolicy
-              cancellationCommission <- FC.calculateCancellationCommission booking.fareParams mbFarePolicy
+              let cancellationDuesCommission = FC.calculateCancellationDuesCommission booking.cancellationDuesCommission booking.fareParams
               -- The payout base is the fare minus every commission the platform takes: ride AND cancellation.
-              let totalCommission = fromMaybe 0 commission + fromMaybe 0 cancellationCommission
+              let totalCommission = fromMaybe 0 commission + fromMaybe 0 cancellationDuesCommission
                   payoutAmountBase = if totalCommission > 0 then booking.estimatedFare - totalCommission else booking.estimatedFare
                   payoutAmount =
                     toHighPrecMoney

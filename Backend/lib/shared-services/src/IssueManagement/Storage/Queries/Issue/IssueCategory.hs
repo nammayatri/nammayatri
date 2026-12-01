@@ -63,14 +63,12 @@ findByIdAndLanguage (Id issueCategoryId) language = do
   iCategory <- findAllIssueCategoryWithSeCondition [Is BeamIC.id $ Eq issueCategoryId] (Asc BeamIC.priority) Nothing Nothing
   iTranslations <- findAllIssueTranslationWithSeCondition [And [Is BeamIT.language $ Eq language, Is BeamIT.sentence $ In (DomainIC.category <$> iCategory)]]
   let dInfosWithTranslations' = foldl' (getIssueOptionsWithTranslations iTranslations) [] iCategory
-      dInfosWithTranslations = headMaybe dInfosWithTranslations'
+      dInfosWithTranslations = listToMaybe dInfosWithTranslations'
   pure dInfosWithTranslations
   where
     getIssueOptionsWithTranslations iTranslations dInfosWithTranslations iCategory =
       let iTranslations' = filter (\iTranslation -> iTranslation.sentence == iCategory.category) iTranslations
        in dInfosWithTranslations <> if not (null iTranslations') then (\iTranslation'' -> (iCategory, Just iTranslation'')) <$> iTranslations' else [(iCategory, Nothing)]
-
-    headMaybe dInfosWithTranslations' = if null dInfosWithTranslations' then Nothing else Just (head dInfosWithTranslations')
 
 findCategoriesByMinPriority :: BeamFlow m r => Int -> m [IssueCategory]
 findCategoriesByMinPriority priority =
@@ -91,8 +89,8 @@ updateIsActive issueCategoryId isActive = do
     ]
     [Is BeamIC.id $ Eq (getId issueCategoryId)]
 
-findByIGMIssueCategory :: BeamFlow m r => Text -> m (Maybe IssueCategory)
-findByIGMIssueCategory igmCategory = findOneWithKV [Is BeamIC.igmCategory $ Eq $ Just igmCategory]
+findByIGMIssueCategory :: BeamFlow m r => Text -> Id Merchant -> Id MerchantOperatingCity -> m (Maybe IssueCategory)
+findByIGMIssueCategory igmCategory (Id mId) (Id mocId) = findOneWithKV [And [Is BeamIC.igmCategory $ Eq $ Just igmCategory, Is BeamIC.merchantId $ Eq mId, Is BeamIC.merchantOperatingCityId $ Eq mocId]]
 
 findByNameAndMerchantOpCityId :: BeamFlow m r => Text -> Id MerchantOperatingCity -> m (Maybe IssueCategory)
 findByNameAndMerchantOpCityId categoryName merchantOpCityId = findOneWithKV [And [Is BeamIC.category $ Eq categoryName, Is BeamIC.merchantOperatingCityId $ Eq (getId merchantOpCityId)]]

@@ -13,13 +13,12 @@ import qualified Kernel.External.Types as Language
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
-import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Yudhishthira.Tools.Utils as LYTU
-import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
+import qualified Lib.Yudhishthira.Types as Fields
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.Queries.MessageDictionary as QMD
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
-import qualified Storage.Queries.TranslationsExtra as QTranslation
 import Tools.Error
 
 getRideGetCancellationReasons ::
@@ -63,10 +62,9 @@ getRideGetCancellationReasons (mbDriverId, _merchantId, _merchantOpCityId) rideI
 
   -- For each message key, look up the translation in driver's language (falls back to ENGLISH)
   forM visibleEntries $ \entry -> do
-    mbTranslation <- getConfig (TranslationDimensions {merchantOperatingCityId = Just merchantOpCityId.getId, messageKey = entry.messageKey, language = Just driverLanguage}) (Just (QTranslation.findByErrorAndLanguage entry.messageKey driverLanguage))
-    let reasonMessage = maybe entry.messageKey (.message) mbTranslation
+    reasonMessage <- CQTranslations.findTranslatedTextByOpsKey (Just merchantOpCityId) driverLanguage entry.messageKey entry.messageKey
     pure $
       API.Types.UI.CancellationReasonLookup.CancellationReasonResp
         { reasonCode = entry.messageKey,
-          reasonMessage = reasonMessage
+          reasonMessage
         }

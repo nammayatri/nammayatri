@@ -103,6 +103,7 @@ import qualified IssueManagement.Domain.Types.Issue.IssueConfig as DIC
 import qualified IssueManagement.Storage.Queries.Issue.IssueConfig as SQIC
 import Kernel.External.Types (Language (ENGLISH))
 import qualified Kernel.Prelude as Prelude
+import qualified Kernel.Storage.InMem as IM
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Error
@@ -113,6 +114,8 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Finance.Invoice.RenderTemplate as FRT
 import qualified Lib.Scheduler.JobStorageType.DB.Queries as QDBJ
 import Lib.Scheduler.Types (AnyJob (..))
+import qualified Lib.Scheduler.Types as Fields
+import qualified Lib.Yudhishthira.Event.KaalChakra.Internal as Fields
 import qualified Lib.Yudhishthira.Event.KaalChakra.JobControl as ChakraJobControl
 import qualified Lib.Yudhishthira.Flow.Dashboard as YudhishthiraFlow
 import qualified Lib.Yudhishthira.SchemaInstances ()
@@ -124,8 +127,10 @@ import qualified Lib.Yudhishthira.Storage.Queries.NammaTagV2 as QNammaTagV2
 import qualified Lib.Yudhishthira.Tools.Utils as LYTU
 import qualified Lib.Yudhishthira.Types
 import qualified Lib.Yudhishthira.Types as LYTU
+import qualified Lib.Yudhishthira.Types.AppDynamicLogicRollout as Fields
 import qualified Lib.Yudhishthira.Types.Common as C
 import qualified Lib.Yudhishthira.Types.KaalChakraJobRun as DKCJR
+import qualified Lib.Yudhishthira.Types.NammaTagTriggerV2 as Fields
 import qualified Lib.Yudhishthira.Types.NammaTagV2
 import qualified Lib.Yudhishthira.TypesTH as YTH
 import qualified SharedLogic.FeedbackForm as FeedbackFormLogic
@@ -181,6 +186,7 @@ import qualified Storage.Queries.UiRiderConfig as SQU
 import Storage.Queries.UiRiderConfigExtra ()
 import qualified Tools.ConfigPilot as TC
 import qualified Tools.DynamicLogic as TDL
+import qualified Tools.Fields as Fields
 
 $(YTH.generateGenericDefault ''DTR.RiderConfig)
 $(YTH.generateGenericDefault ''CumulativeOfferReq)
@@ -188,6 +194,7 @@ $(YTH.generateGenericDefault ''OffersFraudChecksReq)
 $(YTH.generateGenericDefault ''DTP.PayoutConfig)
 $(YTH.generateGenericDefault ''DTRN.RideRelatedNotificationConfig)
 $(YTH.generateGenericDefault ''DTM.MerchantConfig)
+$(YTH.generateGenericDefault ''DTMSUC.MerchantServiceUsageConfig)
 $(YTH.generateGenericDefault ''DTPN.MerchantPushNotification)
 $(YTH.generateGenericDefault ''DFRFS.FRFSConfig)
 $(YTH.generateGenericDefault ''DTBC.BecknConfig)
@@ -242,6 +249,7 @@ instance Default FRT.InvoiceContext where
         hasAdjustments = False,
         issuedToName = Nothing,
         issuedToAddress = Nothing,
+        issuedToGstin = Nothing,
         supplierName = Nothing,
         supplierAddress = Nothing,
         supplierGSTIN = Nothing,
@@ -433,6 +441,11 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       let configWrap = LYTU.Config def' Nothing 1
       logicData :: (LYTU.Config DTM.MerchantConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
       YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DTM.MerchantConfig)) req logicData
+    LYTU.RIDER_CONFIG LYTU.MerchantServiceUsageConfigRider -> do
+      def' <- fromMaybeM (InvalidRequest "MerchantServiceUsageConfig not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DTMSUC.MerchantServiceUsageConfig))
+      let configWrap = LYTU.Config def' Nothing 1
+      logicData :: (LYTU.Config DTMSUC.MerchantServiceUsageConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
+      YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DTMSUC.MerchantServiceUsageConfig)) req logicData
     LYTU.RIDER_CONFIG LYTU.MerchantPushNotificationRider -> do
       def' <- fromMaybeM (InvalidRequest "MerchantPushNotification not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DTPN.MerchantPushNotification))
       let configWrap = LYTU.Config def' Nothing 1
@@ -587,6 +600,7 @@ postNammaTagAppDynamicLogicUpsertLogicRollout merchantShortId opCity rolloutReq 
     LYTU.RIDER_CONFIG cfgType -> do
       TDL.deleteConfigHashKey (cast merchantOperatingCity.id) rolloutObj.domain
       invalidateConfigInMem (TC.toCacheConfigType cfgType)
+      IM.refreshInMem (CADLR.experimentRunningInMemInfix (cast merchantOperatingCity.id) rolloutObj.domain)
       logDebug $ "CP Log: Cleared Cache for " <> show cfgType
     _ -> pure ()
   pure result
@@ -934,6 +948,7 @@ getNammaTagConfigPilotAlwaysOnList merchantShortId opCity domain = do
 
 getNammaTagConfigPilotGetTableData :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> LYTU.ConfigType -> Environment.Flow LYTU.TableDataResp
 getNammaTagConfigPilotGetTableData _merchantShortId _opCity configType = do
+  LYTU.throwIfSensitiveConfigType configType
   merchantOperatingCity <- CQMOC.findByMerchantShortIdAndCity _merchantShortId _opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> _merchantShortId.getShortId <> " ,city: " <> show _opCity)
   merchant <- findMerchantByShortId _merchantShortId
   let merchantOpCityId = merchantOperatingCity.id
@@ -944,6 +959,7 @@ getNammaTagConfigPilotGetTableData _merchantShortId _opCity configType = do
 -- table directly instead of the effective (in-mem + Redis + rollout) value.
 getNammaTagConfigPilotGetTableDataFromDB :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> LYTU.ConfigType -> Environment.Flow LYTU.TableDataResp
 getNammaTagConfigPilotGetTableDataFromDB _merchantShortId _opCity configType = do
+  LYTU.throwIfSensitiveConfigType configType
   merchantOperatingCity <- CQMOC.findByMerchantShortIdAndCity _merchantShortId _opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> _merchantShortId.getShortId <> " ,city: " <> show _opCity)
   merchant <- findMerchantByShortId _merchantShortId
   let merchantOpCityId = merchantOperatingCity.id
@@ -1016,6 +1032,7 @@ postNammaTagConfigPilotGetConfigWithDimensions :: Kernel.Types.Id.ShortId Domain
 postNammaTagConfigPilotGetConfigWithDimensions merchantShortId opCity configType req = do
   unless (configType == req.configType) $
     throwError $ InvalidRequest "configType in the path does not match the request body"
+  LYTU.throwIfSensitiveConfigType configType
   merchantOperatingCity <- CQMOC.findByMerchantShortIdAndCity merchantShortId opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   let mocId = merchantOperatingCity.id.getId
       dims = parseDims req.dimensions
@@ -1212,7 +1229,8 @@ postNammaTagConfigPilotVerify merchantShortId opCity configType req =
         description = req.description,
         shouldUpdateRule = req.shouldUpdateRule,
         verifyOutput = req.verifyOutput,
-        domain = LYTU.RIDER_CONFIG configType
+        domain = LYTU.RIDER_CONFIG configType,
+        settings = Nothing
       }
 
 postNammaTagConfigPilotUpsertLogicRollout :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> LYTU.ConfigType -> LYTU.ConfigPilotRolloutReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess

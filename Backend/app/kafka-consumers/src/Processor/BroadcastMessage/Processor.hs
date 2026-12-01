@@ -20,6 +20,7 @@ where
 import qualified Data.Map as HM
 import "dynamic-offer-driver-app" Domain.Types.Message as Types
 import "dynamic-offer-driver-app" Domain.Types.MessageReport as Types
+import "dynamic-offer-driver-app" Domain.Types.Person as Fields
 import Environment
 import EulerHS.Prelude
 import qualified Kernel.External.Notification.FCM.Types as FCM
@@ -28,14 +29,14 @@ import Kernel.Types.Time
 import Kernel.Utils.Common (withTryCatch)
 import "dynamic-offer-driver-app" Storage.Queries.MessageReport as MRQuery
 import "dynamic-offer-driver-app" Storage.Queries.Person as Person
-import "dynamic-offer-driver-app" Tools.Notifications (sendMessageToDriver)
+import "dynamic-offer-driver-app" Tools.Notifications (prebuiltPushContent, sendMessageToDriver)
 
 broadcastMessage :: Types.MessageDict -> Text -> Flow ()
 broadcastMessage messageDict driverId = do
   mDriver <- Person.findById (Id driverId)
   whenJust mDriver $ \driver -> do
     let message = maybe messageDict.defaultMessage (flip (HM.findWithDefault messageDict.defaultMessage) messageDict.translations . show) driver.language
-    exep <- withTryCatch "sendMessageToDriver" (sendMessageToDriver driver.merchantOperatingCityId FCM.SHOW (Just FCM.HIGH) FCM.NEW_MESSAGE message.title message.shortDescription driver message.id)
+    exep <- withTryCatch "sendMessageToDriver" (sendMessageToDriver driver.merchantOperatingCityId FCM.SHOW (Just FCM.HIGH) FCM.NEW_MESSAGE (prebuiltPushContent message.title message.shortDescription) driver message.id)
     let dStatus = case exep of
           Left _ -> Types.Failed
           Right _ -> Types.Success

@@ -34,6 +34,7 @@ import Kernel.Beam.Types (KafkaConn (..))
 import qualified Kernel.Beam.Types as KBT
 import Kernel.Exit
 import Kernel.External.AadhaarVerification.Gridline.Config
+import Kernel.External.Grid.Types (prepareGridHttpManager)
 import Kernel.External.Insurance.Interface (prepareIffcoTokioHttpManager)
 import Kernel.External.Payout.HdfcCbx.Manager (prepareHdfcCbxHttpManagers)
 import Kernel.External.SharedLogic.HyperVerge.Functions (prepareHyperVergeHttpManager)
@@ -47,7 +48,9 @@ import Kernel.External.Verification.InternalScripts.InternalOCR (prepareInternal
 import Kernel.External.Verification.SafetyPortal.Config (prepareSafetyPortalHttpManager)
 import qualified Kernel.Storage.Beam.MerchantOperatingCity as Beam
 import Kernel.Storage.Esqueleto.Migration (migrateIfNeeded)
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Storage.Queries.SystemConfigs
+import qualified Kernel.Tools.Metrics.CoreMetrics.Types as Fields
 import qualified Kernel.Tools.Metrics.Init as Metrics
 import qualified Kernel.Types.App as App
 import Kernel.Types.Beckn.City (initCityMaps)
@@ -76,7 +79,10 @@ import qualified Storage.CachedQueries.Merchant as Storage
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
 import System.Environment (lookupEnv)
 import Tools.Beam.UtilsTH (HasSchemaName (..), currentSchemaName)
+import qualified Tools.Fields as Fields
 import "utils" Utils.Common.Events as UE
+import qualified "utils" Utils.Common.RateLimit as RL
+import qualified "utils" Utils.Common.RateLimit.Redis as RLR
 
 instance HasSchemaName Beam.MerchantOperatingCityT where
   schemaName _ = T.pack currentSchemaName
@@ -125,8 +131,7 @@ runDynamicOfferDriverApp' appCfg = do
             ConnectionConfigDriver
               { esqDBCfg = appCfg.esqDBCfg,
                 esqDBReplicaCfg = appCfg.esqDBReplicaCfg,
-                hedisClusterCfg = appCfg.hedisClusterCfg,
-                hedisSecondaryClusterCfg = appCfg.hedisSecondaryClusterCfg
+                hedisClusterCfgs = appCfg.hedisClusterCfgs
               }
             appCfg.kvConfigUpdateFrequency
         )
@@ -183,14 +188,26 @@ runDynamicOfferDriverApp' appCfg = do
                 Just (Just 150000, prepareEkatraHttpManager 150000),
                 Just (Just 10000, prepareInternalOCRHttpManager 10000),
                 Just (Just 10000, prepareInternalImageDetectionHttpManager 10000),
-                Just (Just riderClientTimeoutMs, prepareRiderClientHttpManager)
+                Just (Just riderClientTimeoutMs, prepareRiderClientHttpManager),
+                Just (Just 30000, prepareGridHttpManager 30000)
               ]
 
         logInfo ("Runtime created. Starting server at port " <> show (appCfg.port))
         pure flowRt'
     let timeoutMiddleware = UE.timeoutEvent flowRt appEnv (responseLBS status408 [] "") appCfg.incomingAPIResponseTimeout
     proxyManager <- HttpTLS.newTlsManager
-    runSettings settings $ timeoutMiddleware (App.run proxyManager (App.EnvR flowRt' appEnv))
+    rateLimitXffPosition <- RL.lookupClientIpPositionFromRight
+    rateLimitMiddleware <-
+      RL.rateLimitMiddleware
+        RL.RateLimitBackend
+          { fetchConfig = runFlowR flowRt' appEnv . findById,
+            incrWithExpire = \key ttl -> runFlowR flowRt' appEnv . Redis.withNonCriticalRedis $ RLR.incrWithExpireAtomic key ttl,
+            logInfoIO = runFlowR flowRt' appEnv . logInfo,
+            logErrorIO = runFlowR flowRt' appEnv . logError,
+            refreshSeconds = 10,
+            clientIpPositionFromRight = rateLimitXffPosition
+          }
+    runSettings settings $ timeoutMiddleware (rateLimitMiddleware (App.run proxyManager (App.EnvR flowRt' appEnv)))
 
 convertToHashMap :: Map.Map String Http.ManagerSettings -> HashMap.HashMap Text Http.ManagerSettings
 convertToHashMap = HashMap.fromList . map convert . Map.toList

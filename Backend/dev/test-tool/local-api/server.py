@@ -1035,7 +1035,7 @@ def _reach_cache_clear() -> None:
 
 
 def _fetch_machines() -> dict:
-    """The machines hopper's service discovery lists (GET <gateway>/node/list),
+    """The machines hopper's service discovery lists (`hopper list --json`),
     as MachineInfo dicts the frontend can render in a dropdown:
       { "machines": [MachineInfo, …], "myIps": [...] }
     where MachineInfo = {name, role, localIp, overlayIp, bestIp, user, type, usage}
@@ -1043,6 +1043,52 @@ def _fetch_machines() -> dict:
     The logic lives in devbox_core.fleet; this passes the cached reachability probe.
     """
     return _dc_fleet.fetch_machines(reachable=_reachable_cached)
+
+
+HOPPER_INSTALL_CMD = "HOMEBREW_GITHUB_API_TOKEN=$(gh auth token) brew install nammayatri/hopper/hopper"
+
+
+def _hopper_status() -> dict:
+    """What the Remote Stack's Hopper card shows. Dev-Box mode only runs when
+    `connected` is true: the dev-boxes are reached over hopper (tailnet) only.
+      { installed, connected, me: {name, overlayIp} | None,
+        devboxes: [{name, overlayIp, reachable}], install, error }"""
+    if not shutil.which(_dc_fleet.HOPPER):
+        return {"installed": False, "connected": False, "me": None, "devboxes": [],
+                "install": HOPPER_INSTALL_CMD,
+                "error": "hopper is not installed on this machine"}
+    res = _fetch_machines()
+    if res.get("error"):
+        # Installed but `hopper list --json` failed: not joined yet, logged out,
+        # or a hopper too old for --json (the error says which).
+        # fleet's message ends with the install hint, which is noise once installed.
+        err = res["error"].split(": install hopper (")[0]
+        return {"installed": True, "connected": False, "me": None, "devboxes": [],
+                "install": HOPPER_INSTALL_CMD, "error": err}
+    machines = res.get("machines", [])
+    my_ips = set(res.get("myIps") or [])
+    me = next((m for m in machines if m.get("overlayIp") in my_ips), None)
+    return {
+        "installed": True,
+        "connected": True,
+        "me": {"name": me["name"], "overlayIp": me["overlayIp"]} if me else None,
+        "devboxes": [{"name": m["name"], "overlayIp": m.get("overlayIp", ""),
+                      "reachable": bool(m.get("overlayReachable"))}
+                     for m in _dc_fleet.devboxes(machines)],
+        "install": HOPPER_INSTALL_CMD,
+        "error": "",
+    }
+
+
+def hopper_up(body: dict) -> dict:
+    """Run `hopper up` in a PTY session the panel shows, so the Google login link
+    (and a sudo prompt, if hopper asks) appear inside the dashboard."""
+    if not shutil.which(_dc_fleet.HOPPER):
+        return {"error": f"hopper is not installed: {HOPPER_INSTALL_CMD}"}
+    session = _remote_session_make("hopper-up", "localhost")
+    _remote_register(session)
+    return _remote_spawn_pty(session, [_dc_fleet.HOPPER, "up"],
+                             cols=body.get("cols"), rows=body.get("rows"))
 
 
 # ── Devbox auto-assignment ────────────────────────────────────────────────────
@@ -1055,9 +1101,8 @@ def _parse_ram_pct(usage: dict) -> float:
 
 
 NO_DEVBOX_ERROR = (
-    "no dev-box available — the base station lists no dev-box that this machine "
-    "can reach (a dev-box off your subnet needs a VPN address). Start one, join "
-    "the VPN, or run the stack with Run on = Local."
+    "no dev-box available — hopper lists no dev-box that this machine can reach. "
+    "Run `hopper up` (and check `hopper list`), or run the stack with Run on = Local."
 )
 
 
@@ -1199,7 +1244,7 @@ def _devbox_resolve(force_new: bool = False) -> dict:
             if lost_route:
                 return {"error": f"{previous_machine} has no route from this machine any "
                                  f"more, and no other dev-box is reachable either. "
-                                 f"Join the VPN / check the fleet, or run with "
+                                 f"Run `hopper up` / check `hopper list`, or run with "
                                  f"Run on = Local."}
             return {"error": NO_DEVBOX_ERROR}
         machine = _dc_fleet.pick(assignable)
@@ -1260,7 +1305,7 @@ def _devbox_resolve(force_new: bool = False) -> dict:
                    f"(via {route.upper()}) — re-pointed this checkout, workspace and "
                    f"deploy state kept")
     elif repinned and lost_route:
-        message = (f"{previous_machine} is no longer reachable on either its local or VPN "
+        message = (f"{previous_machine} is no longer reachable on either its local or hopper (tailnet) "
                    f"address — re-assigned to the least-loaded reachable dev-box "
                    f"{machine.get('name', '')} ({host} via {route.upper()})")
     elif repinned:
@@ -1291,7 +1336,8 @@ def _devbox_resolve(force_new: bool = False) -> dict:
         "vpnHost": vpn_host,
         "vpnSubnet": vpn_subnet,
         "workspaceUrl": f"http://{host}:{FRONTDESK_PORT}/{dev_id}",
-        # Through hopper's gateway (any network) — rider and driver APIs only.
+        # Through hopper's gateway (any network) — the front desk gives the gateway
+        # rider-app, driver-app, location-tracking and the control centre only.
         # Only when hopper lists the dev-box's public front desk; the gateway
         # 404s otherwise.
         "publicUrl": (_dc_stack.public_base(machine["name"], dev_id)
@@ -3783,6 +3829,16 @@ class LocalApiHandler(BaseHTTPRequestHandler):
         # GET /api/remote/machines  — fetch ServiceDiscovery machine list
         if method == "GET" and path == "/api/remote/machines":
             self._send_json(_fetch_machines())
+            return True
+
+        # GET /api/hopper/status — is hopper installed / joined, which dev-boxes it lists
+        if method == "GET" and path == "/api/hopper/status":
+            self._send_json(_hopper_status())
+            return True
+
+        # POST /api/hopper/up — PTY session running `hopper up` (Google login)
+        if method == "POST" and path == "/api/hopper/up":
+            self._send_json(hopper_up(self._read_json_body() or {}))
             return True
 
         # GET /api/devbox/resolve[?new=1]

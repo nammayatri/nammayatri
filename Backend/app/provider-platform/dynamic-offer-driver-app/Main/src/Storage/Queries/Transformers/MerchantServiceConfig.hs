@@ -1,5 +1,6 @@
 module Storage.Queries.Transformers.MerchantServiceConfig where
 
+import qualified AppAttestation.Domain.Types.Common as AppAttestation
 import ChatCompletion.Interface.Types as CIT
 import ChatCompletion.Types
 import qualified Data.Aeson
@@ -25,8 +26,10 @@ import qualified Kernel.External.Payment.Interface as Payment
 import qualified Kernel.External.Payment.Interface.Juspay as Juspay
 import qualified Kernel.External.Payment.Stripe.Config as Stripe
 import qualified Kernel.External.Payout.Interface as Payout
+import qualified Kernel.External.Payout.Stripe.Config as Fields
 import qualified Kernel.External.Plasma as Plasma
 import qualified Kernel.External.SMS.Interface as Sms
+import qualified Kernel.External.Settlement.Types as Fields
 import Kernel.External.Ticket.Interface.Types as Ticket
 import qualified Kernel.External.Tokenize as Tokenize
 import qualified Kernel.External.Verification.Interface as Verification
@@ -164,6 +167,10 @@ getConfigJSON = \case
     EventTrackingInterface.ClevertapConfig cfg -> toJSON cfg
     EventTrackingInterface.FirebaseAnalyticsConfig cfg -> toJSON cfg
     EventTrackingInterface.BreezeConfig cfg -> toJSON cfg
+  Domain.GridServiceConfig cfg -> toJSON cfg
+  Domain.JuspayPayoutEncryptionServiceConfig cfg -> toJSON cfg
+  Domain.AppAttestationServiceConfig cfg -> toJSON cfg
+  Domain.CaptchaServiceConfig cfg -> toJSON cfg
 
 getServiceName :: Domain.ServiceConfig -> Domain.ServiceName
 getServiceName = \case
@@ -267,6 +274,10 @@ getServiceName = \case
     EventTrackingInterface.ClevertapConfig _ -> Domain.EventTrackingService EventTracking.Clevertap
     EventTrackingInterface.FirebaseAnalyticsConfig _ -> Domain.EventTrackingService EventTracking.FirebaseAnalytics
     EventTrackingInterface.BreezeConfig _ -> Domain.EventTrackingService EventTracking.Breeze
+  Domain.GridServiceConfig _ -> Domain.GridService Domain.Grid
+  Domain.JuspayPayoutEncryptionServiceConfig _ -> Domain.JuspayPayoutEncryptionService
+  Domain.AppAttestationServiceConfig _ -> Domain.AppAttestationService AppAttestation.PlayIntegrity
+  Domain.CaptchaServiceConfig _ -> Domain.CaptchaService AppAttestation.SiteVerify
 
 getPaymentServiceConfigJson :: Payment.PaymentServiceConfig -> Payment.PaymentService
 getPaymentServiceConfigJson = \case
@@ -381,6 +392,10 @@ mkServiceConfig configJSON serviceName = either (\err -> throwError $ InternalEr
   Domain.EventTrackingService EventTracking.Clevertap -> Domain.EventTrackingServiceConfig . EventTrackingInterface.ClevertapConfig <$> eitherValue configJSON
   Domain.EventTrackingService EventTracking.FirebaseAnalytics -> Domain.EventTrackingServiceConfig . EventTrackingInterface.FirebaseAnalyticsConfig <$> eitherValue configJSON
   Domain.EventTrackingService EventTracking.Breeze -> Domain.EventTrackingServiceConfig . EventTrackingInterface.BreezeConfig <$> eitherValue configJSON
+  Domain.GridService Domain.Grid -> Domain.GridServiceConfig <$> eitherValue configJSON
+  Domain.JuspayPayoutEncryptionService -> Domain.JuspayPayoutEncryptionServiceConfig <$> eitherValue configJSON
+  Domain.AppAttestationService AppAttestation.PlayIntegrity -> Domain.AppAttestationServiceConfig <$> eitherValue configJSON
+  Domain.CaptchaService AppAttestation.SiteVerify -> Domain.CaptchaServiceConfig <$> eitherValue configJSON
 
 eitherValue :: FromJSON a => A.Value -> Either Text a
 eitherValue value = case A.fromJSON value of

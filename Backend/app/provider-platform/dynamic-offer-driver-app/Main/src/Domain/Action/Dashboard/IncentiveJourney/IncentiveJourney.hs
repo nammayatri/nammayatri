@@ -6,12 +6,15 @@ module Domain.Action.Dashboard.IncentiveJourney.IncentiveJourney
     getIncentiveJourneyStatsHistory,
     getIncentiveJourneyDriverAssignments,
     postIncentiveJourneyStatsWaiveOff,
+    postIncentiveJourneyStreakEndInspect,
     postIncentiveJourneyCohortCreate,
     getIncentiveJourneyCohortList,
     postIncentiveJourneyCohortJourneyCreate,
+    postIncentiveJourneyCohortJourneyRoll,
     putIncentiveJourneyCohortJourneyUpdate,
     getIncentiveJourneyCohortJourneyList,
     postIncentiveJourneyAssign,
+    postIncentiveJourneyOptIn,
     postIncentiveJourneyUnassign,
     postIncentiveJourneyAssignBulkFromS3,
     getIncentiveJourneyAssignBulkFromS3List,
@@ -28,6 +31,7 @@ import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import Data.Time (Day)
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DTV
 import qualified Domain.Types.VehicleVariant as VecVariant
 import qualified Environment
@@ -43,6 +47,7 @@ import qualified Lib.IncentiveJourney.Common as IJC
 import qualified Lib.IncentiveJourney.Domain.Action.Dashboard.Provider as LibProvider
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Types.BulkAssignUserCohortFromS3 as DBulkAssign
+import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as Fields
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourney as CQJourney
@@ -54,7 +59,10 @@ import SharedLogic.Allocator
   ( AllocatorJobType (..),
     BulkUserCohortMappingUploadJobData (..),
   )
+import qualified SharedLogic.FleetDriverSettings as FDS
 import qualified SharedLogic.IncentiveJourney as SLJourney
+import qualified SharedLogic.IncentiveJourney.CampaignControlsCache as CampaignControlsCache
+import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaignSync
 import qualified SharedLogic.Merchant as SMerchant
 import Storage.Beam.Finance ()
 import Storage.Beam.IncentiveJourney ()
@@ -63,6 +71,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVeh
+import qualified Tools.Fields as Fields
 
 mkHandle :: ServiceHandle Environment.Flow
 mkHandle =
@@ -113,7 +122,8 @@ mkHandle =
                 merchantId = cast p.merchantId,
                 merchantOperatingCityId = cast p.merchantOperatingCityId
               },
-      findAssignmentsByUserId = \personId -> SLJourney.findAssignmentsByUserId (cast personId),
+      findAssignmentsByUserId = SLJourney.findAssignmentsByUserId . cast,
+      findDashboardAssignmentsByUserId = SLJourney.findDashboardAssignmentsByUserId . cast,
       findStatsHistoryByPersonId = \personId dayStart dayEnd mbLimit mbOffset ->
         QStats.findHistoryByPersonIdAndCreatedAtRange personId dayStart dayEnd mbLimit mbOffset,
       findStatsByPersonIdAndPeriodKey = \personId periodKey ->
@@ -139,6 +149,26 @@ mkHandle =
             periodKey
             vehCategory
             Nothing,
+      inspectOrTriggerStreakEnd =
+        Just $ \driverId merchantId merchantOpCityId journey cjm periodKey trigger -> do
+          transporterConfig <-
+            getOneConfig
+              (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
+              Nothing
+              >>= fromMaybeM (InvalidRequest "TransporterConfig not found")
+          mbVehicle <- QVeh.findById (cast driverId)
+          let vehCategory = fmap (VecVariant.castVehicleVariantToVehicleCategory . (.variant)) mbVehicle
+          SLJourney.inspectOrTriggerStreakEndReward
+            (cast driverId)
+            (cast merchantId)
+            (cast merchantOpCityId)
+            transporterConfig
+            journey
+            cjm
+            periodKey
+            trigger
+            vehCategory
+            Nothing,
       waiveRiderMilestone = Nothing,
       putBulkAssignCsv = Just $ \s3Path filePath -> do
         bytes <- liftIO $ BS.readFile filePath
@@ -159,7 +189,13 @@ mkHandle =
                   }
           createJobByTime @_ @'BulkUserCohortMappingUpload (Just (cast merchantId)) (Just (cast merchantOpCityId)) scheduledAt jobData,
       findSpecialLocationNameById = Nothing,
-      loadJourneyMilestones = SLJourney.loadJourneyMilestones
+      loadJourneyMilestones = SLJourney.loadJourneyMilestones,
+      syncCampaignMembership = Just $ \personId mbPayload -> do
+        MgCampaignSync.syncCampaignMembership personId mbPayload
+        FDS.reconcileAutoAssignAfterMgSync personId (fmap (.snapshot) mbPayload),
+      clearCampaignMembership = Just $ \personId cjmId -> do
+        matched <- MgCampaignSync.clearMgOptedInOnDriverInfo personId cjmId
+        when matched $ FDS.onCampaignMembershipCleared (cast personId) (cast cjmId)
     }
 
 getIncentiveJourneyList ::
@@ -228,6 +264,14 @@ postIncentiveJourneyStatsWaiveOff ::
 postIncentiveJourneyStatsWaiveOff merchantShortId opCity =
   LibProvider.postIncentiveJourneyStatsWaiveOff mkHandle (ShortId merchantShortId.getShortId) opCity
 
+postIncentiveJourneyStreakEndInspect ::
+  ShortId DM.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Common.InspectStreakEndRewardReq ->
+  Environment.Flow Common.InspectStreakEndRewardRes
+postIncentiveJourneyStreakEndInspect merchantShortId opCity =
+  LibProvider.postIncentiveJourneyStreakEndInspect mkHandle (ShortId merchantShortId.getShortId) opCity
+
 postIncentiveJourneyCohortCreate ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
@@ -252,16 +296,26 @@ postIncentiveJourneyCohortJourneyCreate ::
   Kernel.Types.Beckn.Context.City ->
   Common.CreateCohortJourneyMappingReq ->
   Environment.Flow Common.CreateCohortJourneyMappingRes
-postIncentiveJourneyCohortJourneyCreate merchantShortId opCity =
-  LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId) opCity
+postIncentiveJourneyCohortJourneyCreate merchantShortId =
+  LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId)
+
+postIncentiveJourneyCohortJourneyRoll ::
+  ShortId DM.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Common.RollCohortJourneyMappingReq ->
+  Environment.Flow Common.RollCohortJourneyMappingRes
+postIncentiveJourneyCohortJourneyRoll merchantShortId =
+  LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId)
 
 putIncentiveJourneyCohortJourneyUpdate ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
   Common.UpdateCohortJourneyMappingReq ->
   Environment.Flow APISuccess
-putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity =
-  LibProvider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId) opCity
+putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity req = do
+  res <- LibProvider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId) opCity req
+  CampaignControlsCache.refreshCampaignControls (cast req.cohortJourneyMappingId)
+  pure res
 
 getIncentiveJourneyCohortJourneyList ::
   ShortId DM.Merchant ->
@@ -274,8 +328,8 @@ getIncentiveJourneyCohortJourneyList ::
   Maybe Bool ->
   Maybe Common.IncentiveJourneyType ->
   Environment.Flow Common.CohortJourneyMappingListRes
-getIncentiveJourneyCohortJourneyList merchantShortId opCity =
-  LibProvider.getIncentiveJourneyCohortJourneyList mkHandle (ShortId merchantShortId.getShortId) opCity
+getIncentiveJourneyCohortJourneyList merchantShortId =
+  LibProvider.getIncentiveJourneyCohortJourneyList mkHandle (ShortId merchantShortId.getShortId)
 
 postIncentiveJourneyAssign ::
   ShortId DM.Merchant ->
@@ -284,6 +338,14 @@ postIncentiveJourneyAssign ::
   Environment.Flow APISuccess
 postIncentiveJourneyAssign merchantShortId opCity =
   LibProvider.postIncentiveJourneyAssign mkHandle (ShortId merchantShortId.getShortId) opCity
+
+postIncentiveJourneyOptIn ::
+  ShortId DM.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Common.OptInIncentiveJourneyReq ->
+  Environment.Flow APISuccess
+postIncentiveJourneyOptIn merchantShortId =
+  LibProvider.postIncentiveJourneyOptIn mkHandle (ShortId merchantShortId.getShortId)
 
 postIncentiveJourneyUnassign ::
   ShortId DM.Merchant ->

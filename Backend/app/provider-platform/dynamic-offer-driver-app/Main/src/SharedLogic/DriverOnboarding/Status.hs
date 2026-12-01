@@ -60,28 +60,39 @@ import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Domain.Action.UI.DriverOnboarding.DriverLicense as DDL
 import qualified Domain.Types.AadhaarCard as DAadhaarCard
+import qualified Domain.Types.BackgroundVerification as Fields
 import Domain.Types.CommonDocumentData (renderCommonDocumentData)
 import qualified Domain.Types.CommonDriverOnboardingDocuments as DCDOD
+import qualified Domain.Types.DigilockerVerification as Fields
 import qualified Domain.Types.DocStatus as DocStatus
 import qualified Domain.Types.DocumentVerificationConfig as DDVC
 import qualified Domain.Types.DocumentVerificationConfig as DVC
+import qualified Domain.Types.DriverBankAccount as Fields
 import qualified Domain.Types.DriverGstin as DGstin
+import qualified Domain.Types.DriverIdentityInfo as Fields
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverLicense as DL
 import qualified Domain.Types.DriverPanCard as DPan
+import qualified Domain.Types.DriverProfileQuestions as Fields
+import qualified Domain.Types.DriverRCAssociation as Fields
+import qualified Domain.Types.DriverSSN as Fields
 import qualified Domain.Types.DriverUdyam as DUdyam
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as FODVC
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.HyperVergeVerification as Fields
+import qualified Domain.Types.Image as Fields
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.OperationHubRequests as DOHR
 import qualified Domain.Types.Person as DP
+import Domain.Types.TranslationKey (translatedTextToText)
+import Domain.Types.TranslationKeys (RcRuleFailure, TranslationKey (..), VerificationMessage (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.VehicleCategory as DVC
 import qualified Domain.Types.VehicleRegistrationCertificate as RC
-import GHC.Records.Extra (HasField)
 import Kernel.Beam.Functions
+import qualified Kernel.External.BackgroundVerification.Checkr.Types as Fields
 import Kernel.External.Encryption
 import Kernel.External.Types (Language, ServiceFlow)
 import qualified Kernel.External.Verification as KEV
@@ -98,12 +109,15 @@ import qualified SharedLogic.DriverOnboarding as SDO
 import qualified SharedLogic.DriverOnboarding.ApprovalComms as ApprovalComms
 import SharedLogic.DriverOnboarding.Common
 import qualified SharedLogic.DriverOnboarding.Digilocker as SDDigilocker
+import SharedLogic.DriverOnboarding.DocumentProtection (dropProcessingAccess, dropVehicleProcessingAccess)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Flow
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.VehicleDocs
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.DocumentVerificationConfig as CQDVC
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -135,6 +149,7 @@ import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Storage.Queries.VehicleRegistrationCertificate as RCQuery
 import qualified Tools.BackgroundVerification as BackgroundVerification
 import Tools.Error (DocumentVerificationConfigError (..))
+import qualified Tools.Fields as Fields
 import qualified Tools.Plasma as TPlasma
 import qualified Tools.Verification as Verification
 
@@ -284,20 +299,20 @@ fetchVehicleDocStatusesForRC rc merchantOperatingCity transporterConfig language
   -- computed by validateRCResponse and persisted in RC.failedRules) in the RC document's verificationMessage,
   -- mirroring the /register/status behaviour (getRCAndStatus). Only messageful callers (skipMessages == False)
   -- get this; the validity-only caller keeps skipping translations.
-  vehicleDocWithReasons <- appendRcFailedRulesToVehicleDoc language rc vehicleDoc
+  vehicleDocWithReasons <- appendRcFailedRulesToVehicleDoc merchantOperatingCity.id language rc vehicleDoc
   pure (vehicleDocWithReasons, allDocumentVerificationConfigs)
 
 -- | Append this RC's @failedRules@ to the RC document's verificationMessage (only when it already has a base
 --   message and is not VALID); every other document is left untouched.
-appendRcFailedRulesToVehicleDoc :: OnboardingFlow m r => Language -> RC.VehicleRegistrationCertificate -> VehicleDocumentItem -> m VehicleDocumentItem
-appendRcFailedRulesToVehicleDoc language rc vehicleDoc
+appendRcFailedRulesToVehicleDoc :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> Language -> RC.VehicleRegistrationCertificate -> VehicleDocumentItem -> m VehicleDocumentItem
+appendRcFailedRulesToVehicleDoc merchantOpCityId language rc vehicleDoc
   | null rc.failedRules = pure vehicleDoc
   | otherwise = do
     documents <- forM vehicleDoc.documents $ \doc ->
       case (doc.documentType, doc.verificationStatus, doc.verificationMessage) of
         (DVC.VehicleRegistrationCertificate, status, Just msg)
           | status /= VALID -> do
-            msgWithReasons <- addVerificationReasons language (Just rc.failedRules) msg
+            msgWithReasons <- addVerificationReasons merchantOpCityId language (Just rc.failedRules) msg
             pure doc {verificationMessage = Just msgWithReasons}
         _ -> pure doc
     pure vehicleDoc {documents = documents}
@@ -439,6 +454,7 @@ refreshPersonOnboardingFlags mbPerson mbTransporterConfig makeSelfieAadhaarPanMa
             ofiVehicles = []
           }
         (transporterConfig.unifiedOnboardingFlagsRecompute == Just True)
+    void $ withTryCatch "refreshPersonOnboardingFlags:dropProcessingAccess" $ dropProcessingAccess transporterConfig personId
     pure res.ofrPersonEnabled
 
 runRefreshOnboardingFlagsFleet :: OnboardingFlow m r => Maybe DP.Person -> Maybe DTC.TransporterConfig -> Id DP.Person -> m (Maybe Bool)
@@ -483,6 +499,7 @@ refreshVehicleOnboardingFlags mbTransporterConfig makeSelfieAadhaarPanMandatory 
     (vehicleDocItem, allDocumentVerificationConfigs) <- fetchVehicleDocStatusesForRC rc merchantOperatingCity transporterConfig merchantOperatingCity.language registrationNo (Just True) False True
     let withInspectionWaived = if shouldOverrideInspectionHub then vehicleDocItem {documents = map overrideInspectionHubAsValid vehicleDocItem.documents} else vehicleDocItem
         vehicleDocItem' = if forceBotApproval then withInspectionWaived {documents = map forceBotApprovalDocValid withInspectionWaived.documents} else withInspectionWaived
+    void $ withTryCatch "refreshVehicleOnboardingFlags:dropProcessingAccess" $ dropVehicleProcessingAccess rc
     void $
       recomputeOnboardingFlags
         OnboardingFlagsInput
@@ -566,6 +583,8 @@ buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipM
 --     • enableBotFlow off — legacy: auto-enable/RC-activate/fleet-disable inline (unchanged).
 statusHandler' ::
   OnboardingFlow m r =>
+  -- | The reader's language when it is not the person's (a dashboard user's)
+  Maybe Language ->
   DP.Person ->
   IQuery.EntityImagesInfo ->
   Maybe Bool ->
@@ -578,13 +597,13 @@ statusHandler' ::
   Bool ->
   Maybe Text ->
   m StatusRes'
-statusHandler' person entityImagesInfo makeSelfieAadhaarPanMandatory prefillData onboardingVehicleCategory mDL useHVSdkForDL shouldActivateRc onlyMandatoryDocs skipMessages mbReqRegistrationNo = do
+statusHandler' mbLanguage person entityImagesInfo makeSelfieAadhaarPanMandatory prefillData onboardingVehicleCategory mDL useHVSdkForDL shouldActivateRc onlyMandatoryDocs skipMessages mbReqRegistrationNo = do
   let merchantId = entityImagesInfo.merchantOperatingCity.merchantId
       merchantOperatingCity = entityImagesInfo.merchantOperatingCity
       merchantOpCityId = merchantOperatingCity.id
       transporterConfig = entityImagesInfo.transporterConfig
       personId = person.id
-  let language = fromMaybe merchantOperatingCity.language person.language
+  let language = fromMaybe merchantOperatingCity.language (mbLanguage <|> person.language)
 
   let mbFetchScopedRegistrationNo = if SDO.isFleetRole person.role then mbReqRegistrationNo else Nothing
   VehicleDocsContext {allDocVerificationConfigs, driverDocConfigs, vehicleDocumentsUnverified} <-
@@ -879,8 +898,9 @@ fetchDriverDocuments entityImagesInfo allDocVerificationConfigs possibleVehicleC
         Just docStatus -> pure (docStatus, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
         Nothing -> getInProgressDriverDocuments person.role driverId entityImagesInfo docType possibleVehicleCategories allDocVerificationConfigs mbCommonDoc
 
-    mbMessage <- documentStatusMessage status mbReason docType mbUrl language skipMessages
-    let finalMessage = mbReason <|> (if isDigiLockerEnabled then responseCode else Nothing) <|> mbMessage
+    mbShownReason <- fmap translatedTextToText <$> translateRejectReason entityImagesInfo.merchantOperatingCity.id language mbReason
+    mbMessage <- documentStatusMessage status mbShownReason docType mbUrl entityImagesInfo.merchantOperatingCity.id language skipMessages
+    let finalMessage = mbShownReason <|> (if isDigiLockerEnabled then responseCode else Nothing) <|> mbMessage
     mbDocMetadata <- case mbMetadata of
       Just meta -> pure (Just meta)
       Nothing | enableMetadata && isNothing mbProcessedStatus -> inProgressMetadataFor driverId docType
@@ -1139,13 +1159,13 @@ getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType u
             -- Expiry from DL table's licenseExpiry field (not from Image table)
             let (s3, iid) = maybe (mbS3Path, mbImageId) (lookupImage . (.documentImageId1)) mbDL'
                 iid2 = mbDL' >>= (.documentImageId2) <&> (.getId)
-                reason = (mbDL' >>= (.rejectReason)) <|> (if (mbDL' <&> (.verificationStatus)) == Just Documents.INVALID then (mbDL' <&> (.documentImageId1)) >>= lookupImageFailReason else Nothing)
+                reason = storedRejectReason (mbDL' >>= (.rejectReasonKey)) (mbDL' >>= (.rejectReason)) <|> (if (mbDL' <&> (.verificationStatus)) == Just Documents.INVALID then (mbDL' <&> (.documentImageId1)) >>= lookupImageFailReason else Nothing)
             mbDlMetadata <- if enableMetadata then mkDLMetadata mbDL' else pure Nothing
             return (mapStatus <$> (mbDL' <&> (.verificationStatus)), reason, Nothing, mbDL' <&> (.licenseExpiry), s3, iid, iid2, mbDlMetadata, mbDL' <&> (.id.getId))
           else do
             let (s3, iid) = maybe (mbS3Path, mbImageId) (lookupImage . (.documentImageId1)) mbDL
                 iid2 = mbDL >>= (.documentImageId2) <&> (.getId)
-                reason = (mbDL >>= (.rejectReason)) <|> (if (mbDL <&> (.verificationStatus)) == Just Documents.INVALID then (mbDL <&> (.documentImageId1)) >>= lookupImageFailReason else Nothing)
+                reason = storedRejectReason (mbDL >>= (.rejectReasonKey)) (mbDL >>= (.rejectReason)) <|> (if (mbDL <&> (.verificationStatus)) == Just Documents.INVALID then (mbDL <&> (.documentImageId1)) >>= lookupImageFailReason else Nothing)
             mbDlMetadata <- if enableMetadata then mkDLMetadata mbDL else pure Nothing
             return (mapStatus <$> (mbDL <&> (.verificationStatus)), reason, Nothing, mbDL <&> (.licenseExpiry), s3, iid, iid2, mbDlMetadata, mbDL <&> (.id.getId))
       DVC.AadhaarCard -> do
@@ -1542,7 +1562,7 @@ getDLAndStatus driverId entityImagesInfo language useHVSdkForDL = do
     case mDriverLicense of
       Just driverLicense -> do
         let status = mapStatus driverLicense.verificationStatus
-        msg <- verificationStatusCheck status language DVC.DriverLicense Nothing
+        msg <- verificationStatusCheck status merchantOpCityId language DVC.DriverLicense Nothing
         return (status, msg)
       Nothing -> do
         (status, message) <- checkIfInVerification driverId entityImagesInfo DVC.DriverLicense language
@@ -1562,35 +1582,37 @@ getRCAndStatus driverId entityImagesInfo language = do
       let mValidVehicleRC = find (\rc -> rc.verificationStatus == Documents.VALID) vehicleRCs
       case mValidVehicleRC of
         Just validVehicleRC -> do
-          msg <- toVerificationMessage DocumentValid language
+          msg <- toVerificationMessage DocumentValid entityImagesInfo.merchantOperatingCity.id language
           return (VALID, Just validVehicleRC, msg)
         Nothing -> do
           let mVehicleRC = listToMaybe vehicleRCs
           case mVehicleRC of
             Just vehicleRC -> do
               let status = mapStatus vehicleRC.verificationStatus
-              message <- verificationStatusCheck status language DVC.VehicleRegistrationCertificate (Just vehicleRC.failedRules)
+              message <- verificationStatusCheck status entityImagesInfo.merchantOperatingCity.id language DVC.VehicleRegistrationCertificate (Just vehicleRC.failedRules)
               return (status, Just vehicleRC, message)
             Nothing -> do
-              msg <- toVerificationMessage NoDcoumentFound language
+              msg <- toVerificationMessage NoDcoumentFound entityImagesInfo.merchantOperatingCity.id language
               return (NO_DOC_AVAILABLE, Nothing, msg)
 
-verificationStatusCheck :: OnboardingFlow m r => ResponseStatus -> Language -> DVC.DocumentType -> Maybe [Text] -> m Text
-verificationStatusCheck status language img mbReasons = do
+verificationStatusCheck :: OnboardingFlow m r => ResponseStatus -> Id DMOC.MerchantOperatingCity -> Language -> DVC.DocumentType -> Maybe [Text] -> m Text
+verificationStatusCheck status merchantOpCityId language img mbReasons = do
   case (status, img) of
-    (INVALID, DVC.DriverLicense) -> toVerificationMessage DLInvalid language
+    (INVALID, DVC.DriverLicense) -> toVerificationMessage DLInvalid merchantOpCityId language
     (INVALID, DVC.VehicleRegistrationCertificate) -> do
-      msg <- toVerificationMessage RCInvalid language
-      addVerificationReasons language mbReasons msg
-    _ -> toVerificationMessage DocumentValid language
+      msg <- toVerificationMessage RCInvalid merchantOpCityId language
+      addVerificationReasons merchantOpCityId language mbReasons msg
+    _ -> toVerificationMessage DocumentValid merchantOpCityId language
 
-addVerificationReasons :: OnboardingFlow m r => Language -> Maybe [Text] -> Text -> m Text
-addVerificationReasons language mbReasons msg = do
+addVerificationReasons :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> Language -> Maybe [Text] -> Text -> m Text
+addVerificationReasons merchantOpCityId language mbReasons msg = do
   case mbReasons of
     Just reasons | not (null reasons) -> do
       translatedReasons <- forM reasons $ \reason -> do
         let (key, value) = T.breakOn ":" reason
-        translatedKey <- translateDynamicKey key language
+        translatedKey <- case find ((== key) . show) ([minBound .. maxBound] :: [RcRuleFailure]) of
+          Just failure -> fromMaybe key <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (RcRule_Failure failure)
+          Nothing -> pure key
         if T.null value
           then pure translatedKey
           else pure $ translatedKey <> ": " <> T.drop 1 value
@@ -1604,10 +1626,10 @@ checkIfInVerification driverId entityImagesInfo docType language = do
   hvVerificationReq <- listToMaybe <$> HVQuery.findLatestByDriverIdAndDocType (Just 1) Nothing driverId docType
   let mbVerificationReqRecord = getLatestVerificationRecord idfyVerificationReq hvVerificationReq
   let images = IQuery.filterRecentByEntityIdAndImageType entityImagesInfo docType
-  verificationStatusWithMessage onboardingTryLimit (length images) mbVerificationReqRecord language docType
+  verificationStatusWithMessage onboardingTryLimit (length images) mbVerificationReqRecord entityImagesInfo.merchantOperatingCity.id language docType
 
-verificationStatusWithMessage :: OnboardingFlow m r => Int -> Int -> Maybe SDO.VerificationReqRecord -> Language -> DVC.DocumentType -> m (ResponseStatus, Text)
-verificationStatusWithMessage onboardingTryLimit imagesNum mbVerificationReqRecord language docType =
+verificationStatusWithMessage :: OnboardingFlow m r => Int -> Int -> Maybe SDO.VerificationReqRecord -> Id DMOC.MerchantOperatingCity -> Language -> DVC.DocumentType -> m (ResponseStatus, Text)
+verificationStatusWithMessage onboardingTryLimit imagesNum mbVerificationReqRecord merchantOpCityId language docType =
   case mbVerificationReqRecord of
     Just req -> do
       mbRC <- case docType of
@@ -1623,31 +1645,31 @@ verificationStatusWithMessage onboardingTryLimit imagesNum mbVerificationReqReco
 
       if req.status == "pending" || req.status == "source_down_retrying"
         then do
-          msg <- toVerificationMessage VerificationInProgress language >>= addVerificationReasons language (mbRC <&> (.failedRules))
+          msg <- toVerificationMessage VerificationInProgress merchantOpCityId language >>= addVerificationReasons merchantOpCityId language (mbRC <&> (.failedRules))
           return (PENDING, msg)
         else do
-          message <- getMessageFromResponse language req.verificaitonResponse >>= addVerificationReasons language (mbRC <&> (.failedRules))
+          message <- getMessageFromResponse merchantOpCityId language req.verificaitonResponse >>= addVerificationReasons merchantOpCityId language (mbRC <&> (.failedRules))
           return (FAILED, message)
     Nothing -> do
       if imagesNum > onboardingTryLimit * bool 1 2 (docType == DVC.DriverLicense)
         then do
-          msg <- toVerificationMessage LimitExceed language
+          msg <- toVerificationMessage LimitExceed merchantOpCityId language
           return (LIMIT_EXCEED, msg)
         else do
-          msg <- toVerificationMessage NoDcoumentFound language
+          msg <- toVerificationMessage NoDcoumentFound merchantOpCityId language
           return (NO_DOC_AVAILABLE, msg)
 
-getMessageFromResponse :: OnboardingFlow m r => Language -> Maybe Text -> m Text
-getMessageFromResponse language response = do
+getMessageFromResponse :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> Language -> Maybe Text -> m Text
+getMessageFromResponse merchantOpCityId language response = do
   case response of
     Just res
-      | "id_not_found" `T.isInfixOf` res -> toVerificationMessage InvalidDocumentNumber language
-      | "source_down" `T.isInfixOf` res -> toVerificationMessage VerificationInProgress language
-      | "TIMEOUT" `T.isInfixOf` res -> toVerificationMessage VerficationFailed language
-      | "BAD_REQUEST" `T.isInfixOf` res -> toVerificationMessage InvalidDocumentNumber language
-      | "422" `T.isInfixOf` res -> toVerificationMessage InvalidDocumentNumber language
-      | otherwise -> toVerificationMessage Other language
-    Nothing -> toVerificationMessage Other language
+      | "id_not_found" `T.isInfixOf` res -> toVerificationMessage InvalidDocumentNumber merchantOpCityId language
+      | "source_down" `T.isInfixOf` res -> toVerificationMessage VerificationInProgress merchantOpCityId language
+      | "TIMEOUT" `T.isInfixOf` res -> toVerificationMessage VerficationFailed merchantOpCityId language
+      | "BAD_REQUEST" `T.isInfixOf` res -> toVerificationMessage InvalidDocumentNumber merchantOpCityId language
+      | "422" `T.isInfixOf` res -> toVerificationMessage InvalidDocumentNumber merchantOpCityId language
+      | otherwise -> toVerificationMessage Other merchantOpCityId language
+    Nothing -> toVerificationMessage Other merchantOpCityId language
 
 mkCommonDocumentItem :: DCDOD.CommonDriverOnboardingDocuments -> CommonDocumentItem
 mkCommonDocumentItem doc =

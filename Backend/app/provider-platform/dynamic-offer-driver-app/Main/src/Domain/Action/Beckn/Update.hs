@@ -17,7 +17,9 @@ module Domain.Action.Beckn.Update where
 import qualified API.Types.UI.EditBooking as EditBooking
 import qualified Beckn.Types.Core.Taxi.Common.Location as Common
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified BecknV2.OnDemand.FareBreakup.Core as Fields
 import Data.List (last)
+import qualified Data.List as List
 import Data.List.Split (chunksOf)
 import Data.Maybe
 import qualified Data.Set as Set
@@ -28,50 +30,63 @@ import qualified Domain.Action.Beckn.Search as DSearch
 import qualified Domain.Action.Internal.ViolationDetection as VID
 import qualified Domain.Action.UI.EditBooking as EditBooking
 import qualified Domain.Action.UI.Location as DL
+import qualified Domain.Action.UI.Ride.Common as RideCommon
 import Domain.Action.UI.Ride.EndRide.Internal
 import qualified Domain.Types as DVST
 import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.BookingUpdateRequest as DBUR
+import qualified Domain.Types.ConditionalCharges as Fields
 import qualified Domain.Types.FareParameters as DFP
 import qualified Domain.Types.FarePolicy as DFP
+import qualified "beckn-spec" Domain.Types.Invoice as BeckInvoice
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.OnUpdate
+import qualified Domain.Types.Overlay as DOverlay
+import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.RideDetails as Fields
 import qualified Domain.Types.RideRoute as RR
 import Domain.Types.Trip (isRideOtpTrip)
 import qualified Domain.Types.Trip as DTC
+import qualified Domain.Types.VehicleServiceTier as Fields
 import Environment
 import EulerHS.Prelude hiding (drop, id, state)
 import Kernel.Beam.Functions as B
+import qualified Kernel.External.Maps.HasCoordinates as HC
 import Kernel.External.Notification.FCM.Types as FCM
+import qualified Kernel.External.Notification.FCM.Types as CallAPIDetails (CallAPIDetails (..))
 import Kernel.External.Types
+import Kernel.Prelude (safeInit)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.LocationUpdates (editDestinationSnapEntityIdSuffix)
 import Lib.LocationUpdates.Internal
 import qualified Lib.Types.SpecialLocation as SL
 import SharedLogic.CallBAP
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTS
+import qualified SharedLogic.External.LocationTrackingService.Types as Fields
 import SharedLogic.FareCalculator
 import qualified SharedLogic.FareCalculator as FC
 import SharedLogic.FarePolicy
+import SharedLogic.Finance.RideInvoice (markBookingInvoicesStatus)
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.LocationMapping as SLM
-import qualified SharedLogic.MerchantPaymentMethod as DMPM
 import qualified SharedLogic.ParkingFeeExemption as SPFE
+import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.Ride
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.Toll ()
 import qualified Storage.CachedQueries.DomainDiscountConfig as CQDDC
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import qualified Storage.CachedQueries.Merchant.Overlay as CMP
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -87,7 +102,9 @@ import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRD
 import Toll.SharedLogic.TollsDetector
+import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Maps as Maps
 import qualified Tools.Notifications as Notify
 import Utils.Common.Cac.KeyNameConstants
@@ -97,6 +114,7 @@ data DUpdateReq
   | UEditLocationReq EditLocationReq
   | UAddStopReq AddStopReq
   | UEditStopReq EditStopReq
+  | UUpdateStopsReq UpdateStopsReq
   | UChangeServiceTierReq ChangeServiceTierReq
   | UAddBaggageReq AddBaggageReq
 
@@ -127,6 +145,17 @@ data EditStopReq = EditStopReq
     stops' :: [DL.Location']
   }
 
+data UpdateStopsReq = UpdateStopsReq
+  { bookingId :: Id DBooking.Booking,
+    stopsVersion :: Maybe Int,
+    stops :: [RequestedStop DL.Location']
+  }
+
+data RequestedStop location
+  = KeepStop Int
+  | AddStop location
+  deriving (Functor)
+
 data ChangeServiceTierReq = ChangeServiceTierReq
   { bookingId :: Id DBooking.Booking,
     newVehicleServiceTier :: DVST.ServiceTierType,
@@ -146,6 +175,7 @@ getBookingId (UPaymentCompletedReq req) = req.bookingId
 getBookingId (UEditLocationReq req) = req.bookingId
 getBookingId (UAddStopReq req) = req.bookingId
 getBookingId (UEditStopReq req) = req.bookingId
+getBookingId (UUpdateStopsReq req) = req.bookingId
 getBookingId (UChangeServiceTierReq req) = req.bookingId
 getBookingId (UAddBaggageReq req) = req.bookingId
 
@@ -160,18 +190,19 @@ handler (UPaymentCompletedReq req@PaymentCompletedReq {}) = do
   when (req.paymentMethodInfo.paymentInstrument `elem` [DMPM.Cash, DMPM.BoothOnline]) $
     throwError $ InvalidRequest "Payment completed update not available for cash"
   booking <- QRB.findById req.bookingId >>= fromMaybeM (BookingDoesNotExist req.bookingId.getId)
-  paymentMethodId <- booking.paymentMethodId & fromMaybeM (InvalidRequest "Payment method not specified for this booking.")
-  paymentMethod <-
-    CQMPM.findByIdAndMerchantOpCityId paymentMethodId booking.merchantOperatingCityId
-      >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
-  let paymentMethodInfo = DMPM.mkPaymentMethodInfo paymentMethod
-  unless (req.paymentMethodInfo == paymentMethodInfo) $
-    throwError (InvalidRequest $ "Invalid payment method info for this booking, should be: " <> show paymentMethodInfo <> ".")
   ride <-
     QRide.findById req.rideId
       >>= fromMaybeM (RideNotFound booking.id.getId)
   unless (ride.status == DRide.COMPLETED) $
     throwError $ RideInvalidStatus ("Ride is not completed yet." <> Text.pack (show ride.status))
+  ActorInfo.withRequestIdActorInfo $
+    markBookingInvoicesStatus
+      ( case req.paymentStatus of
+          PAID -> FInvoice.Paid
+          NOT_PAID -> FInvoice.Issued
+      )
+      BeckInvoice.Ride
+      booking.id
   logTagInfo "Payment completed : " ("bookingId " <> req.bookingId.getId <> ", rideId " <> req.rideId.getId)
 handler (UAddStopReq AddStopReq {..}) = do
   booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
@@ -185,6 +216,9 @@ handler (UEditStopReq EditStopReq {..}) = do
   case listToMaybe stops of
     Nothing -> throwError (InvalidRequest $ "No stop information received from rider side for booking " <> bookingId.getId)
     Just loc -> processStop booking loc True
+handler (UUpdateStopsReq UpdateStopsReq {..}) = do
+  booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+  updateStopsFromRider booking stopsVersion (map (fmap (mkLocation booking.merchantOperatingCityId)) stops)
 handler (UChangeServiceTierReq ChangeServiceTierReq {..}) = do
   booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
   unless (booking.status == DBooking.NEW) $
@@ -203,16 +237,62 @@ handler (UChangeServiceTierReq ChangeServiceTierReq {..}) = do
   -- and the quote's fare was valid at search time. If we need expiry checks
   -- later, add: unless (quote.validTill > now) $ throwError QuoteExpired
 
-  -- Use the quote's pre-calculated fare params directly
-  let newEstimatedFare = quote.estimatedFare
-  let newFareParams = quote.fareParams
-
   -- Look up VehicleServiceTier config for AC/seating info
   mbVehicleServiceTierItem <- CQVST.findByServiceTierTypeAndCityIdInRideFlow newVehicleServiceTier booking.merchantOperatingCityId (booking.area >>= SL.pickupSpecialZoneIdFromArea)
+  let tollApplicable = DVST.isTollApplicableForTrip newVehicleServiceTier booking.tripCategory
+
+  -- A booking with a passenger and luggage group must fit the new tier, and the group is priced for it
+  let isLuggageFitOn = (quote.farePolicy >>= (.luggageFitEnabled)) == Just True
+  when isLuggageFitOn $
+    unless (SPL.fitsStoredPassengerLuggage Nothing mbVehicleServiceTierItem booking.numberOfPassengers booking.numberOfCheckInBags booking.numberOfCabinBags) $
+      throwError (InvalidRequest "The new service tier cannot take this booking's passengers and luggage.")
+  let mbExcessHalfUnits = if isLuggageFitOn && isJust booking.numberOfPassengers then mbVehicleServiceTierItem >>= \tier -> SPL.excessLuggageHalfUnits tier booking.numberOfCheckInBags booking.numberOfCabinBags else Nothing
+      mbPerLuggageCharge = DFP.perUnitLuggageCharge (Just True) (quote.farePolicy >>= (.perLuggageCharge))
+      luggageFareChange = SPL.luggageFareAdjustment mbExcessHalfUnits mbPerLuggageCharge quote.fareParams.luggageCharge
+
+  -- Use the quote's pre-calculated fare params; the quote keeps the luggage fare for later reallocation
+  newFareParamsId <- generateGUID
+  let luggageCharge = SPL.excessLuggageCharge mbPerLuggageCharge mbExcessHalfUnits
+      quoteEstimatedFare = quote.estimatedFare + luggageFareChange
+      quoteFareParams
+        | luggageFareChange == 0 = quote.fareParams
+        | otherwise = quote.fareParams {DFP.id = newFareParamsId, DFP.luggageCharge = if luggageCharge > 0 then Just luggageCharge else Nothing}
+
+  mbQuoteFarePolicy <- getFarePolicyByEstOrQuoteIdWithoutFallback quote.id.getId
+  commission <- FC.calculateCommission quote.fareParams mbQuoteFarePolicy
+  let cancellationDuesCommission = FC.calculateCancellationDuesCommission booking.cancellationDuesCommission quote.fareParams
+  refreshedDiscount <- CallBAPInternal.refreshOfferDiscount booking booking.discountAmount (Just newVehicleServiceTier) booking.fareParams quote.fareParams
+  let discountAmount = FC.clampDiscountToDiscountable quote.fareParams refreshedDiscount
+      chargeRes = FC.finalisePaymentCharge booking.paymentChargeDetails quoteEstimatedFare (fromMaybe 0 quote.fareParams.paymentProcessingFee + fromMaybe 0 quote.fareParams.paymentProcessingFeeTax) discountAmount quoteFareParams
+      newEstimatedFare = chargeRes.adjustedFare
+      newFareParams = chargeRes.adjustedFareParams
 
   -- Persist new fare params and update booking
-  QFP.create newFareParams
-  QRB.updateVehicleServiceTierAndFare booking.id newVehicleServiceTier newFareParams.id newEstimatedFare quote.vehicleServiceTierName (getId quote.id) (mbVehicleServiceTierItem >>= (.airConditionedThreshold)) ((.seatingCapacity) =<< mbVehicleServiceTierItem) (mbVehicleServiceTierItem >>= (.isAirConditioned)) newFareParams.congestionCharge
+  when (luggageFareChange /= 0) $ do
+    QFP.create quoteFareParams
+    QQuote.updateEstimatedFareAndFareParameters quote.id quoteEstimatedFare quoteFareParams.id
+  QFP.updatePaymentCharge quoteFareParams newFareParams
+  QRB.updateVehicleServiceTierAndFare
+    booking
+      { DBooking.vehicleServiceTier = newVehicleServiceTier,
+        DBooking.vehicleServiceTierName = fromMaybe booking.vehicleServiceTierName quote.vehicleServiceTierName,
+        DBooking.quoteId = getId quote.id,
+        DBooking.fareParams = newFareParams,
+        DBooking.estimatedFare = newEstimatedFare,
+        DBooking.estimatedCongestionCharge = newFareParams.congestionCharge,
+        DBooking.vehicleServiceTierAirConditioned = (mbVehicleServiceTierItem >>= (.airConditionedThreshold)) <|> booking.vehicleServiceTierAirConditioned,
+        DBooking.vehicleServiceTierSeatingCapacity = (mbVehicleServiceTierItem >>= (.seatingCapacity)) <|> booking.vehicleServiceTierSeatingCapacity,
+        DBooking.isAirConditioned = (mbVehicleServiceTierItem >>= (.isAirConditioned)) <|> booking.isAirConditioned,
+        DBooking.commission = commission,
+        DBooking.cancellationDuesCommission = cancellationDuesCommission,
+        DBooking.cancellationDuesCommissionTaxBreakup = FC.calculateCancellationDuesCommissionTax booking.cancellationDuesCommissionTaxBreakup quote.fareParams,
+        DBooking.paymentCharge = chargeRes.paymentCharge,
+        DBooking.paymentChargeBearer = chargeRes.paymentChargeBearer,
+        DBooking.discountAmount = discountAmount,
+        DBooking.tollCharges = if tollApplicable then booking.tollCharges else Nothing,
+        DBooking.tollIds = if tollApplicable then booking.tollIds else Nothing,
+        DBooking.tollNames = if tollApplicable then booking.tollNames else Nothing
+      }
 
   -- NOTE: We skip BookingUpdateRequest for now. The confirm is a single atomic
   -- operation with no driver in the loop (RideOTP: status=NEW, no driver assigned).
@@ -220,7 +300,7 @@ handler (UChangeServiceTierReq ChangeServiceTierReq {..}) = do
   -- assigned and may need to accept/reject the tier change.
 
   -- Send on_update to BAP to confirm the change
-  sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare bppQuoteId
+  sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare bppQuoteId newFareParams
 handler (UAddBaggageReq AddBaggageReq {..}) = do
   booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
   unless (booking.status == DBooking.NEW) $
@@ -247,12 +327,15 @@ handler (UAddBaggageReq AddBaggageReq {..}) = do
 
   let origFareParams = booking.fareParams
       origAdditionalCategories = (.chargeCategory) <$> origFareParams.conditionalCharges
+  mbExcessLuggageHalfUnits <- SPL.findExcessLuggageHalfUnits booking.merchantOperatingCityId booking.vehicleServiceTier booking.numberOfCheckInBags booking.numberOfCabinBags
   let params =
         CalculateFareParametersParams
           { farePolicy = fullFarePolicy,
             computationPhase = FCEstimate,
             mbCapConfig = Nothing,
             mbEstimateFareParams = Nothing,
+            paymentChargeDetails = booking.paymentChargeDetails,
+            buyerOfferDiscount = booking.discountAmount,
             actualDistance = booking.estimatedDistance,
             rideTime = booking.startTime,
             returnTime = booking.returnTime,
@@ -269,6 +352,7 @@ handler (UAddBaggageReq AddBaggageReq {..}) = do
             negotiatedFareDelta = origFareParams.negotiatedFareDelta,
             nightShiftCharge = origFareParams.nightShiftCharge,
             customerCancellationDues = origFareParams.customerCancellationDues,
+            customerCancellationDuesTaxBreakup = (FC.fareTaxesOf origFareParams).cancellationFee,
             estimatedCongestionCharge = booking.estimatedCongestionCharge,
             isScheduled = booking.isScheduled,
             nightShiftOverlapChecking = nightShiftOverlapChecking,
@@ -283,10 +367,10 @@ handler (UAddBaggageReq AddBaggageReq {..}) = do
             distanceUnit = booking.distanceUnit,
             shouldApplyBusinessDiscount = False,
             shouldApplyPersonalDiscount = False,
-            merchantOperatingCityId = Just booking.merchantOperatingCityId,
+            merchantOperatingCityId = booking.merchantOperatingCityId,
             mbAdditonalChargeCategories = if null origAdditionalCategories then Nothing else Just origAdditionalCategories,
             numberOfLuggages = Just numberOfLuggages,
-            govtChargesRate = Just transporterCfg.taxConfig.rideGst,
+            excessLuggageHalfUnits = mbExcessLuggageHalfUnits,
             pickupGateId = booking.pickupGateId,
             fareSettlementType = booking.fareSettlementType,
             isParkingFeeExempt = False
@@ -342,9 +426,10 @@ handler (UEditLocationReq EditLocationReq {..}) = do
     --------------------TO DO ----------------------- Dependency on other people changes
     -----------1. Add a check for forward dispatch ride -----------------
     -----------2. Add a check for last location timestamp of driver ----------------- LTS dependency
-    hasAdvancedRide <- maybe (pure False) (\r -> QDI.findById (cast r.driverId) <&> maybe False (.hasAdvanceBooking)) mbRide
+    let isEditingAdvanceRide r = r.status == DRide.NEW && r.isAdvanceBooking
+    hasAdvancedRide <- maybe (pure False) (\r -> if isEditingAdvanceRide r then pure False else QDI.findById (cast r.driverId) <&> maybe False (.hasAdvanceBooking)) mbRide
     if hasAdvancedRide
-      then sendUpdateEditDestErrToBAP booking bapBookingUpdateRequestId "Trip Update Request Not Available" "Driver has an upcoming ride near your drop location. "
+      then sendUpdateEditDestErrToBAP booking bapBookingUpdateRequestId Enums.DRIVER_HAS_UPCOMING_RIDE "Driver has an upcoming ride near your drop location. "
       else do
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
         now <- getCurrentTime
@@ -407,7 +492,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
               _ -> return (srcPt :| (stopLatLongs ++ [dropLatLong]), Nothing, Nothing)
             logTagInfo "update Ride soft update" $ "pickedWaypoints: " <> show pickedWaypoints
             routeResponse <-
-              Maps.getRoutes merchantOperatingCity.merchantId merchantOperatingCity.id (mbRide <&> (.id.getId)) $
+              Maps.getRoutes merchantOperatingCity.merchantId merchantOperatingCity.id (mbRide <&> ((<> editDestinationSnapEntityIdSuffix) . (.id.getId))) $
                 Maps.GetRoutesReq
                   { waypoints = pickedWaypoints,
                     mode = Just Maps.CAR,
@@ -443,7 +528,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                             _ -> TollChargeDetails tollInfo.tollCharges tollInfo.tollNames tollInfo.tollIds
                        in if tollCharges > 0 && not (null tollNames) then Just tollCharges else Nothing
             when (not isTollAllowed) $ do
-              sendUpdateEditDestErrToBAP booking bapBookingUpdateRequestId "Trip Update Request Not Available" "Vehicle not allowed for toll route."
+              sendUpdateEditDestErrToBAP booking bapBookingUpdateRequestId Enums.TOLL_NOT_ALLOWED "Vehicle not allowed for toll route."
               throwError $ InvalidRequest "Vehicle not allowed for toll route."
             -- TODO: Currently isDashboard flagged is passed as False here, but fix it properly once we have edit destination from dashboard too
             let pricingTime = Just $ if booking.isScheduled then booking.startTime else booking.createdAt
@@ -463,6 +548,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                   Just r -> QRD.findById r.id >>= \mbRideDetails -> SPFE.isParkingFeeExemptByVehicleNumber ((.vehicleNumber) <$> mbRideDetails)
                   Nothing -> pure False
                 else pure False
+            mbExcessLuggageHalfUnits <- SPL.findExcessLuggageHalfUnits booking.merchantOperatingCityId booking.vehicleServiceTier booking.numberOfCheckInBags booking.numberOfCabinBags
             fareParameters <-
               FC.calculateFareParameters
                 CalculateFareParametersParams
@@ -470,6 +556,8 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                     computationPhase = FCEstimate,
                     mbCapConfig = Nothing,
                     mbEstimateFareParams = Nothing,
+                    paymentChargeDetails = booking.paymentChargeDetails,
+                    buyerOfferDiscount = booking.discountAmount,
                     actualDistance = Just estimatedDistance,
                     rideTime = booking.startTime,
                     returnTime = booking.returnTime,
@@ -487,6 +575,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                     negativeFareAdjustment = booking.fareParams.negativeFareAdjustment,
                     nightShiftCharge = booking.fareParams.nightShiftCharge,
                     customerCancellationDues = booking.fareParams.customerCancellationDues,
+                    customerCancellationDuesTaxBreakup = (FC.fareTaxesOf booking.fareParams).cancellationFee,
                     nightShiftOverlapChecking = False,
                     estimatedDistance = Just estimatedDistance,
                     estimatedRideDuration = Just duration,
@@ -500,36 +589,18 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                     distanceUnit = booking.distanceUnit,
                     estimatedCongestionCharge = booking.estimatedCongestionCharge,
                     isScheduled = booking.isScheduled,
-                    merchantOperatingCityId = Just booking.merchantOperatingCityId,
+                    merchantOperatingCityId = booking.merchantOperatingCityId,
                     mbAdditonalChargeCategories = Just $ map (.chargeCategory) booking.fareParams.conditionalCharges,
                     numberOfLuggages = booking.numberOfLuggages,
-                    govtChargesRate = Just transporterConfig.taxConfig.rideGst,
+                    excessLuggageHalfUnits = mbExcessLuggageHalfUnits,
                     pickupGateId = booking.pickupGateId,
                     fareSettlementType = booking.fareSettlementType,
                     isParkingFeeExempt = rcParkingFeeExempt
                   }
             QFP.create fareParameters
             let validTill = addUTCTime (fromIntegral transporterConfig.editLocTimeThreshold) now
-                newEstimatedFare = HighPrecMoney $ toRational $ fareSum fareParameters Nothing
                 currentDiscount = (mbRide >>= (.discountAmount)) <|> booking.discountAmount
-            rawDiscountAmount <-
-              if isJust currentDiscount && newEstimatedFare /= booking.estimatedFare
-                then do
-                  appBackendBapInternal <- asks (.appBackendBapInternal)
-                  let reqBody =
-                        CallBAPInternal.OfferDiscountReq
-                          { fareAmount = Just newEstimatedFare,
-                            projectFareParamsBreakup = FC.projectFareParamsBreakup fareParameters
-                          }
-                  result <-
-                    withTryCatch "getOfferDiscount:softUpdateEditDestination" $
-                      CallBAPInternal.getOfferDiscount appBackendBapInternal.apiKey appBackendBapInternal.url booking.id.getId reqBody
-                  case result of
-                    Right resp -> pure resp.discountAmount
-                    Left err -> do
-                      logError $ "Error getting offer discount at SOFT edit destination, falling back to current discount: " <> show err
-                      pure currentDiscount
-                else pure currentDiscount
+            rawDiscountAmount <- CallBAPInternal.refreshOfferDiscount booking currentDiscount Nothing booking.fareParams fareParameters
             let clampedDiscount = FC.clampDiscountToDiscountable fareParameters rawDiscountAmount
             bookingUpdateReq <- buildbookingUpdateRequest booking merchantOperatingCity.merchantId bapBookingUpdateRequestId fareParameters farePolicy.id maxEstimatedDist currentPoint estimatedDistance duration shortestRoute.staticDuration validTill mapsRouteReqInText routeInfoInText snapToRoadFailed clampedDiscount
             startLocMapping <- QLM.getLatestStartByEntityId bookingId.getId >>= fromMaybeM (InternalError $ "Latest start location mapping not found for bookingId: " <> bookingId.getId)
@@ -555,9 +626,11 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                   then do
                     newEstimatedDistance <- bookingUpdateReq.estimatedDistance & fromMaybeM (InternalError $ "No estimated distance found for bookingUpdateReq with Id :" <> bookingUpdateReq.id.getId)
                     oldEstimatedDistance <- bookingUpdateReq.oldEstimatedDistance & fromMaybeM (InternalError $ "No estimated distance found for booking with Id :" <> booking.id.getId)
+                    hasAdvanceBooking <- QDI.findById person.id <&> maybe False (.hasAdvanceBooking)
                     let entityData =
                           Notify.UpdateLocationNotificationReq
                             { rideId = ride.id,
+                              hasAdvanceBooking,
                               origin = Nothing,
                               destination = Just dropLocation,
                               stops = Nothing,
@@ -568,14 +641,16 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                               oldEstimatedDistance,
                               oldEstimatedDistanceWithUnit = convertHighPrecMetersToDistance bookingUpdateReq.distanceUnit oldEstimatedDistance,
                               oldEstimatedFare = bookingUpdateReq.oldEstimatedFare,
-                              validTill = bookingUpdateReq.validTill
+                              validTill = bookingUpdateReq.validTill,
+                              notifiedAt = Just now
                             }
                     overlay <- CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory booking.merchantOperatingCityId "UPDATE_LOC_FCM" (fromMaybe ENGLISH person.language) (Just udf1) Nothing Nothing >>= fromMaybeM (InternalError "Overlay not found for UPDATE_LOC_FCM")
-                    let locationLat = if ride.status == DRide.INPROGRESS then dropLocation.lat else ride.fromLocation.lat
-                        locationLon = if ride.status == DRide.INPROGRESS then dropLocation.lon else ride.fromLocation.lon
-                        actions2 = map (mkActions2 bookingUpdateReq.id.getId locationLat locationLon) overlay.actions2
+                    let isRideInProgress = ride.status == DRide.INPROGRESS
+                        overlayActions2 = if isRideInProgress then overlay.actions2 else map withoutNavigate overlay.actions2
+                        actions2 = map (mkActions2 bookingUpdateReq.id.getId dropLocation.lat dropLocation.lon) overlayActions2
                         secondaryActions2 = fmap (map (mkSecondaryActions2 bookingUpdateReq.id.getId)) overlay.secondaryActions2
-                        overlay' = overlay{actions2, secondaryActions2}
+                        okButtonText = if isRideInProgress then overlay.okButtonText else Just "Accept"
+                        overlay' = overlay{DOverlay.actions2 = actions2, DOverlay.secondaryActions2 = secondaryActions2, DOverlay.okButtonText = okButtonText}
                     Notify.sendUpdateLocOverlay merchantOperatingCity.id person (Notify.mkOverlayReq overlay') entityData
                   else void $ EditBooking.postEditResult (Just person.id, merchantOperatingCity.merchantId, merchantOperatingCity.id) bookingUpdateReq.id (EditBooking.EditBookingRespondAPIReq {action = EditBooking.ACCEPT})
               _ -> EditBooking.postEditResultNoRide booking bookingUpdateReq dropLocation
@@ -628,7 +703,7 @@ mkActions2 bookingUpdateReqId lat long action = do
   let primaryAction' = case action.primaryAction of
         FCM.CALL_API details -> do
           let ep = T.replace (Notify.templateText "bookingUpdateRequestId") bookingUpdateReqId details.endPoint
-          let details' = details{endPoint = ep}
+          let details' = details{CallAPIDetails.endPoint = ep}
           CALL_API details'
         FCM.NAVIGATE details -> do
           let details' = details{lat, long}
@@ -637,12 +712,22 @@ mkActions2 bookingUpdateReqId lat long action = do
   let dependentActions' = map (mkActions2 bookingUpdateReqId lat long) action.dependentActions
   FCM.FCMActions {primaryAction = primaryAction', dependentActions = dependentActions'}
 
+-- | Drops NAVIGATE from an overlay action's dependents, so accepting a drop edit before the trip starts does not open navigation.
+withoutNavigate :: FCM.FCMActions -> FCM.FCMActions
+withoutNavigate action = do
+  let dependentActions' = map withoutNavigate $ filter (not . isNavigate . (.primaryAction)) action.dependentActions
+  FCM.FCMActions {primaryAction = action.primaryAction, dependentActions = dependentActions'}
+  where
+    isNavigate = \case
+      FCM.NAVIGATE _ -> True
+      _ -> False
+
 mkSecondaryActions2 :: Text -> FCM.FCMActions -> FCM.FCMActions
 mkSecondaryActions2 bookingUpdateReqId action = do
   let primaryAction' = case action.primaryAction of
         FCM.CALL_API details -> do
           let ep = T.replace (Notify.templateText "bookingUpdateRequestId") bookingUpdateReqId details.endPoint
-          let details' = details{endPoint = ep}
+          let details' = details{CallAPIDetails.endPoint = ep}
           CALL_API details'
         _ -> action.primaryAction
   let dependentActions' = map (mkSecondaryActions2 bookingUpdateReqId) action.dependentActions
@@ -720,10 +805,113 @@ processStop booking location isEdit = do
 
 validateStopReq :: DBooking.Booking -> Bool -> Flow ()
 validateStopReq booking isEdit = do
+  mbStopsVersion <- RideCommon.getRentalStopsVersion booking.id
+  when (isJust mbStopsVersion) $ throwError (InvalidRequest $ "Stops of booking " <> booking.id.getId <> " are changed as a list now")
   unless (booking.status `elem` [DBooking.NEW, DBooking.TRIP_ASSIGNED]) $ throwError $ BookingInvalidStatus ("Cannot add stop in this booking " <> booking.id.getId) -- check for rental?
   if isEdit
     then unless (isJust booking.stopLocationId) $ throwError (InvalidRequest $ "Can't find stop to be edited " <> booking.id.getId) -- should we throw error or just allow?
     else unless (isNothing booking.stopLocationId) $ throwError (InvalidRequest $ "Can't add next stop before reaching previous stop " <> booking.id.getId)
+
+updateStopsFromRider :: DBooking.Booking -> Maybe Int -> [RequestedStop DL.Location] -> Flow ()
+updateStopsFromRider booking stopsVersion requestedStops = do
+  unless (DTC.isRentalTrip booking.tripCategory) $
+    throwError (InvalidRequest "Stops can be changed during the ride only on rentals")
+  ride <- QRide.findActiveByRBId booking.id >>= fromMaybeM (RideDoesNotExist $ "BookingId:" <> booking.id.getId)
+  unless (ride.status == DRide.INPROGRESS) $
+    throwError (RideInvalidStatus "Stops can be changed only while the ride is in progress")
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
+  let maxPendingStops = 5 :: Int
+      nextStopLockThreshold = max (fromMaybe 1000 transporterConfig.rentalNextStopLockThreshold) (fromMaybe 500 transporterConfig.arrivedStopThreshold)
+  mbDriverLocation <- getDriverLocation ride
+  (newVersion, newStops, mbNextStop, hadPendingStop) <- RideCommon.withRideStopsLock 10 ride.id $ do
+    currentRide <- QRide.findById ride.id >>= fromMaybeM (RideDoesNotExist ride.id.getId)
+    unless (currentRide.status == DRide.INPROGRESS) $
+      throwError (RideInvalidStatus "Stops can be changed only while the ride is in progress")
+    currentBooking <- QRB.findById booking.id >>= fromMaybeM (BookingDoesNotExist booking.id.getId)
+    mbCurrentVersion <- RideCommon.getRentalStopsVersion booking.id
+    unless (stopsVersion == mbCurrentVersion) $ do
+      whenJust mbCurrentVersion $ \currentVersion -> do
+        currentStops <- RideCommon.getRentalStops ride.id
+        fork "rental stops: resend current list" $ sendStopsUpdatedToBAP currentBooking ride currentVersion currentStops
+      throwError (InvalidRequest "The stops changed since they were loaded. Refresh and try again.")
+    currentStops <- RideCommon.getCurrentRentalStops currentBooking ride
+    let (reachedStops, pendingStops) = List.partition (isJust . (.reachedAt)) currentStops
+        keptOrders = [keptOrder | KeepStop keptOrder <- requestedStops]
+    when (null requestedStops) $
+      throwError (InvalidRequest "Keep at least one stop left to reach")
+    when (length requestedStops > maxPendingStops) $
+      throwError (InvalidRequest $ "A rental ride can have at most " <> show maxPendingStops <> " stops left to reach")
+    unless (List.nub keptOrders == keptOrders) $
+      throwError (InvalidRequest "The same stop appears twice")
+    resolvedStops <- forM requestedStops $ \requestedStop -> case requestedStop of
+      KeepStop keptOrder -> Left <$> (find (\stop -> stop.order == keptOrder) pendingStops & fromMaybeM (InvalidRequest $ "Stop " <> show keptOrder <> " is not a stop left to reach"))
+      AddStop location -> pure (Right location)
+    let (mbKeptNextStop, toPlace) = case (pendingStops, resolvedStops) of
+          (nextStop : _, Left keptStop : rest) | keptStop.order == nextStop.order -> (Just nextStop, rest)
+          _ -> (Nothing, resolvedStops)
+    whenJust (listToMaybe pendingStops) $ \nextStop ->
+      when (isNothing mbKeptNextStop) $
+        checkDriverFarFromNextStop ride mbDriverLocation nextStop nextStopLockThreshold
+    maxOrder <- max <$> QLM.maxOrderByEntityWithKV ride.id.getId <*> QLM.maxOrderByEntityWithKV booking.id.getId
+    placedStops <- forM (zip [maxOrder + 1 ..] toPlace) $ \(order, resolvedStop) -> case resolvedStop of
+      Left keptStop -> pure keptStop {order}
+      Right location -> do
+        QL.create location
+        pure RentalStop {order, location, reachedAt = Nothing}
+    let newPendingStops = maybeToList mbKeptNextStop <> placedStops
+        stops = reachedStops <> newPendingStops
+        version = maybe 1 (+ 1) mbCurrentVersion
+        mbNext = listToMaybe newPendingStops
+    QRide.updateHasStops ride.id (Just True)
+    RideCommon.setRentalStopsVersion booking.id version
+    QRB.updateRentalStops booking.id ((.location.id.getId) <$> mbNext)
+    syncStopMappings ride currentBooking stops
+    logInfo $ "Rider changed the stops of booking " <> booking.id.getId <> ": version " <> show version <> ", orders " <> show (map (.order) stops)
+    pure (version, stops, mbNext, not (null pendingStops))
+  whenJust mbNextStop $ \nextStop ->
+    fork "rental stops: driver push" $ do
+      driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+      Notify.notifyStopModification ride.status driver (Notify.StopReq {bookingId = booking.id, stop = Just (DL.makeLocationAPIEntity nextStop.location), isEdit = hadPendingStop}) booking.tripCategory
+  fork "rental stops: Fleet Engine" $ updateFleetEngineStops ride newStops
+  fork "rental stops: send list to BAP" $ sendStopsUpdatedToBAP booking ride newVersion newStops
+
+getDriverLocation :: DRide.Ride -> Flow (Maybe Maps.LatLong)
+getDriverLocation ride = do
+  driverLocations <- withTryCatch "rental stops: driver location" (LTS.driversLocation [ride.driverId])
+  pure $ HC.getCoordinates <$> either (const Nothing) listToMaybe driverLocations
+
+checkDriverFarFromNextStop :: DRide.Ride -> Maybe Maps.LatLong -> RentalStop -> HighPrecMeters -> Flow ()
+checkDriverFarFromNextStop ride mbDriverLocation nextStop lockThreshold = case mbDriverLocation of
+  Nothing -> do
+    logWarning $ "No location for driver " <> ride.driverId.getId <> " of ride " <> ride.id.getId <> ": the next stop stays as it is"
+    throwError (InvalidRequest "Couldn't check how close the driver is to the next stop. Try again in a moment.")
+  Just driverLocation -> do
+    let distance = distanceBetweenInMeters driverLocation (Maps.LatLong nextStop.location.lat nextStop.location.lon)
+    when (distance <= lockThreshold) $
+      throwError (InvalidRequest "The driver is about to reach the next stop, so it can't be changed now. You can still change the stops after it.")
+
+syncStopMappings :: DRide.Ride -> DBooking.Booking -> [RentalStop] -> Flow ()
+syncStopMappings ride booking stops = do
+  syncEntity ride.id.getId DLM.RIDE ride.merchantId (Just ride.merchantOperatingCityId)
+  syncEntity booking.id.getId DLM.BOOKING (Just booking.providerId) (Just booking.merchantOperatingCityId)
+  where
+    syncEntity entityId tag merchantId merchantOperatingCityId = do
+      currentMappings <- QLM.getLatestStopsByEntityId' entityId
+      forM_ stops $ \stop ->
+        unless (any (\mapping -> mapping.order == stop.order && mapping.locationId == stop.location.id) currentMappings) $
+          SLM.buildLocationMapping' stop.location.id entityId tag merchantId merchantOperatingCityId stop.order >>= QLM.create
+      forM_ (filter (\mapping -> mapping.order `notElem` map (.order) stops) currentMappings) $ \mapping ->
+        QLM.updatePastMappingVersions entityId mapping.order
+
+updateFleetEngineStops :: DRide.Ride -> [RentalStop] -> Flow ()
+updateFleetEngineStops ride stops =
+  whenJust (listToMaybe (reverse stops)) $ \dropStop -> do
+    let intermediateStops = safeInit stops
+    FleetEngine.notifyStopsChanged ride.merchantOperatingCityId ride.id (map stopLatLong intermediateStops)
+    FleetEngine.notifyDropoffChanged ride.merchantOperatingCityId ride.id (stopLatLong dropStop)
+    FleetEngine.notifyStopDeparted ride.merchantOperatingCityId ride.id (List.findIndex (isNothing . (.reachedAt)) intermediateStops)
+  where
+    stopLatLong stop = Maps.LatLong {lat = stop.location.lat, lon = stop.location.lon}
 
 buildbookingUpdateRequest :: MonadFlow m => DBooking.Booking -> Id DM.Merchant -> Text -> DFP.FareParameters -> Id DFP.FarePolicy -> Maybe Meters -> Maybe Maps.LatLong -> Meters -> Seconds -> Maybe Seconds -> UTCTime -> Text -> Text -> Maybe Bool -> Maybe HighPrecMoney -> m DBUR.BookingUpdateRequest
 buildbookingUpdateRequest booking merchantId bapBookingUpdateRequestId fareParams farePolicyId maxEstimatedDistance currentPoint estimatedDistance estimatedDuration estimatedStaticDuration validTill mapsRouteReqInText routeInfoInText snapToRoadFailed discountAmount = do

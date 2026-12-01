@@ -1,12 +1,16 @@
 module SharedLogic.DriverPool.LTSDataSync
   ( syncDriverPoolDataToLTS,
+    deleteDriverPoolDataFromLTS,
     DriverPoolDataUpdate (..),
     SetField (..),
     set,
     emptyUpdate,
+    driverPoolSyncLockKey,
   )
 where
 
+import Data.List (sortOn)
+import Data.Ord (Down (..))
 import qualified Data.Time.Calendar as Days
 import Domain.Types.Common (DriverMode)
 import qualified Domain.Types.DriverGoHomeRequest as DDGR
@@ -191,7 +195,8 @@ syncDriverPoolDataToLTS driverId update = do
         DPD.setDriverPoolDataByCloud deploymentCloudType merged
         recordSupplyChange existing merged
       Nothing -> do
-        mbExisting' <- Redis.withSecondaryLTSRedis $ Redis.safeGet (DPD.driverPoolDataKey driverId)
+        peerExisting <- Redis.runOnAllPeerLTSRedis $ Redis.safeGet (DPD.driverPoolDataKey driverId)
+        let mbExisting' = listToMaybe $ sortOn (Down . (.lastUpdatedAt)) $ catMaybes peerExisting
         case mbExisting' of
           Just existing' -> do
             let merged = applyUpdate now update existing'
@@ -200,6 +205,24 @@ syncDriverPoolDataToLTS driverId update = do
             recordSupplyChange existing' merged
           Nothing ->
             logError $ "syncDriverPoolDataToLTS: no LTS entry for driver in any cloud" <> driverId.getId <> " yet — skipping until getOrBuildDriverPoolDataBatch initialises it"
+
+deleteDriverPoolDataFromLTS ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    Redis.HedisLTSFlowEnv r
+  ) =>
+  Id Driver ->
+  m ()
+deleteDriverPoolDataFromLTS driverId =
+  Redis.withWaitAndLockRedisWithTimeout (driverPoolSyncLockKey driverId) 3 10 50000 $ do
+    let key = DPD.driverPoolDataKey driverId
+    primaryCopy <- Redis.withLTSRedis $ Redis.safeGet key
+    peerCopies <- Redis.runOnAllPeerLTSRedis $ Redis.safeGet key
+    let mbExisting = listToMaybe $ sortOn (Down . (.lastUpdatedAt)) $ catMaybes (primaryCopy : peerCopies)
+    Redis.withLTSRedis $ Redis.del key
+    void $ Redis.runOnAllPeerLTSRedis $ Redis.del key
+    whenJust mbExisting $ \existing ->
+      recordSupplyChange existing existing {DPD.mode = Nothing}
 
 -- | Every writer of driver_information.mode passes through here, and the pre-update
 -- entry is already in hand, so the online counter is maintained from the merge rather
@@ -231,7 +254,7 @@ cleanupOldCloudKey deploymentCloudType old new =
     let key = DPD.driverPoolDataKey old.driverId
     if deploymentCloudType == Just (fromMaybe GCP old.cloudType)
       then Redis.withLTSRedis $ Redis.del key
-      else Redis.withSecondaryLTSRedis $ Redis.del key
+      else Redis.withPeerLTSRedis (Just (fromMaybe GCP old.cloudType)) $ Redis.del key
 
 driverPoolSyncLockKey :: Id Driver -> Text
 driverPoolSyncLockKey driverId = "driver-pool-sync-lock:" <> driverId.getId

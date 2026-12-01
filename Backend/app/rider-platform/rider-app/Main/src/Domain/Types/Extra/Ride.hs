@@ -2,6 +2,9 @@
 
 module Domain.Types.Extra.Ride where
 
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import qualified BecknV2.OnDemand.Settlement as Settlement
 import Data.Aeson
 import qualified Domain.Types.LocationAddress as DLA
 import qualified Domain.Types.RefundRequest
@@ -90,6 +93,12 @@ data RideAPIEntity = RideAPIEntity
     isInsured :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     insuredAmount :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tipAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    -- | Collect payment: fare the rider would pay if the ride ended at collectedFareAt, shared by the
+    -- driver mid-ride. While the ride is in progress the app shows it instead of the estimate; after
+    -- the ride ends computedPriceWithCurrency (the final fare) is authoritative.
+    collectedFare :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    collectedFareAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    collectedFareTollPendingConfirmation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     paymentStatus :: Domain.Types.Ride.PaymentStatus,
     refundRequestStatus :: Maybe Domain.Types.RefundRequest.RefundRequestStatus,
     cancellationFeeStatus :: Maybe Domain.Types.Ride.CancellationFeeStatus,
@@ -99,6 +108,8 @@ data RideAPIEntity = RideAPIEntity
     enableOtpLessRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     -- Rentals poll the full booking rather than the v2 status endpoint, so a pending toll approval
     -- has to be readable from here too. Mirrors BookingStatusAPIEntity.tollChargeApproval.
-    tollChargeApproval :: Maybe TollChargeApprovalRequestRes
+    tollChargeApproval :: Maybe TollChargeApprovalRequestRes,
+    componentGrossMultipliers :: Maybe (FB.RideTaxRates Settlement.GrossMultiplier),
+    taxRates :: Maybe Tax.RiderTaxRates
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)

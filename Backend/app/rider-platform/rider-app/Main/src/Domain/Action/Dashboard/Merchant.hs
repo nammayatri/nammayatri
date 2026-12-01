@@ -46,6 +46,10 @@ module Domain.Action.Dashboard.Merchant
     putMerchantConfigGeometryUpdate,
     getMerchantRiderConfigEstimatesOrder,
     postMerchantRiderConfigEstimatesOrderUpdate,
+    getMerchantConfigPaymentMethodList,
+    postMerchantConfigPaymentMethodPaymentChargeUpdate,
+    getMerchantRiderConfigCalling,
+    postMerchantRiderConfigCallingUpdate,
     postMerchantConfigMerchantCreate,
     postMerchantConfigDebugLogUpdate,
     getMerchantMerchantMessageCatalog,
@@ -85,6 +89,7 @@ import qualified Domain.Types.MerchantPushNotification as DMPN
 import qualified Domain.Types.MerchantServiceConfig as DMSC
 import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import qualified Domain.Types.MerchantState as DMerchantState
+import qualified Domain.Types.PaymentChargeBearer as PCB
 import qualified Domain.Types.RiderConfig as DRC
 import Domain.Types.ServiceCategory
 import Domain.Types.ServicePeopleCategory
@@ -104,6 +109,7 @@ import Kernel.External.Call (CallService (Exotel))
 import qualified Kernel.External.Maps as Maps
 import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.External.SMS as SMS
+import Kernel.External.Types (Language (..))
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto (runTransaction)
 import qualified Kernel.Storage.Hedis as Redis
@@ -128,6 +134,7 @@ import qualified Lib.Queries.SpecialLocationGeom as QSLG
 import qualified Lib.Scheduler.JobStorageType.DB.Queries as QDBJ
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.Scheduler.Types (AnyJob (..))
+import qualified Lib.Scheduler.Types as Fields
 import qualified Lib.Types.GateInfo as D
 import qualified Lib.Types.GateInfo as DGI
 import qualified Lib.Types.SpecialLocation as DSL
@@ -190,6 +197,7 @@ import qualified Toll.Storage.CachedQueries.Toll as CQToll
 import qualified Toll.Storage.Queries.Toll as QToll
 import qualified Toll.Storage.Queries.TollExtra as QTollExtra
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Payment as Payment
 
 ---------------------------------------------------------------------
@@ -206,30 +214,23 @@ postMerchantUpdate merchantShortId city req = do
                  DM.registryUrl = fromMaybe merchant.registryUrl req.registryUrl
                 }
 
-  mbAllExophones <- forM req.exoPhones $ \exophones -> do
-    allExophones <- CQExophone.findAllExophones
-    let alreadyUsedPhones = getAllPhones $ filter (\exophone -> exophone.merchantOperatingCityId /= merchantOperatingCity.id) allExophones
-    let reqPhones = getAllPhones $ toList exophones
-    let busyPhones = filter (`elem` alreadyUsedPhones) reqPhones
-    unless (null busyPhones) $ do
-      throwError $ InvalidRequest $ "Next phones are already in use: " <> show busyPhones
-    pure allExophones
+  mbAllExophones <- forM req.exoPhones $ const CQExophone.findAllExophones
 
   void $ CQM.update updMerchant
-  whenJust req.exoPhones \exophones -> do
+  mbNewExophones <- forM req.exoPhones $ \exophones -> do
     CQExophone.deleteByMerchantOperatingCityId merchantOperatingCity.id
-    forM_ exophones $ \exophoneReq -> do
+    forM (toList exophones) $ \exophoneReq -> do
       exophone <- buildExophone merchant.id merchantOperatingCity.id now exophoneReq
       CQExophone.create exophone
+      pure exophone
 
   CQM.clearCache updMerchant
-  whenJust mbAllExophones $ \allExophones -> do
-    let oldExophones = filter (\exophone -> exophone.merchantOperatingCityId == merchantOperatingCity.id) allExophones
-    CQExophone.clearCache merchantOperatingCity.id oldExophones
+  let oldExophones = maybe [] (filter (\exophone -> exophone.merchantOperatingCityId == merchantOperatingCity.id)) mbAllExophones
+  let newExophones = fromMaybe [] mbNewExophones
+  unless (null oldExophones && null newExophones) $
+    CQExophone.clearCache merchantOperatingCity.id (oldExophones <> newExophones)
   logTagInfo "dashboard -> merchantUpdate : " (show merchant.id)
   pure Success
-  where
-    getAllPhones es = (es <&> (.primaryPhone)) <> (es <&> (.backupPhone))
 
 buildExophone :: MonadGuid m => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> UTCTime -> Common.ExophoneReq -> m DExophone.Exophone
 buildExophone merchantId merchantOperatingCityId now req = do
@@ -348,12 +349,12 @@ postMerchantServiceUsageConfigMapsUpdate merchantShortId city req = do
     CQMSUC.findByMerchantOperatingCityId merchantOperatingCity.id
       >>= fromMaybeM (MerchantServiceUsageConfigNotFound merchantOperatingCity.id.getId)
   let updMerchantServiceUsageConfig =
-        merchantServiceUsageConfig{getDistances = fromMaybe merchantServiceUsageConfig.getDistances req.getDistances,
-                                   getRoutes = fromMaybe merchantServiceUsageConfig.getRoutes req.getRoutes,
-                                   snapToRoad = fromMaybe merchantServiceUsageConfig.snapToRoad req.snapToRoad,
-                                   getPlaceName = fromMaybe merchantServiceUsageConfig.getPlaceName req.getPlaceName,
-                                   getPlaceDetails = fromMaybe merchantServiceUsageConfig.getPlaceDetails req.getPlaceDetails,
-                                   autoComplete = fromMaybe merchantServiceUsageConfig.autoComplete req.autoComplete
+        merchantServiceUsageConfig{DMSUC.getDistances = fromMaybe merchantServiceUsageConfig.getDistances req.getDistances,
+                                   DMSUC.getRoutes = fromMaybe merchantServiceUsageConfig.getRoutes req.getRoutes,
+                                   DMSUC.snapToRoad = fromMaybe merchantServiceUsageConfig.snapToRoad req.snapToRoad,
+                                   DMSUC.getPlaceName = fromMaybe merchantServiceUsageConfig.getPlaceName req.getPlaceName,
+                                   DMSUC.getPlaceDetails = fromMaybe merchantServiceUsageConfig.getPlaceDetails req.getPlaceDetails,
+                                   DMSUC.autoComplete = fromMaybe merchantServiceUsageConfig.autoComplete req.autoComplete
                                   }
   _ <- CQMSUC.updateMerchantServiceUsageConfig updMerchantServiceUsageConfig
   CQMSUC.clearCache merchantOperatingCity.id
@@ -381,7 +382,7 @@ postMerchantServiceUsageConfigSmsUpdate merchantShortId city req = do
     CQMSUC.findByMerchantOperatingCityId merchantOperatingCity.id
       >>= fromMaybeM (MerchantServiceUsageConfigNotFound merchantOperatingCity.id.getId)
   let updMerchantServiceUsageConfig =
-        merchantServiceUsageConfig{smsProvidersPriorityList = req.smsProvidersPriorityList
+        merchantServiceUsageConfig{DMSUC.smsProvidersPriorityList = req.smsProvidersPriorityList
                                   }
   _ <- CQMSUC.updateMerchantServiceUsageConfig updMerchantServiceUsageConfig
   CQMSUC.clearCache merchantOperatingCity.id
@@ -448,6 +449,9 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
             paymentModes = request.paymentModes <|> (mbExistingSpLoc >>= (.paymentModes)) <|> Just SL.defaultPaymentModes,
             fareSettlementType = request.fareSettlementType,
             boothSpecificFleet = mbExistingSpLoc >>= (.boothSpecificFleet),
+            poolingMode = request.poolingMode <|> (mbExistingSpLoc >>= (.poolingMode)),
+            queueGeomGeoJson = request.queueGeom <|> (mbExistingSpLoc >>= (.queueGeomGeoJson)),
+            skipQueue = mbExistingSpLoc >>= (.skipQueue),
             ..
           }
 
@@ -508,7 +512,7 @@ postMerchantSpecialLocationGatesUpsert _merchantShortId _city specialLocationId 
             defaultMaxDriverThreshold = mbGate >>= (.defaultMaxDriverThreshold),
             defaultDemandThreshold = mbGate >>= (.defaultDemandThreshold),
             notificationCooldownInSec = mbGate >>= (.notificationCooldownInSec),
-            maxRideSkipsBeforeQueueRemoval = mbGate >>= (.maxRideSkipsBeforeQueueRemoval),
+            maxRideSkipsBeforeQueueRemoval = reqT.maxRideSkipsBeforeQueueRemoval <|> (mbGate >>= (.maxRideSkipsBeforeQueueRemoval)),
             pickupZoneArrivalTimeoutInSec = mbGate >>= (.pickupZoneArrivalTimeoutInSec),
             pickupRequestResponseTimeoutInSec = mbGate >>= (.pickupRequestResponseTimeoutInSec),
             notificationActiveTillInSec = mbGate >>= (.notificationActiveTillInSec),
@@ -899,11 +903,6 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
       let (Context.City cityText) = newOperatingCity.city
       mbMappingError <- City.validateAndAppendCityStdCodeMapping cityText stdCode
       whenJust mbMappingError $ \mappingError -> throwError $ InvalidRequest mappingError
-
-  -- Reject before any DB write if the requested exophone number is already in use by another operating city
-  existingExophones <- CQExophone.findAllByPhone req.exophone
-  unless (all (\e -> e.merchantOperatingCityId == newMerchantOperatingCityId) existingExophones) $
-    throwError $ InvalidRequest $ "Exophone number " <> req.exophone <> " is already in use by another operating city"
 
   finally
     ( do
@@ -1777,7 +1776,8 @@ data SpecialLocationCSVRow = SpecialLocationCSVRow
     gateInfoEntryFeeDisabledServiceTiers :: Maybe Text,
     gateInfoGateConfig :: Maybe Text,
     paymentModes :: Maybe Text,
-    fareSettlementType :: Maybe Text
+    fareSettlementType :: Maybe Text,
+    poolingMode :: Maybe Text
   }
   deriving (Show)
 
@@ -1831,6 +1831,7 @@ instance FromNamedRecord SpecialLocationCSVRow where
     gateInfoGateConfig <- optional (r .: "gate_info_gate_config")
     paymentModes <- optional (r .: "payment_modes")
     fareSettlementType <- optional (r .: "fare_settlement_type")
+    poolingMode <- optional (r .: "pooling_mode")
     pure SpecialLocationCSVRow {..}
 
 postMerchantConfigSpecialLocationUpsert :: ShortId DM.Merchant -> Context.City -> Common.UpsertSpecialLocationCsvReq -> Flow Common.APISuccessWithUnprocessedEntities
@@ -1887,6 +1888,7 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
           supportNumber :: Maybe Text = cleanMaybeCSVField idx (fromMaybe "" row.supportNumber) "Support Number"
           mbRender :: Maybe DSL.RenderType = readMaybeCSVField idx (fromMaybe "" row.render) "Render"
           mbFareSettlementType :: Maybe DSL.FareSettlementType = readMaybeCSVField idx (fromMaybe "" row.fareSettlementType) "Payment Collection Mode"
+          mbPoolingMode :: Maybe DSL.PoolingMode = readMaybeCSVField idx (fromMaybe "" row.poolingMode) "Pooling Mode"
           mbFetchAllGateFareProduct :: Maybe Bool = readMaybeCSVField idx (fromMaybe "" row.fetchAllGateFareProduct) "Fetch All Gate Fare Product"
       enabled :: Bool <- readCSVField idx row.enabled "Enabled"
       resolvedPaymentModes <- resolvePaymentModes idx row.paymentModes
@@ -1936,7 +1938,10 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
                 supportNumber = supportNumber,
                 paymentModes = resolvedPaymentModes,
                 fareSettlementType = mbFareSettlementType,
-                boothSpecificFleet = Nothing
+                boothSpecificFleet = Nothing,
+                poolingMode = mbPoolingMode,
+                queueGeomGeoJson = Nothing,
+                skipQueue = Nothing
               }
           gateInfo =
             DGI.GateInfo
@@ -2035,7 +2040,9 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
     mergeSpecialLocationWithExisting new (Just old) =
       new{DSL.isQueueEnabled = new.isQueueEnabled <|> old.isQueueEnabled,
           DSL.parkingFeeExemptionEnabled = new.parkingFeeExemptionEnabled <|> old.parkingFeeExemptionEnabled,
-          DSL.paymentModes = new.paymentModes <|> old.paymentModes
+          DSL.paymentModes = new.paymentModes <|> old.paymentModes,
+          DSL.poolingMode = new.poolingMode <|> old.poolingMode,
+          DSL.skipQueue = new.skipQueue <|> old.skipQueue
          }
 
     mergeGateInfoWithExisting :: DGI.GateInfo -> Maybe DGI.GateInfo -> DGI.GateInfo
@@ -2360,6 +2367,52 @@ postMerchantRiderConfigEstimatesOrderUpdate merchantShortId city req = do
   logTagInfo "dashboard -> postMerchantRiderConfigEstimatesOrderUpdate : " (show merchantOperatingCity.id)
   pure Success
 
+getMerchantRiderConfigCalling ::
+  ShortId DM.Merchant ->
+  Context.City ->
+  Flow Common.RiderCallingConfigRes
+getMerchantRiderConfigCalling merchantShortId city = do
+  merchantOperatingCity <-
+    CQMOC.findByMerchantShortIdAndCity merchantShortId city
+      >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show city)
+
+  riderConfig <-
+    getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId}) Nothing
+      >>= fromMaybeM (InvalidRequest "RiderConfig not found for this merchant operating city")
+
+  pure
+    Common.RiderCallingConfigRes
+      { enableShareNumberWithDriver = fromMaybe False riderConfig.enableShareNumberWithDriver,
+        pushConsentToBpp = fromMaybe False riderConfig.pushConsentToBpp
+      }
+
+postMerchantRiderConfigCallingUpdate ::
+  ShortId DM.Merchant ->
+  Context.City ->
+  Common.UpdateRiderCallingConfigReq ->
+  Flow APISuccess
+postMerchantRiderConfigCallingUpdate merchantShortId city req = do
+  merchantOperatingCity <-
+    CQMOC.findByMerchantShortIdAndCity merchantShortId city
+      >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show city)
+
+  _ <-
+    getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId}) Nothing
+      >>= fromMaybeM (InvalidRequest "RiderConfig not found for this merchant operating city")
+
+  let setRiderFlags enabled = do
+        QRiderConfig.updateCallingConfig (Just enabled) (Just enabled) merchantOperatingCity.id
+        QRC.clearCache merchantOperatingCity.id
+        invalidateConfigInMem LYT.RiderConfig
+  case req.mode of
+    Common.CLOUD_CALLING -> setRiderFlags False
+    Common.DIRECT_CALLING_WITH_CONSENT -> setRiderFlags True
+    -- Forced direct calling is decided on the driver side and ignores rider consent, so the rider flags stay as they are.
+    Common.FORCED_DIRECT_CALLING -> pure ()
+
+  logTagInfo "dashboard -> postMerchantRiderConfigCallingUpdate : " (show merchantOperatingCity.id <> " mode: " <> show req.mode)
+  pure Success
+
 -- Type conversion helpers for VehicleServiceTierOrderConfig
 toCommonVehicleServiceTierOrderConfig :: DRC.VehicleServiceTierOrderConfig -> Common.VehicleServiceTierOrderConfig
 toCommonVehicleServiceTierOrderConfig domainConfig =
@@ -2404,31 +2457,40 @@ postMerchantMerchantMessageUpsert merchantShortId city req = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCity <- CQMOC.findByMerchantShortIdAndCity merchantShortId city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show city)
   messageKey <- readMaybe (T.unpack req.messageKey) & fromMaybeM (InvalidRequest $ "Invalid messageKey: " <> req.messageKey)
-  mbExisting <- CQMM.findByMerchantOperatingCityIdAndMessageKey merchantOpCity.id messageKey Nothing
+  let language = fromMaybe ENGLISH req.language
+  mbExisting <- QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOpCity.id messageKey language
   now <- getCurrentTime
   case mbExisting of
     Nothing -> do
+      -- A new language row carries the link template and media of the key's English row unless the
+      -- request sets them; the builders read them from the row of the recipient's language.
+      mbEnglish <-
+        if language == ENGLISH || (isJust req.jsonData && isJust req.mediaUrl)
+          then pure Nothing
+          else QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOpCity.id messageKey ENGLISH
       parsedJsonData <-
         case req.jsonData of
-          Nothing -> pure def
+          Nothing -> pure $ maybe def (.jsonData) mbEnglish
           Just v -> DAT.parseMaybe JSON.parseJSON v & fromMaybeM (InvalidRequest "Invalid jsonData payload")
       let merchantMessage =
             DMM.MerchantMessage
               { merchantId = merchant.id,
                 merchantOperatingCityId = merchantOpCity.id,
                 messageKey = messageKey,
+                language = language,
                 message = req.message,
                 templateId = req.templateId,
                 containsUrlButton = req.containsUrlButton,
                 jsonData = parsedJsonData,
                 messageType = req.messageType,
                 senderHeader = req.senderHeader,
-                mediaUrl = req.mediaUrl,
+                mediaUrl = req.mediaUrl <|> (mbEnglish >>= (.mediaUrl)),
                 createdAt = now,
                 updatedAt = now
               }
       QMM.create merchantMessage
       CQMM.clearCache merchantOpCity.id messageKey
+      CQMM.clearCacheById merchantOpCity.id
     Just existing -> do
       parsedJsonData <-
         case req.jsonData of
@@ -2446,6 +2508,7 @@ postMerchantMerchantMessageUpsert merchantShortId city req = do
               }
       QMM.updateByPrimaryKey updated
       CQMM.clearCache merchantOpCity.id messageKey
+      CQMM.clearCacheById merchantOpCity.id
   pure Success
 
 deleteMerchantMerchantMessage ::
@@ -2456,9 +2519,12 @@ deleteMerchantMerchantMessage ::
 deleteMerchantMerchantMessage merchantShortId city messageKeyText = do
   merchantOpCity <- CQMOC.findByMerchantShortIdAndCity merchantShortId city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show city)
   messageKey <- readMaybe (T.unpack messageKeyText) & fromMaybeM (InvalidRequest $ "Invalid messageKey: " <> messageKeyText)
-  _ <- CQMM.findByMerchantOperatingCityIdAndMessageKey merchantOpCity.id messageKey Nothing >>= fromMaybeM (InvalidRequest $ "MerchantMessage not found for messageKey: " <> show messageKey)
+  -- A row in any language: the delete removes the key in every language.
+  rows <- QMM.findAllByMerchantOpCityIdAndMessageKey merchantOpCity.id messageKey
+  when (null rows) $ throwError (InvalidRequest $ "MerchantMessage not found for messageKey: " <> show messageKey)
   QMM.deleteByMerchantOperatingCityIdAndMessageKey merchantOpCity.id messageKey
   CQMM.clearCache merchantOpCity.id messageKey
+  CQMM.clearCacheById merchantOpCity.id
   pure Success
 
 postMerchantCloudUpdate ::
@@ -2531,3 +2597,37 @@ verifyCloudSwitchPassword given = do
     asks (.cloudSwitchPassword)
       >>= fromMaybeM (InvalidRequest "Cloud switch is disabled: cloudSwitchPassword is not configured for this app")
   unless (given == expected) $ throwError AccessDenied
+
+getMerchantConfigPaymentMethodList :: ShortId DM.Merchant -> Context.City -> Flow Common.PaymentMethodChargeListRes
+getMerchantConfigPaymentMethodList merchantShortId city = do
+  merchantOperatingCity <- CQMOC.findByMerchantShortIdAndCity merchantShortId city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show city)
+  paymentMethods <- QMPM.findAllByMerchantOperatingCityId merchantOperatingCity.id
+  pure Common.PaymentMethodChargeListRes {paymentMethods = map toPaymentMethodChargeAPIEntity paymentMethods}
+  where
+    toPaymentMethodChargeAPIEntity paymentMethod =
+      Common.PaymentMethodChargeAPIEntity
+        { id = paymentMethod.id.getId,
+          paymentType = show paymentMethod.paymentType,
+          paymentInstrument = show paymentMethod.paymentInstrument,
+          collectedBy = show paymentMethod.collectedBy,
+          priority = paymentMethod.priority,
+          paymentChargeType = paymentMethod.paymentChargeType,
+          paymentCharge = paymentMethod.paymentCharge,
+          paymentChargeTax = paymentMethod.paymentChargeTax,
+          paymentChargeBearer = paymentMethod.paymentChargeBearer
+        }
+
+postMerchantConfigPaymentMethodPaymentChargeUpdate :: ShortId DM.Merchant -> Context.City -> Text -> Common.UpdatePaymentMethodChargeReq -> Flow APISuccess
+postMerchantConfigPaymentMethodPaymentChargeUpdate merchantShortId city paymentMethodId req = do
+  merchantOperatingCity <- CQMOC.findByMerchantShortIdAndCity merchantShortId city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show city)
+  paymentMethod <- QMPM.findById (Id paymentMethodId) >>= fromMaybeM (InvalidRequest $ "Payment method not found: " <> paymentMethodId)
+  unless (paymentMethod.merchantOperatingCityId == merchantOperatingCity.id) $
+    throwError $ InvalidRequest $ "Payment method " <> paymentMethodId <> " does not belong to this city"
+  when (req.paymentChargeType == Just PCB.PERCENTAGE && maybe False (> 100) req.paymentCharge) $
+    throwError $ InvalidRequest "Percentage payment charge cannot exceed 100"
+  QMPM.updatePaymentCharge req.paymentChargeType req.paymentCharge req.paymentChargeTax req.paymentChargeBearer paymentMethod.id
+  CQMPM.clearCache merchantOperatingCity.id
+  CQMPM.clearCacheById paymentMethod.id
+  invalidateConfigInMem LYT.MerchantPaymentMethod
+  logTagInfo "dashboard -> postMerchantConfigPaymentMethodPaymentChargeUpdate : " (paymentMethodId <> " city " <> show merchantOperatingCity.id)
+  pure Success

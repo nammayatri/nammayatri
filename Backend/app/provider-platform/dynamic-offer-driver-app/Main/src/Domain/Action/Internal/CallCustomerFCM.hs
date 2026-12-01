@@ -14,7 +14,9 @@
 
 module Domain.Action.Internal.CallCustomerFCM where
 
+import qualified Domain.Types.MerchantPushNotification as Fields
 import Domain.Types.Ride
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import Environment
 import EulerHS.Prelude
 import Kernel.Beam.Functions
@@ -27,6 +29,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.QueriesExtra.RideLite as QRideLite
+import qualified Tools.Fields as Fields
 import Tools.Notifications
 
 callCustomerFCM :: Id Ride -> Maybe Text -> Flow APISuccess
@@ -41,7 +44,7 @@ callCustomerFCM rideId apiKey = do
   pure Success
   where
     pingDriver driver = do
-      mbMerchantPN <- CPN.findMatchingMerchantPN driver.merchantOperatingCityId "FCM_CHAT_MESSAGE" Nothing Nothing driver.language Nothing
+      mbMerchantPN <- CPN.findMatchingMerchantPNByKey driver.merchantOperatingCityId DriverPush_Ride_MissedCall Nothing Nothing driver.language Nothing
       whenJust mbMerchantPN $ \merchantPN -> do
-        let entityData = NotifReq {entityId = driver.id.getId, title = merchantPN.title, message = merchantPN.body}
+        let entityData = mkNotifReq driver.id.getId (pushContentOfRow merchantPN [])
         notifyDriverOnEvents driver.merchantOperatingCityId driver.id driver.deviceToken entityData merchantPN.fcmNotificationType

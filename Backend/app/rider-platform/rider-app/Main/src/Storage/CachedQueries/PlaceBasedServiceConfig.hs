@@ -5,6 +5,7 @@ module Storage.CachedQueries.PlaceBasedServiceConfig
   )
 where
 
+import qualified AppAttestation.Domain.Types.Common as AppAttestation
 import Data.Coerce (coerce)
 import Domain.Types.Common
 import Domain.Types.MerchantServiceConfig
@@ -27,9 +28,11 @@ import qualified Kernel.External.PartnerSdk.Interface.Types as PartnerSdk
 import qualified Kernel.External.Payment.Interface as Payment
 import qualified Kernel.External.Payment.Stripe.Config as Stripe
 import qualified Kernel.External.Payout.Interface as Payout
+import qualified Kernel.External.Payout.Stripe.Config as Fields
 import qualified Kernel.External.SMS.Interface as Sms
 import qualified Kernel.External.SOS.Interface.Types as SOSInterface
 import qualified Kernel.External.SOS.Types as SOS
+import qualified Kernel.External.Settlement.Types as Fields
 import Kernel.External.Ticket.Interface.Types as Ticket
 import qualified Kernel.External.Tokenize as Tokenize
 import qualified Kernel.External.Whatsapp.Interface as Whatsapp
@@ -176,3 +179,6 @@ getServiceNameFromPlaceBasedConfigs msc = case msc.serviceConfig of
   FleetEngineServiceConfig _ -> FleetEngineService GoogleFleetEngine
   PartnerSdkServiceConfig partnerSdkCfg -> case partnerSdkCfg of
     PartnerSdk.AarokyaPartnerSdkConfig _ -> PartnerSdkService Aarokya
+  JuspayPayoutEncryptionServiceConfig _ -> JuspayPayoutEncryptionService
+  AppAttestationServiceConfig _ -> AppAttestationService AppAttestation.PlayIntegrity
+  CaptchaServiceConfig _ -> CaptchaService AppAttestation.SiteVerify

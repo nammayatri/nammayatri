@@ -3,12 +3,13 @@ module SharedLogic.Allocator.Jobs.Mandate.OrderAndNotificationStatusUpdate where
 import Data.List (nubBy)
 import Data.Time hiding (getCurrentTime)
 import qualified Domain.Action.UI.Payment as SharedPayment
+import qualified Domain.Types.DriverFee as Fields
 import qualified Domain.Types.Invoice as INV
+import qualified Domain.Types.Notification as Fields
 import Domain.Types.TransporterConfig
 import qualified Kernel.External.Payment.Interface.Types as PaymentInterface
 import Kernel.External.Types (SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
-import qualified Kernel.Storage.Clickhouse.Config as CH
 import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Error
@@ -19,12 +20,14 @@ import qualified Lib.Finance.Core.Types as Finance
 import Lib.Scheduler
 import Lib.SessionizerMetrics.Types.Event
 import SharedLogic.Allocator
+import SharedLogic.Finance.PostActions (PostActionsEnv)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.Invoice as QINV
 import qualified Storage.Queries.Notification as QNTF
+import qualified Tools.Fields as Fields
 
 notificationAndOrderStatusUpdate ::
   ( CacheFlow m r,
@@ -38,8 +41,7 @@ notificationAndOrderStatusUpdate ::
     SchedulerFlow r,
     JobCreatorEnv r,
     HasField "schedulerType" r SchedulerType,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    PostActionsEnv r,
     HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],
     HasField "blackListedJobs" r [Text],
     Redis.HedisLTSFlowEnv r,

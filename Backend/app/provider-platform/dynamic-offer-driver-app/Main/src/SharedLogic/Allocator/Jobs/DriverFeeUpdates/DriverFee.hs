@@ -20,6 +20,7 @@ module SharedLogic.Allocator.Jobs.DriverFeeUpdates.DriverFee
   )
 where
 
+import Control.Monad (replicateM)
 import qualified Control.Monad.Catch as C
 import Control.Monad.Extra (mapMaybeM)
 import Data.Fixed (mod')
@@ -33,8 +34,9 @@ import qualified Domain.Action.UI.Driver as DDriver
 import Domain.Action.UI.Ride.EndRide.Internal (getDriverFeeBillNumberKey, getDriverFeeCalcJobCache, getPlan, mkDriverFee, mkDriverFeeBillNumberKey, setDriverFeeCalcJobCache)
 import Domain.Types.DriverFee
 import qualified Domain.Types.DriverPlan as DPlan
+import qualified Domain.Types.DriverStats as Fields
 import qualified Domain.Types.Invoice as INV
-import Domain.Types.Mandate (Mandate)
+import Domain.Types.Mandate (Mandate (..))
 import Domain.Types.Merchant
 import Domain.Types.MerchantMessage (MessageKey (..))
 import Domain.Types.MerchantOperatingCity
@@ -44,13 +46,14 @@ import Domain.Types.Plan (BasedOnEntity (..), PaymentMode (AUTOPAY, MANUAL), Pla
 import Domain.Types.SubscriptionConfig
 import Domain.Types.TransporterConfig (TransporterConfig)
 import qualified Domain.Types.VendorFee as DVF
+import qualified Domain.Types.VendorSplitDetails as Fields
 import Kernel.Beam.Functions (runInMasterDbAndRedis)
 import Kernel.External.Encryption
 import qualified Kernel.External.Payment.Interface as PaymentInterface
 import qualified Kernel.External.Payment.Interface.Types as Payment
+import qualified Kernel.External.Payment.Juspay.Types.CreateOrder as Fields
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
-import qualified Kernel.Storage.Clickhouse.Config as CH
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Storage.Hedis.Queries as Hedis
@@ -60,7 +63,6 @@ import Kernel.Types.Id (Id (Id), cast)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
-import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified SharedLogic.ActiveDriversList as ADL
@@ -68,10 +70,12 @@ import SharedLogic.Allocator
 import qualified SharedLogic.Allocator.Jobs.Overlay.SendOverlay as SLOSO
 import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr, getPaymentModeAndVehicleCategoryKey, jobDuplicationPreventionKey, roundToHalf, setCoinToCashUsedAmount, setCreateDriverFeeForServiceInSchedulerKey, toCreateDriverFeeForService)
 import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletFloor (WalletFloorOfflineFlow)
 import qualified SharedLogic.Finance.WalletFloor as WalletFloor
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
 import qualified SharedLogic.Merchant as SMerchant
 import qualified SharedLogic.Payment as SPayment
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Plan as CQP
@@ -86,14 +90,13 @@ import qualified Storage.Queries.Invoice as QINV
 import qualified Storage.Queries.Mandate as QMD
 import qualified Storage.Queries.Person as QP
 import Storage.Queries.VendorFee as QVF
+import qualified Tools.Fields as Fields
 import qualified Tools.Payment as TPayment
 
 calculateDriverFeeForDrivers ::
   forall m r c.
-  ( CacheFlow m r,
-    EsqDBFlow m r,
+  ( WalletFloorOfflineFlow m r,
     EncFlow m r,
-    MonadFlow m,
     HasShortDurationRetryCfg r c,
     HasField "maxShards" r Int,
     HasField "activeDriversListKeyShards" r Int,
@@ -102,12 +105,7 @@ calculateDriverFeeForDrivers ::
     HasField "schedulerType" r SchedulerType,
     HasField "jobInfoMap" r (M.Map Text Bool),
     HasField "blackListedJobs" r [Text],
-    Redis.HedisLTSFlowEnv r,
-    Redis.HedisFlow m r,
-    BeamFlow m r,
     Finance.HasActorInfo m r,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
     HasKafkaProducer r
   ) =>
   Job 'CalculateDriverFees ->
@@ -428,6 +426,9 @@ createCancellationPenaltyDriverFee paymentMode parentFee amount mbSplitOfDriverF
             specialZoneAmount = 0,
             specialZoneRideCount = 0,
             specialZoneRideCharges = Nothing,
+            perRideBaseAmount = Nothing,
+            dailyBaseCount = 0,
+            dailyBaseAmount = Nothing,
             stageUpdatedAt = Nothing,
             startTime = parentFee.startTime,
             totalEarnings = 0,
@@ -965,11 +966,34 @@ calcFinalOrderAmounts ::
   m (HighPrecMoney, HighPrecMoney, Maybe Text, Maybe Text)
 calcFinalOrderAmounts merchantId transporterConfig driver plan mandateSetupDate numRidesForPlanCharges planBaseFrequcency baseAmount driverFee waiveOffPercentage waiveOffMode waiveOffValidTill isMemberEligibleForOffers =
   case (planBaseFrequcency, plan.basedOnEntity) of
+    -- Both ride-based branches prefer the charge accrued per ride (basePlanAccrual in
+    -- EndRide.Internal), which is split by plan frequency and so survives a mid-window plan switch.
+    -- Deriving it here from numRidesForPlanCharges alone cannot: this picks one branch for the
+    -- whole row using the plan the row currently points at, and planSwitchGeneric rewrites that
+    -- plan retroactively for the entire ongoing window -- so a day split across Daily Per Ride and
+    -- Daily Unlimited gets billed wholly at whichever plan the driver happened to end on.
+    -- Rows written before the accrual columns existed (or non-ride DriverFees like cancellation
+    -- penalties) have both perRideBaseAmount/dailyBaseAmount at Nothing (NULL) and fall back to
+    -- the pre-existing formula. A *new* row can legitimately accrue to exactly 0 (e.g. still
+    -- within plan.freeRideCount) -- that's Just 0, written unconditionally by
+    -- Storage.Queries.DriverFeeExtra.updateFee -- and must be trusted as "nothing owed yet", not
+    -- misread as "not recorded, recompute from scratch". Checking isJust rather than > 0 is what
+    -- tells the two apart.
     ("PER_RIDE", RIDE) -> do
-      let feeWithoutDiscount = max 0 (min plan.maxAmount (baseAmount * HighPrecMoney (toRational numRidesForPlanCharges)))
+      let isAccrualRecorded = isJust driverFee.perRideBaseAmount || isJust driverFee.dailyBaseAmount
+          accrued = fromMaybe 0 driverFee.perRideBaseAmount + fromMaybe 0 driverFee.dailyBaseAmount
+          feeWithoutDiscount =
+            if isAccrualRecorded
+              then accrued
+              else max 0 (min plan.maxAmount (baseAmount * HighPrecMoney (toRational numRidesForPlanCharges)))
       getFinalOrderAmount feeWithoutDiscount merchantId transporterConfig driver plan mandateSetupDate numRidesForPlanCharges driverFee waiveOffPercentage waiveOffMode waiveOffValidTill isMemberEligibleForOffers
     ("DAILY", RIDE) -> do
-      let feeWithoutDiscount = if numRidesForPlanCharges > 0 then baseAmount else 0
+      let isAccrualRecorded = isJust driverFee.perRideBaseAmount || isJust driverFee.dailyBaseAmount
+          accrued = fromMaybe 0 driverFee.perRideBaseAmount + fromMaybe 0 driverFee.dailyBaseAmount
+          feeWithoutDiscount =
+            if isAccrualRecorded
+              then accrued
+              else if numRidesForPlanCharges > 0 then baseAmount else 0
       getFinalOrderAmount feeWithoutDiscount merchantId transporterConfig driver plan mandateSetupDate numRidesForPlanCharges driverFee waiveOffPercentage waiveOffMode waiveOffValidTill isMemberEligibleForOffers
     ("DAILY", NONE) -> do
       let feeWithoutDiscount = baseAmount

@@ -6,12 +6,12 @@
 
   ┌──────────────────────────────────────────────────────────────────────────────────────┐
   │ BPP — ledger model (VAT regime). Online and cash diverge on ride-earning and         │
-  │ Tips; platform-level flows (subsidy, commission, VATInput, TDS) are identical.       │
+  │ Tips; platform-level flows (subsidy, commission, TDS) are identical.                 │
   ├──────────────────────────────────┬────────────────────────┬──────────────────────────┤
   │ Ref type                         │ Online                 │ Cash                     │
   ├──────────────────────────────────┼────────────────────────┼──────────────────────────┤
   │ Ride-earning                     │ 2-leg pass-through:    │ 1-leg tracking:          │
-  │   (BaseRide, VATOnline/VATCash,  │   BuyerAsset →         │   BuyerControl →         │
+  │   (BaseRide, RideVAT,            │   BuyerAsset →         │   BuyerControl →         │
   │    TollCharges, ParkingCharges)  │     BuyerExternal      │     OwnerControl         │
   │                                  │   BuyerExternal →      │ (Dr Asset ↑,             │
   │                                  │     OwnerLiability     │  Cr Liability ↑)         │
@@ -21,8 +21,8 @@
   │                                  │  owes driver)          │                          │
   ├──────────────────────────────────┼────────────────────────┼──────────────────────────┤
   │ BAP subsidy                      │ 2-leg pass-through:    │ same as online           │
-  │   (Discounts,                    │   BuyerAsset →         │ (BAP actually remits     │
-  │    VATAbsorbedOnDiscount)        │     BuyerExternal →    │  the subsidy to BPP in   │
+  │   (Discounts)                    │   BuyerAsset →         │ (BAP actually remits     │
+  │                                  │     BuyerExternal →    │  the subsidy to BPP in   │
   │                                  │     OwnerLiability     │  both modes; driver      │
   │                                  │                        │  wallet is credited)     │
   ├──────────────────────────────────┼────────────────────────┼──────────────────────────┤
@@ -32,16 +32,8 @@
   │                                  │                        │  for cash when wallet    │
   │                                  │                        │  credits < deductions)   │
   ├──────────────────────────────────┼────────────────────────┼──────────────────────────┤
-  │ VATInput                         │ GovtIndirect →         │ same                     │
-  │   (VAT input credit on driver's  │   OwnerLiability       │                          │
-  │    taxable service; base:        │                        │                          │
-  │      online: totalFare - comm    │                        │                          │
-  │      cash + discount:            │                        │                          │
-  │        discount - commission     │                        │                          │
-  │      cash no-discount: gated off)│                        │                          │
-  ├──────────────────────────────────┼────────────────────────┼──────────────────────────┤
   │ TDS                              │ OwnerLiability →       │ same                     │
-  │   (TDSDeductionOnline/Cash)      │   GovtDirect           │                          │
+  │   (TDSDeduction)                 │   GovtDirect           │                          │
   ├──────────────────────────────────┼────────────────────────┼──────────────────────────┤
   │ Tips                             │ BuyerAsset →           │ BuyerControl →           │
   │                                  │   OwnerLiability       │   OwnerControl           │
@@ -76,7 +68,7 @@
   only the tax-component differs. Online GST is routed via BPP (
   'BuyerAsset → BuyerExternal → GovtIndirect'); cash GST flows from the driver's
   wallet ('OwnerLiability → GovtIndirect') since the driver collected it in cash
-  and owes it to govt. VATInput does not apply in GST regime.
+  and owes it to govt.
 
   Invoice: created inside 'createDriverWalletTransaction' (EndRide/Internal.hs) using
   FinanceM's auto-collected entry IDs — analogous to BAP's model.
@@ -85,26 +77,23 @@
 
 module SharedLogic.Finance.Wallet
   ( walletReferenceBaseRide,
-    walletReferenceGSTOnline,
     walletReferenceTollCharges,
     walletReferenceParkingCharges,
-    walletReferenceTDSDeductionOnline,
-    walletReferenceGSTCash,
-    walletReferenceTDSDeductionCash,
+    walletReferenceAirportEntryFeeCharges,
+    walletReferenceTollChargesTax,
+    walletReferenceParkingChargesTax,
+    walletReferenceAirportEntryFeeChargesTax,
+    walletReferenceTDSDeduction,
     walletReferenceTDSDeductionCancellation,
-    walletReferenceOverdueCancellationCharge,
-    walletReferenceOverdueCancellationTax,
-    walletReferenceCancellationOverdueBenefit,
-    walletReferenceCancellationOverdueBenefitTax,
     walletReferenceTopup,
     walletReferencePayout,
     walletReferencePayoutSettlement,
     walletReferencePGPaymentCharges,
     walletReferencePGPayoutCharges,
     walletReferenceConnectAccountCharges,
-    walletReferencePGPaymentChargesVAT,
+    walletReferencePGPaymentChargesTax,
     walletReferencePaymentChargePaidByCustomer,
-    walletReferencePaymentChargeVatPaidByCustomer,
+    walletReferencePaymentChargeTaxPaidByCustomer,
     StripeChargeFunder (..),
     recordStripeChargeLedger,
     buildDriverChargeCtx,
@@ -114,7 +103,7 @@ module SharedLogic.Finance.Wallet
     computeStripePayoutFee,
     walletReferenceDriverCancellationCharges,
     walletReferenceCustomerCancellationCharges,
-    walletReferenceCustomerCancellationGST,
+    walletReferenceCustomerCancellationTax,
     walletReferenceWalletIncentive,
     walletReferenceIncentiveJourneyCash,
     walletCreditRefs,
@@ -125,6 +114,7 @@ module SharedLogic.Finance.Wallet
     getWalletAndControlAccountsByOwner,
     getWalletBalanceByOwner,
     hasMinWalletBalance,
+    getScheduledRideMinBalanceIfShort,
     validateWalletDebitAmount,
     getControlBalanceByOwner,
     createWalletEntryDelta,
@@ -134,43 +124,36 @@ module SharedLogic.Finance.Wallet
     financeCtxFromRide,
     buildFinanceCtx,
     resolveIsOnlineFromBooking,
-    walletReferenceCommissionOnline,
-    walletReferenceCommissionCash,
-    walletReferenceCommissionVATOnline,
-    walletReferenceCommissionVATCash,
+    walletReferenceCommission,
+    walletReferenceCommissionTax,
     walletReferenceCancellationCommission,
-    walletReferenceCancellationCommissionVAT,
-    walletReferenceVATOnline,
-    walletReferenceVATCash,
+    walletReferenceCancellationCommissionTax,
+    walletReferenceRideTax,
     walletReferenceD2DReferral,
     walletReferenceAirportCashRecharge,
     walletReferenceAirportCashWithdrawal,
-    walletReferenceAirportEntryFeeGST,
+    walletReferenceAirportEntryFeeTax,
     walletReferenceAirportEntryFee,
     walletReferenceGateDriverFee,
-    walletReferenceVATInput,
-    walletReferenceCancellationVATInput,
     walletReferenceTips,
-    walletReferenceDiscountsOnline,
-    walletReferenceDiscountsCash,
+    walletReferenceDiscounts,
     walletReferenceDeductedAtPaymentByPlatform,
     walletReferenceRideFareRefund,
-    walletReferenceRideFareRefundVAT,
+    walletReferenceRideFareRefundTax,
     walletReferenceTollRefund,
-    walletReferenceTollRefundVAT,
+    walletReferenceTollRefundTax,
     walletReferenceParkingRefund,
-    walletReferenceParkingRefundVAT,
+    walletReferenceParkingRefundTax,
     walletReferenceRideFareRefundCommission,
-    walletReferenceRideFareRefundCommissionVAT,
+    walletReferenceRideFareRefundCommissionTax,
+    walletReferenceDiscountsRefund,
     walletReferenceCancellationFeeRefund,
-    walletReferenceCancellationFeeRefundVAT,
+    walletReferenceCancellationFeeRefundTax,
     walletReferencePaymentChargeRefund,
     walletReferencePaymentChargeRefundVAT,
     walletReferenceCancellationRefundCommission,
-    walletReferenceCancellationRefundCommissionVAT,
-    walletReferenceCancellationOverdueBenefitRefund,
-    walletReferenceCancellationOverdueBenefitRefundTax,
-    splitGrossByVatPct,
+    walletReferenceCancellationRefundCommissionTax,
+    splitGrossByTaxPct,
     getRedeemableEntryIds,
     walletPayoutLedgerRefs,
     WalletPayoutEligibility (..),
@@ -189,7 +172,6 @@ module SharedLogic.Finance.Wallet
     createWalletHold,
     voidWalletHoldByReference,
     getWalletAvailableBalanceByOwner,
-    makeWalletRunningBalanceLockKey,
     removePrepaidOfferHold,
     addOfferHoldsForSearchTry,
     getTotalWalletHoldBalance,
@@ -203,18 +185,25 @@ module SharedLogic.Finance.Wallet
     cashWalletCheckEnabled,
     shouldCheckCashWallet,
     settlementWalletFinanceEnabled,
+    driverInvoiceParty,
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
+import Data.IORef (newIORef, readIORef, writeIORef)
 import qualified Data.Text as T
 import qualified Data.Time as Time
 import qualified Domain.Types.Booking as SRB
+import qualified Domain.Types.DriverIdentityInfo as Fields
 import qualified Domain.Types.DriverInformation as DDI
 import qualified Domain.Types.DriverPanCard as DPanCard
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
+import qualified Domain.Types.FleetOwnerInformation as Fields
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.MerchantPaymentMethod as Fields
+import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.TransporterConfig as DTC
@@ -235,24 +224,28 @@ import qualified Lib.Finance.Domain.Types.LedgerEntry
 import Lib.Finance.Ledger.PayoutSettlement (PayoutLedgerRefs (..))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Finance.TempBalanceHold (addOfferHoldAtKey, getOfferHoldTotalAtKey, removeOfferHoldAtKey)
+import SharedLogic.DriverPool (isScheduledOpenToAll)
 import qualified SharedLogic.FareCalculator as Fare
-import SharedLogic.Finance.PostActions (runFinance)
-import SharedLogic.Finance.Prepaid (tdsReimbursementReferenceType)
+import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
+import SharedLogic.Finance.Prepaid (counterpartyDriver, tdsReimbursementReferenceType)
+import SharedLogic.Finance.RideInvoice (resolveInvoiceIssuedToAddress)
 import SharedLogic.Finance.WalletAccount (buildDriverChargeCtx, cashWalletCheckEnabled, computeTdsRateReason, estimateBufferedStatutoryDeductions, estimateOfferDeductions, estimateWalletDeductions, getControlAccountByOwner, getControlBalanceByOwner, getPrepaidOfferHoldTotalExcluding, getWalletAccountByOwner, getWalletAndControlAccountsByOwner, getWalletAvailableBalanceByOwner, getWalletBalanceByOwner, getWalletHoldBalanceByOwner, getWalletOfferHoldTotalExcluding, hasMinWalletBalance, makePrepaidOfferHoldsKey, makeWalletOfferHoldsKey, shouldCheckCashWallet, validateWalletDebitAmount, walletClassConfig, walletReferenceStatutoryHold)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.DriverGstin as QDG
+import qualified Storage.Queries.DriverIdentityInfo as QDII
 import Storage.Queries.FleetOwnerInformation as QFOI
+import qualified Storage.Queries.Person as QPerson
+import Tools.Encryption (decryptWithDefault)
 import Tools.Error (MerchantPaymentMethodError (..), TransporterError (TransporterConfigNotFound))
+import qualified Tools.Fields as Fields
 
 -- Reference type constants (PascalCase, abbreviations in all caps)
 
 walletReferenceBaseRide :: Text
 walletReferenceBaseRide = "BaseRide"
-
-walletReferenceGSTOnline :: Text
-walletReferenceGSTOnline = "GSTOnline"
 
 walletReferenceTollCharges :: Text
 walletReferenceTollCharges = "TollCharges"
@@ -260,14 +253,26 @@ walletReferenceTollCharges = "TollCharges"
 walletReferenceParkingCharges :: Text
 walletReferenceParkingCharges = "ParkingCharges"
 
-walletReferenceTDSDeductionOnline :: Text
-walletReferenceTDSDeductionOnline = "TDSDeductionOnline"
+walletReferenceAirportEntryFeeCharges :: Text
+walletReferenceAirportEntryFeeCharges = "AirportEntryFeeCharges"
 
-walletReferenceGSTCash :: Text
-walletReferenceGSTCash = "GSTCash"
+walletReferenceTollChargesTax :: Tax.Regime -> Text
+walletReferenceTollChargesTax taxRegime = case taxRegime of
+  Tax.VAT -> "TollChargesVAT"
+  Tax.GST -> "TollChargesGST"
 
-walletReferenceTDSDeductionCash :: Text
-walletReferenceTDSDeductionCash = "TDSDeductionCash"
+walletReferenceParkingChargesTax :: Tax.Regime -> Text
+walletReferenceParkingChargesTax taxRegime = case taxRegime of
+  Tax.VAT -> "ParkingChargesVAT"
+  Tax.GST -> "ParkingChargesGST"
+
+walletReferenceAirportEntryFeeChargesTax :: Tax.Regime -> Text
+walletReferenceAirportEntryFeeChargesTax taxRegime = case taxRegime of
+  Tax.VAT -> "AirportEntryFeeChargesVAT"
+  Tax.GST -> "AirportEntryFeeChargesGST"
+
+walletReferenceTDSDeduction :: Text
+walletReferenceTDSDeduction = "TDSDeduction"
 
 walletReferenceTopup :: Text
 walletReferenceTopup = "WalletTopup"
@@ -288,14 +293,18 @@ walletReferencePGPayoutCharges = "PGPayoutCharges"
 walletReferenceConnectAccountCharges :: Text
 walletReferenceConnectAccountCharges = "ConnectAccountCharges"
 
-walletReferencePGPaymentChargesVAT :: Text
-walletReferencePGPaymentChargesVAT = "PGPaymentChargesVAT"
+walletReferencePGPaymentChargesTax :: Tax.Regime -> Text
+walletReferencePGPaymentChargesTax taxRegime = case taxRegime of
+  Tax.VAT -> "PGPaymentChargesVAT"
+  Tax.GST -> "PGPaymentChargesGST"
 
 walletReferencePaymentChargePaidByCustomer :: Text
 walletReferencePaymentChargePaidByCustomer = "PaymentChargePaidByCustomer"
 
-walletReferencePaymentChargeVatPaidByCustomer :: Text
-walletReferencePaymentChargeVatPaidByCustomer = "PaymentChargeVatPaidByCustomer"
+walletReferencePaymentChargeTaxPaidByCustomer :: Tax.Regime -> Text
+walletReferencePaymentChargeTaxPaidByCustomer taxRegime = case taxRegime of
+  Tax.VAT -> "PaymentChargeVatPaidByCustomer"
+  Tax.GST -> "PaymentChargeGstPaidByCustomer"
 
 walletReferenceDriverCancellationCharges :: Text
 walletReferenceDriverCancellationCharges = "DriverCancellationCharges"
@@ -303,68 +312,44 @@ walletReferenceDriverCancellationCharges = "DriverCancellationCharges"
 walletReferenceCustomerCancellationCharges :: Text
 walletReferenceCustomerCancellationCharges = "CustomerCancellationCharges"
 
-walletReferenceCustomerCancellationGST :: Text
-walletReferenceCustomerCancellationGST = "CustomerCancellationGST"
+walletReferenceCustomerCancellationTax :: Tax.Regime -> Text
+walletReferenceCustomerCancellationTax taxRegime = case taxRegime of
+  Tax.VAT -> "CustomerCancellationVAT"
+  Tax.GST -> "CustomerCancellationGST"
 
 walletReferenceTDSDeductionCancellation :: Text
 walletReferenceTDSDeductionCancellation = "TDSDeductionCancellation"
 
-walletReferenceOverdueCancellationCharge :: Text
-walletReferenceOverdueCancellationCharge = "OverdueCancellationCharge"
+walletReferenceCommission :: Text
+walletReferenceCommission = "Commission"
 
-walletReferenceOverdueCancellationTax :: Text
-walletReferenceOverdueCancellationTax = "OverdueCancellationTax"
+walletReferenceCommissionTax :: Tax.Regime -> Text
+walletReferenceCommissionTax taxRegime = case taxRegime of
+  Tax.VAT -> "CommissionVAT"
+  Tax.GST -> "CommissionGST"
 
-walletReferenceCancellationOverdueBenefit :: Text
-walletReferenceCancellationOverdueBenefit = "CancellationOverdueBenefit"
-
-walletReferenceCancellationOverdueBenefitTax :: Text
-walletReferenceCancellationOverdueBenefitTax = "CancellationOverdueBenefitTax"
-
-walletReferenceCommissionOnline :: Text
-walletReferenceCommissionOnline = "CommissionOnline"
-
-walletReferenceCommissionCash :: Text
-walletReferenceCommissionCash = "CommissionCash"
-
-walletReferenceCommissionVATOnline :: Text
-walletReferenceCommissionVATOnline = "CommissionVATOnline"
-
-walletReferenceCommissionVATCash :: Text
-walletReferenceCommissionVATCash = "CommissionVATCash"
-
--- Commission on a cancellation fee (no Online/Cash suffix — matches the cancellation ref family).
 walletReferenceCancellationCommission :: Text
 walletReferenceCancellationCommission = "CancellationCommission"
 
-walletReferenceCancellationCommissionVAT :: Text
-walletReferenceCancellationCommissionVAT = "CancellationCommissionVAT"
+walletReferenceCancellationCommissionTax :: Tax.Regime -> Text
+walletReferenceCancellationCommissionTax taxRegime = case taxRegime of
+  Tax.VAT -> "CancellationCommissionVAT"
+  Tax.GST -> "CancellationCommissionGST"
 
 walletReferenceDeductedAtPaymentByPlatform :: Text
 walletReferenceDeductedAtPaymentByPlatform = "DeductedAtPaymentByPlatform"
 
-walletReferenceVATOnline :: Text
-walletReferenceVATOnline = "VATOnline"
-
-walletReferenceVATCash :: Text
-walletReferenceVATCash = "VATCash"
-
-walletReferenceVATInput :: Text
-walletReferenceVATInput = "VATInput"
-
-walletReferenceCancellationVATInput :: Text
-walletReferenceCancellationVATInput = "CancellationVATInput"
+walletReferenceRideTax :: Tax.Regime -> Text
+walletReferenceRideTax taxRegime = case taxRegime of
+  Tax.VAT -> "RideVAT"
+  Tax.GST -> "RideGST"
 
 walletReferenceTips :: Text
 walletReferenceTips = "Tips"
 
 -- | BAP-absorbed customer-visible discount (subsidy paid to driver by BAP).
---   Split by payment mode so reporting can separate the two flows.
-walletReferenceDiscountsOnline :: Text
-walletReferenceDiscountsOnline = "DiscountsOnline"
-
-walletReferenceDiscountsCash :: Text
-walletReferenceDiscountsCash = "DiscountsCash"
+walletReferenceDiscounts :: Text
+walletReferenceDiscounts = "Discounts"
 
 walletReferenceD2DReferral :: Text
 walletReferenceD2DReferral = "D2DReferral"
@@ -378,8 +363,10 @@ walletReferenceAirportCashWithdrawal :: Text
 walletReferenceAirportCashWithdrawal = "AirportCashWithdrawal"
 
 -- | Reference type for airport entry fee GST ledger entry at EndRide (third party GST)
-walletReferenceAirportEntryFeeGST :: Text
-walletReferenceAirportEntryFeeGST = "AirportEntryFeeGST"
+walletReferenceAirportEntryFeeTax :: Tax.Regime -> Text
+walletReferenceAirportEntryFeeTax taxRegime = case taxRegime of
+  Tax.VAT -> "AirportEntryFeeVAT"
+  Tax.GST -> "AirportEntryFeeGST"
 
 -- | Reference type for airport entry fee (airport portion) ledger entry at EndRide (third party charges)
 walletReferenceAirportEntryFee :: Text
@@ -401,34 +388,47 @@ walletReferenceIncentiveJourneyCash = "IncentiveJourneyCash"
 walletReferenceRideFareRefund :: Text
 walletReferenceRideFareRefund = "RideFareRefund"
 
-walletReferenceRideFareRefundVAT :: Text
-walletReferenceRideFareRefundVAT = "RideFareRefundVAT"
+walletReferenceRideFareRefundTax :: Tax.Regime -> Text
+walletReferenceRideFareRefundTax taxRegime = case taxRegime of
+  Tax.VAT -> "RideFareRefundVAT"
+  Tax.GST -> "RideFareRefundGST"
 
 walletReferenceTollRefund :: Text
 walletReferenceTollRefund = "TollRefund"
 
-walletReferenceTollRefundVAT :: Text
-walletReferenceTollRefundVAT = "TollRefundVAT"
+walletReferenceTollRefundTax :: Tax.Regime -> Text
+walletReferenceTollRefundTax taxRegime = case taxRegime of
+  Tax.VAT -> "TollRefundVAT"
+  Tax.GST -> "TollRefundGST"
 
 walletReferenceParkingRefund :: Text
 walletReferenceParkingRefund = "ParkingRefund"
 
-walletReferenceParkingRefundVAT :: Text
-walletReferenceParkingRefundVAT = "ParkingRefundVAT"
+walletReferenceParkingRefundTax :: Tax.Regime -> Text
+walletReferenceParkingRefundTax taxRegime = case taxRegime of
+  Tax.VAT -> "ParkingRefundVAT"
+  Tax.GST -> "ParkingRefundGST"
 
 -- BPP-only: the platform's commission slice on a Case-2 ride-fare refund.
 walletReferenceRideFareRefundCommission :: Text
 walletReferenceRideFareRefundCommission = "RideFareRefundCommission"
 
-walletReferenceRideFareRefundCommissionVAT :: Text
-walletReferenceRideFareRefundCommissionVAT = "RideFareRefundCommissionVAT"
+walletReferenceDiscountsRefund :: Text
+walletReferenceDiscountsRefund = "DiscountsRefund"
+
+walletReferenceRideFareRefundCommissionTax :: Tax.Regime -> Text
+walletReferenceRideFareRefundCommissionTax taxRegime = case taxRegime of
+  Tax.VAT -> "RideFareRefundCommissionVAT"
+  Tax.GST -> "RideFareRefundCommissionGST"
 
 -- Refund of a cancellation fee (driver-side legs).
 walletReferenceCancellationFeeRefund :: Text
 walletReferenceCancellationFeeRefund = "CancellationFeeRefund"
 
-walletReferenceCancellationFeeRefundVAT :: Text
-walletReferenceCancellationFeeRefundVAT = "CancellationFeeRefundVAT"
+walletReferenceCancellationFeeRefundTax :: Tax.Regime -> Text
+walletReferenceCancellationFeeRefundTax taxRegime = case taxRegime of
+  Tax.VAT -> "CancellationFeeRefundVAT"
+  Tax.GST -> "CancellationFeeRefundGST"
 
 walletReferencePaymentChargeRefund :: Text
 walletReferencePaymentChargeRefund = "PaymentChargeRefund"
@@ -440,15 +440,10 @@ walletReferencePaymentChargeRefundVAT = "PaymentChargeRefundVAT"
 walletReferenceCancellationRefundCommission :: Text
 walletReferenceCancellationRefundCommission = "CancellationRefundCommission"
 
-walletReferenceCancellationRefundCommissionVAT :: Text
-walletReferenceCancellationRefundCommissionVAT = "CancellationRefundCommissionVAT"
-
--- The platform-kept overdue benefit given back on a driver-deducted cancellation-fee refund.
-walletReferenceCancellationOverdueBenefitRefund :: Text
-walletReferenceCancellationOverdueBenefitRefund = "CancellationOverdueBenefitRefund"
-
-walletReferenceCancellationOverdueBenefitRefundTax :: Text
-walletReferenceCancellationOverdueBenefitRefundTax = "CancellationOverdueBenefitRefundTax"
+walletReferenceCancellationRefundCommissionTax :: Tax.Regime -> Text
+walletReferenceCancellationRefundCommissionTax taxRegime = case taxRegime of
+  Tax.VAT -> "CancellationRefundCommissionVAT"
+  Tax.GST -> "CancellationRefundCommissionGST"
 
 -- | Single source of truth: all wallet reference types that represent
 --   redeemable credit entries (i.e. entries that increase driver wallet balance
@@ -457,41 +452,43 @@ walletReferenceCancellationOverdueBenefitRefundTax = "CancellationOverdueBenefit
 walletCreditRefs :: [Text]
 walletCreditRefs =
   [ walletReferenceBaseRide,
-    walletReferenceGSTOnline,
-    walletReferenceGSTCash,
+    walletReferenceRideTax Tax.GST,
+    walletReferenceRideTax Tax.VAT,
     walletReferenceTollCharges,
     walletReferenceParkingCharges,
-    walletReferenceTDSDeductionOnline,
-    walletReferenceTDSDeductionCash,
+    walletReferenceAirportEntryFeeCharges,
+    walletReferenceTollChargesTax Tax.VAT,
+    walletReferenceTollChargesTax Tax.GST,
+    walletReferenceParkingChargesTax Tax.VAT,
+    walletReferenceParkingChargesTax Tax.GST,
+    walletReferenceAirportEntryFeeChargesTax Tax.VAT,
+    walletReferenceAirportEntryFeeChargesTax Tax.GST,
+    walletReferenceTDSDeduction,
     walletReferenceTDSDeductionCancellation,
-    walletReferenceOverdueCancellationCharge,
-    walletReferenceOverdueCancellationTax,
     walletReferenceTopup,
     walletReferenceAirportCashRecharge,
     walletReferenceD2DReferral,
     walletReferenceCustomerCancellationCharges,
     walletReferenceDriverCancellationCharges,
-    walletReferenceCustomerCancellationGST,
-    walletReferenceCommissionOnline,
-    walletReferenceCommissionCash,
-    walletReferenceCommissionVATOnline,
-    walletReferenceCommissionVATCash,
+    walletReferenceCustomerCancellationTax Tax.GST,
+    walletReferenceCustomerCancellationTax Tax.VAT,
+    walletReferenceCommission,
+    walletReferenceCommissionTax Tax.VAT,
+    walletReferenceCommissionTax Tax.GST,
     walletReferenceCancellationCommission,
-    walletReferenceCancellationCommissionVAT,
+    walletReferenceCancellationCommissionTax Tax.VAT,
+    walletReferenceCancellationCommissionTax Tax.GST,
     walletReferenceWalletIncentive,
     walletReferenceIncentiveJourneyCash,
-    walletReferenceVATOnline,
-    walletReferenceVATCash,
-    walletReferenceVATInput,
-    walletReferenceCancellationVATInput,
     walletReferenceTips,
-    walletReferenceDiscountsOnline,
-    walletReferenceDiscountsCash,
+    walletReferenceDiscounts,
     walletReferenceDeductedAtPaymentByPlatform,
     walletReferencePGPaymentCharges,
-    walletReferencePGPaymentChargesVAT,
+    walletReferencePGPaymentChargesTax Tax.VAT,
+    walletReferencePGPaymentChargesTax Tax.GST,
     walletReferencePaymentChargePaidByCustomer,
-    walletReferencePaymentChargeVatPaidByCustomer,
+    walletReferencePaymentChargeTaxPaidByCustomer Tax.VAT,
+    walletReferencePaymentChargeTaxPaidByCustomer Tax.GST,
     walletReferencePGPayoutCharges,
     walletReferenceConnectAccountCharges
   ]
@@ -509,17 +506,15 @@ alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType]
 --   Used to compute the correct transferAmount for payout orders.
 walletTransferFromMerchantRefs :: [Text]
 walletTransferFromMerchantRefs =
-  [ walletReferenceVATInput,
-    walletReferenceCancellationVATInput,
-    walletReferenceDiscountsOnline,
-    walletReferenceDiscountsCash
+  [ walletReferenceDiscounts,
+    walletReferenceDiscountsRefund
   ]
 
 -- | Split a VAT-inclusive gross into (base, vat); the rate is inclusive ("25.5" ⇒ vat = gross × 25.5/125.5).
 --   Neither side is rounded: renderers derive the shown VAT % from the stored pair, and rounding
 --   one side skews it (25.5 prints as 25.65). Nothing / non-positive rate ⇒ (gross, 0).
-splitGrossByVatPct :: Maybe Double -> HighPrecMoney -> (HighPrecMoney, HighPrecMoney)
-splitGrossByVatPct mbPct gross = case mbPct of
+splitGrossByTaxPct :: Maybe Double -> HighPrecMoney -> (HighPrecMoney, HighPrecMoney)
+splitGrossByTaxPct mbPct gross = case mbPct of
   Just pct
     | pct > 0 ->
       let vat = HighPrecMoney (gross.getHighPrecMoney * (toRational pct / toRational (100 + pct)))
@@ -575,17 +570,19 @@ buildFinanceCtx booking ride mbDriver mbPanCard mbDriverInfo transporterConfig i
       mShortId = mbMerchant <&> (.shortId.getShortId)
       address =
         mbMerchantOpCity <&> \city ->
-          show city.city <> ", " <> show city.state <> ", " <> show city.country
+          fromMaybe (show city.city <> ", " <> show city.state <> ", " <> show city.country) city.address
   -- Resolve supplier info (fleet owner or driver) and detect LDC custom rate
   let configDefaultTdsRate = (.rate) <$> transporterConfig.taxConfig.defaultTdsRate
   (sName, sGSTIN, sVatNumber, sAddress, sId, hasCustomRate) <- case ride.fleetOwnerId of
     Just fleetOwnerId -> do
       mbFleetInfo <- QFOI.findByPrimaryKey (cast fleetOwnerId)
+      -- The GSTIN lives in the encrypted column; gstNumberDec maps to the legacy plaintext column, which is always written as NULL.
+      mbFleetGstin <- decryptWithDefault (mbFleetInfo >>= (.gstNumber)) (mbFleetInfo >>= (.gstNumberDec))
       let customRate = mbFleetInfo >>= (.tdsRate) >>= \r -> if configDefaultTdsRate == Just r then Nothing else Just r
-          formattedAddress = mbFleetInfo >>= (.stripeAddress) <&> formatStripeAddress
+          formattedAddress = nonBlank (mbFleetInfo >>= (.stripeAddress) <&> formatStripeAddress) <|> nonBlank (mbFleetInfo >>= (.address))
       pure
         ( mbFleetInfo >>= (.fleetName),
-          mbFleetInfo >>= (.gstNumberDec),
+          mbFleetGstin,
           mbFleetInfo >>= (.vatNumber),
           formattedAddress,
           Just fleetOwnerId.getId,
@@ -593,11 +590,13 @@ buildFinanceCtx booking ride mbDriver mbPanCard mbDriverInfo transporterConfig i
         )
     Nothing -> do
       let customRate = mbDriverInfo >>= (.tdsRate) >>= \r -> if configDefaultTdsRate == Just r then Nothing else Just r
+      mbIdentityInfo <- QDII.findByDriverId ride.driverId
+      let driverAddress = nonBlank (mbIdentityInfo >>= (.address)) <|> nonBlank (mbDriverInfo >>= (.address))
       pure
         ( mbDriver <&> \d -> d.firstName <> maybe "" (" " <>) d.lastName,
           Nothing,
           Nothing,
-          Nothing,
+          driverAddress,
           Just ride.driverId.getId,
           isJust customRate
         )
@@ -650,7 +649,13 @@ normaliseBuyerCounterpartyId raw =
 -- | Format a Stripe Address into a single text string for supplier_address on invoices.
 formatStripeAddress :: Stripe.Address -> Text
 formatStripeAddress addr =
-  T.intercalate ", " $ catMaybes [addr.line1, addr.line2, addr.city, addr.state, addr.postal_code, addr.country]
+  T.intercalate ", " $ mapMaybe nonBlank [addr.line1, addr.line2, addr.city, addr.state, addr.postal_code, addr.country]
+
+-- | Treat empty / whitespace-only text as missing so '<|>' falls through to the next source.
+nonBlank :: Maybe Text -> Maybe Text
+nonBlank mbText = do
+  stripped <- T.strip <$> mbText
+  if T.null stripped then Nothing else Just stripped
 
 -- | Resolve online-vs-cash for a booking from its attached payment method.
 --   Cash / BoothOnline → False; any other instrument (Card / Wallet / UPI /
@@ -724,7 +729,7 @@ counterpartyFromRole _ = DRIVER
 -- Wallet entry delta (for topup/payout)
 
 createWalletEntryDelta ::
-  (BeamFlow m r, Lib.Finance.HasActorInfo m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  (BeamFlow m r, Lib.Finance.HasActorInfo m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, PostActionsEnv r) =>
   CounterpartyType ->
   Text -> -- Owner ID
   HighPrecMoney -> -- Delta (positive credit, negative debit)
@@ -739,7 +744,7 @@ createWalletEntryDelta counterpartyType ownerId delta currency merchantId mercha
   fmap fst <$> createWalletEntryDeltaWithEntryIds counterpartyType ownerId delta currency merchantId merchantOperatingCityId referenceType referenceId metadata
 
 createWalletEntryDeltaWithEntryIds ::
-  (BeamFlow m r, Lib.Finance.HasActorInfo m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  (BeamFlow m r, Lib.Finance.HasActorInfo m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, PostActionsEnv r) =>
   CounterpartyType ->
   Text -> -- Owner ID
   HighPrecMoney -> -- Delta (positive credit, negative debit)
@@ -792,7 +797,7 @@ data StripeChargeFunder = FundByPlatform | FundByCustomer | FundByDriver
 --   The ctx MUST carry a DRIVER/FLEET_OWNER counterparty so the driver funding leg
 --   hits the driver's OwnerLiability account (Seller*/Buyer* roles are hardwired).
 recordStripeChargeLedger ::
-  (MonadFlow m, BeamFlow m r, Lib.Finance.HasActorInfo m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  (MonadFlow m, BeamFlow m r, Lib.Finance.HasActorInfo m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, PostActionsEnv r) =>
   FinanceCtx ->
   StripeChargeFunder ->
   HighPrecMoney ->
@@ -829,11 +834,11 @@ computeStripePayoutFee cfg amount =
 -- Bearer → funder mappings (kept here so callers never touch the raw
 -- constructors, which collide across the three bearer enums).
 
-paymentBearerToFunder :: DTC.PaymentChargeBearer -> StripeChargeFunder
+paymentBearerToFunder :: PaymentChargeBearer -> StripeChargeFunder
 paymentBearerToFunder bearer = case bearer of
-  DTC.PAYMENT_PLATFORM -> FundByPlatform
-  DTC.PAYMENT_CUSTOMER -> FundByCustomer
-  DTC.PAYMENT_DRIVER -> FundByDriver
+  PAYMENT_PLATFORM -> FundByPlatform
+  PAYMENT_CUSTOMER -> FundByCustomer
+  PAYMENT_DRIVER -> FundByDriver
 
 payoutBearerToFunder :: DTC.PayoutChargeBearer -> StripeChargeFunder
 payoutBearerToFunder bearer = case bearer of
@@ -845,11 +850,8 @@ connectBearerToFunder bearer = case bearer of
   DTC.CONNECT_PLATFORM -> FundByPlatform
   DTC.CONNECT_DRIVER -> FundByDriver
 
-makeWalletRunningBalanceLockKey :: Text -> Text
-makeWalletRunningBalanceLockKey personId = "WalletRunningBalanceLockKey:" <> personId
-
 createWalletHold ::
-  (BeamFlow m r, Lib.Finance.HasActorInfo m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  (BeamFlow m r, Lib.Finance.HasActorInfo m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, PostActionsEnv r) =>
   CounterpartyType ->
   Text -> -- Owner ID: driver or fleet owner depending on counterparty, hence untyped
   HighPrecMoney ->
@@ -973,7 +975,7 @@ removeOfferHolds ownerId searchTryId = do
 --   statutory deductions (net of other outstanding offer holds), create the
 --   authoritative PENDING ledger hold, and release this search try's offer hold.
 reserveWalletForCashRide ::
-  (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m, Lib.Finance.HasActorInfo m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m, Lib.Finance.HasActorInfo m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, PostActionsEnv r) =>
   DTC.TransporterConfig ->
   DP.Person ->
   SRB.Booking ->
@@ -996,21 +998,27 @@ reserveWalletForCashRide transporterConfig driver booking mbFleetOwnerId mbSearc
               booking.fareParams.bufferedFare
               booking.fareParams.govtCharges
               booking.fareParams.tollCharges
-              booking.fareParams.parkingCharge
-      Redis.withWaitAndLockRedisWithTimeout (makeWalletRunningBalanceLockKey walletOwnerId) 10 10 50000 $ do
+              (Just (fromMaybe 0 booking.fareParams.parkingCharge + fromMaybe 0 booking.fareParams.airportEntryFee + fromMaybe 0 booking.fareParams.airportEntryFeeTax))
+      -- The check must run before the booking is accepted, so a busy wallet lock fails the reservation
+      -- (and the caller's cleanup releases the holds) instead of letting the cash ride through unchecked.
+      checkRan <- liftIO (newIORef False)
+      withOwnerLockOrSkip walletOwnerId $ do
+        liftIO (writeIORef checkRan True)
         availableBalance <- fromMaybe 0 <$> getWalletAvailableBalanceByOwner walletCounterpartyType walletOwnerId
         otherOfferHolds <- getWalletOfferHoldTotalExcluding walletOwnerId mbSearchTryId
         existingBookingHold <- getPendingWalletHoldAmountByReference walletCounterpartyType walletOwnerId booking.id.getId
         let netBalance = availableBalance + existingBookingHold - otherOfferHolds
-        when (netBalance <= 0) $
-          throwError (InvalidRequest "Zero earnings balance; not eligible for cash rides.")
-        when (netBalance < holdAmount) $
+            minBalance = fromMaybe 0 dwc.minWalletAmountForCashRides
+        when (netBalance - holdAmount < minBalance) $
           throwError (InvalidRequest "Insufficient earnings balance to cover cash ride deductions.")
         when (holdAmount > 0) $ do
           _ <-
             createWalletHold walletCounterpartyType walletOwnerId holdAmount booking.currency booking.providerId booking.merchantOperatingCityId booking.id.getId (Just driver.id) Nothing
               >>= fromEitherM (\err -> InternalError ("Failed to create wallet hold: " <> show err))
           whenJust mbSearchTryId $ removeWalletOfferHold walletOwnerId
+      didRun <- liftIO (readIORef checkRan)
+      unless didRun $
+        throwError (InvalidRequest "Wallet is busy; please try again.")
 
 -- | Get all unsettled redeemable wallet entry IDs (credits + debits before cutoff).
 --   Uses DB-level filtering for efficiency.
@@ -1048,10 +1056,9 @@ eligibilityFromBreakdown accountId breakdown =
       redeemableEntryIds = map (.id) breakdown.redeemableEntries,
       merchantTransferAmount =
         sum
-          [ e.amount
+          [ entryNetForAccount accountId e
             | e <- breakdown.redeemableEntries,
-              e.toAccountId == accountId,
-              e.referenceType `elem` walletTransferFromMerchantRefs
+              e.isOnline /= Just True || e.referenceType `elem` walletTransferFromMerchantRefs
           ],
       cutoffAt = breakdown.cutoffAt
     }
@@ -1199,3 +1206,33 @@ applyThresholdBenefit taxConfig mbCumulative mbPanCard currentBase rawAmount =
         if cumulative + currentBase <= thresh
           then 0
           else rawAmount
+
+-- | The minimum wallet balance a scheduled ride needs, when the driver's wallet is below it.
+-- Nothing when the ride is not scheduled, is already open to every driver, needs no minimum, or the driver has enough.
+-- The fare policy's floor wins over the city's. It is looked up only when the check applies.
+getScheduledRideMinBalanceIfShort ::
+  (BeamFlow m r) =>
+  DTC.TransporterConfig ->
+  Bool ->
+  UTCTime ->
+  UTCTime ->
+  m (Maybe HighPrecMoney) ->
+  Text ->
+  m (Maybe HighPrecMoney)
+getScheduledRideMinBalanceIfShort transporterConfig isScheduled pickupTime now getFarePolicyFloor driverId
+  | not isScheduled || isScheduledOpenToAll transporterConfig.scheduledRideOpenToAllThresholdMinutes pickupTime now = pure Nothing
+  | otherwise = do
+    mbFarePolicyFloor <- getFarePolicyFloor
+    let minBalance = mbFarePolicyFloor <|> transporterConfig.driverWalletConfig.minWalletAmountForScheduledRides
+    walletOk <- hasMinWalletBalance counterpartyDriver minBalance driverId
+    pure $ if walletOk then Nothing else minBalance
+
+driverInvoiceParty :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> Maybe (Id DP.Person) -> m (Maybe Text, Maybe Text)
+driverInvoiceParty merchantOpCityId driverId mbFleetOwnerId = do
+  let partyId = fromMaybe driverId mbFleetOwnerId
+  mbPerson <- QPerson.findById partyId
+  mbFleetInfo <- maybe (pure Nothing) QFOI.findByPrimaryKey mbFleetOwnerId
+  mbBuyerGstinRow <- QDG.findByDriverId partyId
+  mbOpCity <- CQMOC.findById merchantOpCityId
+  let opCityAddress = mbOpCity <&> \opCity -> fromMaybe (show opCity.city <> ", " <> show opCity.state <> ", " <> show opCity.country) opCity.address
+  pure ((mbFleetInfo >>= (.fleetName)) <|> (mbPerson <&> (.firstName)), resolveInvoiceIssuedToAddress mbBuyerGstinRow mbFleetInfo <$> opCityAddress)

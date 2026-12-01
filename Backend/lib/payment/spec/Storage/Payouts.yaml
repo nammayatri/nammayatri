@@ -18,17 +18,18 @@ PayoutOrder:
   derives: "Generic"
   fields:
     id : Id PayoutOrder
-    shortId : Maybe (ShortId PayoutOrder)
+    shortId : Maybe (ShortId PayoutOrder) # support referenceId: our payout reference, quoted to our support
     customerId : Text
     orderId : Text
     merchantId : Text
     merchantOperatingCityId : Maybe Text
     city : Text
     amount : Price
-    idAssignedByServiceProvider : Maybe Text
+    idAssignedByServiceProvider : Maybe Text # support gatewayReferenceId: payout id at the payout gateway, quoted to the gateway
     status : PayoutOrderStatus
     transferId : Maybe Text
     transferAmount : Maybe HighPrecMoney
+    ledgerTransferAmount : Maybe HighPrecMoney
     transferStatus : Maybe TransferStatus
     accountDetailsType : Maybe AccountDetailsType
     entityName : Maybe EntityName
@@ -46,7 +47,7 @@ PayoutOrder:
     pgGst : Maybe HighPrecMoney
     merchantTopUpAmount : Maybe HighPrecMoney
     batchId : Maybe (Id PayoutBatch)
-    settlementRef : Maybe Text
+    settlementRef : Maybe Text # support bankReferenceId: bank-side trace of the credit (UTR, RRN, trace id), quoted to the bank
     settlementRefType : Maybe SettlementRefType
   beamFields:
     amount:
@@ -55,8 +56,8 @@ PayoutOrder:
   fromTType:
     amount: Kernel.Types.Common.mkPrice currency price|E
   toTType:
-    price: (.amount)|I
-    currency: (Kernel.Prelude.Just . (.currency))|I
+    price: Kernel.Types.Price.getPriceAmount|I
+    currency: (Kernel.Prelude.Just . Kernel.Types.Price.getPriceCurrency)|I
   sqlType:
     id: character varying(36)
     mobileNoEncrypted: character varying(255)
@@ -140,8 +141,8 @@ PayoutTransaction:
   fromTType:
     amount: Kernel.Types.Common.mkPrice currency price|E
   toTType:
-    price: (.amount)|I
-    currency: (Kernel.Prelude.Just . (.currency))|I
+    price: Kernel.Types.Price.getPriceAmount|I
+    currency: (Kernel.Prelude.Just . Kernel.Types.Price.getPriceCurrency)|I
   queries:
     findById:
       kvFunction: findOneWithKV

@@ -16,6 +16,7 @@ imports:
   DeliveryPersonDetails: Domain.Types.DeliveryPersonDetails
   DbHash: Kernel.External.Encryption
   TripCategory: Domain.Types.Trip
+  LocationMapping: Domain.Types.LocationMapping
   Person: Domain.Types.Person
   ConfigVersionMap: Lib.Yudhishthira.Types
   Value: Data.Aeson
@@ -28,6 +29,7 @@ imports:
   DeviceType: Kernel.Types.Version
   RiderPreferredOption: Domain.Types.RiderPreferredOption
   BecknProtocol: Domain.Types
+  TaxBreakup: BecknV2.OnDemand.FareBreakup.Tax
 
 SearchRequest:
   derives: Generic,Show,ToJSON,FromJSON
@@ -60,6 +62,9 @@ SearchRequest:
     customerLanguage: Maybe Language
     disabilityTag: Maybe Text
     customerCancellationDues: Maybe HighPrecMoney
+    customerCancellationDuesTaxBreakup: Maybe TaxBreakup
+    customerCancellationDuesCommission: Maybe HighPrecMoney
+    customerCancellationDuesCommissionTaxBreakup: Maybe TaxBreakup
     tollCharges: Maybe HighPrecMoney
     tollNames: Maybe [Text]
     tollIds: Maybe [Text]
@@ -98,6 +103,9 @@ SearchRequest:
     isPetRide: Bool
     isReserveRide: Maybe Bool
     numberOfLuggages: Maybe Int
+    numberOfCheckInBags: Maybe Int
+    numberOfCabinBags: Maybe Int
+    numberOfPassengers: Maybe Int
     paymentMode: Maybe PaymentMode
     cloudType: Maybe CloudType
     userClientDevice: Maybe Device
@@ -123,6 +131,8 @@ SearchRequest:
     userBundleVersion: Maybe Text
     userSdkVersion: Maybe Text
     riderPreferredOption: Maybe RiderPreferredOption
+    customerCancellationDuesTaxBreakup: Maybe Value
+    customerCancellationDuesCommissionTaxBreakup: Maybe Value
   beamFields:
     driverDefaultExtraFee:
       driverDefaultExtraFee: Maybe Money
@@ -139,8 +149,8 @@ SearchRequest:
       userManufacturer: Maybe Text
 
   toTType:
-    fromLocationId: Just $ Kernel.Types.Id.getId ((.id) fromLocation)|E
-    toLocationId: (Kernel.Types.Id.getId . (.id)) <$> toLocation|E
+    fromLocationId: Just $ Storage.Queries.Transformers.SearchRequest.getLocationId fromLocation|E
+    toLocationId: Storage.Queries.Transformers.SearchRequest.getLocationId <$> toLocation|E
     startTime: Just startTime|E
     validTill: Just validTill|E
     isScheduled: Just isScheduled|E
@@ -157,13 +167,15 @@ SearchRequest:
     searchTags: Lib.Yudhishthira.Tools.Utils.tagsNameValueToTType
     preferSafetyPlus: Kernel.Prelude.Just|I
     isPetRide: Kernel.Prelude.Just|I
-    userOsType: userClientDevice <&> (.deviceType)|E
-    userOsVersion: userClientDevice <&> (.deviceVersion)|E
-    userModelName: userClientDevice <&> (.deviceModel)|E
-    userManufacturer: userClientDevice >>= (.deviceManufacturer)|E
+    userOsType: userClientDevice <&> Kernel.Types.Version.deviceType|E
+    userOsVersion: userClientDevice <&> Kernel.Types.Version.deviceVersion|E
+    userModelName: userClientDevice <&> Kernel.Types.Version.deviceModel|E
+    userManufacturer: userClientDevice >>= Kernel.Types.Version.deviceManufacturer|E
     userBundleVersion: Kernel.Utils.Version.versionToText <$> userBundleVersion|E
     userSdkVersion: Kernel.Utils.Version.versionToText <$> userSdkVersion|E
     riderPreferredOption: Just riderPreferredOption|E
+    customerCancellationDuesTaxBreakup: toJSON <$> customerCancellationDuesTaxBreakup|E
+    customerCancellationDuesCommissionTaxBreakup: toJSON <$> customerCancellationDuesCommissionTaxBreakup|E
 
   intermediateTransformers:
     fromTType:
@@ -175,8 +187,8 @@ SearchRequest:
   fromTType:
     merchantOperatingCityId: Storage.CachedQueries.Merchant.MerchantOperatingCity.getMerchantOpCityId (Kernel.Types.Id.Id <$> merchantOperatingCityId) merchant bapCity|EM
     bapUri: Kernel.Prelude.parseBaseUrl|IM
-    fromLocation: Storage.Queries.Location.findById ( (.locationId) fromLocationMapping) >>= fromMaybeM (Tools.Error.FromLocationNotFound ( (.getId) $ (.locationId) fromLocationMapping))|EM
-    toLocation: maybe (pure Nothing) (Storage.Queries.Location.findById . (.locationId)) mbToLocationMapping|EM
+    fromLocation: Storage.Queries.Location.findById (Domain.Types.LocationMapping.locationId fromLocationMapping) >>= fromMaybeM (Tools.Error.FromLocationNotFound (Kernel.Types.Id.getId (Domain.Types.LocationMapping.locationId fromLocationMapping)))|EM
+    toLocation: maybe (pure Nothing) (Storage.Queries.Location.findById . Domain.Types.LocationMapping.locationId) mbToLocationMapping|EM
     stops: Storage.Queries.Transformers.SearchRequest.getStops id hasStops|EM
     startTime: startTime_|E
     validTill: fromMaybe (Kernel.Utils.Common.addUTCTime 600 startTime_) validTill|E
@@ -195,6 +207,8 @@ SearchRequest:
     userBundleVersion: mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> userBundleVersion)|EM
     userSdkVersion: mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> userSdkVersion)|EM
     riderPreferredOption: fromMaybe Domain.Types.RiderPreferredOption.OneWay riderPreferredOption|E
+    customerCancellationDuesTaxBreakup: Kernel.Utils.JSON.valueToMaybe =<< customerCancellationDuesTaxBreakup|E
+    customerCancellationDuesCommissionTaxBreakup: Kernel.Utils.JSON.valueToMaybe =<< customerCancellationDuesCommissionTaxBreakup|E
 
   constraints:
     id: PrimaryKey
@@ -237,6 +251,8 @@ SearchRequest:
     userSdkVersion: character varying(255)
     userBackendAppVersion: character varying(255)
     riderPreferredOption: character varying(255)
+    customerCancellationDuesTaxBreakup: "json"
+    customerCancellationDuesCommissionTaxBreakup: "json"
 
   default:
     autoAssignEnabled: "false"

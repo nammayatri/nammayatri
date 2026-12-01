@@ -17,11 +17,14 @@ module SharedLogic.AirportEntryFee
     deductAirportEntryFeeAtStartRide,
     ensureDriverEnabledForAirportPickup,
     isAirportPickupArea,
+    isAirportSpecialLocation,
     requiredEntryFeeForBooking,
     requiredDriverWalletAmountForBooking,
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import qualified Data.Text as T
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.Common as DVST
 import qualified Domain.Types.DriverInformation as DI
@@ -30,6 +33,7 @@ import qualified Domain.Types.Ride as DRide
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, fromEitherM, fromMaybeM, logInfo, throwError)
@@ -39,20 +43,25 @@ import Lib.Finance
     CounterpartyType (DRIVER),
     FinanceCtx (..),
     transfer,
+    withOwnerLock,
   )
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Domain.Types.Account as Fields
 import Lib.Finance.Domain.Types.Extra.LedgerEntry (LedgerEntryMetadata (..))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import qualified Lib.Types.GateInfo as DGI
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.FareCalculator as FareCalculator
-import SharedLogic.Finance.PostActions (runFinance)
+import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import qualified SharedLogic.Finance.Wallet as Wallet
+import Storage.Beam.IncentiveJourney ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDI
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 -- | Required airport entry fee for this booking. Uses booking.pickupGateId (gate where customer is)
 --   and the booking's service tier, since a gate can exempt individual tiers.
@@ -129,6 +138,9 @@ requiredDriverWalletAmountForBooking enabled mbGateId mbServiceTier mbFareSettle
           total = entryFee + gateFeeItemsTotal
       pure $ if total > 0 then Just total else Nothing
 
+isAirportSpecialLocation :: SL.SpecialLocation -> Bool
+isAirportSpecialLocation specialLocation = specialLocation.category == "SureAirport"
+
 isAirportPickupArea ::
   (Esq.EsqDBFlow m r, Esq.EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe SL.Area ->
@@ -137,7 +149,7 @@ isAirportPickupArea mbArea =
   case mbArea >>= SL.pickupSpecialZoneIdFromArea of
     Just specialLocationId -> do
       mbSpecialLocation <- QSpecialLocation.findById (Id specialLocationId)
-      pure $ maybe False (\specialLocation -> specialLocation.category == "SureAirport") mbSpecialLocation
+      pure $ maybe False isAirportSpecialLocation mbSpecialLocation
     Nothing -> pure False
 
 ensureDriverEnabledForAirportPickup ::
@@ -170,11 +182,22 @@ checkAirportEntryFeeBalanceBeforeStartRide enabled driverId booking = do
     when (available < required) $
       throwError $ InsufficientAirportBalance required available
 
--- | At StartRide, for airport inner-zone: two transfers via FinanceM — GST to GovtIndirect, net to ParkingFeeRecipient (one per city).
+-- | At StartRide, for airport inner-zone: transfers via FinanceM — GST to GovtIndirect, net to ParkingFeeRecipient (one per city),
+--   and the pickup gate's fee items as one leg to ParkingFeeRecipient.
 --   Allows negative balance; does nothing if feature off or required fee 0.
 --   Runs inside startRide before the ride is marked INPROGRESS, so a failed debit fails the start.
 deductAirportEntryFeeAtStartRide ::
-  (BeamFlow m r, CacheFlow m r, Esq.EsqDBFlow m r, Esq.EsqDBReplicaFlow m r, Finance.HasActorInfo m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  ( BeamFlow m r,
+    CacheFlow m r,
+    Esq.EsqDBFlow m r,
+    Esq.EsqDBReplicaFlow m r,
+    Finance.HasActorInfo m r,
+    Redis.HedisFlow m r,
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r,
+    IJBeamFlow.BeamFlow m r,
+    CoreMetrics m
+  ) =>
   Bool ->
   DRide.Ride ->
   SRB.Booking ->
@@ -191,7 +214,7 @@ deductAirportEntryFeeAtStartRide enabled ride booking = do
     isOnline <- Wallet.resolveIsOnlineFromBooking booking
     let gstBreakup =
           fromMaybe transporterConfig.taxConfig.rideGst transporterConfig.taxConfig.airportEntryFeeGst
-        gstRate = fromMaybe 0 (FareCalculator.computeTotalGstRate gstBreakup)
+        gstRate = maybe (sum (mapMaybe (fmap (fromRational . (.getHighPrecMoney))) [gstBreakup.cgstPercentage, gstBreakup.sgstPercentage, gstBreakup.igstPercentage])) ((/ 100) . (.tax)) transporterConfig.taxConfig.airportEntryFeeTaxConfig :: Double
         airportPortion = if gstRate >= 0 then totalFee / (1 + realToFrac gstRate) else totalFee
         gstAmount = totalFee - airportPortion
         ctx =
@@ -226,25 +249,28 @@ deductAirportEntryFeeAtStartRide enabled ride booking = do
               enableWalletGatedTierCheck = fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck,
               buyerCounterpartyId = Nothing
             }
-    result <-
-      runFinance ctx $
-        do
-          when (totalFee > 0) $ do
-            void $ transfer OwnerLiability GovtIndirect gstAmount Wallet.walletReferenceAirportEntryFeeGST Nothing
-            void $ transfer OwnerLiability ParkingFeeRecipient airportPortion Wallet.walletReferenceAirportEntryFee Nothing
-          forM_ gateFeeItems $ \item -> do
-            let itemTotal = item.amountWithCurrency.amount
-                mbMetadata = mkGateFeeItemMetadata item
-            void $ transfer OwnerLiability ParkingFeeRecipient itemTotal Wallet.walletReferenceGateDriverFee mbMetadata
+    -- Under the driver's wallet lock. The kernel posts each leg at most once, so a repeated start (or one that
+    -- stopped part way) deducts only what is missing, never twice. The gate's fee items are one charge: one
+    -- leg for their total, carrying the item names.
+    let chargedGateItems = filter (\item -> item.amountWithCurrency.amount > 0) gateFeeItems
+        gateFeeTotal = sum ((.amountWithCurrency.amount) <$> chargedGateItems)
+    result <- withOwnerLock ride.driverId.getId $
+      runFinance ctx $ do
+        when (totalFee > 0) $ do
+          void $ transfer OwnerLiability GovtIndirect gstAmount (Wallet.walletReferenceAirportEntryFeeTax (if fromMaybe False booking.fareParams.isVatTaxType then Tax.VAT else Tax.GST)) Nothing
+          void $ transfer OwnerLiability ParkingFeeRecipient airportPortion Wallet.walletReferenceAirportEntryFee Nothing
+        when (gateFeeTotal > 0) $
+          void $ transfer OwnerLiability ParkingFeeRecipient gateFeeTotal Wallet.walletReferenceGateDriverFee (mkGateFeeMetadata chargedGateItems)
     case result of
       Left err -> fromEitherM (\e -> InternalError ("Airport entry fee deduction failed: " <> show e)) (Left err)
       Right _ -> pure ()
 
--- | The DriverFeeItem's driver-facing name, kept on the ledger entry so a deduction
---   can be traced back to the configured item.
-mkGateFeeItemMetadata :: DGI.GateFeeItem -> Maybe LedgerEntryMetadata
-mkGateFeeItemMetadata item =
-  item.itemName.driver <&> \name ->
+-- | The gate fee items' driver-facing names, kept on the ledger entry so the deduction can be traced back
+--   to the configured items (and shown as the row's name in the wallet history). If any item has no name,
+--   none is kept, so the row shows the generic label rather than naming only part of the charge.
+mkGateFeeMetadata :: [DGI.GateFeeItem] -> Maybe LedgerEntryMetadata
+mkGateFeeMetadata items =
+  (if null items then Nothing else T.intercalate ", " <$> names) <&> \name ->
     LedgerEntryMetadata
       { d2cReferralEarnings = Nothing,
         d2dReferralEarnings = Nothing,
@@ -254,3 +280,5 @@ mkGateFeeItemMetadata item =
         reason = Just name,
         subscriptionAllocations = Nothing
       }
+  where
+    names = mapM (.itemName.driver) items

@@ -2,6 +2,8 @@
 
 module IssueManagement.Storage.Queries.Issue.IssueReport where
 
+import qualified Data.Aeson as A
+import qualified Data.Map.Strict as Map
 import qualified Data.Time as T
 import IssueManagement.Common
 import IssueManagement.Domain.Types.Issue.IssueCategory
@@ -65,9 +67,15 @@ findAllWithOptions mbLimit mbOffset mbStatus mbCategoryId mbCategoryName mbAssig
 -- holds zero keys for this table, so it isn't stale-cache data being
 -- served, the KV routing itself misses them. A reconciliation read for an
 -- external party needs Postgres-correct results more than KV-cache speed.
-findAllCreatedAfter :: BeamFlow m r => Maybe UTCTime -> Maybe UTCTime -> Maybe Int -> Maybe Int -> m [IssueReport]
-findAllCreatedAfter mbSince mbEndDate mbLimit mbOffset = do
-  let sinceCond = case mbSince of
+--
+-- 'mbMocIds' narrows the result to issues raised in those cities; 'Nothing'
+-- keeps every city, 'Just []' matches nothing.
+findAllCreatedAfter :: BeamFlow m r => Maybe [Text] -> Maybe UTCTime -> Maybe UTCTime -> Maybe Int -> Maybe Int -> m [IssueReport]
+findAllCreatedAfter mbMocIds mbSince mbEndDate mbLimit mbOffset = do
+  let mocCond = case mbMocIds of
+        Nothing -> []
+        Just mocIds -> [Is BeamIR.merchantOperatingCityId $ In (map Just mocIds)]
+      sinceCond = case mbSince of
         Nothing -> []
         Just ts -> [Is BeamIR.createdAt $ GreaterThan (T.utcToLocalTime T.utc ts)]
       endCond = case mbEndDate of
@@ -78,6 +86,7 @@ findAllCreatedAfter mbSince mbEndDate mbLimit mbOffset = do
         ( [ Is BeamIR.deleted $ Eq False,
             Is BeamIR.scheduledBookingTransactionId $ Eq Nothing
           ]
+            <> mocCond
             <> sinceCond
             <> endCond
         )
@@ -92,8 +101,16 @@ findById (Id issueReportId) = findOneWithKV [And [Is BeamIR.id $ Eq issueReportI
 findByShortId :: BeamFlow m r => ShortId IssueReport -> m (Maybe IssueReport)
 findByShortId (ShortId issueReportShortId) = findOneWithKV [And [Is BeamIR.shortId $ Eq $ Just issueReportShortId, Is BeamIR.deleted $ Eq False]]
 
-findAllByPerson :: BeamFlow m r => Id Person -> m [IssueReport]
-findAllByPerson (Id personId) = findAllWithOptionsKV [And [Is BeamIR.personId $ Eq personId, Is BeamIR.deleted $ Eq False]] (Desc BeamIR.updatedAt) Nothing Nothing
+findAllByPerson :: BeamFlow m r => Id Person -> Maybe [IssueStatus] -> Maybe Int -> Maybe Int -> m [IssueReport]
+findAllByPerson (Id personId) mbStatuses mbLimit mbOffset =
+  findAllWithOptionsKV
+    [ And $
+        [Is BeamIR.personId $ Eq personId, Is BeamIR.deleted $ Eq False]
+          <> maybe [] (\statuses -> [Is BeamIR.status $ In statuses]) mbStatuses
+    ]
+    (Desc BeamIR.updatedAt)
+    mbLimit
+    mbOffset
 
 findAllByPersonAndRideId :: BeamFlow m r => Id Person -> Id Ride -> m [IssueReport]
 findAllByPersonAndRideId (Id personId) (Id rideId) = findAllWithOptionsKV [And [Is BeamIR.personId $ Eq personId, Is BeamIR.rideId $ Eq (Just rideId), Is BeamIR.deleted $ Eq False]] (Desc BeamIR.updatedAt) Nothing Nothing
@@ -179,8 +196,20 @@ updateTicketIds issueId ticketId additionalTicketId = do
     ]
     [Is BeamIR.id (Eq $ getId issueId)]
 
+updateTicketFormFields :: BeamFlow m r => Id IssueReport -> Map.Map Text Text -> m ()
+updateTicketFormFields issueId formFields = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Set BeamIR.ticketFormFields (Just $ A.toJSON formFields),
+      Set BeamIR.updatedAt $ T.utcToLocalTime T.utc now
+    ]
+    [Is BeamIR.id (Eq $ getId issueId)]
+
 findByTicketId :: BeamFlow m r => Text -> m (Maybe IssueReport)
 findByTicketId ticketId = findOneWithKV [Is BeamIR.ticketId $ Eq (Just ticketId)]
+
+findAllByTicketIds :: BeamFlow m r => [Text] -> m [IssueReport]
+findAllByTicketIds ticketIds = findAllWithKV [Is BeamIR.ticketId $ In (map Just ticketIds)]
 
 -- | Matches 'ticket_id' first; falls back to 'additional_ticket_ids'
 -- (secondary provider) when that misses.
@@ -231,8 +260,14 @@ instance FromTType' BeamIR.IssueReport IssueReport where
             becknIssueId = becknIssueId,
             reopenedCount = fromMaybe 0 reopenedCount,
             customerResponse = customerResponse,
+            ticketFormFields = ticketFormFields >>= parseFormFields,
+            issueFlowType = issueFlowType,
             ..
           }
+    where
+      parseFormFields value = case A.fromJSON value of
+        A.Success fields -> Just fields
+        A.Error _ -> Nothing
 
 instance ToTType' BeamIR.IssueReport IssueReport where
   toTType' IssueReport {..} = do
@@ -262,5 +297,7 @@ instance ToTType' BeamIR.IssueReport IssueReport where
         BeamIR.becknIssueId = becknIssueId,
         BeamIR.reopenedCount = Just reopenedCount,
         BeamIR.customerResponse = customerResponse,
-        BeamIR.submitLabel = submitLabel
+        BeamIR.issueFlowType = issueFlowType,
+        BeamIR.submitLabel = submitLabel,
+        BeamIR.ticketFormFields = A.toJSON <$> ticketFormFields
       }

@@ -14,12 +14,18 @@ import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as Text
 import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.Common as DTrip
+import qualified Domain.Types.Estimate as Fields
+import qualified Domain.Types.FRFSConfig as Fields
+import qualified Domain.Types.FRFSQuote as Fields
+import qualified Domain.Types.FRFSQuoteCategory as Fields
 import Domain.Types.FRFSQuoteCategoryType
 import Domain.Types.FRFSRouteDetails
 import Domain.Types.FRFSSearch
 import qualified Domain.Types.FRFSSearch as FRFSSR
 import qualified Domain.Types.FRFSTicketBooking as DFRFSBooking
+import qualified Domain.Types.FRFSTicketBookingPayment as Fields
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSBookingStatus
+import qualified Domain.Types.FRFSVehicleServiceTier as Fields
 import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.IntegratedBPPConfig as DTBC
@@ -36,6 +42,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPPP
 import qualified Domain.Types.RecentLocation as DRL
 import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.Route as Fields
 import Domain.Types.RouteDetails
 import qualified Domain.Types.SearchRequest as DSR
 import Domain.Types.Station as DTS
@@ -69,10 +76,12 @@ import Kernel.Types.Version (CloudType)
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
+import qualified Lib.Finance.Core.Types as Finance
 import Lib.JourneyLeg.Types
 import qualified Lib.JourneyModule.State.Types as JMState
 import qualified Lib.JourneyModule.State.Utils as JMStateUtils
 import Lib.JourneyModule.Utils
+import qualified Lib.Payment.Domain.Types.PaymentOrder as Fields
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
 import Lib.Payment.Storage.Beam.BeamFlow
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
@@ -103,6 +112,7 @@ import qualified Storage.Queries.FRFSTicketBookingPayment as QFRFSTicketBookingP
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PurchasedPass as QPurchasedPass
 import qualified Storage.Queries.Transformers.Booking as QTB
+import qualified Tools.Fields as Fields
 import Tools.Maps as Maps
 import Tools.Metrics.BAPMetrics.Types
 import qualified Tools.SharedRedisKeys as SharedRedisKeys
@@ -152,7 +162,12 @@ type ConfirmFlow m r c =
     ServiceFlow m r,
     HasField "isMetroTestTransaction" r Bool,
     HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
-    m ~ Kernel.Types.Flow.FlowR AppEnv
+    Finance.HasActorInfo m r,
+    HasMasterCloudForwarder r,
+    ClickhouseFlow m r,
+    HasFlowEnv m r '["cloudType" ::: Maybe CloudType],
+    m ~ Kernel.Types.Flow.FlowR AppEnv,
+    r ~ AppEnv
   )
 
 type CancelFlow m r c =
@@ -170,7 +185,10 @@ type CancelFlow m r c =
     HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
     HasFlowEnv m r '["ondcTokenHashMap" ::: HM.HashMap KeyConfig TokenConfig],
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    m ~ Kernel.Types.Flow.FlowR AppEnv
+    HasFlowEnv m r '["cloudType" ::: Maybe CloudType],
+    Hedis.HedisLTSFlowEnv r,
+    m ~ Kernel.Types.Flow.FlowR AppEnv,
+    r ~ AppEnv
   )
 
 type GetFareFlow m r =
@@ -183,7 +201,7 @@ type GetFareFlow m r =
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
     HasField "ltsHedisEnv" r Hedis.HedisEnv,
-    HasField "secondaryLTSHedisEnv" r (Maybe Hedis.HedisEnv),
+    HasField "peerLTSHedisEnvs" r [(CloudType, Hedis.HedisEnv)],
     HasField "ltsReplicaHedisEnv" r (Maybe Hedis.HedisEnv),
     HasField "cloudType" r (Maybe CloudType),
     HasField "shortDurationRetryCfg" r RetryCfg,
@@ -206,7 +224,8 @@ type GetStateFlow m r c =
     HasLongDurationRetryCfg r c,
     HasShortDurationRetryCfg r c,
     HasBAPMetrics m r,
-    m ~ Kernel.Types.Flow.FlowR AppEnv
+    m ~ Kernel.Types.Flow.FlowR AppEnv,
+    r ~ AppEnv
   )
 
 type SearchJourneyLeg leg m = leg -> m SearchResponse
@@ -625,6 +644,10 @@ instance ToJSON UnifiedTicketQRV2 where
         "CMRL" .= cmrl,
         "MTC" .= mtc
       ]
+
+data TicketListCursor
+  = UpcomingAfter UTCTime (Id DJ.Journey)
+  | PastAfter UTCTime (Id DJ.Journey)
 
 getTaxiVehiclePosition :: GetStateFlow m r c => Maybe DRide.Ride -> m (Maybe LatLong)
 getTaxiVehiclePosition mRide = do
@@ -1517,7 +1540,7 @@ mkLegInfoFromFrfsSearchRequest frfsSearch@FRFSSR.FRFSSearch {..} journeyLeg jour
   let applicablePasses =
         maybe
           []
-          (\unitPrice -> map FRFSPassOverride.mkPassOptionAPIEntity $ FRFSPassOverride.passOptionsForQuote integratedBPPConfig mbPassLegStops stopMatchedPasses serviceTierType unitPrice overridePriceItems)
+          (\unitPrice -> map FRFSPassOverride.mkPassOptionAPIEntity $ FRFSPassOverride.passOptionsForQuote integratedBPPConfig mbPassLegStops stopMatchedPasses serviceTierType (maybe unitPrice (.price) (find (\category -> category.category == ADULT) quoteCategories)) unitPrice overridePriceItems)
           adultUnitPrice
   let hasTicketFreePass =
         shouldCheckPass

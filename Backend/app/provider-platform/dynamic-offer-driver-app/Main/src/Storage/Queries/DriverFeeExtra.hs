@@ -1,6 +1,6 @@
 module Storage.Queries.DriverFeeExtra where
 
-import Data.Time (Day, UTCTime (UTCTime, utctDay), addDays, fromGregorian, toGregorian)
+import Data.Time (Day, UTCTime (UTCTime, utctDay), addDays, addUTCTime, fromGregorian, toGregorian)
 import qualified Domain.Types.Booking as SRB
 import Domain.Types.DriverFee
 import qualified Domain.Types.DriverFee as Domain
@@ -20,6 +20,7 @@ import Kernel.Utils.Common (fork, getLocalCurrentTime)
 import qualified Sequelize as Se
 import qualified Storage.Beam.DriverFee as BeamDF
 import Storage.Queries.OrphanInstances.DriverFee ()
+import qualified Tools.Fields as Fields
 
 -- Extra code goes here --
 
@@ -405,6 +406,32 @@ findDriverFeeInRangeWithOrderNotExecutedAndPendingByServiceName merchantId merch
     (Just limit)
     Nothing
 
+-- | Autopay fees of a window whose pre-debit notice is still in flight (its result not recorded yet).
+findDriverFeeInRangeWithNotificationInFlightByServiceName ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id Merchant ->
+  Id MerchantOperatingCity ->
+  Int ->
+  UTCTime ->
+  UTCTime ->
+  ServiceNames ->
+  m [DriverFee]
+findDriverFeeInRangeWithNotificationInFlightByServiceName merchantId merchantOperatingCityId limit startTime endTime serviceName = do
+  findAllWithOptionsKV'
+    [ Se.And
+        [ Se.Is BeamDF.startTime $ Se.GreaterThanOrEq startTime,
+          Se.Is BeamDF.endTime $ Se.LessThanOrEq endTime,
+          Se.Is BeamDF.feeType $ Se.In [RECURRING_EXECUTION_INVOICE, WALLET_TOPUP],
+          Se.Is BeamDF.status $ Se.Eq PAYMENT_PENDING,
+          Se.Is BeamDF.autopayPaymentStage $ Se.Eq (Just NOTIFICATION_ATTEMPTING),
+          Se.Is BeamDF.merchantOperatingCityId $ Se.Eq (Just merchantOperatingCityId.getId),
+          Se.Is BeamDF.serviceName $ Se.Eq (Just serviceName),
+          Se.Is BeamDF.merchantId $ Se.Eq merchantId.getId
+        ]
+    ]
+    (Just limit)
+    Nothing
+
 findDriverFeeInRangeWithOrderNotExecutedAndPendingByServiceNameByDriverIds ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Id Merchant ->
@@ -465,8 +492,9 @@ updateFee ::
   Bool ->
   SRB.Booking ->
   Bool ->
+  (HighPrecMoney, Int, HighPrecMoney) ->
   m ()
-updateFee driverFeeId mbFare govtCharges platformFee cgst sgst isRideEnd _booking isSpecialZoneCharge = do
+updateFee driverFeeId mbFare govtCharges platformFee cgst sgst isRideEnd _booking isSpecialZoneCharge (perRideAmountInc, dailyCountInc, dailyAmountInc) = do
   now <- getCurrentTime
   driverFeeObject <- findById driverFeeId
   case driverFeeObject of
@@ -492,9 +520,18 @@ updateFee driverFeeId mbFare govtCharges platformFee cgst sgst isRideEnd _bookin
             Se.Set BeamDF.numRides numRides,
             Se.Set BeamDF.updatedAt now
           ]
+            -- perRideBaseAmount/dailyBaseAmount are written unconditionally (not gated on the
+            -- increment being non-zero, unlike dailyBaseCount below) -- every call here represents
+            -- a ride that actually went through basePlanAccrual, so writing Just <total> (even
+            -- when the increment is 0, e.g. still within free rides) is what lets
+            -- calcFinalOrderAmounts tell "processed, accrued to zero" apart from "never processed"
+            -- (NULL, a legacy row or a non-ride DriverFee) by checking isJust rather than > 0.
             <> [Se.Set BeamDF.specialZoneRideCount $ specialZoneRideCount' + 1 | isSpecialZoneCharge]
             <> [Se.Set BeamDF.specialZoneAmount $ specialZoneAmount' + totalDriverFee | isSpecialZoneCharge]
             <> [Se.Set BeamDF.specialZoneRideCharges $ Just $ toJSON $ addSpecialZoneRideCharge totalDriverFee df.specialZoneRideCharges | isSpecialZoneCharge]
+            <> [Se.Set BeamDF.perRideBaseAmount $ Just (fromMaybe 0 df.perRideBaseAmount + perRideAmountInc)]
+            <> [Se.Set BeamDF.dailyBaseCount $ Just (df.dailyBaseCount + dailyCountInc) | dailyCountInc /= 0]
+            <> [Se.Set BeamDF.dailyBaseAmount $ Just (fromMaybe 0 df.dailyBaseAmount + dailyAmountInc)]
         )
         [Se.Is BeamDF.id (Se.Eq (getId driverFeeId))]
     Nothing -> pure ()
@@ -859,6 +896,8 @@ updateDriverFeeToManual driverFeeIds = do
         ]
     ]
 
+-- | A wallet recharge (WALLET_TOPUP) is left as it is: it never went to a manual link, and only that
+--   type is credited to the wallet when its order is paid (see creditWalletForPaidDriverFees).
 updateManualToAutoPay :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DriverFee -> m ()
 updateManualToAutoPay driverFeeId = do
   now <- getCurrentTime
@@ -867,7 +906,11 @@ updateManualToAutoPay driverFeeId = do
       Se.Set BeamDF.status PAYMENT_PENDING,
       Se.Set BeamDF.updatedAt now
     ]
-    [Se.Is BeamDF.id (Se.Eq driverFeeId.getId)]
+    [ Se.And
+        [ Se.Is BeamDF.id (Se.Eq driverFeeId.getId),
+          Se.Is BeamDF.feeType $ Se.Not $ Se.Eq WALLET_TOPUP
+        ]
+    ]
 
 findDriverFeeInRangeEligibleForAutopayRetry ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
@@ -1260,6 +1303,13 @@ findAllCancellationPenaltiesInDisputeWindow serviceName merchantId merchantOpera
 walletMigrationInFlightStages :: [AutopayPaymentStage]
 walletMigrationInFlightStages = [NOTIFICATION_ATTEMPTING, EXECUTION_SCHEDULED, EXECUTION_ATTEMPTING, EXECUTION_SUCCESS]
 
+-- | How long a due counts as in flight. A charge left in one of those stages longer than this (no
+--   webhook or status check ever settled it) is treated as dead, so the migration moves the due and
+--   can finish; if that charge does go through later, the paid order credits the wallet back
+--   (WalletLatePaymentCredit, see creditWalletForPaidDriverFees), so nothing is collected twice.
+walletMigrationInFlightTimeout :: NominalDiffTime
+walletMigrationInFlightTimeout = 3 * 24 * 3600
+
 -- | Unpaid subscription dues of a city that can move into the wallet now (charge not in flight).
 findPendingDuesForWalletMigration ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
@@ -1267,7 +1317,8 @@ findPendingDuesForWalletMigration ::
   ServiceNames ->
   Int ->
   m [DriverFee]
-findPendingDuesForWalletMigration merchantOperatingCityId serviceName limit =
+findPendingDuesForWalletMigration merchantOperatingCityId serviceName limit = do
+  inFlightSince <- addUTCTime (negate walletMigrationInFlightTimeout) <$> getCurrentTime
   findAllWithOptionsKV'
     [ Se.And
         [ Se.Is BeamDF.merchantOperatingCityId $ Se.Eq (Just merchantOperatingCityId.getId),
@@ -1276,7 +1327,9 @@ findPendingDuesForWalletMigration merchantOperatingCityId serviceName limit =
           Se.Is BeamDF.feeType $ Se.In [RECURRING_INVOICE, RECURRING_EXECUTION_INVOICE, CANCELLATION_PENALTY],
           Se.Or
             [ Se.Is BeamDF.autopayPaymentStage $ Se.Eq Nothing,
-              Se.Is BeamDF.autopayPaymentStage $ Se.Not $ Se.In (Just <$> walletMigrationInFlightStages)
+              Se.Is BeamDF.autopayPaymentStage $ Se.Not $ Se.In (Just <$> walletMigrationInFlightStages),
+              Se.Is BeamDF.stageUpdatedAt $ Se.Eq Nothing,
+              Se.Is BeamDF.stageUpdatedAt $ Se.LessThan (Just inFlightSince)
             ]
         ]
     ]
@@ -1290,14 +1343,16 @@ findInFlightDuesForWalletMigration ::
   ServiceNames ->
   Int ->
   m [DriverFee]
-findInFlightDuesForWalletMigration merchantOperatingCityId serviceName limit =
+findInFlightDuesForWalletMigration merchantOperatingCityId serviceName limit = do
+  inFlightSince <- addUTCTime (negate walletMigrationInFlightTimeout) <$> getCurrentTime
   findAllWithOptionsKV'
     [ Se.And
         [ Se.Is BeamDF.merchantOperatingCityId $ Se.Eq (Just merchantOperatingCityId.getId),
           Se.Is BeamDF.serviceName $ Se.Eq (Just serviceName),
           Se.Is BeamDF.status $ Se.In [PAYMENT_PENDING, PAYMENT_OVERDUE],
           Se.Is BeamDF.feeType $ Se.In [RECURRING_INVOICE, RECURRING_EXECUTION_INVOICE, CANCELLATION_PENALTY],
-          Se.Is BeamDF.autopayPaymentStage $ Se.In (Just <$> walletMigrationInFlightStages)
+          Se.Is BeamDF.autopayPaymentStage $ Se.In (Just <$> walletMigrationInFlightStages),
+          Se.Is BeamDF.stageUpdatedAt $ Se.GreaterThanOrEq (Just inFlightSince)
         ]
     ]
     (Just limit)

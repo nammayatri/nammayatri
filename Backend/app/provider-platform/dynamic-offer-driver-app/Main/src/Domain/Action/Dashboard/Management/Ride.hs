@@ -20,6 +20,7 @@ module Domain.Action.Dashboard.Management.Ride
     postRideEndMultiple,
     postRideCancelMultiple,
     getRideInfo,
+    getRideFinanceInfo,
     postRideSync,
     postRideSyncMultiple,
     postRideRoute,
@@ -54,9 +55,12 @@ import qualified Domain.Types.CancellationReason as DCReason
 import qualified Domain.Types.DriverFee as DF
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.RideEvidence as Fields
 import Environment
 import qualified FileManagement.Domain.Action.UI.File as DFile
+import qualified IssueManagement.Domain.Types.MediaFile as Fields
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
+import Kernel.External.Types (Language)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.APISuccess (APISuccess (..))
@@ -165,11 +169,11 @@ postRideCancelMultiple merchantShortId opCity _mbRequestorId req = do
   pure $ Common.MultipleRideSyncResp {list = respItems}
 
 -- mbFinanceData can be deprecated later: the FINANCE detail group fetches the same data.
-getRideInfo :: ShortId DM.Merchant -> Context.City -> Id Common.Ride -> Maybe [Common.RideDetailGroup] -> Maybe Bool -> Flow Common.RideInfoRes
-getRideInfo merchantShortId opCity rideId mbDetailGroups mbFinanceData = do
+getRideInfo :: ShortId DM.Merchant -> Context.City -> Maybe Language -> Id Common.Ride -> Maybe [Common.RideDetailGroup] -> Maybe Bool -> Flow Common.RideInfoRes
+getRideInfo merchantShortId opCity mbDashboardLanguage rideId mbDetailGroups mbFinanceData = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  DRide.rideInfo merchant.id merchantOpCityId rideId mbFinanceData (fromMaybe [] mbDetailGroups)
+  DRide.rideInfo merchant.id merchantOpCityId mbDashboardLanguage rideId mbFinanceData (fromMaybe [] mbDetailGroups)
 
 postRideSync :: ShortId DM.Merchant -> Context.City -> Id Common.Ride -> Flow Common.RideSyncRes
 postRideSync = DRide.rideSync
@@ -193,6 +197,10 @@ getRideKaptureList = DRide.ticketRideList
 
 getRideFareBreakUp :: ShortId DM.Merchant -> Context.City -> Id Common.Ride -> Environment.Flow Common.FareBreakUpRes
 getRideFareBreakUp = DRide.fareBreakUp
+
+getRideFinanceInfo :: ShortId DM.Merchant -> Context.City -> Maybe Language -> Id Common.Ride -> Environment.Flow Common.RideFinanceInfoRes
+getRideFinanceInfo merchantShortId opCity mbLanguage rideId =
+  findRideInMerchantCity merchantShortId opCity rideId >>= DRide.rideFinanceInfo mbLanguage
 
 getRideListV2 :: ShortId DM.Merchant -> Context.City -> Text -> Maybe Currency -> Maybe Text -> Maybe (Id Common.Driver) -> Maybe Text -> Maybe Text -> Maybe UTCTime -> Maybe HighPrecMoney -> Maybe Int -> Maybe Int -> Maybe Common.PaymentMode -> Maybe (Id Common.Ride) -> Maybe (ShortId Common.Ride) -> Maybe Common.RideStatus -> Maybe UTCTime -> Maybe HighPrecMoney -> Flow Common.RideListResV2
 getRideListV2 merchantShortId opCity requestorId mbCurrency mbCustomerPhone mbDriverId mbDriverPhone mbFleetOwnerId mbfrom mbFromAmount mbLimit mbOffset mbPaymentMode mbRideId mbReqShortRideId mbRideStatus mbto mbToAmount =

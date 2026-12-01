@@ -3,6 +3,7 @@
 
 module Storage.Beam.Ride where
 
+import qualified Data.Aeson
 import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.RefundRequest
@@ -35,6 +36,8 @@ data RideT f = RideT
     cancellationFeeIfCancelled :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     cancellationFeeImmediateCapture :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     cancellationFeeStatus :: B.C f (Kernel.Prelude.Maybe Domain.Types.Ride.CancellationFeeStatus),
+    cancellationPaymentCharge :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    cancellationPaymentChargeTaxBreakup :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     chargeableDistance :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters),
     chargeableDistanceValue :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecDistance),
     clientBundleVersion :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
@@ -46,6 +49,9 @@ data RideT f = RideT
     clientId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     clientSdkVersion :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     cloudType :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Version.CloudType),
+    collectedFare :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    collectedFareAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
+    collectedFareTollPendingConfirmation :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     commission :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     destinationReachedAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
@@ -55,6 +61,7 @@ data RideT f = RideT
     driverAlternateNumberHash :: B.C f (Kernel.Prelude.Maybe Kernel.External.Encryption.DbHash),
     driverArrivalStatus :: B.C f (Kernel.Prelude.Maybe Domain.Types.Ride.DriverArrivalStatus),
     driverArrivalTime :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
+    driverCallIdentity :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     driverImage :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     driverMobileCountryCode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     driverMobileNumber :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),

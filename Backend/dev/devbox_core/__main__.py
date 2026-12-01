@@ -8,7 +8,7 @@ import subprocess
 import sys
 from typing import Callable
 
-from . import cc, data, deploy, fleet, flow, ssh, stack, workspace
+from . import cc, data, deploy, fleet, flow, output, ssh, stack, workspace
 
 
 def _target(args: argparse.Namespace) -> ssh.Target:
@@ -39,7 +39,7 @@ def _summary(m: dict) -> dict:
 
 
 def _devboxes(args: argparse.Namespace) -> tuple[list, str | None]:
-    res = fleet.fetch_machines(args.gateway)
+    res = fleet.fetch_machines()
     return fleet.devboxes(res.get("machines", [])), res.get("error")
 
 
@@ -58,7 +58,7 @@ def cmd_pick(args: argparse.Namespace) -> int:
     workflow steps as DEVBOX_HOST / DEVBOX_USER / DEVBOX_NAME, and the address
     its URLs are opened on (office network) as DEVBOX_URL_HOST."""
     try:
-        t, name, url_host = flow.pick_target(args.user, args.host, None, args.gateway)
+        t, name, url_host = flow.pick_target(args.user, args.host, None)
     except RuntimeError as e:
         print(json.dumps({"error": str(e)}))
         return 1
@@ -139,6 +139,17 @@ def _stack_status(args, t, wdir) -> dict:
     return res
 
 
+def _stack_wait(args, t, wdir) -> dict:
+    # On failure, add a GitHub error annotation (top of the run, titled by the
+    # stage that failed) before letting _stack_cmd print the JSON error line
+    # that SCC's poller reads.
+    try:
+        return stack.wait_ready(t, args.name, wdir, timeout=args.timeout, until=args.until)
+    except stack.StackFailure as e:
+        output.annotate(e.title, str(e))
+        raise
+
+
 def cmd_versions(args: argparse.Namespace) -> int:
     versions, err = data.published_versions(_target(args), args.source)
     if err:
@@ -197,7 +208,6 @@ def cmd_cc_start(args: argparse.Namespace) -> int:
 
 
 def cmd_result(args: argparse.Namespace) -> int:
-    from . import output
     try:
         fields = flow.result_fields(_target(args), args.name, args.devbox, args.url_host)
     except RuntimeError as e:
@@ -266,9 +276,6 @@ def main(argv: list | None = None) -> int:
     for name, func, help_ in (("machines", cmd_machines, "list the dev-boxes and their route from here"),
                               ("pick", cmd_pick, "the least-loaded reachable dev-box with a front desk")):
         c = sub.add_parser(name, help=help_)
-        c.add_argument("--gateway", default=stack.GATEWAY_URL,
-                       help="hopper service discovery, whose /node/list names the machines "
-                            "(env HOPPER_GATEWAY_URL)")
         if name == "pick":
             c.add_argument("--host", help="use this dev-box (its front desk is still checked)")
             c.add_argument("--user", help="SSH user for --host")
@@ -302,7 +309,7 @@ def main(argv: list | None = None) -> int:
          lambda a, t, w: stack.start(t, w)),
         ("stack-status", "running? which stage? (--tail N shows the last log lines)", _stack_status),
         ("stack-wait", "follow the stack until rider-app and driver-app answer",
-         lambda a, t, w: stack.wait_ready(t, a.name, w, timeout=a.timeout, until=a.until)),
+         _stack_wait),
         ("stack-stop", "stop the stack and everything running in the workspace folder",
          lambda a, t, w: stack.stop(t, w)),
     ):

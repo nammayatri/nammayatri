@@ -3,6 +3,7 @@
 
 module Domain.Types.SearchTry where
 
+import qualified BecknV2.OnDemand.Settlement
 import Data.Aeson
 import qualified Domain.Types.AddOnConfig
 import qualified Domain.Types.Common
@@ -33,6 +34,7 @@ data SearchTry = SearchTry
     emailDomain :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     estimateId :: Kernel.Prelude.Text,
     estimateIds :: [Kernel.Prelude.Text],
+    estimateOfferDiscounts :: [BecknV2.OnDemand.Settlement.EstimateOfferDiscount],
     id :: Kernel.Types.Id.Id Domain.Types.SearchTry.SearchTry,
     isAdvancedBookingEnabled :: Kernel.Prelude.Bool,
     isScheduled :: Kernel.Prelude.Bool,
@@ -41,6 +43,7 @@ data SearchTry = SearchTry
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
     messageId :: Kernel.Prelude.Text,
     negativeFareAdjustment :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    paymentChargeDetails :: Kernel.Prelude.Maybe BecknV2.OnDemand.Settlement.PaymentChargeDetails,
     paymentInstrument :: Kernel.Prelude.Maybe Domain.Types.Extra.MerchantPaymentMethod.PaymentInstrument,
     petCharges :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     preferSafetyPlus :: Kernel.Prelude.Bool,
@@ -62,16 +65,16 @@ data SearchTry = SearchTry
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data ReallocationOutcome = SILENT_REALLOCATION_ACCEPTED | REALLOCATION_ACCEPTED deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema))
+data ReallocationOutcome = SILENT_REALLOCATION_ACCEPTED | REALLOCATION_ACCEPTED deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data SearchRepeatType = INITIAL | RETRIED | REALLOCATION | CANCELLED_AND_RETRIED | BETTER_DRIVER_SEARCH deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema))
+data SearchRepeatType = INITIAL | RETRIED | REALLOCATION | CANCELLED_AND_RETRIED | BETTER_DRIVER_SEARCH deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data SearchTryStatus = ACTIVE | CANCELLED | COMPLETED deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema))
+data SearchTryStatus = ACTIVE | CANCELLED | COMPLETED deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''SearchTryStatus))
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''SearchTryStatus)
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum (''SearchTryStatus))
+$(Kernel.Utils.TH.mkHttpInstancesForEnum ''SearchTryStatus)
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''SearchRepeatType))
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''SearchRepeatType)
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''ReallocationOutcome))
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''ReallocationOutcome)

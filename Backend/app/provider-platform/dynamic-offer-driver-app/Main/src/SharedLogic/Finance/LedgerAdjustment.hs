@@ -19,8 +19,8 @@ import qualified Data.Ord
 import qualified Data.Text as T
 import Data.Time.Clock (utctDay)
 import qualified Domain.Action.UI.DriverOnboarding.Image as Image
-import Domain.Action.UI.Ride.EndRide.Internal (makeWalletRunningBalanceLockKey)
 import qualified Domain.Types.Booking as DBooking
+import qualified Domain.Types.CancellationDuesDetails as Fields
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.DriverPanCard as DPanCard
 import Domain.Types.FinancialYear (financialYearOf)
@@ -46,6 +46,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance as Finance
 import Lib.Finance.Audit.Interface (AuditInput (..))
 import qualified Lib.Finance.Audit.Service as Audit
+import Lib.Finance.Balance (withOwnerLock)
 import qualified Lib.Finance.Domain.Types.AuditEntry as AuditDomain
 import qualified Lib.Finance.Domain.Types.DirectTaxTransaction as DirectTax
 import qualified Lib.Finance.Domain.Types.FinanceTdsReimbursementInvoiceMapping as DTdsMap
@@ -64,12 +65,13 @@ import qualified SharedLogic.Finance.PostActions as PostActions
 import qualified SharedLogic.Finance.Prepaid as FinancePrepaid
 import qualified SharedLogic.Finance.TdsReimbursement as TdsReimbursement
 import qualified SharedLogic.Finance.Wallet as Wallet
-import qualified SharedLogic.Finance.WalletFloor as WalletFloor
 import qualified SharedLogic.Merchant as SMerchant
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.Beam.LedgerAdjustmentRequest as BeamLA
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
+import qualified Storage.Queries.CancellationDuesDetails as QCDD
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FareParameters as QFareParams
@@ -79,6 +81,7 @@ import qualified Storage.Queries.LedgerAdjustmentRequest as QLedgerAdjustmentReq
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 mkAdminName :: Text -> Maybe DP.Person -> Text
 mkAdminName requestorName = \case
@@ -366,10 +369,7 @@ validateBaseRideAdjustment personId direction booking req = do
       Just fareParametersId | fareParametersId /= booking.fareParams.id -> do
         B.runInReplica $ QFareParams.findById fareParametersId >>= fromMaybeM (FareParametersNotFound fareParametersId.getId)
       _ -> pure booking.fareParams
-    let gstAmount = fromMaybe 0 fareParams.govtCharges
-        tollAmount = fromMaybe 0 fareParams.tollCharges
-        parkingAmount = fromMaybe 0 fareParams.parkingCharge
-        baseFare = totalFare - gstAmount - tollAmount - parkingAmount
+    let baseFare = SFC.netRideFare fareParams totalFare
     when (req.amount.amount > baseFare) $
       throwError (InvalidRequest $ "Could not debit more than ride base fare: " <> show baseFare)
 
@@ -382,7 +382,7 @@ validateCancellationAdjustment ::
   Id DP.Person ->
   DBooking.Booking ->
   Flow ()
-validateCancellationAdjustment isDriverCancellation transporterConfig direction amount personId booking = do
+validateCancellationAdjustment isDriverCancellation _transporterConfig direction amount personId booking = do
   unless (booking.status == DBooking.CANCELLED) $
     throwError (BookingInvalidStatus "Booking should be CANCELLED")
   ride <- QRide.findOneByBookingId booking.id >>= fromMaybeM (RideDoesNotExist booking.id.getId)
@@ -396,12 +396,8 @@ validateCancellationAdjustment isDriverCancellation transporterConfig direction 
         throwError (InvalidRequest "Could not credit more than cancellation penalty amount")
     else do
       maxAmountWithGst <- ride.cancellationChargesOnCancel & fromMaybeM (InvalidRequest "User cancellation amount is not present.")
-      let mbGstRate = SFC.computeTotalGstRate transporterConfig.taxConfig.rideGst
-          gstPct :: Double = fromMaybe 0.0 mbGstRate
-          maxAmountExcludingGst =
-            if gstPct > 0
-              then HighPrecMoney $ maxAmountWithGst.getHighPrecMoney / (1 + toRational gstPct)
-              else maxAmountWithGst
+      mbCancellationDuesDetails <- QCDD.findByRideId ride.id
+      let maxAmountExcludingGst = maxAmountWithGst - fromMaybe 0 (mbCancellationDuesDetails >>= (.cancellationFeeTax))
       when (direction == DLA.Debit && amount > maxAmountExcludingGst) $
         throwError (InvalidRequest $ "Could not debit more than cancellation charges, exluding gst: " <> show maxAmountExcludingGst)
 
@@ -605,8 +601,7 @@ validateTdsDeductionAdjustment ::
   Flow ()
 validateTdsDeductionAdjustment transporterConfig personId req = do
   let tdsDeductionReferenceTypes =
-        [ Wallet.walletReferenceTDSDeductionOnline,
-          Wallet.walletReferenceTDSDeductionCash,
+        [ Wallet.walletReferenceTDSDeduction,
           Wallet.walletReferenceTDSDeductionCancellation
         ]
   validateReferenceType req tdsDeductionReferenceTypes
@@ -936,11 +931,6 @@ ledgerAdjustmentApproveAndPost merchantShortId opCity adjustmentRequestId reques
                 DLA.postedAt = Just now,
                 DLA.updatedAt = now
               }
-          when (adjustmentRequest.direction == DLA.Debit) $
-            fork "wallet floor after ledger adjustment debit" $ do
-              mbPerson <- QP.findById adjustmentRequest.personId
-              whenJust mbPerson $ \person ->
-                WalletFloor.enforceWalletFloorForOwner transporterConfig (Wallet.counterpartyFromRole person.role) person.id.getId
         Left (err :: SomeException) -> do
           let errMessage = T.pack (displayException err)
           logError $
@@ -974,7 +964,7 @@ ledgerAdjustmentPostAction ::
   DLA.LedgerAdjustmentRequest ->
   Flow (Maybe (Id DLE.LedgerEntry))
 ledgerAdjustmentPostAction transporterConfig checkerId adminCheckerName adjustmentRequest =
-  Redis.withWaitAndLockRedis (makeWalletRunningBalanceLockKey adjustmentRequest.personId.getId) 10 50000 $ do
+  withOwnerLock adjustmentRequest.personId.getId $ do
     logInfo $
       "Ledger adjustment post triggered: "
         <> adjustmentRequest.id.getId
@@ -993,7 +983,7 @@ ledgerAdjustmentPostAction transporterConfig checkerId adminCheckerName adjustme
 -- | Common direction mapping for category-specific manual adjustments.
 --   Uses the collecting finance helper because the request stores ledgerEntryId.
 adjustment ::
-  (EsqDBFlow m r, CacheFlow m r, Finance.HasActorInfo m r) =>
+  (EsqDBFlow m r, CacheFlow m r, Finance.HasActorInfo m r, PostActions.PostActionsEnv r) =>
   DLA.AdjustmentDirection ->
   Finance.AccountRole ->
   Finance.AccountRole ->
@@ -1020,7 +1010,7 @@ runLedgerAdjustment ::
   Flow (Maybe (Id DLE.LedgerEntry))
 runLedgerAdjustment adjustmentName ctx fromRole adjustmentRequest = do
   result <-
-    PostActions.runFinance ctx $
+    PostActions.runFinance (withAdjustmentEntity adjustmentRequest ctx) $
       adjustment
         adjustmentRequest.direction
         fromRole
@@ -1028,6 +1018,15 @@ runLedgerAdjustment adjustmentName ctx fromRole adjustmentRequest = do
         adjustmentRequest.amount
         adjustmentRequest.referenceType
   unwrapFinanceResult adjustmentName result
+
+-- | Tag the adjustment's legs with its request id, so each request posts its own
+--   legs even when several adjustments share one reference (the kernel posts a
+--   leg once per reference + entity reference + accounts).
+withAdjustmentEntity :: DLA.LedgerAdjustmentRequest -> Finance.FinanceCtx -> Finance.FinanceCtx
+withAdjustmentEntity adjustmentRequest ctx =
+  ctx{Finance.entityReferenceId = Just adjustmentRequest.id.getId,
+      Finance.entityReferenceType = Just DLE.LedgerAdjustmentRequest
+     }
 
 -- | Common post shape for adjustments without a ride context: fetch the person,
 --   run the category-specific person guard, then post with the invoice-less
@@ -1062,7 +1061,7 @@ buildRideAdjustmentCtx transporterConfig booking ride = do
     Nothing
     Nothing
     transporterConfig
-    True
+    False
     Nothing
 
 postRideRelatedAdjustment :: PostLedgerAdjustment
@@ -1142,7 +1141,7 @@ postTdsReimbursementAdjustment transporterConfig checkerId adminCheckerName adju
 
   let ctx = mkFinanceContextWithoutInvoice transporterConfig adjustmentRequest person
   result <-
-    PostActions.runFinance ctx $ do
+    PostActions.runFinance (withAdjustmentEntity adjustmentRequest ctx) $ do
       mbLedgerEntryId <-
         adjustment
           DLA.Credit
@@ -1235,7 +1234,7 @@ mkFinanceContextWithoutInvoice transporterConfig adjustmentRequest person =
         { merchantId = adjustmentRequest.merchantId.getId,
           merchantOpCityId = adjustmentRequest.merchantOperatingCityId.getId,
           currency = adjustmentRequest.currency,
-          isOnline = True,
+          isOnline = False,
           counterpartyType,
           counterpartyId = adjustmentRequest.personId.getId,
           concernedIndividualId =

@@ -13,6 +13,12 @@ type RouteStopMappingByStopCodeAPI = "route-stop-mapping" :> Capture "gtfs_id" T
 
 type RouteByRouteIdAPI = "route" :> Capture "gtfs_id" Text :> Capture "route_id" Text :> Get '[JSON] RouteInfoNandi
 
+type RoutesByGtfsIdAPI = "routes" :> Capture "gtfs_id" Text :> Get '[JSON] [RouteInfoNandi]
+
+type StopsByGtfsIdAPI = "stops" :> Capture "gtfs_id" Text :> Get '[JSON] [StopInMemoryServer]
+
+type GtfsVersionAPI = "version" :> Capture "gtfs_id" Text :> Get '[JSON] Text
+
 type ExampleTripAPI = "example-trip" :> Capture "gtfs_id" Text :> Capture "route_id" Text :> Get '[JSON] TripDetails
 
 type BusTripScheduleAPI = "bus-trip-schedule" :> Capture "gtfs_id" Text :> Capture "waybill_no" Text :> Capture "trip_number" Int :> Capture "route_id" Text :> Get '[JSON] BusScheduleDetails
@@ -114,6 +120,15 @@ nandiGetRouteStopMappingByStopCodeAPI = Proxy
 nandiRouteByRouteIdAPI :: Proxy RouteByRouteIdAPI
 nandiRouteByRouteIdAPI = Proxy
 
+nandiRoutesByGtfsIdAPI :: Proxy RoutesByGtfsIdAPI
+nandiRoutesByGtfsIdAPI = Proxy
+
+nandiStopsByGtfsIdAPI :: Proxy StopsByGtfsIdAPI
+nandiStopsByGtfsIdAPI = Proxy
+
+nandiGtfsVersionAPI :: Proxy GtfsVersionAPI
+nandiGtfsVersionAPI = Proxy
+
 nandiExampleTripAPI :: Proxy ExampleTripAPI
 nandiExampleTripAPI = Proxy
 
@@ -180,6 +195,15 @@ getNandiGetRouteStopMappingByStopCode = ET.client nandiGetRouteStopMappingByStop
 getNandiRouteByRouteId :: Text -> Text -> ET.EulerClient RouteInfoNandi
 getNandiRouteByRouteId = ET.client nandiRouteByRouteIdAPI
 
+getNandiRoutesByGtfsId :: Text -> ET.EulerClient [RouteInfoNandi]
+getNandiRoutesByGtfsId = ET.client nandiRoutesByGtfsIdAPI
+
+getNandiStopsByGtfsId :: Text -> ET.EulerClient [StopInMemoryServer]
+getNandiStopsByGtfsId = ET.client nandiStopsByGtfsIdAPI
+
+getNandiGtfsVersion :: Text -> ET.EulerClient Text
+getNandiGtfsVersion = ET.client nandiGtfsVersionAPI
+
 getNandiExampleTrip :: Text -> Text -> ET.EulerClient TripDetails
 getNandiExampleTrip = ET.client nandiExampleTripAPI
 
@@ -236,3 +260,12 @@ getNandiDepotCrewV2 = ET.client nandiDepotCrewV2API
 
 getNandiDepotOverviewV2 :: Text -> Text -> Day -> ET.EulerClient MonitoringOverview
 getNandiDepotOverviewV2 = ET.client nandiDepotOverviewV2API
+
+-- GIMS forwards GraphQL to the OTP instance of the request's gtfs_id; a Value, since every query has its own shape.
+type GtfsGraphQLAPI = "graphql" :> ReqBody '[JSON] GtfsGraphQLRequest :> Post '[JSON] Value
+
+nandiGtfsGraphQLAPI :: Proxy GtfsGraphQLAPI
+nandiGtfsGraphQLAPI = Proxy
+
+postNandiGtfsGraphQL :: GtfsGraphQLRequest -> ET.EulerClient Value
+postNandiGtfsGraphQL = ET.client nandiGtfsGraphQLAPI

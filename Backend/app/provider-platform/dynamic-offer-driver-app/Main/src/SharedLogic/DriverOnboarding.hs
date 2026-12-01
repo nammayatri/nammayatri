@@ -24,23 +24,28 @@ import qualified API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra
 import qualified API.Types.ProviderPlatform.Fleet.Onboarding
 import qualified API.Types.ProviderPlatform.Management.Endpoints.Account
 import qualified API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration
-import AWS.S3 as S3
 import Control.Applicative ((<|>))
+import qualified Data.Char as Char
 import qualified Data.List as DL
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Time hiding (getCurrentTime, secondsToNominalDiffTime)
 import qualified Data.Time.Calendar.OrdinalDate as TO
 import qualified Domain.Types as DVST
+import qualified Domain.Types.AadhaarCard as Fields
 import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.DocumentVerificationConfig as ODC
+import qualified Domain.Types.DocumentVerificationStagesConfig as DVSC
+import qualified Domain.Types.DriverGstin as Fields
 import qualified Domain.Types.DriverInformation as DI
+import qualified Domain.Types.DriverLicense as Fields
 import qualified Domain.Types.DriverPanCard as DPan
 import Domain.Types.DriverRCAssociation
 import Domain.Types.Extra.IdfyVerification (docTypeToText, faceCompareDocTag, inProgressIdfyStatuses, parseDocType)
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig
+import qualified Domain.Types.FleetOwnerInformation as Fields
 import qualified Domain.Types.FleetRCAssociation as FRCA
 import qualified Domain.Types.HyperVergeVerification as DHV
 import qualified Domain.Types.IdfyVerification as DIdfy
@@ -52,6 +57,7 @@ import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
 import qualified Domain.Types.Person as Person
+import Domain.Types.TranslationKeys (DocumentRejectReason (..), TranslationKey (..), documentRejectReasonText)
 import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.Vehicle as DV
 import qualified Domain.Types.VehicleCategory as DVC
@@ -63,7 +69,8 @@ import Environment
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.External.Ticket.Interface.Types as Ticket
-import Kernel.External.Types (Language, VerificationFlow)
+import Kernel.External.Types (Language (..), VerificationFlow)
+import qualified Kernel.External.Verification.Idfy.Types.Response as Fields
 import qualified Kernel.External.Verification.Interface as VI
 import qualified Kernel.External.Verification.Types as VT
 import Kernel.Prelude
@@ -78,6 +85,7 @@ import qualified SharedLogic.Allocator.Jobs.Overlay.SendOverlay as ACOverlay
 import SharedLogic.Analytics as Analytics
 import qualified SharedLogic.Association.Change as AC
 import SharedLogic.DriverOnboarding.DocumentIdentifier
+import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.MessageBuilder (addBroadcastMessageToKafka)
 import SharedLogic.VehicleServiceTier
@@ -85,9 +93,9 @@ import qualified Storage.CachedQueries.DocumentVerificationConfig as CQDVC
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantMessage as QMM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
-import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.DriverGstin as DGQuery
@@ -104,7 +112,6 @@ import qualified Storage.Queries.Image as Query
 import qualified Storage.Queries.ImageExtra as ImageQueryExtra
 import qualified Storage.Queries.Message as MessageQuery
 import qualified Storage.Queries.Person as QP
-import qualified Storage.Queries.Translations as MTQuery
 import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Storage.Queries.VehicleRegistrationCertificate as QRC
 import qualified Storage.Queries.VehicleRegistrationCertificateExtra as VRCExtra
@@ -210,7 +217,7 @@ triggerOnboardingAlertsAndMessages driver merchant merchantOperatingCity = do
     countryCode <- driver.mobileCountryCode & fromMaybeM (PersonFieldNotPresent "mobileCountryCode")
     let phoneNumber = countryCode <> mobileNumber
     merchantMessage <-
-      QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOperatingCity.id DMM.WELCOME_TO_PLATFORM Nothing Nothing
+      QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOperatingCity.id DMM.WELCOME_TO_PLATFORM driver.language Nothing Nothing
         >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCity.id.getId (show DMM.WELCOME_TO_PLATFORM))
     let jsonData = merchantMessage.jsonData
     result <- Whatsapp.whatsAppSendMessageWithTemplateIdAPI driver.merchantId merchantOperatingCity.id (Whatsapp.SendWhatsAppMessageWithTemplateIdApIReq phoneNumber merchantMessage.templateId [jsonData.var1, jsonData.var2, jsonData.var3] Nothing (Just merchantMessage.containsUrlButton) merchantMessage.mediaUrl) -- Accepts at most 7 variables using GupShup
@@ -325,6 +332,7 @@ createDriverRCAssociationIfPossible transporterConfig driverId rc = do
             associatedOn = now,
             associatedTill = end,
             errorMessage = Nothing,
+            takeoverVerifyResponse = Nothing,
             consent = True,
             consentTimestamp = now,
             isRcActive = False,
@@ -576,6 +584,7 @@ createRC merchantId merchantOperatingCityId input rcconfigs id now failedRules c
         dateOfRegistration = input.dateOfRegistration,
         vehicleModelYear = input.vehicleModelYear,
         rejectReason = mbRejectReason,
+        rejectReasonKey = show (DocumentReason_Text NonTransportVehicle) <$ mbRejectReason,
         createdAt = now,
         unencryptedCertificateNumber = input.registrationNumber,
         approved = Nothing,
@@ -584,7 +593,8 @@ createRC merchantId merchantOperatingCityId input rcconfigs id now failedRules c
         verified = Nothing,
         pendingChallan = Nothing,
         initiatedBy = Nothing,
-        rcVehicleType = input.rcVehicleType
+        rcVehicleType = input.rcVehicleType,
+        isBlocked = Nothing
       }
 
 validateRCStatus :: VerificationFlow m r => CreateRCInput -> DVC.DocumentVerificationConfig -> UTCTime -> UTCTime -> m (Documents.VerificationStatus, Maybe Bool, Maybe DV.VehicleVariant, Maybe Text, Maybe Text)
@@ -602,7 +612,7 @@ validateRCStatus input rcconfigs now expiry = do
       let expiryCheck = (not rcconfigs.checkExpiry) || now < expiry
       let vehicleTypeValid = rcconfigs.allowNonTransportVehicle /= Just False || input.rcVehicleType /= Just VT.NonTransport
       let finalStatus = if expiryCheck && isCOVValid && validInsurance && vehicleTypeValid then Documents.VALID else Documents.INVALID
-      let rejectReason = if not vehicleTypeValid then Just "Non Transport vehicles are not allowed" else Nothing
+      let rejectReason = if not vehicleTypeValid then Just (documentRejectReasonText NonTransportVehicle) else Nothing
       logInfo $ "validateRCStatus: Setting verificationStatus=" <> show finalStatus <> " (expiryCheck=" <> show expiryCheck <> ", isCOVValid=" <> show isCOVValid <> ", validInsurance=" <> show validInsurance <> ", vehicleTypeValid=" <> show vehicleTypeValid <> ")"
       pure (finalStatus, reviewRequired, variant, mbVehicleModel, rejectReason)
     _ -> pure (Documents.INVALID, Nothing, Nothing, Nothing, Nothing)
@@ -798,32 +808,54 @@ filterInCompatibleFlows ::
   [documentVerificationConfigAPIEntity]
 filterInCompatibleFlows makeSelfieAadhaarPanMandatory = filter (\doc -> not (fromMaybe False doc.filterForOldApks) || fromMaybe False makeSelfieAadhaarPanMandatory)
 
-mkFleetOwnerDocumentVerificationConfigAPIEntity :: Language -> [API.Types.ProviderPlatform.Fleet.Onboarding.DocumentOnboardingStageAPIEntity] -> Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig -> Environment.Flow API.Types.ProviderPlatform.Fleet.Onboarding.DocumentVerificationConfigAPIEntity
-mkFleetOwnerDocumentVerificationConfigAPIEntity language onboardingStages Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig {..} = do
-  mbTitle <- getConfig (TranslationDimensions {merchantOperatingCityId = Just merchantOperatingCityId.getId, messageKey = show documentType <> "_Title", language = Just language}) (Just (MTQuery.findByErrorAndLanguage (show documentType <> "_Title") language))
-  mbDescription <- getConfig (TranslationDimensions {merchantOperatingCityId = Just merchantOperatingCityId.getId, messageKey = show documentType <> "_Description", language = Just language}) (Just (MTQuery.findByErrorAndLanguage (show documentType <> "_Description") language))
-  return $
-    API.Types.ProviderPlatform.Fleet.Onboarding.DocumentVerificationConfigAPIEntity
-      { title = maybe title (.message) mbTitle,
-        description = maybe description (Just . (.message)) mbDescription,
-        applicableTo = API.Types.ProviderPlatform.Fleet.Onboarding.FLEET,
-        filterForOldApks = Nothing,
-        rcNumberPrefixList = [],
-        documentType = castDocumentType documentType,
-        dependencyDocumentType = map castDocumentType dependencyDocumentType,
-        documentCategory = castDocumentCategory <$> documentCategory,
-        isMandatoryForEnabling = fromMaybe isMandatory isMandatoryForEnabling,
-        documentFields = fmap (map castDocumentFieldInfo) documentFields,
-        documentFlowGrouping = castDocumentFlowGrouping DVC.STANDARD,
-        documentOnboardingStage = castDocumentOnboardingStage <$> documentOnboardingStage,
-        isReminderSupported = Nothing,
-        isApprovalSupported = Nothing,
-        rolesAllowedToUploadDocument = fmap (mapMaybe castPersonRoleToDashboardAccessType) rolesAllowedToUploadDocument,
-        doNotValidateDuringOnboarding = Nothing,
-        doStrictVerification = doStrictVerifcation,
-        onboardingStage = find (\stage -> Just stage.stage == (castDocumentOnboardingStage <$> documentOnboardingStage)) onboardingStages,
-        ..
-      }
+-- | The keys of every text leaf of a document's form fields: the registry lists them and
+-- the onboarding config response reads them. The field id is its request key, else its name; a
+-- non-image field without a request key is identified by its name, so its label has no key.
+documentFieldKeys :: Domain.Types.DocumentVerificationConfig.DocumentType -> [Domain.Types.DocumentVerificationConfig.FieldInfo] -> [TranslationKey]
+documentFieldKeys documentType = concatMap keysOf
+  where
+    keysOf field =
+      let fieldId = fromMaybe field.name field.requestKey
+       in [DocumentField_Label documentType fieldId | field._type == Domain.Types.DocumentVerificationConfig.FieldImage || isJust field.requestKey]
+            <> [DocumentField_Hint documentType fieldId | isJust field.hint]
+            <> [DocumentField_Placeholder documentType fieldId | isJust field.placeholder]
+            <> [DocumentField_Description documentType fieldId | isJust field.description]
+            <> concat [DocumentField_ImageTitle documentType fieldId name : [DocumentField_ImageText documentType fieldId name | isJust image.text] | (Just name, image) <- keyedByTitle field.images]
+            <> maybe [] (concatMap keysOf) field.fields
+
+-- | Items listed by ops (a field's sample images, a stage's Do's/Don'ts and media), each with the
+-- name its keys carry: its English title made key-safe ('textKeyName'). A title with no letter or
+-- digit has no keys, and of items sharing a name only the first has them, so a repeated title keeps
+-- its configured text.
+keyedByTitle :: HasField "title" item Text => Maybe [item] -> [(Maybe Text, item)]
+keyedByTitle = snd . DL.mapAccumL nameOf Set.empty . fromMaybe []
+  where
+    nameOf seen item =
+      let name = textKeyName item.title
+       in if T.null name || Set.member name seen then (seen, (Nothing, item)) else (Set.insert name seen, (Just name, item))
+
+-- | A key name segment from an English text typed by ops: apostrophes dropped, every other
+-- character that is not a letter or digit splits words, each word capitalised and the words
+-- joined ("Owner's copy (front)" -> "OwnersCopyFront").
+textKeyName :: Text -> Text
+textKeyName = T.concat . map capitalise . T.words . T.map (\c -> if Char.isAlphaNum c then c else ' ') . T.filter (`notElem` ['\'', '\x2019'])
+  where
+    capitalise word = maybe word (\(c, rest) -> T.cons (Char.toUpper c) rest) (T.uncons word)
+
+-- | The document's display name in the reader's language, else English, else the raw type.
+translateDocumentType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> DVC.DocumentType -> m Text
+translateDocumentType merchantOpCityId language documentType =
+  fromMaybe (show documentType) <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (Document_Name documentType)
+
+-- | The keys of a stage's text read off its config: its hint, and each Do's/Don'ts and media
+-- item's title and text, named by its English title like a field's sample images.
+stageTextKeys :: DVSC.DocumentVerificationStagesConfig -> [TranslationKey]
+stageTextKeys config =
+  [OnboardingStage_Hint stage | isJust config.hint]
+    <> concat [OnboardingStage_GuidelineTitle stage name : [OnboardingStage_GuidelineText stage name | isJust guideline.text] | (Just name, guideline) <- keyedByTitle config.guidelines]
+    <> concat [OnboardingStage_MediaTitle stage name : [OnboardingStage_MediaDescription stage name | isJust item.description] | (Just name, item) <- keyedByTitle config.media]
+  where
+    stage = config.documentOnboardingStage
 
 castPersonRoleToDashboardAccessType :: Role -> Maybe API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType
 castPersonRoleToDashboardAccessType FLEET_OWNER = Just API.Types.ProviderPlatform.Management.Endpoints.Account.FLEET_OWNER
@@ -842,32 +874,6 @@ castDocumentFlowGrouping :: Domain.Types.DocumentVerificationConfig.DocumentFlow
 castDocumentFlowGrouping = \case
   Domain.Types.DocumentVerificationConfig.COMMON -> API.Types.ProviderPlatform.Fleet.Onboarding.COMMON
   Domain.Types.DocumentVerificationConfig.STANDARD -> API.Types.ProviderPlatform.Fleet.Onboarding.STANDARD
-
-castDocumentFieldInfo :: Domain.Types.DocumentVerificationConfig.FieldInfo -> API.Types.ProviderPlatform.Fleet.Onboarding.FieldInfo
-castDocumentFieldInfo Domain.Types.DocumentVerificationConfig.FieldInfo {..} =
-  API.Types.ProviderPlatform.Fleet.Onboarding.FieldInfo
-    { name = name,
-      _type = castDocumentFieldType _type,
-      isMandatory = isMandatory,
-      regexValidation = regexValidation,
-      description = description,
-      placeholder = placeholder,
-      hint = hint,
-      dropdownValues = dropdownValues,
-      fieldConstraints = fieldConstraints,
-      requestKey = requestKey,
-      descriptionUrl = descriptionUrl,
-      fields = fmap (map castDocumentFieldInfo) fields,
-      images = fmap (map castImageInfo) images
-    }
-
-castImageInfo :: Domain.Types.DocumentVerificationConfig.ImageInfo -> API.Types.ProviderPlatform.Fleet.Onboarding.ImageInfo
-castImageInfo Domain.Types.DocumentVerificationConfig.ImageInfo {..} =
-  API.Types.ProviderPlatform.Fleet.Onboarding.ImageInfo
-    { title = title,
-      text = text,
-      imageUrl = imageUrl
-    }
 
 castDocumentFieldType :: Domain.Types.DocumentVerificationConfig.FieldType -> API.Types.ProviderPlatform.Fleet.Onboarding.FieldType
 castDocumentFieldType = \case
@@ -1062,7 +1068,7 @@ getValidDocumentImage personId imageId_ expectedDocType = do
 getImageFromS3 :: OnboardingFlow m r => Image.Image -> m Text
 getImageFromS3 imageMetadata =
   Redis.withWaitAndLockRedis (imageS3Lock imageMetadata.s3Path) 5 50000 $
-    S3.get $ T.unpack imageMetadata.s3Path
+    readDocument imageMetadata
 
 -- | Outcome of a server-side selfie-vs-document face match.
 --   FMSkip     -> face match not required, or document already SDK-matched on-device.
@@ -1222,17 +1228,43 @@ runDeferredFaceMatchOnSelfie person selfieCreatedAt = do
         if webhookPending
           then logInfo $ "Deferred face match: webhook still in flight for " <> show docType <> " image " <> docImg.id.getId <> "; the webhook handler will resolve it."
           else do
-            outcome <- runDocFaceMatch person config docImg.id Nothing Nothing
-            case outcome of
-              FMFail -> do
+            matchResult <- try @_ @DriverOnboardingError $ runDocFaceMatch person config docImg.id Nothing Nothing
+            case matchResult of
+              Left (DocumentArchived _) -> rejectPendingArchivedDoc docType docImg
+              Left err -> throwError err
+              Right FMFail -> do
                 let mbReason = toMessage FaceMatchFailed
                 case docType of
-                  ODC.DriverLicense -> DLQuery.updateVerificationStatusAndRejectReason Documents.INVALID (fromMaybe "Face match failed" mbReason) docImg.id
+                  ODC.DriverLicense -> DLQuery.updateVerificationStatusAndRejectReason Documents.INVALID (fromMaybe "Face match failed" mbReason) Nothing docImg.id
                   ODC.PanCard -> DPQuery.updateVerificationStatusAndRejectReason Documents.INVALID mbReason docImg.id
                   ODC.AadhaarCard -> QAadhaarCard.updateVerificationStatusAndRejectReasonByFrontImageId Documents.INVALID mbReason (Just docImg.id)
                   _ -> pure ()
-              FMPass -> promotePendingToValid docType docImg
-              _ -> pure ()
+              Right FMPass -> promotePendingToValid docType docImg
+              Right _ -> pure ()
+    rejectPendingArchivedDoc docType docImg = do
+      let archived = DocumentArchived docImg.id.getId
+          mbReason = toMessage archived
+          rejectImage = ImageQuery.updateVerificationStatusAndFailureReason Documents.INVALID archived docImg.id
+      case docType of
+        ODC.DriverLicense -> do
+          mbDL <- DLQuery.findByDriverId person.id
+          whenJust mbDL $ \dl ->
+            when (dl.documentImageId1 == docImg.id && dl.verificationStatus == Documents.PENDING) $ do
+              rejectImage
+              DLQuery.updateVerificationStatusAndRejectReason Documents.INVALID (fromMaybe "Document archived" mbReason) Nothing docImg.id
+        ODC.PanCard -> do
+          mbPan <- DPQuery.findByDriverId person.id
+          whenJust mbPan $ \pan ->
+            when (pan.documentImageId1 == docImg.id && pan.verificationStatus == Documents.PENDING) $ do
+              rejectImage
+              DPQuery.updateVerificationStatusAndRejectReason Documents.INVALID mbReason docImg.id
+        ODC.AadhaarCard -> do
+          mbAadhaar <- QAadhaarCard.findByPrimaryKey person.id
+          whenJust mbAadhaar $ \aadhaar ->
+            when (aadhaar.verificationStatus == Documents.PENDING) $ do
+              rejectImage
+              QAadhaarCard.updateVerificationStatusAndRejectReasonByFrontImageId Documents.INVALID mbReason (Just docImg.id)
+        _ -> pure ()
     -- Promote only PENDING records belonging to this exact image; legacy VALID rows are never touched.
     promotePendingToValid docType docImg = case docType of
       ODC.DriverLicense -> do
@@ -1583,7 +1615,8 @@ deleteVehicleWithAllAssociations ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
-    EncFlow m r
+    EncFlow m r,
+    Redis.HedisLTSFlowEnv r
   ) =>
   Id Person.Person ->
   Maybe (Id Person.Person) ->
@@ -1634,7 +1667,7 @@ deleteVehicleWithAllAssociations personId mbFleetOwnerId rcNumber = do
       pure (hasDriverAssoc || hasFleetAssoc)
 
     endDriverAssociationIfPossibleForRc ::
-      (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+      (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) =>
       Id VehicleRegistrationCertificate ->
       m ()
     endDriverAssociationIfPossibleForRc rcId = do
@@ -1660,7 +1693,7 @@ deleteVehicleWithAllAssociations personId mbFleetOwnerId rcNumber = do
     deleteImagesLinkedWithRC = ImageQueryExtra.deleteByRcId
 
     deleteVehicleIfPossible ::
-      (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+      (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) =>
       Id Person.Person ->
       m ()
     deleteVehicleIfPossible driverId = do

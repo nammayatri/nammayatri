@@ -31,6 +31,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified SharedLogic.CancellationDues as SCD
+import SharedLogic.Finance.PostActions (PostActionsEnv)
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -41,6 +42,7 @@ import qualified Storage.Queries.RiderDetails as QRD
 import qualified Text.Hex
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.OpenAPIInstances ()
 
 showDbHashHex :: DbHash -> Text
@@ -101,7 +103,7 @@ getCancellationDuesDetails merchantId _merchantCity apiKey mbIncludeBreakup Canc
       else pure Nothing
   return $
     CancellationDuesDetailsRes
-      { cancellationDues = PriceAPIEntity riderDetails.cancellationDues riderDetails.currency,
+      { cancellationDues = PriceAPIEntity (roundAmountByCurrency' riderDetails.currency riderDetails.cancellationDues) riderDetails.currency,
         cancellationDuesPaid = riderDetails.cancellationDuesPaid,
         noOfTimesCancellationDuesPaid = riderDetails.noOfTimesCanellationDuesPaid,
         waivedOffAmount = riderDetails.waivedOffAmount,
@@ -112,7 +114,7 @@ getCancellationDuesDetails merchantId _merchantCity apiKey mbIncludeBreakup Canc
     mkBreakup row =
       CancellationDueBreakup
         { rideId = row.rideId,
-          dueAmount = PriceAPIEntity row.cancellationAmount row.currency,
+          dueAmount = PriceAPIEntity (roundAmountByCurrency' row.currency row.cancellationAmount) row.currency,
           dueStatus = row.paymentStatus
         }
 
@@ -122,7 +124,8 @@ customerCancellationDuesSync ::
     EncFlow m r,
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
-    Redis.HedisLTSFlowEnv r
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r
   ) =>
   Id Merchant ->
   Context.City ->
@@ -139,5 +142,7 @@ customerCancellationDuesSync merchantId merchantCity apiKey req = ActorInfo.with
   Kernel.Prelude.whenJust mbRide $ \ride -> do
     mbBooking <- QBooking.findById ride.bookingId
     Kernel.Prelude.whenJust mbBooking $ \booking ->
-      RideCancelInternal.applyCancellationLedgerAction booking ride req.cancellationLedgerAction transporterConfig
+      case req.cancellationLedgerAction of
+        SCD.SettleCancellationLedger -> RideCancelInternal.settleCancellationLedger booking ride transporterConfig
+        SCD.DueCancellationLedger -> RideCancelInternal.markCancellationLedgerDue booking
   return Success

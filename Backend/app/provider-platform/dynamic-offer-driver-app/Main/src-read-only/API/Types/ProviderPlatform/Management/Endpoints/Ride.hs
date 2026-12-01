@@ -11,6 +11,7 @@ import qualified Dashboard.Common.RideDebug
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Domain.Types
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Types
 import qualified Kernel.External.Maps.Types
@@ -174,6 +175,29 @@ data DeprecatedTripCategory
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DestinationEditInfo = DestinationEditInfo
+  { bookingUpdateRequestId :: Kernel.Prelude.Text,
+    status :: Kernel.Prelude.Text,
+    createdAt :: Kernel.Prelude.UTCTime,
+    validTill :: Kernel.Prelude.UTCTime,
+    previousDropLocation :: Kernel.Prelude.Maybe LocationAPIEntity,
+    newDropLocation :: Kernel.Prelude.Maybe LocationAPIEntity,
+    driverLocationAtEdit :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
+    oldEstimatedDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
+    estimatedDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
+    oldMaxEstimatedDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
+    maxEstimatedDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
+    oldEstimatedFare :: Kernel.Types.Common.PriceAPIEntity,
+    estimatedFare :: Kernel.Types.Common.PriceAPIEntity,
+    estimatedDuration :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
+    snapToRoadFailed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    oldFareParamsId :: Kernel.Prelude.Text,
+    fareParamsId :: Kernel.Prelude.Text,
+    farePolicyId :: Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data DriverEdaKafka = DriverEdaKafka
   { driver_id :: Kernel.Prelude.String,
     rid :: Kernel.Prelude.Maybe Kernel.Prelude.String,
@@ -193,11 +217,7 @@ data DriverEdaKafka = DriverEdaKafka
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data EstimatedRouteCall = EstimatedRouteCall {apiName :: Kernel.Prelude.Text, provider :: Kernel.Prelude.Text, calledAt :: Kernel.Prelude.UTCTime, routes :: [EstimatedRouteOption]}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data EstimatedRouteOption = EstimatedRouteOption {distanceMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int, durationSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int, points :: [Kernel.External.Maps.Types.LatLong]}
+data EditDestinationRoute = EditDestinationRoute {requestedWaypoints :: [Kernel.External.Maps.Types.LatLong], call :: MapsRouteCall}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -281,8 +301,9 @@ data FareBreakUp = FareBreakUp
     parkingChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     tollFareTaxWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     discountWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
-    discountTaxWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     negotiatedFareDeltaWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    waitingChargePerMin :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    freeWaitingTimeInMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     updatedAt :: Kernel.Prelude.UTCTime
   }
   deriving stock (Generic)
@@ -356,6 +377,14 @@ data LocationAPIEntity = LocationAPIEntity
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data MapsRouteCall = MapsRouteCall {apiName :: Kernel.Prelude.Text, provider :: Kernel.Prelude.Text, calledAt :: Kernel.Prelude.UTCTime, routes :: [MapsRouteOption]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data MapsRouteOption = MapsRouteOption {distanceMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int, durationSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int, points :: [Kernel.External.Maps.Types.LatLong]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data MultipleRideCancelItem = MultipleRideCancelItem {rideId :: Kernel.Types.Id.Id Dashboard.Common.Ride, reasonCode :: Dashboard.Common.Booking.CancellationReasonCode, additionalInfo :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -416,6 +445,10 @@ data PaymentMode
   deriving stock (Eq, Show, Generic, Read)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+data PickupEditInfo = PickupEditInfo {editedAt :: Kernel.Prelude.UTCTime, previousPickupLocation :: Kernel.Prelude.Maybe LocationAPIEntity, newPickupLocation :: Kernel.Prelude.Maybe LocationAPIEntity}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data RideCallCountRes = RideCallCountRes {rideId :: Kernel.Types.Id.Id Dashboard.Common.Ride, callCount :: Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -433,7 +466,12 @@ data RideDetailGroup
   deriving stock (Eq, Show, Generic, Read)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
-data RideEstimatedRouteRes = RideEstimatedRouteRes {transactionId :: Kernel.Prelude.Text, estimatedDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters, calls :: [EstimatedRouteCall]}
+data RideEstimatedRouteRes = RideEstimatedRouteRes
+  { transactionId :: Kernel.Prelude.Text,
+    estimatedDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
+    calls :: [MapsRouteCall],
+    editDestinations :: [EditDestinationRoute]
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -466,6 +504,47 @@ data RideEvidenceItem = RideEvidenceItem
 data RideEvidenceListRes = RideEvidenceListRes {evidence :: [RideEvidenceItem]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RideFinanceInfoChargeGroup = RideFinanceInfoChargeGroup
+  { key :: Kernel.Prelude.Text,
+    title :: Domain.Types.TranslationKey.TranslatedText,
+    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    rows :: [RideFinanceInfoChargeRow]
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RideFinanceInfoChargeRow = RideFinanceInfoChargeRow
+  { key :: Kernel.Prelude.Text,
+    title :: Domain.Types.TranslationKey.TranslatedText,
+    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RideFinanceInfoFare = RideFinanceInfoFare
+  { fareBeforeDiscountEstimated :: Kernel.Types.Common.PriceAPIEntity,
+    discountEstimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    grossEstimated :: Kernel.Types.Common.PriceAPIEntity,
+    fareBeforeDiscountActual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    discountActual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    grossActual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    netEstimated :: Kernel.Types.Common.PriceAPIEntity,
+    netActual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    amountToCollectInCash :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    amountToBeSettledOnline :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RideFinanceInfoRes = RideFinanceInfoRes {fare :: RideFinanceInfoFare, charges :: [RideFinanceInfoChargeGroup]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets RideFinanceInfoRes where
+  hideSecrets = Kernel.Prelude.identity
 
 data RideFlowDebugRes = RideFlowDebugRes
   { currentStage :: FlowStage,
@@ -570,7 +649,7 @@ data RideInfoRes = RideInfoRes
     distanceCalculationFailed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     driverDeviatedFromRoute :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     vehicleVariant :: Kernel.Prelude.Maybe Dashboard.Common.VehicleVariant,
-    vehicleServiceTierName :: Kernel.Prelude.Text,
+    vehicleServiceTierName :: Domain.Types.TranslationKey.TranslatedText,
     nextStopLocation :: Kernel.Prelude.Maybe LocationAPIEntity,
     lastStopLocation :: Kernel.Prelude.Maybe LocationAPIEntity,
     stopInformation :: Kernel.Prelude.Maybe [StopInformation],
@@ -608,7 +687,7 @@ data RideInfoRes = RideInfoRes
     paymentReferenceInternal :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     walletTransactions :: [WalletTransactionItem],
     invoiceIds :: [Kernel.Prelude.Text],
-    badge :: [Kernel.Prelude.Text],
+    badge :: [Domain.Types.TranslationKey.TranslatedText],
     rating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     estimatedTollInfo :: Kernel.Prelude.Maybe [TollInfoAPIEntity],
     actualTollInfo :: Kernel.Prelude.Maybe [TollInfoAPIEntity],
@@ -632,7 +711,9 @@ data RideInfoRes = RideInfoRes
     recomputeReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     passedThroughDestination :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     finalFarePolicyId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    estimatedStaticDuration :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds
+    estimatedStaticDuration :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
+    pickupEdits :: Kernel.Prelude.Maybe [PickupEditInfo],
+    destinationEdits :: Kernel.Prelude.Maybe [DestinationEditInfo]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -713,7 +794,7 @@ newtype RideRouteRes = RideRouteRes {actualRoute :: [ActualRoute]}
 instance Kernel.Types.HideSecrets.HideSecrets RideRouteRes where
   hideSecrets = Kernel.Prelude.identity
 
-data RideSnappedRouteRes = RideSnappedRouteRes {batches :: [SnapBatch], distanceFailures :: [SnapDistanceFailure]}
+data RideSnappedRouteRes = RideSnappedRouteRes {batches :: [SnapBatch], distanceFailures :: [SnapDistanceFailure], approxRoute :: Kernel.Prelude.Maybe MapsRouteCall}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -803,373 +884,502 @@ data WalletTransactionItem = WalletTransactionItem {ledgerEntryId :: Kernel.Prel
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("ride" :> (GetRideAgentList :<|> GetRideListHelper :<|> GetRideListV2Helper :<|> PostRideEndMultipleHelper :<|> PostRideCancelMultipleHelper :<|> GetRideInfo :<|> GetRideEvidence :<|> GetRideEvidenceFile :<|> PostRideEvidenceVisibilityHelper :<|> PostRideSync :<|> PostRideSyncMultiple :<|> PostRideRoute :<|> GetRideEstimatedRoute :<|> GetRideSnappedRoute :<|> GetRideKaptureList :<|> GetRideFareBreakUp :<|> PostRideWaiverRideCancellationPenalty :<|> GetRideNearby :<|> GetRideCallCount :<|> GetRideFlowDebug))
+type API = "ride" :> (GetRideAgentList :<|> (GetRideListHelper :<|> (GetRideListV2Helper :<|> (PostRideEndMultipleHelper :<|> (PostRideCancelMultipleHelper :<|> (GetRideInfo :<|> (GetRideFinanceInfo :<|> (GetRideEvidence :<|> (GetRideEvidenceFile :<|> (PostRideEvidenceVisibilityHelper :<|> (PostRideSync :<|> (PostRideSyncMultiple :<|> (PostRideRoute :<|> (GetRideEstimatedRoute :<|> (GetRideSnappedRoute :<|> (GetRideKaptureList :<|> (GetRideFareBreakUp :<|> (PostRideWaiverRideCancellationPenalty :<|> (GetRideNearby :<|> (GetRideCallCount :<|> GetRideFlowDebug))))))))))))))))))))
 
 type GetRideAgentList =
-  ( "agent" :> "list" :> QueryParam "bookingStatus" BookingStatus :> QueryParam "currency" Kernel.Types.Common.Currency
-      :> QueryParam
-           "customerPhoneNo"
-           Kernel.Prelude.Text
-      :> QueryParam "driverPhoneNo" Kernel.Prelude.Text
-      :> QueryParam "from" Kernel.Prelude.UTCTime
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "rideShortId"
-           (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
-      :> QueryParam
-           "to"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "vehicleNo"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           RideListRes
-  )
+  "agent"
+    :> ( "list"
+           :> ( QueryParam "bookingStatus" BookingStatus
+                  :> ( QueryParam "currency" Kernel.Types.Common.Currency
+                         :> ( QueryParam
+                                "customerPhoneNo"
+                                Kernel.Prelude.Text
+                                :> ( QueryParam "driverPhoneNo" Kernel.Prelude.Text
+                                       :> ( QueryParam "from" Kernel.Prelude.UTCTime
+                                              :> ( QueryParam
+                                                     "limit"
+                                                     Kernel.Prelude.Int
+                                                     :> ( QueryParam
+                                                            "offset"
+                                                            Kernel.Prelude.Int
+                                                            :> ( QueryParam
+                                                                   "rideShortId"
+                                                                   (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
+                                                                   :> ( QueryParam
+                                                                          "to"
+                                                                          Kernel.Prelude.UTCTime
+                                                                          :> ( QueryParam
+                                                                                 "vehicleNo"
+                                                                                 Kernel.Prelude.Text
+                                                                                 :> Get
+                                                                                      '[JSON]
+                                                                                      RideListRes
+                                                                             )
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type GetRideList =
-  ( "list" :> QueryParam "bookingStatus" BookingStatus :> QueryParam "currency" Kernel.Types.Common.Currency
-      :> QueryParam
-           "customerCountryCode"
-           Kernel.Prelude.Text
-      :> QueryParam "customerPhoneNo" Kernel.Prelude.Text
-      :> QueryParam "detailGroups" [RideDetailGroup]
-      :> QueryParam
-           "driverCountryCode"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "driverId"
-           (Kernel.Types.Id.Id Dashboard.Common.Driver)
-      :> QueryParam
-           "driverPhoneNo"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "fleetOwnerId"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "from"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "fromAmount"
-           Kernel.Types.Common.HighPrecMoney
-      :> QueryParam
-           "hasSos"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "paymentCollectedBy"
-           PaymentCollector
-      :> QueryParam
-           "paymentMode"
-           PaymentMode
-      :> QueryParam
-           "rideId"
-           (Kernel.Types.Id.Id Dashboard.Common.Ride)
-      :> QueryParam
-           "rideShortId"
-           (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
-      :> QueryParam
-           "to"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "toAmount"
-           Kernel.Types.Common.HighPrecMoney
-      :> QueryParam
-           "vehicleNo"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           RideListRes
-  )
+  "list"
+    :> ( QueryParam "bookingStatus" BookingStatus
+           :> ( QueryParam "currency" Kernel.Types.Common.Currency
+                  :> ( QueryParam
+                         "customerCountryCode"
+                         Kernel.Prelude.Text
+                         :> ( QueryParam "customerPhoneNo" Kernel.Prelude.Text
+                                :> ( QueryParam "detailGroups" [RideDetailGroup]
+                                       :> ( QueryParam
+                                              "driverCountryCode"
+                                              Kernel.Prelude.Text
+                                              :> ( QueryParam
+                                                     "driverId"
+                                                     (Kernel.Types.Id.Id Dashboard.Common.Driver)
+                                                     :> ( QueryParam
+                                                            "driverPhoneNo"
+                                                            Kernel.Prelude.Text
+                                                            :> ( QueryParam
+                                                                   "fleetOwnerId"
+                                                                   Kernel.Prelude.Text
+                                                                   :> ( QueryParam
+                                                                          "from"
+                                                                          Kernel.Prelude.UTCTime
+                                                                          :> ( QueryParam
+                                                                                 "fromAmount"
+                                                                                 Kernel.Types.Common.HighPrecMoney
+                                                                                 :> ( QueryParam
+                                                                                        "hasSos"
+                                                                                        Kernel.Prelude.Bool
+                                                                                        :> ( QueryParam
+                                                                                               "limit"
+                                                                                               Kernel.Prelude.Int
+                                                                                               :> ( QueryParam
+                                                                                                      "offset"
+                                                                                                      Kernel.Prelude.Int
+                                                                                                      :> ( QueryParam
+                                                                                                             "paymentCollectedBy"
+                                                                                                             PaymentCollector
+                                                                                                             :> ( QueryParam
+                                                                                                                    "paymentMode"
+                                                                                                                    PaymentMode
+                                                                                                                    :> ( QueryParam
+                                                                                                                           "rideId"
+                                                                                                                           (Kernel.Types.Id.Id Dashboard.Common.Ride)
+                                                                                                                           :> ( QueryParam
+                                                                                                                                  "rideShortId"
+                                                                                                                                  (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
+                                                                                                                                  :> ( QueryParam
+                                                                                                                                         "to"
+                                                                                                                                         Kernel.Prelude.UTCTime
+                                                                                                                                         :> ( QueryParam
+                                                                                                                                                "toAmount"
+                                                                                                                                                Kernel.Types.Common.HighPrecMoney
+                                                                                                                                                :> ( QueryParam
+                                                                                                                                                       "vehicleNo"
+                                                                                                                                                       Kernel.Prelude.Text
+                                                                                                                                                       :> Get
+                                                                                                                                                            '[JSON]
+                                                                                                                                                            RideListRes
+                                                                                                                                                   )
+                                                                                                                                            )
+                                                                                                                                     )
+                                                                                                                              )
+                                                                                                                       )
+                                                                                                                )
+                                                                                                         )
+                                                                                                  )
+                                                                                           )
+                                                                                    )
+                                                                             )
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type GetRideListHelper =
-  ( Capture "requestorId" Kernel.Prelude.Text :> "list" :> QueryParam "bookingStatus" BookingStatus
-      :> QueryParam
-           "currency"
-           Kernel.Types.Common.Currency
-      :> QueryParam "customerCountryCode" Kernel.Prelude.Text
-      :> QueryParam
-           "customerPhoneNo"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "detailGroups"
-           [RideDetailGroup]
-      :> QueryParam
-           "driverCountryCode"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "driverId"
-           (Kernel.Types.Id.Id Dashboard.Common.Driver)
-      :> QueryParam
-           "driverPhoneNo"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "fleetOwnerId"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "from"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "fromAmount"
-           Kernel.Types.Common.HighPrecMoney
-      :> QueryParam
-           "hasSos"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "paymentCollectedBy"
-           PaymentCollector
-      :> QueryParam
-           "paymentMode"
-           PaymentMode
-      :> QueryParam
-           "rideId"
-           (Kernel.Types.Id.Id Dashboard.Common.Ride)
-      :> QueryParam
-           "rideShortId"
-           (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
-      :> QueryParam
-           "to"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "toAmount"
-           Kernel.Types.Common.HighPrecMoney
-      :> QueryParam
-           "vehicleNo"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           RideListRes
-  )
+  Capture "requestorId" Kernel.Prelude.Text
+    :> ( "list"
+           :> ( QueryParam "bookingStatus" BookingStatus
+                  :> ( QueryParam
+                         "currency"
+                         Kernel.Types.Common.Currency
+                         :> ( QueryParam "customerCountryCode" Kernel.Prelude.Text
+                                :> ( QueryParam
+                                       "customerPhoneNo"
+                                       Kernel.Prelude.Text
+                                       :> ( QueryParam
+                                              "detailGroups"
+                                              [RideDetailGroup]
+                                              :> ( QueryParam
+                                                     "driverCountryCode"
+                                                     Kernel.Prelude.Text
+                                                     :> ( QueryParam
+                                                            "driverId"
+                                                            (Kernel.Types.Id.Id Dashboard.Common.Driver)
+                                                            :> ( QueryParam
+                                                                   "driverPhoneNo"
+                                                                   Kernel.Prelude.Text
+                                                                   :> ( QueryParam
+                                                                          "fleetOwnerId"
+                                                                          Kernel.Prelude.Text
+                                                                          :> ( QueryParam
+                                                                                 "from"
+                                                                                 Kernel.Prelude.UTCTime
+                                                                                 :> ( QueryParam
+                                                                                        "fromAmount"
+                                                                                        Kernel.Types.Common.HighPrecMoney
+                                                                                        :> ( QueryParam
+                                                                                               "hasSos"
+                                                                                               Kernel.Prelude.Bool
+                                                                                               :> ( QueryParam
+                                                                                                      "limit"
+                                                                                                      Kernel.Prelude.Int
+                                                                                                      :> ( QueryParam
+                                                                                                             "offset"
+                                                                                                             Kernel.Prelude.Int
+                                                                                                             :> ( QueryParam
+                                                                                                                    "paymentCollectedBy"
+                                                                                                                    PaymentCollector
+                                                                                                                    :> ( QueryParam
+                                                                                                                           "paymentMode"
+                                                                                                                           PaymentMode
+                                                                                                                           :> ( QueryParam
+                                                                                                                                  "rideId"
+                                                                                                                                  (Kernel.Types.Id.Id Dashboard.Common.Ride)
+                                                                                                                                  :> ( QueryParam
+                                                                                                                                         "rideShortId"
+                                                                                                                                         (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
+                                                                                                                                         :> ( QueryParam
+                                                                                                                                                "to"
+                                                                                                                                                Kernel.Prelude.UTCTime
+                                                                                                                                                :> ( QueryParam
+                                                                                                                                                       "toAmount"
+                                                                                                                                                       Kernel.Types.Common.HighPrecMoney
+                                                                                                                                                       :> ( QueryParam
+                                                                                                                                                              "vehicleNo"
+                                                                                                                                                              Kernel.Prelude.Text
+                                                                                                                                                              :> Get
+                                                                                                                                                                   '[JSON]
+                                                                                                                                                                   RideListRes
+                                                                                                                                                          )
+                                                                                                                                                   )
+                                                                                                                                            )
+                                                                                                                                     )
+                                                                                                                              )
+                                                                                                                       )
+                                                                                                                )
+                                                                                                         )
+                                                                                                  )
+                                                                                           )
+                                                                                    )
+                                                                             )
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type GetRideListV2 =
-  ( "listV2" :> QueryParam "currency" Kernel.Types.Common.Currency :> QueryParam "customerPhoneNo" Kernel.Prelude.Text
-      :> QueryParam
-           "driverId"
-           (Kernel.Types.Id.Id Dashboard.Common.Driver)
-      :> QueryParam "driverPhoneNo" Kernel.Prelude.Text
-      :> QueryParam
-           "fleetOwnerId"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "from"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "fromAmount"
-           Kernel.Types.Common.HighPrecMoney
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "paymentMode"
-           PaymentMode
-      :> QueryParam
-           "rideId"
-           (Kernel.Types.Id.Id Dashboard.Common.Ride)
-      :> QueryParam
-           "rideShortId"
-           (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
-      :> QueryParam
-           "rideStatus"
-           RideStatus
-      :> QueryParam
-           "to"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "toAmount"
-           Kernel.Types.Common.HighPrecMoney
-      :> Get
-           '[JSON]
-           RideListResV2
-  )
+  "listV2"
+    :> ( QueryParam "currency" Kernel.Types.Common.Currency
+           :> ( QueryParam "customerPhoneNo" Kernel.Prelude.Text
+                  :> ( QueryParam
+                         "driverId"
+                         (Kernel.Types.Id.Id Dashboard.Common.Driver)
+                         :> ( QueryParam "driverPhoneNo" Kernel.Prelude.Text
+                                :> ( QueryParam
+                                       "fleetOwnerId"
+                                       Kernel.Prelude.Text
+                                       :> ( QueryParam
+                                              "from"
+                                              Kernel.Prelude.UTCTime
+                                              :> ( QueryParam
+                                                     "fromAmount"
+                                                     Kernel.Types.Common.HighPrecMoney
+                                                     :> ( QueryParam
+                                                            "limit"
+                                                            Kernel.Prelude.Int
+                                                            :> ( QueryParam
+                                                                   "offset"
+                                                                   Kernel.Prelude.Int
+                                                                   :> ( QueryParam
+                                                                          "paymentMode"
+                                                                          PaymentMode
+                                                                          :> ( QueryParam
+                                                                                 "rideId"
+                                                                                 (Kernel.Types.Id.Id Dashboard.Common.Ride)
+                                                                                 :> ( QueryParam
+                                                                                        "rideShortId"
+                                                                                        (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
+                                                                                        :> ( QueryParam
+                                                                                               "rideStatus"
+                                                                                               RideStatus
+                                                                                               :> ( QueryParam
+                                                                                                      "to"
+                                                                                                      Kernel.Prelude.UTCTime
+                                                                                                      :> ( QueryParam
+                                                                                                             "toAmount"
+                                                                                                             Kernel.Types.Common.HighPrecMoney
+                                                                                                             :> Get
+                                                                                                                  '[JSON]
+                                                                                                                  RideListResV2
+                                                                                                         )
+                                                                                                  )
+                                                                                           )
+                                                                                    )
+                                                                             )
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type GetRideListV2Helper =
-  ( Capture "requestorId" Kernel.Prelude.Text :> "listV2" :> QueryParam "currency" Kernel.Types.Common.Currency
-      :> QueryParam
-           "customerPhoneNo"
-           Kernel.Prelude.Text
-      :> QueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver)
-      :> QueryParam
-           "driverPhoneNo"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "fleetOwnerId"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "from"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "fromAmount"
-           Kernel.Types.Common.HighPrecMoney
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "paymentMode"
-           PaymentMode
-      :> QueryParam
-           "rideId"
-           (Kernel.Types.Id.Id Dashboard.Common.Ride)
-      :> QueryParam
-           "rideShortId"
-           (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
-      :> QueryParam
-           "rideStatus"
-           RideStatus
-      :> QueryParam
-           "to"
-           Kernel.Prelude.UTCTime
-      :> QueryParam
-           "toAmount"
-           Kernel.Types.Common.HighPrecMoney
-      :> Get
-           '[JSON]
-           RideListResV2
-  )
+  Capture "requestorId" Kernel.Prelude.Text
+    :> ( "listV2"
+           :> ( QueryParam "currency" Kernel.Types.Common.Currency
+                  :> ( QueryParam
+                         "customerPhoneNo"
+                         Kernel.Prelude.Text
+                         :> ( QueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver)
+                                :> ( QueryParam
+                                       "driverPhoneNo"
+                                       Kernel.Prelude.Text
+                                       :> ( QueryParam
+                                              "fleetOwnerId"
+                                              Kernel.Prelude.Text
+                                              :> ( QueryParam
+                                                     "from"
+                                                     Kernel.Prelude.UTCTime
+                                                     :> ( QueryParam
+                                                            "fromAmount"
+                                                            Kernel.Types.Common.HighPrecMoney
+                                                            :> ( QueryParam
+                                                                   "limit"
+                                                                   Kernel.Prelude.Int
+                                                                   :> ( QueryParam
+                                                                          "offset"
+                                                                          Kernel.Prelude.Int
+                                                                          :> ( QueryParam
+                                                                                 "paymentMode"
+                                                                                 PaymentMode
+                                                                                 :> ( QueryParam
+                                                                                        "rideId"
+                                                                                        (Kernel.Types.Id.Id Dashboard.Common.Ride)
+                                                                                        :> ( QueryParam
+                                                                                               "rideShortId"
+                                                                                               (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
+                                                                                               :> ( QueryParam
+                                                                                                      "rideStatus"
+                                                                                                      RideStatus
+                                                                                                      :> ( QueryParam
+                                                                                                             "to"
+                                                                                                             Kernel.Prelude.UTCTime
+                                                                                                             :> ( QueryParam
+                                                                                                                    "toAmount"
+                                                                                                                    Kernel.Types.Common.HighPrecMoney
+                                                                                                                    :> Get
+                                                                                                                         '[JSON]
+                                                                                                                         RideListResV2
+                                                                                                                )
+                                                                                                         )
+                                                                                                  )
+                                                                                           )
+                                                                                    )
+                                                                             )
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
-type PostRideEndMultiple = ("end" :> ReqBody '[JSON] MultipleRideEndReq :> Post '[JSON] MultipleRideEndResp)
+type PostRideEndMultiple = "end" :> (ReqBody '[JSON] MultipleRideEndReq :> Post '[JSON] MultipleRideEndResp)
 
-type PostRideEndMultipleHelper = ("end" :> QueryParam "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] MultipleRideEndReq :> Post '[JSON] MultipleRideEndResp)
+type PostRideEndMultipleHelper = "end" :> (QueryParam "requestorId" Kernel.Prelude.Text :> (ReqBody '[JSON] MultipleRideEndReq :> Post '[JSON] MultipleRideEndResp))
 
-type PostRideCancelMultiple = ("cancel" :> ReqBody '[JSON] MultipleRideCancelReq :> Post '[JSON] MultipleRideCancelResp)
+type PostRideCancelMultiple = "cancel" :> (ReqBody '[JSON] MultipleRideCancelReq :> Post '[JSON] MultipleRideCancelResp)
 
-type PostRideCancelMultipleHelper = ("cancel" :> QueryParam "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] MultipleRideCancelReq :> Post '[JSON] MultipleRideCancelResp)
+type PostRideCancelMultipleHelper = "cancel" :> (QueryParam "requestorId" Kernel.Prelude.Text :> (ReqBody '[JSON] MultipleRideCancelReq :> Post '[JSON] MultipleRideCancelResp))
 
 type GetRideInfo =
-  ( Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "info" :> QueryParam "detailGroups" [RideDetailGroup]
-      :> QueryParam
-           "financeData"
-           Kernel.Prelude.Bool
-      :> Get '[JSON] RideInfoRes
-  )
+  Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride)
+    :> ( "info"
+           :> ( QueryParam "detailGroups" [RideDetailGroup]
+                  :> ( QueryParam
+                         "financeData"
+                         Kernel.Prelude.Bool
+                         :> Get '[JSON] RideInfoRes
+                     )
+              )
+       )
 
-type GetRideEvidence = (Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Get '[JSON] RideEvidenceListRes)
+type GetRideFinanceInfo = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> ("financeInfo" :> Get '[JSON] RideFinanceInfoRes)
 
-type GetRideEvidenceFile = (Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Capture "evidenceId" Kernel.Prelude.Text :> "file" :> Get '[JSON] RideEvidenceFileRes)
+type GetRideEvidence = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> ("evidence" :> Get '[JSON] RideEvidenceListRes)
+
+type GetRideEvidenceFile = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> ("evidence" :> (Capture "evidenceId" Kernel.Prelude.Text :> ("file" :> Get '[JSON] RideEvidenceFileRes)))
 
 type PostRideEvidenceVisibility =
-  ( Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Capture "evidenceId" Kernel.Prelude.Text :> "visibility"
-      :> ReqBody
-           '[JSON]
-           SetRideEvidenceVisibilityReq
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride)
+    :> ( "evidence"
+           :> ( Capture "evidenceId" Kernel.Prelude.Text
+                  :> ( "visibility"
+                         :> ( ReqBody
+                                '[JSON]
+                                SetRideEvidenceVisibilityReq
+                                :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+                            )
+                     )
+              )
+       )
 
 type PostRideEvidenceVisibilityHelper =
-  ( Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence"
-      :> Capture
-           "evidenceId"
-           Kernel.Prelude.Text
-      :> "visibility"
-      :> QueryParam "requestorId" Kernel.Prelude.Text
-      :> ReqBody '[JSON] SetRideEvidenceVisibilityReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride)
+    :> ( "evidence"
+           :> ( Capture
+                  "evidenceId"
+                  Kernel.Prelude.Text
+                  :> ( "visibility"
+                         :> ( QueryParam "requestorId" Kernel.Prelude.Text
+                                :> ( ReqBody '[JSON] SetRideEvidenceVisibilityReq
+                                       :> Post
+                                            '[JSON]
+                                            Kernel.Types.APISuccess.APISuccess
+                                   )
+                            )
+                     )
+              )
+       )
 
-type PostRideSync = (Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "sync" :> Post '[JSON] RideSyncRes)
+type PostRideSync = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> ("sync" :> Post '[JSON] RideSyncRes)
 
-type PostRideSyncMultiple = ("sync" :> ReqBody '[JSON] MultipleRideSyncReq :> Post '[JSON] MultipleRideSyncRes)
+type PostRideSyncMultiple = "sync" :> (ReqBody '[JSON] MultipleRideSyncReq :> Post '[JSON] MultipleRideSyncRes)
 
-type PostRideRoute = (Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "route" :> Post '[JSON] RideRouteRes)
+type PostRideRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> ("route" :> Post '[JSON] RideRouteRes)
 
-type GetRideEstimatedRoute = (Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "estimatedRoute" :> Get '[JSON] RideEstimatedRouteRes)
+type GetRideEstimatedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> ("estimatedRoute" :> Get '[JSON] RideEstimatedRouteRes)
 
-type GetRideSnappedRoute = (Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "snappedRoute" :> Get '[JSON] RideSnappedRouteRes)
+type GetRideSnappedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> ("snappedRoute" :> Get '[JSON] RideSnappedRouteRes)
 
 type GetRideKaptureList =
-  ( "kapture" :> "list" :> QueryParam "rideShortId" (Kernel.Types.Id.ShortId Dashboard.Common.Ride) :> QueryParam "countryCode" Kernel.Prelude.Text
-      :> QueryParam
-           "phoneNumber"
-           Kernel.Prelude.Text
-      :> QueryParam "supportPhoneNumber" Kernel.Prelude.Text
-      :> Get '[JSON] TicketRideListRes
-  )
+  "kapture"
+    :> ( "list"
+           :> ( QueryParam "rideShortId" (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
+                  :> ( QueryParam
+                         "countryCode"
+                         Kernel.Prelude.Text
+                         :> ( QueryParam "phoneNumber" Kernel.Prelude.Text
+                                :> ( QueryParam "supportPhoneNumber" Kernel.Prelude.Text
+                                       :> Get
+                                            '[JSON]
+                                            TicketRideListRes
+                                   )
+                            )
+                     )
+              )
+       )
 
-type GetRideFareBreakUp = (Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "fareBreakUp" :> Get '[JSON] FareBreakUpRes)
+type GetRideFareBreakUp = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> ("fareBreakUp" :> Get '[JSON] FareBreakUpRes)
 
 type PostRideWaiverRideCancellationPenalty =
-  ( Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "waiverRideCancellationPenalty"
-      :> ReqBody
-           '[JSON]
-           WaiverRideCancellationPenaltyReq
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride)
+    :> ( "waiverRideCancellationPenalty"
+           :> ( ReqBody
+                  '[JSON]
+                  WaiverRideCancellationPenaltyReq
+                  :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+              )
+       )
 
-type GetRideNearby = (Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "nearby" :> Get '[JSON] NearbyResp)
+type GetRideNearby = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> ("nearby" :> Get '[JSON] NearbyResp)
 
-type GetRideCallCount = (Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "callCount" :> Get '[JSON] RideCallCountRes)
+type GetRideCallCount = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> ("callCount" :> Get '[JSON] RideCallCountRes)
 
 type GetRideFlowDebug =
-  ( "flowDebug" :> QueryParam "bapBookingId" Kernel.Prelude.Text :> QueryParam "bapRideId" Kernel.Prelude.Text
-      :> QueryParam
-           "bapRideShortId"
-           Kernel.Prelude.Text
-      :> QueryParam "bapSearchRequestId" Kernel.Prelude.Text
-      :> QueryParam "bookingId" Kernel.Prelude.Text
-      :> QueryParam
-           "rideId"
-           (Kernel.Types.Id.Id Dashboard.Common.Ride)
-      :> QueryParam
-           "rideShortId"
-           (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
-      :> QueryParam
-           "searchRequestId"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           RideFlowDebugRes
-  )
+  "flowDebug"
+    :> ( QueryParam "bapBookingId" Kernel.Prelude.Text
+           :> ( QueryParam "bapRideId" Kernel.Prelude.Text
+                  :> ( QueryParam
+                         "bapRideShortId"
+                         Kernel.Prelude.Text
+                         :> ( QueryParam "bapSearchRequestId" Kernel.Prelude.Text
+                                :> ( QueryParam "bookingId" Kernel.Prelude.Text
+                                       :> ( QueryParam
+                                              "rideId"
+                                              (Kernel.Types.Id.Id Dashboard.Common.Ride)
+                                              :> ( QueryParam
+                                                     "rideShortId"
+                                                     (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
+                                                     :> ( QueryParam
+                                                            "searchRequestId"
+                                                            Kernel.Prelude.Text
+                                                            :> Get
+                                                                 '[JSON]
+                                                                 RideFlowDebugRes
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 data RideAPIs = RideAPIs
-  { getRideAgentList :: Kernel.Prelude.Maybe BookingStatus -> Kernel.Prelude.Maybe Kernel.Types.Common.Currency -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient RideListRes,
-    getRideList :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe BookingStatus -> Kernel.Prelude.Maybe Kernel.Types.Common.Currency -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe [RideDetailGroup] -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe PaymentCollector -> Kernel.Prelude.Maybe PaymentMode -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Ride) -> Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient RideListRes,
-    getRideListV2 :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Types.Common.Currency -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe PaymentMode -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Ride) -> Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> Kernel.Prelude.Maybe RideStatus -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> EulerHS.Types.EulerClient RideListResV2,
-    postRideEndMultiple :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> MultipleRideEndReq -> EulerHS.Types.EulerClient MultipleRideEndResp,
-    postRideCancelMultiple :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> MultipleRideCancelReq -> EulerHS.Types.EulerClient MultipleRideCancelResp,
-    getRideInfo :: Kernel.Types.Id.Id Dashboard.Common.Ride -> Kernel.Prelude.Maybe [RideDetailGroup] -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> EulerHS.Types.EulerClient RideInfoRes,
+  { getRideAgentList :: Kernel.Prelude.Maybe BookingStatus -> (Kernel.Prelude.Maybe Kernel.Types.Common.Currency -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient RideListRes))))))))),
+    getRideList :: Kernel.Prelude.Text -> (Kernel.Prelude.Maybe BookingStatus -> (Kernel.Prelude.Maybe Kernel.Types.Common.Currency -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe [RideDetailGroup] -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe PaymentCollector -> (Kernel.Prelude.Maybe PaymentMode -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Ride) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient RideListRes))))))))))))))))))))),
+    getRideListV2 :: Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Types.Common.Currency -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe PaymentMode -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Ride) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> (Kernel.Prelude.Maybe RideStatus -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> EulerHS.Types.EulerClient RideListResV2))))))))))))))),
+    postRideEndMultiple :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (MultipleRideEndReq -> EulerHS.Types.EulerClient MultipleRideEndResp),
+    postRideCancelMultiple :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (MultipleRideCancelReq -> EulerHS.Types.EulerClient MultipleRideCancelResp),
+    getRideInfo :: Kernel.Types.Id.Id Dashboard.Common.Ride -> (Kernel.Prelude.Maybe [RideDetailGroup] -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> EulerHS.Types.EulerClient RideInfoRes)),
+    getRideFinanceInfo :: Kernel.Types.Id.Id Dashboard.Common.Ride -> EulerHS.Types.EulerClient RideFinanceInfoRes,
     getRideEvidence :: Kernel.Types.Id.Id Dashboard.Common.Ride -> EulerHS.Types.EulerClient RideEvidenceListRes,
-    getRideEvidenceFile :: Kernel.Types.Id.Id Dashboard.Common.Ride -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient RideEvidenceFileRes,
-    postRideEvidenceVisibility :: Kernel.Types.Id.Id Dashboard.Common.Ride -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> SetRideEvidenceVisibilityReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
+    getRideEvidenceFile :: Kernel.Types.Id.Id Dashboard.Common.Ride -> (Kernel.Prelude.Text -> EulerHS.Types.EulerClient RideEvidenceFileRes),
+    postRideEvidenceVisibility :: Kernel.Types.Id.Id Dashboard.Common.Ride -> (Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (SetRideEvidenceVisibilityReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess))),
     postRideSync :: Kernel.Types.Id.Id Dashboard.Common.Ride -> EulerHS.Types.EulerClient RideSyncRes,
     postRideSyncMultiple :: MultipleRideSyncReq -> EulerHS.Types.EulerClient MultipleRideSyncRes,
     postRideRoute :: Kernel.Types.Id.Id Dashboard.Common.Ride -> EulerHS.Types.EulerClient RideRouteRes,
     getRideEstimatedRoute :: Kernel.Types.Id.Id Dashboard.Common.Ride -> EulerHS.Types.EulerClient RideEstimatedRouteRes,
     getRideSnappedRoute :: Kernel.Types.Id.Id Dashboard.Common.Ride -> EulerHS.Types.EulerClient RideSnappedRouteRes,
-    getRideKaptureList :: Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient TicketRideListRes,
+    getRideKaptureList :: Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient TicketRideListRes))),
     getRideFareBreakUp :: Kernel.Types.Id.Id Dashboard.Common.Ride -> EulerHS.Types.EulerClient FareBreakUpRes,
-    postRideWaiverRideCancellationPenalty :: Kernel.Types.Id.Id Dashboard.Common.Ride -> WaiverRideCancellationPenaltyReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
+    postRideWaiverRideCancellationPenalty :: Kernel.Types.Id.Id Dashboard.Common.Ride -> (WaiverRideCancellationPenaltyReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
     getRideNearby :: Kernel.Types.Id.Id Dashboard.Common.Driver -> EulerHS.Types.EulerClient NearbyResp,
     getRideCallCount :: Kernel.Types.Id.Id Dashboard.Common.Ride -> EulerHS.Types.EulerClient RideCallCountRes,
-    getRideFlowDebug :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Ride) -> Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient RideFlowDebugRes
+    getRideFlowDebug :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Ride) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Dashboard.Common.Ride) -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient RideFlowDebugRes)))))))
   }
 
-mkRideAPIs :: (Client EulerHS.Types.EulerClient API -> RideAPIs)
+mkRideAPIs :: Client EulerHS.Types.EulerClient API -> RideAPIs
 mkRideAPIs rideClient = (RideAPIs {..})
   where
-    getRideAgentList :<|> getRideList :<|> getRideListV2 :<|> postRideEndMultiple :<|> postRideCancelMultiple :<|> getRideInfo :<|> getRideEvidence :<|> getRideEvidenceFile :<|> postRideEvidenceVisibility :<|> postRideSync :<|> postRideSyncMultiple :<|> postRideRoute :<|> getRideEstimatedRoute :<|> getRideSnappedRoute :<|> getRideKaptureList :<|> getRideFareBreakUp :<|> postRideWaiverRideCancellationPenalty :<|> getRideNearby :<|> getRideCallCount :<|> getRideFlowDebug = rideClient
+    getRideAgentList :<|> getRideList :<|> getRideListV2 :<|> postRideEndMultiple :<|> postRideCancelMultiple :<|> getRideInfo :<|> getRideFinanceInfo :<|> getRideEvidence :<|> getRideEvidenceFile :<|> postRideEvidenceVisibility :<|> postRideSync :<|> postRideSyncMultiple :<|> postRideRoute :<|> getRideEstimatedRoute :<|> getRideSnappedRoute :<|> getRideKaptureList :<|> getRideFareBreakUp :<|> postRideWaiverRideCancellationPenalty :<|> getRideNearby :<|> getRideCallCount :<|> getRideFlowDebug = rideClient
 
 data RideUserActionType
   = GET_RIDE_AGENT_LIST
@@ -1178,6 +1388,7 @@ data RideUserActionType
   | POST_RIDE_END_MULTIPLE
   | POST_RIDE_CANCEL_MULTIPLE
   | GET_RIDE_INFO
+  | GET_RIDE_FINANCE_INFO
   | GET_RIDE_EVIDENCE
   | GET_RIDE_EVIDENCE_FILE
   | POST_RIDE_EVIDENCE_VISIBILITY

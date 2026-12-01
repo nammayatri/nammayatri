@@ -26,6 +26,7 @@ module Tools.Auth.DashboardRegistration
   ( issueFleetOwnerAuthToken,
     dashboardPersonIdByMobile,
     fleetLoginDashboardPersonId,
+    assertFleetLoginRole,
     createFleetOwnerDashboardPerson,
     markDashboardPersonVerifiedOnOnboarding,
     adminApprovalRequiredForDriver,
@@ -51,6 +52,7 @@ import Data.List (groupBy, nub, sortOn)
 import qualified Data.Text as T
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DRegistration
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
+import qualified Domain.Types.MerchantPair as Fields
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified "lib-dashboard" Domain.Types.Role as DDashboardRole
 import qualified "lib-dashboard" Domain.Types.ServerName as DTServer
@@ -103,6 +105,7 @@ issueFleetOwnerAuthToken merchantShortId opCity mobileNumber mobileCountryCode =
   person <-
     QDashboardPerson.findByMobileNumber mobileNumber mobileCountryCode
       >>= fromMaybeM (PersonDoesNotExist mobileNumber)
+  assertFleetLoginRole person
   merchant <- merchantByShortId merchantShortId
   unless (opCity `elem` merchant.supportedOperatingCities) $
     throwError (InvalidRequest "Invalid request city is not supported by Merchant")
@@ -130,10 +133,16 @@ dashboardPersonIdByMobile mobileNumber mobileCountryCode =
 fleetLoginDashboardPersonId :: RegistrationFlow m r => Text -> Text -> m (Maybe Text)
 fleetLoginDashboardPersonId mobileNumber mobileCountryCode = runInDashboardDb $ do
   mbPerson <- QDashboardPerson.findByMobileNumber mobileNumber mobileCountryCode
-  whenJust mbPerson $ \person ->
-    unless (DDashboardPerson.isFleetOwner person || DDashboardPerson.isOperator person) $
-      throwError (InvalidRequest "A user with this mobile number already exists with a different role.")
+  whenJust mbPerson assertFleetLoginRole
   pure $ (.id.getId) <$> mbPerson
+
+assertFleetLoginRole :: BeamFlow m r => DDashboardPerson.Person -> m ()
+assertFleetLoginRole person = do
+  accessType <- case person.dashboardAccessType of
+    Just accessType -> pure accessType
+    Nothing -> (.dashboardAccessType) <$> (QDashboardRole.findById person.roleId >>= fromMaybeM (DashboardError.RoleNotFound person.roleId.getId))
+  unless (accessType `elem` [DDashboardRole.FLEET_OWNER, DDashboardRole.RENTAL_FLEET_OWNER, DDashboardRole.DASHBOARD_OPERATOR]) $
+    throwError (InvalidRequest "A user with this mobile number already exists with a different role.")
 
 -- | Create the dashboard-side fleet owner, mirroring
 -- @createFleetOwnerDashboardOnly@ as provider-dashboard called it after the

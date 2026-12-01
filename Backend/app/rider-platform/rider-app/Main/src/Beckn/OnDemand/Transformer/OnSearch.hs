@@ -2,8 +2,10 @@ module Beckn.OnDemand.Transformer.OnSearch where
 
 import qualified Beckn.OnDemand.Utils.Common
 import qualified Beckn.OnDemand.Utils.OnSearch
+import qualified BecknV2.OnDemand.Tags
 import qualified BecknV2.OnDemand.Types
 import qualified BecknV2.OnDemand.Utils.Common
+import qualified BecknV2.Utils
 import qualified Domain.Action.Beckn.OnSearch
 import Domain.Types
 import EulerHS.Prelude hiding (id)
@@ -12,6 +14,7 @@ import qualified Kernel.Types.App
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Error
+import qualified Kernel.Utils.Text
 import Tools.Error
 
 buildOnSearchReq :: (Monad m, Kernel.Types.App.MonadFlow m) => BecknV2.OnDemand.Types.OnSearchReq -> BecknV2.OnDemand.Types.Provider -> [BecknV2.OnDemand.Types.Item] -> [BecknV2.OnDemand.Types.Fulfillment] -> Kernel.Prelude.UTCTime -> m Domain.Action.Beckn.OnSearch.DOnSearchReq
@@ -87,6 +90,7 @@ tfQuotesInfo provider fulfillments validTill item = do
   vehicleServiceTierAirConditioned_ <- Beckn.OnDemand.Utils.OnSearch.getVehicleServiceTierAirConditioned provider item
   isAirConditioned_ <- Beckn.OnDemand.Utils.OnSearch.getIsAirConditioned provider item
   driverCancellationNotAllowed_ <- Beckn.OnDemand.Utils.OnSearch.getDriverCancellationNotAllowed provider item
+  luggageFitEnabled_ <- Beckn.OnDemand.Utils.OnSearch.getLuggageFitEnabled provider item
   let mbServiceTierType = Beckn.OnDemand.Utils.OnSearch.getServiceTierType item
       mbServiceTierName = Beckn.OnDemand.Utils.OnSearch.getServiceTierName item
       vehicleCategory = BecknV2.OnDemand.Utils.Common.mapVariantToVehicle vehicleVariant_
@@ -141,6 +145,7 @@ tfQuotesInfo provider fulfillments validTill item = do
               discount = discount_,
               driversLocation = driversLocation_,
               estimateBreakupList = estimateBreakupList_,
+              fareBreakups = Beckn.OnDemand.Utils.OnSearch.buildFareParamsBreakups item currency,
               estimatedFare = estimatedFare_,
               estimatedTotalFare = estimatedTotalFare_,
               itemId = itemId_,
@@ -159,6 +164,7 @@ tfQuotesInfo provider fulfillments validTill item = do
               personalDiscountInfo = personalDiscountInfo_,
               isAirConditioned = isAirConditioned_,
               driverCancellationNotAllowed = driverCancellationNotAllowed_,
+              luggageFitEnabled = luggageFitEnabled_,
               isCustomerPrefferedSearchRoute = isCustomerPrefferedSearchRoute_,
               isBlockedRoute = isBlockedRoute_,
               tollChargesInfo = tollChargesInfo_,
@@ -175,7 +181,8 @@ tfQuotesInfo provider fulfillments validTill item = do
               qar = qar_,
               smartTipReason,
               area = area_,
-              navigationInstruction = navigationInstruction_
+              navigationInstruction = navigationInstruction_,
+              riderTaxRates = BecknV2.Utils.getTag BecknV2.OnDemand.Tags.RIDE_TAX_RATES item.itemTags >>= Kernel.Utils.Text.decodeFromText
             }
     QuoteBased _ -> do
       quoteBreakupList_ <- Beckn.OnDemand.Utils.OnSearch.buildQuoteBreakupList item currency
@@ -227,7 +234,10 @@ tfQuotesInfo provider fulfillments validTill item = do
               vehicleServiceTierAirConditioned = vehicleServiceTierAirConditioned_,
               vehicleServiceTierSeatingCapacity = vehicleCapacity_,
               vehicleServiceTierLuggageCapacity = vehicleLuggageCapacity_,
+              luggageFitEnabled = luggageFitEnabled_,
               quoteBreakupList = quoteBreakupList_,
+              fareBreakups = Beckn.OnDemand.Utils.OnSearch.buildFareParamsBreakups item currency,
+              riderTaxRates = BecknV2.Utils.getTag BecknV2.OnDemand.Tags.RIDE_TAX_RATES item.itemTags >>= Kernel.Utils.Text.decodeFromText,
               tripCategory = tripCategory,
               vehicleCategory,
               vehicleIconUrl = vehicleIconUrl,

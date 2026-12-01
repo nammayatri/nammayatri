@@ -3,6 +3,7 @@
 
 module Domain.Types.Ride where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax
 import Data.Aeson
 import qualified Domain.Types.Booking
 import qualified Domain.Types.Client
@@ -40,6 +41,8 @@ data RideE e = Ride
     cancellationFeeIfCancelled :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     cancellationFeeImmediateCapture :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     cancellationFeeStatus :: Kernel.Prelude.Maybe Domain.Types.Ride.CancellationFeeStatus,
+    cancellationPaymentCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    cancellationPaymentChargeTaxBreakup :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxBreakup,
     chargeableDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance,
     clientBundleVersion :: Kernel.Prelude.Maybe Kernel.Types.Version.Version,
     clientConfigVersion :: Kernel.Prelude.Maybe Kernel.Types.Version.Version,
@@ -47,6 +50,9 @@ data RideE e = Ride
     clientId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Client.Client),
     clientSdkVersion :: Kernel.Prelude.Maybe Kernel.Types.Version.Version,
     cloudType :: Kernel.Prelude.Maybe Kernel.Types.Version.CloudType,
+    collectedFare :: Kernel.Prelude.Maybe Kernel.Types.Common.Price,
+    collectedFareAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    collectedFareTollPendingConfirmation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     commission :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     createdAt :: Kernel.Prelude.UTCTime,
     destinationReachedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
@@ -55,6 +61,7 @@ data RideE e = Ride
     driverAlternateNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
     driverArrivalStatus :: Kernel.Prelude.Maybe Domain.Types.Ride.DriverArrivalStatus,
     driverArrivalTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    driverCallIdentity :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverImage :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverMobileNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -147,6 +154,8 @@ instance EncryptedItem Ride where
           cancellationFeeIfCancelled = cancellationFeeIfCancelled entity,
           cancellationFeeImmediateCapture = cancellationFeeImmediateCapture entity,
           cancellationFeeStatus = cancellationFeeStatus entity,
+          cancellationPaymentCharge = cancellationPaymentCharge entity,
+          cancellationPaymentChargeTaxBreakup = cancellationPaymentChargeTaxBreakup entity,
           chargeableDistance = chargeableDistance entity,
           clientBundleVersion = clientBundleVersion entity,
           clientConfigVersion = clientConfigVersion entity,
@@ -154,6 +163,9 @@ instance EncryptedItem Ride where
           clientId = clientId entity,
           clientSdkVersion = clientSdkVersion entity,
           cloudType = cloudType entity,
+          collectedFare = collectedFare entity,
+          collectedFareAt = collectedFareAt entity,
+          collectedFareTollPendingConfirmation = collectedFareTollPendingConfirmation entity,
           commission = commission entity,
           createdAt = createdAt entity,
           destinationReachedAt = destinationReachedAt entity,
@@ -162,6 +174,7 @@ instance EncryptedItem Ride where
           driverAlternateNumber = driverAlternateNumber_,
           driverArrivalStatus = driverArrivalStatus entity,
           driverArrivalTime = driverArrivalTime entity,
+          driverCallIdentity = driverCallIdentity entity,
           driverImage = driverImage entity,
           driverMobileCountryCode = driverMobileCountryCode entity,
           driverMobileNumber = driverMobileNumber entity,
@@ -246,6 +259,8 @@ instance EncryptedItem Ride where
             cancellationFeeIfCancelled = cancellationFeeIfCancelled entity,
             cancellationFeeImmediateCapture = cancellationFeeImmediateCapture entity,
             cancellationFeeStatus = cancellationFeeStatus entity,
+            cancellationPaymentCharge = cancellationPaymentCharge entity,
+            cancellationPaymentChargeTaxBreakup = cancellationPaymentChargeTaxBreakup entity,
             chargeableDistance = chargeableDistance entity,
             clientBundleVersion = clientBundleVersion entity,
             clientConfigVersion = clientConfigVersion entity,
@@ -253,6 +268,9 @@ instance EncryptedItem Ride where
             clientId = clientId entity,
             clientSdkVersion = clientSdkVersion entity,
             cloudType = cloudType entity,
+            collectedFare = collectedFare entity,
+            collectedFareAt = collectedFareAt entity,
+            collectedFareTollPendingConfirmation = collectedFareTollPendingConfirmation entity,
             commission = commission entity,
             createdAt = createdAt entity,
             destinationReachedAt = destinationReachedAt entity,
@@ -261,6 +279,7 @@ instance EncryptedItem Ride where
             driverAlternateNumber = driverAlternateNumber_,
             driverArrivalStatus = driverArrivalStatus entity,
             driverArrivalTime = driverArrivalTime entity,
+            driverCallIdentity = driverCallIdentity entity,
             driverImage = driverImage entity,
             driverMobileCountryCode = driverMobileCountryCode entity,
             driverMobileNumber = driverMobileNumber entity,
@@ -338,13 +357,27 @@ instance EncryptedItem' Ride where
 
 data BPPRide = BPPRide {} deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data CancellationFeeStatus = PENDING | CLEARED | WAIVED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data CancellationFeeStatus
+  = PENDING
+  | CLEARED
+  | WAIVED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data DriverArrivalStatus = DRIVER_ON_THE_WAY | DRIVER_REACHING | DRIVER_REACHED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data DriverArrivalStatus
+  = DRIVER_ON_THE_WAY
+  | DRIVER_REACHING
+  | DRIVER_REACHED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data EstimatedEndTimeRange = EstimatedEndTimeRange {end :: Kernel.Prelude.UTCTime, start :: Kernel.Prelude.UTCTime} deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data PaymentStatus = Completed | NotInitiated | Initiated | Cancelled | Failed deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PaymentStatus
+  = Completed
+  | NotInitiated
+  | Initiated
+  | Cancelled
+  | Failed
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data SosJourneyStatus
   = Safe
@@ -354,7 +387,11 @@ data SosJourneyStatus
   | PoliceMonitoring
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data UnexpectedConditionStage = DriverDeviated | UnusualStop | UnsafeArea deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data UnexpectedConditionStage
+  = DriverDeviated
+  | UnusualStop
+  | UnsafeArea
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''CancellationFeeStatus)
 

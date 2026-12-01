@@ -22,7 +22,8 @@
 --      row, resolved ONCE (Redis-cached per ride) into a 'CancellationDecision'.
 --   2. 'applyImmediateConsequences'     — driver-side consequences: driver→rider
 --      blacklist, driver overlay notification, the coin event, the driver money
---      penalty/credit, and driver cancellation-rate counting.
+--      penalty/credit, driver cancellation-rate counting, and IJ campaign
+--      cancel behaviour metrics (dxCancel / dafCancel via Lib.BehaviorTracker.CampaignCancel).
 --   3. 'applyTerminalConsequences'      — the customer-side money consequences.
 --
 -- BOTH run on every cancellation with an assigned ride, regardless of whether the
@@ -43,12 +44,14 @@ module SharedLogic.CancellationOrchestrator
     -- * Consequence executors
     applyImmediateConsequences,
     applyTerminalConsequences,
+    driverCancelMetricsWouldBump,
 
     -- * Charge computation (also used by soft-cancel + penalty previews)
     CancellationChargesOutcome (..),
     buildCancellationContext,
     getCancellationCharges,
     dropZeroCharge,
+    cancellationPaymentChargeOf,
 
     -- * Location helpers
     driverDistanceToPickup,
@@ -56,6 +59,10 @@ module SharedLogic.CancellationOrchestrator
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
+import BecknV2.OnDemand.FareBreakup.Tax (TaxBreakup, mkTaxBreakup)
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import qualified BecknV2.OnDemand.Settlement as Settlement
 import qualified Data.HashMap.Strict as HM
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.Map as M
@@ -64,10 +71,12 @@ import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.CancellationConsequenceMatrix as DCCM
 import qualified Domain.Types.CancellationReason as DTCR
 import Domain.Types.DriverLocation
+import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Merchant as DMerc
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.TransporterConfig as DTC
+import qualified Environment
 import EulerHS.Prelude hiding (whenJust)
 import Kernel.External.Maps
 import Kernel.Prelude hiding (any, elem, map, mapM_, notElem)
@@ -80,12 +89,14 @@ import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer, KafkaProducerToo
 import Kernel.Types.Id
 import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
+import qualified Lib.BehaviorTracker.CampaignCancel as BTCancel
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.DriverCoins.Coins as DC
 import qualified Lib.DriverCoins.Types as DCT
 import qualified Lib.DriverScore as DS
 import qualified Lib.DriverScore.Types as DST
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler (SchedulerType)
 import Lib.SessionizerMetrics.Types.Event
 import qualified SharedLogic.Analytics as Analytics
@@ -103,15 +114,20 @@ import qualified SharedLogic.DriverPool.AvailableForRides as AvailableForRides
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FareCalculator as FC
+import SharedLogic.Finance.PostActions (PostActionsEnv)
 import SharedLogic.GoogleTranslate (TranslateFlow)
+import qualified SharedLogic.IncentiveJourney as SLJourney
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.CancellationConsequenceMatrix as CQCCM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RiderDetails as QRiderDetails
 import Tools.Error
 import qualified Tools.EventTracking as ET
+import qualified Tools.Fields as Fields
 import qualified Tools.Maps as Maps
 import qualified Tools.Metrics as Metrics
 import TransactionLogs.Types
@@ -150,6 +166,20 @@ data ConsequenceCtx = ConsequenceCtx
     decision :: CancellationDecision
   }
   deriving (Generic)
+
+-- | Same flags as 'applyDriverCancellationRateCount': True when this cancel bumps the
+-- driver's sliding-window cancel rate and/or bt: RIDE_CANCELLATION ACTION_COUNT.
+-- Callers (IJ behavior tick) should publish only when this is True.
+driverCancelMetricsWouldBump :: ConsequenceCtx -> Bool
+driverCancelMetricsWouldBump ctx =
+  let row = ctx.decision.consequenceRow
+      countsTowardRate = maybe False (.countsTowardDriverCancellationRate) row
+      countsTowardCount =
+        maybe
+          (ctx.source == SBCR.ByDriver)
+          ((== CancellationFault.DriverAtFault) . (.atFault))
+          ctx.decision.faultVerdict
+   in countsTowardRate || countsTowardCount
 
 -- | Map the persisted cancellation source to the type the verdict rules / matrix / coin
 -- engine consume. This is the ONLY place this mapping lives — flows must never hardcode
@@ -193,7 +223,8 @@ decideCancellationConsequences booking ride transporterConfig source reasonCode 
 
 -- | Consequences that apply to EVERY cancellation with an assigned ride, regardless of
 -- whether the booking subsequently reallocates: a customer forced to cancel because the
--- driver never moved must still produce the driver-side consequences.
+-- driver never moved must still produce the driver-side consequences (including IJ
+-- campaign dxCancel/dafCancel behaviour bumps).
 applyImmediateConsequences ::
   ( EncFlow m r,
     EsqDBReplicaFlow m r,
@@ -225,14 +256,16 @@ applyImmediateConsequences ::
     EventStreamFlow m r,
     Metrics.HasCoreMetrics r,
     HasFlowEnv m r '["appBackendBapInternal" ::: AppBackendBapInternal],
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    PostActionsEnv r,
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
     HasField "blackListedJobs" r [Text],
     HasField "enableLtsPoolDataForPooling" r Bool,
     Redis.HedisLTSFlowEnv r,
     ClickhouseFlow m r,
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    IJBeamFlow.BeamFlow m r,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    Metrics.CoreMetrics m
   ) =>
   ConsequenceCtx ->
   Maybe Bool ->
@@ -247,6 +280,7 @@ applyImmediateConsequences ctx doCancellationRateBasedBlocking = do
     applyCancellationTrackingEvent
     applyDriverMoneyConsequence ctx.driver
     applyDriverCancellationRateCount ctx.driver
+    applyCampaignCancelBehaviorMetrics
     applyAutoAcceptCancellationBehaviour
     applyAvailableForRidesRevocation
   case resultE of
@@ -314,7 +348,11 @@ applyImmediateConsequences ctx doCancellationRateBasedBlocking = do
     -- (no verdict) it counts driver-initiated cancels.
     applyDriverCancellationRateCount driver = do
       let countsTowardRate = maybe False (.countsTowardDriverCancellationRate) row
-          countsTowardCount = maybe (ctx.source == SBCR.ByDriver) ((== CancellationFault.DriverAtFault) . (.atFault)) ctx.decision.faultVerdict
+          countsTowardCount =
+            maybe
+              (ctx.source == SBCR.ByDriver)
+              ((== CancellationFault.DriverAtFault) . (.atFault))
+              ctx.decision.faultVerdict
       -- Gate on the fault verdict, not on who pressed cancel. A driver who stalls until the
       -- rider cancels is at fault just the same; those cancels already bumped the counters but
       -- never triggered an evaluation, so the driver was judged only on their next self-cancel.
@@ -330,6 +368,28 @@ applyImmediateConsequences ctx doCancellationRateBasedBlocking = do
       when (ctx.booking.isAutoAccepted == Just True) $
         fork "autoAcceptCancellationBehaviour" $
           AutoAcceptCancellation.recordAutoAcceptCancellation ctx.transporterConfig ctx.ride.driverId ctx.ride.merchantOperatingCityId ctx.ride.id ctx.booking.vehicleServiceTier (CancellationFault.mkFaultVerdictData ctx.decision.signals ctx.decision.cancelledBy ctx.decision.reasonCode) ctx.decision.faultVerdict
+
+    -- Campaign cancellationRate = (dxCancel + dafCancel) / rrAccepted — one bump per event.
+    -- Attribution (which metric/action) lives in Lib.BehaviorTracker.CampaignCancel.
+    -- wouldBump (fault / cancel-rate matrix) gates ALL sources — including ByUser:
+    --   rider cancel + customer-at-fault → no dafCancel; rider cancel + driver-at-fault → dafCancel.
+    -- bumpCampaignBehaviorMetric publishes BehaviourMetricTick; do not also publish a bare
+    -- RIDE_CANCELLATION tick (would double-count / mis-attribute ByUser cancels).
+    applyCampaignCancelBehaviorMetrics = do
+      let wouldBump = driverCancelMetricsWouldBump ctx
+          cancelSource = case ctx.source of
+            SBCR.ByDriver -> BTCancel.CancelByDriver
+            SBCR.ByUser -> BTCancel.CancelByCustomer
+            _ -> BTCancel.CancelByOther
+      whenJust (BTCancel.resolveCampaignCancelBump cancelSource wouldBump) $ \bump ->
+        SLJourney.bumpCampaignBehaviorMetric
+          ctx.ride.driverId
+          ctx.merchant.id
+          ctx.booking.merchantOperatingCityId
+          ctx.transporterConfig.timeDiffFromUtc
+          bump.metric
+          1
+          bump.actionType
 
 -- | Customer-side money consequences, applied on every cancelled ride — including when
 -- the booking reallocates (the row decides whether the customer pays; on a reallocated
@@ -356,7 +416,7 @@ applyTerminalConsequences ::
   ) =>
   ConsequenceCtx ->
   -- | create finance ledger entries: base -> gst -> prepaid-balance debit -> m ()
-  (HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> m ()) ->
+  (HighPrecMoney -> Maybe TaxBreakup -> Maybe HighPrecMoney -> m ()) ->
   m (Maybe CancellationChargesOutcome)
 applyTerminalConsequences ctx createLedgerEntries = do
   let booking = ctx.booking
@@ -368,11 +428,10 @@ applyTerminalConsequences ctx createLedgerEntries = do
         depositForfeitFee booking decision.faultVerdict <&> \d ->
           CancellationChargesOutcome
             { fee = Just d,
-              tax = Nothing,
-              overdueFee = Nothing,
-              overdueTax = Nothing,
+              feeTax = Nothing,
               commission = Nothing,
-              overdueCommission = Nothing,
+              commissionTax = Nothing,
+              feeTaxConfig = Nothing,
               consequenceRowId = Nothing,
               collectionMode = Nothing
             }
@@ -401,8 +460,9 @@ applyTerminalConsequences ctx createLedgerEntries = do
                   else pure Nothing
         whenJust mbOutcome $ \outcome ->
           whenJust outcome.fee $ \baseFee -> do
-            let gst = fromMaybe 0 outcome.tax
+            let gst = Tax.taxTotal outcome.feeTax
                 totalCharges = baseFee + gst
+                mbCancellationPaymentCharge = cancellationPaymentChargeOf booking outcome.collectionMode totalCharges
                 carriesForwardDues = CancellationConsequence.shouldCarryForwardDues decision.consequenceRow
             logTagInfo ("bookingId-" <> booking.id.getId) ("cancellation charge applied: base=" <> show baseFee <> " tax=" <> show gst <> " row=" <> show outcome.consequenceRowId)
             -- a NEGATIVE total is a customer CREDIT (matrix addition): it only reduces
@@ -410,6 +470,8 @@ applyTerminalConsequences ctx createLedgerEntries = do
             -- no ledger entries
             when (totalCharges > 0) $
               QRide.updateCancellationChargesOnCancel (Just totalCharges) ride.id
+            whenJust ((,) <$> booking.taxRates <*> outcome.feeTaxConfig) $ \(rates, feeTaxConfig) ->
+              QRB.updateTaxRates (Just Tax.DriverTaxRates {regime = rates.regime, riderPayable = rates.riderPayable {FB.cancellationFee = Just feeTaxConfig}, driverDeductible = rates.driverDeductible}) booking.id
             SCD.applyCancellationCharge
               SCD.ApplyCancellationChargeReq
                 { ride = ride,
@@ -417,11 +479,11 @@ applyTerminalConsequences ctx createLedgerEntries = do
                   totalCharges = totalCharges,
                   currency = booking.currency,
                   cancellationFee = outcome.fee,
-                  cancellationFeeTax = outcome.tax,
-                  overdueCancellationCharge = outcome.overdueFee,
-                  overdueCancellationTax = outcome.overdueTax,
+                  cancellationFeeTax = outcome.feeTax,
                   cancellationCommission = outcome.commission,
-                  overdueCancellationCommission = outcome.overdueCommission,
+                  cancellationCommissionTax = outcome.commissionTax,
+                  paymentCharge = fst <$> mbCancellationPaymentCharge,
+                  paymentChargeTax = snd =<< mbCancellationPaymentCharge,
                   consequenceRowId = outcome.consequenceRowId,
                   collectionMode = outcome.collectionMode,
                   carryForwardEnabled = carriesForwardDues
@@ -429,12 +491,12 @@ applyTerminalConsequences ctx createLedgerEntries = do
             when (ctx.source == SBCR.ByUser && totalCharges > 0 && carriesForwardDues) $
               QRiderDetails.updateCancellationDueRidesCount riderId.getId
             let driverCancellationEarnings = baseFee + (if fromMaybe False booking.fareParams.isVatTaxType then gst else 0)
-            when (isWalletEnabled && totalCharges > 0) $
-              createLedgerEntries baseFee gst ((\r -> CancellationConsequence.driverRideCreditDeduction r driverCancellationEarnings) =<< decision.consequenceRow)
-        let mbTotalCharges = mbOutcome >>= \o -> (\fee -> fee + fromMaybe 0 o.tax) <$> o.fee
+            when (isWalletEnabled && totalCharges > 0 && not carriesForwardDues) $
+              createLedgerEntries baseFee outcome.feeTax ((\r -> CancellationConsequence.driverRideCreditDeduction r driverCancellationEarnings) =<< decision.consequenceRow)
+        let mbTotalCharges = mbOutcome >>= \o -> (\fee -> fee + Tax.taxTotal o.feeTax) <$> o.fee
             isFreeCancellation = maybe True (== 0) mbTotalCharges
         when (ctx.source == SBCR.ByUser && isWalletEnabled && isFreeCancellation && not (hasPositiveDeposit booking)) $
-          createLedgerEntries 0 0 Nothing
+          createLedgerEntries 0 Nothing Nothing
         pure mbOutcome
       case chargesE of
         Left err -> do
@@ -446,7 +508,7 @@ applyTerminalConsequences ctx createLedgerEntries = do
       rows <- CQCCM.findAllByMerchantOpCityId ctx.booking.merchantOperatingCityId
       let mbRow = listToMaybe (filter (\r -> r.id.getId == rowId) rows)
           base = softCancelTotal - quotedTax
-          -- same basis as the real-charge path: this supplies only overdueFee and
+          -- same basis as the real-charge path: this supplies only the
           -- commission (fee and tax come from the quote), but a percentage must be
           -- reckoned on the pass-through-free fare wherever it is taken.
           breakup = mbRow <&> \row -> CancellationConsequence.computeCustomerCharge row (FC.customerCancellationFareBasis ctx.booking.fareParams ctx.booking.estimatedFare) ctx.booking.bookingDeposit
@@ -454,25 +516,23 @@ applyTerminalConsequences ctx createLedgerEntries = do
         Just
           CancellationChargesOutcome
             { fee = Just base,
-              tax = if quotedTax > 0 then Just quotedTax else Nothing,
-              overdueFee = breakup >>= (.overdueFee),
-              overdueTax = Nothing,
+              feeTax = mfilter ((== quotedTax) . (.total)) (breakup >>= (.feeTax)) <|> mkTaxBreakup (mfilter (> 0) (Just quotedTax)) Nothing Nothing Nothing,
               commission = breakup >>= (.commission),
-              overdueCommission = Nothing,
+              commissionTax = breakup >>= (.commissionTax),
+              feeTaxConfig = CancellationConsequence.customerFeeTaxConfig =<< mbRow,
               consequenceRowId = Just rowId,
               collectionMode = show <$> (mbRow >>= (.collectionMode))
             }
 
--- | Cancellation charge outcome for the customer side: the fee/tax pair, the reduced
---   overdue variants, and the platform's commission on each. Every field is optional —
+-- | Cancellation charge outcome for the customer side: the fee/tax pair and the
+--   platform's commission on it. Every field is optional —
 --   a Nothing fee means no charge applies (downstream skips the dues/counter writes).
 data CancellationChargesOutcome = CancellationChargesOutcome
   { fee :: Maybe HighPrecMoney,
-    tax :: Maybe HighPrecMoney,
-    overdueFee :: Maybe HighPrecMoney,
-    overdueTax :: Maybe HighPrecMoney,
+    feeTax :: Maybe TaxBreakup,
     commission :: Maybe HighPrecMoney,
-    overdueCommission :: Maybe HighPrecMoney,
+    commissionTax :: Maybe TaxBreakup,
+    feeTaxConfig :: Maybe Tax.TaxConfig,
     -- id of the CancellationConsequenceMatrix row that produced this outcome (audit trail)
     consequenceRowId :: Maybe Text,
     -- show ConsequenceCollectionMode from the row; persisted on the dues row so the BAP
@@ -573,27 +633,33 @@ chargesOutcomeFromRow booking = \case
   Nothing -> pure Nothing
   Just row -> do
     let breakup = CancellationConsequence.computeCustomerCharge row (FC.customerCancellationFareBasis booking.fareParams booking.estimatedFare) booking.bookingDeposit
-    logTagInfo ("bookingId-" <> getId booking.id) ("consequence matrix row " <> row.id.getId <> ": fee=" <> show breakup.fee <> " tax=" <> show breakup.tax <> " commission=" <> show breakup.commission <> " overdue=" <> show breakup.overdueFee)
+    logTagInfo ("bookingId-" <> getId booking.id) ("consequence matrix row " <> row.id.getId <> ": fee=" <> show breakup.fee <> " tax=" <> show breakup.feeTax <> " commission=" <> show breakup.commission)
     pure $
       Just
         CancellationChargesOutcome
           { fee = breakup.fee,
-            tax = breakup.tax,
-            overdueFee = breakup.overdueFee,
-            overdueTax = Nothing,
+            feeTax = breakup.feeTax,
             commission = breakup.commission,
-            overdueCommission = Nothing,
+            commissionTax = breakup.commissionTax,
+            feeTaxConfig = CancellationConsequence.customerFeeTaxConfig row,
             consequenceRowId = Just row.id.getId,
             collectionMode = show <$> row.collectionMode
           }
 
+cancellationPaymentChargeOf :: SRB.Booking -> Maybe Text -> HighPrecMoney -> Maybe (HighPrecMoney, Maybe TaxBreakup)
+cancellationPaymentChargeOf booking mbCollectionMode totalCharges = do
+  details <- booking.paymentChargeDetails
+  guard (mbCollectionMode `elem` (Just . show <$> [DCCM.ImmediateCapture, DCCM.PayBeforeNextRide]) && maybe False (`notElem` [DMPM.Cash, DMPM.BoothOnline]) booking.paymentInstrument)
+  let charge = Settlement.chargeOn details totalCharges
+  pure (charge.taxExclusive, Tax.taxOn (maybe Tax.VAT Tax.chargeRegime details.chargeTax) details.chargeTax (Tax.Exclusive charge.taxExclusive))
+
 -- | A computed-but-zero total charge means "nothing to collect": drop the fee (and with it
--- the commission) so downstream skips the dues/counter writes, but keep the overdue fields.
+-- the commission) so downstream skips the dues/counter writes.
 dropZeroCharge :: CancellationChargesOutcome -> CancellationChargesOutcome
 dropZeroCharge o = case o.fee of
   Just charges
-    | charges + fromMaybe 0 o.tax == 0 ->
-      CancellationChargesOutcome {fee = Nothing, tax = Nothing, overdueFee = o.overdueFee, overdueTax = o.overdueTax, commission = Nothing, overdueCommission = o.overdueCommission, consequenceRowId = o.consequenceRowId, collectionMode = o.collectionMode}
+    | charges + Tax.taxTotal o.feeTax == 0 ->
+      CancellationChargesOutcome {fee = Nothing, feeTax = Nothing, commission = Nothing, commissionTax = Nothing, feeTaxConfig = Nothing, consequenceRowId = o.consequenceRowId, collectionMode = o.collectionMode}
   _ -> o
 
 -- | Compute (without applying) the customer cancellation charge — used by the
@@ -633,11 +699,10 @@ getCancellationCharges booking ride source reasonCode = do
           depositForfeitFee booking decision.faultVerdict <&> \deposit ->
             CancellationChargesOutcome
               { fee = Just deposit,
-                tax = Nothing,
-                overdueFee = Nothing,
-                overdueTax = Nothing,
+                feeTax = Nothing,
                 commission = Nothing,
-                overdueCommission = Nothing,
+                commissionTax = Nothing,
+                feeTaxConfig = Nothing,
                 consequenceRowId = Nothing,
                 collectionMode = Nothing
               }

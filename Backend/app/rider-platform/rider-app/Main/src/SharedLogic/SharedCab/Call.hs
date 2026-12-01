@@ -20,6 +20,7 @@ import qualified Data.HashMap.Strict as HM
 import Data.List (sortOn)
 import qualified Data.Text as T
 import Domain.Types.Exophone (Exophone)
+import qualified Domain.Types.Exophone as Fields
 import qualified Domain.Types.FRFSTicketBooking as DFTB
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -46,6 +47,7 @@ import qualified Storage.Queries.FRFSTicket as QFRFSTicket
 import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 -- | The cab session of a held seat on the booking's plate that is still running (not ENDED) the trip the rider boarded on. `enabled` is
 -- the city's call or chat switch; Nothing when it is off, the booking is outside the call window or its offer is still open.
@@ -72,8 +74,8 @@ exophoneCandidates dialled = [stripped, "0" <> stripped]
   where
     stripped = T.dropWhile (== '0') dialled
 
-findExophoneByDialled :: (CacheFlow m r, EsqDBFlow m r) => Text -> m (Maybe Exophone)
-findExophoneByDialled dialled = firstJustM CQExophone.findByPhone (exophoneCandidates dialled)
+findExophoneByDialled :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> Text -> m (Maybe Exophone)
+findExophoneByDialled merchantOperatingCityId dialled = firstJustM (CQExophone.findByPhone merchantOperatingCityId) (exophoneCandidates dialled)
 
 -- | The city's ExoPhone that cab riders dial. The lowest by number rather than the cache's first, so the webhook can tell it apart from
 -- a ride-hailing booking's (randomly picked) ExoPhone whatever order the city's list comes back in.

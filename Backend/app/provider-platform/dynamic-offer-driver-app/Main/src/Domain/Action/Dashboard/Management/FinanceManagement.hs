@@ -35,21 +35,27 @@ import qualified Data.Aeson.KeyMap as AKM
 import qualified Data.Aeson.Types as AT
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub, partition)
+import qualified Data.List.NonEmpty as NE
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime (..), addDays, addUTCTime, diffUTCTime, timeOfDayToTime, utctDay)
 import qualified Data.Time as DT
 import Domain.Action.UI.Plan (getPlanAmount)
+import qualified Domain.Types.Image as Fields
 import "beckn-spec" Domain.Types.Invoice (InvoiceType (..), IssuedToType (..))
 import qualified Domain.Types.LedgerAdjustmentRequest as DLAR
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified Domain.Types.Plan as DPlan
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SubscriptionPurchase as DSP
 import Environment (Flow)
+import qualified Environment as Fields
 import EulerHS.Prelude hiding (id)
+import Kernel.Beam.Functions (runInDashboardDb)
 import Kernel.External.Types (Language (ENGLISH))
 import qualified Kernel.External.Types as KET
 import Kernel.Prelude (listToMaybe, showBaseUrl)
@@ -73,6 +79,8 @@ import qualified Lib.Finance.Domain.Types.FinanceTdsReimbursementInvoiceMapping 
 import qualified Lib.Finance.Domain.Types.FinanceTdsReimbursementRequest as DTdsReq
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as IndirectTax
 import qualified Lib.Finance.Domain.Types.Invoice as FinanceInvoice
+import qualified Lib.Finance.Domain.Types.InvoiceLedgerLink as Fields
+import qualified Lib.Finance.Domain.Types.JournalEntryTransaction as Fields
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LedgerEntry
 import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as PgPaymentSettlementReport
 import qualified Lib.Finance.Domain.Types.ReconciliationEntry as ReconciliationEntry
@@ -82,6 +90,7 @@ import Lib.Finance.Invoice.PdfService
 import qualified Lib.Finance.Invoice.RenderTemplate as FRT
 import qualified Lib.Finance.Ledger.Service as LedgerService
 import qualified Lib.Finance.Reconciliation.Job as ReconJob
+import qualified Lib.Finance.Reconciliation.Recipe as Fields
 import qualified Lib.Finance.Reconciliation.Runner as ReconRunner
 import qualified Lib.Finance.Reconciliation.Types as ReconT
 import qualified Lib.Finance.Storage.Queries.AuditEntryExtra as QAuditEntryExtra
@@ -119,6 +128,8 @@ import qualified SharedLogic.Finance.Wallet as WalletService
 import qualified SharedLogic.Merchant as SMerchant
 import qualified SharedLogic.RenderInvoiceFromTemplate as RIFT
 import Storage.Beam.SchedulerJob ()
+import "lib-dashboard" Storage.Beam.SchemaInstances ()
+import qualified Storage.CachedQueries.InvoiceTemplate as CQIT
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Plan as CQPlan
@@ -128,11 +139,13 @@ import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Image as QImage
 import qualified Storage.Queries.LedgerAdjustmentRequest as QLedgerAdjustmentRequest
 import qualified Storage.Queries.Person as QPerson
+import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified Storage.Queries.Plan as QPlan
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SapJournalExtra as QSapJournalEntryBPP
 import qualified Storage.Queries.SubscriptionPurchase as QSubscriptionPurchase
 import Tools.Encryption (decryptWithDefault)
+import qualified Tools.Fields as Fields
 import "beckn-services" Tools.InvoicePdf (generateFinanceInvoicePdf)
 
 defaultPageLimit :: Int
@@ -451,7 +464,7 @@ calculateRevenueRecognized subId = do
 
 -- | Fetch invoices using the shared filter logic for invoice list / pdf endpoints.
 -- When @mbIssuedToTypes@ is supplied and non-empty, it overrides the singular
--- @mbIssuedToType@: the singular CUSTOMER default is skipped, the list is used
+-- @mbIssuedToType@: the list is used
 -- as an IN-clause filter on issued_to_type, and the BAP-side statusIn auto-filter
 -- is not applied (caller can still pass ?status= explicitly).
 fetchInvoicesByFilters ::
@@ -465,57 +478,60 @@ fetchInvoicesByFilters ::
   Maybe [IssuedToType] -> -- issuedToTypes (multi-value IN filter)
   Int -> -- limit
   Int -> -- offset
+  Maybe Text -> -- referenceId
   Maybe FinanceInvoice.InvoiceStatus ->
   Maybe UTCTime ->
   Flow [FinanceInvoice.Invoice]
-fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes limit offset mbStatus mbTo = do
+fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes limit offset mbReferenceId mbStatus mbTo = do
   let issuedToTypeList = fromMaybe [] mbIssuedToTypes
       useTypeList = not (null issuedToTypeList)
-      issuedToType = fromMaybe CUSTOMER mbIssuedToType
-      isBapIssuedToType = issuedToType == RIDER || issuedToType == CUSTOMER
+      isBapOrUnfilteredIssuedToType = maybe True (`Kernel.Prelude.elem` [RIDER, CUSTOMER]) mbIssuedToType
       statusIn =
-        if useTypeList
+        if useTypeList || isJust mbStatus
           then []
           else
-            if isBapIssuedToType
+            if isBapOrUnfilteredIssuedToType
               then [FinanceInvoice.Draft, FinanceInvoice.Issued, FinanceInvoice.Paid]
               else []
   when (isJust mbIssuedToType && useTypeList) $
     logWarning "Both issuedToType and issuedToTypes supplied; issuedToType will be ignored"
-  case mbInvoiceId of
-    Just invoiceId ->
-      QFinanceInvoice.findById (Id invoiceId) >>= \case
-        Just inv -> pure [inv]
-        Nothing -> pure []
-    Nothing -> case mbInvoiceNumber of
-      Just invoiceNumber ->
-        QFinanceInvoice.findByNumber invoiceNumber >>= \case
-          Just inv -> pure [inv]
-          Nothing -> pure []
-      Nothing -> do
-        let mbIssuedToId =
-              case mbInvoiceType of
-                Just Ride -> Nothing
-                Just Refund -> Nothing
-                _ -> mbFleetOwnerOrDriverId
-            mbSupplierId =
-              case mbInvoiceType of
-                Just Ride -> mbFleetOwnerOrDriverId
-                Just Refund -> mbFleetOwnerOrDriverId
-                _ -> Nothing
-        QFinanceInvoiceExtra.findByMerchantOpCityIdAndDateRange
-          merchantOpCityId.getId
-          mbFrom
-          mbTo
-          mbInvoiceType
+  let mbSingleIssuedToType = if useTypeList then Nothing else mbIssuedToType
+      matchesFilters i =
+        i.merchantOperatingCityId == merchantOpCityId.getId
+          && maybe True (\invoiceId -> i.id.getId == invoiceId) mbInvoiceId
+          && maybe True (== i.invoiceNumber) mbInvoiceNumber
+          && maybe True (\referenceId -> i.referenceId == Just referenceId) mbReferenceId
+          && maybe True (\partyId -> i.issuedToId == partyId || i.supplierId == Just partyId) mbFleetOwnerOrDriverId
+          && maybe True (<= i.issuedAt) mbFrom
+          && maybe True (>= i.issuedAt) mbTo
+          && maybe True (== i.invoiceType) mbInvoiceType
+          && maybe True (== i.status) mbStatus
+          && maybe True (== i.issuedToType) mbSingleIssuedToType
+          && (null issuedToTypeList || i.issuedToType `Kernel.Prelude.elem` issuedToTypeList)
+          && (null statusIn || i.status `Kernel.Prelude.elem` statusIn)
+      applyFilters = take limit . drop offset . filter matchesFilters
+  case (mbInvoiceId, mbInvoiceNumber, mbReferenceId) of
+    (Just invoiceId, _, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findById (Id invoiceId)
+    (_, Just invoiceNumber, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findByNumber invoiceNumber
+    (_, _, Just referenceId) ->
+      applyFilters
+        <$> maybe
+          (QFinanceInvoiceExtra.findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbSingleIssuedToType)
+          (\status -> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId mbInvoiceType mbSingleIssuedToType [status] Nothing Nothing)
           mbStatus
-          mbIssuedToId
-          mbSupplierId
-          (if useTypeList then Nothing else Just issuedToType)
-          issuedToTypeList
-          statusIn
-          (Just limit)
-          (Just offset)
+    _ ->
+      QFinanceInvoiceExtra.findByMerchantOpCityIdAndDateRange
+        merchantOpCityId.getId
+        mbFrom
+        mbTo
+        mbInvoiceType
+        mbStatus
+        mbFleetOwnerOrDriverId
+        mbSingleIssuedToType
+        issuedToTypeList
+        statusIn
+        (Just limit)
+        (Just offset)
 
 -- | Get invoice list with filters
 getFinanceManagementInvoiceList ::
@@ -530,17 +546,19 @@ getFinanceManagementInvoiceList ::
   Maybe [IssuedToType] ->
   Maybe Int ->
   Maybe Int ->
+  Maybe Text ->
   Maybe FinanceInvoice.InvoiceStatus ->
   Maybe UTCTime ->
   Flow API.InvoiceListRes
-getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes mbLimit mbOffset mbStatus mbTo = do
+getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes mbLimit mbOffset mbReferenceId mbStatus mbTo = do
   merchant <- SMerchant.findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
 
   let limit = mkPageLimit mbLimit
       offset = mkPageOffset mbOffset
 
-  invoicesAll <- fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes limit offset mbStatus mbTo
+  mbResolvedReferenceId <- forM mbReferenceId $ \referenceId -> maybe referenceId (.bookingId.getId) <$> QRide.findById (Id referenceId)
+  invoicesAll <- fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes limit offset mbResolvedReferenceId mbStatus mbTo
 
   -- Default (no status filter): hide Voided/Cancelled. Caller can request
   -- explicitly via ?status=Voided / ?status=Cancelled.
@@ -548,7 +566,7 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
         Just _ -> invoicesAll
         Nothing -> filter (\i -> i.status `Kernel.Prelude.notElem` [FinanceInvoice.Voided, FinanceInvoice.Cancelled]) invoicesAll
 
-  items <- mapM buildInvoiceItem invoices
+  items <- forM invoices $ \invoice -> QFinanceInvoiceExtra.findLinkedInvoices invoice >>= (`buildInvoiceItem` invoice)
 
   let totalItems = length items
       summary = Dashboard.Common.Summary {totalCount = totalItems, count = totalItems}
@@ -560,8 +578,11 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
         invoices = items
       }
   where
-    buildInvoiceItem :: FinanceInvoice.Invoice -> Flow API.InvoiceListItem
-    buildInvoiceItem invoice = do
+    buildInvoiceItem :: [(InvoiceType, [FinanceInvoice.Invoice])] -> FinanceInvoice.Invoice -> Flow API.InvoiceListItem
+    buildInvoiceItem linkedGroups invoice = do
+      linkedInvoices <- forM linkedGroups $ \(linkedType, linked) -> do
+        linkedItems <- mapM (buildInvoiceItem []) linked
+        pure API.LinkedInvoices {invoiceType = linkedType, invoices = linkedItems}
       -- Get GST details from indirect tax transaction
       indirectTaxTxns <- QIndirectTax.findByInvoiceNumber (Just invoice.invoiceNumber)
 
@@ -661,7 +682,8 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
             issuedToTaxNo = mbIssuedToTaxNo,
             issuedByTaxNo = mbIssuedByTaxNo,
             recognizedRevenue = recognizedRevenue,
-            deferredRevenue = deferredRevenue
+            deferredRevenue = deferredRevenue,
+            linkedInvoices = linkedInvoices
           }
 
 -- Alias for generated API
@@ -677,6 +699,7 @@ getFinanceManagementFinanceInvoiceList ::
   Maybe [IssuedToType] ->
   Maybe Int ->
   Maybe Int ->
+  Maybe Text ->
   Maybe FinanceInvoice.InvoiceStatus ->
   Maybe UTCTime ->
   Flow API.InvoiceListRes
@@ -716,14 +739,16 @@ getFinanceManagementFinanceAuditList merchantShortId opCity mbLimit mbOffset mbF
       (Just limit)
       (Just offset)
 
-  let auditEntries = map toAuditListItem entries
+  creatorNames <- fetchCreatorNames entries
+
+  let auditEntries = map (toAuditListItem creatorNames) entries
       totalItems = length auditEntries
       summary = Dashboard.Common.Summary {totalCount = totalItems, count = totalItems}
 
   pure API.AuditListRes {..}
   where
-    toAuditListItem :: AuditEntry.AuditEntry -> API.AuditListItem
-    toAuditListItem entry =
+    toAuditListItem :: CreatorNames -> AuditEntry.AuditEntry -> API.AuditListItem
+    toAuditListItem creatorNames entry =
       API.AuditListItem
         { auditEntryId = entry.id.getId,
           entityType = entry.entityType,
@@ -731,13 +756,63 @@ getFinanceManagementFinanceAuditList merchantShortId opCity mbLimit mbOffset mbF
           action = entry.action,
           actorType = entry.actorType,
           actorId = entry.actorId,
-          previousState = entry.previousState,
-          newState = entry.newState,
+          previousState = setCreatedByName creatorNames <$> entry.previousState,
+          newState = setCreatedByName creatorNames <$> entry.newState,
           metadata = entry.metadata,
           ipAddress = entry.ipAddress,
           createdAt = entry.createdAt,
           updatedAt = entry.updatedAt
         }
+
+-- | Audit snapshots (previousState / newState) are the stored rows as JSON, where
+--   "createdBy" is the actor type and "createdById" the person id. These helpers
+--   swap "createdBy" for the person's name.
+data CreatorNames = CreatorNames
+  { dashboardPersonNames :: HM.HashMap Text Text, -- dashboard person id -> name
+    personNames :: HM.HashMap Text Text -- driver person id -> name
+  }
+
+-- | (createdBy, createdById) of a snapshot, when both are present.
+snapshotCreator :: A.Value -> Maybe (FinanceCore.ActorType, Text)
+snapshotCreator (A.Object obj) = do
+  actorType <- AKM.lookup "createdBy" obj >>= AT.parseMaybe A.parseJSON
+  creatorId <- AKM.lookup "createdById" obj >>= AT.parseMaybe A.parseJSON
+  pure (actorType, creatorId)
+snapshotCreator _ = Nothing
+
+-- | Builds both id -> name maps with one query each.
+fetchCreatorNames :: [AuditEntry.AuditEntry] -> Flow CreatorNames
+fetchCreatorNames entries = do
+  let creators = mapMaybe snapshotCreator $ concatMap (\e -> catMaybes [e.previousState, e.newState]) entries
+      dashboardPersonIds = nub [creatorId | (FinanceCore.DASHBOARD_PERSON, creatorId) <- creators]
+      personIds = nub [creatorId | (FinanceCore.PERSON, creatorId) <- creators]
+  dashboardPersons <- if null dashboardPersonIds then pure [] else runInDashboardDb $ QDashboardPerson.findAllByIds (Id <$> dashboardPersonIds)
+  persons <- if null personIds then pure [] else QPerson.getDriversByIdIn (Id <$> personIds)
+  pure
+    CreatorNames
+      { dashboardPersonNames = HM.fromList (dashboardPersonIdAndName <$> dashboardPersons),
+        personNames = HM.fromList (personIdAndName <$> persons)
+      }
+  where
+    dashboardPersonIdAndName :: DDashboardPerson.Person -> (Text, Text)
+    dashboardPersonIdAndName p = (p.id.getId, p.firstName <> " " <> p.lastName)
+
+    personIdAndName :: DP.Person -> (Text, Text)
+    personIdAndName p = (p.id.getId, p.firstName <> maybe "" (" " <>) p.lastName)
+
+-- | Replaces "createdBy" with the creator's name. SYSTEM / JOB / UNKNOWN creators,
+--   or a person no longer found, keep the actor type.
+setCreatedByName :: CreatorNames -> A.Value -> A.Value
+setCreatedByName creatorNames snapshot@(A.Object obj) =
+  case snapshotCreator snapshot >>= creatorName of
+    Just name -> A.Object (AKM.insert "createdBy" (A.String name) obj)
+    Nothing -> snapshot
+  where
+    creatorName = \case
+      (FinanceCore.DASHBOARD_PERSON, creatorId) -> HM.lookup creatorId creatorNames.dashboardPersonNames
+      (FinanceCore.PERSON, creatorId) -> HM.lookup creatorId creatorNames.personNames
+      _ -> Nothing
+setCreatedByName _ snapshot = snapshot
 
 -- | Get reconciliation data. Query params come in as the (domain, source,
 --   target) triplet — the same recipe key the framework uses. Flat msil-era
@@ -768,13 +843,11 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
       adjustedToDate = addUTCTime (- istOffset) <$> mbToDate
 
   summaries <- QReconSummaryExtra.findByDateRangeAndSpec domain source target adjustedFromDate adjustedToDate
-  -- Pick the latest by createdAt to mirror the retired findLatestByDateRangeAndType.
-  let latestSummary = listToMaybe (sortBy (comparing (Down . (.createdAt))) summaries)
-      summaryRes = maybe defaultSummary toSummary latestSummary
+  -- One summary per hourly chunk (re-runs add duplicates), combined across the range.
+  let chunkSummaries = Map.elems $ Map.fromListWith preferredRun [(s.reconciliationDate, s) | s <- summaries]
+      summaryRes = combineSummaries chunkSummaries
 
-  entries <- case latestSummary of
-    Just summary -> QReconEntryExtra.findBySummaryIdWithPagination summary.id limit offset
-    Nothing -> pure []
+  entries <- QReconEntryExtra.findBySummaryIdsWithPagination (map (.id) chunkSummaries) limit offset
 
   let (matched, mismatched) = partition (\e -> e.reconStatus == ReconT.MATCHED) entries
   pure
@@ -784,29 +857,29 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
         completed = map (toReconEntry spec) matched
       }
   where
-    defaultSummary :: API.ReconciliationSummary
-    defaultSummary =
-      API.ReconciliationSummary
-        { totalDiscrepancies = 0,
-          matchedRecords = 0,
-          matchRate = "0%",
-          sourceTotal = 0,
-          targetTotal = 0,
-          varianceAmount = 0,
-          disputeAmountTotal = 0
-        }
+    preferredRun :: ReconSummary.ReconciliationSummary -> ReconSummary.ReconciliationSummary -> ReconSummary.ReconciliationSummary
+    preferredRun a b = if runRank a >= runRank b then a else b
+      where
+        runRank s = (s.status == ReconSummary.COMPLETED, s.createdAt)
 
-    toSummary :: ReconSummary.ReconciliationSummary -> API.ReconciliationSummary
-    toSummary s =
-      API.ReconciliationSummary
-        { totalDiscrepancies = s.totalDiscrepancies,
-          matchedRecords = s.matchedRecords,
-          matchRate = s.matchRate,
-          sourceTotal = s.sourceTotal,
-          targetTotal = s.targetTotal,
-          varianceAmount = s.varianceAmount,
-          disputeAmountTotal = s.disputeAmountTotal
-        }
+    -- Match rate over decided entries, as the runner computes it per chunk.
+    combineSummaries :: [ReconSummary.ReconciliationSummary] -> API.ReconciliationSummary
+    combineSummaries ss =
+      let matched = sum (map (.matchedRecords) ss)
+          discrepancies = sum (map (.totalDiscrepancies) ss)
+          decided = matched + discrepancies
+       in API.ReconciliationSummary
+            { totalDiscrepancies = discrepancies,
+              matchedRecords = matched,
+              matchRate =
+                if decided > 0
+                  then show ((fromIntegral matched * 100 / fromIntegral decided) :: Double) <> "%"
+                  else "0%",
+              sourceTotal = sum (map (.sourceTotal) ss),
+              targetTotal = sum (map (.targetTotal) ss),
+              varianceAmount = sum (map (.varianceAmount) ss),
+              disputeAmountTotal = sum (map (.disputeAmountTotal) ss)
+            }
 
     toReconEntry :: ReconT.ReconciliationSpec -> ReconciliationEntry.ReconciliationEntry -> API.ReconciliationEntry
     toReconEntry spec entry =
@@ -1115,8 +1188,8 @@ getFinanceManagementFinancePaymentSettlementList merchantShortId opCity mbFrom m
       PgPaymentSettlementReport.PgPaymentSettlementReport ->
       Flow API.PaymentSettlementListItem
     buildPaymentSettlementItem latestReconByReportId report = do
-      mbSubscription <- case report.referenceId of
-        Just subscriptionPurchaseId -> QSubscriptionPurchase.findByPrimaryKey (Id subscriptionPurchaseId)
+      mbSubscription <- case report.subscriptionPurchaseId of
+        Just spId -> QSubscriptionPurchase.findByPrimaryKey (Id spId)
         Nothing -> pure Nothing
 
       mbDriver <- case mbSubscription of
@@ -1133,7 +1206,7 @@ getFinanceManagementFinancePaymentSettlementList merchantShortId opCity mbFrom m
 
       pure
         API.PaymentSettlementListItem
-          { subscriptionPurchaseId = report.referenceId,
+          { subscriptionPurchaseId = report.subscriptionPurchaseId,
             merchantRefNo = Just report.merchantId,
             merchantOperatingCityId = Just report.merchantOperatingCityId,
             pgApprovalCode = report.pgApprovalCode,
@@ -1628,11 +1701,22 @@ getFinanceManagementFinanceWalletLedger ::
   Maybe UTCTime ->
   Maybe Text ->
   Maybe (Id Common.SubscriptionPurchase) ->
+  Maybe Text ->
   Flow API.WalletLedgerRes
-getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType Nothing =
-  getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo
-getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType (Just subscriptionId) =
+getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType Nothing mbAccountType = do
+  ledgerAccountType <- parseLedgerAccountType mbAccountType
+  getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo ledgerAccountType
+getFinanceManagementFinanceWalletLedger merchantShortId opCity mbLimit mbOffset mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbTo mbSourceType (Just subscriptionId) _ =
   getFinanceManagementSubscriptionWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo subscriptionId
+
+data LedgerAccountType = LiabilityLedger | ControlLedger
+
+parseLedgerAccountType :: Maybe Text -> Flow LedgerAccountType
+parseLedgerAccountType = \case
+  Nothing -> pure LiabilityLedger
+  Just "LIABILITY" -> pure LiabilityLedger
+  Just "CONTROL" -> pure ControlLedger
+  Just other -> throwError $ InvalidRequest ("accountType must be LIABILITY or CONTROL, got " <> other)
 
 getFinanceManagementFinanceWalletLedgerImpl ::
   ShortId DM.Merchant ->
@@ -1645,8 +1729,9 @@ getFinanceManagementFinanceWalletLedgerImpl ::
   Maybe Int ->
   Maybe Text ->
   Maybe UTCTime ->
+  LedgerAccountType ->
   Flow API.WalletLedgerRes
-getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo = do
+getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo ledgerAccountType = do
   merchant <- SMerchant.findMerchantByShortId merchantShortId
   void $ CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
 
@@ -1677,7 +1762,9 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
   case mbOwnerInfo of
     Nothing -> pure $ mkEmptyWalletLedgerRes Nothing
     Just (counterpartyType, ownerId) -> do
-      mbAccount <- WalletService.getWalletAccountByOwner counterpartyType ownerId
+      mbAccount <- case ledgerAccountType of
+        LiabilityLedger -> WalletService.getWalletAccountByOwner counterpartyType ownerId
+        ControlLedger -> WalletService.getControlAccountByOwner counterpartyType ownerId
 
       case mbAccount of
         Nothing -> pure $ mkEmptyWalletLedgerRes Nothing
@@ -1687,7 +1774,9 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
           -- Locked (post-cutoff) balance straight from the kernel breakdown: policy,
           -- cutoff and eligibility all resolve inside the kernel — this handler only
           -- asks for the number (TDS reimbursements count as redeemable straight away).
-          lockedBalance <- (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs account []
+          mbLockedBalance <- case ledgerAccountType of
+            LiabilityLedger -> Just . (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs account []
+            ControlLedger -> pure Nothing
 
           -- Get last wallet update time from latest ledger entry
           mbLatestEntry <- LedgerService.getLatestEntryByAccount account.id
@@ -1704,7 +1793,7 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
           pure $
             mkWalletLedgerRes
               (Just availableBalance)
-              (Just lockedBalance)
+              mbLockedBalance
               lastUpdated
               ledgerItems
               Nothing
@@ -1808,7 +1897,7 @@ getFinanceManagementFinanceInvoicePdf ::
   Maybe FinanceInvoice.InvoiceStatus ->
   Maybe UTCTime ->
   Flow API.FinanceInvoicePdfResp
-getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes mbLanguage mbLimit mbOffset mbRideId mbStatus mbTo = do
+getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes mbLanguage mbLimit mbOffset mbReferenceId mbStatus mbTo = do
   merchant <- SMerchant.findMerchantByShortId merchantShortId
   merchantOpCity <-
     CQMOC.findByMerchantIdAndCity merchant.id opCity
@@ -1817,11 +1906,8 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
   let limit = mkPageLimit mbLimit
       offset = mkPageOffset mbOffset
 
-  invoicesAll <- case (mbInvoiceId, mbInvoiceNumber, mbRideId) of
-    (Nothing, Nothing, Just rideId) -> do
-      ride <- QRide.findById (Id rideId) >>= fromMaybeM (InvalidRequest $ "Ride not found: " <> rideId)
-      QFinanceInvoiceExtra.findByReferenceIdWithOptions ride.bookingId.getId mbInvoiceType mbIssuedToType (maybe [] pure mbStatus) (Just limit) (Just offset)
-    _ -> fetchInvoicesByFilters merchantOpCity.id mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes limit offset mbStatus mbTo
+  mbResolvedReferenceId <- forM mbReferenceId $ \referenceId -> maybe referenceId (.bookingId.getId) <$> QRide.findById (Id referenceId)
+  invoicesAll <- fetchInvoicesByFilters merchantOpCity.id mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes limit offset mbResolvedReferenceId mbStatus mbTo
 
   -- When no explicit status filter is sent, exclude Voided/Cancelled rows so
   -- the PDF endpoint never renders a dead invoice. Caller can request these
@@ -1871,14 +1957,18 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
         logError $ "Skipping invoice " <> inv.invoiceNumber <> " (render failed): " <> show err
         pure Nothing
   let pdfDatas = catMaybes results
-  when (Kernel.Prelude.null pdfDatas) $
-    throwError $ InvalidRequest "No invoices could be rendered (all failed)"
+  pdfDatasNE <-
+    NE.nonEmpty pdfDatas
+      & fromMaybeM (InvalidRequest "No invoices could be rendered (all failed)")
 
   -- Always render a single invoice PDF; never aggregate (have seperate handling for commission aggregation).
   -- If multiple invoices match the filters, the first (newest by issuedAt DESC) is rendered.
-  let chosenPdfData = Kernel.Prelude.head pdfDatas
+  let chosenPdfData = NE.head pdfDatasNE
       chosenInv = chosenPdfData.financeInvoice
-  mbStoredPdf <- if lang == ENGLISH then InvoiceDocument.getStoredInvoicePdfBase64 chosenInv else pure Nothing
+  -- A language with no template of its own gets the whole PDF in English, labels included.
+  mbTemplate <- CQIT.findByMerchantOpCityIdInvoiceTypeAndLanguage (Id chosenInv.merchantOperatingCityId) (Just chosenInv.invoiceType) lang Nothing
+  let pdfLang = if isJust mbTemplate then lang else ENGLISH
+  mbStoredPdf <- if pdfLang == ENGLISH then InvoiceDocument.getStoredInvoicePdfBase64 chosenInv else pure Nothing
   pdfBase64 <- case mbStoredPdf of
     Just storedPdf -> pure storedPdf
     Nothing -> do
@@ -1886,7 +1976,7 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
       let ctx =
             FRT.buildInvoiceContext
               FRT.BuildInvoiceContextInput
-                { language = lang,
+                { language = pdfLang,
                   logoUrl = tmplLogoUrl,
                   sellerTradeName = tmplSellerTradeName,
                   appName = tmplAppName,
@@ -1909,7 +1999,7 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
                   cityState = transporterConfig.invoiceConfig >>= (.cityState),
                   qrImageDataUri = mbQrDataUri
                 }
-      html <- RIFT.renderHtml (Id chosenInv.merchantOperatingCityId) (Just chosenInv.invoiceType) lang tz ctx
+      html <- RIFT.renderHtml (Id chosenInv.merchantOperatingCityId) (Just chosenInv.invoiceType) pdfLang tz ctx
       generateFinanceInvoicePdf chosenInv.invoiceNumber html
 
   pure $
@@ -2270,29 +2360,40 @@ getFinanceManagementTdsReimbursementStatus merchantShortId opCity apiQuarter ass
         API.TdsReimbursementStatusRes
           { status = Nothing,
             requestId = Nothing,
+            tanNumber = Nothing,
             certNumber = Nothing,
             certAmount = Nothing,
             tdsRate = Nothing,
             tdsSection = Nothing,
+            documentId = Nothing,
             rejectionReason = Nothing,
             submittedAt = Nothing,
+            approvedAt = Nothing,
+            creditedAmount = Nothing,
+            ledgerEntryId = Nothing,
             invoiceLines = [],
             totalTdsAmount = 0
           }
     Just request -> do
       mappings <- QTdsMap.findAllByRequestId request.id
       invoiceLines <- buildStatusInvoiceLines mappings
+      mbPostedAdjustment <- findPostedTdsAdjustment request
       let totalTdsAmount = sum $ map (.tdsAmount) mappings
       pure
         API.TdsReimbursementStatusRes
           { status = Just (castTdsReimbursementRequestStatus request.status),
             requestId = Just (cast request.id),
+            tanNumber = Just request.tanNumber,
             certNumber = Just request.certNumber,
             certAmount = Just request.certAmount,
             tdsRate = Just request.tdsRate,
             tdsSection = request.tdsSection,
+            documentId = Just (cast request.documentId),
             rejectionReason = request.rejectionReason,
             submittedAt = Just request.createdAt,
+            approvedAt = mbPostedAdjustment >>= (.postedAt),
+            creditedAmount = (.amount) <$> mbPostedAdjustment,
+            ledgerEntryId = (.getId) <$> (mbPostedAdjustment >>= (.ledgerEntryId)),
             invoiceLines = invoiceLines,
             totalTdsAmount = totalTdsAmount
           }
@@ -2321,26 +2422,39 @@ getFinanceManagementTdsReimbursementHistory merchantShortId opCity requestorId =
     when (isNothing mbLine) $
       logError $ "Invoice " <> mapping.invoiceId.getId <> " of TDS reimbursement request " <> mapping.requestId.getId <> " not found, leaving it out of the history"
   let linesByRequestId = HM.fromListWith (flip (<>)) [(mapping.requestId.getId, [(mapping, mbLine)]) | (mapping, mbLine) <- linesByMapping]
-      items = requests <&> \request -> mkTdsHistoryItem request (HM.findWithDefault [] request.id.getId linesByRequestId)
+  items <- forM requests $ \request -> do
+    mbPostedAdjustment <- findPostedTdsAdjustment request
+    pure $ mkTdsHistoryItem request mbPostedAdjustment (HM.findWithDefault [] request.id.getId linesByRequestId)
   pure API.TdsReimbursementHistoryRes {requests = items}
+
+findPostedTdsAdjustment :: DTdsReq.FinanceTdsReimbursementRequest -> Flow (Maybe DLAR.LedgerAdjustmentRequest)
+findPostedTdsAdjustment request
+  | request.status == DTdsReq.APPROVED = QLedgerAdjustmentRequest.findByReferenceIdAndStatuses (Just request.id.getId) [DLAR.POSTED]
+  | otherwise = pure Nothing
 
 mkTdsHistoryItem ::
   DTdsReq.FinanceTdsReimbursementRequest ->
+  Maybe DLAR.LedgerAdjustmentRequest ->
   [(DTdsMap.FinanceTdsReimbursementInvoiceMapping, Maybe API.TdsReimbursementStatusInvoiceLine)] ->
   API.TdsReimbursementHistoryItem
-mkTdsHistoryItem request requestLines =
+mkTdsHistoryItem request mbPostedAdjustment requestLines =
   let DTdsReq.AssessmentYear assessmentYearText = request.assessmentYear
    in API.TdsReimbursementHistoryItem
         { requestId = cast request.id,
           quarter = castDomainQuarterToTds request.quarter,
           assessmentYear = assessmentYearText,
           status = castTdsReimbursementRequestStatus request.status,
+          tanNumber = request.tanNumber,
           certNumber = request.certNumber,
           certAmount = request.certAmount,
           tdsRate = request.tdsRate,
           tdsSection = request.tdsSection,
+          documentId = cast request.documentId,
           rejectionReason = request.rejectionReason,
           submittedAt = request.createdAt,
+          approvedAt = mbPostedAdjustment >>= (.postedAt),
+          creditedAmount = (.amount) <$> mbPostedAdjustment,
+          ledgerEntryId = (.getId) <$> (mbPostedAdjustment >>= (.ledgerEntryId)),
           invoiceLines = mapMaybe snd requestLines,
           totalTdsAmount = sum $ map ((.tdsAmount) . fst) requestLines
         }

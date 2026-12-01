@@ -14,8 +14,9 @@
 
 module SharedLogic.Scheduler.Jobs.ExecutePaymentIntent where
 
-import qualified Domain.SharedLogic.RideDiscount as RD
+import qualified Data.HashMap.Strict as HM
 import qualified Domain.Types.FareBreakup as DFareBreakup
+import qualified Domain.Types.LocationAddress as Fields
 import qualified Domain.Types.OfferEntity as DOfferEntity
 import qualified Domain.Types.Ride as DRide
 import Kernel.Beam.Functions
@@ -25,11 +26,12 @@ import Kernel.External.Types (SchedulerFlow)
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
-import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer, KafkaProducerTools)
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
+import Lib.Finance.FinanceM (FinanceCtx (issuedToName))
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
@@ -37,6 +39,7 @@ import Lib.Scheduler
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import SharedLogic.JobScheduler
+import qualified SharedLogic.Offer as SOffer
 import SharedLogic.Payment as SPayment
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.FareBreakup as QFareBreakup
@@ -44,6 +47,7 @@ import qualified Storage.Queries.OfferEntity as QOfferEntity
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 executePaymentIntentJob ::
   ( EncFlow m r,
@@ -52,9 +56,13 @@ executePaymentIntentJob ::
     EsqDBFlow m r,
     EsqDBReplicaFlow m r,
     SchedulerFlow r,
+    HasField "blackListedJobs" r [Text],
     HasShortDurationRetryCfg r c,
     HasKafkaProducer r,
-    HasFlowEnv m r '["nwAddress" ::: BaseUrl]
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl]
   ) =>
   Job 'ExecutePaymentIntent ->
   m ExecutionResult
@@ -68,7 +76,6 @@ executePaymentIntentJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) do
     logDebug "Executing payment intent"
     -- Check if payment is already completed (idempotent check using invoice status)
     ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-    let ridePaymentChargeAmount = SPayment.paymentChargeForAppFee ride.paymentCharge ride.paymentChargeBearer
     -- Check if payment is already settled (idempotent check using ledger entry status)
     isPaymentSettled <- RidePaymentFinance.isRidePaymentSettled rideId.getId
     if isPaymentSettled
@@ -120,35 +127,19 @@ executePaymentIntentJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) do
             -- ledgerInfo uses ride fare only (without tip) — tip has its own ledger entry via createTipLedger
             rideFareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback rideId.getId DFareBreakup.RIDE (QFareBreakup.findAllByEntityIdAndEntityType rideId.getId DFareBreakup.RIDE)
             -- ExecutePaymentIntent is the online-payment scheduler path → isOnline=True.
-            let ledgerCtx = RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId booking.merchantOperatingCityId.getId fare.currency True person.id.getId rideId.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
-            mbLedgerInfo <- SPayment.buildLedgerInfoFromBreakups rideFareBreakups rideDiscountAmount ridePayoutAmount applicationFeeAmount ridePaymentChargeAmount 0 ledgerCtx
-            let ledgerInfo =
-                  fromMaybe
-                    SPayment.RidePaymentLedgerInfo
-                      { rideFare = fare.amount - applicationFeeAmount - rideDiscountAmount,
-                        gstAmount = 0,
-                        tollFare = 0,
-                        tollVatAmount = 0,
-                        parkingCharge = 0,
-                        parkingChargeVat = 0,
-                        platformFee = applicationFeeAmount,
-                        paymentCharge = ridePaymentChargeAmount,
-                        paymentChargeVat = 0,
-                        offerDiscountAmount = rideDiscountAmount,
-                        cashbackPayoutAmount = ridePayoutAmount,
-                        rideVatAbsorbedOnDiscount = 0,
-                        cancellationCharge = 0,
-                        cancellationTax = 0,
-                        financeCtx = ledgerCtx
+            let ledgerCtx =
+                  RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
+                    (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId booking.merchantOperatingCityId.getId fare.currency True person.id.getId rideId.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
+                      { issuedToName = person.firstName
                       }
-                    mbLedgerInfo
+            let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType fare.amount rideFareBreakups rideDiscountAmount ridePayoutAmount applicationFeeAmount ledgerCtx
             logDebug $ "makePaymentIntent (execute-payment-intent): breakups=" <> show rideFareBreakups <> " discount=" <> show rideDiscountAmount <> " payout=" <> show ridePayoutAmount <> " platformFee=" <> show applicationFeeAmount <> " -> ledgerInfo=" <> show ledgerInfo
             mbPaymentIntentResp <- SPayment.makePaymentIntent person.merchantId booking.merchantOperatingCityId booking.paymentMode person.id (Just rideId) mbExistingOrderId DOrder.RideHailing createPaymentIntentServiceReq (Just ledgerInfo) False
-            let discountApplicableFareAmountTaxIncl = case RD.parseProjectFareParamsBreakup $ (\fb -> (fb.description, fb.amount.amount)) <$> rideFareBreakups of
-                  Just b -> b.discountApplicableRideFareTaxExclusive + b.discountApplicableRideFareTax
-                  Nothing -> fareWithTip.amount
+            let discountApplicableFareAmountTaxIncl = snd (SOffer.offerFareCtx booking.fareSettlementType fare.amount rideFareBreakups)
             case mbPaymentIntentResp of
-              Nothing -> SPayment.zeroEffectivePaymentDueToOffer booking.merchantId booking.merchantOperatingCityId ride.id person booking.selectedOfferId fareWithTip.currency discountApplicableFareAmountTaxIncl rideDiscountAmount ledgerInfo booking
+              Nothing -> do
+                SPayment.zeroEffectivePaymentDueToOffer booking.merchantId booking.merchantOperatingCityId ride.id person booking.selectedOfferId fareWithTip.currency discountApplicableFareAmountTaxIncl rideDiscountAmount ledgerInfo booking
+                SPayment.notifyBppPaymentStatus True ride.id
               Just paymentIntentResp -> do
                 offerStatsInput <- buildOfferStatsInput person
                 paymentCharged <- SPayment.chargePaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode DOrder.RideHailing paymentIntentResp.paymentIntentId rideId RidePaymentFinance.settledReasonRidePayment booking.riderId offerStatsInput
@@ -156,8 +147,10 @@ executePaymentIntentJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) do
                   then do
                     -- Apply offer stats after successful charge
                     QRide.markPaymentStatus DRide.Completed ride.id
+                    SPayment.notifyBppPaymentStatus True ride.id
                   else do
                     QRide.markPaymentStatus DRide.Failed ride.id
+                    SPayment.notifyBppPaymentStatus False ride.id
                     logError $ "Failed to charge payment intent for ride: " <> ride.id.getId
 
             -- Handle tip payment orders (FALLBACK: check for pending tip ledger entries)

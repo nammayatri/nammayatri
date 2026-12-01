@@ -17,7 +17,8 @@ import Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data DocumentVerificationConfig = DocumentVerificationConfig
-  { allowLicenseTransfer :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+  { aiImageVerificationEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    allowLicenseTransfer :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowNonTransportVehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     applicableTo :: Domain.Types.DocumentVerificationConfig.DocumentApplicableType,
     checkExpiry :: Kernel.Prelude.Bool,
@@ -33,7 +34,10 @@ data DocumentVerificationConfig = DocumentVerificationConfig
     documentOnboardingStage :: Kernel.Prelude.Maybe Domain.Types.DocumentOnboardingStage.DocumentOnboardingStage,
     documentType :: Domain.Types.DocumentVerificationConfig.DocumentType,
     faceMatchSourceDoc :: Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentType,
+    failedAttemptLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    failedAttemptWindowSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     filterForOldApks :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    forceImageVerification :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isApprovalSupported :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isDefaultEnabledOnManualVerification :: Kernel.Prelude.Bool,
     isDefaultVerifiedOnManualVerification :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -137,7 +141,7 @@ data DocumentType
   | LegalEntityCompanyDetails
   | TermsAndConditions
   | LedgerAdjustmentProof
-  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 data FieldInfo = FieldInfo
   { _type :: Domain.Types.DocumentVerificationConfig.FieldType,

@@ -29,6 +29,7 @@ module Domain.Action.UI.Select
 where
 
 import qualified BecknV2.OnDemand.Enums as DVCT
+import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import Control.Applicative ((<|>))
 import Control.Monad.Extra (anyM)
 import qualified Data.HashMap.Strict as HMS
@@ -38,12 +39,14 @@ import qualified Domain.Action.UI.Estimate as UEstimate
 import qualified Domain.Action.UI.Registration as Reg
 import Domain.Types.Booking
 import Domain.Types.BookingStatus
+import qualified Domain.Types.BppDetails as Fields
 import Domain.Types.Common
 import qualified Domain.Types.DeliveryDetails as DTDD
 import qualified Domain.Types.DriverOffer as DDO
 import qualified Domain.Types.Estimate as DEstimate
 import qualified Domain.Types.EstimateStatus as DEstimate
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
+import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Journey as DJ
 import qualified Domain.Types.JourneyLeg as DJL
 import Domain.Types.LocationAddress (LocationAddress)
@@ -54,6 +57,7 @@ import qualified Domain.Types.ParcelDetails as DParcel
 import qualified Domain.Types.ParcelType as DParcel
 import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.PersonFlowStatus as DPFS
+import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.SearchRequest as DSearchReq
 import qualified Domain.Types.SearchRequestPartiesLink as DSRPL
@@ -63,12 +67,13 @@ import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.External.Payment.Interface as Payment
-import Kernel.External.Types (ServiceFlow)
+import Kernel.External.Types (SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config
 import qualified Kernel.Storage.ClickhouseV2 as CHV2
 import Kernel.Storage.Esqueleto.Config
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Streaming.Kafka.Producer.Types (KafkaProducerTools)
 import qualified Kernel.Tools.Metrics.AppMetrics as Metrics
 import Kernel.Tools.Metrics.CoreMetrics
 import qualified Kernel.Types.Beckn.Context as Context
@@ -81,11 +86,17 @@ import qualified Kernel.Utils.Predicates as P
 import Kernel.Utils.Validation
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Payment.Domain.Action as Fields
+import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import Lib.SessionizerMetrics.Types.Event
+import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.LocationAddressEnrichment as LAE
 import SharedLogic.MerchantPaymentMethod
+import qualified SharedLogic.Offer as SOffer
+import SharedLogic.PassengerLuggage (validatePassengerLuggageCounts, validatePassengerLuggageFit)
 import qualified SharedLogic.Payment as SPayment
 import SharedLogic.Quote
+import qualified SharedLogic.Settlement as Settlement
 import SharedLogic.Type
 import qualified Storage.CachedQueries.BppDetails as CQBPP
 import qualified Storage.CachedQueries.Merchant as QM
@@ -108,11 +119,14 @@ import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.SearchRequest as QSearchRequest
 import qualified Storage.Queries.SearchRequestPartiesLink as QSRPL
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.SharedRedisKeys as SharedRedisKeys
 import TransactionLogs.Types
 
 type SelectFlow m r c =
-  ( CacheFlow m r,
+  ( SchedulerFlow r,
+    HasField "blackListedJobs" r [Text],
+    CacheFlow m r,
     EsqDBFlow m r,
     EsqDBReplicaFlow m r,
     EventStreamFlow m r,
@@ -126,6 +140,7 @@ type SelectFlow m r c =
     HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
     HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
     HasFlowEnv m r '["version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
     Redis.HedisFlow m r,
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
@@ -151,6 +166,9 @@ data DSelectReq = DSelectReq
     preferSafetyPlus :: Maybe Bool,
     driverPreference :: Maybe [Text],
     selectedOfferId :: Maybe Text,
+    numberOfPassengers :: Maybe Int,
+    numberOfCheckInBags :: Maybe Int,
+    numberOfCabinBags :: Maybe Int,
     -- | What the app's own geocoder calls a walk-and-save pickup/drop the customer is
     -- selecting. Ignored for an ordinary estimate, whose locations the customer named
     -- themselves when they searched. See 'updateSuggestedLocationAddresses'.
@@ -174,6 +192,7 @@ validateDSelectReq DSelectReq {..} =
         validateObject "customerExtraFeeWithCurrency" obj $ \obj' ->
           validateField "amount" obj'.amount $ InRange @HighPrecMoney 1.0 100000.0,
       validateField "negativeFareAdjustment" negativeFareAdjustment $ InMaybe $ InRange @Money minNegativeFareAdjustment 0,
+      validatePassengerLuggageCounts (numberOfPassengers, numberOfCheckInBags, numberOfCabinBags),
       whenJust negativeFareAdjustmentWithCurrency $ \obj ->
         validateObject "negativeFareAdjustmentWithCurrency" obj $ \obj' ->
           validateField "amount" obj'.amount $ InRange @HighPrecMoney minNegativeFareAdjustmentAmount 0.0,
@@ -224,11 +243,16 @@ data DSelectRes = DSelectRes
     mbJourneyId :: Maybe (Id DJ.Journey),
     paymentMethodInfo :: Maybe DMPM.PaymentMethodInfo,
     paymentInstrument :: Maybe DMPM.PaymentInstrument,
+    paymentChargeDetails :: Maybe PaymentCharge.PaymentChargeDetails,
+    estimateOfferDiscounts :: [PaymentCharge.EstimateOfferDiscount],
     paymentMode :: Maybe DMPM.PaymentMode,
     emailDomain :: Maybe Text,
     customerRating :: Maybe Centesimal,
     customerTotalRatings :: Int,
-    customerGender :: DPerson.Gender
+    customerGender :: DPerson.Gender,
+    numberOfPassengers :: Maybe Int,
+    numberOfCheckInBags :: Maybe Int,
+    numberOfCabinBags :: Maybe Int
   }
 
 data DSelectResDetails = DSelectResDelivery DParcel.ParcelDetails
@@ -273,10 +297,16 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
   let searchRequestId = estimate.requestId
   remainingEstimates <- catMaybes <$> (QEstimate.findById `mapM` filter ((/=) estimate.id) (fromMaybe [] otherSelectedEstimates))
   unless (all (\e -> e.requestId == searchRequestId) remainingEstimates) $ throwError (InvalidRequest "All selected estimate should belong to same search request")
+  validatePassengerLuggageFit numberOfPassengers numberOfCheckInBags numberOfCabinBags (estimate : remainingEstimates)
   let remainingEstimateBppIds = remainingEstimates <&> (.bppEstimateId)
   isValueAddNP <- CQVNP.isValueAddNP estimate.providerId
   phoneNumber <- bool (pure Nothing) (getPhoneNo person) isValueAddNP
   searchRequest <- QSearchRequest.findById searchRequestId >>= fromMaybeM (SearchRequestDoesNotExist searchRequestId.getId)
+  -- The counts are kept on the search request, for the booking, only when every selected estimate has the feature on.
+  let isPassengerLuggageKept = all (\selected -> selected.luggageFitEnabled == Just True) (estimate : remainingEstimates)
+      (keptPassengers, keptCheckInBags, keptCabinBags) = if isPassengerLuggageKept then (numberOfPassengers, numberOfCheckInBags, numberOfCabinBags) else (Nothing, Nothing, Nothing)
+  when ((keptPassengers, keptCheckInBags, keptCabinBags) /= (searchRequest.numberOfPassengers, searchRequest.numberOfCheckInBags, searchRequest.numberOfCabinBags)) $
+    QSearchRequest.updatePassengerLuggage keptPassengers keptCheckInBags keptCabinBags searchRequest.id
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
   when (disabilityDisable == Just True) $ QSearchRequest.updateDisability searchRequest.id Nothing
   -- Do this before anything is dispatched to the provider: from here on the address is
@@ -286,6 +316,7 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
   let merchantOperatingCityId = searchRequest.merchantOperatingCityId
 
   city <- CQMOC.findById merchantOperatingCityId >>= fmap (.city) . fromMaybeM (MerchantOperatingCityNotFound merchantOperatingCityId.getId)
+  paymentChargeDetails <- Settlement.resolvePaymentChargeDetails merchantOperatingCityId paymentInstrument
   let mbCustomerExtraFee = (mkPriceFromAPIEntity <$> req.customerExtraFeeWithCurrency) <|> (mkPriceFromMoney Nothing <$> req.customerExtraFee)
   let mbNegativeFareAdjustment = (mkPriceFromAPIEntity <$> req.negativeFareAdjustmentWithCurrency) <|> (mkPriceFromMoney Nothing <$> req.negativeFareAdjustment)
   Kernel.Prelude.whenJust req.customerExtraFeeWithCurrency $ \reqWithCurrency -> do
@@ -344,7 +375,22 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
   QSearchRequest.updateMultipleByRequestId searchRequestId autoAssignEnabled (fromMaybe False autoAssignEnabledV2) isAdvancedBookingEnabled
   QPFS.updateStatus searchRequest.riderId DPFS.WAITING_FOR_DRIVER_OFFERS {estimateId = estimateId, otherSelectedEstimates, validTill = searchRequest.validTill, providerId = Just estimate.providerId, tripCategory = estimate.tripCategory, searchRequestId = Just searchRequest.id}
   QEstimate.updateStatus DEstimate.DRIVER_QUOTE_REQUESTED estimateId
-  QEstimate.updateSelectedOfferId selectedOfferId estimateId
+  selectedEstimateDiscounts <- forM (estimate : remainingEstimates) $ \selectedEstimate -> do
+    discount <- case selectedOfferId of
+      Nothing -> pure Nothing
+      Just offerId -> do
+        fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback selectedEstimate.id.getId DFareBreakup.ESTIMATE (pure [])
+        let (fareCtx, offerBaseAmount) = SOffer.offerFareCtx selectedEstimate.fareSettlementType selectedEstimate.estimatedTotalFare.amount fareBreakups
+            offerBasePrice = mkPrice (Just selectedEstimate.estimatedTotalFare.currency) offerBaseAmount
+        offerResult <- withTryCatch "selectOfferDiscount" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId personId merchantOperatingCityId DOrder.RideHailing (show selectedEstimate.vehicleServiceTierType) offerBasePrice offerId fareCtx Nothing Nothing (Just searchRequest)
+        case offerResult of
+          Left err -> do
+            logError $ "Failed to compute selected offer discount for estimateId " <> selectedEstimate.id.getId <> ": " <> show err
+            pure Nothing
+          Right mbOffer -> pure $ mfilter (> 0) ((.discountAmount) . snd <$> mbOffer)
+    QEstimate.updateSelectedOfferId selectedOfferId discount selectedEstimate.id
+    pure (selectedEstimate.bppEstimateId, discount)
+  let estimateOfferDiscounts = [PaymentCharge.EstimateOfferDiscount bppEstimateId.getId discount | (bppEstimateId, Just discount) <- selectedEstimateDiscounts]
   QDOffer.updateStatus DDO.INACTIVE estimateId
   when (isJust mbCustomerExtraFee || isJust mbNegativeFareAdjustment || isJust req.paymentMethodId || isJust req.paymentInstrument) $ do
     void $ QSearchRequest.updateCustomerExtraFeeAndPaymentMethod searchRequest.id mbCustomerExtraFee mbNegativeFareAdjustment req.paymentMethodId req.paymentInstrument
@@ -376,6 +422,8 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
         customerRating = person.rating,
         customerTotalRatings = person.totalRatings,
         customerGender = person.gender,
+        customerExtraFee = (.amountInt) <$> mbCustomerExtraFee,
+        customerExtraFeeWithCurrency = mkPriceAPIEntity <$> mbCustomerExtraFee,
         ..
       }
   where
@@ -436,7 +484,7 @@ selectList estimateId = do
   selectedQuotes <- runInReplica $ QQuote.findAllByEstimateId estimateId DDO.ACTIVE
   bppDetailList <- forM ((.providerId) <$> selectedQuotes) (\bppId -> CQBPP.findBySubscriberIdAndDomain bppId Context.MOBILITY >>= fromMaybeM (InternalError $ "BPP details not found for providerId:-" <> bppId <> "and domain:-" <> show Context.MOBILITY))
   isValueAddNPList <- forM bppDetailList $ \bpp -> CQVAN.isValueAddNP bpp.subscriberId
-  pure $ SelectListRes $ mkQAPIEntityList selectedQuotes bppDetailList isValueAddNPList
+  SelectListRes <$> mkQAPIEntityList Nothing selectedQuotes bppDetailList isValueAddNPList
 
 selectResult :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r) => Id DEstimate.Estimate -> m QuotesResultResponse
 selectResult estimateId = do
@@ -454,7 +502,8 @@ selectResult estimateId = do
       selectedQuotes <- runInReplica $ QQuote.findAllQuotesBySRId estimate.requestId DDO.ACTIVE
       bppDetailList <- forM ((.providerId) <$> selectedQuotes) (\bppId -> CQBPP.findBySubscriberIdAndDomain bppId Context.MOBILITY >>= fromMaybeM (InternalError $ "BPP details not found for providerId:-" <> bppId <> "and domain:-" <> show Context.MOBILITY))
       isValueAddNPList <- forM bppDetailList $ \bpp -> CQVAN.isValueAddNP bpp.subscriberId
-      return $ QuotesResultResponse {bookingId = Nothing, bookingIdV2 = Nothing, selectedQuotes = Just $ SelectListRes $ mkQAPIEntityList selectedQuotes bppDetailList isValueAddNPList, ..}
+      quoteEntities <- mkQAPIEntityList Nothing selectedQuotes bppDetailList isValueAddNPList
+      return $ QuotesResultResponse {bookingId = Nothing, bookingIdV2 = Nothing, selectedQuotes = Just $ SelectListRes quoteEntities, ..}
 
 updateRequiredDeliveryDetails :: SelectFlow m r c => Id DSearchReq.SearchRequest -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTDD.DeliveryDetails -> m ()
 updateRequiredDeliveryDetails searchRequestId merchantId merchantOperatingCityId deliveryDetails = do

@@ -22,6 +22,7 @@ import qualified Domain.Types.Merchant as Merchant
 import Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.PurchasedPassPayment as Fields
 import EulerHS.Prelude hiding (all, and, any, concatMap, elem, find, foldr, forM_, fromList, groupBy, hoistMaybe, id, length, map, mapM_, maximum, null, readMaybe, toList, whenJust)
 import qualified ExternalBPP.CallAPI.Confirm as CallExternalBPP
 import qualified ExternalBPP.CallAPI.Status as CallExternalBPP
@@ -45,6 +46,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
+import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified Lib.Yudhishthira.Types as LYT
@@ -73,6 +75,7 @@ import qualified Storage.Queries.FRFSTicketBookingPaymentCategory as QFRFSTicket
 import qualified Storage.Queries.Journey as QJourney
 import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics.BAPMetrics as Metrics
 import qualified Tools.Payment as Payment
 import qualified Tools.Wallet as TWallet
@@ -432,11 +435,12 @@ frfsBookingStatus (personId, merchantId_) isMultiModalBooking withPaymentStatusR
                 }
         mbPaymentOrderValidTill <- Payment.getPaymentOrderValidity merchantId_ merchantOperatingCityId Nothing (getPaymentType isMultiModalBooking booking.vehicleType)
         isMetroTestTransaction <- asks (.isMetroTestTransaction)
+        mbGatewayReferenceId <- Utils.findGatewayReferenceIdForPaymentOrder paymentOrder.id
         let createWalletCall = TWallet.createWallet person.merchantId person.merchantOperatingCityId
             isMockPayment = fromMaybe False booking.isMockPayment
-        DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId mbPaymentOrderValidTill Nothing (getPaymentType isMultiModalBooking booking.vehicleType) isMetroTestTransaction createOrderReq (createOrderCall merchantOperatingCityId booking (Just person.id.getId) person.clientSdkVersion isMockPayment) (Just createWalletCall) isMockPayment (Just booking.id.getId) False
+        DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId mbPaymentOrderValidTill Nothing (getPaymentType isMultiModalBooking booking.vehicleType) isMetroTestTransaction createOrderReq (createOrderCall mbGatewayReferenceId merchantOperatingCityId booking (Just person.id.getId) person.clientSdkVersion isMockPayment) (Just createWalletCall) isMockPayment (Just booking.id.getId) False
 
-    createOrderCall merchantOperatingCityId booking mRoutingId sdkVersion isMockPayment = Payment.createOrder merchantId_ merchantOperatingCityId Nothing (getPaymentType isMultiModalBooking booking.vehicleType) mRoutingId sdkVersion (Just isMockPayment)
+    createOrderCall mbGatewayReferenceId merchantOperatingCityId booking mRoutingId sdkVersion isMockPayment = Payment.createOrderWithGatewayReferenceId mbGatewayReferenceId merchantId_ merchantOperatingCityId Nothing (getPaymentType isMultiModalBooking booking.vehicleType) mRoutingId sdkVersion (Just isMockPayment)
 
     commonMerchantId = Kernel.Types.Id.cast @Merchant.Merchant @DPayment.Merchant merchantId_
 
@@ -645,10 +649,13 @@ markJourneyPaidForBooking booking paymentOrder journeyId = do
   let updatedOrderShortId = DPayment.updateShortId paymentOrder.paymentServiceType isTestTransaction paymentOrder.shortId.getShortId
   void $ QJourney.updatePaymentOrderShortId (Just $ ShortId updatedOrderShortId) (Just True) journeyId
   now <- getCurrentTime
-  let newStatus
-        | booking.status == DFRFSTicketBooking.FAILED = DJ.FAILED
-        | maybe False (> now) booking.startTime = DJ.CONFIRMED
-        | otherwise = DJ.INPROGRESS
+  newStatus <-
+    if
+        | booking.status == DFRFSTicketBooking.FAILED -> pure DJ.FAILED
+        | booking.isSpotBooking == Just True || not (maybe False (> now) booking.startTime) -> pure DJ.INPROGRESS
+        | otherwise -> do
+          mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+          pure $ if (mbRiderConfig >>= (.frfsKeepJourneyConfirmedUntilDeparture)) == Just True then DJ.CONFIRMED else DJ.INPROGRESS
   mbJourney <- QJourney.findByPrimaryKey journeyId
   whenJust mbJourney $ \journey ->
     when (newStatus > journey.status) $ void $ QJourney.updateStatus newStatus journeyId

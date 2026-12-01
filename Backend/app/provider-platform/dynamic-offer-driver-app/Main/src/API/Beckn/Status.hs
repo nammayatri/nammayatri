@@ -24,6 +24,7 @@ import qualified Beckn.Types.Core.Taxi.API.Status as Status
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified Domain.Action.Beckn.Status as DStatus
+import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.Merchant as DM
 import Environment
 import qualified EulerHS.Language as L
@@ -41,6 +42,7 @@ import Storage.Beam.SystemConfigs ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
+import qualified Tools.Fields as Fields
 import TransactionLogs.PushLogs
 
 type API =
@@ -65,9 +67,9 @@ status transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerB
       logTagInfo "Status APIV2 Flow" $ "Reached:-" <> show reqV2
       dStatusReq <- ACL.buildStatusReqV2 subscriber reqV2
       let context = reqV2.statusReqContext
-      callbackUrl <- Utils.getContextBapUri context
-      logDebug $ "BPP_STATUS_API_DEBUG: Built status request, callback URL: " <> show callbackUrl
       dStatusRes <- DStatus.handler transporterId dStatusReq
+      callbackUrl <- Utils.getBookingBapUri dStatusRes.booking
+      logDebug $ "BPP_STATUS_API_DEBUG: Built status request, callback URL: " <> show callbackUrl
       logDebug $ "BPP_STATUS_API_DEBUG: Status handler completed for booking: " <> dStatusRes.booking.id.getId
       fork "status received pushing ondc logs" do
         void $ pushLogs "status" (toJSON reqV2) dStatusRes.booking.providerId.getId "MOBILITY"

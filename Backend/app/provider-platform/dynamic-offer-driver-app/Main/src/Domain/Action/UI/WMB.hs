@@ -32,15 +32,21 @@ import Domain.Types.Alert
 import Domain.Types.Common
 import qualified Domain.Types.DriverInformation as DDI
 import Domain.Types.Extra.TransporterConfig
+import qualified Domain.Types.FleetBadge as Fields
 import qualified Domain.Types.FleetBadgeType as DFBT
 import Domain.Types.FleetConfig
 import Domain.Types.FleetDriverAssociation
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.MerchantPushNotification as Fields
 import Domain.Types.Person
 import Domain.Types.Route
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import Domain.Types.TripTransaction
+import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DVehCategory
+import qualified Domain.Types.VehicleRegistrationCertificate as Fields
+import qualified Domain.Types.VehicleRouteMapping as Fields
 import qualified Domain.Types.VehicleVariant as DVehVariant
 import Environment
 import Kernel.Beam.Functions as B
@@ -82,6 +88,7 @@ import qualified Storage.Queries.Vehicle as QV
 import qualified Storage.Queries.VehicleRegistrationCertificate as RCQuery
 import qualified Storage.Queries.VehicleRouteMapping as VRM
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as TN
 
 getWmbFleetBadges ::
@@ -550,11 +557,9 @@ postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
     unless (transporterConfig.requiresOnboardingInspection == Just True) $
       unless (transporterConfig.unifiedOnboardingFlagsRecompute == Just True) $
         Analytics.updateEnabledVerifiedStateWithAnalytics Nothing transporterConfig driverId True (Just True)
-  mbMerchantPN <- CPN.findMatchingMerchantPN merchantOperatingCityId "FLEET_CONSENT" Nothing Nothing driver.language Nothing
+  mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId DriverPush_Driver_FleetConsent Nothing Nothing driver.language Nothing
   whenJust mbMerchantPN $ \merchantPN -> do
-    let title = T.replace "{#fleetOwnerName#}" fleetOwner.firstName merchantPN.title
-    let body = T.replace "{#fleetOwnerName#}" fleetOwner.firstName merchantPN.body
-    TN.notifyDriver merchantOperatingCityId merchantPN.fcmNotificationType title body driver driver.deviceToken
+    TN.notifyDriver merchantOperatingCityId merchantPN.fcmNotificationType (TN.pushContentOfRow merchantPN [("fleetOwnerName", fleetOwner.firstName)]) driver driver.deviceToken
   pure Success
 
 driverRequestLockKey :: Text -> Text

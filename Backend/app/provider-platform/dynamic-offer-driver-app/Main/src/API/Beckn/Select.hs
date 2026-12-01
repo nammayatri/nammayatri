@@ -21,6 +21,8 @@ import qualified Beckn.Types.Core.Taxi.API.Select as Select
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified Domain.Action.Beckn.Select as DSelect
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.Quote as Fields
+import qualified Domain.Types.SearchRequest as Fields
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
@@ -41,6 +43,7 @@ import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.SearchRequest as QSR
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
+import qualified Tools.Fields as Fields
 import TransactionLogs.PushLogs
 
 type API =
@@ -61,6 +64,7 @@ select transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerB
   L.setOptionLocal TxnIdKey transactionId
   Utils.withTransactionIdLogTag transactionId $ do
     logTagInfo "SelectV2 API Flow" "Reached"
+    Utils.validateContextBapUri subscriber reqV2.selectReqContext
     dSelectReq' <- ACL.buildSelectReqV2 subscriber reqV2
     merchant <- QMerch.findById transporterId >>= fromMaybeM (MerchantNotFound transporterId.getId)
     city <- Utils.getContextCity reqV2.selectReqContext

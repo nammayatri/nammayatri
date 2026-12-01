@@ -25,6 +25,7 @@ upsert cancellationReason = do
         [ Se.Set BeamBCR.bookingId (getId cancellationReason.bookingId),
           Se.Set BeamBCR.rideId (getId <$> cancellationReason.rideId),
           Se.Set BeamBCR.source cancellationReason.source,
+          Se.Set BeamBCR.faultParty cancellationReason.faultParty,
           Se.Set BeamBCR.reasonCode cancellationReason.reasonCode,
           Se.Set BeamBCR.reasonStage cancellationReason.reasonStage,
           Se.Set BeamBCR.additionalInfo cancellationReason.additionalInfo
@@ -43,4 +44,4 @@ countCancelledBookingsByBookingIds bookingIds cancellationSource = do
             (\BeamBCR.BookingCancellationReasonT {..} -> bookingId `B.in_` (B.val_ . getId <$> bookingIds) B.&&. (source B.==. B.val_ cancellationSource))
             do
               B.all_ (BeamCommon.bookingCancellationReason BeamCommon.atlasDB)
-  pure $ either (const 0) (\r -> if null r then 0 else head r) res
+  pure $ either (const 0) (fromMaybe 0 . listToMaybe) res

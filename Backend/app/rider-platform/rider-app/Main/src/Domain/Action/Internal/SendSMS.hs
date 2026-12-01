@@ -20,9 +20,12 @@ module Domain.Action.Internal.SendSMS
 where
 
 import qualified Data.Text as T
+import qualified Domain.Types.Merchant as Fields
+import qualified Domain.Types.MerchantMessage as Fields
 import Environment
 import Kernel.Prelude
 import Kernel.Sms.Config (useFakeSms)
+import qualified Kernel.Sms.Config as Fields
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -58,6 +61,6 @@ sendSMS apiKey merchantShortIdText city req = do
       generateOtp = generateOTPCode
       useFakeOtp = show <$> useFakeSms smsCfg
       sendSms msg phone sender templateId msgType =
-        Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq msg phone sender templateId msgType) >>= Sms.checkSmsResult
+        Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq (Sms.prebuiltSmsBody msg) phone sender templateId msgType) >>= Sms.checkSmsResult
 
   Shared.sendSMS lookupTemplate generateOtp useFakeOtp sendSms req

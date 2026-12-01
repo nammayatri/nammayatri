@@ -4,7 +4,6 @@ module SharedLogic.SharedCab.Session
     applyQueuedRoute,
     endRoute,
     pause,
-    resume,
     getSession,
     getSessionFresh,
     readSession,
@@ -16,7 +15,6 @@ module SharedLogic.SharedCab.Session
     activeSessionsOnRoute,
     liveSessionsInCity,
     setWalkupCount,
-    markCabFull,
     expire,
     dropStrandedRider,
   )
@@ -53,6 +51,7 @@ import qualified SharedLogic.SharedCab.TripClient as TripClient
 import qualified Storage.Queries.FRFSTicket as QTicket
 import qualified Storage.Queries.FRFSTicketBooking as QBooking
 import Tools.Error (SharedCabSessionError (..))
+import qualified Tools.Fields as Fields
 
 data CabDriverInfo = CabDriverInfo {driverName :: Maybe Text, vehicleModel :: Maybe Text}
   deriving (Show, Eq, Generic, ToJSON, FromJSON)
@@ -180,7 +179,7 @@ saveSession old new = shared $ do
 -- driver-app's row on the session anyway.
 expireDriverTrip :: TripClientFlow m r => Session -> m ()
 expireDriverTrip s =
-  withTryCatch "sharedCab:expireDriverTrip" (TripClient.expireTrip s.merchantId s.vehicleTripId)
+  withTryCatch "sharedCab:expireDriverTrip" (Booking.tripEarnings s.vehicleTripId >>= TripClient.expireTrip s.merchantId s.vehicleTripId)
     >>= either (\e -> logError $ "sharedCab: couldn't expire driver-app trip " <> s.vehicleTripId <> " of " <> s.vehicleNumber <> ": " <> show e) pure
 
 switchTo :: (SessionFlow m r c, MonadMask m) => Text -> Text -> Session -> m Session
@@ -249,17 +248,20 @@ applyQueuedRoute plate = withPlateLock plate $ do
       if null onBoard then generateGUIDText >>= \tripId -> True <$ switchTo tripId queued s else pure False
     _ -> pure False
 
-endRoute :: Text -> Text -> Bool -> EndRouteAction -> Environment.Flow Session
+endRoute :: Text -> Text -> Bool -> EndRouteAction -> Environment.Flow (Maybe HighPrecMoney, Session)
 endRoute driver plate forced action = withPlateLock plate $ do
   s <- readSession plate >>= liftSession . ownedSession driver
   onBoard <- ridersOnBoard plate
-  unless (forced || null onBoard) $ throwError (RidersOnBoard (length onBoard))
-  case action of
+  -- Riders aboard: only a forced return trip takes them along; ending the run is refused, the driver drops each one first.
+  let returning = case action of StartReturn _ -> True; _ -> False
+  unless (null onBoard || (forced && returning)) $ throwError (RidersOnBoard (length onBoard))
+  next <- case action of
     StartReturn tripId -> do
       returnRoute <- liftSession (returnRouteOf s.routeCode)
       s' <- switchTo tripId returnRoute s
       s' <$ mapM_ (Notify.notifyRouteChange returnRoute) onBoard
     _ -> finish s
+  (,next) <$> Booking.tripEarnings s.vehicleTripId
 
 -- | The silent cab's run ends here, not by the driver: driver-app hears of it after the plate lock.
 expire :: (SessionFlow m r c, MonadMask m, TripClientFlow m r) => Text -> m Session
@@ -278,16 +280,6 @@ pause plate reason = withPlateLock plate $ do
   s <- liftSession $ maybe (Left SessionNotFound) (pauseSession reason) prior
   saveSession prior s
 
-resume :: Text -> Text -> Environment.Flow Session
-resume driver plate = do
-  resumed <- withPlateLock plate $ do
-    prior <- readSession plate
-    owned <- liftSession $ ownedSession driver prior
-    requireSharedCabEnabled owned.merchantOperatingCityId
-    s <- liftSession $ resumeSession owned
-    saveSession prior s
-  resumed <$ ensureExpiryJob resumed.merchantId resumed.merchantOperatingCityId
-
 setWalkupCount :: Text -> Text -> Int -> Int -> Environment.Flow Session
 setWalkupCount driver plate expectedVersion count = withPlateLock plate $ do
   prior <- readSession plate
@@ -296,18 +288,6 @@ setWalkupCount driver plate expectedVersion count = withPlateLock plate $ do
   s' <- liftSession $ setWalkup expectedVersion count s
   held <- Seats.setWalkups s count
   saveSession prior s' {walkupCount = held}
-
--- | Cab full: `releaseUnboarded` (the unboarded allocations going) runs under the plate lock, then walk-ups take every seat left,
--- so no claim lands in between. Its result comes back for the caller to send the releases' effects outside the lock.
-markCabFull :: Text -> Text -> Environment.Flow a -> Environment.Flow (Session, a)
-markCabFull driver plate releaseUnboarded = do
-  (full, released) <- withPlateLock plate $ do
-    prior <- readSession plate
-    s <- liftSession $ ownedSession driver prior
-    released <- releaseUnboarded
-    held <- Seats.setWalkups s s.capacity
-    (,released) <$> saveSession prior (fillCab held s)
-  pure (full, released)
 
 -- | End a rider `finish` couldn't drop. Plate lock serialises with `finish` and re-open; plate -> booking lock order.
 dropStrandedRider :: (TripClientFlow m r, MonadMask m) => DFRFSTicketBooking.FRFSTicketBooking -> m Bool

@@ -24,6 +24,7 @@ import qualified Storage.Beam.SearchRequestForDriver as BeamSRFD
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Storage.Queries.OrphanInstances.SearchRequestForDriver ()
 import qualified Storage.Queries.Person as QP
+import qualified Tools.Fields as Fields
 
 -- Extra code goes here --
 
@@ -147,6 +148,17 @@ findByDriverAndSearchTryId (Id driverId) (Id searchTryId) =
             <> [Se.Is BeamSRFD.status $ Se.Eq Domain.Active]
             <> [Se.Is BeamSRFD.driverId $ Se.Eq driverId]
         )
+    ]
+
+-- | Every row this driver got for the search try, whatever its status. A driver who rejected or
+-- passed the popup has only an Inactive row, but the request was still sent to them.
+findAllByDriverAndSearchTryId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Id SearchTry -> m [SearchRequestForDriver]
+findAllByDriverAndSearchTryId (Id driverId) (Id searchTryId) =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is BeamSRFD.searchTryId $ Se.Eq searchTryId,
+          Se.Is BeamSRFD.driverId $ Se.Eq driverId
+        ]
     ]
 
 deleteByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, HedisFlow m r) => Id Person -> m ()

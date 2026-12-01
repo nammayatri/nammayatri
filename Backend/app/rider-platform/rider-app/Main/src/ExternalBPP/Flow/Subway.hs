@@ -13,6 +13,7 @@ import qualified Domain.Types.FRFSSearch as DFRFSSearch
 import Domain.Types.IntegratedBPPConfig
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.Route as Fields
 import Domain.Utils (mapConcurrently)
 import qualified ExternalBPP.ExternalAPI.CallAPI as CallAPI
 import qualified ExternalBPP.Flow.Fare as Fare
@@ -25,6 +26,7 @@ import Kernel.Utils.Common
 import qualified Lib.JourneyModule.Utils as JMU
 import SharedLogic.FRFSUtils
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics.BAPMetrics as Metrics
 
 crisViaRoutesSearch :: (CoreMetrics m, CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r, ServiceFlow m r, Metrics.HasBAPMetrics m r, HasShortDurationRetryCfg r c, HasMasterCloudForwarder r, Forkable m) => Merchant -> MerchantOperatingCity -> IntegratedBPPConfig -> BecknConfig -> Maybe BaseUrl -> Maybe Text -> DFRFSSearch.FRFSSearch -> [[FRFSRouteDetails]] -> [Spec.ServiceTierType] -> [DFRFSQuote.FRFSQuoteType] -> Bool -> Maybe Text -> m DOnSearch
@@ -143,12 +145,13 @@ buildCrisViaRouteQuotes merchant merchantOperatingCity integratedBPPConfig searc
       perSegment <- forM (zip stopPath (drop 1 stopPath)) $ \(fromCode, toCode) -> do
         routeCodes <- JMU.getRouteCodesFromTo fromCode toCode integratedBPPConfig
         when (null routeCodes) $
-          logInfo $ "CRIS path " <> show stopPath <> " not servable for search " <> searchReq.id.getId <> ": no route between " <> fromCode <> " and " <> toCode
+          logInfo $ "CRIS path " <> show stopPath <> " for search " <> searchReq.id.getId <> ": no route between " <> fromCode <> " and " <> toCode <> ", treating as walk"
         return (CrisSegment fromCode toCode <$> listToMaybe routeCodes)
-      return (collapseSameRoute <$> sequence perSegment)
+      let segments = collapseSameRoute (catMaybes perSegment)
+      return $ if null segments then Nothing else Just segments
 
     collapseSameRoute (leg : nextLeg : rest)
-      | leg.routeCode == nextLeg.routeCode = collapseSameRoute (CrisSegment leg.fromStopCode nextLeg.toStopCode leg.routeCode : rest)
+      | leg.routeCode == nextLeg.routeCode && leg.toStopCode == nextLeg.fromStopCode = collapseSameRoute (CrisSegment leg.fromStopCode nextLeg.toStopCode leg.routeCode : rest)
       | otherwise = leg : collapseSameRoute (nextLeg : rest)
     collapseSameRoute segments = segments
 

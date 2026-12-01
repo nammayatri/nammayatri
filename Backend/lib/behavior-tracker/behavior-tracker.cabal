@@ -1,12 +1,12 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.35.2.
+-- This file has been generated from package.yaml by hpack version 0.38.3.
 --
 -- see: https://github.com/sol/hpack
 
 name:           behavior-tracker
 version:        0.1.0.0
-description:    Behavior tracking library - records entity actions and builds behavior snapshots using sliding window counters
+description:    Behavior tracking library — city bt: SWC counters/snapshots plus campaign-scoped ij:bm: counters (Incentive Journey)
 homepage:       https://github.com/nammayatri/nammayatri#readme
 bug-reports:    https://github.com/nammayatri/nammayatri/issues
 author:         nammayatri
@@ -27,7 +27,15 @@ flag Local
 library
   exposed-modules:
       Lib.BehaviorTracker.Accumulator
+      Lib.BehaviorTracker.ActionTypes
       Lib.BehaviorTracker.BlockTracker
+      Lib.BehaviorTracker.CampaignCancel
+      Lib.BehaviorTracker.CampaignCounters
+      Lib.BehaviorTracker.CampaignNames
+      Lib.BehaviorTracker.CampaignOnline
+      Lib.BehaviorTracker.CampaignQuote
+      Lib.BehaviorTracker.EventsWindow
+      Lib.BehaviorTracker.EventsWindowSettings
       Lib.BehaviorTracker.Recorder
       Lib.BehaviorTracker.Snapshot
       Lib.BehaviorTracker.Types
@@ -69,17 +77,17 @@ library
       BlockArguments
       TypeSynonymInstances
       UndecidableInstances
-  ghc-options: -fwrite-ide-info -hiedir=.hie -fplugin=RecordDotPreprocessor -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields
   build-depends:
       aeson
     , base >=4.7 && <5
     , containers
     , data-default-class
     , euler-hs
+    , hedis
     , mobility-core
     , openapi3
-    , record-dot-preprocessor
-    , record-hasfield
     , text
     , time
   default-language: Haskell2010

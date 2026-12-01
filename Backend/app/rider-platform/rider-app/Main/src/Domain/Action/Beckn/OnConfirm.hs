@@ -56,6 +56,7 @@ import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingExtra as QRBE
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.Metrics (HasBAPMetrics)
 import qualified Tools.Notifications as Notify
 import qualified Tools.SMS as Sms
@@ -77,7 +78,10 @@ data BPPInvoiceProviderInfo = BPPInvoiceProviderInfo
     supplierAddress :: Maybe Text,
     supplierGSTIN :: Maybe Text,
     supplierTaxNo :: Maybe Text,
-    supplierId :: Maybe Text
+    supplierId :: Maybe Text,
+    issuedByGstin :: Maybe Text,
+    issuedByTaxNo :: Maybe Text,
+    issuedByLogoUrl :: Maybe Text
   }
 
 bppInvoiceProviderInfoToFields :: BPPInvoiceProviderInfo -> QRBE.BPPInvoiceProviderFields
@@ -90,7 +94,10 @@ bppInvoiceProviderInfoToFields info =
       supplierAddress = info.supplierAddress,
       supplierGSTIN = info.supplierGSTIN,
       supplierTaxNo = info.supplierTaxNo,
-      supplierId = info.supplierId
+      supplierId = info.supplierId,
+      issuedByGstin = info.issuedByGstin,
+      issuedByTaxNo = info.issuedByTaxNo,
+      issuedByLogoUrl = info.issuedByLogoUrl
     }
 
 data BookingConfirmedInfo = BookingConfirmedInfo
@@ -126,6 +133,7 @@ data RideAssignedInfo = RideAssignedInfo
     isTierUpgrade :: Bool,
     assignedServiceTierName :: Maybe Text,
     betterDriverAbortRadiusMeters :: Maybe Meters,
+    driverCallIdentity :: Maybe Text,
     bppInvoiceProviderInfo :: BPPInvoiceProviderInfo
   }
 
@@ -177,7 +185,7 @@ onConfirm (ValidatedBookingConfirmed ValidatedBookingConfirmedReq {..}) = do
             mobileNumber <- mapM decrypt customer.mobileNumber >>= fromMaybeM (PersonFieldNotPresent "mobileNumber")
             let countryCode = fromMaybe "+91" customer.mobileCountryCode
             let phoneNumber = countryCode <> mobileNumber
-            buildSmsReq <- MessageBuilder.buildBookingOtpSmsForCategory merchantOperatingCityId booking otp
+            buildSmsReq <- MessageBuilder.buildBookingOtpSmsForCategory merchantOperatingCityId customer.language booking otp
             Sms.sendSMS booking.merchantId merchantOperatingCityId (buildSmsReq phoneNumber) >>= Sms.checkSmsResult
           else do
             logInfo "Merchant not configured to send dashboard sms"

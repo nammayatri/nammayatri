@@ -48,12 +48,14 @@ import Kernel.Types.Id (Id, cast)
 import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
 import Lib.SessionizerMetrics.Types.Event
+import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import SharedLogic.Payment as SPayment
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QB
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.Ride as QRide
+import qualified Tools.Fields as Fields
 import Tools.Metrics (HasBAPMetrics)
 
 data DOnStatusReq = DOnStatusReq
@@ -225,7 +227,7 @@ onStatus req = withDynamicLogLevel "rider-onstatus-domain" $ do
       where
         bookingNewStatus = DB.AWAITING_REASSIGNMENT
         rideNewStatus = DRide.CANCELLED
-        updateReallocatedRide newRide = newRide{status = rideNewStatus}
+        updateReallocatedRide newRide = newRide{DRide.status = rideNewStatus}
 
 validateRequest ::
   ( MonadFlow m,
@@ -364,6 +366,8 @@ buildNewRide mbMerchant booking DCommon.BookingDetails {..} = do
       isInsured = booking.isInsured
       insuredAmount = booking.insuredAmount
       cancellationChargesOnCancel = Nothing
+      cancellationPaymentCharge = Nothing
+      cancellationPaymentChargeTaxBreakup = Nothing
       pickupEtaLogicVersion = Nothing
       commission = booking.commission
       paymentCharge = booking.paymentCharge
@@ -378,7 +382,7 @@ buildNewRide mbMerchant booking DCommon.BookingDetails {..} = do
         DB.MeterRideDetails _ -> True
         _ -> False
       enableOtpLessRide = Just $ isMeterRide || fromMaybe False (mbSafetySettings >>= (.enableOtpLessRide))
-  pure $ DRide.Ride {driverMobileNumber = Nothing, cloudType = cloudType, isTierUpgrade = Just isTierUpgrade, assignedServiceTierName = assignedServiceTierName, enableOtpLessRide = enableOtpLessRide, rideTags = Nothing, ..}
+  pure $ DRide.Ride {driverMobileNumber = Nothing, cloudType = cloudType, isTierUpgrade = Just isTierUpgrade, assignedServiceTierName = assignedServiceTierName, enableOtpLessRide = enableOtpLessRide, rideTags = Nothing, collectedFare = Nothing, collectedFareAt = Nothing, collectedFareTollPendingConfirmation = Nothing, ..}
 
 mkBookingCancellationReason ::
   (MonadFlow m) =>
@@ -399,6 +403,7 @@ mkBookingCancellationReason booking mbRideId cancellationSource = do
         reasonStage = Nothing,
         additionalInfo = Nothing,
         driverCancellationLocation = Nothing,
+        faultParty = Nothing,
         driverDistToPickup = Nothing,
         riderId = Just booking.riderId,
         createdAt = now,

@@ -60,10 +60,13 @@ where
 
 import qualified Data.List as DL
 import qualified Data.Map as Map
+import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.DriverPanCard as DPanCard
 import Domain.Types.Extra.Plan (ServiceNames (..))
 import "beckn-spec" Domain.Types.Invoice (InvoiceType (..), IssuedToType)
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Plan as Fields
+import qualified Domain.Types.Ride as Fields
 import qualified Domain.Types.SubscriptionPurchase as DSP
 import qualified Domain.Types.VehicleCategory as DVC
 import Kernel.External.Encryption (EncFlow, decrypt)
@@ -94,6 +97,7 @@ import qualified Storage.Queries.Plan as QPlan
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SubscriptionPurchase as QSP
 import qualified Storage.Queries.SubscriptionPurchaseExtra as QSPE
+import qualified Tools.Fields as Fields
 
 -- | Optional parameters for creating a finance invoice during prepaid balance credit
 data InvoiceCreationParams = InvoiceCreationParams
@@ -107,7 +111,9 @@ data InvoiceCreationParams = InvoiceCreationParams
     issuedByAddress :: Maybe Text,
     gstinOfParty :: Maybe Text,
     merchantGstin :: Maybe Text,
-    merchantShortId :: Text
+    merchantShortId :: Text,
+    supplierName :: Maybe Text,
+    supplierAddress :: Maybe Text
   }
   deriving (Show)
 
@@ -541,7 +547,8 @@ createPrepaidHold counterpartyType ownerId amount currency merchantId merchantOp
                       metadata = metadata,
                       merchantId = merchantId,
                       merchantOperatingCityId = merchantOperatingCityId,
-                      settlementStatus = Nothing
+                      settlementStatus = Nothing,
+                      isOnline = Nothing
                     }
               pure $ fmap (const ()) res
           Just _ -> do
@@ -563,7 +570,8 @@ createPrepaidHold counterpartyType ownerId amount currency merchantId merchantOp
                       metadata = metadata,
                       merchantId = merchantId,
                       merchantOperatingCityId = merchantOperatingCityId,
-                      settlementStatus = Nothing
+                      settlementStatus = Nothing,
+                      isOnline = Nothing
                     }
             entryRes <- createEntry entryInput
             case entryRes of
@@ -768,7 +776,8 @@ creditPrepaidBalance counterpartyType ownerId creditAmount paidAmount mbTdsRate 
                         metadata = metadata,
                         merchantId = merchantId,
                         merchantOperatingCityId = merchantOperatingCityId,
-                        settlementStatus = Nothing
+                        settlementStatus = Nothing,
+                        isOnline = Nothing
                       }
               result <- createEntryWithBalanceUpdate creditEntry
               pure $ either (const Nothing) (Just . (.id)) result
@@ -795,8 +804,8 @@ creditPrepaidBalance counterpartyType ownerId creditAmount paidAmount mbTdsRate 
                     issuedById = invoiceParams.issuedById,
                     issuedByName = invoiceParams.issuedByName,
                     issuedByAddress = invoiceParams.issuedByAddress,
-                    supplierName = Nothing,
-                    supplierAddress = Nothing,
+                    supplierName = invoiceParams.supplierName,
+                    supplierAddress = invoiceParams.supplierAddress,
                     supplierGSTIN = invoiceParams.merchantGstin,
                     supplierTaxNo = Nothing,
                     supplierId = Nothing,
@@ -907,11 +916,15 @@ debitPrepaidBalance counterpartyType ownerId finalFare revenueAmount currency me
         Left err -> pure $ Left err
         Right _ -> do
           let ctxPlain = withoutAttribution $ mkPrepaidCtx counterpartyType ownerId currency merchantId merchantOperatingCityId referenceId
-          when (revenueAmount > 0) $
-            void $
-              postLeg "rideRevenueRecognition" $
-                FinanceM.runFinance ctxPlain $
-                  transferWithEntryType Lib.Finance.Domain.Types.LedgerEntry.Revenue Nothing SellerLiability SellerRevenue revenueAmount subscriptionRideReferenceType Nothing
+          when (revenueAmount > 0) $ do
+            -- One revenue entry per booking: the hold settlement above is a no-op on a retried
+            -- end-ride job, but this entry would otherwise be recognised a second time.
+            alreadyRecognised <- any (\existing -> existing.status == SETTLED) <$> getEntriesByReference subscriptionRideReferenceType referenceId
+            unless alreadyRecognised $
+              void $
+                postLeg "rideRevenueRecognition" $
+                  FinanceM.runFinance ctxPlain $
+                    transferWithEntryType Lib.Finance.Domain.Types.LedgerEntry.Revenue Nothing SellerLiability SellerRevenue revenueAmount subscriptionRideReferenceType Nothing
           mbBal <- getBalance ownerAccount.id
           pure $ maybe (Left $ LedgerError AccountMismatch "Balance not found") Right mbBal
     (Left err, _, _) -> pure $ Left err
@@ -972,7 +985,8 @@ debitPrepaidBalanceDirect counterpartyType ownerId debitAmount revenueAmount cur
                           metadata = mbMetadata,
                           merchantId = merchantId,
                           merchantOperatingCityId = merchantOperatingCityId,
-                          settlementStatus = Nothing
+                          settlementStatus = Nothing,
+                          isOnline = Nothing
                         }
                 void $ createEntryWithBalanceUpdate debitEntry
           when (revenueAmount > 0) $
@@ -1235,7 +1249,8 @@ handleSubscriptionExpiry stalePurchase = do
                         metadata = Nothing,
                         merchantId = merchantId,
                         merchantOperatingCityId = merchantOperatingCityId,
-                        settlementStatus = Nothing
+                        settlementStatus = Nothing,
+                        isOnline = Nothing
                       }
               void $ createEntryWithBalanceUpdate creditTransferEntry
         _ -> do

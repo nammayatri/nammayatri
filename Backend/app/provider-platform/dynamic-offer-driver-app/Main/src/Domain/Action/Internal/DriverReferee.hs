@@ -20,15 +20,20 @@ import Data.Time (utctDay)
 import qualified Domain.Action.UI.Payout as DAP
 import qualified Domain.Types.DailyStats as DDS
 import qualified Domain.Types.DailyStats as DS
+import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.DriverReferral as Domain
 import qualified Domain.Types.DriverStats as DS
 import Domain.Types.Merchant (Merchant)
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.MerchantPushNotification as Fields
+import qualified Domain.Types.PayoutConfig as Fields
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RefereeLink as DRL
 import qualified Domain.Types.Ride as DR
 import qualified Domain.Types.RiderDetails as DRD
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
+import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as VC
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (encrypt, getDbHash)
@@ -57,6 +62,7 @@ import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.RideExtra as QRide
 import qualified Storage.Queries.RiderDetails as QRD
 import qualified Storage.Queries.Vehicle as QVeh
+import qualified Tools.Fields as Fields
 import Tools.Notifications
 import Tools.Utils
 
@@ -165,6 +171,9 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
             customerTotalRatings = Nothing,
             customerGender = Nothing,
             cancellationDues = 0.0,
+            cancellationDuesTaxBreakup = Nothing,
+            cancellationDuesCommission = Nothing,
+            cancellationDuesCommissionTaxBreakup = Nothing,
             cancellationDuesPaid = 0.0,
             noOfTimesCanellationDuesPaid = 0,
             noOfTimesWaiveOffUsed = 0,
@@ -199,9 +208,9 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
         Nothing -> do
           riderDetails <- mkRiderDetailsObj driverReferralLinkage.driverId currency flagReason merchOpCityId
           QRD.create riderDetails
-      mbMerchantPN <- CPN.findMatchingMerchantPN driver.merchantOperatingCityId "REFERRAL_FLOW" Nothing Nothing driver.language Nothing
+      mbMerchantPN <- CPN.findMatchingMerchantPNByKey driver.merchantOperatingCityId DriverPush_Driver_Referral Nothing Nothing driver.language Nothing
       whenJust mbMerchantPN $ \merchantPN -> do
-        let entityData = NotifReq {entityId = driver.id.getId, title = merchantPN.title, message = merchantPN.body}
+        let entityData = mkNotifReq driver.id.getId (pushContentOfRow merchantPN [])
         notifyDriverOnEvents driver.merchantOperatingCityId driver.id driver.deviceToken entityData merchantPN.fcmNotificationType
 
     updateReferralStats driverId driverStats transporterConfig merchOpCityId checkLastActiveRideValidity = do

@@ -22,8 +22,11 @@ import qualified Domain.Types as DTC
 import qualified Domain.Types.Booking as DB
 import qualified Domain.Types.CallStatus as SCS
 import qualified Domain.Types.Common as DInfo
+import qualified Domain.Types.DriverInformation as Fields
 import Domain.Types.Merchant
+import qualified Domain.Types.MerchantMessage as Fields
 import Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.MerchantPushNotification as Fields
 import qualified Domain.Types.Overlay as DOverlay
 import Domain.Types.Person
 import Domain.Types.RideRelatedNotificationConfig
@@ -32,7 +35,7 @@ import Kernel.External.Call.Interface.Types
 import Kernel.External.Encryption (decrypt)
 import Kernel.External.Types (Language (..), SchedulerFlow)
 import Kernel.Prelude
-import Kernel.Sms.Config (SmsConfig)
+import Kernel.Sms.Config (SmsConfig (..))
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import Kernel.Types.Error
@@ -52,6 +55,7 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.Person as QPerson
 import Tools.Call
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.Notifications
 import qualified Tools.SMS as Sms
 
@@ -172,19 +176,15 @@ sendCommunicationToDriver SendCommunicationToDriverReq {..} = do
     SMS -> do
       smsCfg <- asks (.smsCfg)
       messageKey <- A.decode (A.encode notificationKey) & fromMaybeM (InvalidRequest "Invalid message key for SMS")
-      merchantMessage <- CMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCityId messageKey Nothing Nothing >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId notificationKey)
+      merchantMessage <- CMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCityId messageKey driver.language Nothing Nothing >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId notificationKey)
       let sender = fromMaybe smsCfg.sender merchantMessage.senderHeader
           (_, messageBody) = messageTransformer ("", merchantMessage.message)
-      Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq messageBody phoneNumber sender merchantMessage.templateId merchantMessage.messageType) >>= Sms.checkSmsResult
+      Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq (Sms.prebuiltSmsBody messageBody) phoneNumber sender merchantMessage.templateId merchantMessage.messageType) >>= Sms.checkSmsResult
     _ -> pure () -- WHATSAPP or Other Notifications can be implemented here
   where
     generateReq notifTitle notifBody = do
       let (title, message) = messageTransformer (notifTitle, notifBody)
-      NotifReq
-        { title = title,
-          message = message,
-          entityId = fromMaybe driverId.getId entityId
-        }
+      mkNotifReq (fromMaybe driverId.getId entityId) (prebuiltPushContent title message)
 
     buildCallStatus callStatusId exotelResponse = do
       now <- getCurrentTime

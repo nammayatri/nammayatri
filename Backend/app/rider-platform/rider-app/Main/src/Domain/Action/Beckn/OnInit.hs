@@ -33,10 +33,12 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Safety.Domain.Types.Common as SafetyCommon
+import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
 import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.Person as SLP
+import SharedLogic.Utils (generateTwillioCallerIdentity)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
@@ -44,6 +46,7 @@ import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRideB
 import qualified Storage.Queries.Person as QP
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
 import Tools.Notifications
 
@@ -84,6 +87,7 @@ data OnInitRes = OnInitRes
     city :: Context.City,
     nightSafetyCheck :: Bool,
     consentToShareMobileNumber :: Maybe Bool,
+    riderCallIdentity :: Maybe Text,
     isValueAddNP :: Bool,
     enableFrequentLocationUpdates :: Bool,
     paymentId :: Maybe Text,
@@ -177,6 +181,7 @@ onInit req = do
               if fromMaybe False riderConfig.enableShareNumberWithDriver
                 then Just (fromMaybe False safetySettings.consentToShareMobileNumber)
                 else Nothing,
+            riderCallIdentity = if fromMaybe False riderConfig.enablePersonCallIdentity then Just (generateTwillioCallerIdentity person.id) else Nothing,
             enableFrequentLocationUpdates = checkSafetySettingConstraint (convertToPersonRideShareOptions <$> safetySettings.aggregatedRideShareSetting) riderConfig now,
             paymentId = req.paymentId,
             enableOtpLessRide = isBookingMeterRide booking.bookingDetails || fromMaybe False safetySettings.enableOtpLessRide,
@@ -275,6 +280,7 @@ buildOnInitResFromBooking bookingId = do
           if fromMaybe False riderConfig.enableShareNumberWithDriver
             then Just (fromMaybe False safetySettings.consentToShareMobileNumber)
             else Nothing,
+        riderCallIdentity = if fromMaybe False riderConfig.enablePersonCallIdentity then Just (generateTwillioCallerIdentity person.id) else Nothing,
         isValueAddNP,
         enableFrequentLocationUpdates = checkSafetySettingConstraint (convertToPersonRideShareOptions <$> safetySettings.aggregatedRideShareSetting) riderConfig now,
         paymentId = Nothing,

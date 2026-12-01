@@ -14,12 +14,14 @@ import qualified Tools.Beam.UtilsTH
 data Faq = Faq
   { answer :: Kernel.Prelude.Text,
     category :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    displayOrder :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     faqGroupId :: Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id Domain.Types.Faq.Faq,
     language :: Kernel.External.Types.Language,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
     question :: Kernel.Prelude.Text,
+    subCategory :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }

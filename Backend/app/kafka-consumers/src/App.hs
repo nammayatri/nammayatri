@@ -37,11 +37,13 @@ import Kernel.Utils.Dhall (readDhallConfigDefault)
 import qualified Kernel.Utils.FlowLogging as L
 import qualified Kernel.Utils.Servant.Server as Server
 import Kernel.Utils.Shutdown
+import qualified Lib.IncentiveJourney.BehaviorMetric as BM
 import Lib.Scheduler.InMemManagement (inMemManagementApp)
 import Network.Wai.Handler.Warp
 import qualified Processor.BroadcastMessage.Processor as BMProcessor
 import qualified Processor.FleetAnalytics.Realtime as FleetAnalyticsProcessor
 import qualified Processor.FleetCommunication.Processor as FCProcessor
+import qualified Processor.IncentiveJourney.BehaviorTick as IJBehaviorTick
 import qualified Processor.LocationUpdate.Processor as LCProcessor
 import qualified Processor.LocationUpdate.Types as LU
 import qualified Processor.RideEvents.Processor as RideEventsProcessor
@@ -77,8 +79,7 @@ startConsumer appCfg appEnv = do
             ( ConnectionConfigRider
                 { esqDBCfg = appCfg.esqDBCfg,
                   esqDBReplicaCfg = appCfg.esqDBReplicaCfg,
-                  hedisClusterCfg = appCfg.hedisClusterCfg,
-                  hedisSecondaryClusterCfg = appCfg.hedisSecondaryClusterCfg
+                  hedisClusterCfgs = appCfg.hedisClusterCfgs
                 }
             )
             appCfg.kvConfigUpdateFrequency
@@ -116,9 +117,13 @@ startKafkaTransport flowRt appEnv = do
       kc <- KafkaFlow.newFleetAnalyticsKafkaConsumer appEnv
       KafkaFlow.runPerEventCommit flowRt appEnv kc FleetAnalyticsProcessor.processFleetAnalytics
     RIDE_EVENTS_CONSUMER -> do
-      kc <- KafkaFlow.newKafkaConsumer appEnv
-      KafkaFlow.runPerEvent flowRt appEnv kc $ \event _key ->
+      kc <- KafkaFlow.newRideEventsKafkaConsumer appEnv
+      KafkaFlow.runPerEventCommitWithRetry 5 flowRt appEnv kc $ \event _key ->
         RideEventsProcessor.processRideEnded event
+    IJ_BEHAVIOR_TICK_CONSUMER -> do
+      kc <- KafkaFlow.newKafkaConsumer appEnv
+      KafkaFlow.runPerEvent flowRt appEnv kc $ \(tick :: BM.BehaviorMetricTick) _key ->
+        IJBehaviorTick.handleBehaviorMetricTick tick
     BROADCAST_MESSAGE -> do
       kc <- KafkaFlow.newKafkaConsumer appEnv
       KafkaFlow.runPerEvent flowRt appEnv kc BMProcessor.broadcastMessage
@@ -146,6 +151,8 @@ startRedisStreamTransport flowRt appEnv = do
   case appEnv.consumerType of
     RIDE_EVENTS_CONSUMER ->
       RSFlow.run flowRt appEnv cfg instanceName RideEventsProcessor.processRideEnded
+    IJ_BEHAVIOR_TICK_CONSUMER ->
+      RSFlow.run flowRt appEnv cfg instanceName IJBehaviorTick.handleBehaviorMetricTick
     BROADCAST_MESSAGE ->
       RSFlow.run flowRt appEnv cfg instanceName $ \BroadcastEntry {messageDict, driverId} ->
         BMProcessor.broadcastMessage messageDict driverId
@@ -194,8 +201,7 @@ runDriverHealthcheck appCfg appEnv = do
           ( ConnectionConfigRider
               { esqDBCfg = appCfg.esqDBCfg,
                 esqDBReplicaCfg = appCfg.esqDBReplicaCfg,
-                hedisClusterCfg = appCfg.hedisClusterCfg,
-                hedisSecondaryClusterCfg = appCfg.hedisSecondaryClusterCfg
+                hedisClusterCfgs = appCfg.hedisClusterCfgs
               }
           )
           appCfg.kvConfigUpdateFrequency

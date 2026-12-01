@@ -50,6 +50,8 @@ createMany = traverse_ create
 upsert :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Vehicle -> m ()
 upsert a@Vehicle {..} = do
   res <- findOneWithKV [Se.Is BeamV.registrationNo $ Se.Eq a.registrationNo]
+  -- When the RC carries no luggage capacity, the stored one stays.
+  let effectiveLuggageCapacity = luggageCapacity <|> (res >>= (.luggageCapacity))
   if isJust res
     then
       updateOneWithKV
@@ -63,7 +65,7 @@ upsert a@Vehicle {..} = do
           Se.Set BeamV.energyType energyType,
           Se.Set BeamV.registrationCategory registrationCategory,
           Se.Set BeamV.vehicleClass vehicleClass,
-          Se.Set BeamV.luggageCapacity luggageCapacity,
+          Se.Set BeamV.luggageCapacity effectiveLuggageCapacity,
           Se.Set BeamV.airConditioned airConditioned,
           Se.Set BeamV.vehicleRating vehicleRating,
           Se.Set BeamV.selectedServiceTiers selectedServiceTiers,
@@ -83,7 +85,7 @@ upsert a@Vehicle {..} = do
         LTSSync.mYManufacturing = LTSSync.Set mYManufacturing,
         LTSSync.vehicleTags = LTSSync.Set vehicleTags,
         LTSSync.airConditioned = LTSSync.Set airConditioned,
-        LTSSync.luggageCapacity = LTSSync.Set luggageCapacity,
+        LTSSync.luggageCapacity = LTSSync.Set effectiveLuggageCapacity,
         LTSSync.vehicleRating = LTSSync.Set vehicleRating
       }
 
@@ -116,8 +118,10 @@ updateVariantAndServiceTiers variant selectedServiceTiers category driverId = do
         LTSSync.selectedServiceTiers = LTSSync.Set selectedServiceTiers
       }
 
-deleteById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m ()
-deleteById (Id driverId) = deleteWithKV [Se.Is BeamV.driverId (Se.Eq driverId)]
+deleteById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Id Person -> m ()
+deleteById driverId = do
+  LTSSync.deleteDriverPoolDataFromLTS (cast driverId)
+  deleteWithKV [Se.Is BeamV.driverId (Se.Eq driverId.getId)]
 
 findByAnyOf :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Text -> Maybe (Id Person) -> m (Maybe Vehicle)
 findByAnyOf registrationNoM vehicleIdM =
@@ -219,6 +223,12 @@ findEnabledByVariantsCityAndManufacturingDateAfter variantVals cutoffDate (Id me
       Nothing -> B.sqlBool_ (B.isNothing_ vr)
       Just minRating ->
         B.maybe_ (B.sqlBool_ $ B.val_ False) (\r -> B.sqlBool_ (r B.>=. B.val_ minRating)) vr
+
+findAllByRegistrationNos :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Text] -> m [Vehicle]
+findAllByRegistrationNos registrationNos =
+  if null registrationNos
+    then pure []
+    else findAllWithKV [Se.Is BeamV.registrationNo $ Se.In registrationNos]
 
 findAllByDriverIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Id Person] -> m [Vehicle]
 findAllByDriverIds driverIds =

@@ -1,4 +1,10 @@
 {-# LANGUAGE BangPatterns #-}
+{-# OPTIONS_GHC -Wwarn=deprecations #-}
+
+-- TODO(streamly-migration): IsStream deprecated; migrate to
+-- Streamly.Data.Stream.* + Streamly.Internal.Data.Stream.Concurrent.
+-- Requires rewriting concurrency (S.parallel has no direct equivalent),
+-- not a mechanical import swap.
 
 -- | Kafka transport. Two entry points:
 --
@@ -11,10 +17,12 @@
 module Transporter.Kafka.Flow
   ( runPerEvent,
     runPerEventCommit,
+    runPerEventCommitWithRetry,
     runBatch,
     getConfigNameFromConsumertype,
     newKafkaConsumer,
     newFleetAnalyticsKafkaConsumer,
+    newRideEventsKafkaConsumer,
   )
 where
 
@@ -70,6 +78,29 @@ runPerEventCommit flowRt appEnv kafkaConsumer handler =
       )
     & S.drain
 
+runPerEventCommitWithRetry ::
+  (FromJSON event) =>
+  Int ->
+  L.FlowRuntime ->
+  AppEnv ->
+  Consumer.KafkaConsumer ->
+  (event -> Text -> Flow ()) ->
+  IO ()
+runPerEventCommitWithRetry maxAttempts flowRt appEnv kafkaConsumer handler =
+  runPerEventCommit flowRt appEnv kafkaConsumer (attempt 1)
+  where
+    attempt n value key = do
+      result <- withTryCatch "kafka-handler" (handler value key)
+      case result of
+        Right () -> pure ()
+        Left e
+          | n >= maxAttempts ->
+            logError $ "kafka.handler-dropped attempts=" <> show n <> " key=" <> key <> " err=" <> show e
+          | otherwise -> do
+            logWarning $ "kafka.handler-retry attempt=" <> show n <> " key=" <> key <> " err=" <> show e
+            liftIO $ threadDelay ((2 ^ (n - 1)) * 1000000)
+            attempt (n + 1) value key
+
 ------------------------------------------------------------
 -- Batch consumer
 ------------------------------------------------------------
@@ -91,7 +122,7 @@ runBatch flowRt appEnv kafkaConsumer batchSize handler = do
     & S.mapM (runFlowWithFreshLocalOptions flowRt appEnv . withTaggedFlow "kafka-batch" . handler)
     & S.drain
   where
-    dedupByKey = SF.mkFold step start extract
+    dedupByKey = SF.foldt' step start extract
       where
         step !acc (!val, !key, _) = SF.Partial ((val, key) : acc)
         start = SF.Partial []
@@ -130,6 +161,9 @@ newKafkaConsumer = newKafkaConsumerWith mempty
 newFleetAnalyticsKafkaConsumer :: AppEnv -> IO Consumer.KafkaConsumer
 newFleetAnalyticsKafkaConsumer = newKafkaConsumerWith (Consumer.offsetReset Consumer.Earliest)
 
+newRideEventsKafkaConsumer :: AppEnv -> IO Consumer.KafkaConsumer
+newRideEventsKafkaConsumer = newKafkaConsumerWith (Consumer.offsetReset Consumer.Earliest)
+
 newKafkaConsumerWith :: Consumer.Subscription -> AppEnv -> IO Consumer.KafkaConsumer
 newKafkaConsumerWith extraSub appEnv =
   either (error . ("Unable to open a kafka consumer: " <>) . show) id
@@ -155,3 +189,4 @@ getConfigNameFromConsumertype = \case
   FLEET_COMMUNICATION_DISPATCH -> pure "fleet-communication-dispatch"
   RIDE_EVENTS_CONSUMER -> pure "ride-events-consumer"
   FLEET_ANALYTICS_REALTIME -> pure "fleet-analytics-realtime"
+  IJ_BEHAVIOR_TICK_CONSUMER -> pure "ij-behavior-tick-consumer"

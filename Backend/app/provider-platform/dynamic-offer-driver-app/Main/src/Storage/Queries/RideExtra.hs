@@ -45,6 +45,7 @@ import IssueManagement.Domain.Types.MediaFile as DMF
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.External.Maps.Types (LatLong)
+import qualified Kernel.External.Maps.Types as Fields
 import Kernel.Prelude hiding (foldl', map)
 import Kernel.Types.Id
 import Kernel.Types.SlidingWindowCounters (PeriodType (Days), SlidingWindowOptions (SlidingWindowOptions))
@@ -52,6 +53,7 @@ import Kernel.Utils.Common hiding (Days)
 import qualified Kernel.Utils.SlidingWindowCounters as SWC
 import qualified Lib.Finance.Domain.Types.Account as FinanceAccount
 import qualified Lib.Finance.Domain.Types.LedgerEntry as FinanceLedgerEntry
+import qualified Lib.Finance.Storage.Beam.LedgerEntry as Fields
 import Lib.Finance.Storage.Queries.LedgerEntry ()
 import qualified Lib.Payment.Domain.Types.PayoutRequest as DPR
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPR
@@ -177,8 +179,8 @@ findAllRidesBookingsByRideId (Id merchantId) rideIds = do
 findOneByBookingId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> m (Maybe Ride)
 findOneByBookingId (Id bookingId) = findAllWithKVAndConditionalDB [Se.Is BeamR.bookingId $ Se.Eq bookingId] (Just (Se.Desc BeamR.createdAt)) <&> listToMaybe
 
-findAllByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe Integer -> Maybe Integer -> Maybe Bool -> Maybe Ride.RideStatus -> Maybe Day -> Maybe Int -> m [(Ride, Booking)]
-findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive mbRideStatus mbDay mbNumOfDays = do
+findAllByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe Integer -> Maybe Integer -> Maybe Bool -> [Ride.RideStatus] -> Maybe Day -> Maybe Int -> m [(Ride, Booking)]
+findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays = do
   let limitVal = maybe 10 fromInteger mbLimit
       offsetVal = maybe 0 fromInteger mbOffset
       isOnlyActive = Just True == mbOnlyActive
@@ -206,7 +208,7 @@ findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive mbRideStatus mbDay
                 then [Se.Is BeamR.status $ Se.Not $ Se.In [Ride.COMPLETED, Ride.CANCELLED]]
                 else
                   []
-                    <> ([Se.Is BeamR.status $ Se.Eq (fromJust mbRideStatus) | isJust mbRideStatus])
+                    <> ([Se.Is BeamR.status $ Se.In rideStatuses | not (null rideStatuses)])
                     <> (dateFilters)
           )
       ]
@@ -452,7 +454,11 @@ updateAll rideId ride = do
       Se.Set BeamR.fare $ roundToIntegral <$> ride.fare,
       Se.Set BeamR.fareAmount $ ride.fare,
       Se.Set BeamR.commission ride.commission,
+      Se.Set BeamR.cancellationDuesCommission ride.cancellationDuesCommission,
+      Se.Set BeamR.cancellationDuesCommissionTaxBreakup (toJSON <$> ride.cancellationDuesCommissionTaxBreakup),
       Se.Set BeamR.discountAmount ride.discountAmount,
+      Se.Set BeamR.paymentCharge ride.paymentCharge,
+      Se.Set BeamR.paymentChargeBearer ride.paymentChargeBearer,
       Se.Set BeamR.tripEndTime ride.tripEndTime,
       Se.Set BeamR.tripEndLat (ride.tripEndPos <&> (.lat)),
       Se.Set BeamR.tripEndLon (ride.tripEndPos <&> (.lon)),
@@ -562,6 +568,15 @@ updateDestinationArrival :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ri
 updateDestinationArrival rideId now = do
   updateOneWithKV
     [ Se.Set BeamR.destinationReachedAt $ Just now,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
+updateHasStops :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Maybe Bool -> m ()
+updateHasStops rideId hasStops = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.hasStops hasStops,
       Se.Set BeamR.updatedAt now
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]

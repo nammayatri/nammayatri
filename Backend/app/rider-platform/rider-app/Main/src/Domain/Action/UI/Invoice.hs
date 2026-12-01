@@ -2,13 +2,16 @@ module Domain.Action.UI.Invoice
   ( getInvoice,
     getInvoiceList,
     govtChargesTitle,
+    taxBreakupItems,
   )
 where
 
 import qualified API.Types.UI.Invoice as DTInvoice
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified Data.Text as T
 import qualified Domain.Types.FareBreakup as DFareBreakup
+import qualified Domain.Types.FareBreakupInfo as Fields
 import Domain.Types.Invoice (InvoiceType, IssuedToType (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
@@ -20,7 +23,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Domain.Types.Invoice as FinanceInvoice
 import qualified Lib.Finance.Invoice.Service as InvoiceSvc
-import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
+import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QInvoiceExtra
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -30,6 +33,7 @@ import qualified Storage.Clickhouse.FareBreakupInfo as CHFBI
 import qualified Storage.Clickhouse.Location as CHL
 import qualified Storage.Clickhouse.Ride as CHR
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 getInvoice :: (Maybe (Id DP.Person), Id DM.Merchant) -> UTCTime -> UTCTime -> Flow [DTInvoice.InvoiceRes]
 getInvoice (mbPersonId, merchantId) from to = do
@@ -73,6 +77,7 @@ getInvoice (mbPersonId, merchantId) from to = do
                   ("BOOTH_CHARGE", "Booth Charge"),
                   ("SCHEDULING_CHARGE", "Scheduling Charge")
                 ]
+                  <> taxBreakupItems govtChargesLabel
           mbInfoItems <- CHFBI.findFareBreakupItemsByEntityIdAndType booking.id.getId DFareBreakup.BOOKING booking.createdAt
           fareBreakups <- mapM (getFareBreakup booking mbInfoItems) breakupItems
           gateFeeBreakups <- getGateFeeBreakups booking mbInfoItems
@@ -132,10 +137,6 @@ getInvoice (mbPersonId, merchantId) from to = do
            in if Kernel.Prelude.null parts then notAvailableText else T.intercalate ", " parts
     notAvailableText = "N/A"
 
--- | List finance-kernel invoices (Ride, RideCancellation) for the authenticated rider.
---   Optional 'mbReferenceId' narrows results to a specific ride: we look up all
---   ledger entries with that reference_id and keep only invoices linked to them
---   via 'finance_invoice_ledger_link'.
 getInvoiceList ::
   (Maybe (Id DP.Person), Id DM.Merchant) ->
   Maybe InvoiceType ->
@@ -148,27 +149,25 @@ getInvoiceList (mbPersonId, _) mbInvoiceType mbLimit mbOffset mbReferenceId = do
   let riderIdText = personId.getId
       limit = min 20 . fromMaybe 10 $ mbLimit
       offset = fromMaybe 0 mbOffset
-  allInvoices <- InvoiceSvc.findByIssuedTo RIDER riderIdText
-  filteredByRef <- case mbReferenceId of
-    Nothing -> pure allInvoices
-    Just refId -> do
-      entries <- RidePaymentFinance.findRidePaymentEntries refId
-      linkedInvoices <- catMaybes <$> mapM (InvoiceSvc.getInvoiceForEntry . (.id)) entries
-      let linkedIds = [inv.id | inv <- linkedInvoices]
-      pure $ Kernel.Prelude.filter (\i -> i.id `Kernel.Prelude.elem` linkedIds) allInvoices
-  let invoices = Kernel.Prelude.take limit . Kernel.Prelude.drop offset $
-        case mbInvoiceType of
-          Just invType -> Kernel.Prelude.filter (\i -> i.invoiceType == invType) filteredByRef
-          Nothing -> filteredByRef
-  let items = Kernel.Prelude.map buildInvoiceItem invoices
+  matchingInvoices <- case mbReferenceId of
+    Just refId -> Kernel.Prelude.filter (\i -> i.issuedToId == riderIdText) <$> QInvoiceExtra.findByReferenceIdWithStatusFallback refId mbInvoiceType (Just RIDER)
+    Nothing ->
+      Kernel.Prelude.filter
+        ( \i ->
+            i.status `Kernel.Prelude.elem` [FinanceInvoice.Paid, FinanceInvoice.Issued, FinanceInvoice.Draft]
+              && maybe True (== i.invoiceType) mbInvoiceType
+        )
+        <$> InvoiceSvc.findByIssuedTo RIDER riderIdText
+  let invoices = Kernel.Prelude.take limit . Kernel.Prelude.drop offset $ matchingInvoices
+  items <- forM invoices $ \inv -> buildInvoiceItem inv <$> QInvoiceExtra.findLinkedInvoices inv
   pure $
     DTInvoice.FinanceInvoiceListRes
       { invoices = items,
         totalItems = Kernel.Prelude.length items
       }
   where
-    buildInvoiceItem :: FinanceInvoice.Invoice -> DTInvoice.FinanceInvoiceItem
-    buildInvoiceItem inv =
+    buildInvoiceItem :: FinanceInvoice.Invoice -> [(InvoiceType, [FinanceInvoice.Invoice])] -> DTInvoice.FinanceInvoiceItem
+    buildInvoiceItem inv linkedGroups =
       let taxAmount = inv.totalAmount - inv.subtotal
        in DTInvoice.FinanceInvoiceItem
             { invoiceNumber = inv.invoiceNumber,
@@ -185,8 +184,22 @@ getInvoiceList (mbPersonId, _) mbInvoiceType mbLimit mbOffset mbReferenceId = do
               issuedByAddress = inv.issuedByAddress,
               taxRate = Nothing,
               issuedToTaxNo = Nothing,
-              issuedByTaxNo = Nothing
+              issuedByTaxNo = Nothing,
+              linkedInvoices = [DTInvoice.FinanceLinkedInvoices {invoiceType = linkedType, invoices = Kernel.Prelude.map (`buildInvoiceItem` []) linked} | (linkedType, linked) <- linkedGroups]
             }
+
+taxBreakupItems :: Text -> [(Text, Text)]
+taxBreakupItems govtChargesLabel =
+  [ (FB.tagTitle FB.taxTags.rideFare.tax, govtChargesLabel),
+    (FB.tagTitle FB.taxTags.toll.tax, "Toll Tax"),
+    (FB.tagTitle FB.taxTags.parking.tax, "Parking Tax"),
+    (show Enums.AIRPORT_PARKING_CHARGE, "Airport Parking Charge"),
+    (show Enums.AIRPORT_ENTRY_FEE, "Airport Entry Fee"),
+    (FB.tagTitle FB.taxTags.airportEntryFee.tax, "Airport Parking Charge Tax"),
+    (show Enums.AIRPORT_ENTRY_FEE_TAX, "Airport Entry Fee Tax"),
+    (show Enums.PAYMENT_CHARGE, "Payment Charge"),
+    (FB.tagTitle FB.taxTags.paymentCharge.tax, "Payment Charge Tax")
+  ]
 
 -- | Invoice title of the fare's government charges: "GST" for a booking in an Indian city; elsewhere
 --   (e.g. European cities) the tax is not GST, so the generic title stays. The booking's own city

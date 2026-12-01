@@ -22,12 +22,14 @@ import qualified Data.Text as T
 import Data.Time (diffDays, utctDay)
 import qualified Domain.Types.Common as DTC
 import qualified Domain.Types.DriverInformation as DI
+import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.DriverStats as DDriverStats
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.TransporterConfig as DTPC
 import qualified Domain.Types.Vehicle as DV
 import qualified Domain.Types.VehicleCategory as VC
+import qualified Domain.Types.VehiclePermit as Fields
 import qualified Domain.Types.VehicleServiceTier as DVST
 import Domain.Utils (getVehicleAge)
 import Kernel.Prelude
@@ -67,7 +69,6 @@ selectVehicleTierForDriverWithUsageRestriction mode driverInfo vehicle vehicleSe
     mapUsageRestriction :: DVST.VehicleServiceTier -> (DVST.VehicleServiceTier, Bool)
     mapUsageRestriction vehicleServiceTier = do
       let _seatingCapacityCheck = compareNumber vehicle.capacity vehicleServiceTier.seatingCapacity
-          luggageCapacityCheck = compareNumber vehicle.luggageCapacity vehicleServiceTier.luggageCapacity
           airConditionedCheck =
             (vehicleServiceTier.vehicleCategory == Just VC.AMBULANCE)
               || ( (compareNumber vehicleServiceTier.airConditionedThreshold driverInfo.airConditionScore)
@@ -92,7 +93,7 @@ selectVehicleTierForDriverWithUsageRestriction mode driverInfo vehicle vehicleSe
                  in (null allowed || any (`elem` allowed) regions) && not (any (`elem` notAllowed) regions)
               _ -> True
 
-      let usageRestricted = not (luggageCapacityCheck && airConditionedCheck && driverRatingCheck && vehicleRatingCheck && mfcCheck && cancellationRateCheck && regionCheck)
+      let usageRestricted = not (airConditionedCheck && driverRatingCheck && vehicleRatingCheck && mfcCheck && cancellationRateCheck && regionCheck)
       (vehicleServiceTier, usageRestricted)
 
     filterVehicleTier vehicleServiceTier = case mode of

@@ -23,6 +23,7 @@ import qualified BecknV2.Utils as Utils
 import qualified Data.Text as T
 import Domain.Action.Beckn.Confirm as DConfirm
 import Domain.Types.Booking (BookingStatus (NEW))
+import qualified Domain.Types.Booking as Fields
 import qualified Kernel.External.Maps as Maps
 import Kernel.Prelude
 import Kernel.Types.App
@@ -62,10 +63,14 @@ buildConfirmReqV2 req isValueAddNP = do
       enableFrequentLocationUpdates = fulfillment.fulfillmentCustomer >>= (.customerPerson) >>= (.personTags) & getEnableFrequentLocationUpdatesTag
       enableOtpLessRide = fulfillment.fulfillmentCustomer >>= (.customerPerson) >>= (.personTags) & getEnableOtpLessRideTag
       consentToShareMobileNumber = fulfillment.fulfillmentCustomer >>= (.customerPerson) >>= (.personTags) & getConsentToShareMobileNumberTag isValueAddNP
+      customerCallIdentity = if isValueAddNP then Utils.getTag Tag.CUSTOMER_CALL_IDENTITY (fulfillment.fulfillmentCustomer >>= (.customerPerson) >>= (.personTags)) else Nothing
       driverPreference = fulfillment.fulfillmentCustomer >>= (.customerPerson) >>= (.personTags) & getDriverPreferenceTag
       customerLanguage = fulfillment.fulfillmentCustomer >>= (.customerPerson) >>= (.personTags) & getCustomerLanguageTag
   toAddress <- fulfillment.fulfillmentStops >>= Utils.getDropLocation >>= (.stopLocation) & maybe (pure Nothing) (Utils.parseAddressWithTag fulfillment.fulfillmentTags Tag.DROP_ADDRESS)
-  let paymentId = req.confirmReqMessage.confirmReqMessageOrder.orderPayments >>= listToMaybe >>= (.paymentId)
+  let mbPayment = req.confirmReqMessage.confirmReqMessageOrder.orderPayments >>= listToMaybe
+      paymentId = mbPayment >>= (.paymentId)
+      -- Stored as-is and echoed back in later on_* callbacks; Nothing => NOT_PAID.
+      paymentStatus = mbPayment >>= (.paymentStatus)
       orderTags = req.confirmReqMessage.confirmReqMessageOrder.orderTags
       customerDiscountAmount = (Utils.getTag Tag.DISCOUNT_AMOUNT orderTags) >>= (readMaybe . T.unpack) <&> HighPrecMoney
       bookingDepositSecured :: Maybe HighPrecMoney

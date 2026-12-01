@@ -18,6 +18,8 @@ module Beckn.OnDemand.Utils.Common where
 import qualified Beckn.ACL.Common as Common
 import qualified Beckn.Types.Core.Taxi.OnSearch as OS
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import BecknV2.OnDemand.Tags ((~=), (~=?), (~=|))
 import qualified BecknV2.OnDemand.Tags as Tags
 import qualified BecknV2.OnDemand.Types as Spec
@@ -29,6 +31,7 @@ import qualified BecknV2.Utils as Utils
 import Control.Lens
 import Data.Aeson
 import qualified Data.Aeson as A
+import qualified Data.HashMap.Strict as HMS
 import qualified Data.List as List
 import Data.Maybe
 import qualified Data.Text as T
@@ -49,15 +52,18 @@ import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as MOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
+import qualified Domain.Types.PaymentChargeBearer as DPCB
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.VehicleServiceTier as DVST
 import qualified Domain.Types.VehicleVariant as Variant
 import EulerHS.Prelude hiding (id, state, view, whenM, (%~), (^?))
 import qualified EulerHS.Prelude as Prelude
 import GHC.Float (double2Int)
+import Kernel.External.BapHostRedirect (BapHostRedirectMap)
 import qualified Kernel.External.Maps as Maps
 import Kernel.External.Payment.Interface.Types as Payment
 import Kernel.Prelude hiding (find, length, map, null, readMaybe)
@@ -69,16 +75,19 @@ import qualified Kernel.Types.Common as Common
 import Kernel.Types.Confidence
 import Kernel.Types.Id
 import qualified Kernel.Types.Price
+import qualified Kernel.Types.Registry as Registry
 import Kernel.Utils.Common hiding (mkPrice)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Types.SpecialLocation as SL
 import SharedLogic.FareCalculator
 import SharedLogic.FarePolicy
 import qualified Storage.CachedQueries.BlackListOrg as QBlackList
+import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import qualified Storage.CachedQueries.WhiteListOrg as QWhiteList
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Tools.Error
+import Tools.Utils (generateTwillioCallerIdentity)
 
 data Pricing = Pricing
   { pricingId :: Text,
@@ -181,6 +190,30 @@ getContextBapUri :: MonadFlow m => Spec.Context -> m BaseUrl
 getContextBapUri context = do
   bapUriText <- context.contextBapUri & fromMaybeM (InvalidRequest "Missing contextBapUri")
   decode (encode bapUriText) & fromMaybeM (InvalidRequest $ "Error in parsing contextBapUri: " <> bapUriText)
+
+-- | We send signed callbacks to context.bap_uri, which the BAP chooses. Accept it only on the host the
+-- BAP registered in the registry, or on one of our own BAP hosts (keys of bapHostRedirectMap);
+-- otherwise any participant could point our callbacks at arbitrary URLs, internal ones included.
+-- A missing bap_uri is left to the caller (select falls back to the registry URL).
+validateContextBapUri ::
+  (MonadFlow m, HasFlowEnv m r '["bapHostRedirectMap" ::: BapHostRedirectMap]) =>
+  Registry.Subscriber ->
+  Spec.Context ->
+  m ()
+validateContextBapUri subscriber context =
+  Prelude.whenJust context.contextBapUri $ \_ -> do
+    bapUri <- getContextBapUri context
+    bapHostRedirectMap <- asks (.bapHostRedirectMap)
+    let hostOf = T.toLower . T.pack . baseUrlHost
+        bapHost = hostOf bapUri
+        ownBapHosts = T.toLower <$> HMS.keys bapHostRedirectMap
+    unless (bapHost == hostOf subscriber.subscriber_url || bapHost `Prelude.elem` ownBapHosts) $
+      throwError $ InvalidRequest $ "context.bap_uri host " <> bapHost <> " does not match the registered subscriber host"
+
+-- | Callbacks after search go to the URI stored on the booking at search time, not to whatever the
+-- latest request's context.bap_uri says.
+getBookingBapUri :: MonadFlow m => DBooking.Booking -> m BaseUrl
+getBookingBapUri booking = parseBaseUrl booking.bapUri
 
 getContextBppUri :: MonadFlow m => Spec.Context -> m (Maybe BaseUrl)
 getContextBppUri context = do
@@ -725,7 +758,7 @@ mkFulfillmentV2' driverDetached mbDriver mbDriverStats ride booking mbVehicle mb
       dPhoneNum <- SP.getPersonNumber driver >>= fromMaybeM (InternalError "Driver mobile number is not present in OnUpdateBuildReq.")
       dAlternatePhoneNum <- SP.getPersonAlternateNumber driver
       dName <- SP.getPersonFullName driver & fromMaybeM (PersonFieldNotPresent "firstName")
-      let dTags = mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId ride.trackingUrl dAlternatePhoneNum isAlreadyFav favCount booking.isSafetyPlus (booking.isScheduled && ride.status == DRide.NEW)
+      let dTags = mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId ride.trackingUrl dAlternatePhoneNum isAlreadyFav favCount booking.isSafetyPlus (booking.isScheduled && ride.status == DRide.NEW) (isJust booking.riderCallIdentity)
       pure $
         DriverInfo
           { mobileNumber = dPhoneNum,
@@ -745,8 +778,8 @@ tfCustomer riderPhone riderName =
           Just $ emptyPerson {Spec.personName = riderName}
       }
 
-mkDriverDetailsTags :: SP.Person -> DDriverStats.DriverStats -> Bool -> Bool -> Maybe Payment.AccountId -> BaseUrl -> Maybe Text -> Bool -> Int -> Bool -> Bool -> Maybe [Spec.TagGroup]
-mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId driverTrackingUrl driverAlternateNumber isAlreadyFav favCount isSafetyPlus isScheduledRideActivated =
+mkDriverDetailsTags :: SP.Person -> DDriverStats.DriverStats -> Bool -> Bool -> Maybe Payment.AccountId -> BaseUrl -> Maybe Text -> Bool -> Int -> Bool -> Bool -> Bool -> Maybe [Spec.TagGroup]
+mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId driverTrackingUrl driverAlternateNumber isAlreadyFav favCount isSafetyPlus isScheduledRideActivated isPersonCallIdentity =
   Tags.buildTagGroups
     [ Tags.REGISTERED_AT ~= show driver.createdAt,
       Tags.RATING ~=? (show <$> driverStats.rating),
@@ -758,7 +791,8 @@ mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccount
       Tags.IS_ALREADY_FAVOURITE ~=| (isAlreadyFav, show isAlreadyFav),
       Tags.FAVOURITE_COUNT ~= show favCount,
       Tags.IS_SAFETY_PLUS ~=| (isSafetyPlus, show isSafetyPlus),
-      Tags.IS_SCHEDULED_RIDE_ACTIVATED ~=| (isScheduledRideActivated, show isScheduledRideActivated)
+      Tags.IS_SCHEDULED_RIDE_ACTIVATED ~=| (isScheduledRideActivated, show isScheduledRideActivated),
+      Tags.DRIVER_CALL_IDENTITY ~=| (isPersonCallIdentity, generateTwillioCallerIdentity driver.id)
     ]
 
 mkLocationTagGroupV2 :: Maybe Maps.LatLong -> Maybe [Spec.TagGroup]
@@ -786,14 +820,15 @@ mkParcelImageUploadedTag =
     [ Tags.PARCEL_IMAGE_UPLOADED ~= "True"
     ]
 
-mkVehicleTags :: Maybe Double -> Maybe Bool -> Maybe Bool -> Maybe [Spec.TagGroup]
-mkVehicleTags vehicleServiceTierAirConditioned' isAirConditioned driverCancellationNotAllowed =
+mkVehicleTags :: Maybe Double -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Maybe [Spec.TagGroup]
+mkVehicleTags vehicleServiceTierAirConditioned' isAirConditioned driverCancellationNotAllowed luggageFitEnabled =
   Tags.buildTagGroups $
     -- AC tags keep their historical gating on the threshold being set; the
     -- cancellation tag must not be gated on it.
     [Tags.IS_AIR_CONDITIONED ~= show vehicleServiceTierAirConditioned | Just vehicleServiceTierAirConditioned <- [vehicleServiceTierAirConditioned']]
       <> [Tags.IS_AIR_CONDITIONED_VEHICLE ~=? (show <$> isAirConditioned) | isJust vehicleServiceTierAirConditioned']
       <> [Tags.DRIVER_CANCELLATION_NOT_ALLOWED ~=? (show <$> driverCancellationNotAllowed)]
+      <> [Tags.IS_LUGGAGE_FIT_ENABLED ~=? (show <$> luggageFitEnabled)]
 
 mkOdometerTagGroupV2 :: Maybe Centesimal -> Maybe [Spec.TagGroup]
 mkOdometerTagGroupV2 = Tags.mkSingleTagGroup Tags.START_ODOMETER_READING
@@ -881,7 +916,7 @@ tfCancellationFee (Just price) = do
       Just
         emptyPrice
           { Spec.priceCurrency = Just $ show price.currency,
-            Spec.priceValue = Just $ encodeToText price.amount
+            Spec.priceValue = Just $ highPrecMoneyToText price.amount
           }
 
 tfFulfillmentState :: Enums.FulfillmentState -> Maybe Spec.FulfillmentState
@@ -908,22 +943,21 @@ tfQuotationPrice estimatedFare currency =
   Just
     emptyPrice
       { Spec.priceCurrency = Just $ show currency,
-        Spec.priceOfferedValue = Just $ encodeToText estimatedFare,
-        Spec.priceValue = Just $ encodeToText estimatedFare
+        Spec.priceOfferedValue = Just $ highPrecMoneyToText estimatedFare,
+        Spec.priceValue = Just $ highPrecMoneyToText estimatedFare
       }
 
 mkQuotationBreakup :: IsValueAddNP -> DFParams.FareParameters -> Maybe [Spec.QuotationBreakupInner]
 mkQuotationBreakup isValueAddNP fareParams =
-  let fareParameters = mkFareParamsBreakups isValueAddNP mkPrice mkQuotationBreakupInner fareParams
-   in Just $ filter (filterRequiredBreakups $ DFParams.getFareParametersType fareParams) fareParameters -- TODO: Remove after roll out
+  Just $ mkFareParamsBreakups isValueAddNP mkPrice mkQuotationBreakupInner fareParams
   where
     mkPrice :: HighPrecMoney -> Maybe Spec.Price
     mkPrice money =
       Just
         emptyPrice
           { Spec.priceCurrency = Just $ show fareParams.currency,
-            Spec.priceOfferedValue = Just $ encodeToText money,
-            Spec.priceValue = Just $ encodeToText money
+            Spec.priceOfferedValue = Just $ highPrecMoneyToText money,
+            Spec.priceValue = Just $ highPrecMoneyToText money
           }
 
     mkQuotationBreakupInner title price =
@@ -932,144 +966,6 @@ mkQuotationBreakup isValueAddNP fareParams =
           quotationBreakupInnerTitle = Just title
         }
 
-    filterRequiredBreakups :: DFParams.FareParametersType -> Spec.QuotationBreakupInner -> Bool
-    filterRequiredBreakups fParamsType breakup = do
-      case fParamsType of
-        DFParams.Progressive ->
-          breakup.quotationBreakupInnerTitle == Just (show Enums.BASE_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.SERVICE_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.DEAD_KILOMETER_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.DISTANCE_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_DURATION_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.DRIVER_SELECTED_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CUSTOMER_SELECTED_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOTAL_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.WAITING_OR_PICKUP_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.EXTRA_TIME_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PARKING_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.NIGHT_SHIFT_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_STOP_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PER_STOP_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CANCELLATION_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.LUGGAGE_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.DRIVER_ALLOWANCE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.AIRPORT_CONVENIENCE_FEE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RETURN_FEE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.BOOTH_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.SCHEDULING_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_VAT)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_VAT)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_FARE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_DISCOUNT_APPLICABLE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_DISCOUNT_APPLICABLE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_NON_DISCOUNT_APPLICABLE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_NON_DISCOUNT_APPLICABLE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_FARE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CANCELLATION_FEE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CANCELLATION_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PARKING_CHARGE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PARKING_CHARGE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_RATE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_VAT_PCT)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CONGESTION_CHARGE)
-            -- Both are fare-type agnostic and were absent from every branch, so a negotiated or
-            -- add-on booking shipped a breakup that did not sum to quote.price.
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.NEGOTIATED_FARE_DELTA)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.ADD_ON_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.FIXED_GOVERNMENT_RATE)
-        DFParams.Slab ->
-          breakup.quotationBreakupInnerTitle == Just (show Enums.BASE_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.SERVICE_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.WAITING_OR_PICKUP_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PLATFORM_FEE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.SGST)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CGST)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.FIXED_GOVERNMENT_RATE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CUSTOMER_SELECTED_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOTAL_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.NIGHT_SHIFT_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.EXTRA_TIME_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PARKING_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CANCELLATION_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.LUGGAGE_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.DRIVER_ALLOWANCE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.AIRPORT_CONVENIENCE_FEE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RETURN_FEE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.BOOTH_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.SCHEDULING_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_VAT)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_VAT)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_FARE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_DISCOUNT_APPLICABLE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_DISCOUNT_APPLICABLE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_NON_DISCOUNT_APPLICABLE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_NON_DISCOUNT_APPLICABLE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_FARE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CANCELLATION_FEE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CANCELLATION_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PARKING_CHARGE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PARKING_CHARGE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_RATE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_VAT_PCT)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CONGESTION_CHARGE)
-            -- Both are fare-type agnostic and were absent from every branch, so a negotiated or
-            -- add-on booking shipped a breakup that did not sum to quote.price.
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.NEGOTIATED_FARE_DELTA)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.ADD_ON_CHARGES)
-        DFParams.Rental ->
-          breakup.quotationBreakupInnerTitle == Just (show Enums.BASE_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.SERVICE_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.DEAD_KILOMETER_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.DISTANCE_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TIME_BASED_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.DRIVER_SELECTED_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CUSTOMER_SELECTED_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOTAL_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.NIGHT_SHIFT_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.WAITING_OR_PICKUP_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.EXTRA_TIME_FARE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PARKING_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CANCELLATION_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.LUGGAGE_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.DRIVER_ALLOWANCE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.AIRPORT_CONVENIENCE_FEE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RETURN_FEE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.BOOTH_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.SCHEDULING_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_VAT)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_VAT)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_FARE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_DISCOUNT_APPLICABLE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_DISCOUNT_APPLICABLE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_NON_DISCOUNT_APPLICABLE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.RIDE_FARE_NON_DISCOUNT_APPLICABLE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.TOLL_FARE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CANCELLATION_FEE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CANCELLATION_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PARKING_CHARGE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PARKING_CHARGE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_TAX_EXCLUSIVE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_TAX)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_RATE)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.PAYMENT_CHARGE_VAT_PCT)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.CONGESTION_CHARGE)
-            -- Both are fare-type agnostic and were absent from every branch, so a negotiated or
-            -- add-on booking shipped a breakup that did not sum to quote.price.
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.NEGOTIATED_FARE_DELTA)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.ADD_ON_CHARGES)
-            || breakup.quotationBreakupInnerTitle == Just (show Enums.FIXED_GOVERNMENT_RATE)
-        _ -> True
-
 type MerchantShortId = Text
 
 -- | Map TripCategory to ONDC 2.1.0 category descriptor code
@@ -1077,6 +973,7 @@ tripCategoryToCategoryCode :: DT.TripCategory -> Text
 tripCategoryToCategoryCode = \case
   DT.Rental _ -> "ON_DEMAND_RENTAL"
   DT.IntercityRental _ _ -> "ON_DEMAND_RENTAL"
+  DT.SharedRoute _ -> "SHARED_ROUTE_TRIP"
   _ -> "ON_DEMAND_TRIP"
 
 tfItems :: DBooking.Booking -> MerchantShortId -> Maybe Meters -> Maybe FarePolicyD.FarePolicy -> Maybe Text -> Maybe [Spec.Item]
@@ -1089,7 +986,7 @@ tfItems booking shortId estimatedDistance mbFarePolicy mbPaymentId =
           Spec.itemCategoryIds = Just [tripCategoryToCategoryCode booking.tripCategory],
           Spec.itemPaymentIds = tfPaymentId mbPaymentId,
           Spec.itemPrice = tfItemPrice booking.estimatedFare booking.currency,
-          Spec.itemTags = mkRateCardTag estimatedDistance booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp mbFarePolicy Nothing Nothing Nothing Nothing (not $ null booking.stops)
+          Spec.itemTags = mkRateCardTag estimatedDistance booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp mbFarePolicy Nothing Nothing Nothing (not $ null booking.stops)
         }
     ]
 
@@ -1104,7 +1001,7 @@ tfItemsSoftUpdate booking shortId estimatedDistance mbFarePolicy mbPaymentId upd
           Spec.itemCategoryIds = Just [tripCategoryToCategoryCode booking.tripCategory],
           Spec.itemPaymentIds = tfPaymentId mbPaymentId,
           Spec.itemPrice = tfItemPrice updatedBooking.estimatedFare booking.currency,
-          Spec.itemTags = mkRateCardTag estimatedDistance' booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp mbFarePolicy Nothing Nothing Nothing Nothing (not $ null booking.stops)
+          Spec.itemTags = mkRateCardTag estimatedDistance' booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp mbFarePolicy Nothing Nothing Nothing (not $ null booking.stops)
         }
     ]
 
@@ -1218,9 +1115,10 @@ convertBookingToPricing serviceTier DBooking.Booking {..} =
       ..
     }
 
-mkGeneralInfoTagGroup :: Pricing -> Bool -> Maybe [Spec.TagGroup]
-mkGeneralInfoTagGroup pricing isValueAddNP =
-  let guardVNP val = if isValueAddNP then val else Nothing
+mkGeneralInfoTagGroup :: Pricing -> Bool -> Maybe Tax.RiderTaxRates -> Maybe [Spec.TagGroup]
+mkGeneralInfoTagGroup pricing isValueAddNP mbRiderTaxRates =
+  let guardVNP :: Maybe a -> Maybe a
+      guardVNP val = if isValueAddNP then val else Nothing
    in Tags.buildTagGroups
         [ Tags.SPECIAL_LOCATION_TAG Tags.~=? pricing.specialLocationTag,
           Tags.SPECIAL_LOCATION_NAME Tags.~=? pricing.specialLocationName,
@@ -1228,18 +1126,19 @@ mkGeneralInfoTagGroup pricing isValueAddNP =
           Tags.FARE_SETTLEMENT_TYPE Tags.~=? (show <$> pricing.fareSettlementType),
           Tags.PICKUP_AREA Tags.~=? pricing.area,
           Tags.PICKUP_NAVIGATION_INSTRUCTION Tags.~=? pricing.navigationInstruction,
-          Tags.BUSINESS_DISCOUNT Tags.~=? guardVNP (show <$> pricing.businessDiscount),
-          Tags.PERSONAL_DISCOUNT Tags.~=? guardVNP (show <$> pricing.personalDiscount),
+          Tags.BUSINESS_DISCOUNT Tags.~=? guardVNP (highPrecMoneyToText <$> pricing.businessDiscount),
+          Tags.PERSONAL_DISCOUNT Tags.~=? guardVNP (highPrecMoneyToText <$> pricing.personalDiscount),
           Tags.DISTANCE_TO_NEAREST_DRIVER_METER Tags.~=? (show . double2Int . realToFrac <$> pricing.distanceToNearestDriver),
           Tags.IS_CUSTOMER_PREFFERED_SEARCH_ROUTE Tags.~=? guardVNP (show <$> pricing.isCustomerPrefferedSearchRoute),
           Tags.IS_BLOCKED_SEARCH_ROUTE Tags.~=? guardVNP (show <$> pricing.isBlockedRoute),
           Tags.TOLL_NAMES Tags.~=? guardVNP (show <$> pricing.tollNames),
           Tags.TIP_OPTIONS Tags.~=? guardVNP (show <$> pricing.tipOptions),
           Tags.DURATION_TO_NEAREST_DRIVER_MINUTES Tags.~=? guardVNP (getDuration pricing.distanceToNearestDriver 25),
-          Tags.SMART_TIP_SUGGESTION Tags.~=? guardVNP (show <$> pricing.smartTipSuggestion),
+          Tags.SMART_TIP_SUGGESTION Tags.~=? guardVNP (highPrecMoneyToText <$> pricing.smartTipSuggestion),
           Tags.SMART_TIP_REASON Tags.~=? (guardVNP pricing.smartTipReason),
-          Tags.NEGATIVE_FARE_SUGGESTION Tags.~=? guardVNP (show <$> pricing.negativeFareSuggestion),
-          Tags.QAR Tags.~=? guardVNP (show <$> pricing.qar)
+          Tags.NEGATIVE_FARE_SUGGESTION Tags.~=? guardVNP (highPrecMoneyToText <$> pricing.negativeFareSuggestion),
+          Tags.QAR Tags.~=? guardVNP (show <$> pricing.qar),
+          Tags.RIDE_TAX_RATES Tags.~=? (encodeToText <$> guardVNP mbRiderTaxRates)
         ]
   where
     getDuration :: Maybe Meters -> Int -> Maybe Text
@@ -1253,20 +1152,40 @@ mkGeneralInfoTagGroup pricing isValueAddNP =
             estimatedTimeTakenInSeconds :: Int = ceiling $ (distanceInMeters / avgSpeedInMetersPerSec)
         Just $ show estimatedTimeTakenInSeconds
 
-mkRateCardTag :: Maybe Meters -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe FarePolicyD.FarePolicy -> Maybe Bool -> Maybe (IsValueAddNP, Params.FareParameters) -> Maybe RateCardBreakupItem -> Maybe Double -> Bool -> Maybe [Spec.TagGroup]
-mkRateCardTag estimatedDistance mbCancellationCharge tollCharges estimatedFare congestionChargeViaDp farePolicy fareParametersInRateCard mbFareParams mbTripDurationItem mbGovtChargesRate hasStops = do
-  let farePolicyBreakups = maybe [] (mkFarePolicyBreakups Prelude.id mkRateCardBreakupItem estimatedDistance mbCancellationCharge tollCharges estimatedFare congestionChargeViaDp mbGovtChargesRate hasStops) farePolicy
-      displayFareParamsBreakups =
-        case (fareParametersInRateCard, mbFareParams) of
-          (Just True, Just (isValueAddNP, fareParams)) -> mkFareParamsDisplayBreakups isValueAddNP (\price -> show price) mkRateCardFareParamsBreakupItem fareParams
-          _ -> []
+mkCommissionTagGroup :: Maybe Tax.TaxConfig -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe Tax.TaxBreakup -> Maybe HighPrecMoney -> Maybe PaymentCharge.PaymentChargeDetails -> Maybe [Spec.TagGroup]
+mkCommissionTagGroup mbCommissionTax mbCommission mbCancellationCommission mbCancellationCommissionTax mbPaymentCharge mbPaymentChargeDetails =
+  PaymentCharge.settlementTagGroups
+    PaymentCharge.SettlementTags
+      { commission = if isJust mbCommission || isJust mbCancellationCommission then Just (fromMaybe 0 mbCommission + fromMaybe 0 mbCancellationCommission) else Nothing,
+        commissionTaxBreakup = Tax.addTaxBreakup rideCommissionTax (mbCancellationCommission *> mbCancellationCommissionTax),
+        paymentCharge = mbPaymentCharge,
+        paymentChargeTaxBreakup = do
+          chargeDetails <- mfilter ((/= DPCB.PAYMENT_PLATFORM) . (.bearer)) mbPaymentChargeDetails
+          cfg <- chargeDetails.chargeTax
+          chargeGross <- mbPaymentCharge
+          Tax.taxOn (Tax.chargeRegime cfg) (Just cfg) (Tax.Inclusive chargeGross),
+        paymentChargeDetails = mbPaymentChargeDetails
+      }
+  where
+    rideCommissionTax = mbCommission <&> \commissionGross -> fromMaybe (Tax.TaxBreakup 0 Nothing Nothing Nothing) (mbCommissionTax >>= \cfg -> Tax.taxOn (Tax.chargeRegime cfg) (Just cfg) (Tax.Inclusive commissionGross))
+
+mkRateCardTag :: Maybe Meters -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe FarePolicyD.FarePolicy -> Maybe (IsValueAddNP, Params.FareParameters) -> Maybe RateCardBreakupItem -> Maybe DTC.TransporterConfig -> Bool -> Maybe [Spec.TagGroup]
+mkRateCardTag estimatedDistance mbCancellationCharge tollCharges estimatedFare congestionChargeViaDp farePolicy mbFareParams mbTripDurationItem mbTransporterConfig hasStops = do
+  let farePolicyBreakups = maybe [] (mkFarePolicyBreakups Prelude.id mkRateCardBreakupItem estimatedDistance mbCancellationCharge tollCharges estimatedFare congestionChargeViaDp mbTransporterConfig hasStops) farePolicy
+      displayFareParamsBreakups = maybe [] (\(isValueAddNP, fareParams) -> mkFareParamsBreakups isValueAddNP highPrecMoneyToText mkRateCardFareParamsBreakupItem fareParams) mbFareParams
       filteredDisplayBreakups = filter (not . findDup farePolicyBreakups) displayFareParamsBreakups
-      summaryBreakups = maybe [] (mkProjectFareParamsTagBreakupItems (\price -> show price) mkRateCardBreakupItem . snd) mbFareParams
+      airportEntryFeeBreakups = maybe [] (mkAirportEntryFeeBreakup . snd) mbFareParams
       plannedTripBreakups = maybe [] (mkPlannedTripBreakups estimatedDistance mbTripDurationItem . snd) mbFareParams
-      combainedParams = farePolicyBreakups <> filteredDisplayBreakups <> summaryBreakups <> plannedTripBreakups
+      combainedParams = farePolicyBreakups <> airportEntryFeeBreakups <> filteredDisplayBreakups <> plannedTripBreakups
       farePolicyBreakupsTags = buildRateCardTags <$> combainedParams
   Just [Tags.getFullTagGroup Tags.FARE_POLICY farePolicyBreakupsTags]
   where
+    mkAirportEntryFeeBreakup :: Params.FareParameters -> [RateCardBreakupItem]
+    mkAirportEntryFeeBreakup fareParams =
+      if isNothing fareParams.airportEntryFee || SL.edcCollectsParking fareParams.fareSettlementType
+        then []
+        else [mkRateCardBreakupItem (show Tags.AIRPORT_PARKING_CHARGE) (show (fromMaybe 0 fareParams.airportEntryFee + fromMaybe 0 fareParams.airportEntryFeeTax))]
+
     findDup :: [RateCardBreakupItem] -> RateCardBreakupItem -> Bool
     findDup [] _ = False
     findDup (farePolicyCard : nextFarePolicy) fareParameter =
@@ -1313,8 +1232,12 @@ buildRateCardTags RateCardBreakupItem {..} =
               descriptorName = Just title,
               descriptorShortDesc = Nothing
             },
-      tagValue = Just value
+      tagValue = Just (plainDecimalText value)
     }
+  where
+    plainDecimalText v
+      | T.any (`Prelude.elem` ['e', 'E']) v = maybe v (highPrecMoneyToText . toHighPrecMoney) (readMaybe @Double (T.unpack v))
+      | otherwise = v
 
 tfCancellationTerms :: Maybe Common.PriceAPIEntity -> Maybe Enums.FulfillmentState -> [Spec.CancellationTerm]
 tfCancellationTerms cancellationFee state =
@@ -1378,25 +1301,41 @@ pickAdvertisedPaymentInstrument collectedBy methods =
 resolvePaymentCollectedBy :: Maybe DMPM.PaymentMethodInfo -> DBC.BecknConfig -> Text
 resolvePaymentCollectedBy mbPaymentMethodInfo bppConfig = maybe (show bppConfig.collectedBy) (show . (.collectedBy)) mbPaymentMethodInfo
 
+-- | Echo back the payment status the BAP last sent us (on confirm or a PAYMENT_COMPLETED update),
+-- verbatim; when it never sent one, keep the payment's own status (NOT_PAID).
+withBapPaymentStatus :: Maybe Text -> Spec.Payment -> Spec.Payment
+withBapPaymentStatus mbBapPaymentStatus payment = payment {Spec.paymentStatus = mbBapPaymentStatus <|> payment.paymentStatus}
+
 tfPayments :: DBooking.Booking -> DM.Merchant -> DBC.BecknConfig -> Maybe DMPM.PaymentMethodInfo -> Maybe [Spec.Payment]
 tfPayments booking transporter bppConfig mbPaymentMethodInfo = do
   let mPrice = Just $ Common.mkPrice (Just booking.currency) booking.estimatedFare
   let mkParams :: Maybe DT.BknPaymentParams = decodeFromText =<< bppConfig.paymentParamsJson
       mPaymentInstrument = show <$> booking.paymentInstrument
-  Just . List.singleton $ mkPayment (show transporter.city) (resolvePaymentCollectedBy mbPaymentMethodInfo bppConfig) Enums.NOT_PAID mPrice booking.paymentId mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing mPaymentInstrument
+  Just . List.singleton . withBapPaymentStatus booking.paymentStatus $ mkPayment (show transporter.city) (resolvePaymentCollectedBy mbPaymentMethodInfo bppConfig) Enums.NOT_PAID mPrice booking.paymentId mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing mPaymentInstrument
 
-tfProvider :: DBC.BecknConfig -> Maybe Spec.Provider
-tfProvider becknConfig =
+-- | The order's provider: id = BPP subscriber id, descriptor = merchant name + short id (same as the on_search catalog provider).
+tfProvider :: Maybe DM.Merchant -> DBC.BecknConfig -> Maybe Spec.Provider
+tfProvider mbMerchant becknConfig =
   return $
     Spec.Provider
       { providerCategories = Nothing, -- populated at call site if categories are known
-        providerDescriptor = Nothing,
+        providerDescriptor = mkProviderDescriptor <$> mbMerchant,
         providerFulfillments = Nothing,
         providerId = Just $ becknConfig.subscriberId,
         providerItems = Nothing,
         providerLocations = Nothing,
         providerPayments = Nothing
       }
+
+-- | 'tfProvider' for builders that don't have the merchant in hand: looks it up (cached) from the BecknConfig.
+tfProviderM :: (CacheFlow m r, EsqDBFlow m r) => DBC.BecknConfig -> m (Maybe Spec.Provider)
+tfProviderM becknConfig = do
+  mbMerchant <- maybe (pure Nothing) CQM.findById becknConfig.merchantId
+  pure $ tfProvider mbMerchant becknConfig
+
+-- | provider.descriptor: name = merchant name, code = merchant short id.
+mkProviderDescriptor :: DM.Merchant -> Spec.Descriptor
+mkProviderDescriptor merchant = emptyDescriptor {Spec.descriptorName = Just merchant.name, Spec.descriptorCode = Just merchant.shortId.getShortId}
 
 mkFulfillmentV2SoftUpdate ::
   (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r) =>
@@ -1472,7 +1411,7 @@ mkFulfillmentV2SoftUpdate mbDriver mbDriverStats ride booking mbVehicle mbImage 
       dPhoneNum <- SP.getPersonNumber driver >>= fromMaybeM (InternalError "Driver mobile number is not present in OnUpdateBuildReq.")
       dAlternatePhoneNum <- SP.getPersonAlternateNumber driver
       dName <- SP.getPersonFullName driver & fromMaybeM (PersonFieldNotPresent "firstName")
-      let dTags = mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId ride.trackingUrl dAlternatePhoneNum isAlreadyFav favCount booking.isSafetyPlus (booking.isScheduled && ride.status == DRide.NEW)
+      let dTags = mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId ride.trackingUrl dAlternatePhoneNum isAlreadyFav favCount booking.isSafetyPlus (booking.isScheduled && ride.status == DRide.NEW) (isJust booking.riderCallIdentity)
       pure $
         DriverInfo
           { mobileNumber = dPhoneNum,
@@ -1596,6 +1535,13 @@ mkDriverReachedDestinationTagGroup isValueAddNP destinationArrivalTime returnOtp
   Tags.buildTagGroups
     [ Tags.DRIVER_REACHED_DESTINATION ~=? (if isValueAddNP then T.pack . show <$> destinationArrivalTime else Nothing),
       Tags.RETURN_TRIP_OTP ~=? returnOtp
+    ]
+
+mkRideFareUpdatedTagGroup :: UTCTime -> Bool -> Maybe [Spec.TagGroup]
+mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation =
+  Tags.buildTagGroups
+    [ Tags.FARE_COMPUTED_AT ~=? Just (T.pack $ show computedAt),
+      Tags.TOLL_PENDING_CONFIRMATION ~=? Just (T.pack $ show tollPendingConfirmation)
     ]
 
 mkReturnTripStartedTimeTagGroup :: Maybe UTCTime -> Maybe [Spec.TagGroup]

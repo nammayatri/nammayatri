@@ -3,6 +3,7 @@
 
 module Storage.Beam.Ride where
 
+import qualified Data.Aeson
 import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.Common
@@ -19,19 +20,20 @@ import qualified SharedLogic.Type
 import Tools.Beam.UtilsTH
 
 data RideT f = RideT
-  { backendAppVersion :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
-    backendConfigVersion :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
-    bapSettled :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool)),
-    billingCategory :: (B.C f (Kernel.Prelude.Maybe SharedLogic.Type.BillingCategory)),
-    bookingId :: (B.C f Kernel.Prelude.Text),
+  { backendAppVersion :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    backendConfigVersion :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    bapSettled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    billingCategory :: B.C f (Kernel.Prelude.Maybe SharedLogic.Type.BillingCategory),
+    bookingId :: B.C f Kernel.Prelude.Text,
     cancellationAdditionalInfo :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
-    cancellationChargesOnCancel :: (B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney)),
-    cancellationCommission :: (B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney)),
-    cancellationConsequenceRowIdIfCancelled :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
-    cancellationFaultRule :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
-    cancellationFaultVerdict :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
-    cancellationFeeIfCancelled :: (B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney)),
-    cancellationFeeTaxIfCancelled :: (B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney)),
+    cancellationChargesOnCancel :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    cancellationConsequenceRowIdIfCancelled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    cancellationDuesCommission :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    cancellationDuesCommissionTaxBreakup :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    cancellationFaultRule :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    cancellationFaultVerdict :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    cancellationFeeIfCancelled :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    cancellationFeeTaxIfCancelled :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     cancellationReasonCode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     cancelledBy :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     chargeableDistance :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),
@@ -44,6 +46,9 @@ data RideT f = RideT
     clientId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     clientSdkVersion :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     cloudType :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Version.CloudType),
+    collectedChargeableDistance :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),
+    collectedFare :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    collectedFareAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     commission :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     currency :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Currency),
@@ -80,6 +85,7 @@ data RideT f = RideT
     hasStops :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     id :: B.C f Kernel.Prelude.Text,
     insuredAmount :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    integratedBppConfigId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     isAdvanceBooking :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isAirConditioned :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isDriverSpecialLocWarrior :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
@@ -113,6 +119,7 @@ data RideT f = RideT
     returnStartedAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     rideEndedBy :: B.C f (Kernel.Prelude.Maybe Domain.Types.Ride.RideEndedBy),
     rideTags :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
+    routeCode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     routeDeviatedAtRideEnd :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     safetyAlertTriggered :: B.C f Kernel.Prelude.Bool,
     scheduledAcceptanceMode :: B.C f (Kernel.Prelude.Maybe Domain.Types.Ride.ScheduledAcceptanceMode),
@@ -133,6 +140,7 @@ data RideT f = RideT
     tripEndLat :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     tripEndLon :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     tripEndTime :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
+    tripId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     tripStartLat :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     tripStartLon :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     tripStartTime :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
@@ -152,6 +160,6 @@ instance B.Table RideT where
 
 type Ride = RideT Identity
 
-$(enableKVPG (''RideT) [('id)] [[('bookingId)], [('driverGoHomeRequestId)], [('driverId)], [('fleetOwnerId)], [('shortId)]])
+$(enableKVPG ''RideT ['id] [['bookingId], ['driverGoHomeRequestId], ['driverId], ['fleetOwnerId], ['shortId], ['tripId]])
 
-$(mkTableInstances (''RideT) "ride")
+$(mkTableInstances ''RideT "ride")

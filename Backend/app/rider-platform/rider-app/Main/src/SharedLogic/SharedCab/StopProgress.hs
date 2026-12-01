@@ -3,9 +3,11 @@
 module SharedLogic.SharedCab.StopProgress
   ( runStopProgress,
     bookingsByPlate,
+    dropArrivedRiders,
   )
 where
 
+import Control.Monad.Extra (whenJustM)
 import qualified Data.Aeson as A
 import Data.List (findIndex)
 import qualified Data.Map.Strict as M
@@ -17,22 +19,27 @@ import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
+import Kernel.Types.Error (MerchantError (MerchantNotFound))
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import SharedLogic.SharedCab.Allocation (InternalEndpointFlow, eachIsolated, releaseSharedCabAllocation, releaseUnboarded)
 import SharedLogic.SharedCab.Allocation.Select (LiveBooking (..), groupByKey, isFreshPosition)
-import SharedLogic.SharedCab.Allocation.Types (AllocationOutcome (..), AllocationState (..), Blame (BlameNone), Timer (..), allocKeyTtl, passedStopBlame, runningTimerDeadline, seatIsRiders)
+import SharedLogic.SharedCab.Allocation.Types (AllocationOutcome (..), AllocationState (..), ApproachStage (ApproachArrived), Blame (BlameNone), Timer (..), allocKeyTtl, blockingTimerDeadline, passedStopBlame, seatIsRiders)
 import SharedLogic.SharedCab.Booking (boardedTouchDue, readRiderFix, shared, withBookingLock)
-import SharedLogic.SharedCab.BookingState (readAlloc, writeAlloc)
+import SharedLogic.SharedCab.BookingState (readAlloc, rewriteAlloc, writeAlloc)
+import qualified SharedLogic.SharedCab.CheckIn as CheckIn
 import qualified SharedLogic.SharedCab.Config as Config
 import SharedLogic.SharedCab.Keys (degradedKey, dropClockKey, livePlatesKey, offRouteKey, sessionKey)
-import SharedLogic.SharedCab.Lts (CabTrack (..), RouteRead (..), nextStopCode, readRoutePositions)
+import SharedLogic.SharedCab.Lts (CabTrack (..), RouteRead (..), aheadStopCodes, nextStopCode, readRoutePosition, readRoutePositions)
 import qualified SharedLogic.SharedCab.Notify as Notify
 import SharedLogic.SharedCab.Seats (markDropped, routeStopRows)
 import qualified SharedLogic.SharedCab.Session as Session
 import SharedLogic.SharedCab.SessionState (PauseReason (OFF_ROUTE), Session (..), SessionFlow, SessionStatus (..))
 import SharedLogic.SharedCab.StopProgress.Rules
+import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
+import qualified Tools.Fields as Fields
 
 type StopProgressFlow m r c =
   ( SessionFlow m r c,
@@ -67,7 +74,7 @@ runStopProgress cityId live positionsByRoute = do
     routeRead <- case lookup routeCode positionsByRoute of
       Just read' -> pure read'
       Nothing ->
-        withTryCatch "sharedCabStopProgressRead" (RouteRead <$> readRoutePositions routeCode <*> routeStopRows cab.integratedBppConfigId routeCode)
+        withTryCatch "sharedCabStopProgressRead" (RouteRead <$> readRoutePositions cab.integratedBppConfigId routeCode <*> routeStopRows cab.integratedBppConfigId routeCode)
           >>= either (\e -> RouteRead [] [] <$ logError ("shared-cab stop progress: position read failed for route " <> routeCode <> ": " <> show e)) pure
     eachIsolated
       (withTryCatch "sharedCabStopProgressCab")
@@ -106,10 +113,12 @@ stepCab cfg now bookings routeRead s = do
             blame = maybe BlameNone (\stop -> passedStopBlame cfg.atStopRadiusM cfg.ltsMaxAgeSec now stop riderFix) boardStop
         void $ releaseSharedCabAllocation cfg b.id plate (PassedStop blame)
       else do
+        mbState <- readAlloc b.id
         -- the key the moving timer is armed under must outlive it (see allocKeyTtl in Allocation.Types)
-        movingTimerStep (allocKeyTtl cfg) cfg now freshCab plate b
+        movingTimerStep (allocKeyTtl cfg) cfg now freshCab plate b mbState
+        approachStep cfg freshCab plate b mbState
   forM_ onBoard $ dropStep cfg now mbCab plate
-  when (s.status == ACTIVE) $ offRouteStep cfg now ((.offRoute) <$> freshTrack) plate
+  when (s.status == ACTIVE) $ offRouteStep cfg now ((.offRoute) <$> freshTrack) s
 
 -- | gps-processor lists only the stops still ahead: every route stop before the cab's next one is reached.
 -- ponytail: past the last stop gps-processor lists none, so nothing reads reached and drops there go by the at-stop radius.
@@ -117,27 +126,45 @@ cabFix :: [DRSM.RouteStopMapping] -> CabTrack -> CabFix
 cabFix stops cab =
   CabFix
     { position = cab.position,
-      stops = zipWith mark [0 ..] stops
+      stops = zipWith mark [0 ..] stops,
+      -- `is_on_stop` is about gps-processor's next stop: with that stop off this route's mapping, the at-stop radius decides instead.
+      onStop = cab.onStop <* nextIdx
     }
   where
     nextIdx = nextStopCode cab >>= \code -> findIndex ((== code) . (.stopCode)) stops
     mark idx stop = StopMark {stopCode = stop.stopCode, stopIdx = idx, reached = maybe False (idx <) nextIdx, coordinate = stop.stopPoint}
 
 -- | Under the booking lock the key is re-read, so a close or re-bind racing the tick is never overwritten.
-movingTimerStep :: StopProgressFlow m r c => Int -> Config.SharedCabTunables -> UTCTime -> Maybe CabFix -> Text -> DFTB.FRFSTicketBooking -> m ()
-movingTimerStep keyTtlSec cfg now freshCab plate b = do
-  mbState <- readAlloc b.id
-  whenJust mbState $ \st -> whenJust (armMovingTimer cfg now (runningTimerDeadline st) freshCab b.fromStationCode) $ \_ -> do
+movingTimerStep :: StopProgressFlow m r c => Int -> Config.SharedCabTunables -> UTCTime -> Maybe CabFix -> Text -> DFTB.FRFSTicketBooking -> Maybe AllocationState -> m ()
+movingTimerStep keyTtlSec cfg now freshCab plate b mbState =
+  whenJust mbState $ \st -> whenJust (armMovingTimer cfg now (blockingTimerDeadline st) freshCab b.fromStationCode) $ \_ -> do
     armed <- withBookingLock b.id $ do
       current <- readAlloc b.id
       case current of
         Just cur
           | cur.vehicleNumber == plate,
-            Just deadline <- armMovingTimer cfg now (runningTimerDeadline cur) freshCab b.fromStationCode -> do
-            writeAlloc keyTtlSec b.id cur {timer = MovingTimer deadline}
+            Just deadline <- armMovingTimer cfg now (blockingTimerDeadline cur) freshCab b.fromStationCode -> do
+            writeAlloc keyTtlSec b.id cur {timer = MovingTimer deadline, approachStage = Just ApproachArrived}
             pure True
         _ -> pure False
     when armed $ Notify.notifyArriving plate cfg.movingTimerSec b
+
+-- | The rider's "on the way" and "arriving soon" pushes. Decided on the tick's read, then again on a fresh read under the booking lock,
+-- so a claim, accept or moving timer racing the tick never gets a stage pushed twice or out of order (the moving timer armed just
+-- above already counts as arrived). The record is rewritten without extending the key's TTL.
+approachStep :: StopProgressFlow m r c => Config.SharedCabTunables -> Maybe CabFix -> Text -> DFTB.FRFSTicketBooking -> Maybe AllocationState -> m ()
+approachStep cfg freshCab plate b mbState =
+  whenJust freshCab $ \cab -> whenJust (mbState >>= approachUpdate cfg cab b.fromStationCode) $ \_ -> do
+    due <- withBookingLock b.id $ do
+      current <- readAlloc b.id
+      case current of
+        Just cur
+          | cur.vehicleNumber == plate,
+            Just (next, push) <- approachUpdate cfg cab b.fromStationCode cur -> do
+            rewriteAlloc b.id next
+            pure push
+        _ -> pure Nothing
+    whenJust due $ \stage -> Notify.notifyApproach plate stage b
 
 dropStep :: StopProgressFlow m r c => Config.SharedCabTunables -> UTCTime -> Maybe CabFix -> Text -> DFTB.FRFSTicketBooking -> m ()
 dropStep cfg now mbCab plate b = do
@@ -155,16 +182,59 @@ dropStep cfg now mbCab plate b = do
         Redis.withMasterRedis $ Redis.del (dropClockKey b.id)
       KeepWaiting -> pure ()
 
-offRouteStep :: StopProgressFlow m r c => Config.SharedCabTunables -> UTCTime -> Maybe Bool -> Text -> m ()
-offRouteStep cfg now freshOffRoute plate = do
+dropArrivedRiders :: StopProgressFlow m r c => [DFTB.FRFSTicketBooking] -> m ()
+dropArrivedRiders bookings =
+  whenJust (listToMaybe [(run, routeCode, plate) | run <- bookings, Just routeCode <- [run.routeCode], Just plate <- [run.vehicleNumber]]) $ \(run, routeCode, plate) -> do
+    cfg <- Config.getTunables run.merchantOperatingCityId
+    now <- getCurrentTime
+    mbTrack <- mfilter (isFreshPosition now cfg.ltsMaxAgeSec) <$> readRoutePosition run.integratedBppConfigId routeCode plate
+    whenJust mbTrack $ \track -> whenJust (nextStopCode track) $ \nextStop -> do
+      let ahead = aheadStopCodes track
+          reached stop = stop `notElem` ahead || (stop == nextStop && track.onStop == Just True)
+      forM_ (filter (reached . (.toStationCode)) bookings) $ \b -> do
+        degraded <- isJust <$> shared (Redis.get @A.Value (degradedKey b.id))
+        unless degraded $ do
+          markDropped b
+          Redis.withMasterRedis $ Redis.del (dropClockKey b.id)
+
+-- | A driver who confirmed the route keeps the riders for one more `offRouteSec`, and is asked again within it.
+offRouteStep :: StopProgressFlow m r c => Config.SharedCabTunables -> UTCTime -> Maybe Bool -> Session -> m ()
+offRouteStep cfg now freshOffRoute s = do
   offSince <- Redis.withMasterRedis $ Redis.safeGet (offRouteKey plate)
+  let offFor = maybe "" (\since -> "after " <> show (round (diffUTCTime now since) :: Int) <> " s off route") offSince
   case offRouteAction cfg now offSince freshOffRoute of
-    StartOffRouteClock -> Redis.withMasterRedis $ Redis.setExp (offRouteKey plate) now (2 * cfg.offRouteSec)
-    ClearOffRouteClock -> Redis.withMasterRedis $ Redis.del (offRouteKey plate)
-    PauseOffRoute -> do
+    StartOffRouteClock -> startClock
+    ClearOffRouteClock -> do
       Redis.withMasterRedis $ Redis.del (offRouteKey plate)
-      withTryCatch "sharedCabOffRoutePause" (Session.pause plate OFF_ROUTE) >>= \case
-        Left e -> logWarning $ "shared-cab off-route pause skipped for " <> plate <> ": " <> show e
-        Right _ -> do
-          releaseUnboarded plate SessionClosed
+      void $ CheckIn.clear plate
+    AskCheckIn deadline -> whenJust offSince $ \since -> whenJustM (CheckIn.openIfNone plate since deadline) $ \c -> do
+      logInfo $ "shared-cab check-in: opened " <> c.checkInId <> " for " <> plate <> " on route " <> s.routeCode <> " " <> offFor
+      fork "sharedCabCheckInPush" (notifyCheckIn s)
+    PauseOffRoute ->
+      CheckIn.clear plate >>= \case
+        Just c | c.answered -> do
+          logInfo $ "shared-cab check-in: " <> plate <> " confirmed " <> c.checkInId <> " " <> offFor <> ", off-route clock restarted"
+          startClock
+        mbOpen -> do
+          whenJust mbOpen $ \c -> logInfo $ "shared-cab check-in: " <> plate <> " did not answer " <> c.checkInId <> " " <> offFor <> ", pausing"
+          Redis.withMasterRedis $ Redis.del (offRouteKey plate)
+          withTryCatch "sharedCabOffRoutePause" (Session.pause plate OFF_ROUTE) >>= \case
+            Left e -> logWarning $ "shared-cab off-route pause skipped for " <> plate <> ": " <> show e
+            Right _ -> do
+              releaseUnboarded plate SessionClosed
     OffRouteNoChange -> pure ()
+  where
+    plate = s.vehicleNumber
+    startClock = Redis.withMasterRedis $ Redis.setExp (offRouteKey plate) now (2 * cfg.offRouteSec)
+
+-- | Best-effort: the session poll shows the check-in anyway, so a failed push is only logged.
+notifyCheckIn :: StopProgressFlow m r c => Session -> m ()
+notifyCheckIn s =
+  withTryCatch "sharedCabCheckInPush" push >>= \case
+    Left e -> logWarning $ "shared-cab check-in push failed for " <> s.vehicleNumber <> ": " <> show e
+    Right _ -> pure ()
+  where
+    push = do
+      merchant <- CQM.findById s.merchantId >>= fromMaybeM (MerchantNotFound s.merchantId.getId)
+      CallBPPInternal.sharedCabCheckInFCM merchant.driverOfferApiKey merchant.driverOfferBaseUrl $
+        CallBPPInternal.SharedCabCheckInReq {driverId = s.driverId, routeCode = s.routeCode}

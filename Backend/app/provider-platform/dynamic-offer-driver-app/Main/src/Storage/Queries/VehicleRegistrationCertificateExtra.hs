@@ -7,6 +7,7 @@ import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.TripTransaction as DTT
 import Domain.Types.VehicleRegistrationCertificate hiding (id)
+import qualified Domain.Types.VehicleRegistrationCertificate as Fields
 import Domain.Types.VehicleVariant as Vehicle
 import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
@@ -183,6 +184,23 @@ findByRCAndExpiry certNumber expiry = do
 
 findAllById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id VehicleRegistrationCertificate] -> m [VehicleRegistrationCertificate]
 findAllById rcIds = findAllWithKV [Se.Is BeamVRC.id $ Se.In $ map (.getId) rcIds]
+
+-- | Only verified RC ids (avoids loading full rows then filtering in memory).
+findVerifiedIdsByIds ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  [Id VehicleRegistrationCertificate] ->
+  m [Id VehicleRegistrationCertificate]
+findVerifiedIdsByIds rcIds =
+  if null rcIds
+    then pure []
+    else
+      map (.id)
+        <$> findAllWithKV
+          [ Se.And
+              [ Se.Is BeamVRC.id $ Se.In $ map (.getId) rcIds,
+                Se.Is BeamVRC.verified $ Se.Eq (Just True)
+              ]
+          ]
 
 findAllByImageId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Image] -> m [VehicleRegistrationCertificate]
 findAllByImageId imageIds = findAllWithKV [Se.Is BeamVRC.documentImageId $ Se.In $ map (.getId) imageIds]
@@ -448,7 +466,7 @@ countAllActiveRCForFleet fleetOwnerId (Id merchantId') = do
                 rc <- B.all_ (BeamCommon.vehicleRegistrationCertificate BeamCommon.atlasDB)
                 driverRcAssociation <- B.join_ (BeamCommon.driverRCAssociation BeamCommon.atlasDB) (\driverRcAssociation -> BeamVRC.id rc B.==. BeamDRA.rcId driverRcAssociation)
                 pure (rc, driverRcAssociation)
-  pure $ either (const 0) (\r -> if null r then 0 else head r) res
+  pure $ either (const 0) (fromMaybe 0 . listToMaybe) res
 
 countAllRCForFleet :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> Id Merchant.Merchant -> m Int
 countAllRCForFleet fleetOwnerId (Id merchantId') = do
@@ -465,14 +483,14 @@ countAllRCForFleet fleetOwnerId (Id merchantId') = do
               )
               do
                 B.all_ (BeamCommon.vehicleRegistrationCertificate BeamCommon.atlasDB)
-  pure $ either (const 0) (\r -> if null r then 0 else head r) res
+  pure $ either (const 0) (fromMaybe 0 . listToMaybe) res
 
 updateVerificationStatusAndRejectReason ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Documents.VerificationStatus -> Text -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
-updateVerificationStatusAndRejectReason verificationStatus rejectReason (Kernel.Types.Id.Id imageId) = do
+  (Documents.VerificationStatus -> Text -> Maybe Text -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
+updateVerificationStatusAndRejectReason verificationStatus rejectReason rejectReasonKey (Kernel.Types.Id.Id imageId) = do
   _now <- getCurrentTime
-  updateOneWithKV [Se.Set BeamVRC.verificationStatus verificationStatus, Se.Set BeamVRC.rejectReason (Just rejectReason), Se.Set BeamVRC.updatedAt _now] [Se.Is BeamVRC.documentImageId $ Se.Eq imageId]
+  updateOneWithKV [Se.Set BeamVRC.verificationStatus verificationStatus, Se.Set BeamVRC.rejectReason (Just rejectReason), Se.Set BeamVRC.rejectReasonKey rejectReasonKey, Se.Set BeamVRC.updatedAt _now] [Se.Is BeamVRC.documentImageId $ Se.Eq imageId]
 
 findAllValidRcByFleetOwnerIdAndSearchString :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Integer -> Integer -> Id Merchant.Merchant -> Text -> Maybe Text -> Maybe DbHash -> m [VehicleRegistrationCertificate]
 findAllValidRcByFleetOwnerIdAndSearchString limit offset (Id merchantId') fleetOwnerId mbSearchString mbSearchStringHash = do

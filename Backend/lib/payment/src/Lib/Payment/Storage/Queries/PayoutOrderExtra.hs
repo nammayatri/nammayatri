@@ -86,6 +86,20 @@ findLatestPaidPayoutByCustomerId customerId = do
     Nothing
     <&> listToMaybe
 
+updateSettlementRefIfUnset :: BeamFlow m r => Text -> Payout.SettlementRefType -> Text -> m ()
+updateSettlementRefIfUnset settlementRef settlementRefType orderId = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.settlementRef (Just settlementRef),
+      Se.Set Beam.settlementRefType (Just settlementRefType),
+      Se.Set Beam.updatedAt now
+    ]
+    [ Se.And
+        [ Se.Is Beam.orderId $ Se.Eq orderId,
+          Se.Is Beam.settlementRef $ Se.Eq Nothing
+        ]
+    ]
+
 updatePostCreateFieldsSafely ::
   BeamFlow m r =>
   Text ->
@@ -99,8 +113,9 @@ updatePostCreateFieldsSafely ::
   Maybe Payout.TransferStatus ->
   Maybe Payout.TransferId ->
   Maybe HighPrecMoney ->
+  Maybe HighPrecMoney ->
   m ()
-updatePostCreateFieldsSafely orderId status mbResponseCode mbResponseMessage mbAccountDetailsType mbPgBaseFee mbPgGst idAssignedByServiceProvider transferStatus transferId mbMerchantTopUpAmount = do
+updatePostCreateFieldsSafely orderId status mbResponseCode mbResponseMessage mbAccountDetailsType mbPgBaseFee mbPgGst idAssignedByServiceProvider transferStatus transferId mbTransferAmount mbMerchantTopUpAmount = do
   now <- getCurrentTime
   -- Update status only if still in initial placeholder state.
   updateWithKV
@@ -112,6 +127,7 @@ updatePostCreateFieldsSafely orderId status mbResponseCode mbResponseMessage mbA
       Se.Set Beam.idAssignedByServiceProvider idAssignedByServiceProvider,
       Se.Set Beam.transferStatus transferStatus,
       Se.Set Beam.transferId (transferId <&> (.getTransferId)),
+      Se.Set Beam.transferAmount mbTransferAmount,
       Se.Set Beam.merchantTopUpAmount mbMerchantTopUpAmount
     ]
     [ Se.And

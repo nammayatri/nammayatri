@@ -1,5 +1,8 @@
 imports:
   Merchant: Domain.Types.Merchant
+  TaxConfig: BecknV2.OnDemand.FareBreakup.Tax
+  PaymentChargeBearer: Domain.Types.PaymentChargeBearer
+  PaymentChargeType: Domain.Types.PaymentChargeBearer
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   MerchantMessageDefaultDataJSON: Domain.Types.Extra.MerchantMessage
   CallService: Kernel.External.Call.Types
@@ -132,21 +135,21 @@ Merchant:
   toTType:
     city: defaultCity|E
     state: defaultState|E
-    originRestriction: (.origin)|I
-    destinationRestriction: (.destination)|I
+    originRestriction: Kernel.Types.Geofencing.origin|I
+    destinationRestriction: Kernel.Types.Geofencing.destination|I
     gatewayUrl: Kernel.Prelude.showBaseUrl|I
     registryUrl: Kernel.Prelude.showBaseUrl|I
     driverOfferBaseUrl: Kernel.Prelude.showBaseUrl|I
     scheduleRideBufferTime: Kernel.Utils.Common.nominalDiffTimeToSeconds|I
     driverOnTheWayNotifyExpiry: (Just driverOnTheWayNotifyExpiry)|E
-    distanceUnit: (Just $ (.unit) editPickupDistanceThreshold)|E
+    distanceUnit: (Just $ Kernel.Types.Distance.unit editPickupDistanceThreshold)|E
     editPickupDistanceThreshold: Kernel.Utils.Common.distanceToHighPrecMeters|I
-    editPickupDistanceThresholdValue: (Just $ Kernel.Utils.Common.distanceToHighPrecDistance ((.unit) editPickupDistanceThreshold) editPickupDistanceThreshold)|E
+    editPickupDistanceThresholdValue: (Just $ Kernel.Utils.Common.distanceToHighPrecDistance (Kernel.Types.Distance.unit editPickupDistanceThreshold) editPickupDistanceThreshold)|E
     driverDistanceThresholdFromPickup: (Kernel.Utils.Common.distanceToHighPrecMeters driverDistanceThresholdFromPickup)|E
-    driverDistanceThresholdFromPickupValue: (Just $ Kernel.Utils.Common.distanceToHighPrecDistance ((.unit) editPickupDistanceThreshold) driverDistanceThresholdFromPickup)|E
+    driverDistanceThresholdFromPickupValue: (Just $ Kernel.Utils.Common.distanceToHighPrecDistance (Kernel.Types.Distance.unit editPickupDistanceThreshold) driverDistanceThresholdFromPickup)|E
     arrivedPickupThreshold: (Just $ Kernel.Utils.Common.distanceToMeters arrivedPickupThreshold)|E
-    arrivedPickupThresholdValue: (Just $ Kernel.Utils.Common.distanceToHighPrecDistance ((.unit) editPickupDistanceThreshold) arrivedPickupThreshold)|E
-    arrivingPickupThreshold: (Kernel.Utils.Common.distanceToHighPrecDistance ((.unit) editPickupDistanceThreshold) arrivingPickupThreshold)|E
+    arrivedPickupThresholdValue: (Just $ Kernel.Utils.Common.distanceToHighPrecDistance (Kernel.Types.Distance.unit editPickupDistanceThreshold) arrivedPickupThreshold)|E
+    arrivingPickupThreshold: (Kernel.Utils.Common.distanceToHighPrecDistance (Kernel.Types.Distance.unit editPickupDistanceThreshold) arrivingPickupThreshold)|E
     gatewayAndRegistryPriorityList: Kernel.Prelude.Just|I
     cloudType: (Kernel.Prelude.fmap Kernel.Prelude.show)|I
     cloudBaseUrl: (Kernel.Prelude.fmap Kernel.Prelude.showBaseUrl)|I
@@ -502,8 +505,15 @@ MerchantPaymentMethod:
     paymentInstrument: Domain.Types.Extra.MerchantPaymentMethod.PaymentInstrument
     collectedBy: Domain.Types.Extra.MerchantPaymentMethod.PaymentCollector
     priority: Int
+    paymentChargeType: Maybe PaymentChargeType
+    paymentCharge: Maybe HighPrecMoney
+    paymentChargeTax: Maybe TaxConfig
+    paymentChargeBearer: Maybe PaymentChargeBearer
     updatedAt: UTCTime
     createdAt: UTCTime
+
+  beamType:
+    paymentChargeTax: Maybe Value
 
   default: {}
   sqlType:
@@ -511,15 +521,25 @@ MerchantPaymentMethod:
     paymentInstrument: character varying(255)
     collectedBy: character varying(30)
     priority: int
+    paymentChargeTax: "json"
 
+  toTType:
+    paymentChargeTax: toJSON <$> paymentChargeTax|E
 
   fromTType:
     paymentType: paymentTypeTrans
+    paymentChargeTax: Kernel.Utils.JSON.valueToMaybe =<< paymentChargeTax|E
 
 
   excludedDefaultQueries:
    - findByPrimaryKey
    - updateByPrimaryKey
+
+  queries:
+    updatePaymentCharge:
+      kvFunction: updateOneWithKV
+      params: [paymentChargeType, paymentCharge, paymentChargeTax, paymentChargeBearer]
+      where: id
 
   extraOperations:
    - EXTRA_DOMAIN_TYPE_FILE
@@ -541,6 +561,7 @@ MerchantMessage:
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     messageKey: MessageKey
+    language: Language
     message: Text
     templateId: Text
     jsonData: MerchantMessageDefaultDataJSON
@@ -555,9 +576,11 @@ MerchantMessage:
     templateId: Maybe Text
     jsonData: Maybe Data.Aeson.Value
     messageType: Maybe Text
+    language: Maybe Language
 
   default:
     containsUrlButton: "False"
+    language: "'ENGLISH'"
   sqlType:
     templateId: character varying(255)
     jsonData: json
@@ -567,21 +590,28 @@ MerchantMessage:
   fromTType:
     templateId: fromMaybe "" templateId|E
     jsonData: valueToJsonData
+    language: fromMaybe Kernel.External.Types.ENGLISH language|E
   toTType:
     templateId: (Just templateId)|E
     jsonData: (Just $ toJSON jsonData)|E
+    language: Just language|E
   constraints:
     merchantOperatingCityId: PrimaryKey
     messageKey: PrimaryKey
+    language: PrimaryKey
 
   queries:
     findAllByMerchantOpCityId:
       kvFunction: findAllWithKV
       where: merchantOperatingCityId
-    findByMerchantOperatingCityIdAndMessageKey:
-      kvFunction: findOneWithKV
+    findAllByMerchantOpCityIdAndMessageKey:
+      kvFunction: findAllWithKV
       where:
         and: [merchantOperatingCityId, messageKey]
+    findByMerchantOperatingCityIdAndMessageKeyLanguage:
+      kvFunction: findOneWithKV
+      where:
+        and: [merchantOperatingCityId, messageKey, language]
     deleteByMerchantOperatingCityIdAndMessageKey:
       kvFunction: deleteWithKV
       where:

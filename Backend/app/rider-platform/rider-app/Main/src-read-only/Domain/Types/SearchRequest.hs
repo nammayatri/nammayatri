@@ -78,6 +78,9 @@ data SearchRequest = SearchRequest
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
     multimodalSearchRequestId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     negativeFareAdjustment :: Kernel.Prelude.Maybe Kernel.Types.Common.Price,
+    numberOfCabinBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    numberOfCheckInBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    numberOfPassengers :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     offersFraudCheckFailureReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     onSearchFailed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     originStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -93,6 +96,7 @@ data SearchRequest = SearchRequest
     searchMode :: Kernel.Prelude.Maybe Domain.Types.SearchRequest.SearchMode,
     selectedPaymentInstrument :: Kernel.Prelude.Maybe Domain.Types.Extra.MerchantPaymentMethod.PaymentInstrument,
     selectedPaymentMethodId :: Kernel.Prelude.Maybe Kernel.External.Payment.Interface.Types.PaymentMethodId,
+    silentReallocationWindowSeconds :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     startTime :: Kernel.Prelude.UTCTime,
     stops :: [Domain.Types.Location.Location],
     syncSearch :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -104,9 +108,18 @@ data SearchRequest = SearchRequest
   }
   deriving (Generic, Show, ToJSON, FromJSON)
 
-data SearchMode = NORMAL | RESERVE deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data SearchMode
+  = NORMAL
+  | RESERVE
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data SearchRequestStatus = NEW | INPROGRESS | CONFIRMED | COMPLETED | CLOSED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data SearchRequestStatus
+  = NEW
+  | INPROGRESS
+  | CONFIRMED
+  | COMPLETED
+  | CLOSED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''SearchMode)
 

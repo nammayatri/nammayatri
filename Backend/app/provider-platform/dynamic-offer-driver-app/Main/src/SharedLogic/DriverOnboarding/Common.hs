@@ -45,6 +45,7 @@ import qualified Domain.Action.UI.Registration as DReg
 import qualified Domain.Types.DocumentOnboardingStage as DOS
 import qualified Domain.Types.DocumentVerificationConfig as DDVC
 import qualified Domain.Types.DocumentVerificationConfig as DVC
+import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as FODVC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantMessage as DMM
@@ -55,6 +56,7 @@ import qualified Domain.Types.VehicleCategory as DVC
 import Kernel.Beam.Functions (runInReplica)
 import Kernel.External.Encryption (decrypt)
 import Kernel.Prelude
+import qualified Kernel.Sms.Config as Fields
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
@@ -63,12 +65,14 @@ import qualified SharedLogic.DriverOnboarding as SDO
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.VehicleDocs
 import qualified SharedLogic.MessageBuilder as MessageBuilder
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.Queries.DriverInformation as DIQuery
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QPerson
 import qualified TempAppCode.Flow as TempAppCode
 import TempAppCode.Types (TempAppCodeCfg (..), TempAppCodeRes (..))
+import qualified Tools.Fields as Fields
 import qualified Tools.SMS as Sms
 import qualified UrlShortner.Common as UrlShortner
 
@@ -346,9 +350,10 @@ activateRCAutomatically personId merchantId merchantOpCityId rcNumber = do
   let rcStatusReq =
         DomainRC.RCStatusReq
           { rcNo = rcNumber,
-            isActivate = True
+            isActivate = True,
+            supportsTakeoverPhoto = Nothing
           }
-  void $ DomainRC.linkRCStatus (personId, merchantId, merchantOpCityId) False rcStatusReq
+  void $ DomainRC.linkRCStatus (personId, merchantId, merchantOpCityId) DomainRC.AutoOnboarding rcStatusReq
 
 sendEnablementSms :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> Id DP.Person -> DTC.TransporterConfig -> Id DM.Merchant -> m ()
 sendEnablementSms merchantOpCityId personId transporterConfig merchantId =
@@ -361,7 +366,7 @@ sendEnablementSms merchantOpCityId personId transporterConfig merchantId =
           phoneNumber = countryCode <> mobileNumber
           sender = smsCfg.sender
       (mbSender, message, templateId, messageType) <-
-        MessageBuilder.buildOnboardingMessage merchantOpCityId $
+        MessageBuilder.buildOnboardingMessage merchantOpCityId driver.language $
           MessageBuilder.BuildOnboardingMessageReq {}
       Sms.sendSMS merchantId merchantOpCityId (Sms.SendSMSReq message phoneNumber (fromMaybe sender mbSender) templateId messageType) >>= Sms.checkSmsResult
 
@@ -393,7 +398,7 @@ sendOnboardingLinkSms merchantOpCity transporterConfig driver mbFleetOwner = do
     let countryCode = fromMaybe (P.getCountryMobileCode merchantOpCity.country) driver.mobileCountryCode
         phoneNumber = countryCode <> mobileNumber
     (mbSender, message, templateId, messageType) <-
-      MessageBuilder.buildDriverOnboardingLinkMessage merchantOpCity.id messageKey $
+      MessageBuilder.buildDriverOnboardingLinkMessage merchantOpCity.id driver.language messageKey $
         MessageBuilder.BuildDriverOnboardingLinkMessageReq
           { code = codeRes.code,
             expiryHours,

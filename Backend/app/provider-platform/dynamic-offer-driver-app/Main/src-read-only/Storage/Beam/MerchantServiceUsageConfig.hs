@@ -44,6 +44,7 @@ data MerchantServiceUsageConfigT f = MerchantServiceUsageConfigT
     faceMatchService :: (B.C f (Kernel.Prelude.Maybe Kernel.External.Verification.Types.VerificationService)),
     faceVerificationService :: (B.C f Kernel.External.Verification.Types.VerificationService),
     getBankAccount :: (B.C f Kernel.External.Payment.Types.PaymentService),
+    getDashboardRoutes :: (B.C f (Kernel.Prelude.Maybe Kernel.External.Maps.Types.MapsService)),
     getDistances :: (B.C f Kernel.External.Maps.Types.MapsService),
     getDistancesForCancelRide :: (B.C f Kernel.External.Maps.Types.MapsService),
     getDistancesForScheduledRides :: (B.C f Kernel.External.Maps.Types.MapsService),

@@ -1,6 +1,6 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.35.2.
+-- This file has been generated from package.yaml by hpack version 0.38.3.
 --
 -- see: https://github.com/sol/hpack
 
@@ -208,6 +208,10 @@ library
       BecknV2.NTS10.APIs
       BecknV2.NTS10.Types
       BecknV2.OnDemand.Enums
+      BecknV2.OnDemand.FareBreakup.Core
+      BecknV2.OnDemand.FareBreakup.SubItems
+      BecknV2.OnDemand.FareBreakup.Tax
+      BecknV2.OnDemand.Settlement
       BecknV2.OnDemand.Tags
       BecknV2.OnDemand.Types
       BecknV2.OnDemand.Utils.Common
@@ -221,7 +225,6 @@ library
       BecknV2.RSF.Utils
       BecknV2.Utils
       Domain.SharedLogic.Cancel
-      Domain.SharedLogic.RideDiscount
       Domain.Tools.Error
       Domain.Types
       Domain.Types.Alert
@@ -249,14 +252,17 @@ library
       Domain.Types.JourneyLegStatus
       Domain.Types.MultimodalTicketVerify
       Domain.Types.ParcelType
+      Domain.Types.PaymentChargeBearer
       Domain.Types.PaymentMode
       Domain.Types.RefereeLink
       Domain.Types.RiderPreferredOption
       Domain.Types.RideStatus
       Domain.Types.ServiceTierType
       Domain.Types.SharedCabSession
+      Domain.Types.SharedRoute
       Domain.Types.StationType
       Domain.Types.TrackingStatus
+      Domain.Types.TranslationKey
       Domain.Types.Trip
       Domain.Types.VehicleCategory
       Domain.Types.VehicleVariant
@@ -303,7 +309,8 @@ library
       BlockArguments
       TypeSynonymInstances
       UndecidableInstances
-  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -fplugin=RecordDotPreprocessor -Wwarn=ambiguous-fields
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields
   build-depends:
       aeson
     , aeson-casing
@@ -349,8 +356,6 @@ library
     , prometheus-metrics-ghc
     , prometheus-proc
     , pureMD5
-    , record-dot-preprocessor
-    , record-hasfield
     , regex-applicative
     , regex-posix
     , relude
@@ -438,7 +443,8 @@ test-suite beckn-spec-test
       BlockArguments
       TypeSynonymInstances
       UndecidableInstances
-  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -fplugin=RecordDotPreprocessor -Wwarn=ambiguous-fields -threaded -rtsopts -with-rtsopts=-N
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields -threaded -rtsopts -with-rtsopts=-N
   build-depends:
       aeson
     , aeson-casing
@@ -485,8 +491,6 @@ test-suite beckn-spec-test
     , prometheus-metrics-ghc
     , prometheus-proc
     , pureMD5
-    , record-dot-preprocessor
-    , record-hasfield
     , regex-applicative
     , regex-posix
     , relude

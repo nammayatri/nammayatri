@@ -46,7 +46,10 @@ parseAnalyticsConfig merchantOperatingCityId mbVal = do
             enableFleetOperatorDashboardAnalytics = False,
             maxOnlineDurationDays = 10,
             onlineDurationCalculateFrom = Nothing,
-            useDbForEarningAndMetrics = False
+            onlineDurationClickhouseFrom = Nothing,
+            useDbForEarningAndMetrics = False,
+            lowSubscriptionBalanceThreshold = 400,
+            inactiveAvgLoginHoursPerDayThreshold = 6.0
           }
   parseFieldWithDefaultM "transporterConfig" "analyticsConfig" merchantOperatingCityId def parseAnalyticsConfigWithDefault mbVal
 
@@ -87,16 +90,8 @@ parseDriverWalletConfig merchantOperatingCityId mbVal = do
             minimumWalletPayoutAmount = 0,
             payoutCutOffDays = 7,
             payoutFee = Nothing,
-            onlineCommissionPaidOutDirectly = Nothing,
             fetchWalletTransactionsFromClickhouse = Nothing,
             enableWalletGatedTierCheck = Nothing,
-            paymentChargeBearer = Nothing,
-            paymentChargeRate = Nothing,
-            paymentChargeVat = Nothing,
-            clubProjectFareInRideInvoice = Nothing,
-            clubProjectFareInRefundsInvoice = Nothing,
-            clubProjectFareInEarnings = Nothing,
-            clubProjectFareInPayouts = Nothing,
             connectAccountCharge = Nothing,
             connectAccountChargeFrequency = Nothing,
             connectAccountChargeBearer = Nothing,
@@ -115,18 +110,18 @@ parseTaxConfig merchantOperatingCityId mbVal = do
   let emptyGst = GstBreakup {cgstPercentage = Nothing, sgstPercentage = Nothing, igstPercentage = Nothing}
       def =
         TaxConfig
-          { rideGst = emptyGst,
+          { taxRegime = Nothing,
+            rideGst = emptyGst,
             subscriptionGst = emptyGst,
             airportEntryFeeGst = Nothing,
+            airportEntryFeeTaxConfig = Nothing,
             securityDepositGst = Nothing,
             defaultTdsRate = Nothing,
             subscriptionTdsRate = Nothing,
             invalidPanTdsRate = TdsConfig {rate = 0, thresholdAmount = Nothing},
             individualLinked = Nothing,
             individualNotLinked = Nothing,
-            businessTds = Nothing,
-            serviceVatPercentage = Nothing,
-            commissionVatPercentage = Nothing
+            businessTds = Nothing
           }
   -- Legacy flat-number TDS fields are tolerated by TdsConfig's hand-written
   -- FromJSON (Domain.Types.Extra.TransporterConfig), so no post-parse backfill

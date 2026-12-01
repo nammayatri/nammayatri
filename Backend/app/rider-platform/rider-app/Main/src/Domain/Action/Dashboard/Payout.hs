@@ -27,6 +27,8 @@ import qualified Lib.Finance.Domain.Types.Transfer as DT
 import qualified Lib.Finance.Storage.Queries.Transfer as QTransfer
 import qualified Lib.Payment.API.Payout.Types as PayoutTypes
 import qualified Lib.Payment.Domain.Types.PayoutOrder as PayoutOrder
+import qualified Lib.Payment.Domain.Types.PayoutRequest as Fields
+import Lib.Payment.Domain.Types.SupportReferences (payoutSupportReferences)
 import qualified Lib.Payment.Payout.HoldRelease as TransferReview
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPayoutRequest
@@ -36,6 +38,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 getPayoutPayoutOrder ::
   ShortId DM.Merchant ->
@@ -84,6 +87,8 @@ buildPayoutOrderResp timeZoneDiff payoutOrder = do
         driverPhoneNo = phoneNo,
         amount = payoutOrder.amount.amount,
         transferAmount = payoutOrder.transferAmount,
+        ledgerTransferAmount = payoutOrder.ledgerTransferAmount,
+        merchantTopUpAmount = payoutOrder.merchantTopUpAmount,
         status = show payoutOrder.status,
         entityName = payoutOrder.entityName,
         entityIds = payoutOrder.entityIds,
@@ -92,6 +97,7 @@ buildPayoutOrderResp timeZoneDiff payoutOrder = do
         retriedOrderId = payoutOrder.retriedOrderId,
         vpa = payoutOrder.vpa,
         payoutTime = utcToLocalTime timeZone payoutOrder.createdAt,
+        supportReferences = Just $ payoutSupportReferences payoutOrder,
         createdAt = payoutOrder.createdAt,
         updatedAt = payoutOrder.updatedAt
       }

@@ -33,6 +33,7 @@ import qualified API.Action.UI.Miscellaneous as Miscellaneous
 import qualified API.Action.UI.MultimodalConfirm as MultimodalConfirm
 import qualified API.Action.UI.NearbyBuses as NearbyBuses
 import qualified API.Action.UI.NearbyDrivers as NearbyDrivers
+import qualified API.Action.UI.NearestRoad as NearestRoad
 import qualified API.Action.UI.NyRegularSubscription as NYRegular
 import qualified API.Action.UI.Offers as Offers
 import qualified API.Action.UI.OpenMeter as OpenMeter
@@ -107,6 +108,9 @@ import qualified Database.Redis.Cluster as RedisCluster
 import Environment
 import EulerHS.Prelude
 import GHC.TypeLits (symbolVal)
+import qualified Kernel.Storage.Esqueleto.Config as Fields
+import qualified Kernel.Storage.Hedis.Config as Fields
+import qualified Kernel.Types.App as Fields
 import Kernel.Utils.Servant.Server (livenessCheck)
 import Servant
 import System.Timeout (timeout)
@@ -192,6 +196,7 @@ type API =
            :<|> Miscellaneous.API
            :<|> NearbyDrivers.API
            :<|> NearbyBuses.API
+           :<|> NearestRoad.API
            :<|> SharedCab.API
            :<|> Places.API
            :<|> CRIS.API
@@ -232,9 +237,8 @@ allConnectionsHealthCheck :: FlowHandler Text
 allConnectionsHealthCheck = do
   env <- asks (.appEnv)
   let redisEnvs =
-        [ ("clusterRedis", Just env.hedisClusterEnv),
-          ("secondaryClusterRedis", env.secondaryHedisClusterEnv)
-        ]
+        ("clusterRedis", Just env.hedisClusterEnv) :
+        map (\(cloud, hedisEnv) -> ("peerClusterRedis" <> show cloud, Just hedisEnv)) env.peerHedisClusterEnvs
       dbEnvs = [("db", env.esqDBEnv), ("replicaDb", env.esqDBReplicaEnv)]
   dbErrors <- liftIO $ catMaybes <$> forM dbEnvs (\(name, dbEnv) -> runCheck name (checkDb dbEnv))
   redisErrors <- liftIO $ catMaybes <$> forM redisEnvs (\(name, mbHedisEnv) -> maybe (pure Nothing) (runCheck name . checkRedis) mbHedisEnv)
@@ -339,6 +343,7 @@ handler =
     :<|> Miscellaneous.handler
     :<|> NearbyDrivers.handler
     :<|> NearbyBuses.handler
+    :<|> NearestRoad.handler
     :<|> SharedCab.handler
     :<|> Places.handler
     :<|> CRIS.handler

@@ -26,6 +26,7 @@ module Beckn.ACL.Common.Order
     tfCancelReqToOrder,
     tfArrivedReqToOrder,
     tfReachedDestinationReqToOrder,
+    tfRideFareUpdatedReqToOrder,
     tfNearPickupReqToOrder,
     tfReturnTripStartedReqToOrder,
   )
@@ -40,7 +41,6 @@ import qualified Beckn.Types.Core.Taxi.Common.Payment as Payment
 import qualified Beckn.Types.Core.Taxi.Common.RideCompletedQuote as Quote
 import qualified Beckn.Types.Core.Taxi.Common.Tags as Tags
 import qualified BecknV2.OnDemand.Enums as EventEnum
-import qualified BecknV2.OnDemand.Tags as BecknV2Tags
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as UtilsV2
 import BecknV2.OnDemand.Utils.Payment (mkPaymentTags)
@@ -67,6 +67,7 @@ import SharedLogic.Beckn.Common as Common
 import qualified SharedLogic.FareCalculator as Fare
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Utils as Tools
 
 -- Identical for on_update and on_status
@@ -228,7 +229,6 @@ buildRideCompletedQuote isValueAddNP ride fareParams = do
           }
       breakup =
         Fare.mkFareParamsBreakups isValueAddNP (Breakup.BreakupItemPrice currency . DecimalValue.DecimalValue . getHighPrecMoney) Breakup.BreakupItem fareParams
-          & filter (ACLCommon.filterRequiredBreakups $ DFParams.getFareParametersType fareParams) -- TODO: Remove after roll out
   pure
     Quote.RideCompletedQuote
       { price,
@@ -278,7 +278,7 @@ tfAssignedReqToOrder Common.DRideAssignedReq {..} mbFarePolicy becknConfig fulfi
         orderCancellationTerms = Just $ Utils.tfCancellationTerms Nothing (Just fulfillmentState),
         orderItems = items,
         orderPayments = Just [payment],
-        orderProvider = Utils.tfProvider becknConfig,
+        orderProvider = Utils.tfProvider (Just merchant) becknConfig,
         orderQuote = quote,
         orderCreatedAt = Just booking.createdAt,
         orderUpdatedAt = Just booking.updatedAt
@@ -309,7 +309,7 @@ tfStartReqToOrder Common.DRideStartedReq {..} mbFarePolicy becknConfig = do
         orderCancellationTerms = Just $ Utils.tfCancellationTerms Nothing (Just EventEnum.RIDE_STARTED),
         orderItems = items,
         orderPayments = Just [payment],
-        orderProvider = Utils.tfProvider becknConfig,
+        orderProvider = Utils.tfProvider (Just merchant) becknConfig,
         orderQuote = quote,
         orderCreatedAt = Just booking.createdAt,
         orderUpdatedAt = Just booking.updatedAt
@@ -329,22 +329,7 @@ tfCompleteReqToOrder Common.DRideCompletedReq {..} mbFarePolicy becknConfig = do
   let farePolicy = FarePolicyD.fullFarePolicyToFarePolicy <$> mbFarePolicy
   let items = UtilsOU.tfItems ride booking merchant.shortId.getShortId Nothing farePolicy booking.paymentId
   let payment = UtilsOU.mkPaymentParams paymentMethodInfo paymentUrl merchant bppConfig booking
-      commissionTag =
-        let settlementTags =
-              catMaybes
-                [ (BecknV2Tags.COMMISSION BecknV2Tags.~=) . highPrecMoneyToText <$> ride.commission,
-                  (BecknV2Tags.PAYMENT_CHARGE BecknV2Tags.~=) . highPrecMoneyToText <$> ride.paymentCharge,
-                  (BecknV2Tags.PAYMENT_CHARGE_BEARER BecknV2Tags.~=) <$> ride.paymentChargeBearer
-                ]
-         in if null settlementTags then Nothing else BecknV2Tags.buildTagGroups settlementTags
-      paymentWithCommission =
-        payment
-          { Spec.paymentTags = case (payment.paymentTags, commissionTag) of
-              (Just existing, Just extra) -> Just (existing <> extra)
-              (Just existing, Nothing) -> Just existing
-              (Nothing, Just extra) -> Just extra
-              (Nothing, Nothing) -> Nothing
-          }
+      paymentWithCommission = payment {Spec.paymentTags = payment.paymentTags <> Utils.mkCommissionTagGroup (mbFarePolicy >>= (.commissionTaxConfig)) ride.commission ride.cancellationDuesCommission ride.cancellationDuesCommissionTaxBreakup ride.paymentCharge booking.paymentChargeDetails}
   let orderSettlementTags = mkOrderSettlementTags bppConfig merchant
   pure $
     Spec.Order
@@ -359,7 +344,7 @@ tfCompleteReqToOrder Common.DRideCompletedReq {..} mbFarePolicy becknConfig = do
         orderCancellation = Nothing,
         orderCancellationTerms = Just $ Utils.tfCancellationTerms Nothing (Just EventEnum.RIDE_ENDED),
         orderItems = items,
-        orderProvider = Utils.tfProvider becknConfig,
+        orderProvider = Utils.tfProvider (Just merchant) becknConfig,
         orderCreatedAt = Just booking.createdAt,
         orderUpdatedAt = Just booking.updatedAt
       }
@@ -374,6 +359,7 @@ tfCancelReqToOrder Common.DBookingCancelledReq {..} becknConfig = do
     let arrivalTimeTagGroup = if isValueAddNP then Utils.mkArrivalTimeTagGroupV2 ride.driverArrivalTime else Nothing
     Utils.mkFulfillmentV2 (Just driver) (Just driverStats) ride booking (Just vehicle) image arrivalTimeTagGroup Nothing False False Nothing (Just $ show EventEnum.RIDE_CANCELLED) isValueAddNP riderPhone False 0
   let payment = fmap (\bd -> L.singleton $ UtilsOU.mkPaymentParams bd.paymentMethodInfo Nothing bd.merchant becknConfig booking) bookingDetails
+  mbProvider <- Utils.tfProviderM becknConfig
   pure
     Spec.Order
       { orderDocuments = UtilsV2.mkInvoiceDocuments <$> mbInvoiceDocumentUrl,
@@ -391,7 +377,7 @@ tfCancelReqToOrder Common.DBookingCancelledReq {..} becknConfig = do
         orderCancellationTerms = Just $ Utils.tfCancellationTerms cancellationFee (Just EventEnum.RIDE_CANCELLED),
         orderItems = Nothing,
         orderPayments = payment,
-        orderProvider = Utils.tfProvider becknConfig,
+        orderProvider = mbProvider,
         orderQuote = quote,
         orderCreatedAt = Just booking.createdAt,
         orderUpdatedAt = Just booking.updatedAt
@@ -417,7 +403,7 @@ tfArrivedReqToOrder Common.DDriverArrivedReq {..} mbFarePolicy becknConfig = do
         orderCancellationTerms = Just $ Utils.tfCancellationTerms Nothing (Just EventEnum.RIDE_ARRIVED_PICKUP),
         orderItems = items,
         orderPayments = Just [payment],
-        orderProvider = Utils.tfProvider becknConfig,
+        orderProvider = Utils.tfProvider (Just merchant) becknConfig,
         orderQuote = quote,
         orderTags = Just orderSettlementTags,
         orderStatus = Just $ show EventEnum.ACTIVE,
@@ -442,6 +428,33 @@ tfReachedDestinationReqToOrder OU.DDriverReachedDestinationReq {..} = do
         orderPayments = Nothing,
         orderProvider = Nothing,
         orderQuote = Nothing,
+        orderTags = Nothing,
+        orderStatus = Nothing,
+        orderCreatedAt = Just booking.createdAt,
+        orderUpdatedAt = Just booking.updatedAt
+      }
+
+-- | RIDE_FARE_UPDATED (collect payment). Carries the mid-ride fare the same way RIDE_ENDED carries the
+-- final one -- quote.price + quote.breakup built by the same 'UtilsOU.mkRideCompletedQuote' -- so the BAP
+-- parses both identically. No order status: the ride is still in progress.
+tfRideFareUpdatedReqToOrder :: (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r) => OU.DRideFareUpdatedReq -> m Spec.Order
+tfRideFareUpdatedReqToOrder OU.DRideFareUpdatedReq {..} = do
+  let BookingDetails {..} = bookingDetails
+      rideFareUpdatedTags = Utils.mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation
+  fulfillment <- Utils.mkFulfillmentV2 Nothing Nothing ride booking Nothing Nothing rideFareUpdatedTags Nothing False False Nothing (Just $ show EventEnum.RIDE_FARE_UPDATED) isValueAddNP Nothing False 0
+  quote <- UtilsOU.mkRideCompletedQuote isValueAddNP ride fareParams
+  pure $
+    Spec.Order
+      { orderDocuments = Nothing,
+        orderId = Just $ booking.id.getId,
+        orderFulfillments = Just [fulfillment],
+        orderBilling = Nothing,
+        orderCancellation = Nothing,
+        orderCancellationTerms = Nothing,
+        orderItems = Nothing,
+        orderPayments = Nothing,
+        orderProvider = Nothing,
+        orderQuote = Just quote,
         orderTags = Nothing,
         orderStatus = Nothing,
         orderCreatedAt = Just booking.createdAt,

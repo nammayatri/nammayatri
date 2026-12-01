@@ -44,12 +44,18 @@ import qualified Domain.Types.CommonDriverOnboardingDocuments as DCommonDoc
 import qualified Domain.Types.DocumentReminderHistory as DRH
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.DriverGstin as DDGST
+import qualified Domain.Types.DriverIdentityInfo as Fields
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverLicense as DDL
+import qualified Domain.Types.DriverOperatorAssociation as Fields
 import qualified Domain.Types.DriverPanCard as DDPC
+import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.DriverSSN as DDSSN
 import qualified Domain.Types.DriverUdyam as DDUDYAM
+import qualified Domain.Types.FleetOperatorStats as Fields
+import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as Fields
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.Image as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -60,6 +66,7 @@ import qualified Domain.Types.RegistrationToken as SR
 import qualified Domain.Types.ReviewRequest as DRR
 import qualified Domain.Types.SubscriptionPurchase as DSP
 import Domain.Types.TransporterConfig (TransporterConfig)
+import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
 import Environment
 import EulerHS.Prelude (whenNothing_, (<|>))
@@ -132,6 +139,7 @@ import qualified Storage.Queries.VehicleRegistrationCertificate as QVRC
 import qualified Storage.Queries.VehicleRegistrationCertificateExtra as QVRCE
 import qualified Tools.ChallanSearch as ChallanSearch
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.SMS as Sms hiding (Success)
 
 getDriverOperationGetAllHubs ::
@@ -334,7 +342,8 @@ postDriverOperatorRespondHubRequest merchantShortId opCity req = withLogTag ("op
         whenJust mbPersonId $ \personId -> do
           mbVehicle <- QVehicle.findById personId
           when (isNothing mbVehicle && allVehicleDocsVerified) $
-            void $ withTryCatch "activateRCAutomatically:postDriverOperatorRespondHubRequest" (SStatus.activateRCAutomatically personId merchantOpCity.merchantId merchantOpCity.id registrationNo)
+            -- OperatorHub, not AutoOnboarding: the operator checked the vehicle in person, so a clash needs no photo.
+            void $ withTryCatch "activateRCAutomatically:postDriverOperatorRespondHubRequest" (DomainRC.linkRCStatus (personId, merchantOpCity.merchantId, merchantOpCity.id) DomainRC.OperatorHub (DomainRC.RCStatusReq {rcNo = registrationNo, isActivate = True, supportsTakeoverPhoto = Nothing}))
 
     handleDriverInspectionApproval mShortId city request now personId merchantOpCity transporterConfig = do
       person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
@@ -570,7 +579,7 @@ getDriverOperatorList _merchantShortId _opCity mbIsActive mbLimit mbOffset mbVeh
             let entityImagesInfo = IQuery.EntityImagesInfo {entity, merchantOperatingCity = merchantOpCity, entityImages, transporterConfig, now, enableDocumentMetadata = False}
             let shouldActivateRc = False
                 skipMessages = False -- Need translations for API response
-            Just . castStatusRes <$> SStatus.statusHandler' person entityImagesInfo Nothing Nothing Nothing Nothing (Just True) shouldActivateRc onlyMandatoryDocs skipMessages Nothing
+            Just . castStatusRes <$> SStatus.statusHandler' Nothing person entityImagesInfo Nothing Nothing Nothing Nothing (Just True) shouldActivateRc onlyMandatoryDocs skipMessages Nothing
           else pure Nothing
 
       driverInfo <- HashMap.lookup drvOpAsn.driverId.getId driverInfoMap & fromMaybeM DriverInfoNotFound
@@ -637,7 +646,7 @@ postDriverOperatorSendJoiningOtp merchantShortId opCity requestorId req = do
                   assoc <- SA.makeDriverOperatorAssociation merchant.id merchantOpCityId person.id operator.id.getId DomainRC.defaultAssociationEnd False
                   QDOA.create assoc
                 (mbSender, message, templateId, messageType) <-
-                  MessageBuilder.buildOperatorJoinAndDownloadAppMessage merchantOpCityId $
+                  MessageBuilder.buildOperatorJoinAndDownloadAppMessage merchantOpCityId person.language $
                     MessageBuilder.BuildOperatorJoinAndDownloadAppMessageReq
                       { operatorName = operator.firstName
                       }
@@ -653,7 +662,7 @@ postDriverOperatorSendJoiningOtp merchantShortId opCity requestorId req = do
             whenNothing_ useFakeOtpM $ do
               let operatorName = operator.firstName <> maybe "" (" " <>) operator.lastName
               (mbSender, message, templateId, messageType) <-
-                MessageBuilder.buildOperatorJoiningMessage merchantOpCityId $
+                MessageBuilder.buildOperatorJoiningMessage merchantOpCityId person.language $
                   MessageBuilder.BuildOperatorJoiningMessageReq
                     { otp = otpCode,
                       operatorName = operatorName
@@ -707,7 +716,7 @@ postDriverOperatorVerifyJoiningOtp merchantShortId opCity mbAuthId requestorId r
       let phoneNumber = req.mobileCountryCode <> req.mobileNumber
       withLogTag ("personId_" <> getId person.id) $ do
         (mbSender, message, templateId, messageType) <-
-          MessageBuilder.buildOperatorDeepLinkAuthMessage merchantOpCityId $
+          MessageBuilder.buildOperatorDeepLinkAuthMessage merchantOpCityId person.language $
             MessageBuilder.BuildOperatorDeepLinkAuthMessage
               { operatorName = operator.firstName
               }
@@ -794,6 +803,13 @@ getDriverOperatorDashboardAnalyticsAllTime merchantShortId opCity requestorId = 
         acceptationCount >>= \ac ->
           totalRequestCount >>= \trc ->
             if trc > 0 then Just (fromIntegral ac / fromIntegral trc * 100) else Nothing
+  -- Optional KPIs must not take down Redis/PG all-time metrics on CH/PG failure.
+  kpiResult <- withTryCatch "computeOperatorAllTimeKpis" $ Analytics.computeOperatorAllTimeKpis transporterConfig operator.id.getId
+  kpis <- case kpiResult of
+    Right k -> pure k
+    Left err -> do
+      logError $ "computeOperatorAllTimeKpis failed; returning Nothing for optional KPIs: " <> show err
+      pure Analytics.emptyOperatorAllTimeKpis
   pure $
     API.Types.ProviderPlatform.Operator.Driver.AllTimeOperatorAnalyticsRes
       { rating,
@@ -801,7 +817,19 @@ getDriverOperatorDashboardAnalyticsAllTime merchantShortId opCity requestorId = 
         acceptanceRate,
         totalActiveDrivers = mbTotalActiveDrivers,
         totalAssociatedDriver = mbTotalAssociatedDriver,
-        totalEnabledDriver = mbTotalEnabledDrivers
+        totalEnabledDriver = mbTotalEnabledDrivers,
+        averageLoginHours = kpis.averageLoginHours,
+        greaterThanOneRide = kpis.greaterThanOneRide,
+        greaterThanTenRide = kpis.greaterThanTenRide,
+        greaterThanFiftyRide = kpis.greaterThanFiftyRide,
+        incompleteFirstSubscription = kpis.incompleteFirstSubscription,
+        documentSubmissionCompletedDrivers = kpis.documentSubmissionCompletedDrivers,
+        documentSubmissionCompletedVehicles = kpis.documentSubmissionCompletedVehicles,
+        planActiveDrivers = kpis.planActiveDrivers,
+        lowSubscriptionBalanceDrivers = kpis.lowSubscriptionBalanceDrivers,
+        inactiveDrivers30 = kpis.inactiveDrivers30,
+        inactiveDrivers60 = kpis.inactiveDrivers60,
+        inactiveDrivers90 = kpis.inactiveDrivers90
       }
 
 ---------------------------------------------------------------------
@@ -1075,7 +1103,7 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
         forM_ validatedDocs $ \(_images, _rejectedReason, docDetail) -> do
           void $
             withTryCatch "SubmitReview:sendRejectionNotification" $
-              sendDocumentDecisionNotification merchantOpCity.id (show docDetail.documentType) (DocumentRejected docDetail.rejectedReason) person
+              sendDocumentDecisionNotification merchantOpCity.id docDetail.documentType (DocumentRejected docDetail.rejectedReason) person
 
     let domainEntityType = case req.entityType of
           API.Types.ProviderPlatform.Operator.Driver.DRIVER -> DRR.DRIVER
@@ -1189,7 +1217,7 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
           case docType of
             DVC.VehicleRegistrationCertificate -> do
               mbDoc <- QVRC.findByPrimaryKey rcId
-              forM_ mbDoc $ \doc -> QVRC.updateByPrimaryKey doc {DVRC.verificationStatus = Documents.INVALID, DVRC.rejectReason = rejectReason}
+              forM_ mbDoc $ \doc -> QVRC.updateByPrimaryKey doc {DVRC.verificationStatus = Documents.INVALID, DVRC.rejectReason = rejectReason, DVRC.rejectReasonKey = Nothing}
             DVC.VehicleInspectionForm ->
               IQuery.updateVerificationStatusByRcIdAndImageTypes Documents.INVALID rcId VDocs.vehicleDocsByRcIdList
             DVC.InspectionHub -> do
@@ -1205,7 +1233,7 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
             DVC.VehiclePermit -> QVPermit.updateVerificationStatusByRcId Documents.INVALID rcId
             DVC.VehicleFitnessCertificate -> QFC.updateVerificationStatusByRcId Documents.INVALID rcId
             DVC.VehicleInsurance -> do
-              QVI.updateVerificationStatusAndRejectReasonByRcId Documents.INVALID rejectReason rcId
+              QVI.updateVerificationStatusAndRejectReasonByRcId Documents.INVALID rejectReason Nothing rcId
               -- An insurance uploaded as a common document takes its status from that row instead.
               mbCommonDoc <- QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType (QCommonDocExtra.OwnedByRc rcId) DVC.VehicleInsurance
               forM_ mbCommonDoc $ \commonDoc -> QCommonDoc.updateByPrimaryKey commonDoc {DCommonDoc.verificationStatus = Documents.INVALID, DCommonDoc.rejectReason = rejectReason}
@@ -1221,7 +1249,7 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
               forM_ mbDoc $ \doc -> QDPC.updateByPrimaryKey doc {DDPC.verificationStatus = Documents.INVALID, DDPC.rejectReason = rejectReason}
             DVC.DriverLicense -> do
               mbDoc <- DLQuery.findByDriverId personId
-              forM_ mbDoc $ \doc -> DLQuery.updateByPrimaryKey doc {DDL.verificationStatus = Documents.INVALID, DDL.rejectReason = rejectReason}
+              forM_ mbDoc $ \doc -> DLQuery.updateByPrimaryKey doc {DDL.verificationStatus = Documents.INVALID, DDL.rejectReason = rejectReason, DDL.rejectReasonKey = Nothing}
             DVC.SocialSecurityNumber -> do
               mbDoc <- QDSSN.findByDriverId personId
               forM_ mbDoc $ \doc -> QDSSN.updateByPrimaryKey doc {DDSSN.verificationStatus = Documents.INVALID, DDSSN.rejectReason = rejectReason}

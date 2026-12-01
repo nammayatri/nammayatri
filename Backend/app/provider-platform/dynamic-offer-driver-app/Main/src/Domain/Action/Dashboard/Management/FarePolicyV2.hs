@@ -38,6 +38,9 @@ where
 
 import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as Common
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as DPM
+import qualified BecknV2.OnDemand.Enums as Enums
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import qualified BecknV2.OnDemand.Settlement as Fields
 import Control.Applicative ((<|>))
 import qualified "lib-dashboard" Dashboard.Common as DCommon
 import qualified Data.Aeson as A
@@ -63,8 +66,10 @@ import qualified Domain.Types.FarePolicyChangeRequest as DFPCR
 import qualified Domain.Types.FareProduct as DFareProduct
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
 import Domain.Types.ServiceTierType (ServiceTierType)
 import Domain.Types.TransporterConfig (TransporterConfig)
+import qualified Domain.Types.VehicleServiceTier as Fields
 import qualified Email.Flow as Email
 import qualified Email.Types as EmailT
 import Environment
@@ -77,8 +82,10 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Types.SpecialLocation as SL
+import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.FareCalculator as SFC
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import qualified Storage.Cac.FarePolicy as CQFP
 import qualified Storage.CachedQueries.CancellationFarePolicy as CQCFP
@@ -93,6 +100,7 @@ import qualified Storage.Queries.FarePolicy.FarePolicyAmbulanceDetailsSlab as QF
 import qualified Storage.Queries.FarePolicyChangeRequest as QFPCR
 import qualified Storage.Queries.FareProduct as QFareProduct
 import qualified Storage.Queries.FareProductExtra as QFareProductExtra
+import qualified Tools.Fields as Fields
 
 --------------------------------------------------------------------------------
 -- context resolution
@@ -399,6 +407,11 @@ postFarePolicyV2Preview merchantShortId opCity req = do
       policy <- fromApiPolicy (NewPolicyCtx tempId merchantOpCity.currency merchantOpCity.distanceUnit merchant.id merchantOpCity.id) Nothing now apiPolicy
       pure (policy, Nothing, serviceTier, tripCategory)
     (Nothing, Nothing) -> throwError (InvalidRequest "either farePolicyId or an inline policy is required")
+  mbPaymentChargeDetails <- case (req.paymentInstrument, transporterConfig.peerBapMerchantShortId) of
+    (Just instrument, Just bapMerchantShortId) -> do
+      bapInternal <- asks (.appBackendBapInternal)
+      CallBAPInternal.getPaymentChargeDetails bapInternal.apiKey bapInternal.url bapMerchantShortId opCity instrument
+    _ -> pure Nothing
   let emptyCongestion = FarePolicyD.CongestionChargeDetails Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
       fullFarePolicy = FarePolicyD.farePolicyToFullFarePolicy merchant.id serviceTier tripCategory mbCancellation emptyCongestion Nothing domainPolicy Nothing
   trips <- forM req.sampleTrips $ \trip -> do
@@ -408,6 +421,8 @@ postFarePolicyV2Preview merchantShortId opCity req = do
               computationPhase = SFC.FCEstimate,
               mbCapConfig = Nothing,
               mbEstimateFareParams = Nothing,
+              paymentChargeDetails = mbPaymentChargeDetails,
+              buyerOfferDiscount = req.discountAmount,
               actualDistance = Just trip.distance,
               rideTime = fromMaybe now trip.rideTime,
               returnTime = Nothing,
@@ -421,6 +436,7 @@ postFarePolicyV2Preview merchantShortId opCity req = do
               negativeFareAdjustment = Nothing,
               nightShiftCharge = Nothing,
               customerCancellationDues = Nothing,
+              customerCancellationDuesTaxBreakup = Nothing,
               nightShiftOverlapChecking = isJust trip.rideTime,
               estimatedDistance = Just trip.distance,
               estimatedRideDuration = Just trip.duration,
@@ -438,10 +454,10 @@ postFarePolicyV2Preview merchantShortId opCity req = do
               negotiatedFareDelta = Nothing,
               shouldApplyBusinessDiscount = False,
               shouldApplyPersonalDiscount = False,
-              merchantOperatingCityId = Just merchantOpCity.id,
+              merchantOperatingCityId = merchantOpCity.id,
               mbAdditonalChargeCategories = Nothing,
               numberOfLuggages = Nothing,
-              govtChargesRate = Just transporterConfig.taxConfig.rideGst,
+              excessLuggageHalfUnits = Nothing,
               pickupGateId = Nothing,
               fareSettlementType = Nothing,
               isParkingFeeExempt = False
@@ -454,7 +470,14 @@ postFarePolicyV2Preview merchantShortId opCity req = do
         pickupSpread = case domainPolicy.farePolicyDetails of
           FarePolicyD.ProgressiveDetails d -> d.pickupCharges.pickupChargesMax - d.pickupCharges.pickupChargesMin
           _ -> 0
-        breakup = SFC.mkFareParamsDisplayBreakups True identity Common.FPV2FareBreakupItem fareParams
+        breakup = SFC.mkFareParamsBreakups True identity Common.FPV2FareBreakupItem fareParams
+        chargeRes = SFC.finalisePaymentCharge mbPaymentChargeDetails totalFare (fromMaybe 0 fareParams.paymentProcessingFee + fromMaybe 0 fareParams.paymentProcessingFeeTax) req.discountAmount fareParams
+        componentTax = sum (catMaybes ([fareParams.govtCharges, fareParams.tollFareTax, fareParams.cancellationDuesTax] <> if SL.edcCollectsParking fareParams.fareSettlementType then [] else [fareParams.parkingChargeTax, fareParams.airportEntryFeeTax]))
+        taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
+        mbBearer = (.bearer) <$> mbPaymentChargeDetails
+        customerCharge = if mbBearer == Just PAYMENT_CUSTOMER then fromMaybe 0 chargeRes.paymentCharge else 0
+        previewLines = mapMaybe (\(title, amount) -> Common.FPV2FareBreakupItem title <$> mfilter (> 0) amount)
+    commission <- SFC.calculateCommission fareParams (Just fullFarePolicy)
     pure
       Common.FPV2TripPreview
         { distance = trip.distance,
@@ -462,7 +485,16 @@ postFarePolicyV2Preview merchantShortId opCity req = do
           totalFare = totalFare,
           minFare = totalFare + minFee,
           maxFare = totalFare + maxFee + pickupSpread,
-          breakup = breakup
+          breakup = breakup,
+          riderTotalFare = max 0 (chargeRes.adjustedFare - fromMaybe 0 req.discountAmount),
+          riderAdditions = previewLines [(show Enums.PAYMENT_CHARGE, chargeRes.adjustedFareParams.paymentProcessingFee), (show Enums.PAYMENT_CHARGE_TAX, chargeRes.adjustedFareParams.paymentProcessingFeeTax)],
+          netEarnings = Settlement.netTotalTaxInclusive taxRegime commission chargeRes.paymentCharge mbBearer componentTax (chargeRes.adjustedFare - customerCharge),
+          driverDeductions =
+            previewLines
+              [ (show Enums.COMMISSION, commission),
+                (show Enums.PAYMENT_CHARGE, if mbBearer == Just PAYMENT_DRIVER then chargeRes.paymentCharge else Nothing),
+                (show Enums.TAX, if taxRegime == Tax.GST then Just componentTax else Nothing)
+              ]
         }
   pure $ Common.FPV2PreviewRes {trips = trips}
 
@@ -829,6 +861,7 @@ validatePolicy transporterConfig p =
       nonNegativeMaybe "tollCharges" p.tollCharges,
       nonNegativeMaybe "petCharges" p.petCharges,
       nonNegativeMaybe "platformFee" p.platformFee,
+      slabSetWithSlabBasedIssue,
       percentageIssue "schedulingCharge" (schedulingChargePercent =<< p.schedulingCharge),
       nonNegativeMaybe "schedulingCharge" (schedulingChargeAmount =<< p.schedulingCharge)
     ]
@@ -840,6 +873,11 @@ validatePolicy transporterConfig p =
     schedulingChargePercent = \case Common.ProgressiveSchedulingCharge percent -> Just percent; _ -> Nothing
     schedulingChargeAmount = \case Common.ConstantSchedulingCharge amount -> Just amount; _ -> Nothing
     nonNegativeMaybe field = maybe [] (\v -> if v < 0 then issue field "must not be negative" else [])
+    -- SlabBased charges the per-slab platformFeeInfo of a Slabs policy and never reads the
+    -- top-level platformFee a slab set resolves into, so the slab set would be silently ignored.
+    slabSetWithSlabBasedIssue = case (p.platformFeeSlabSetId, p.platformFeeChargesBy) of
+      (Just _, Just Common.SlabBased) -> issue "platformFeeSlabSetId" "cannot be used with platformFeeChargesBy SlabBased"
+      _ -> []
     minBaseFareIssue baseFare =
       case transporterConfig.minBaseFare of
         Just minBase
@@ -854,6 +892,15 @@ validatePolicy transporterConfig p =
     stateEntryPermitChargeIssues permits =
       sortedUnique "farePolicyDetails.stateEntryPermitChargesByState" "state" (map (.state) permits)
         <> concatMap (nonNegativeMaybe "farePolicyDetails.stateEntryPermitChargesByState" . Just . (.charge)) permits
+    -- a section runs from its start distance to the next one's, so the planned km before the first section would go unpriced
+    perKmRateSectionIssues :: Text -> [Common.FPV2InterCityPerKmRateSection] -> [Common.FPV2ValidationIssue]
+    perKmRateSectionIssues field sections =
+      concat
+        [ sortedUnique field "startDistance" (map (.startDistance) sections),
+          concatMap (nonNegativeMaybe field . Just . (.perKmRate)) sections,
+          if any ((< 0) . (.startDistance)) sections then issue field "startDistance must not be negative" else [],
+          if not (null sections) && all ((/= 0) . (.startDistance)) sections then issue field "a section starting at 0 is required" else []
+        ]
     -- Rental/InterCity pricing-slab invariants (upstream commit 03c947988:
     -- "added slab checks for intercity and rentals"): slab resolution at
     -- end-ride errors out without a 0/0 base row, and a completed ride is
@@ -915,7 +962,9 @@ validatePolicy transporterConfig p =
           [ if null d.pricingSlabs then issue "farePolicyDetails.pricingSlabs" "at least one pricing slab is required" else [],
             pricingSlabIssues d.pricingSlabs,
             minBaseFareIssue d.baseFare,
-            stateEntryPermitChargeIssues (fromMaybe [] d.stateEntryPermitChargesByState)
+            stateEntryPermitChargeIssues (fromMaybe [] d.stateEntryPermitChargesByState),
+            perKmRateSectionIssues "farePolicyDetails.perKmRateSectionsOneWay" (fromMaybe [] d.perKmRateSectionsOneWay),
+            perKmRateSectionIssues "farePolicyDetails.perKmRateSectionsRoundTrip" (fromMaybe [] d.perKmRateSectionsRoundTrip)
           ]
       Common.FPV2Ambulance d ->
         concat
@@ -987,18 +1036,21 @@ toApiPolicy policy mbCancellation =
       congestionChargeMultiplier = toApiCongestionMultiplier <$> policy.congestionChargeMultiplier,
       perDistanceUnitInsuranceCharge = policy.perDistanceUnitInsuranceCharge,
       cardCharge = (\c -> Common.FPV2CardCharge {perDistanceUnitMultiplier = c.perDistanceUnitMultiplier, fixed = c.fixed}) <$> policy.cardCharge,
-      vatChargeConfig = toApiChargeConfig <$> policy.vatChargeConfig,
       commissionChargeConfig = toApiChargeConfig <$> policy.commissionChargeConfig,
-      cancellationCommissionChargeConfig = toApiChargeConfig <$> policy.cancellationCommissionChargeConfig,
-      tollTaxChargeConfig = toApiChargeConfig <$> policy.tollTaxChargeConfig,
+      rideTaxConfig = policy.rideTaxConfig,
+      tollTaxConfig = policy.tollTaxConfig,
+      parkingTaxConfig = policy.parkingTaxConfig,
+      commissionTaxConfig = policy.commissionTaxConfig,
       platformFee = policy.platformFee,
       platformFeeCgst = policy.cgst,
       platformFeeSgst = policy.sgst,
       platformFeeChargesBy = Just (toApiPlatformFeeMethod policy.platformFeeChargesBy),
+      platformFeeSlabSetId = policy.platformFeeSlabSetId,
       conditionalCharges = if null policy.conditionalCharges then Nothing else Just (map toApiConditionalCharge policy.conditionalCharges),
       driverCancellationNotAllowed = policy.driverCancellationNotAllowed,
       negotiationFareMinTolerancePct = policy.negotiationFareMinTolerancePct,
       negotiationFareMaxTolerancePct = policy.negotiationFareMaxTolerancePct,
+      luggageFitEnabled = policy.luggageFitEnabled,
       cancellationFarePolicy = toApiCancellation <$> mbCancellation,
       description = policy.description
     }
@@ -1085,6 +1137,8 @@ toApiDetails = \case
           perHourCharge = d.perHourCharge,
           perKmRateOneWay = d.perKmRateOneWay,
           perKmRateRoundTrip = d.perKmRateRoundTrip,
+          perKmRateSectionsOneWay = map (\s -> Common.FPV2InterCityPerKmRateSection {startDistance = s.startDistance, perKmRate = s.perKmRate}) . NE.toList <$> d.perKmRateSectionsOneWay,
+          perKmRateSectionsRoundTrip = map (\s -> Common.FPV2InterCityPerKmRateSection {startDistance = s.startDistance, perKmRate = s.perKmRate}) . NE.toList <$> d.perKmRateSectionsRoundTrip,
           perExtraKmRate = d.perExtraKmRate,
           perExtraMinRate = d.perExtraMinRate,
           kmPerPlannedExtraHour = d.kmPerPlannedExtraHour,
@@ -1159,19 +1213,22 @@ fromApiPolicy ctx mbCancellationId now p = do
         congestionChargeMultiplier = fromApiCongestionMultiplier <$> p.congestionChargeMultiplier,
         perDistanceUnitInsuranceCharge = p.perDistanceUnitInsuranceCharge,
         cardCharge = (\c -> FarePolicyD.CardCharge {perDistanceUnitMultiplier = c.perDistanceUnitMultiplier, fixed = c.fixed}) <$> p.cardCharge,
-        vatChargeConfig = fromApiChargeConfig <$> p.vatChargeConfig,
         commissionChargeConfig = fromApiChargeConfig <$> p.commissionChargeConfig,
-        cancellationCommissionChargeConfig = fromApiChargeConfig <$> p.cancellationCommissionChargeConfig,
-        tollTaxChargeConfig = fromApiChargeConfig <$> p.tollTaxChargeConfig,
+        rideTaxConfig = p.rideTaxConfig,
+        tollTaxConfig = p.tollTaxConfig,
+        parkingTaxConfig = p.parkingTaxConfig,
+        commissionTaxConfig = p.commissionTaxConfig,
         farePolicyDetails = details,
         cancellationFarePolicyId = mbCancellationId,
         negotiationFareMinTolerancePct = p.negotiationFareMinTolerancePct,
         negotiationFareMaxTolerancePct = p.negotiationFareMaxTolerancePct,
+        luggageFitEnabled = p.luggageFitEnabled,
         description = p.description,
         platformFee = p.platformFee,
         sgst = p.platformFeeSgst,
         cgst = p.platformFeeCgst,
         platformFeeChargesBy = maybe FarePolicyD.None fromApiPlatformFeeMethod p.platformFeeChargesBy,
+        platformFeeSlabSetId = p.platformFeeSlabSetId,
         createdAt,
         updatedAt = now,
         merchantId = mbMerchantId,
@@ -1265,6 +1322,8 @@ fromApiDetails currency distanceUnit = \case
             perHourCharge = d.perHourCharge,
             perKmRateOneWay = d.perKmRateOneWay,
             perKmRateRoundTrip = d.perKmRateRoundTrip,
+            perKmRateSectionsOneWay = NE.nonEmpty . map (\s -> FarePolicyD.FPInterCityDetailsPerKmRateSection {startDistance = s.startDistance, perKmRate = s.perKmRate}) =<< d.perKmRateSectionsOneWay,
+            perKmRateSectionsRoundTrip = NE.nonEmpty . map (\s -> FarePolicyD.FPInterCityDetailsPerKmRateSection {startDistance = s.startDistance, perKmRate = s.perKmRate}) =<< d.perKmRateSectionsRoundTrip,
             perExtraKmRate = d.perExtraKmRate,
             perExtraMinRate = d.perExtraMinRate,
             kmPerPlannedExtraHour = d.kmPerPlannedExtraHour,
@@ -1381,6 +1440,7 @@ toApiPlatformFeeMethod = \case
   FarePolicyD.None -> Common.None
   FarePolicyD.SlabBased -> Common.SlabBased
   FarePolicyD.NoCharge -> Common.NoCharge
+  FarePolicyD.PlanBased -> Common.PlanBased
 
 fromApiPlatformFeeMethod :: Common.FPV2PlatformFeeMethod -> FarePolicyD.PlatformFeeMethods
 fromApiPlatformFeeMethod = \case
@@ -1389,6 +1449,7 @@ fromApiPlatformFeeMethod = \case
   Common.None -> FarePolicyD.None
   Common.SlabBased -> FarePolicyD.SlabBased
   Common.NoCharge -> FarePolicyD.NoCharge
+  Common.PlanBased -> FarePolicyD.PlanBased
 
 toApiPlatformFeeInfo :: FarePolicyD.PlatformFeeInfo -> Common.FPV2PlatformFeeInfo
 toApiPlatformFeeInfo p =
@@ -1427,6 +1488,8 @@ toApiChargeCategory = \case
   NO_CHARGES -> Common.NO_CHARGES
   BOOKING_DEPOSIT -> Common.BOOKING_DEPOSIT
   SCHEDULED_RIDE_MIN_WALLET_BALANCE -> Common.SCHEDULED_RIDE_MIN_WALLET_BALANCE
+  PURPLE_RIDE_CHARGE -> Common.PURPLE_RIDE_CHARGE
+  AUTO_INSTANT_CHARGE -> Common.AUTO_INSTANT_CHARGE
 
 fromApiChargeCategory :: Common.FPV2ConditionalChargeCategory -> ConditionalChargesCategories
 fromApiChargeCategory = \case
@@ -1435,6 +1498,8 @@ fromApiChargeCategory = \case
   Common.NO_CHARGES -> NO_CHARGES
   Common.BOOKING_DEPOSIT -> BOOKING_DEPOSIT
   Common.SCHEDULED_RIDE_MIN_WALLET_BALANCE -> SCHEDULED_RIDE_MIN_WALLET_BALANCE
+  Common.PURPLE_RIDE_CHARGE -> PURPLE_RIDE_CHARGE
+  Common.AUTO_INSTANT_CHARGE -> AUTO_INSTANT_CHARGE
 
 toApiSearchSource :: DFareProduct.SearchSource -> Common.FPV2SearchSource
 toApiSearchSource = \case
@@ -1506,6 +1571,8 @@ toApiChargeComponent = \case
   FarePolicyD.GovtChargesComponent -> Common.GovtChargesComponent
   FarePolicyD.PersonalDiscountComponent -> Common.PersonalDiscountComponent
   FarePolicyD.BusinessDiscountComponent -> Common.BusinessDiscountComponent
+  FarePolicyD.AirportEntryFeeComponent -> Common.AirportEntryFeeComponent
+  FarePolicyD.AirportEntryFeeTaxComponent -> Common.AirportEntryFeeTaxComponent
 
 fromApiChargeComponent :: Common.FPV2FareChargeComponent -> FarePolicyD.FareChargeComponent
 fromApiChargeComponent = \case
@@ -1559,3 +1626,5 @@ fromApiChargeComponent = \case
   Common.GovtChargesComponent -> FarePolicyD.GovtChargesComponent
   Common.PersonalDiscountComponent -> FarePolicyD.PersonalDiscountComponent
   Common.BusinessDiscountComponent -> FarePolicyD.BusinessDiscountComponent
+  Common.AirportEntryFeeComponent -> FarePolicyD.AirportEntryFeeComponent
+  Common.AirportEntryFeeTaxComponent -> FarePolicyD.AirportEntryFeeTaxComponent

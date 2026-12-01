@@ -1,16 +1,20 @@
 module Domain.Action.UI.EditBooking where
 
 import API.Types.UI.EditBooking
+import qualified BecknV2.OnDemand.Enums as Enums
 import qualified Data.Geohash as DG
 import Data.Text as T
+import qualified Domain.Action.UI.Ride.StartRide.Internal as SInternal
 import qualified Domain.Types.Booking
 import Domain.Types.BookingUpdateRequest
+import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.Location
 import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.OnUpdate as OU
 import qualified Domain.Types.Person
+import qualified Domain.Types.Ride as DRide
 import Domain.Types.RideRoute
 import qualified Environment
 import EulerHS.Prelude hiding (id)
@@ -24,12 +28,15 @@ import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Error.Throwing
 import Kernel.Utils.Logging (logError)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.LocationUpdates.Internal (updatePassedThroughDrop)
 import qualified SharedLogic.CallBAP as CallBAP
+import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.LocationMapping as SLM
 import SharedLogic.Ride
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QB
 import qualified Storage.Queries.BookingUpdateRequest as QBUR
 import qualified Storage.Queries.DriverInformation as QDI
@@ -39,6 +46,7 @@ import qualified Storage.Queries.Person as SQP
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 import qualified Storage.Queries.Ride as QR
 import qualified Storage.Queries.SearchRequest as QSR
+import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify
 
 postEditResult ::
@@ -56,18 +64,21 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
   bookingUpdateReq <- B.runInReplica $ QBUR.findById bookingUpdateReqId >>= fromMaybeM (InternalError $ "BookingUpdateRequest not found with id:" <> bookingUpdateReqId.getId)
   when (bookingUpdateReq.status /= USER_CONFIRMED) $ throwError $ InvalidRequest "BookingUpdateRequest is not in USER_CONFIRMED state"
   when (bookingUpdateReq.validTill < now) $ throwError $ InvalidRequest "BookingUpdateRequest is expired"
+  let clearIOSPayload = void $ Redis.withCrossAppRedis $ Redis.del (Notify.editDestinationPayloadKey driverId bookingUpdateReqId)
   booking <- QB.findById bookingUpdateReq.bookingId >>= fromMaybeM (BookingDoesNotExist bookingUpdateReq.bookingId.getId)
   lockEditDestination <- Redis.tryLockRedis (editDestinationLockKey driverId) 20
   if action == ACCEPT && lockEditDestination
     then do
+      ride <- QR.findActiveByRBId bookingUpdateReq.bookingId >>= fromMaybeM (InternalError $ "Ride not found for bookingId: " <> bookingUpdateReq.bookingId.getId)
+      let isAdvanceRide = ride.status == DRide.NEW && ride.isAdvanceBooking
       hasAdvancedRide <- QDI.findById driverId <&> maybe False (.hasAdvanceBooking)
-      if hasAdvancedRide
+      if hasAdvancedRide && not isAdvanceRide
         then do
-          CallBAP.sendUpdateEditDestErrToBAP booking bookingUpdateReq.bapBookingUpdateRequestId "Trip Update Request Not Available" "Driver has an upcoming ride near your drop location. "
+          CallBAP.sendUpdateEditDestErrToBAP booking bookingUpdateReq.bapBookingUpdateRequestId Enums.DRIVER_HAS_UPCOMING_RIDE "Driver has an upcoming ride near your drop location. "
           throwError $ InvalidRequest "You have an upcoming ride near your current drop location."
         else do
+          clearIOSPayload
           QBUR.updateStatusById DRIVER_ACCEPTED bookingUpdateReqId
-          ride <- QR.findActiveByRBId bookingUpdateReq.bookingId >>= fromMaybeM (InternalError $ "Ride not found for bookingId: " <> bookingUpdateReq.bookingId.getId)
           QB.updateIsPickupOrDestinationEdited (Just True) booking.id
           fork "updateIsReallocationEnabled" $ do
             searchReq <- QSRLite.findByTransactionIdAndMerchantIdLite booking.transactionId bookingUpdateReq.merchantId >>= fromMaybeM (SearchRequestNotFound $ "transactionId-" <> booking.transactionId <> ",merchantId-" <> bookingUpdateReq.merchantId.getId)
@@ -76,8 +87,8 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
           mbDropLocation <- QL.findById dropLocMapping.locationId
           whenJust mbDropLocation $ \dl -> do
             let dropLatLong = LatLong {lat = dl.lat, lon = dl.lon}
-            QDI.updateTripEndLocation (Just dropLatLong) driverId
-            updatePassedThroughDrop driverId
+            QDI.updateTripCategoryAndTripEndLocationByDriverId (Kernel.Types.Id.cast driverId) Nothing (Just dropLatLong)
+            unless isAdvanceRide $ updatePassedThroughDrop driverId
           prevOrder <- QLM.maxOrderByEntity bookingUpdateReq.bookingId.getId
           dropLocMapBooking <- SLM.buildLocationMapping' dropLocMapping.locationId bookingUpdateReq.bookingId.getId DLM.BOOKING (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId) prevOrder
           prevOrderforRide <- QLM.maxOrderByEntity ride.id.getId
@@ -105,19 +116,29 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
               Redis.setExp (editDestinationUpdatedLocGeohashKey driverId) geohash (2 * 60 * 60)
             fork "FleetEngine:notifyDropoffChanged" $
               FleetEngine.notifyDropoffChanged ride.merchantOperatingCityId ride.id LatLong {lat = lat, lon = lon}
-          Notify.notifyEditDestination ride.merchantOperatingCityId driverId driver.deviceToken -- when ride.status in [INPROGRESS, NEW]
+            when (ride.status == DRide.INPROGRESS) $
+              whenJust ride.tripStartPos $ \startPoint -> do
+                -- LTS checks pickup arrival on every RideInfo it gets, so a manual-arrival ride must keep the flag here too.
+                mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing
+                rideInfo <- SInternal.mkInProgressRideLtsInfo ride {DRide.toLocation = Just updatedloc} startPoint (mbTransporterConfig >>= (.enableManualArrival))
+                void $ LF.rideStart ride.id startPoint.lat startPoint.lon bookingUpdateReq.merchantId driverId (Just rideInfo)
+          Notify.notifyEditDestination ride.merchantOperatingCityId driver -- when ride.status in [INPROGRESS, NEW]
           return Success
     else do
-      let (errorType, errorMessage) = errorMessageByBookingType lockEditDestination
-      CallBAP.sendUpdateEditDestErrToBAP booking bookingUpdateReq.bapBookingUpdateRequestId errorType errorMessage
+      let (errorReason, errorMessage) = errorMessageByBookingType lockEditDestination
+      CallBAP.sendUpdateEditDestErrToBAP booking bookingUpdateReq.bapBookingUpdateRequestId errorReason errorMessage
+      clearIOSPayload
       QBUR.updateStatusById DRIVER_REJECTED bookingUpdateReqId
       return Success
   where
-    errorMessageByBookingType :: Bool -> (Text, Text)
+    errorMessageByBookingType :: Bool -> (Enums.EditDestinationError, Text)
     errorMessageByBookingType isLockAquired = do
       if isLockAquired && action /= ACCEPT
-        then ("Trip Update Request Declined", "Request was declined by your driver. Kindly check with them offline before requesting again.")
-        else ("Trip Update Request Not Available", "Edit Destination is not possible at this moment. Please try again later.")
+        then
+          if action == IGNORED
+            then (Enums.UNANSWERED_BY_DRIVER, "Your driver did not respond to the request. Kindly check with them offline before requesting again.")
+            else (Enums.DECLINED_BY_DRIVER, "Request was declined by your driver. Kindly check with them offline before requesting again.")
+        else (Enums.NOT_POSSIBLE_NOW, "Edit Destination is not possible at this moment. Please try again later.")
 
 -- Skips all driver-coupled work (ride mapping, driver FCM, geohash, notifyEditDestination) since there is no Ride.
 postEditResultNoRide ::
@@ -156,3 +177,16 @@ promoteEditFarePolicyToQuote booking bookingUpdateReq =
       | SFP.keepFarePolicyForWholeTrip booking.isScheduled booking.tripCategory -> SFP.cacheFarePolicyByScheduledEstOrQuoteId booking.quoteId booking.startTime booking.returnTime farePolicy
       | otherwise -> SFP.cacheFarePolicyByQuoteId booking.quoteId farePolicy
     Nothing -> logError $ "Edit destination fare policy not found for bookingUpdateRequestId: " <> bookingUpdateReq.id.getId <> ", quote fare policy left unchanged for bookingId: " <> booking.id.getId
+
+getEditDestination ::
+  ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+    ) ->
+    Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+    Environment.Flow Notify.EditDestinationPayload
+  )
+getEditDestination (mbPersonId, _, _) bookingUpdateReqId = do
+  driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
+  Redis.withCrossAppRedis (Redis.safeGet (Notify.editDestinationPayloadKey driverId bookingUpdateReqId))
+    >>= fromMaybeM (InvalidRequest "Edit destination request expired or not found")

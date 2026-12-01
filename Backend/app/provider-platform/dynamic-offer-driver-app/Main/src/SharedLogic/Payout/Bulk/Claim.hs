@@ -23,13 +23,13 @@ where
 import Control.Applicative ((<|>))
 import Data.IORef (newIORef, readIORef, writeIORef)
 import qualified Data.Text as T
-import Domain.Action.UI.Ride.EndRide.Internal (makeWalletRunningBalanceLockKey)
 import qualified Domain.Types.DriverBankAccount
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantServiceConfig as DEMSC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.ScheduledPayoutConfig as DSPC
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification.FCM.Types as FCM
@@ -40,6 +40,7 @@ import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.Finance.Balance (ownerLockKey, withOwnerLockOrSkip)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Payment.Domain.Types.Common as DPayment
@@ -49,6 +50,7 @@ import qualified Lib.Payment.Payout.Bulk.Batch as Bulk
 import qualified Lib.Payment.Payout.Bulk.Types as Bulk
 import qualified Lib.Payment.Payout.Request as PayoutRequest
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
+import SharedLogic.Finance.PostActions (PostActionsEnv)
 import SharedLogic.Finance.WalletPayout (PayoutContext (..), PayoutPrefetch (..), initiateWalletPayoutWith)
 import SharedLogic.Payout.Bulk.Eligibility
 import qualified Tools.Notifications as Notify
@@ -65,7 +67,8 @@ claimBeneficiary ::
     PaymentBeamFlow.BeamFlow m r,
     ServiceFlow m r,
     HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],
-    Redis.HedisLTSFlowEnv r
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r
   ) =>
   DSPC.ScheduledPayoutConfig ->
   PR.PayoutType -> -- SCHEDULED or ADHOC
@@ -80,7 +83,7 @@ claimBeneficiary ::
   m Bulk.ClaimResult
 claimBeneficiary config payoutType transporterConfig payoutServiceName merchantId merchantOpCityId batch candidate = do
   let personId = candidate.beneficiary.id
-      walletLockKey = makeWalletRunningBalanceLockKey personId.getId
+      walletLockKey = ownerLockKey personId.getId
   -- Decrypted before the locks: it calls the encryption service, and ride end waits on the inner lock.
   customerPhone <- mapM decrypt candidate.beneficiary.mobileNumber
   -- Stays empty only when the inner lock could not be taken.
@@ -91,7 +94,7 @@ claimBeneficiary config payoutType transporterConfig payoutServiceName merchantI
     -- inner wait alone can take 10 s). Inner: the balance lock ride end and settlement take.
     -- Always in this order; never take a payout lock inside the inner one.
     PayoutRequest.runPayoutUnderLock walletLockKey 30 (pure (Just ())) $ \() ->
-      Redis.withWaitAndLockRedisWithTimeout walletLockKey 10 10 50000 $ do
+      withOwnerLockOrSkip personId.getId $ do
         standing <- readPayoutSnapshot transporterConfig candidate.beneficiary
         case classifyBulkCandidate config candidate.beneficiary standing of
           Left reason -> do
@@ -181,13 +184,13 @@ notifyExcludedBeneficiary person amount reason =
   when (person.role `notElem` [DP.FLEET_OWNER, DP.FLEET_BUSINESS]) $ do
     firstToday <- Redis.setNxExpire ("BulkPayoutExclusionNotified:" <> person.id.getId <> ":" <> reason) (24 * 3600) True
     when firstToday $
-      fork ("BulkPayoutExclusionNotify:" <> person.id.getId) $
+      fork ("BulkPayoutExclusionNotify:" <> person.id.getId) $ do
+        content <- Notify.buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Payout_BankDetailsMissing [("amount", show amount), ("reason", reason)] ("Add your bank details to get paid", "Rs." <> show amount <> " is ready for payout but could not be sent: " <> reason <> ". Please add or update your bank details.")
         Notify.sendNotificationToDriver
           person.merchantOperatingCityId
           FCM.SHOW
           Nothing
           FCM.PAYOUT_VPA_REMINDER
-          "Add your bank details to get paid"
-          ("Rs." <> show amount <> " is ready for payout but could not be sent: " <> reason <> ". Please add or update your bank details.")
+          content
           person
           person.deviceToken

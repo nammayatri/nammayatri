@@ -5,6 +5,7 @@ module Domain.Types.Extra.IntegratedBPPConfig where
 
 import Data.Aeson
 import qualified Data.HashMap.Strict as HM
+import Domain.Types.SharedRoute (SharedDemandKnobs)
 import Kernel.External.Encryption
 import Kernel.Prelude
 import Kernel.Types.Base64
@@ -27,7 +28,7 @@ data EBIXConfig = EBIXConfig
     password :: EncryptedField 'AsEncrypted Text,
     networkHostUrl :: BaseUrl
   }
-  deriving stock (Eq, Generic)
+  deriving stock (Generic)
   deriving anyclass (FromJSON, ToJSON)
 
 instance Show EBIXConfig where
@@ -43,7 +44,12 @@ data DIRECTConfig = DIRECTConfig
     -- (the default) means unbounded -- fine for almost every operator. Only needed when this
     -- operator's gtfs_id has GIMS's repeater automation enabled, since that's the only case
     -- where an `upcoming` waybill can be real and far in the future.
-    checkAheadDaysSchedule :: Maybe Int
+    checkAheadDaysSchedule :: Maybe Int,
+    -- | Present when this feed is a shared-route service our own drivers run (shuttle, shared cab, works
+    -- bus): how its passengers book, hold seats, board and cancel. Absent for operator feeds (metro,
+    -- government bus) whose rails stay as they are. Read through SharedLogic.SharedRoute.Knobs, which
+    -- also validates it.
+    sharedKnobs :: Maybe SharedDemandKnobs
   }
   deriving stock (Eq, Generic)
   deriving anyclass (FromJSON, ToJSON)
@@ -57,7 +63,7 @@ data CMRLConfig = CMRLConfig
     password :: EncryptedField 'AsEncrypted Text,
     appType :: Maybe Text
   }
-  deriving stock (Eq, Generic)
+  deriving stock (Generic)
   deriving anyclass (FromJSON, ToJSON)
 
 instance Show CMRLConfig where
@@ -75,7 +81,7 @@ data CMRLV2Config = CMRLV2Config
     encKeyIndex :: Int,
     encryptionKey :: EncryptedField 'AsEncrypted Text
   }
-  deriving stock (Eq, Generic)
+  deriving stock (Generic)
   deriving anyclass (FromJSON, ToJSON)
 
 instance Show CMRLV2Config where
@@ -107,7 +113,7 @@ data KMRLConfig = KMRLConfig
     defaultTransactionIdPrefix :: Text,
     metroType :: Int
   }
-  deriving stock (Eq, Generic)
+  deriving stock (Generic)
   deriving anyclass (FromJSON, ToJSON)
 
 instance Show KMRLConfig where
@@ -160,7 +166,7 @@ data CRISConfig = CRISConfig
     corridorStations :: Maybe [Text],
     enableCorridorDeprioritization :: Maybe Bool
   }
-  deriving stock (Eq, Generic)
+  deriving stock (Generic)
   deriving anyclass (FromJSON, ToJSON)
 
 instance Show CRISConfig where

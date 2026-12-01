@@ -54,11 +54,10 @@ default-extensions:
   - BlockArguments
   - TypeSynonymInstances
   - UndecidableInstances
+  - OverloadedRecordDot
 
 dependencies:
   - base >= 4.7 && < 5
-  - record-dot-preprocessor
-  - record-hasfield
   - uri-encode
   - base16-bytestring
   - base64-bytestring
@@ -87,8 +86,14 @@ dependencies:
   - euler-hs
   - unordered-containers
   - amazonka
+  - amazonka-kms
   - amazonka-s3
+  - crypton
+  - cryptostore >= 0.2.3.0
   - lens
+  - memory
+  - resourcet
+  - crypton-x509
 
 ghc-options:
   - -fwrite-ide-info
@@ -98,7 +103,6 @@ ghc-options:
   - -Widentities
   - -fhide-source-paths
   - -Werror
-  - -fplugin=RecordDotPreprocessor
 
 library:
   source-dirs:

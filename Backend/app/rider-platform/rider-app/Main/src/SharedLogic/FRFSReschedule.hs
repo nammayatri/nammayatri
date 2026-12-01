@@ -2,6 +2,7 @@ module SharedLogic.FRFSReschedule where
 
 import qualified API.Types.UI.FRFSTicketService as FRFSTicketService
 import qualified Data.Time as Time
+import qualified Domain.Types.FRFSConfig as Fields
 import qualified Domain.Types.FRFSQuote as DFRFSQuote
 import qualified Domain.Types.FRFSQuoteCategory as DFRFSQuoteCategory
 import qualified Domain.Types.FRFSRecon as DFRFSRecon
@@ -14,6 +15,7 @@ import qualified Domain.Types.FRFSTicketStatus as DFRFSTicketStatus
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Journey as DJourney
 import qualified Domain.Types.JourneyLeg as DJourneyLeg
+import qualified Domain.Types.PurchasedPassPayment as Fields
 import qualified Domain.Types.RouteDetails as DRouteDetails
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.External.MultiModal.Interface.Types (MultiModalStopDetails (..))
@@ -24,6 +26,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.JourneyModule.Utils as JourneyUtils
+import qualified SharedLogic.External.Nandi.Types as Fields
 import qualified SharedLogic.FRFSLiveTrip as FRFSLiveTrip
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSPassTicketStatistics as FRFSPassTicketStatistics
@@ -33,6 +36,7 @@ import SharedLogic.SharedCab (isSharedCabBooking)
 import qualified Storage.CachedQueries.FRFSConfig as CQFRFS
 import Storage.CachedQueries.FRFSVehicleServiceTier as QFRFSVehicleServiceTier
 import qualified Storage.CachedQueries.JourneyLeg as CQJourneyLeg
+import qualified Storage.CachedQueries.Merchant.MultiModalBus as Fields
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.CachedQueries.Person as CQP
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -50,6 +54,7 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 import qualified Storage.Queries.RouteDetails as QRouteDetails
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.Metrics.BAPMetrics (HasBAPMetrics)
 
 validateRescheduleEligibility ::
@@ -240,6 +245,7 @@ refreshJourneyLegDataOnReschedule oldLeg newSearchId stagingBooking tripId newRo
   -- (All GIMS/compute failures happen above, before any write, so they can never produce a partial state.)
   oldRouteDetails <- QRouteDetails.findAllByJourneyLegId Nothing Nothing oldLeg.id.getId
   mbOldJourney <- QJourney.findByPrimaryKey oldLeg.journeyId
+  mbRiderConfig <- if now < boardingT then getConfig (RiderConfigDimensions {merchantOperatingCityId = stagingBooking.merchantOperatingCityId.getId}) Nothing else pure Nothing
   when (isNothing mbOldJourney) $
     logWarning $ "FRFSReschedule:refreshJourneyLegDataOnReschedule journey not found journeyId=" <> oldLeg.journeyId.getId
   let -- (1) journey_leg columns: repoint search + new-trip timing + the NEW trip's boarded-vehicle/tracking + stops.
@@ -307,7 +313,7 @@ refreshJourneyLegDataOnReschedule oldLeg newSearchId stagingBooking tripId newRo
       -- (3) journey row: start/end/duration reflect the new trip; a rescheduled trip is not over, so its status follows the new departure
       rescheduledStatus journey
         | journey.status `elem` [DJourney.CANCELLED, DJourney.FAILED, DJourney.EXPIRED] = journey.status
-        | now < boardingT = DJourney.CONFIRMED
+        | (mbRiderConfig >>= (.frfsKeepJourneyConfirmedUntilDeparture)) == Just True = DJourney.CONFIRMED
         | otherwise = DJourney.INPROGRESS
       writeNewJourney journey =
         QJourney.updateTripTimesAndStatus (rescheduledStatus journey) (Just boardingT) (Just alightingT) (Just . Seconds . round $ diffUTCTime alightingT boardingT) journey.id

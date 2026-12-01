@@ -27,6 +27,7 @@ import qualified BecknV2.Utils as Utils
 import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
 import qualified Domain.Action.Beckn.OnUpdate as DOnUpdate
+import Domain.Types.LocationAddress (LocationAddress (..))
 import EulerHS.Prelude hiding (state)
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Beckn.DecimalValue as DecimalValue
@@ -119,9 +120,11 @@ parseEventV2 transactionId messageId bppUri order = do
         "PHONE_CALL_REQUEST" -> return $ DOnUpdate.OUPhoneCallRequestEventReq $ DOnUpdate.PhoneCallRequestEventReq transactionId
         "PHONE_CALL_COMPLETED" -> return $ DOnUpdate.OUPhoneCallCompletedEventReq $ DOnUpdate.PhoneCallCompletedEventReq transactionId
         "STOP_ARRIVED" -> parseStopArrivedEvent transactionId order
+        "STOPS_UPDATED" -> parseStopsUpdatedEvent order
         "TOLL_CROSSED" -> return $ DOnUpdate.OUTollCrossedEventReq $ DOnUpdate.TollCrossedEventReq transactionId
         "DRIVER_REACHED_DESTINATION" -> parseDriverReachedDestinationEvent order
         "DRIVER_NEAR_PICKUP" -> parseDriverNearPickupEvent order
+        "RIDE_FARE_UPDATED" -> parseRideFareUpdatedEvent order
         "RETURN_TRIP_STARTED" -> parseReturnTripStartedEvent order
         "ESTIMATED_END_TIME_RANGE_UPDATED" -> parseEstimatedEndTimeRangeUpdatedEvent order
         "PARCEL_IMAGE_UPLOADED" -> parseParcelImageUploaded order
@@ -219,6 +222,47 @@ parseStopArrivedEvent transactionId order = do
           transactionId
         }
 
+parseStopsUpdatedEvent :: (MonadFlow m) => Spec.Order -> m DOnUpdate.OnUpdateReq
+parseStopsUpdatedEvent order = do
+  fulfillment <- order.orderFulfillments >>= listToMaybe & fromMaybeM (InvalidRequest "fulfillment is not present in StopsUpdated Event.")
+  bppRideId <- fulfillment.fulfillmentId & fromMaybeM (InvalidRequest "fulfillment_id is not present in StopsUpdated Event.")
+  stopsVersion <- Utils.getTag Tag.STOPS_VERSION order.orderTags >>= readMaybe . T.unpack & fromMaybeM (InvalidRequest "stops_version tag is not present in StopsUpdated Event.")
+  stops <- forM (fromMaybe [] fulfillment.fulfillmentStops) $ \stop -> do
+    stopOrder <- stop.stopId >>= readMaybe & fromMaybeM (InvalidRequest "stop id is not present in StopsUpdated Event.")
+    location <- stop.stopLocation & fromMaybeM (InvalidRequest "stop location is not present in StopsUpdated Event.")
+    gps <- location.locationGps & fromMaybeM (InvalidRequest "stop gps is not present in StopsUpdated Event.") >>= Utils.parseLatLong
+    pure
+      DOnUpdate.UpdatedStop
+        { order = stopOrder,
+          gps,
+          address = mkOneLineAddress location,
+          reachedAt = stop.stopTime >>= (.timeTimestamp)
+        }
+  pure $
+    DOnUpdate.OUStopsUpdatedReq $
+      DOnUpdate.StopsUpdatedReq
+        { bppRideId = Id bppRideId,
+          stopsVersion,
+          stops
+        }
+  where
+    mkOneLineAddress location =
+      LocationAddress
+        { street = Nothing,
+          door = Nothing,
+          city = location.locationCity >>= (.cityName),
+          state = location.locationState >>= (.stateName),
+          country = location.locationCountry >>= (.countryName),
+          building = Nothing,
+          areaCode = location.locationAreaCode,
+          area = location.locationAddress,
+          ward = Nothing,
+          placeId = Nothing,
+          instructions = Nothing,
+          title = Nothing,
+          extras = Nothing
+        }
+
 parseEditDestinationSoftUpdate :: (MonadFlow m, CacheFlow m r) => Text -> Spec.Order -> Text -> m DOnUpdate.OnUpdateReq
 parseEditDestinationSoftUpdate transactionId order messageId = do
   bppBookingId <- Id <$> (order.orderId & fromMaybeM (InvalidRequest "order_id is not present in Soft Update Event."))
@@ -266,6 +310,28 @@ parseDriverReachedDestinationEvent order = do
       DOnUpdate.DestinationReachedReq
         { bppRideId = Id bppRideId,
           ..
+        }
+
+-- | Collect payment (custom on-us event): the fare the rider would pay if the ride ended now. The fare is
+-- carried in quote.price exactly like RIDE_ENDED's final fare; the ride is still in progress.
+parseRideFareUpdatedEvent :: (MonadFlow m) => Spec.Order -> m DOnUpdate.OnUpdateReq
+parseRideFareUpdatedEvent order = do
+  bppRideId <- order.orderFulfillments >>= listToMaybe >>= (.fulfillmentId) & fromMaybeM (InvalidRequest "fulfillment_id is not present in RideFareUpdated Event.")
+  currency :: Currency <- order.orderQuote >>= (.quotationPrice) >>= (.priceCurrency) >>= (readMaybe . T.unpack) & fromMaybeM (InvalidRequest "quote.price.currency is not present in RideFareUpdated Event.")
+  fare' <- order.orderQuote >>= (.quotationPrice) >>= (.priceValue) >>= decodeFromText & fromMaybeM (InvalidRequest "quote.price.value is not present in RideFareUpdated Event.")
+  let tagGroups = order.orderFulfillments >>= listToMaybe >>= (.fulfillmentTags)
+  computedAt :: UTCTime <- Utils.getTag Tag.FARE_COMPUTED_AT tagGroups >>= readMaybe . T.unpack & fromMaybeM (InvalidRequest "FARE_COMPUTED_AT tag is not present in RideFareUpdated Event.")
+  let tollPendingConfirmation = fromMaybe False $ Utils.getTag Tag.TOLL_PENDING_CONFIRMATION tagGroups >>= readMaybe . T.unpack
+      -- Same breakup the BPP builds for RIDE_ENDED (mkRideCompletedQuote), so the rider sees the driver's lines.
+      fareBreakups = maybe [] (mapMaybe Common.mkDFareBreakup) (order.orderQuote >>= (.quotationBreakup))
+  return $
+    DOnUpdate.OURideFareUpdatedReq $
+      DOnUpdate.RideFareUpdatedReq
+        { bppRideId = Id bppRideId,
+          fare = Utils.decimalValueToPrice currency (DecimalValue.DecimalValue fare'),
+          computedAt,
+          tollPendingConfirmation,
+          fareBreakups
         }
 
 parseDriverNearPickupEvent :: (MonadFlow m) => Spec.Order -> m DOnUpdate.OnUpdateReq
@@ -327,6 +393,7 @@ parseChangeServiceTierEvent transactionId order = do
   let newEstimatedFare = order.orderQuote >>= (.quotationPrice) >>= (.priceValue) >>= readMaybe . T.unpack
   -- The BPP quote ID can be used by BAP to look up the corresponding BAP-side quote
   let newQuoteId = order.orderItems >>= listToMaybe >>= (.itemId)
+  let fareBreakups = maybe [] (mapMaybe Common.mkDFareBreakup) (order.orderQuote >>= (.quotationBreakup))
   return $
     DOnUpdate.OUChangeServiceTierReq
       DOnUpdate.ChangeServiceTierReq
@@ -334,6 +401,7 @@ parseChangeServiceTierEvent transactionId order = do
           newVehicleServiceTier = newServiceTier,
           newEstimatedFare,
           newQuoteId,
+          fareBreakups,
           transactionId
         }
 

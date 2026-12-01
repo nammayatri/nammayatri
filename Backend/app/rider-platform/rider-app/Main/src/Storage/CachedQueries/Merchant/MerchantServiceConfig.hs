@@ -22,6 +22,7 @@ module Storage.CachedQueries.Merchant.MerchantServiceConfig
   )
 where
 
+import qualified AppAttestation.Domain.Types.Common as AppAttestation
 import Data.Coerce (coerce)
 import Domain.Types.Common
 import Domain.Types.Merchant (Merchant)
@@ -48,6 +49,7 @@ import qualified Kernel.External.Payout.Stripe.Config as StripePayout
 import qualified Kernel.External.SMS.Interface as Sms
 import qualified Kernel.External.SOS.Interface.Types as SOSInterface
 import qualified Kernel.External.SOS.Types as SOS
+import qualified Kernel.External.Settlement.Types as Fields
 import Kernel.External.Ticket.Interface.Types as Ticket
 import qualified Kernel.External.Tokenize as Tokenize
 import qualified Kernel.External.Whatsapp.Interface as Whatsapp
@@ -215,6 +217,9 @@ getServiceName msc = case msc.serviceConfig of
   FleetEngineServiceConfig _ -> FleetEngineService GoogleFleetEngine
   PartnerSdkServiceConfig partnerSdkCfg -> case partnerSdkCfg of
     PartnerSdk.AarokyaPartnerSdkConfig _ -> PartnerSdkService Aarokya
+  JuspayPayoutEncryptionServiceConfig _ -> JuspayPayoutEncryptionService
+  AppAttestationServiceConfig _ -> AppAttestationService AppAttestation.PlayIntegrity
+  CaptchaServiceConfig _ -> CaptchaService AppAttestation.SiteVerify
 
 upsertMerchantServiceConfig :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => MerchantServiceConfig -> m ()
 upsertMerchantServiceConfig cfg = do

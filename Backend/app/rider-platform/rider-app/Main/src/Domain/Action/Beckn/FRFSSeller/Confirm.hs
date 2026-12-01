@@ -42,6 +42,7 @@ import qualified Storage.Queries.FRFSRecon as QRecon
 import qualified Storage.Queries.FRFSTicket as QTicket
 import qualified Storage.Queries.FRFSTicketBooking as QBooking
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics.BAPMetrics as Metrics
 
 data ConfirmDisposition
@@ -486,10 +487,12 @@ mkBooking bookingId bookingSearchId merchant merchantOperatingCity integratedBPP
     { overriddenAmount = Nothing,
       overrideAppliedEntityId = Nothing,
       overrideType = Nothing,
+      settleableAmount = Nothing,
       parentBookingId = Nothing,
       rescheduleCount = Nothing,
       sharedCabNoShows = 0,
       vehicleTripId = Nothing,
+      rideId = Nothing,
       _type = journeyType.quoteType,
       bookingAuthCode = Nothing,
       bppBankAccountNumber = Just account.bankAccountNumber,

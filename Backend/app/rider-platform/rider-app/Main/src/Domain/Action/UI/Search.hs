@@ -40,9 +40,12 @@ import Domain.Types.HotSpot hiding (address, updatedAt)
 import Domain.Types.HotSpotConfig
 import qualified Domain.Types.Location as Location
 import Domain.Types.Merchant
+import qualified Domain.Types.MerchantConfig as Fields
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.NyRegularSubscription as Fields
 import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.Person as Person
+import qualified Domain.Types.PersonDisability as Fields
 import qualified Domain.Types.PersonFlowStatus as DPFS
 import qualified Domain.Types.RecentLocation as DTRL
 import qualified Domain.Types.RefereeLink as DRL
@@ -69,6 +72,7 @@ import Kernel.Utils.Version
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import Lib.SessionizerMetrics.Types.Event
+import qualified Lib.Types.SpecialLocation as Fields
 import Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.MerchantConfig as SMC
@@ -480,6 +484,7 @@ search personId req bundleVersion clientVersion clientConfigVersion_ mbRnVersion
       mbIsWhatsappRequest
       (Just routeCacheUsed)
       isSilentReallocationEnabled
+      (if isSilentReallocationEnabled == Just True then riderCfg.silentReallocationWindowSeconds else Nothing)
 
   Metrics.incrementSearchRequestCount merchant.name merchantOperatingCity.id.getId
 
@@ -524,8 +529,10 @@ search personId req bundleVersion clientVersion clientConfigVersion_ mbRnVersion
     case merchant.gatewayAndRegistryPriorityList of
       (NY : _) -> asks (.nyGatewayUrl)
       _ -> asks (.ondcGatewayUrl)
-  -- the BPP stamps reallocation tries as silent-window hits or misses, so it needs the window length
-  let silentWindowSeconds = if searchRequest.isSilentReallocationEnabled == Just True then riderCfg.silentReallocationWindowSeconds else Nothing
+  -- the BPP stamps reallocation tries as silent-window hits or misses, so it needs the window length.
+  -- It is the value persisted on the search request, so the BPP stamp and the rider-side window
+  -- opened on a driver cancel (Beckn.OnUpdate) always come from the same experiment toss.
+  let silentWindowSeconds = searchRequest.silentReallocationWindowSeconds
   return $
     SearchRes -- TODO: cleanup this reponse field based on what is not required for beckn type conversions
       { searchRequest = searchRequest,
@@ -803,8 +810,9 @@ buildSearchRequest ::
   Maybe Bool ->
   Maybe Bool ->
   Maybe Bool ->
+  Maybe Seconds ->
   m SearchRequest.SearchRequest
-buildSearchRequest searchRequestId mbClientId person pickup merchantOperatingCity mbDrop mbMaxDistance mbDistance startTime returnTime roundTrip bundleVersion clientVersion clientConfigVersion clientRnVersion device disabilityTag duration staticDuration riderPreferredOption distanceUnit totalRidesCount isDashboardRequest mbPlaceNameSource hasStops stops mbDriverReferredInfo configVersionMap isMeterRide recentLocationId routeCode destinationStopCode originStopCode vehicleCategory isReservedRideSearch justMultimodalSearch multimodalSearchRequestId busLocationData fromSpecialLocationId toSpecialLocationId discoveredSpecialLocationId discoveredDropSpecialLocationId mbEnableSyncSearch mbIsWhatsappRequest mbRouteCacheUsed mbIsSilentReallocationEnabled = do
+buildSearchRequest searchRequestId mbClientId person pickup merchantOperatingCity mbDrop mbMaxDistance mbDistance startTime returnTime roundTrip bundleVersion clientVersion clientConfigVersion clientRnVersion device disabilityTag duration staticDuration riderPreferredOption distanceUnit totalRidesCount isDashboardRequest mbPlaceNameSource hasStops stops mbDriverReferredInfo configVersionMap isMeterRide recentLocationId routeCode destinationStopCode originStopCode vehicleCategory isReservedRideSearch justMultimodalSearch multimodalSearchRequestId busLocationData fromSpecialLocationId toSpecialLocationId discoveredSpecialLocationId discoveredDropSpecialLocationId mbEnableSyncSearch mbIsWhatsappRequest mbRouteCacheUsed mbIsSilentReallocationEnabled mbSilentReallocationWindowSeconds = do
   let searchMode =
         if isReservedRideSearch
           then Just SearchRequest.RESERVE
@@ -862,6 +870,9 @@ buildSearchRequest searchRequestId mbClientId person pickup merchantOperatingCit
         hasMultimodalSearch = Just False,
         configInExperimentVersions = configVersionMap,
         isMeterRideSearch = isMeterRide,
+        numberOfPassengers = Nothing,
+        numberOfCheckInBags = Nothing,
+        numberOfCabinBags = Nothing,
         destinationStopCode = destinationStopCode,
         originStopCode = originStopCode,
         allJourneysLoaded = Just False,
@@ -881,6 +892,7 @@ buildSearchRequest searchRequestId mbClientId person pickup merchantOperatingCit
         betterPointRideDistanceSaved = Nothing,
         routeCacheUsed = mbRouteCacheUsed,
         isSilentReallocationEnabled = mbIsSilentReallocationEnabled,
+        silentReallocationWindowSeconds = mbSilentReallocationWindowSeconds,
         ..
       }
   where

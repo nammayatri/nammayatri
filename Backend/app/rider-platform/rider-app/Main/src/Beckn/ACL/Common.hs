@@ -19,6 +19,7 @@ import qualified Beckn.Types.Core.Taxi.Common.CancellationSource as Common
 import qualified Beckn.Types.Core.Taxi.Common.Payment as Payment
 import qualified Beckn.Types.Core.Taxi.Search as Search
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import qualified BecknV2.OnDemand.Tags as Tag
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
@@ -39,6 +40,7 @@ import Kernel.Utils.Common
 import qualified Servant.Client.Core as SCC
 import SharedLogic.Search as SLS
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 validatePrices :: (MonadThrow m, Log m, Num a, Ord a) => a -> a -> m ()
 validatePrices price priceWithDiscount = do
@@ -77,6 +79,8 @@ castPaymentInstrument Payment.UPI = DMPM.UPI
 castPaymentInstrument Payment.NetBanking = DMPM.NetBanking
 castPaymentInstrument Payment.Cash = DMPM.Cash
 castPaymentInstrument Payment.BoothOnline = DMPM.BoothOnline
+-- The rider app has no Online instrument; UPI is what the BPP stored for it before.
+castPaymentInstrument Payment.Online = DMPM.UPI
 
 mkLocation :: SLS.SearchReqLocation -> Search.Location
 mkLocation info =
@@ -136,6 +140,7 @@ parseBookingDetails order msgId = do
       isTierUpgrade = fromMaybe False (readMaybe . T.unpack =<< Utils.getTag Tag.IS_TIER_UPGRADE fulfillmentTagGroups)
       assignedServiceTierName = Utils.getTag Tag.ASSIGNED_SERVICE_TIER_NAME fulfillmentTagGroups
       betterDriverAbortRadiusMeters = Meters <$> (readMaybe . T.unpack =<< Utils.getTag Tag.BETTER_DRIVER_ABORT_RADIUS_METERS fulfillmentTagGroups)
+      driverCallIdentity = Utils.getTag Tag.DRIVER_CALL_IDENTITY tagGroups
   pure $
     Common.BookingDetails
       { bppBookingId = Id bppBookingId,
@@ -257,7 +262,7 @@ parseRideCompletedEvent order msgId txnId = do
       paymentChargeBearer = do
         payment <- order.orderPayments >>= listToMaybe
         tags <- payment.paymentTags
-        Utils.getTag Tag.PAYMENT_CHARGE_BEARER (Just tags)
+        show . (.bearer) <$> PaymentCharge.paymentChargeDetailsFromTags (Just tags)
   pure $
     Common.RideCompletedReq
       { bookingDetails,

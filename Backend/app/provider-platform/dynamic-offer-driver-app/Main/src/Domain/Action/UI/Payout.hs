@@ -34,8 +34,10 @@ where
 
 import Data.Time (utctDay)
 import qualified Domain.Action.UI.DriverCoin as DriverCoin
+import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.DailyStats as DS
 import qualified Domain.Types.DriverFee as DDF
+import qualified Domain.Types.DriverStats as Fields
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
 import qualified Domain.Types.Merchant as DM
@@ -45,7 +47,10 @@ import qualified Domain.Types.PayoutConfig as DPC
 import qualified Domain.Types.Person as Person
 import qualified Domain.Types.Plan as DP
 import qualified Domain.Types.ScheduledPayout as DSP
+import qualified Domain.Types.SubscriptionConfig as Fields
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
+import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DVC
 import Environment
 import Kernel.Beam.Functions as B (runInReplica)
@@ -59,13 +64,12 @@ import qualified Kernel.External.Payout.Interface.Stripe as IStripe
 import qualified Kernel.External.Payout.Interface.Types as IPayout
 import qualified Kernel.External.Payout.Juspay.Types.Payout as Payout
 import qualified Kernel.External.Payout.Types as TPayout
-import Kernel.External.Types (SchedulerFlow, ServiceFlow)
+import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
-import Kernel.Sms.Config (SmsConfig)
+import Kernel.Sms.Config (SmsConfig (..))
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
-import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import Kernel.Tools.Logging (withDynamicLogLevel)
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Common hiding (id)
@@ -73,8 +77,11 @@ import Kernel.Types.Id
 import Kernel.Types.Servant (RawByteString (..))
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Lib.Finance.Balance (withOwnerLock)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Domain.Types.Account (CounterpartyType)
+import qualified Lib.Finance.Domain.Types.Account as Fields
+import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
 import qualified Lib.Finance.Domain.Types.Transfer as DTransfer
 import Lib.Finance.FinanceM (FinanceCtx)
 import Lib.Finance.Ledger.PayoutSettlement (findActivePayoutHold, postOnceByReference)
@@ -97,7 +104,7 @@ import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPR
 import Servant (BasicAuthData)
 import qualified SharedLogic.DriverFee as SLDriverFee
 import SharedLogic.DriverOnboarding (isFleetRole)
-import SharedLogic.Finance.PostActions (runFinance)
+import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import qualified SharedLogic.Finance.Rails as Rails
 import SharedLogic.Finance.Wallet
 import qualified SharedLogic.IncentiveJourney as SLIJ
@@ -122,6 +129,7 @@ import qualified Storage.Queries.ScheduledPayout as QSP
 import qualified Storage.Queries.ScheduledPayoutExtra as QSPE
 import qualified Storage.Queries.Vehicle as QV
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify
 import qualified Tools.Payout as Payout
 import qualified Tools.SMS as Sms
@@ -146,7 +154,8 @@ type PayoutSettlementFlow m r =
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r,
     ClickhouseFlow m r,
-    HasFlowEnv m r '["smsCfg" ::: SmsConfig]
+    HasFlowEnv m r '["smsCfg" ::: SmsConfig],
+    PostActionsEnv r
   )
 
 juspayPayoutWebhookHandler ::
@@ -362,11 +371,12 @@ defaultSettlementHooks :: (PayoutSettlementFlow m r) => SettlementHooks m
 defaultSettlementHooks =
   SettlementHooks
     { notifyWalletPayout = \person _payoutOrder updPayoutStatus amount -> do
-        let (notificationTitle, notificationMessage, notificationType) =
+        let (pushKey, defaultTitle, defaultMessage, notificationType) =
               if isPayoutOrderSuccess updPayoutStatus
-                then ("Payout Complete", "Your payout of Rs." <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
-                else ("Payout Failed", "Your payout of Rs." <> show amount <> " has failed. Please retry or contact support.", FCM.PAYOUT_FAILED)
-        Notify.sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing notificationType notificationTitle notificationMessage person person.deviceToken
+                then (DriverPush_Payout_Completed, "Payout Complete", "Your payout of Rs." <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
+                else (DriverPush_Payout_Failed, "Payout Failed", "Your payout of Rs." <> show amount <> " has failed. Please retry or contact support.", FCM.PAYOUT_FAILED)
+        content <- Notify.buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language pushKey [("amount", show amount)] (defaultTitle, defaultMessage)
+        Notify.sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing notificationType content person person.deviceToken
     }
 
 payoutSettlementActionWith ::
@@ -438,7 +448,8 @@ reportContradictionAfterSuccess merchantOperatingCityId payoutStatus amount payo
       QTransfer.findByReference walletReferencePayout payoutRequestId >>= \case
         Just transfer
           | transfer.status `elem` [DTransfer.SUCCEEDED, DTransfer.NEEDS_REVIEW] ->
-            Redis.withWaitAndLockRedisWithTimeout (makeWalletRunningBalanceLockKey driverId.getId) 10 10 50000 $ do
+            -- Waits for the lock: a SUCCESS order is never re-polled, so a skipped contradiction would be lost.
+            withOwnerLock driverId.getId $ do
               payoutConfig <- getPayoutConfigForCustomer merchantOperatingCityId payoutOrder.customerId
               -- the provider's current word, same as the normal settlement re-polls
               (updPayoutStatus, _) <- callPayoutServiceAction payoutOrder.orderId driverId payoutConfig
@@ -467,7 +478,8 @@ settleWalletPayoutAcceptedAsPaid ::
 settleWalletPayoutAcceptedAsPaid merchantOperatingCityId payoutOrder = do
   let driverId = Id payoutOrder.customerId
   whenJust (listToMaybe (fromMaybe [] payoutOrder.entityIds)) $ \payoutRequestId ->
-    Redis.withWaitAndLockRedisWithTimeout (makeWalletRunningBalanceLockKey driverId.getId) 10 10 50000 $ do
+    -- Waits for the lock, so ops never get a success back for a settlement that did not run.
+    withOwnerLock driverId.getId $ do
       payoutReq <- QPR.findById (Id payoutRequestId) >>= fromMaybeM (InternalError ("PayoutRequest not found: " <> payoutRequestId))
       person <- QP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
       transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
@@ -599,7 +611,9 @@ settlePayoutEntities hooks merchantId merchantOperatingCityId payoutStatus amoun
         Nothing -> pure Nothing
         Just prId -> QPR.findById (Id prId)
 
-      Redis.withWaitAndLockRedisWithTimeout (makeWalletRunningBalanceLockKey driverId.getId) 10 10 50000 $ do
+      -- Waits for the lock: a status refresh may already have stored SUCCESS, and a SUCCESS order is
+      -- never refreshed again, so a skipped settlement would leave the hold unsettled for good.
+      withOwnerLock driverId.getId $ do
         (updPayoutStatus, _) <- callPayoutServiceAction payoutOrder.orderId driverId payoutConfig
         person <- QP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
@@ -821,7 +835,12 @@ callPayoutServiceActionForRefresh _merchantId merchantOpCityId mbEntityName payo
   payoutStatusResp <- DPayment.payoutStatusService (cast driver.merchantId) (cast driver.id) createPayoutOrderStatusReq createPayoutOrderStatusCall
   pure (payoutStatusResp.status, payoutStatusResp.orderId)
 
-processPreviousPayoutAmount :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl], HasKafkaProducer r, Finance.HasActorInfo m r, SchedulerFlow r, HasField "blackListedJobs" r [Text]) => Id Person.Person -> Maybe Text -> Id DMOC.MerchantOperatingCity -> m ()
+processPreviousPayoutAmount ::
+  SLIJ.JourneyCashPayoutFlow m r =>
+  Id Person.Person ->
+  Maybe Text ->
+  Id DMOC.MerchantOperatingCity ->
+  m ()
 processPreviousPayoutAmount personId mbVpa merchOpCity = do
   when (isJust mbVpa) $
     void $ SLIJ.retryVerifiedVpaJourneyCashPayouts personId
@@ -893,6 +912,7 @@ sendSpecialZonePayoutSms merchantOpCityId payoutRequest = do
         (mbSender, message, templateId, messageType) <-
           MessageBuilder.buildDriverPayoutMessage
             merchantOpCityId
+            driver.language
             MessageBuilder.BuildDriverPayoutMessageReq
               { payoutAmount = show amountVal,
                 bookingId = mbDisplayBookingId

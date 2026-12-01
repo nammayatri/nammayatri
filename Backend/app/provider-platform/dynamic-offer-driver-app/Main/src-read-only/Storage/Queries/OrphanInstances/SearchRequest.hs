@@ -4,6 +4,7 @@
 module Storage.Queries.OrphanInstances.SearchRequest where
 
 import qualified Data.Text
+import qualified Domain.Types.LocationMapping
 import qualified Domain.Types.RiderPreferredOption
 import qualified Domain.Types.SearchRequest
 import Kernel.Beam.Functions
@@ -14,6 +15,7 @@ import qualified Kernel.Types.Common
 import Kernel.Types.Error
 import qualified Kernel.Types.Error
 import qualified Kernel.Types.Id
+import qualified Kernel.Types.Version
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Kernel.Utils.Common
 import qualified Kernel.Utils.JSON
@@ -35,10 +37,10 @@ instance FromTType' Beam.SearchRequest Domain.Types.SearchRequest.SearchRequest 
     mbToLocationMapping <- Storage.Queries.LocationMapping.getLatestEndByEntityId id
     let startTime_ = fromMaybe now startTime
     bapUri' <- Kernel.Prelude.parseBaseUrl bapUri
-    fromLocation' <- Storage.Queries.Location.findById ((.locationId) fromLocationMapping) >>= fromMaybeM (Tools.Error.FromLocationNotFound ((.getId) $ (.locationId) fromLocationMapping))
+    fromLocation' <- Storage.Queries.Location.findById (Domain.Types.LocationMapping.locationId fromLocationMapping) >>= fromMaybeM (Tools.Error.FromLocationNotFound (Kernel.Types.Id.getId (Domain.Types.LocationMapping.locationId fromLocationMapping)))
     merchantOperatingCityId' <- Storage.CachedQueries.Merchant.MerchantOperatingCity.getMerchantOpCityId (Kernel.Types.Id.Id <$> merchantOperatingCityId) merchant bapCity
     stops' <- Storage.Queries.Transformers.SearchRequest.getStops id hasStops
-    toLocation' <- (maybe (pure Nothing) (Storage.Queries.Location.findById . (.locationId)) mbToLocationMapping)
+    toLocation' <- maybe (pure Nothing) (Storage.Queries.Location.findById . Domain.Types.LocationMapping.locationId) mbToLocationMapping
     userBundleVersion' <- mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> userBundleVersion)
     userSdkVersion' <- mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> userSdkVersion)
     pure $
@@ -55,6 +57,9 @@ instance FromTType' Beam.SearchRequest Domain.Types.SearchRequest.SearchRequest 
             createdAt = createdAt,
             currency = fromMaybe Kernel.Types.Common.INR currency,
             customerCancellationDues = customerCancellationDues,
+            customerCancellationDuesCommission = customerCancellationDuesCommission,
+            customerCancellationDuesCommissionTaxBreakup = Kernel.Utils.JSON.valueToMaybe =<< customerCancellationDuesCommissionTaxBreakup,
+            customerCancellationDuesTaxBreakup = Kernel.Utils.JSON.valueToMaybe =<< customerCancellationDuesTaxBreakup,
             customerLanguage = customerLanguage,
             customerNammaTags = Lib.Yudhishthira.Tools.Utils.tagsNameValueFromTType customerNammaTags,
             device = device,
@@ -82,7 +87,10 @@ instance FromTType' Beam.SearchRequest Domain.Types.SearchRequest.SearchRequest 
             isSilentReallocationEnabled = isSilentReallocationEnabled,
             merchantOperatingCityId = merchantOperatingCityId',
             messageId = messageId,
+            numberOfCabinBags = numberOfCabinBags,
+            numberOfCheckInBags = numberOfCheckInBags,
             numberOfLuggages = numberOfLuggages,
+            numberOfPassengers = numberOfPassengers,
             parcelQuantity = parcelQuantity,
             parcelType = parcelType,
             paymentMode = paymentMode,
@@ -132,6 +140,9 @@ instance ToTType' Beam.SearchRequest Domain.Types.SearchRequest.SearchRequest wh
         Beam.createdAt = createdAt,
         Beam.currency = Just currency,
         Beam.customerCancellationDues = customerCancellationDues,
+        Beam.customerCancellationDuesCommission = customerCancellationDuesCommission,
+        Beam.customerCancellationDuesCommissionTaxBreakup = toJSON <$> customerCancellationDuesCommissionTaxBreakup,
+        Beam.customerCancellationDuesTaxBreakup = toJSON <$> customerCancellationDuesTaxBreakup,
         Beam.customerLanguage = customerLanguage,
         Beam.customerNammaTags = Lib.Yudhishthira.Tools.Utils.tagsNameValueToTType customerNammaTags,
         Beam.device = device,
@@ -146,7 +157,7 @@ instance ToTType' Beam.SearchRequest Domain.Types.SearchRequest.SearchRequest wh
         Beam.estimatedDuration = estimatedDuration,
         Beam.estimatedStaticDuration = estimatedStaticDuration,
         Beam.fromLocGeohash = fromLocGeohash,
-        Beam.fromLocationId = Just $ Kernel.Types.Id.getId ((.id) fromLocation),
+        Beam.fromLocationId = Just $ Storage.Queries.Transformers.SearchRequest.getLocationId fromLocation,
         Beam.hasStops = hasStops,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.isAdvanceBookingEnabled = Just isAdvanceBookingEnabled,
@@ -160,7 +171,10 @@ instance ToTType' Beam.SearchRequest Domain.Types.SearchRequest.SearchRequest wh
         Beam.isSilentReallocationEnabled = isSilentReallocationEnabled,
         Beam.merchantOperatingCityId = Just $ Kernel.Types.Id.getId merchantOperatingCityId,
         Beam.messageId = messageId,
+        Beam.numberOfCabinBags = numberOfCabinBags,
+        Beam.numberOfCheckInBags = numberOfCheckInBags,
         Beam.numberOfLuggages = numberOfLuggages,
+        Beam.numberOfPassengers = numberOfPassengers,
         Beam.parcelQuantity = parcelQuantity,
         Beam.parcelType = parcelType,
         Beam.paymentMode = paymentMode,
@@ -182,7 +196,7 @@ instance ToTType' Beam.SearchRequest Domain.Types.SearchRequest.SearchRequest wh
         Beam.specialLocationTag = specialLocationTag,
         Beam.startTime = Just startTime,
         Beam.toLocGeohash = toLocGeohash,
-        Beam.toLocationId = ((Kernel.Types.Id.getId . (.id)) <$> toLocation),
+        Beam.toLocationId = Storage.Queries.Transformers.SearchRequest.getLocationId <$> toLocation,
         Beam.tollCharges = tollCharges,
         Beam.tollIds = tollIds,
         Beam.tollNames = tollNames,
@@ -190,10 +204,10 @@ instance ToTType' Beam.SearchRequest Domain.Types.SearchRequest.SearchRequest wh
         Beam.tripCategory = tripCategory,
         Beam.userBackendAppVersion = userBackendAppVersion,
         Beam.userBundleVersion = Kernel.Utils.Version.versionToText <$> userBundleVersion,
-        Beam.userManufacturer = userClientDevice >>= (.deviceManufacturer),
-        Beam.userModelName = userClientDevice <&> (.deviceModel),
-        Beam.userOsType = userClientDevice <&> (.deviceType),
-        Beam.userOsVersion = userClientDevice <&> (.deviceVersion),
+        Beam.userManufacturer = userClientDevice >>= Kernel.Types.Version.deviceManufacturer,
+        Beam.userModelName = userClientDevice <&> Kernel.Types.Version.deviceModel,
+        Beam.userOsType = userClientDevice <&> Kernel.Types.Version.deviceType,
+        Beam.userOsVersion = userClientDevice <&> Kernel.Types.Version.deviceVersion,
         Beam.userSdkVersion = Kernel.Utils.Version.versionToText <$> userSdkVersion,
         Beam.validTill = Just validTill
       }

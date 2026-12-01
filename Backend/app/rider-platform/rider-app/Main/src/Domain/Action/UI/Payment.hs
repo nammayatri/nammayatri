@@ -41,7 +41,7 @@ where
 import qualified API.Types.UI.Payment as PaymentAPI
 import qualified Beckn.ACL.Cancel as CancelACL
 import qualified Beckn.ACL.Confirm as ACL
-import qualified BecknV2.OnDemand.Enums as Enums
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import Control.Applicative ((<|>))
 -- import Data.Aeson (defaultOptions, withObject, (.:?))
 import Data.Aeson.Types ()
@@ -55,12 +55,12 @@ import qualified Domain.Action.UI.FRFSTicketService as FRFSTicketService
 import qualified Domain.Action.UI.ParkingBooking as ParkingBooking
 import qualified Domain.Action.UI.Pass as Pass
 import qualified Domain.Action.UI.RidePayment as DRidePayment
-import qualified Domain.SharedLogic.RideDiscount as RD
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.BookingPayment as DBP
 import qualified Domain.Types.BookingStatus as SRB
 import Domain.Types.CancellationReason (CancellationReasonCode (..), CancellationStage (..))
+import qualified Domain.Types.EDCMachineMapping as Fields
 -- TODO: Uncomment when PaytmEDC module is available in shared-kernel
 -- import qualified Kernel.External.Payment.PaytmEDC.Checksum as PaytmEDCChecksum
 
@@ -72,8 +72,10 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantServiceConfig as DMSC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PersonFlowStatus as DPFS
+import qualified Domain.Types.PlaceBasedServiceConfig as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
+import qualified Domain.Types.TicketBooking as Fields
 import Environment
 import GHC.Generics ()
 import Kernel.Beam.Functions as B
@@ -99,6 +101,8 @@ import Kernel.Types.Id
 import Kernel.Types.Servant (RawByteString (..))
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Lib.Finance.Domain.Types.Account as Fields
+import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
 import qualified Lib.Finance.Domain.Types.Transfer as DT
 import qualified Lib.Finance.Transfer.Inbound as Inbound
 import qualified Lib.Finance.Transfer.Rail as Rail
@@ -224,9 +228,8 @@ createRideBookingPaymentOrder booking = do
             booking.id.getId
             DFareBreakup.BOOKING
             (QFareBreakup.findAllByEntityIdAndEntityType booking.id.getId DFareBreakup.BOOKING)
-        let resolvedParkingAmount = case RD.parseProjectFareParamsBreakup ((\b -> (b.description, b.amount.amount)) <$> breakups) of
-              Just b -> b.parkingChargeTaxExclusive + b.parkingChargeTax
-              Nothing -> sumByDescription (show Enums.PARKING_CHARGE) breakups
+        let lineSums = FB.componentLines ((\b -> FB.BreakupLine b.description b.amount.amount) <$> breakups)
+            resolvedParkingAmount = sum [base + tax | (base, tax) <- [lineSums.parking, lineSums.airportEntryFee]]
         when (resolvedParkingAmount == 0) $
           logError $
             "createRideBookingPaymentOrder: resolved parking amount is 0 for bookingId="
@@ -693,11 +696,6 @@ resumeBookingDepositConfirm bookingId = do
     Left () -> logInfo $ "Booking fee confirm resume for " <> bookingIdText <> " skipped: another resumer holds the lock"
     Right mbConfirmFor -> whenJust mbConfirmFor $ sendWithheldConfirm bookingId
 
--- | Sum fare breakup line items matching an exact description (fallback path when the breakup
---   isn't in the canonical V2 tax-slot shape parseProjectFareParamsBreakup expects).
-sumByDescription :: Text -> [DFareBreakup.FareBreakup] -> HighPrecMoney
-sumByDescription description_ = sum . map (.amount.amount) . filter ((== description_) . (.description))
-
 isTerminalStatus :: Payment.TransactionStatus -> Bool
 isTerminalStatus = \case
   Payment.CHARGED -> True
@@ -978,25 +976,6 @@ data PaytmEdcCallbackReq = PaytmEdcCallbackReq
 
 instance ToSchema PaytmEdcCallbackReq
 
--- Map Paytm resultStatus to our TransactionStatus
--- Paytm values: "MA" (Accepted), "S" (Success), "F" (Failed), "U" (Pending), or numeric codes like "01"
-paytmStatusToTransactionStatus :: Text -> KPayment.TransactionStatus
-paytmStatusToTransactionStatus s =
-  case Data.Text.toUpper s of
-    "S" -> KPayment.CHARGED -- Success
-    "MA" -> KPayment.CHARGED -- Accepted (treated as success)
-    "01" -> KPayment.CHARGED -- Numeric success code
-    "F" -> KPayment.CANCELLED -- Failed
-    "U" -> KPayment.STARTED -- Pending
-    -- Legacy support for old format
-    "TXN_SUCCESS" -> KPayment.CHARGED
-    "SUCCESS" -> KPayment.CHARGED
-    "A" -> KPayment.CHARGED
-    "TXN_FAILURE" -> KPayment.CANCELLED
-    "FAIL" -> KPayment.CANCELLED
-    "PENDING" -> KPayment.STARTED
-    _ -> KPayment.STARTED -- Default to pending for unknown statuses
-
 -- webhook ----------------------------------------------------------
 
 fetchPaymentServiceConfig ::
@@ -1098,68 +1077,24 @@ confirmRideBookingFromPaymentOrder paymentOrder = do
       Redis.setExp confirmTriggeredKey ("1" :: Text) 86400
   pure (DPayment.FulfillmentSucceeded, Just bookingIdText, Nothing)
 
--- | Paytm EDC callback: update order status; for RideBooking+CHARGED run confirm only (no PaymentStatus build). Other types use orderStatusHandlerWithRefunds.
+-- | Paytm EDC callback. The route is unauthenticated and Paytm's checksum is not verified, so nothing in
+-- the body is trusted: it only names the order. Its real status is fetched from Paytm and fulfilled from
+-- that, exactly as the background poller ('pollPaytmEdcPaymentStatus') does.
 paytmEdcCallbackHandler :: PaytmEdcCallbackReq -> Flow AckResponse
 paytmEdcCallbackHandler req = do
-  let PaytmEdcCallbackReq {body = PaytmEdcCallbackBody {resultInfo = ResultInfo {resultStatus = statusText, resultCode = resultCode', resultMsg = resultMsg'}, merchantRefereneceNo = orderIdText, merchantTransactionId = merchantTxnId}, head = PaytmEdcCallbackHead {checksum = checksumValue}} = req
-      -- merchantRefereneceNo is our orderId (UUID) we sent to Paytm
-      -- merchantTransactionId is our orderShortId we sent to Paytm (Paytm may echo it back or use their own)
-      resultCode = Just resultCode'
-      resultMsg = Just resultMsg'
-      _checksumHash = Just checksumValue
+  -- merchantRefereneceNo is our orderId (UUID) we sent to Paytm
+  -- merchantTransactionId is our orderShortId we sent to Paytm (Paytm may echo it back or use their own)
+  let PaytmEdcCallbackReq {body = PaytmEdcCallbackBody {merchantRefereneceNo = orderIdText, merchantTransactionId = merchantTxnId}} = req
   logDebug $ "Paytm EDC callback received: " <> show req
   -- Try finding by shortId first (merchantTransactionId), then by orderId (merchantRefereneceNo)
   paymentOrder <-
     QOrder.findByShortId (ShortId merchantTxnId)
       >>= maybe (QOrder.findById (Id orderIdText) >>= fromMaybeM (PaymentOrderNotFound $ "orderId:" <> orderIdText <> " or shortId:" <> merchantTxnId)) pure
   let lockKey = "PaytmEdcCallback:" <> getShortId paymentOrder.shortId
-      mappedStatus = paytmStatusToTransactionStatus statusText
       paymentServiceType = fromMaybe DOrder.Normal paymentOrder.paymentServiceType
-  -- TODO: Validate checksumHash when Paytm merchant config is available
-  Redis.whenWithLockRedis lockKey 60 $ do
-    QOrder.updateStatus paymentOrder.id merchantTxnId mappedStatus
-    if paymentServiceType == DOrder.RideBooking
-      then when (mappedStatus == Payment.CHARGED) $ do
-        eitherResult <- withTryCatch "paytmEdcCallback:fulfillment" $ confirmRideBookingFromPaymentOrder paymentOrder
-        case eitherResult of
-          Right (fulfillmentStatus, domainEntityId, domainTransactionId) ->
-            void $ QOrder.updatePaymentFulfillmentStatus paymentOrder.id (Just fulfillmentStatus) domainEntityId domainTransactionId
-          Left err -> logError $ "Paytm EDC fulfillment failed: " <> show err
-      else do
-        let paymentStatusResp =
-              DPayment.PaymentStatus
-                { orderId = paymentOrder.id,
-                  orderShortId = paymentOrder.shortId,
-                  status = mappedStatus,
-                  bankErrorMessage = resultMsg,
-                  bankErrorCode = resultCode, -- Using resultCode (alphabetical) instead of resultCodeId (numeric)
-                  isRetried = Nothing,
-                  isRetargeted = Nothing,
-                  retargetLink = Nothing,
-                  refunds = [],
-                  payerVpa = Nothing,
-                  card = Nothing,
-                  paymentMethodType = Nothing,
-                  authIdCode = Nothing,
-                  txnUUID = Nothing,
-                  txnId = Just merchantTxnId,
-                  effectAmount = Nothing,
-                  offers = Nothing,
-                  paymentServiceType = paymentOrder.paymentServiceType,
-                  paymentFulfillmentStatus = paymentOrder.paymentFulfillmentStatus,
-                  domainEntityId = paymentOrder.domainEntityId,
-                  amount = paymentOrder.amount,
-                  validTill = paymentOrder.validTill,
-                  orderLoyaltyInfo = Nothing
-                }
-            fulfillmentHandler = mkFulfillmentHandler paymentServiceType (cast paymentOrder.merchantId) paymentOrder.id
-        void $
-          SPayment.orderStatusHandlerWithRefunds
-            fulfillmentHandler
-            paymentServiceType
-            paymentOrder
-            paymentOrder
-            paymentStatusResp
+      fulfillmentHandler = mkFulfillmentHandler paymentServiceType (cast paymentOrder.merchantId) paymentOrder.id
+  Redis.whenWithLockRedis lockKey 60 $
+    void $ SPayment.syncOrderStatus fulfillmentHandler (cast paymentOrder.merchantId) (cast paymentOrder.personId) paymentOrder
   pure Ack
 
 rideBookingOrderStatusHandler ::
@@ -1327,9 +1262,7 @@ stripeWebhookAction paymentMode merchantOperatingCityId resp respDump = do
                         >>= \case
                           Right () -> logInfo $ "Settled " <> show (length entryIds) <> " pending ledger entries via webhook for ride: " <> rideId
                           Left err -> logError $ "Webhook failed to settle ledger entries for ride " <> rideId <> ": " <> show err
-                    KPayment.CANCELLED -> do
-                      RidePaymentFinance.voidRidePaymentLedger entryIds
-                      logInfo $ "Voided " <> show (length entryIds) <> " pending ledger entries via webhook for ride: " <> rideId
+                    KPayment.CANCELLED -> logInfo $ "Payment intent cancelled via webhook for ride: " <> rideId <> ", " <> show (length entryIds) <> " unsettled ledger entries left as is"
                     _ -> pure ()
         pure ackResp
       _ -> DPayment.stripeWebhookService commonMerchantOperatingCityId resp respDump stripeWebhookData

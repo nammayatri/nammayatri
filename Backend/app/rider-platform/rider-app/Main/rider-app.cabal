@@ -1,6 +1,6 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.35.2.
+-- This file has been generated from package.yaml by hpack version 0.38.3.
 --
 -- see: https://github.com/sol/hpack
 
@@ -75,6 +75,7 @@ library
       API.Internal.NotificationWebhook
       API.Internal.OfferDiscount
       API.Internal.OneShotAssign
+      API.Internal.PaymentChargeDetails
       API.Internal.Rating
       API.Internal.RideSearchExpired
       API.Internal.SendEmailOTP
@@ -134,7 +135,6 @@ library
       API.UI.Sos
       API.UI.Support
       API.UI.Whatsapp
-      API.UnifiedDashboard
       App
       App.CrossCloudProxy
       App.Server
@@ -154,6 +154,7 @@ library
       Beckn.ACL.FRFS.Search
       Beckn.ACL.FRFS.Select
       Beckn.ACL.FRFS.Status
+      Beckn.ACL.FRFS.Update
       Beckn.ACL.FRFS.Utils
       Beckn.ACL.FRFSSeller.OnCancel
       Beckn.ACL.FRFSSeller.OnConfirm
@@ -223,6 +224,7 @@ library
       Domain.Action.Beckn.OnTrack
       Domain.Action.Beckn.OnUpdate
       Domain.Action.Dashboard.AlertIncident
+      Domain.Action.Dashboard.AppAttestation
       Domain.Action.Dashboard.AppManagement.Customer
       Domain.Action.Dashboard.AppManagement.EDCMachine
       Domain.Action.Dashboard.AppManagement.EventManagement
@@ -233,7 +235,6 @@ library
       Domain.Action.Dashboard.AppManagement.MerchantOnboarding.Handlers
       Domain.Action.Dashboard.AppManagement.MerchantOnboarding.TicketHandlers
       Domain.Action.Dashboard.AppManagement.Pass
-      Domain.Action.Dashboard.AppManagement.Passetto
       Domain.Action.Dashboard.AppManagement.PassOrganization
       Domain.Action.Dashboard.AppManagement.Payment
       Domain.Action.Dashboard.AppManagement.SeatLayout
@@ -257,6 +258,7 @@ library
       Domain.Action.Dashboard.NammaTag
       Domain.Action.Dashboard.Notification
       Domain.Action.Dashboard.Offer
+      Domain.Action.Dashboard.OpenMeter
       Domain.Action.Dashboard.Payout
       Domain.Action.Dashboard.PolicyDocument
       Domain.Action.Dashboard.Rewards
@@ -281,13 +283,15 @@ library
       Domain.Action.Dashboard.SearchTry
       Domain.Action.Dashboard.Sos
       Domain.Action.Dashboard.SosMedia
-      Domain.Action.Dashboard.System
+      Domain.Action.Dashboard.Translation
       Domain.Action.DashboardAuth.AppManagement.MerchantOnboarding
       Domain.Action.DashboardAuth.AppManagement.Payment
       Domain.Action.DashboardAuth.IssueManagement.Issue
+      Domain.Action.DashboardAuth.Management.Customer
       Domain.Action.DashboardAuth.Management.Merchant
       Domain.Action.DashboardAuth.Management.NammaTag
       Domain.Action.DashboardAuth.Management.Notification
+      Domain.Action.DashboardAuth.Management.Ride
       Domain.Action.Internal.Auth
       Domain.Action.Internal.Cac
       Domain.Action.Internal.DriverArrivalNotf
@@ -309,6 +313,7 @@ library
       Domain.Action.Internal.UpdateCancellationFeeStatus
       Domain.Action.Internal.VerifyEmailUpdate
       Domain.Action.Internal.ViolationDetection
+      Domain.Action.Rewards.CampaignBlock
       Domain.Action.Rewards.Consumer
       Domain.Action.Rewards.Coupon
       Domain.Action.Rewards.Evaluator
@@ -378,6 +383,7 @@ library
       Domain.Action.UI.MultimodalConfirm
       Domain.Action.UI.NearbyBuses
       Domain.Action.UI.NearbyDrivers
+      Domain.Action.UI.NearestRoad
       Domain.Action.UI.NyRegularSubscription
       Domain.Action.UI.Offers
       Domain.Action.UI.OpenMeter
@@ -433,8 +439,6 @@ library
       Domain.Action.UI.XyneWebhook
       Domain.Action.UI.ZendeskSdkToken
       Domain.Action.UI.ZendeskWebhook
-      Domain.Action.UnifiedDashboard.Management.HealthCheck
-      Domain.Action.UnifiedDashboard.RideBooking.HealthCheck
       Domain.Types.AccessMatrix
       Domain.Types.Beckn.FRFS.OnCancel
       Domain.Types.Beckn.FRFS.OnSearch
@@ -461,6 +465,7 @@ library
       Domain.Types.Extra.PersonFlowStatus
       Domain.Types.Extra.PlaceNameCache
       Domain.Types.Extra.PurchasedPass
+      Domain.Types.Extra.Quote
       Domain.Types.Extra.RecentLocation
       Domain.Types.Extra.RefundRequest
       Domain.Types.Extra.RentalDetails
@@ -485,6 +490,7 @@ library
       Domain.Types.Station
       Domain.Types.TicketDashboard
       Domain.Types.TicketKapture
+      Domain.Types.TranslationKeys
       Domain.Types.UtilsTH
       Domain.Types.Yudhishthira
       Environment
@@ -573,6 +579,7 @@ library
       Lib.JourneyModule.State.Utils
       Lib.JourneyModule.Types
       Lib.JourneyModule.Utils
+      SharedLogic.AppAttestation
       SharedLogic.BehaviourManagement.CustomerCancellationRate
       SharedLogic.BetterRoutePoint
       SharedLogic.BetterRoutePointCache
@@ -619,6 +626,7 @@ library
       SharedLogic.FRFSPassInstantBook
       SharedLogic.FRFSPassOverride
       SharedLogic.FRFSPassTicketStatistics
+      SharedLogic.FRFSRefundUpdate
       SharedLogic.FRFSReschedule
       SharedLogic.FRFSSeatBooking
       SharedLogic.FRFSSeatBooking.Lua
@@ -633,6 +641,8 @@ library
       SharedLogic.Insurance
       SharedLogic.IntegratedBPPConfig
       SharedLogic.InternalAuth
+      SharedLogic.InvoiceEmail
+      SharedLogic.InvoiceEmailSchedule
       SharedLogic.JobScheduler
       SharedLogic.KaalChakra.Actions
       SharedLogic.LegalPolicyEmail
@@ -651,6 +661,7 @@ library
       SharedLogic.OpenMeter
       SharedLogic.OTP
       SharedLogic.Pass.Eligibility
+      SharedLogic.PassengerLuggage
       SharedLogic.PassExpiryReminder
       SharedLogic.PassRestore
       SharedLogic.Payment
@@ -698,9 +709,11 @@ library
       SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
       SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
       SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
+      SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
       SharedLogic.Scheduler.Jobs.SettlementReportIngestion
       SharedLogic.Scheduler.Jobs.SharedCabAllocationTick
       SharedLogic.Scheduler.Jobs.SharedCabDegradedSweep
+      SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
       SharedLogic.Scheduler.Jobs.SharedCabSessionExpiry
       SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
       SharedLogic.Scheduler.Jobs.UnblockCustomer
@@ -708,6 +721,7 @@ library
       SharedLogic.Scheduler.Jobs.UpdateCrisUtsData
       SharedLogic.Search
       SharedLogic.Serviceability
+      SharedLogic.Settlement
       SharedLogic.SharedCab
       SharedLogic.SharedCab.Allocation
       SharedLogic.SharedCab.Allocation.Claim
@@ -720,10 +734,12 @@ library
       SharedLogic.SharedCab.BookingState
       SharedLogic.SharedCab.Call
       SharedLogic.SharedCab.Cancel
+      SharedLogic.SharedCab.CheckIn
       SharedLogic.SharedCab.Config
       SharedLogic.SharedCab.ConfirmHook
       SharedLogic.SharedCab.Degraded
       SharedLogic.SharedCab.Demand
+      SharedLogic.SharedCab.DemandNudge
       SharedLogic.SharedCab.DriverAction
       SharedLogic.SharedCab.Enabled
       SharedLogic.SharedCab.FindingTimeout
@@ -750,6 +766,9 @@ library
       SharedLogic.SharedCab.StopProgress.Rules
       SharedLogic.SharedCab.TripClient
       SharedLogic.SharedCab.WalkUp
+      SharedLogic.SharedRoute.Knobs
+      SharedLogic.SharedRoute.Manifest
+      SharedLogic.SharedRoute.Passenger
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
       SharedLogic.SosLocationTracking
@@ -761,6 +780,7 @@ library
       SharedLogic.TollUpsert
       SharedLogic.Type
       SharedLogic.Utils
+      Storage.Beam.AppAttestation
       Storage.Beam.BecknRequest
       Storage.Beam.Common
       Storage.Beam.DashboardAlert
@@ -781,6 +801,7 @@ library
       Storage.CachedQueries.BecknConfig
       Storage.CachedQueries.BlackListOrg
       Storage.CachedQueries.BppDetails
+      Storage.CachedQueries.EtaRoute
       Storage.CachedQueries.Exophone
       Storage.CachedQueries.FollowRide
       Storage.CachedQueries.FRFSCancellationConfig
@@ -817,7 +838,6 @@ library
       Storage.CachedQueries.PassType
       Storage.CachedQueries.Person
       Storage.CachedQueries.Person.PersonFlowStatus
-      Storage.CachedQueries.PickupRoute
       Storage.CachedQueries.PlaceBasedServiceConfig
       Storage.CachedQueries.PolicyAndComplianceDocument
       Storage.CachedQueries.RideRelatedNotificationConfig
@@ -961,6 +981,7 @@ library
       Storage.Queries.Transformers.Booking
       Storage.Queries.Transformers.BookingCancellationReason
       Storage.Queries.Transformers.CancellationReason
+      Storage.Queries.Transformers.EmailTemplate
       Storage.Queries.Transformers.Estimate
       Storage.Queries.Transformers.FRFSQuoteCategory
       Storage.Queries.Transformers.IntegratedBPPConfig
@@ -999,6 +1020,7 @@ library
       Tools.Error
       Tools.Event
       Tools.EventTracking
+      Tools.Fields
       Tools.FlowHandling
       Tools.HTTPManager
       Tools.Insurance
@@ -1018,6 +1040,7 @@ library
       Tools.Payout
       Tools.Rewards.RedisPool
       Tools.Rewards.RiderContextReader
+      Tools.Rewards.ValidRideLog
       Tools.RsfSignatureAuth
       Tools.Schema
       Tools.SellerSignatureAuth
@@ -1044,7 +1067,6 @@ library
       API.Action.DashboardAuth.AppManagement.FrfsTripOperations
       API.Action.DashboardAuth.AppManagement.MerchantOnboarding
       API.Action.DashboardAuth.AppManagement.Pass
-      API.Action.DashboardAuth.AppManagement.Passetto
       API.Action.DashboardAuth.AppManagement.PassOrganization
       API.Action.DashboardAuth.AppManagement.Payment
       API.Action.DashboardAuth.AppManagement.SeatLayout
@@ -1060,6 +1082,7 @@ library
       API.Action.DashboardAuth.IssueManagement.IssueList
       API.Action.DashboardAuth.Management
       API.Action.DashboardAuth.Management.AlertIncident
+      API.Action.DashboardAuth.Management.AppAttestation
       API.Action.DashboardAuth.Management.Booking
       API.Action.DashboardAuth.Management.Customer
       API.Action.DashboardAuth.Management.FeedbackForm
@@ -1071,6 +1094,7 @@ library
       API.Action.DashboardAuth.Management.NammaTag
       API.Action.DashboardAuth.Management.Notification
       API.Action.DashboardAuth.Management.Offer
+      API.Action.DashboardAuth.Management.OpenMeter
       API.Action.DashboardAuth.Management.Payout
       API.Action.DashboardAuth.Management.PolicyDocument
       API.Action.DashboardAuth.Management.Rewards
@@ -1079,7 +1103,7 @@ library
       API.Action.DashboardAuth.Management.SearchTry
       API.Action.DashboardAuth.Management.Sos
       API.Action.DashboardAuth.Management.SosMedia
-      API.Action.DashboardAuth.Management.System
+      API.Action.DashboardAuth.Management.Translation
       API.Action.DashboardAuth.RideBooking
       API.Action.DashboardAuth.RideBooking.AddBaggage
       API.Action.DashboardAuth.RideBooking.Booking
@@ -1129,6 +1153,7 @@ library
       API.Action.UI.MultimodalConfirm
       API.Action.UI.NearbyBuses
       API.Action.UI.NearbyDrivers
+      API.Action.UI.NearestRoad
       API.Action.UI.NyRegularSubscription
       API.Action.UI.Offers
       API.Action.UI.OpenMeter
@@ -1159,10 +1184,6 @@ library
       API.Action.UI.VehicleServiceTier
       API.Action.UI.ZendeskSdkToken
       API.Action.UI.ZendeskWebhook
-      API.Action.UnifiedDashboard.Management
-      API.Action.UnifiedDashboard.Management.HealthCheck
-      API.Action.UnifiedDashboard.RideBooking
-      API.Action.UnifiedDashboard.RideBooking.HealthCheck
       API.Types.Dashboard.AppManagement
       API.Types.Dashboard.AppManagement.Customer
       API.Types.Dashboard.AppManagement.EDCMachine
@@ -1173,7 +1194,6 @@ library
       API.Types.Dashboard.AppManagement.Endpoints.FrfsTripOperations
       API.Types.Dashboard.AppManagement.Endpoints.MerchantOnboarding
       API.Types.Dashboard.AppManagement.Endpoints.Pass
-      API.Types.Dashboard.AppManagement.Endpoints.Passetto
       API.Types.Dashboard.AppManagement.Endpoints.PassOrganization
       API.Types.Dashboard.AppManagement.Endpoints.Payment
       API.Types.Dashboard.AppManagement.Endpoints.SeatLayout
@@ -1187,7 +1207,6 @@ library
       API.Types.Dashboard.AppManagement.FrfsTripOperations
       API.Types.Dashboard.AppManagement.MerchantOnboarding
       API.Types.Dashboard.AppManagement.Pass
-      API.Types.Dashboard.AppManagement.Passetto
       API.Types.Dashboard.AppManagement.PassOrganization
       API.Types.Dashboard.AppManagement.Payment
       API.Types.Dashboard.AppManagement.SeatLayout
@@ -1227,9 +1246,11 @@ library
       API.Types.Dashboard.RideBooking.Select
       API.Types.RiderPlatform.Management
       API.Types.RiderPlatform.Management.AlertIncident
+      API.Types.RiderPlatform.Management.AppAttestation
       API.Types.RiderPlatform.Management.Booking
       API.Types.RiderPlatform.Management.Customer
       API.Types.RiderPlatform.Management.Endpoints.AlertIncident
+      API.Types.RiderPlatform.Management.Endpoints.AppAttestation
       API.Types.RiderPlatform.Management.Endpoints.Booking
       API.Types.RiderPlatform.Management.Endpoints.Customer
       API.Types.RiderPlatform.Management.Endpoints.FeedbackForm
@@ -1241,6 +1262,7 @@ library
       API.Types.RiderPlatform.Management.Endpoints.NammaTag
       API.Types.RiderPlatform.Management.Endpoints.Notification
       API.Types.RiderPlatform.Management.Endpoints.Offer
+      API.Types.RiderPlatform.Management.Endpoints.OpenMeter
       API.Types.RiderPlatform.Management.Endpoints.Payout
       API.Types.RiderPlatform.Management.Endpoints.PolicyDocument
       API.Types.RiderPlatform.Management.Endpoints.Rewards
@@ -1249,7 +1271,7 @@ library
       API.Types.RiderPlatform.Management.Endpoints.SearchTry
       API.Types.RiderPlatform.Management.Endpoints.Sos
       API.Types.RiderPlatform.Management.Endpoints.SosMedia
-      API.Types.RiderPlatform.Management.Endpoints.System
+      API.Types.RiderPlatform.Management.Endpoints.Translation
       API.Types.RiderPlatform.Management.FeedbackForm
       API.Types.RiderPlatform.Management.FRFSAlerts
       API.Types.RiderPlatform.Management.FRFSTicket
@@ -1259,6 +1281,7 @@ library
       API.Types.RiderPlatform.Management.NammaTag
       API.Types.RiderPlatform.Management.Notification
       API.Types.RiderPlatform.Management.Offer
+      API.Types.RiderPlatform.Management.OpenMeter
       API.Types.RiderPlatform.Management.Payout
       API.Types.RiderPlatform.Management.PolicyDocument
       API.Types.RiderPlatform.Management.Rewards
@@ -1267,7 +1290,7 @@ library
       API.Types.RiderPlatform.Management.SearchTry
       API.Types.RiderPlatform.Management.Sos
       API.Types.RiderPlatform.Management.SosMedia
-      API.Types.RiderPlatform.Management.System
+      API.Types.RiderPlatform.Management.Translation
       API.Types.UI.AlertWebhook
       API.Types.UI.AssetManifest
       API.Types.UI.AssetReleaseInternal
@@ -1299,6 +1322,7 @@ library
       API.Types.UI.MultimodalConfirm
       API.Types.UI.NearbyBuses
       API.Types.UI.NearbyDrivers
+      API.Types.UI.NearestRoad
       API.Types.UI.NyRegularSubscription
       API.Types.UI.OpenMeter
       API.Types.UI.ParkingBooking
@@ -1328,12 +1352,6 @@ library
       API.Types.UI.VehicleServiceTier
       API.Types.UI.ZendeskSdkToken
       API.Types.UI.ZendeskWebhook
-      API.Types.UnifiedDashboard.Management
-      API.Types.UnifiedDashboard.Management.Endpoints.HealthCheck
-      API.Types.UnifiedDashboard.Management.HealthCheck
-      API.Types.UnifiedDashboard.RideBooking
-      API.Types.UnifiedDashboard.RideBooking.Endpoints.HealthCheck
-      API.Types.UnifiedDashboard.RideBooking.HealthCheck
       Domain.Types.AadhaarOtpReq
       Domain.Types.AadhaarOtpVerify
       Domain.Types.AadhaarVerification
@@ -1371,6 +1389,8 @@ library
       Domain.Types.DraftTicketChangeHistory
       Domain.Types.DriverOffer
       Domain.Types.EDCMachineMapping
+      Domain.Types.EmailTemplate
+      Domain.Types.EntityValueLog
       Domain.Types.Estimate
       Domain.Types.Exophone
       Domain.Types.FareBreakup
@@ -1550,6 +1570,8 @@ library
       Storage.Beam.DraftTicketChangeHistory
       Storage.Beam.DriverOffer
       Storage.Beam.EDCMachineMapping
+      Storage.Beam.EmailTemplate
+      Storage.Beam.EntityValueLog
       Storage.Beam.Estimate
       Storage.Beam.Exophone
       Storage.Beam.FareBreakup
@@ -1734,6 +1756,8 @@ library
       Storage.Queries.DraftTicketChangeHistory
       Storage.Queries.DriverOffer
       Storage.Queries.EDCMachineMapping
+      Storage.Queries.EmailTemplate
+      Storage.Queries.EntityValueLog
       Storage.Queries.Estimate
       Storage.Queries.Exophone
       Storage.Queries.FareBreakup
@@ -1997,7 +2021,8 @@ library
       UndecidableInstances
       PackageImports
       TemplateHaskell
-  ghc-options: -fwrite-ide-info -hiedir=.hie -fplugin=RecordDotPreprocessor -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields
   build-depends:
       aeson
     , amazonka-core
@@ -2015,9 +2040,12 @@ library
     , cereal
     , communication-engine
     , config-pilot
-    , connection
     , containers
-    , cryptonite
+    , crypton
+    , crypton-connection
+    , crypton-x509
+    , crypton-x509-store
+    , crypton-x509-system
     , cryptostore >=0.2.3.0
     , data-default-class
     , directory
@@ -2059,8 +2087,6 @@ library
     , pureMD5
     , random
     , raw-strings-qq
-    , record-dot-preprocessor
-    , record-hasfield
     , regex-compat
     , regex-posix
     , resource-pool
@@ -2097,9 +2123,6 @@ library
     , wai-middleware-prometheus
     , warp
     , whatsapp-bot
-    , x509
-    , x509-store
-    , x509-system
     , xml-conduit
     , xmlbf
     , yudhishthira
@@ -2153,7 +2176,8 @@ executable rider-app-exe
       UndecidableInstances
       PackageImports
       TemplateHaskell
-  ghc-options: -fwrite-ide-info -hiedir=.hie -fplugin=RecordDotPreprocessor -threaded -rtsopts "-with-rtsopts=-N -T"
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -threaded -rtsopts "-with-rtsopts=-N -T"
   build-depends:
       aeson
     , amazonka-core
@@ -2169,9 +2193,12 @@ executable rider-app-exe
     , cassava
     , cereal
     , config-pilot
-    , connection
     , containers
-    , cryptonite
+    , crypton
+    , crypton-connection
+    , crypton-x509
+    , crypton-x509-store
+    , crypton-x509-system
     , cryptostore >=0.2.3.0
     , data-default-class
     , directory
@@ -2208,8 +2235,6 @@ executable rider-app-exe
     , pureMD5
     , random
     , raw-strings-qq
-    , record-dot-preprocessor
-    , record-hasfield
     , regex-compat
     , regex-posix
     , resource-pool
@@ -2243,9 +2268,6 @@ executable rider-app-exe
     , wai-middleware-prometheus
     , warp
     , whatsapp-bot
-    , x509
-    , x509-store
-    , x509-system
     , xml-conduit
     , xmlbf
     , yudhishthira
@@ -2266,6 +2288,7 @@ test-suite rider-app-test
       SharedCabBoardingTests
       SharedCabCallTests
       SharedCabCheckedInStatusTests
+      SharedCabCheckInTests
       SharedCabConfigTests
       SharedCabDegradedSweepTests
       SharedCabDegradedTests
@@ -2322,7 +2345,8 @@ test-suite rider-app-test
       UndecidableInstances
       PackageImports
       TemplateHaskell
-  ghc-options: -fwrite-ide-info -hiedir=.hie -fplugin=RecordDotPreprocessor -threaded -rtsopts -with-rtsopts=-N
+      OverloadedRecordDot
+  ghc-options: -fwrite-ide-info -hiedir=.hie -threaded -rtsopts -with-rtsopts=-N
   build-depends:
       aeson
     , amazonka-core
@@ -2338,8 +2362,12 @@ test-suite rider-app-test
     , cassava
     , cereal
     , config-pilot
-    , connection
     , containers
+    , crypton
+    , crypton-connection
+    , crypton-x509
+    , crypton-x509-store
+    , crypton-x509-system
     , cryptonite
     , cryptostore >=0.2.3.0
     , data-default-class
@@ -2377,8 +2405,6 @@ test-suite rider-app-test
     , pureMD5
     , random
     , raw-strings-qq
-    , record-dot-preprocessor
-    , record-hasfield
     , regex-compat
     , regex-posix
     , resource-pool
@@ -2416,9 +2442,6 @@ test-suite rider-app-test
     , wai-middleware-prometheus
     , warp
     , whatsapp-bot
-    , x509
-    , x509-store
-    , x509-system
     , xml-conduit
     , xmlbf
     , yudhishthira

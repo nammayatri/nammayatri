@@ -9,10 +9,12 @@ module SharedLogic.SharedCab.Keys
     driverInfoKey,
     plateLockKey,
     offRouteKey,
+    checkInKey,
     noLocationKey,
     bookingLockKey,
     bookingStateKey,
     fallbackPushedKey,
+    riderSkippedKey,
     pickedCabKey,
     interestKey,
     riderFixKey,
@@ -29,6 +31,13 @@ module SharedLogic.SharedCab.Keys
     allocLeaseKey,
     refundRetryCityKey,
     demandKey,
+    demandStandsKey,
+    waitHitsKey,
+    activeDemandRoutesKey,
+    sessionSeenKey,
+    demandAheadKey,
+    nudgeJobGuardKey,
+    nudgeTickKey,
     allocJobGuardKey,
     allocRunKey,
     expiryJobGuardKey,
@@ -38,6 +47,7 @@ module SharedLogic.SharedCab.Keys
     sweepLeaseKey,
     refundRetryRunKey,
     cabBookingsKey,
+    tripFaresKey,
   )
 where
 
@@ -75,6 +85,9 @@ plateLockKey plate = "sharedcab:lock:" <> plate
 offRouteKey :: Text -> Text
 offRouteKey plate = "sharedcab:offroute:" <> plate
 
+checkInKey :: Text -> Text
+checkInKey plate = "sharedcab:checkin:" <> plate
+
 noLocationKey :: Text -> Text
 noLocationKey plate = "sharedcab:noloc:" <> plate
 
@@ -88,6 +101,10 @@ bookingStateKey bookingId = "sharedcab:booking:" <> bookingId.getId
 -- | A once-flag, so it needs SETNX and stays outside the hash.
 fallbackPushedKey :: BookingId -> Text
 fallbackPushedKey bookingId = "sharedcab:fallbackpushed:" <> bookingId.getId
+
+-- | The cabs the rider skipped, each with when; outside the hash because it has its own TTL (riderSkipTtlSec), not the hash's.
+riderSkippedKey :: BookingId -> Text
+riderSkippedKey bookingId = "sharedcab:riderskipped:" <> bookingId.getId
 
 -- | The cab the rider picked, held from the confirm request until the booking exists (keyed by the search the booking is made from).
 pickedCabKey :: Text -> Text
@@ -145,6 +162,27 @@ refundRetryCityKey cityId = "sharedcab:refundretry:city:" <> cityId.getId
 demandKey :: Text -> Text -> Int -> Text
 demandKey cityId stopCode bucket = "sharedcab:demand:" <> cityId <> ":" <> stopCode <> ":" <> show bucket
 
+demandStandsKey :: Text -> Int -> Text
+demandStandsKey cityId bucket = "sharedcab:demand:stands:" <> cityId <> ":" <> show bucket
+
+waitHitsKey :: Text -> Text -> Int -> Text
+waitHitsKey cityId stopCode bucket = "sharedcab:waithits:" <> cityId <> ":" <> stopCode <> ":" <> show bucket
+
+activeDemandRoutesKey :: Text -> Text
+activeDemandRoutesKey cityId = "sharedcab:demand:active:" <> cityId
+
+sessionSeenKey :: Text -> Text
+sessionSeenKey cityId = "sharedcab:sessionseen:" <> cityId
+
+demandAheadKey :: Text -> Text -> Text
+demandAheadKey cityId routeCode = "sharedcab:demandahead:" <> cityId <> ":" <> routeCode
+
+nudgeJobGuardKey :: CityId -> Text
+nudgeJobGuardKey cityId = "sharedcab:nudgeJob:" <> cityId.getId
+
+nudgeTickKey :: CityId -> Text
+nudgeTickKey cityId = "sharedcab:nudgeTick:" <> cityId.getId
+
 allocJobGuardKey :: CityId -> Text
 allocJobGuardKey cityId = "sharedcab:allocJob:" <> cityId.getId
 
@@ -172,3 +210,6 @@ refundRetryRunKey cityId = "sharedcab:refundretryRun:" <> cityId.getId
 -- | The bookings assigned to a plate, each added under its plate lock: what a seat count reads beside the DB, which lags KV.
 cabBookingsKey :: Text -> Text
 cabBookingsKey plate = "sharedcab:cab:bookings:" <> plate
+
+tripFaresKey :: Text -> Text
+tripFaresKey tripId = "sharedcab:trip:fares:" <> tripId

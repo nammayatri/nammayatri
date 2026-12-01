@@ -6,6 +6,7 @@ where
 
 import qualified Control.Exception as E
 import qualified Data.Text as T
+import qualified Domain.Types.MerchantMessage as Fields
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Email.Flow as Email
@@ -14,7 +15,9 @@ import EulerHS.Prelude hiding (id, map)
 import qualified IssueManagement.Utils.RemoteFile as RemoteFile
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification as Notification
+import Kernel.External.Types (Language (ENGLISH))
 import Kernel.Prelude
+import qualified Kernel.Sms.Config as Fields
 import Kernel.Types.APISuccess (APISuccess)
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -24,6 +27,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import qualified Storage.Queries.MerchantMessage as QMM
 import qualified Storage.Queries.Person as QPerson
+import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify
 import qualified Tools.SMS as Sms
 import qualified Tools.Whatsapp as Whatsapp
@@ -92,7 +96,8 @@ listMerchantMessages' :: Webhook.NotifyChannel -> Text -> Flow [Webhook.RawTempl
 listMerchantMessages' channel opCityId = do
   let merchantOpCityId = Id opCityId :: Id DMOC.MerchantOperatingCity
   msgs <- QMM.findAllByMerchantOpCityId merchantOpCityId
-  pure $ map toRaw msgs
+  -- A key has a row per language; the list names it once, with its English text.
+  pure $ map toRaw (filter ((== ENGLISH) . (.language)) msgs)
   where
     toRaw m =
       Webhook.RawTemplate
@@ -111,7 +116,7 @@ sendSms' :: Webhook.Contact -> Webhook.SmsMsg -> Flow ()
 sendSms' contact msg = do
   smsCfg <- asks (.smsCfg)
   let sender = fromMaybe smsCfg.sender msg.sender
-  Sms.sendSMS (Id contact.merchantId) (Id contact.merchantOperatingCityId) (Sms.SendSMSReq msg.body msg.phoneNumber sender msg.templateId Nothing) >>= Sms.checkSmsResult
+  Sms.sendSMS (Id contact.merchantId) (Id contact.merchantOperatingCityId) (Sms.SendSMSReq (Sms.prebuiltSmsBody msg.body) msg.phoneNumber sender msg.templateId Nothing) >>= Sms.checkSmsResult
 
 sendWhatsapp' :: Webhook.Contact -> Whatsapp.SendWhatsAppMessageWithTemplateIdApIReq -> Flow ()
 sendWhatsapp' contact req = do

@@ -35,6 +35,7 @@ import qualified Domain.Action.Dashboard.Fleet.Registration as DP
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DashboardReg
 import qualified Domain.Types.FleetOwnerInformation as FOI
 import qualified "lib-dashboard" Domain.Types.Merchant as DM
+import qualified Domain.Types.Person.Type as Fields
 import Environment
 import Kernel.Beam.Functions (runInDashboardDb)
 import Kernel.Prelude
@@ -47,6 +48,7 @@ import Servant hiding (throwError)
 import qualified "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified "lib-dashboard" Storage.Queries.Merchant as QMerchant
 import qualified "lib-dashboard" Storage.Queries.Person as QP
+import qualified Tools.Auth.DashboardRegistration as DashboardRegistration
 
 type API =
   "fleet"
@@ -102,6 +104,7 @@ fleetOwnerVerify req = withFlowHandlerAPI' $ do
     runInDashboardDb $
       QP.findByMobileNumber req.mobileNumber req.mobileCountryCode
         >>= fromMaybeM (PersonDoesNotExist req.mobileNumber)
+  runInDashboardDb $ DashboardRegistration.assertFleetLoginRole person
   merchant <- resolveDashboardMerchant req.merchantId req.city
   void $ DP.fleetOwnerVerify req
   token <- runInDashboardDb $ DashboardReg.generateToken person.id

@@ -24,6 +24,7 @@ import qualified Domain.Types.RecentLocation
 import qualified Domain.Types.RouteDetailsAPI
 import qualified Domain.Types.Seat
 import qualified Domain.Types.SeatLayout
+import qualified Domain.Types.SharedRoute
 import qualified Domain.Types.StationType
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Maps.Types
@@ -53,6 +54,10 @@ data BookingFeedbackReq = BookingFeedbackReq {feedbackDetails :: Data.Text.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data BookingRatingReq = BookingRatingReq {driverRating :: Data.Maybe.Maybe Kernel.Prelude.Int, feedbackDetails :: Data.Maybe.Maybe Data.Text.Text, fleetRating :: Data.Maybe.Maybe Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data CategoryInfoResponse = CategoryInfoResponse
   { categoryFinalPrice :: Data.Maybe.Maybe Kernel.Types.Common.PriceAPIEntity,
     categoryId :: Kernel.Types.Id.Id Domain.Types.FRFSQuoteCategory.FRFSQuoteCategory,
@@ -74,6 +79,7 @@ data CrisSdkResponse = CrisSdkResponse {bookAuthCode :: Data.Text.Text, latency 
 data FRFSBookingFeedbackReq
   = BookingFareAccepted BookingFareAcceptedReq
   | BookingFeedback BookingFeedbackReq
+  | BookingRating BookingRatingReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -99,6 +105,15 @@ data FRFSBookingPaymentStatusAPI
   | REFUND_FAILED
   | REFUND_INITIATED
   deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data FRFSBookingRatingAggRes = FRFSBookingRatingAggRes
+  { driverRating :: Data.Maybe.Maybe Kernel.Types.Common.Centesimal,
+    driverRatingCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    fleetRating :: Data.Maybe.Maybe Kernel.Types.Common.Centesimal,
+    fleetRatingCount :: Data.Maybe.Maybe Kernel.Prelude.Int
+  }
+  deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data FRFSCanCancelStatus = FRFSCanCancelStatus
@@ -559,10 +574,12 @@ data OperatorTripInfo = OperatorTripInfo
 data PassengerInfo = PassengerInfo
   { bookingId :: Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking,
     checkedIn :: Kernel.Prelude.Bool,
+    hasOtp :: Kernel.Prelude.Bool,
     name :: Data.Text.Text,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     phone :: Data.Text.Text,
-    quantity :: Kernel.Prelude.Int
+    quantity :: Kernel.Prelude.Int,
+    state :: Data.Maybe.Maybe Domain.Types.SharedRoute.SharedPassengerState
   }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

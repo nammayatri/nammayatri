@@ -47,7 +47,8 @@ updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Typ
 updateByPrimaryKey (Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.allowLicenseTransfer allowLicenseTransfer,
+    [ Se.Set Beam.aiImageVerificationEnabled aiImageVerificationEnabled,
+      Se.Set Beam.allowLicenseTransfer allowLicenseTransfer,
       Se.Set Beam.allowNonTransportVehicle allowNonTransportVehicle,
       Se.Set Beam.applicableTo (Kernel.Prelude.Just applicableTo),
       Se.Set Beam.checkExpiry checkExpiry,
@@ -62,7 +63,10 @@ updateByPrimaryKey (Domain.Types.DocumentVerificationConfig.DocumentVerification
       Se.Set Beam.documentFlowGrouping documentFlowGrouping,
       Se.Set Beam.documentOnboardingStage documentOnboardingStage,
       Se.Set Beam.faceMatchSourceDoc faceMatchSourceDoc,
+      Se.Set Beam.failedAttemptLimit failedAttemptLimit,
+      Se.Set Beam.failedAttemptWindowSeconds failedAttemptWindowSeconds,
       Se.Set Beam.filterForOldApks filterForOldApks,
+      Se.Set Beam.forceImageVerification forceImageVerification,
       Se.Set Beam.isApprovalSupported isApprovalSupported,
       Se.Set Beam.isDefaultEnabledOnManualVerification isDefaultEnabledOnManualVerification,
       Se.Set Beam.isDefaultVerifiedOnManualVerification isDefaultVerifiedOnManualVerification,

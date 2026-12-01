@@ -32,8 +32,11 @@ import Data.Either (partitionEithers)
 import Data.List (nub, sortOn)
 import Data.Ord (Down (..))
 import qualified Data.Text as T
+import Domain.Action.UI.Person as Fields
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Person as DP
+import Domain.Types.Route as Fields
+import Domain.Types.RouteStopMapping as Fields
 import qualified Environment
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
@@ -53,6 +56,7 @@ import SharedLogic.SharedCab.LegState (isSharedCabAgency)
 import qualified SharedLogic.SharedCab.Lts as Lts
 import SharedLogic.SharedCab.RateLimit (enforceStickerCodeLimit)
 import qualified SharedLogic.SharedCab.RouteSnapshot as RouteSnapshot
+import qualified SharedLogic.SharedCab.Schedule as Schedule
 import qualified SharedLogic.SharedCab.Seats as Seats
 import qualified SharedLogic.SharedCab.Session as Session
 import SharedLogic.SharedCab.SessionState (Session (..), SessionStatus (..))
@@ -238,7 +242,7 @@ trackStopRoutes mbPersonId stopCode mbRouteCodes = do
       let stopPoint = (.stopPoint) <$> listToMaybe mappings
       -- the rider opening a stand's cab view counts as waiting on the routes through it, and a failure to note that never fails the view
       whenJust mbPersonId $ \personId ->
-        void $ bestEffort (logError . ("shared-cab interest write failed: " <>)) (recordInterest cfg codes personId.getId >> Demand.recordSearch cabIbc.merchantOperatingCityId.getId personId.getId stopCode)
+        void $ bestEffort (logError . ("shared-cab interest write failed: " <>)) (recordInterest cfg codes personId.getId >> Demand.recordSearch cabIbc.merchantOperatingCityId.getId personId.getId stopCode stopPoint)
       forM (filter wanted codes) (passingRoute cabIbc now cfg stopPoint)
   where
     passingRoute cabIbc now cfg stopPoint code = do
@@ -279,18 +283,29 @@ sharedCabRouteServiceability person cabIbc req legReqs = do
   cfg <- Config.getTunables person.merchantOperatingCityId
   -- opening the cab list for a boarding stop is a search for a cab there
   whenJust req.sourceStopCode $ \stopCode ->
-    void $ bestEffort (logError . ("shared-cab search not recorded: " <>)) (Demand.recordSearch cabIbc.merchantOperatingCityId.getId person.id.getId stopCode)
+    void $
+      bestEffort (logError . ("shared-cab search not recorded: " <>)) $ do
+        stopPoint <- fmap (.stopPoint) . listToMaybe <$> OTPRest.getRouteStopMappingByStopCode stopCode cabIbc
+        Demand.recordSearch cabIbc.merchantOperatingCityId.getId person.id.getId stopCode stopPoint
+        firstHit <- Demand.recordWaitHit cfg cabIbc.merchantOperatingCityId.getId stopCode (concatMap (.routeCodes) legReqs) person.id.getId
+        when firstHit (Schedule.ensureDemandNudgeJob person.merchantId cabIbc.merchantOperatingCityId cfg.nudgeIntervalSec)
   legs <- forM legReqs $ \legReq -> do
     routes <- forM (nub legReq.routeCodes) $ \code -> do
       mbRoute <- OTPRest.getRouteByRouteId cabIbc code
       stops <- sortOn (.sequenceNum) <$> OTPRest.getRouteStopMappingByRouteCode code cabIbc
       snapshot <- RouteSnapshot.routeSnapshot cabIbc.merchantOperatingCityId code
+      tracked <- either (const []) identity <$> withTryCatch "sharedCab:serviceability:tracked" (Lts.readRoutePositions cabIbc.id code)
       let wanted = filter (\c -> maybe True (\plate -> c.session.vehicleNumber == plate) req.vehicleNumber) snapshot
           boardStop = req.sourceStopCode >>= \stopCode -> (stopCode,) . (.stopPoint) <$> find ((== stopCode) . (.stopCode)) stops
           cabOf c =
             let load = Seats.riderLoad c.seats req.sourceStopCode req.destinationStopCode c.track
              in cabVehicle now cfg (isJust req.vehicleNumber) boardStop load c.session c.track
-          (scheduled, live) = partitionEithers (map cabOf wanted)
+          (scheduled, declared) = partitionEithers (map cabOf wanted)
+          live = declared <> [undeclaredVehicle now (isJust req.vehicleNumber) cab | cab <- tracked, isUndeclared cab]
+          isUndeclared cab =
+            cab.vehicleNumber `notElem` map (.session.vehicleNumber) snapshot
+              && Select.isFreshPosition now cfg.ltsMaxAgeSec cab
+              && maybe True (== cab.vehicleNumber) req.vehicleNumber
           boardEta v = (.arrivalTimeUnix) <$> (find (\e -> Just e.stopCode == req.sourceStopCode) =<< v.eta)
       pure
         ApiTypes.RouteWithLiveVehicle
@@ -304,6 +319,29 @@ sharedCabRouteServiceability person cabIbc req legReqs = do
           }
     pure ApiTypes.LegRouteWithLiveVehicle {legOrder = legReq.legOrder, routeWithLiveVehicles = routes}
   pure ApiTypes.RouteServiceabilityResp {legs, effectiveStops = Nothing, alternateRouteCodes = Nothing, pickEnabled = Just cfg.pickEnabled}
+
+-- | A cab gps-processor has on the route with no driver session behind it (the route was matched from its movement): shown where it
+-- is and when it reaches the stops ahead, with no trip to pick and no seat count.
+undeclaredVehicle :: UTCTime -> Bool -> Lts.CabTrack -> ApiTypes.LiveVehicleInfo
+undeclaredVehicle now namedByPlate cab =
+  ApiTypes.LiveVehicleInfo
+    { number = if namedByPlate then cab.vehicleNumber else T.takeEnd 4 cab.vehicleNumber,
+      vehicleTagNumber = Nothing,
+      currentTripId = Nothing,
+      serviceTierType = Spec.SHARED_CAB,
+      vehicleVariant = Nothing,
+      serviceTierName = Nothing,
+      locationUTCTimestamp = cab.pingAt,
+      eta = Just (map (Lts.stopEta now) cab.etas),
+      position = cab.position,
+      serviceSubTypes = Nothing,
+      seatSelectionType = Nothing,
+      isUpcomingTrip = Nothing,
+      previousRouteId = Nothing,
+      bearing = Nothing,
+      availableSeats = Nothing,
+      occupiedSeats = Nothing
+    }
 
 -- | One cab in the rider's route view, named by its trip (the pick's cabId) and the plate's last four characters; the whole plate only
 -- when the request asks for that cab by it. A fresh fix lists it live, the board stop's ETA kept only when the allocator would believe
@@ -354,7 +392,8 @@ cabVehicle now cfg namedByPlate mbBoardStop (freeSeats, ridersOnBoard) s = \case
           position = (.position) <$> mbTrack,
           serviceSubTypes = Nothing,
           availableSeats = Just freeSeats,
-          seatSelectionType = Nothing
+          seatSelectionType = Nothing,
+          vehicleTags = []
         }
   where
     shownPlate = if namedByPlate then s.vehicleNumber else T.takeEnd 4 s.vehicleNumber

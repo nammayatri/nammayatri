@@ -6,6 +6,7 @@ import qualified Data.Time as T
 import Domain.Action.UI.Person
 import qualified Domain.Types.CustomerBlockTransactions as DCBT
 import Domain.Types.Merchant (Merchant)
+import qualified Domain.Types.Merchant as Fields
 import qualified Domain.Types.MerchantConfig as DMC
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
@@ -83,6 +84,9 @@ findByMobileNumberAndMerchantId countryCode mobileNumberHash (Id merchantId) = f
 
 findByRoleAndMobileNumberAndMerchantId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Role -> Text -> DbHash -> Id Merchant -> m (Maybe Person)
 findByRoleAndMobileNumberAndMerchantId role_ countryCode mobileNumberHash (Id merchantId) = findOneWithKV [Se.And [Se.Is BeamP.role $ Se.Eq role_, Se.Is BeamP.mobileCountryCode $ Se.Eq (Just countryCode), Se.Is BeamP.mobileNumberHash $ Se.Eq (Just mobileNumberHash), Se.Is BeamP.merchantId $ Se.Eq merchantId]]
+
+findAllByRoleAndMobileNumber :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Role -> Text -> DbHash -> m [Person]
+findAllByRoleAndMobileNumber role_ countryCode mobileNumberHash = findAllWithKV [Se.And [Se.Is BeamP.role $ Se.Eq role_, Se.Is BeamP.mobileCountryCode $ Se.Eq (Just countryCode), Se.Is BeamP.mobileNumberHash $ Se.Eq (Just mobileNumberHash)]]
 
 findByMobileNumberHashAndCountryCode :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Text -> DbHash -> m (Maybe Person)
 findByMobileNumberHashAndCountryCode countryCode mobileNumberHash =
@@ -579,6 +583,20 @@ updateTotalRidesCount personId totalRidesCount = do
       [ Se.Set BeamP.totalRidesCount (Just totalRidesCount'),
         Se.Set BeamP.updatedAt now
       ]
+      [Se.Is BeamP.id (Se.Eq (getId personId))]
+
+-- one write for both ride counters; a Nothing count is left unchanged
+updateTotalRidesCounts :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id Person -> Maybe Int -> Maybe Int -> m ()
+updateTotalRidesCounts personId mbTotalRidesCount mbTotalValidRidesCount = do
+  now <- getCurrentTime
+  let counts =
+        catMaybes
+          [ Se.Set BeamP.totalRidesCount . Just <$> mbTotalRidesCount,
+            Se.Set BeamP.totalValidRidesCount . Just <$> mbTotalValidRidesCount
+          ]
+  unless (null counts) $
+    updateOneWithKV
+      (counts <> [Se.Set BeamP.updatedAt now])
       [Se.Is BeamP.id (Se.Eq (getId personId))]
 
 updatePersonComments :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id Person -> Maybe [Text] -> m ()

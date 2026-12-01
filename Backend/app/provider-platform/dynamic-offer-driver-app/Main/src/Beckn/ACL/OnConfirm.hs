@@ -28,16 +28,22 @@ import qualified Data.Text as T
 import qualified Domain.Action.Beckn.Confirm as DConfirm
 import Domain.Types
 import Domain.Types.BecknConfig as DBC
+import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.FarePolicy as FarePolicyD
 import qualified Domain.Types.Person as DP
 import Environment (Flow)
+import qualified Environment as Fields
 import qualified Kernel.External.Payment.Stripe.Types as Stripe
 import Kernel.Prelude
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
+import Tools.Encryption (decryptWithDefault)
+import qualified Tools.Fields as Fields
 
 data BPPInvoiceInfo = BPPInvoiceInfo
   { issuedById :: Maybe Text,
@@ -47,11 +53,14 @@ data BPPInvoiceInfo = BPPInvoiceInfo
     supplierAddress :: Maybe Text,
     supplierGSTIN :: Maybe Text,
     supplierTaxNo :: Maybe Text,
-    supplierId :: Maybe Text
+    supplierId :: Maybe Text,
+    issuedByGstin :: Maybe Text,
+    issuedByTaxNo :: Maybe Text,
+    issuedByLogoUrl :: Maybe Text
   }
 
 emptyBPPInvoiceInfo :: BPPInvoiceInfo
-emptyBPPInvoiceInfo = BPPInvoiceInfo Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+emptyBPPInvoiceInfo = BPPInvoiceInfo Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
 
 formatStripeAddress :: Stripe.Address -> Text
 formatStripeAddress addr =
@@ -67,9 +76,12 @@ resolveBPPInvoiceInfo res = do
       mid = merchant.id.getId
       mName = merchant.name
   mbMerchantOpCity <- CQMOC.findById res.booking.merchantOperatingCityId
+  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = res.booking.merchantOperatingCityId.getId}) Nothing
+  let logoUrl = mbTransporterConfig >>= (.invoiceConfig) >>= (.logoUrl) <&> showBaseUrl
   let merchantAddress =
         mbMerchantOpCity <&> \city ->
-          show city.city <> ", " <> show city.state <> ", " <> show city.country
+          fromMaybe (show city.city <> ", " <> show city.state <> ", " <> show city.country) city.address
+      merchantGstin = (mbMerchantOpCity >>= (.gstin)) <|> merchant.gstin
   mbFleetInfo <- case res.rideInfo of
     Just rideInfo -> do
       mFleetAssoc <- QFDA.findByDriverId rideInfo.driver.id True
@@ -77,6 +89,7 @@ resolveBPPInvoiceInfo res = do
         Just assoc -> QFOI.findByPrimaryKey (Id assoc.fleetOwnerId :: Id DP.Person)
         Nothing -> pure Nothing
     Nothing -> pure Nothing
+  mbFleetGstin <- decryptWithDefault (mbFleetInfo >>= (.gstNumber)) (mbFleetInfo >>= (.gstNumberDec))
   pure $ case mbFleetInfo of
     Just fleetInfo ->
       BPPInvoiceInfo
@@ -85,21 +98,42 @@ resolveBPPInvoiceInfo res = do
           issuedByAddress = merchantAddress,
           supplierName = fleetInfo.fleetName,
           supplierAddress = fleetInfo.stripeAddress <&> formatStripeAddress,
-          supplierGSTIN = fleetInfo.gstNumberDec,
-          supplierTaxNo = fleetInfo.vatNumber <|> fleetInfo.gstNumberDec,
-          supplierId = Just fleetInfo.fleetOwnerPersonId.getId
+          supplierGSTIN = mbFleetGstin,
+          supplierTaxNo = fleetInfo.vatNumber,
+          supplierId = Just fleetInfo.fleetOwnerPersonId.getId,
+          issuedByGstin = merchantGstin,
+          issuedByTaxNo = merchant.vatNumber,
+          issuedByLogoUrl = logoUrl
         }
-    Nothing ->
-      BPPInvoiceInfo
-        { issuedById = Just mid,
-          issuedByName = Just mName,
-          issuedByAddress = merchantAddress,
-          supplierName = Just mName,
-          supplierAddress = merchantAddress,
-          supplierGSTIN = (mbMerchantOpCity >>= (.gstin)) <|> merchant.gstin,
-          supplierTaxNo = merchant.vatNumber <|> (mbMerchantOpCity >>= (.gstin)) <|> merchant.gstin,
-          supplierId = Just mid
-        }
+    Nothing -> case res.rideInfo of
+      Just rideInfo ->
+        BPPInvoiceInfo
+          { issuedById = Just mid,
+            issuedByName = Just mName,
+            issuedByAddress = merchantAddress,
+            supplierName = Just (rideInfo.driver.firstName <> maybe "" (" " <>) rideInfo.driver.lastName),
+            supplierAddress = Nothing,
+            supplierGSTIN = Nothing,
+            supplierTaxNo = Nothing,
+            supplierId = Just rideInfo.driver.id.getId,
+            issuedByGstin = merchantGstin,
+            issuedByTaxNo = merchant.vatNumber,
+            issuedByLogoUrl = logoUrl
+          }
+      Nothing ->
+        BPPInvoiceInfo
+          { issuedById = Just mid,
+            issuedByName = Just mName,
+            issuedByAddress = merchantAddress,
+            supplierName = Just mName,
+            supplierAddress = merchantAddress,
+            supplierGSTIN = merchantGstin,
+            supplierTaxNo = merchant.vatNumber <|> merchantGstin,
+            supplierId = Just mid,
+            issuedByGstin = merchantGstin,
+            issuedByTaxNo = merchant.vatNumber,
+            issuedByLogoUrl = logoUrl
+          }
 
 mkBPPInvoiceInfoTagGroup :: BPPInvoiceInfo -> Maybe [Spec.TagGroup]
 mkBPPInvoiceInfoTagGroup info =
@@ -111,7 +145,10 @@ mkBPPInvoiceInfoTagGroup info =
       (Tags.SUPPLIER_ADDRESS, info.supplierAddress),
       (Tags.SUPPLIER_GSTIN, info.supplierGSTIN),
       (Tags.SUPPLIER_TAX_NO, info.supplierTaxNo),
-      (Tags.SUPPLIER_ID, info.supplierId)
+      (Tags.SUPPLIER_ID, info.supplierId),
+      (Tags.ISSUED_BY_GSTIN, info.issuedByGstin),
+      (Tags.ISSUED_BY_TAX_NO, info.issuedByTaxNo),
+      (Tags.ISSUED_BY_LOGO_URL, info.issuedByLogoUrl)
     ]
 
 bookingStatusCode :: DConfirm.ValidatedQuote -> Maybe Enum.FulfillmentState
@@ -138,7 +175,7 @@ tfOrder isValueAddNP res pricing bppConfig mbFarePolicy bppInvoiceInfo = do
       orderId = Just res.booking.id.getId,
       orderItems = Utils.tfItems res.booking res.transporter.shortId.getShortId pricing.estimatedDistance farePolicy res.paymentId,
       orderPayments = tfPayments res bppConfig,
-      orderProvider = Utils.tfProvider bppConfig,
+      orderProvider = Utils.tfProvider (Just res.transporter) bppConfig,
       orderQuote = Utils.tfQuotation isValueAddNP res.booking,
       orderTags = mkBPPInvoiceInfoTagGroup bppInvoiceInfo,
       orderStatus = Just "ACTIVE",
@@ -166,7 +203,7 @@ tfPayments res bppConfig = do
   let mkParams :: Maybe BknPaymentParams = decodeFromText =<< bppConfig.paymentParamsJson
       -- Echo the resolved instrument; omitting it lets the far side default to Cash.
       mPaymentInstrument = show <$> res.booking.paymentInstrument
-  Just . L.singleton $ mkPayment (show res.booking.bapCity) (Utils.resolvePaymentCollectedBy res.paymentMethodInfo bppConfig) NOT_PAID mPrice res.paymentId mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing mPaymentInstrument
+  Just . L.singleton . Utils.withBapPaymentStatus res.booking.paymentStatus $ mkPayment (show res.booking.bapCity) (Utils.resolvePaymentCollectedBy res.paymentMethodInfo bppConfig) NOT_PAID mPrice res.paymentId mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing mPaymentInstrument
 
 tfVehicle :: DConfirm.DConfirmResp -> Maybe Spec.Vehicle
 tfVehicle res = do

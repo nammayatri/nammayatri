@@ -123,3 +123,13 @@ ALTER TABLE atlas_app.payout_order ADD COLUMN batch_id character varying(36) ;
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.payout_order ADD COLUMN ledger_transfer_amount double precision ;
+
+
+------- SQL updates -------
+

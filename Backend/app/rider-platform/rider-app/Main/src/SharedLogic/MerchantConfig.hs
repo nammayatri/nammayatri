@@ -39,13 +39,16 @@ import qualified Domain.Types.BookingStatus as BT
 import qualified Domain.Types.CustomerBlockTransactions as DCBT
 import qualified Domain.Types.MerchantConfig as DMC
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.MerchantServiceUsageConfig as Fields
 import qualified Domain.Types.Person as Person
+import qualified Domain.Types.RegistrationToken as Fields
 import qualified Domain.Types.SearchRequest as DSR
 import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config
 import Kernel.Storage.Esqueleto hiding (isNothing)
 import Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
+import qualified Kernel.Types.SlidingWindowCounters as Fields
 import Kernel.Utils.Common
 import qualified Kernel.Utils.SlidingWindowCounters as SWC
 import Lib.ConfigPilot.Interface.Types (getConfig)
@@ -103,11 +106,16 @@ decrementCustomerAuthCountersByIP clientIP merchantConfigs = Redis.withNonCritic
   where
     decrementCount ind = SWC.decrementWindowCount (mkAuthCounterKey ind clientIP)
 
-updateTotalRidesCounters :: (CacheFlow m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r, EsqDBReplicaFlow m r, ClickhouseFlow m r) => Person.Person -> m ()
-updateTotalRidesCounters rider = do
+updateTotalRidesCounters :: (CacheFlow m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r, EsqDBReplicaFlow m r, ClickhouseFlow m r) => Person.Person -> Maybe Bool -> m ()
+updateTotalRidesCounters rider isValidRide = do
   totalRidesCount <- getTotalRidesCountForEndRide rider
-  whenJust totalRidesCount $ \count' -> do
-    QP.updateTotalRidesCount rider.id (Just (count' + 1))
+  -- the valid count goes up only when the BPP marked the ride valid; a missing flag (non value-add NP) is not counted
+  -- a NULL count (rider created before the column) starts at 0, past rides are not backfilled
+  let isValid = isValidRide == Just True
+      updTotalValidRidesCount
+        | isValid || isNothing rider.totalValidRidesCount = Just (fromMaybe 0 rider.totalValidRidesCount + if isValid then 1 else 0)
+        | otherwise = Nothing
+  QP.updateTotalRidesCounts rider.id ((+ 1) <$> totalRidesCount) updTotalValidRidesCount
 
 updateTotalRidesInWindowCounters :: (CacheFlow m r, MonadFlow m) => Id Person.Person -> [DMC.MerchantConfig] -> m ()
 updateTotalRidesInWindowCounters riderId merchantConfigs = Redis.withNonCriticalCrossAppRedis $ do

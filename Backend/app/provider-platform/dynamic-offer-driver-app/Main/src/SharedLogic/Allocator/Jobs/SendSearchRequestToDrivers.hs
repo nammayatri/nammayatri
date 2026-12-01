@@ -21,17 +21,21 @@ import qualified Data.Map as M
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import Domain.Types as DTC
 import Domain.Types.Booking (BookingStatus (..))
+import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.ConditionalCharges as DAC
 import Domain.Types.DriverPoolConfig
 import qualified Domain.Types.Estimate as DEst
 import qualified Domain.Types.FarePolicy as DFP
 import Domain.Types.GoHomeConfig (GoHomeConfig)
+import qualified Domain.Types.MerchantPaymentMethod as Fields
 import qualified Domain.Types.Person as DPerson
+import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchRequestForDriver as DSRD
 import Domain.Types.SearchTry (SearchTry)
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.VehicleVariant as DVeh
+import qualified Environment
 import qualified EulerHS.Language as L
 import qualified Kernel.Beam.Functions as B
 import Kernel.Beam.Types (TxnIdKey (..))
@@ -49,10 +53,11 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
-import SharedLogic.Allocator (AllocatorJobType (..), SendSearchRequestToDriverJobData)
+import SharedLogic.Allocator (AllocatorJobType (..), SendSearchRequestToDriverJobData (..))
 import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle (Handle (..), MetricsHandle (..), handler)
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal as I
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.DriverPoolUnified as UI
@@ -66,6 +71,7 @@ import SharedLogic.MerchantPaymentMethod (mkPaymentMethodInfo)
 import SharedLogic.ScheduledRideTopDrivers (topDriversRoundCutoff)
 import qualified SharedLogic.SearchTry as SST
 import qualified SharedLogic.Type as SLT
+import Storage.Beam.IncentiveJourney ()
 import Storage.Cac.DriverPoolConfig (getDriverPoolConfig)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
@@ -79,6 +85,7 @@ import qualified Storage.Queries.SearchRequest as QSR
 import qualified Storage.Queries.SearchRequestForDriver as QSRD
 import qualified Storage.Queries.SearchTry as QST
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
 import Tools.Utils
 import TransactionLogs.Types
@@ -219,8 +226,10 @@ type SendSearchRequestJobFlow m r c =
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
     BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
     CoreMetrics m,
     HasField "driverQuoteExpirationSeconds" r NominalDiffTime,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     HasFlowEnv m r '["version" ::: DeploymentVersion],
     Metrics.HasDriverSearchRequestResponseMetrics m r,
     EventStreamFlow m r,
@@ -292,7 +301,7 @@ processSendSearchRequestJobWithMode dispatchMode jobId jobData = withLogTag ("Jo
               let mbDriverExtraFeeBounds = ((,) <$> searchReq.estimatedDistance <*> (join $ (.driverExtraFeeBounds) <$> quote.farePolicy)) <&> \(dist, driverExtraFeeBounds) -> DFP.findDriverExtraFeeBoundsByDistance dist driverExtraFeeBounds
                   driverPickUpCharge = join $ USRD.extractDriverPickupCharges <$> ((.farePolicyDetails) <$> quote.farePolicy)
                   driverParkingCharge = join $ (.parkingCharge) <$> quote.farePolicy
-              SST.buildTripQuoteDetail searchReq quote.tripCategory quote.vehicleServiceTier quote.vehicleServiceTierName (quote.estimatedFare + fromMaybe 0 searchTry.customerExtraFee + fromMaybe 0 searchTry.petCharges) Nothing (mbDriverExtraFeeBounds <&> (.minFee)) (mbDriverExtraFeeBounds <&> (.maxFee)) (mbDriverExtraFeeBounds <&> (.stepFee)) (mbDriverExtraFeeBounds <&> (.defaultStepFee)) driverPickUpCharge driverParkingCharge quote.id.getId [] False quote.fareParams.congestionCharge searchTry.petCharges quote.fareParams.priorityCharges Nothing quote.fareParams.tollCharges quote.fareParams.govtCharges quote.fareParams.driverCancellationNotAllowed quote.fareParams.bufferedFare
+              SST.buildTripQuoteDetail searchReq quote.tripCategory quote.vehicleServiceTier quote.vehicleServiceTierName (quote.estimatedFare + fromMaybe 0 searchTry.customerExtraFee + fromMaybe 0 searchTry.petCharges) Nothing (mbDriverExtraFeeBounds <&> (.minFee)) (mbDriverExtraFeeBounds <&> (.maxFee)) (mbDriverExtraFeeBounds <&> (.stepFee)) (mbDriverExtraFeeBounds <&> (.defaultStepFee)) driverPickUpCharge driverParkingCharge quote.id.getId [] False quote.fareParams.congestionCharge searchTry.petCharges quote.fareParams.priorityCharges Nothing quote.fareParams.tollCharges quote.fareParams.govtCharges quote.fareParams.driverCancellationNotAllowed quote.fareParams.bufferedFare Nothing Nothing
 
       tripQuoteDetails <-
         case tripQuoteDetailsWithoutUpgrades of
@@ -318,6 +327,8 @@ processSendSearchRequestJobWithMode dispatchMode jobId jobData = withLogTag ("Jo
                 tripQuoteDetails,
                 customerExtraFee = searchTry.customerExtraFee,
                 negativeFareAdjustment = searchTry.negativeFareAdjustment,
+                paymentChargeDetails = searchTry.paymentChargeDetails,
+                estimateOfferDiscounts = searchTry.estimateOfferDiscounts,
                 messageId = searchTry.messageId,
                 isRepeatSearch = False,
                 isAllocatorBatch = True,
@@ -363,60 +374,14 @@ processSendSearchRequestJobWithMode dispatchMode jobId jobData = withLogTag ("Jo
           driverAdditionalCharges = filterChargesByApplicability (fromMaybe [] $ (.conditionalCharges) <$> estimate.farePolicy) searchReq
           businessDiscount = if searchTry.billingCategory == SLT.BUSINESS then fromMaybe 0.0 estimate.businessDiscount else 0.0
           personalDiscount = if searchTry.billingCategory == SLT.PERSONAL then fromMaybe 0.0 estimate.personalDiscount else 0.0
-      SST.buildTripQuoteDetail searchReq estimate.tripCategory estimate.vehicleServiceTier estimate.vehicleServiceTierName (estimate.minFare + fromMaybe 0 searchTry.customerExtraFee + fromMaybe 0 searchTry.petCharges - businessDiscount - personalDiscount) Nothing (mbDriverExtraFeeBounds <&> (.minFee)) (mbDriverExtraFeeBounds <&> (.maxFee)) (mbDriverExtraFeeBounds <&> (.stepFee)) (mbDriverExtraFeeBounds <&> (.defaultStepFee)) driverPickUpCharge driverParkingCharge estimate.id.getId driverAdditionalCharges estimate.eligibleForUpgrade ((.congestionCharge) =<< estimate.fareParams) searchTry.petCharges (estimate.fareParams >>= (.priorityCharges)) estimate.commissionCharges (estimate.fareParams >>= (.tollCharges)) (estimate.fareParams >>= (.govtCharges)) (estimate.fareParams >>= (.driverCancellationNotAllowed)) (estimate.fareParams >>= (.bufferedFare))
+      SST.buildTripQuoteDetail searchReq estimate.tripCategory estimate.vehicleServiceTier estimate.vehicleServiceTierName (estimate.minFare + fromMaybe 0 searchTry.customerExtraFee + fromMaybe 0 searchTry.petCharges - businessDiscount - personalDiscount) Nothing (mbDriverExtraFeeBounds <&> (.minFee)) (mbDriverExtraFeeBounds <&> (.maxFee)) (mbDriverExtraFeeBounds <&> (.stepFee)) (mbDriverExtraFeeBounds <&> (.defaultStepFee)) driverPickUpCharge driverParkingCharge estimate.id.getId driverAdditionalCharges estimate.eligibleForUpgrade ((.congestionCharge) =<< estimate.fareParams) searchTry.petCharges (estimate.fareParams >>= (.priorityCharges)) estimate.commissionCharges (estimate.fareParams >>= (.tollCharges)) (estimate.fareParams >>= (.govtCharges)) (estimate.fareParams >>= (.driverCancellationNotAllowed)) (estimate.fareParams >>= (.bufferedFare)) estimate.farePolicy estimate.fareParams
     filterChargesByApplicability conditionalCharges sReq = do
       let safetyCharges = if sReq.preferSafetyPlus then find (\ac -> (ac.chargeCategory) == DAC.SAFETY_PLUS_CHARGES) conditionalCharges else Nothing
           nyregularCharges = if fromMaybe False sReq.isReserveRide then find (\ac -> (ac.chargeCategory) == DAC.NYREGULAR_SUBSCRIPTION_CHARGE) conditionalCharges else Nothing
       catMaybes $ [safetyCharges, nyregularCharges]
 
 sendSearchRequestToDrivers' ::
-  ( EncFlow m r,
-    TranslateFlow m r,
-    EsqDBReplicaFlow m r,
-    Metrics.HasSendSearchRequestToDriverMetrics m r,
-    Metrics.HasDriverSearchRequestResponseMetrics m r,
-    Metrics.HasBPPMetrics m r,
-    CacheFlow m r,
-    EsqDBFlow m r,
-    Finance.HasActorInfo m r,
-    LT.HasLocationService m r,
-    HasFlowEnv m r '["maxNotificationShards" ::: Int],
-    HasField "maxShards" r Int,
-    HasField "schedulerSetName" r Text,
-    HasField "schedulerType" r SchedulerType,
-    HasField "jobInfoMap" r (M.Map Text Bool),
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
-    CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
-    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
-    HasHttpClientOptions r c,
-    HasLongDurationRetryCfg r c,
-    HasField "singleBatchProcessingTempDelay" r NominalDiffTime,
-    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
-    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    HasShortDurationRetryCfg r c,
-    HasField "enableAPILatencyLogging" r Bool,
-    HasField "enableAPIPrometheusMetricLogging" r Bool,
-    HasFlowEnv m r '["appBackendBapInternal" ::: AppBackendBapInternal],
-    HasField "blackListedJobs" r [Text],
-    ClickhouseFlow m r,
-    Redis.HedisLTSFlowEnv r,
-    HasField "enableLtsPoolDataForPooling" r Bool,
-    Redis.HedisFlow m r,
-    BeamFlow m r,
-    CoreMetrics m,
-    HasField "driverQuoteExpirationSeconds" r NominalDiffTime,
-    HasFlowEnv m r '["version" ::: DeploymentVersion],
-    EventStreamFlow m r,
-    HasPrettyLogger m r,
-    ServiceFlow m r,
-    HasField "quoteRespondCoolDown" r Int,
-    HasField "driverUnlockDelay" r Seconds,
-    C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m
-  ) =>
+  SendSearchRequestJobFlow m r c =>
   DriverPoolConfig ->
   SearchTry ->
   DriverSearchBatchInput m ->

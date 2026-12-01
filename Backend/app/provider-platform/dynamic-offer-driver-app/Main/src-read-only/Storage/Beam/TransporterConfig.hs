@@ -54,6 +54,7 @@ data TransporterConfigT f = TransporterConfigT
     allowedPaymentInstrumentForPayout :: B.C f (Kernel.Prelude.Maybe [Domain.Types.Extra.MerchantPaymentMethod.PaymentInstrument]),
     allowedReferralEntities :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     analyticsConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    appAttestationConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     areaPreferenceMinCells :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     arrivalTimeBufferOfVehicle :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     arrivedPickupThreshold :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters),
@@ -80,7 +81,7 @@ data TransporterConfigT f = TransporterConfigT
     badDebtSchedulerTime :: B.C f Kernel.Types.Common.Seconds,
     badDebtTimeThreshold :: B.C f Kernel.Prelude.Int,
     bankErrorExpiry :: B.C f Kernel.Types.Common.Seconds,
-    betterDriverProximityAbortRadiusMeters :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters),
+    betterDriverProximityAbortRadiusMeters :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     betterDriverSearchMaxRadiusMeters :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters),
     blockDriverOwnRCForFleetDrivers :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     bookAnyVehicleDowngradeLevel :: B.C f Kernel.Prelude.Int,
@@ -121,6 +122,7 @@ data TransporterConfigT f = TransporterConfigT
     crossTravelCities :: B.C f [Kernel.Types.Beckn.City.City],
     currency :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Currency),
     customerPayableFareBreakupSubItemsConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    customerPayableFareBreakupSubItemsDashboardConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     dailyConditionCooldownTimeHours :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     dailyMinRidesForBlocking :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     dailyMinRidesForNudging :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
@@ -197,6 +199,7 @@ data TransporterConfigT f = TransporterConfigT
     enableGoOnlinePolicyBlocker :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableGpsTollBehavior :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableLegalComplianceDocuments :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    enableManualArrival :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableMobileNumberValidation :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableMobilityBilling :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableOndcScheduledRideSupport :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
@@ -209,6 +212,7 @@ data TransporterConfigT f = TransporterConfigT
     enableUdfForOffers :: B.C f Kernel.Prelude.Bool,
     enableVendorCheckForCollectingDues :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enforceUploadFileTypeCheck :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    eventsWindowSize :: B.C f Kernel.Prelude.Int,
     exotelAppIdMapping :: B.C f (Kernel.Prelude.Maybe Domain.Types.Extra.TransporterConfig.ExotelMapping),
     exotelStatusCheckSchedulerDelay :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),
     fakeOtpEmails :: B.C f [Kernel.Prelude.Text],
@@ -321,7 +325,9 @@ data TransporterConfigT f = TransporterConfigT
     referralLinkPassword :: B.C f Kernel.Prelude.Text,
     refillVehicleModel :: B.C f Kernel.Prelude.Bool,
     reminderSystemEnabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    rentalNextStopLockThreshold :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters),
     requireFleetOwnerRegistrationForEnablement :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    requireRcTakeoverPhoto :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     requireRouteMappingInVehicle :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     requiresDriverOnboardingInspection :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     requiresOnboardingInspection :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
@@ -344,7 +350,9 @@ data TransporterConfigT f = TransporterConfigT
     sendMembershipIdInProfile :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     sendSmsOnEnablement :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     separateDriverVehicleEnablement :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    sharedRunConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     showRoutePerRequest :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    smsOtpAllowedCountryCodes :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     snapToRoadConfidenceThreshold :: B.C f Kernel.Prelude.Double,
     specialDrivers :: B.C f [Kernel.Prelude.Text],
     specialLocationTags :: B.C f [Kernel.Prelude.Text],
@@ -357,6 +365,7 @@ data TransporterConfigT f = TransporterConfigT
     subscriptionConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     subscriptionStartTime :: B.C f Kernel.Prelude.UTCTime,
     supportedMapProviders :: B.C f (Kernel.Prelude.Maybe [Domain.Types.DriverInformation.MapProvider]),
+    takeoverScoring :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     taxConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     tdsEmailConfigurationSet :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     tdsFromEmail :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
@@ -376,6 +385,7 @@ data TransporterConfigT f = TransporterConfigT
     upgradeTierDropRetentionTime :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),
     useCategoryBasedVerificationPriorityList :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     useDBForAnalytics :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    useKaptureAsSourceForOngoingIssues :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     useOfferListCache :: B.C f Kernel.Prelude.Bool,
     useSilentFCMForForwardBatch :: B.C f Kernel.Prelude.Bool,
     useSurgeConfigPricing :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
@@ -385,6 +395,8 @@ data TransporterConfigT f = TransporterConfigT
     vehicleCategoryExcludedFromVerification :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     videoFileSizeUpperLimit :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     volunteerSmsSendingLimit :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    walletItemGroupsConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    walletItemGroupsDashboardConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     weeklyConditionCooldownTimeHours :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     weeklyMinRidesForBlocking :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     weeklyMinRidesForNudging :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
@@ -398,8 +410,8 @@ instance B.Table TransporterConfigT where
 
 type TransporterConfig = TransporterConfigT Identity
 
-$(enableKVPG ''TransporterConfigT ['merchantOperatingCityId] [])
+$(enableKVPG (''TransporterConfigT) [('merchantOperatingCityId)] [])
 
-$(mkTableInstancesWithTModifier ''TransporterConfigT "transporter_config" [("automaticRCActivationCutOff", "automatic_r_c_activation_cut_off"), ("individualPANCheck", "individual_pan_check")])
+$(mkTableInstancesWithTModifier (''TransporterConfigT) "transporter_config" [("automaticRCActivationCutOff", "automatic_r_c_activation_cut_off"), ("individualPANCheck", "individual_pan_check")])
 
-$(Domain.Types.UtilsTH.mkCacParseInstance ''TransporterConfigT)
+$(Domain.Types.UtilsTH.mkCacParseInstance (''TransporterConfigT))

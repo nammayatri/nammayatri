@@ -26,8 +26,10 @@ import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantServiceConfig as DMSC
 import qualified Domain.Types.Person as Person
+import qualified Domain.Types.PersonDisability as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderConfig as DRC
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude (withFile)
@@ -45,6 +47,7 @@ import qualified Kernel.External.Maps.Types as Maps
 import qualified Kernel.External.Notification as Notification
 import qualified Kernel.External.SOS as PoliceSOS
 import qualified Kernel.External.SOS.ERSS.Auth as ERSSAuth
+import qualified Kernel.External.SOS.ERSS.Config as Fields
 import qualified Kernel.External.SOS.Interface.Types as SOSInterface
 import qualified Kernel.External.SOS.Types as SOS
 import Kernel.External.Ticket.Interface.Types as Ticket
@@ -59,6 +62,8 @@ import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified Safety.Domain.Action.UI.Sos as SafetySos
 import qualified Safety.Domain.Types.Common as SafetyCommon
+import qualified Safety.Domain.Types.PersonDefaultEmergencyNumber as Fields
+import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.PersonDefaultEmergencyNumber as QPDEN
@@ -90,6 +95,7 @@ import qualified Storage.Queries.PersonDisability as PDisability
 import qualified Storage.Queries.Ride as QRide
 import qualified Tools.Call as Call
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.Ticket as Ticket
 
 data SOSVideoUploadReq = SOSVideoUploadReq
@@ -296,10 +302,10 @@ postSosCreate (mbPersonId, _merchantId) req = do
             void $ QPDEN.updateShareRideForAll (cast personId) True
             enableFollowRideInSos emergencyContacts.defaultEmergencyNumbers
           let sosType = if req.isRideEnded == Just True then Notification.POST_RIDE_SOS_ALERT else Notification.SOS_TRIGGERED
-          when shouldNotifyContacts $ SPDEN.notifyEmergencyContactsWithKey person "SOS_ALERT" sosType [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers Nothing
+          when shouldNotifyContacts $ SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert sosType [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers Nothing
       Nothing -> do
         emergencyContacts <- DP.getDefaultEmergencyNumbers (personId, person.merchantId)
-        SPDEN.notifyEmergencyContactsWithKey person "SOS_ALERT" Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers (Just sosId)
+        SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers (Just sosId)
   return $
     SosRes
       { sosId = sosId,
@@ -363,7 +369,7 @@ createTicketForNewSos person ride riderConfig merchantId merchantOperatingCityId
       void $ callUpdateTicket person result.sosDetails $ Just "SOS Re-Activated"
       return (cast result.sosId, existingSos.ticketId)
     Nothing -> do
-      (mbTicketId, mbTicketRequesterId) <- do
+      mbSosTicketReq <-
         if riderConfig.enableSupportForSafety && shouldCreateKaptureTicket
           then do
             phoneNumber <- mapM decrypt person.mobileNumber
@@ -378,18 +384,24 @@ createTicketForNewSos person ride riderConfig merchantId merchantOperatingCityId
                     Nothing
                     merchantShortId
                     rideCityCode
-            ticketResponse <- withTryCatch "createTicket:sosTrigger" (createSosTicket person.merchantId person.merchantOperatingCityId (SIVR.mkTicket person phoneNumber mediaLinks (Just rideInfo) req.flow riderConfig.kaptureConfig.disposition kaptureQueue))
-            case ticketResponse of
-              Right ticketResponse' -> return (Just ticketResponse'.ticketId, ticketResponse'.requesterId)
-              Left _ -> return (Nothing, Nothing)
-          else return (Nothing, Nothing)
+            return . Just $ SIVR.mkTicket person phoneNumber mediaLinks (Just rideInfo) req.flow riderConfig.kaptureConfig.disposition kaptureQueue
+          else return Nothing
 
       -- Create new SOS using shared-services function
-      result <- SafetySos.createRideBasedSos (cast person.id) (cast ride.id) (cast merchantOperatingCityId) (cast merchantId) req.flow Nothing mbTicketId mbExternalReferenceId
+      result <- SafetySos.createRideBasedSos (cast person.id) (cast ride.id) (cast merchantOperatingCityId) (cast merchantId) req.flow Nothing Nothing mbExternalReferenceId
       QRide.updateSosId (Just $ cast result.sosId) ride.id
-      whenJust mbTicketRequesterId $ \rid ->
-        SafetyQSos.updateRequesterId (Just rid) (cast result.sosId)
-      return (cast result.sosId, mbTicketId)
+      case (result.wasReactivated, result.sosDetails.ticketId, mbSosTicketReq) of
+        (True, Just existingTicketId, _) -> return (cast result.sosId, Just existingTicketId)
+        (_, _, Nothing) -> return (cast result.sosId, Nothing)
+        (_, _, Just sosTicketReq) -> do
+          ticketResponse <- withTryCatch "createTicket:sosTrigger" (createSosTicket person.merchantId person.merchantOperatingCityId result.sosId.getId sosTicketReq)
+          case ticketResponse of
+            Right ticketResponse' -> do
+              void $ SafetySos.updateSosTicketId result.sosDetails (Just ticketResponse'.ticketId)
+              whenJust ticketResponse'.requesterId $ \rid ->
+                SafetyQSos.updateRequesterId (Just rid) (cast result.sosId)
+              return (cast result.sosId, Just ticketResponse'.ticketId)
+            Left _ -> return (cast result.sosId, Nothing)
 
 createNonRideSupportTicket :: Text -> SafetyDSos.SosType -> Person.Person -> Id SafetyDSos.Sos -> DRC.RiderConfig -> Flow (Maybe Text)
 createNonRideSupportTicket logTag flow person sosId' riderConfig = do
@@ -406,7 +418,7 @@ createNonRideSupportTicket logTag flow person sosId' riderConfig = do
       kaptureQueue = fromMaybe riderConfig.kaptureConfig.queue riderConfig.kaptureConfig.sosQueue
   ticketResponse <-
     withTryCatch logTag $
-      Ticket.createSosTicket person.merchantId person.merchantOperatingCityId $
+      Ticket.createSosTicket person.merchantId person.merchantOperatingCityId sosId'.getId $
         SIVR.mkTicket person phoneNumber dashboardSosUrl Nothing flow riderConfig.kaptureConfig.disposition kaptureQueue
   case ticketResponse of
     Right resp -> do
@@ -451,7 +463,7 @@ postSosMarkRideAsSafe (mbPersonId, merchantId) sosId MarkAsSafeReq {..} = do
         Nothing -> pure ()
         Just _ -> do
           Redis.setExp (CQSos.mockSosKey personId) (SafetyDSos.SosMockDrill {personId = cast personId, status = SafetyDSos.MockResolved}) 13400
-      SPDEN.notifyEmergencyContactsWithKey person "SOS_RESOLVED_SAFE" Notification.SOS_RESOLVED [("userName", SLP.getName person)] Nothing False emergencyContacts.defaultEmergencyNumbers Nothing
+      SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosResolvedSafe Notification.SOS_RESOLVED [("userName", SLP.getName person)] Nothing False emergencyContacts.defaultEmergencyNumbers Nothing
       return APISuccess.Success
     _ -> do
       -- Call shared-services function (handles SOS DB, safetySettings DB, and Redis caching)
@@ -468,9 +480,13 @@ postSosMarkRideAsSafe (mbPersonId, merchantId) sosId MarkAsSafeReq {..} = do
       -- Notify emergency contacts (rider-app)
       when result.shouldNotifyContacts $ do
         let mbSosIdForNotification = if result.isRideBased then Nothing else Just sosId
-        SPDEN.notifyEmergencyContactsWithKey person result.notificationKey Notification.SOS_RESOLVED [("userName", SLP.getName person)] Nothing False contactsToNotify mbSosIdForNotification
+        SPDEN.notifyEmergencyContactsWithKey person (resolvedPushKey result.notificationKey) Notification.SOS_RESOLVED [("userName", SLP.getName person)] Nothing False contactsToNotify mbSosIdForNotification
 
       pure APISuccess.Success
+  where
+    resolvedPushKey = \case
+      SafetySos.SosResolvedSafe -> RiderPush_Safety_SosResolvedSafe
+      SafetySos.LiveTrackingStopped -> RiderPush_Safety_LiveTrackingStopped
 
 postSosCreateMockSos :: (Maybe (Id Person.Person), Id Merchant.Merchant) -> MockSosReq -> Flow APISuccess.APISuccess
 postSosCreateMockSos (mbPersonId, _) MockSosReq {..} = do
@@ -480,7 +496,7 @@ postSosCreateMockSos (mbPersonId, _) MockSosReq {..} = do
   safetySettings <- QSafetyExtra.findSafetySettingsWithFallback (cast personId) (QSafetyExtra.getDefaultSafetySettings (cast personId) (Just $ SLP.riderPersonToSafetySettingsPersonDefaults person))
   case startDrill of
     Just True -> do
-      SPDEN.notifyEmergencyContacts person (notificationBody person True) notificationTitle Notification.SOS_MOCK_DRILL_NOTIFY Nothing False emergencyContacts.defaultEmergencyNumbers Nothing
+      SPDEN.notifyEmergencyContacts person RiderPush_Safety_MockDrillStarting (templateVariables person) (notificationTitle, notificationBody person True) Notification.SOS_MOCK_DRILL_NOTIFY Nothing False emergencyContacts.defaultEmergencyNumbers Nothing
       when (fromMaybe False onRide) $ do
         void $ QPDEN.updateShareRideForAll (cast personId) True
         enableFollowRideInSos emergencyContacts.defaultEmergencyNumbers
@@ -489,9 +505,10 @@ postSosCreateMockSos (mbPersonId, _) MockSosReq {..} = do
       when (fromMaybe False onRide) $ do
         let mockEntity = SafetyDSos.SosMockDrill {personId = cast personId, status = SafetyDSos.MockPending}
         Redis.setExp (CQSos.mockSosKey personId) mockEntity 13400
-      SPDEN.notifyEmergencyContacts person (notificationBody person False) notificationTitle Notification.SOS_MOCK_DRILL Nothing False emergencyContacts.defaultEmergencyNumbers Nothing
+      SPDEN.notifyEmergencyContacts person RiderPush_Safety_MockDrill (templateVariables person) (notificationTitle, notificationBody person False) Notification.SOS_MOCK_DRILL Nothing False emergencyContacts.defaultEmergencyNumbers Nothing
   pure APISuccess.Success
   where
+    templateVariables person_ = [("userName", SLP.getName person_)]
     notificationBody person_ isStartDrill =
       SLP.getName person_
         <> if isStartDrill
@@ -563,7 +580,7 @@ uploadMedia sosId personId SOSVideoUploadReq {..} = do
               void $
                 withTryCatch "updateSosTicket:sendSosTracking" $
                   withShortRetry $
-                    Ticket.updateSosTicket (person.merchantId) person.merchantOperatingCityId Ticket.UpdateTicketReq {comment = "Audio recording/shared media uploaded.", ticketId = ticketId, status = Ticket.Pending, rideDescription = Nothing, issueDetails = Just Ticket.UpdateIssueDetails {mediaFiles = Just mediaLinks, issueDescription = Nothing, issueId = Nothing, subCategory = Nothing, vehicleCategory = Nothing, category = Nothing}, requesterId = sosDetails.requesterId, ticketContext = Just Ticket.SOSAlert, name = Nothing, phoneNo = Nothing, xyneChannelId = Nothing, xyneExternalId = Nothing}
+                    Ticket.updateSosTicket (person.merchantId) person.merchantOperatingCityId sosId.getId Ticket.UpdateTicketReq {comment = "Audio recording/shared media uploaded.", ticketId = ticketId, status = Ticket.Pending, rideDescription = Nothing, issueDetails = Just Ticket.UpdateIssueDetails {mediaFiles = Just mediaLinks, issueDescription = Nothing, issueId = Nothing, subCategory = Nothing, vehicleCategory = Nothing, category = Nothing}, requesterId = sosDetails.requesterId, ticketContext = Just Ticket.SOSAlert, name = Nothing, phoneNo = Nothing, xyneChannelId = Nothing, xyneExternalId = Nothing}
             Nothing -> do
               -- Fallback: create a separate ticket only when SOS has no ticketId (e.g. ticket creation failed earlier)
               void $
@@ -572,6 +589,7 @@ uploadMedia sosId personId SOSVideoUploadReq {..} = do
                     createSosTicket
                       person.merchantId
                       person.merchantOperatingCityId
+                      sosId.getId
                       (mkTicket person phoneNumber mediaLinks (Just rideInfo) SafetyDSos.AudioRecording (riderConfig.kaptureConfig.disposition) kaptureQueue)
       whenJust riderConfig.externalSOSConfig $ \sosConfig -> do
         when sosConfig.mediaRequired $ do
@@ -598,7 +616,7 @@ callUpdateTicket person sosDetails mbComment = do
   case sosDetails.ticketId of
     Just ticketId -> do
       fork "update ticket request" $
-        void $ Ticket.updateSosTicket (person.merchantId) person.merchantOperatingCityId Ticket.UpdateTicketReq {comment = fromMaybe "" mbComment, ticketId = ticketId, status = Ticket.Pending, rideDescription = Nothing, issueDetails = Nothing, requesterId = sosDetails.requesterId, ticketContext = Just Ticket.SOSAlert, name = Nothing, phoneNo = Nothing, xyneChannelId = Nothing, xyneExternalId = Nothing}
+        void $ Ticket.updateSosTicket (person.merchantId) person.merchantOperatingCityId sosDetails.id.getId Ticket.UpdateTicketReq {comment = fromMaybe "" mbComment, ticketId = ticketId, status = Ticket.Pending, rideDescription = Nothing, issueDetails = Nothing, requesterId = sosDetails.requesterId, ticketContext = Just Ticket.SOSAlert, name = Nothing, phoneNo = Nothing, xyneChannelId = Nothing, xyneExternalId = Nothing}
       pure APISuccess.Success
     Nothing -> pure APISuccess.Success
 
@@ -965,7 +983,7 @@ postSosStartTracking (mbPersonId, merchantId) StartTrackingReq {..} = do
   when (not (List.null contactsToNotify)) $ do
     fork "Notifying emergency contacts about live tracking start" $ do
       let formattedExpiryTime = T.pack . formatTime defaultTimeLocale "%I:%M %p" $ expiryTimeStamp
-      SPDEN.notifyEmergencyContactsWithKey person "LIVE_TRACKING_STARTED" Notification.SHARE_RIDE [("userName", SLP.getName person), ("expiryTime", formattedExpiryTime)] Nothing False contactsToNotify (Just (cast finalSosId))
+      SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_LiveTrackingStarted Notification.SHARE_RIDE [("userName", SLP.getName person), ("expiryTime", formattedExpiryTime)] Nothing False contactsToNotify (Just (cast finalSosId))
 
   return $
     StartTrackingRes
@@ -1019,11 +1037,11 @@ postSosUpdateState (mbPersonId, _) sosId UpdateStateReq {..} = do
                     rideEndTime = Nothing,
                     isRideEnded = False
                   }
-            SPDEN.notifyEmergencyContactsWithKey person "SOS_ALERT" Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers (Just sosId)
+            SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers (Just sosId)
           return result
         (Just SafetyDSos.SosActive, SafetyDSos.LiveTracking) -> do
           result <- SafetySos.updateSosStateWithAutoExpiry safetyPersonId sosDetails sosState Nothing
-          SPDEN.notifyEmergencyContactsWithKey person "SOS_RESOLVED" Notification.SOS_RESOLVED [("userName", SLP.getName person)] Nothing False emergencyContacts.defaultEmergencyNumbers (Just sosId)
+          SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosResolved Notification.SOS_RESOLVED [("userName", SLP.getName person)] Nothing False emergencyContacts.defaultEmergencyNumbers (Just sosId)
           return result
         _ -> do
           result <- SafetySos.updateSosStateWithAutoExpiry safetyPersonId sosDetails sosState Nothing
@@ -1077,13 +1095,13 @@ postSosUpdateToRide (mbPersonId, merchantId) sosId UpdateToRideReq {..} = do
         -- Existing ticket from non-ride SOS: update with ride info, no new notifications
         void $
           withTryCatch "updateSosTicket:sosUpdateToRide" $
-            Ticket.updateSosTicket person.merchantId person.merchantOperatingCityId
+            Ticket.updateSosTicket person.merchantId person.merchantOperatingCityId sosId.getId $
               Ticket.UpdateTicketReq {comment = "SOS converted from non-ride to ride", ticketId = existingTicketId, status = Ticket.Pending, rideDescription = Just rideInfo, issueDetails = Nothing, requesterId = sosDetails.requesterId, ticketContext = Just Ticket.SOSAlert, name = Nothing, phoneNo = Nothing, xyneChannelId = Nothing, xyneExternalId = Nothing}
       Nothing -> do
         -- No existing ticket: create fresh ticket and notify emergency contacts
         ticketResponse <-
           withTryCatch "createSosTicket:sosUpdateToRide" $
-            Ticket.createSosTicket person.merchantId person.merchantOperatingCityId $
+            Ticket.createSosTicket person.merchantId person.merchantOperatingCityId sosId.getId $
               SIVR.mkTicket person phoneNumber mediaLinks (Just rideInfo) SafetyDSos.SafetyFlow riderConfig.kaptureConfig.disposition kaptureQueue
         whenJust (either (const Nothing) (Just . (.ticketId)) ticketResponse) $ \newTicketId ->
           void $ SafetySos.updateSosTicketId sosDetails (Just newTicketId)
@@ -1101,7 +1119,7 @@ postSosUpdateToRide (mbPersonId, merchantId) sosId UpdateToRideReq {..} = do
             emergencyContacts <- DP.getDefaultEmergencyNumbers (personId, merchantId)
             void $ QPDEN.updateShareRideForAll (cast personId) True
             enableFollowRideInSos emergencyContacts.defaultEmergencyNumbers
-            SPDEN.notifyEmergencyContactsWithKey person "SOS_ALERT" Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers Nothing
+            SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers Nothing
 
   pure APISuccess.Success
 

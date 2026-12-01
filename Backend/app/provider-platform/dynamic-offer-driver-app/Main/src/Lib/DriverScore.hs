@@ -17,18 +17,22 @@ module Lib.DriverScore
   )
 where
 
-import Control.Applicative (liftA2)
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified Data.Aeson as A
+import qualified Data.Text as T
 import Data.Time (utctDay)
+import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.Common as SRD
 import qualified Domain.Types.DailyStats as DDS
 import qualified Domain.Types.DriverBlockTransactions as DTDBT
+import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.DriverStats as DS
 import Domain.Types.FareParameters
-import qualified Domain.Types.FareParameters as Fare
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DR
+import qualified Domain.Types.SearchRequest as Fields
 import qualified Domain.Types.VehicleVariant as DVV
 import qualified Kernel.Beam.Functions as B
 import Kernel.Prelude
@@ -38,23 +42,25 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import qualified Lib.BehaviorEngine.Orchestrator as BEOrch
+import qualified Lib.BehaviorEngine.Types as Fields
 import qualified Lib.BehaviorTracker.BlockTracker as BT
-import qualified Lib.BehaviorTracker.Snapshot as BTSnap
 import qualified Lib.BehaviorTracker.Types as BTT
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.DriverScore.Types as DST
 import Lib.Scheduler.Environment
-import qualified Lib.Yudhishthira.Tools.DebugLog as LYDL
+import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.BehaviourManagement.CancellationRate as SCR
 import qualified SharedLogic.BehaviourManagement.ConsequenceDispatcher as BehaviorDispatch
+import qualified SharedLogic.BehaviourManagement.EventsWindow as EventsWindow
 import SharedLogic.BehaviourManagement.IssueBreach (IssueBreachType (..))
+import qualified SharedLogic.BehaviourManagement.IssueBreach as Fields
 import qualified SharedLogic.BehaviourManagement.IssueBreachMitigation as IBM
+import qualified SharedLogic.BehaviourManagement.RunRules as RunRules
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverPool as DP
 import SharedLogic.External.LocationTrackingService.Types
-import SharedLogic.FareCalculator (driverEffectiveFare)
+import SharedLogic.Settlement (netTotalTaxInclusive)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as BQ
 import qualified Storage.Queries.BookingCancellationReason as BCRQ
@@ -65,9 +71,9 @@ import qualified Storage.Queries.FareParameters as FPQ
 import qualified Storage.Queries.FareParameters.FareParametersProgressiveDetails as FPPDQ
 import qualified Storage.Queries.Person as SQP
 import qualified Storage.Queries.Ride as RQ
-import Tools.DynamicLogic (getAppDynamicLogic)
 import Tools.Error
 import qualified Tools.EventTracking as ET
+import qualified Tools.Fields as Fields
 import Tools.MarketingEvents as TM
 import Tools.Metrics (CoreMetrics)
 
@@ -98,7 +104,9 @@ eventPayloadHandler merchantOpCityId DST.OnNewRideAssigned {..} = do
   void $ case mbDriverStats of
     Just driverStats -> incrementOrSetTotalRides driverId driverStats
     Nothing -> createDriverStat currency distanceUnit driverId
+  -- ELIGIBLE_COUNT +1, and '0' (eligible) in the driver's cancellation events window next to it.
   DP.incrementTotalRidesCount merchantOpCityId driverId
+  EventsWindow.recordEventsWindow LYT.CANCELLATION_RATE_BEHAVIOR merchantOpCityId driverId.getId BTT.ELIGIBLE_COUNT
 eventPayloadHandler _merchantOpCityId DST.OnNewSearchRequestForDrivers {..} =
   -- Shared quote-response eligibility is NOT counted here: DP.incrementSrdSentCount (called
   -- when the request is actually sent to each driver) writes the bt: QUOTE_RESPONSE
@@ -113,7 +121,10 @@ eventPayloadHandler merchantOpCityId DST.OnDriverCancellation {..} = do
   -- Count this cancellation BEFORE the ladder reads the counters. ELIGIBLE_COUNT already
   -- includes this ride (incremented at assignment), so incrementing ACTION_COUNT after the
   -- evaluation made every rung fire one offence late and understated the rate.
-  when countsTowardCancellationCount $ DP.incrementCancellationCount merchantOpCityId driverId
+  -- The events window gets its '1' (offence) next to the counter, before the rules read it.
+  when countsTowardCancellationCount $ do
+    DP.incrementCancellationCount merchantOpCityId driverId
+    EventsWindow.recordEventsWindow LYT.CANCELLATION_RATE_BEHAVIOR merchantOpCityId driverId.getId BTT.ACTION_COUNT
   driverInfo <- QDI.findById driverId >>= fromMaybeM DriverInfoNotFound
   IBM.issueBreachMitigation EXTRA_FARE_MITIGATION merchantConfig driverInfo
   when (doCancellationRateBasedBlocking == Just True && not (driverInfo.onRide)) $ do
@@ -145,12 +156,11 @@ eventPayloadHandler merchantOpCityId DST.OnDriverCancellation {..} = do
               timestamp = eventTime
             }
         entityState = A.object []
-        cooldownTags = ["CancellationRateDaily", "CancellationRateWeekly"]
-        fetchRules = \domain -> do
-          localTime <- getLocalCurrentTime merchantConfig.timeDiffFromUtc
-          getAppDynamicLogic (cast merchantOpCityId) domain localTime Nothing Nothing
-    snapshot <- BTSnap.buildSnapshotWithCooldowns counterConfig actionEvent entityState cooldownTags
-    output <- BEOrch.orchestrate snapshot LYDL.Driver (cast merchantOpCityId) (BehaviorDispatch.behaviourEventCity (cast merchantOpCityId)) LYT.CANCELLATION_RATE_BEHAVIOR fetchRules
+        cooldownTags = ["CancellationRateDaily", "CancellationRateWeekly", "CancellationRateEvents"]
+    localTime <- getLocalCurrentTime merchantConfig.timeDiffFromUtc
+    -- TIME or EVENTS: the shared runner picks the version once and, for EVENTS, adds the
+    -- driver's newest X events as counters.events.
+    output <- RunRules.runBehaviourRules LYT.CANCELLATION_RATE_BEHAVIOR merchantOpCityId localTime counterConfig actionEvent entityState cooldownTags
     logInfo $ "CancellationRate behavior evaluation: consequences=" <> show (length output.consequences) <> ", communications=" <> show (length output.communications)
     let dispatchCtx =
           BehaviorDispatch.DispatchContext
@@ -170,7 +180,9 @@ eventPayloadHandler merchantOpCityId DST.OnDriverCancellation {..} = do
     -- Guard overall block with cooldown check to prevent re-blocking during cooldown period
     dailyCooldownActive <- BT.isEntityInCooldown BTT.DRIVER driverId.getId "CancellationRateDaily"
     weeklyCooldownActive <- BT.isEntityInCooldown BTT.DRIVER driverId.getId "CancellationRateWeekly"
-    let inCooldown = dailyCooldownActive || weeklyCooldownActive
+    -- A driver blocked by an Events ("last X events") rulebook isn't blocked again by this one.
+    eventsCooldownActive <- BT.isEntityInCooldown BTT.DRIVER driverId.getId "CancellationRateEvents"
+    let inCooldown = dailyCooldownActive || weeklyCooldownActive || eventsCooldownActive
     when (not inCooldown && driverStats.totalRidesAssigned > merchantConfig.minRidesToUnlist && cancellationRateExceeded) $ do
       logDebug $ "Blocking Driver: " <> driverId.getId
       SFlags.markBlockFlags (cast driverId) $
@@ -215,7 +227,7 @@ eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
           -- allRides <- RQ.findAllRidesByDriverId driverId
           let completedRides = filter ((== DR.COMPLETED) . (.status)) allRides
               farePramIds = mapMaybe (.fareParametersId) completedRides
-              totalEarnings = sum $ map (\r -> driverEffectiveFare r.fare r.paymentCharge r.paymentChargeBearer) completedRides
+          totalEarnings <- sum <$> forM completedRides (\r -> (`rideNetEarnings` r) . join <$> forM r.fareParametersId (B.runInReplica . FPQ.findById))
           driverSelectedFareEarnings <- B.runInReplica $ FPQ.findDriverSelectedFareEarnings farePramIds
           -- driverSelectedFareEarnings <- FPQ.findDriverSelectedFareEarnings farePramIds
           customerExtraFeeEarnings <- B.runInReplica $ FPQ.findCustomerExtraFees farePramIds
@@ -230,7 +242,7 @@ eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
           -- mbBooking <- BQ.findById ride.bookingId
           let incrementBonusEarningsBy = fromMaybe 0.0 $ (\booking' -> Just $ fromMaybe 0.0 booking'.fareParams.driverSelectedFare + fromMaybe 0.0 booking'.fareParams.customerExtraFee) =<< mbBooking
           incrementLateNightTripsCountBy <- isLateNightRide fareParameter
-          pure (driverEffectiveFare ride.fare ride.paymentCharge ride.paymentChargeBearer, incrementBonusEarningsBy, incrementLateNightTripsCountBy, 10)
+          pure (rideNetEarnings fareParameter ride, incrementBonusEarningsBy, incrementLateNightTripsCountBy, 10)
     -- Esq.runNoTransaction $ do
     DSQ.incrementTotalEarningsAndBonusEarnedAndLateNightTrip (cast driverId) incrementTotalEarningsBy (incrementBonusEarningsBy + overallPickupCharges) incrementLateNightTripsCountBy
 
@@ -256,15 +268,15 @@ updateDailyStats driverId merchantOpCityId ride fareParameter = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   let deadKmFares =
         ( \x -> case fareParametersDetails x of
-            ProgressiveDetails det -> Just ((deadKmFare :: Fare.FParamsProgressiveDetails -> HighPrecMoney) det)
+            ProgressiveDetails det -> Just det.deadKmFare
             SlabDetails _ -> Nothing
-            RentalDetails det -> Just ((deadKmFare :: Fare.FParamsRentalDetails -> HighPrecMoney) det)
+            RentalDetails det -> Just det.deadKmFare
             InterCityDetails det -> Just (pickupCharge det)
             AmbulanceDetails _ -> Nothing
         )
           =<< fareParameter
       rideDuration = maybe 0 (round . uncurry diffUTCTime) $ liftA2 (,) ride.tripEndTime ride.tripStartTime
-  localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
+  let localTime = addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) (fromMaybe ride.createdAt ride.tripStartTime)
   ds <- SQDS.findByDriverIdAndDate driverId (utctDay localTime)
   case ds of
     Nothing -> do
@@ -274,7 +286,7 @@ updateDailyStats driverId merchantOpCityId ride fareParameter = do
             DDS.DailyStats
               { id = id,
                 driverId = driverId,
-                totalEarnings = driverEffectiveFare ride.fare ride.paymentCharge ride.paymentChargeBearer,
+                totalEarnings = rideNetEarnings fareParameter ride,
                 numRides = 1,
                 totalDistance = fromMaybe 0 ride.chargeableDistance,
                 merchantLocalDate = utctDay localTime,
@@ -304,7 +316,7 @@ updateDailyStats driverId merchantOpCityId ride fareParameter = do
               }
       SQDS.create dailyStatsOfDriver'
     Just dailyStats -> do
-      let totalEarnings = dailyStats.totalEarnings + driverEffectiveFare ride.fare ride.paymentCharge ride.paymentChargeBearer
+      let totalEarnings = dailyStats.totalEarnings + rideNetEarnings fareParameter ride
           numRides = dailyStats.numRides + 1
           totalDistance = dailyStats.totalDistance + fromMaybe 0 ride.chargeableDistance
           merchantLocalDate = utctDay localTime
@@ -312,6 +324,14 @@ updateDailyStats driverId merchantOpCityId ride fareParameter = do
           bonusEarnings = dailyStats.bonusEarnings + fromMaybe 0.0 (fareParameter >>= (.driverSelectedFare)) + fromMaybe 0.0 (fareParameter >>= (.customerExtraFee)) + fromMaybe 0.0 deadKmFares
           totalRideDuration = dailyStats.totalRideTime + rideDuration
       SQDS.updateByDriverId totalEarnings numRides totalDistance tollCharges bonusEarnings totalRideDuration driverId merchantLocalDate
+
+rideNetEarnings :: Maybe FareParameters -> DR.Ride -> HighPrecMoney
+rideNetEarnings mbFareParams ride =
+  netTotalTaxInclusive taxRegime (Just (fromMaybe 0 ride.commission + fromMaybe 0 ride.cancellationDuesCommission)) ride.paymentCharge (ride.paymentChargeBearer >>= (readMaybe . T.unpack)) (maybe 0 componentTax mbFareParams) (fromMaybe 0 ride.fare - customerCharge)
+  where
+    taxRegime = if maybe False (fromMaybe False . (.isVatTaxType)) mbFareParams then Tax.VAT else Tax.GST
+    componentTax fp = sum (map (fromMaybe 0) ([fp.govtCharges, fp.tollFareTax, fp.cancellationDuesTax] <> if SL.edcCollectsParking fp.fareSettlementType then [] else [fp.parkingChargeTax, fp.airportEntryFeeTax]))
+    customerCharge = if (ride.paymentChargeBearer >>= (readMaybe . T.unpack)) == Just PAYMENT_CUSTOMER then fromMaybe 0 ride.paymentCharge else 0
 
 createDriverStat :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r) => Currency -> DistanceUnit -> Id DP.Person -> m DS.DriverStats
 createDriverStat currency distanceUnit driverId = do
@@ -327,12 +347,13 @@ createDriverStat currency distanceUnit driverId = do
   driverSelectedFare <- B.runInReplica $ FPQ.findDriverSelectedFareEarnings farePramIds
   deadKmFare <- B.runInReplica $ FPPDQ.findDeadKmFareEarnings farePramIds
   customerExtraFee <- B.runInReplica $ FPQ.findCustomerExtraFees farePramIds
+  totalEarnings <- sum <$> forM completedRides (\r -> (`rideNetEarnings` r) . join <$> forM r.fareParametersId (B.runInReplica . FPQ.findById))
   let driverStat =
         DS.DriverStats
           { driverId = cast driverId,
             idleSince = now,
             totalRides = length completedRides,
-            totalEarnings = sum $ map (\r -> driverEffectiveFare r.fare r.paymentCharge r.paymentChargeBearer) completedRides,
+            totalEarnings = totalEarnings,
             bonusEarned = driverSelectedFare + customerExtraFee + deadKmFare,
             lateNightTrips = lateNightTripsCount,
             earningsMissed = missedEarnings,
@@ -349,6 +370,7 @@ createDriverStat currency distanceUnit driverId = do
             totalRatingScore = Just 0,
             isValidRating = Just False,
             totalPayoutEarnings = 0.0,
+            totalIncentiveJourneyEarnings = 0.0,
             totalPayoutAmountPaid = Nothing,
             totalValidActivatedRides = 0,
             totalReferralCounts = 0,

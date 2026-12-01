@@ -10,6 +10,8 @@
 
 module SharedLogic.FarePolicy where
 
+import qualified API.Types.ProviderPlatform.Management.Endpoints.Merchant as Fields
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import BecknV2.OnDemand.Tags as Tags
 import Control.Applicative ((<|>))
 import qualified Control.Concurrent
@@ -29,13 +31,16 @@ import qualified Domain.Types as DVST
 import Domain.Types.Common
 import qualified Domain.Types.ConditionalCharges as DAC
 import Domain.Types.Extra.LeanFlow (LeanFlowFeature (DYNAMIC_PRICING))
+import qualified Domain.Types.FareAdjustment as Fields
 import qualified Domain.Types.FareParameters as DFareParameters
 import qualified Domain.Types.FarePolicy as FarePolicyD
+import qualified Domain.Types.FarePolicy as FullFarePolicyD (FullFarePolicyD (..))
 import qualified Domain.Types.FarePolicy.DriverExtraFeeBounds as DDriverExtraFeeBounds
 import qualified Domain.Types.FareProduct as FareProduct
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Quote as DQuote
+import qualified Domain.Types.SurgeConfig as Fields
 import Domain.Types.TransporterConfig (TransporterConfig (isDynamicPricingQARCalEnabled, isMLBasedDynamicPricingEnabled))
 import qualified Domain.Types.VehicleCategory as DVC
 import qualified Domain.Types.VehicleServiceTier as DVST
@@ -78,6 +83,7 @@ import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Tools.DynamicLogic
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.Maps
 import Utils.Common.Cac.KeyNameConstants
 
@@ -110,16 +116,24 @@ getFarePolicyByEstOrQuoteIdWithoutFallback estOrQuoteId = do
       Just a -> return $ Just $ coerce @(FarePolicyD.FullFarePolicyD 'Unsafe) @FarePolicyD.FullFarePolicy a
 
 -- | Wallet floor a scheduled ride was booked under: SCHEDULED_RIDE_MIN_WALLET_BALANCE charge, else city config.
+-- | The minimum wallet balance a fare policy asks for on a scheduled ride, if it sets one.
+scheduledRideMinWalletFloor :: [DAC.ConditionalCharges] -> Maybe HighPrecMoney
+scheduledRideMinWalletFloor = fmap (.charge) . find (\cc -> cc.chargeCategory == DAC.SCHEDULED_RIDE_MIN_WALLET_BALANCE)
+
+-- | The same floor, read from the fare policy saved for the estimate or quote when it was made.
+getScheduledRideMinWalletFloorFromSnapshot :: (CacheFlow m r) => Text -> m (Maybe HighPrecMoney)
+getScheduledRideMinWalletFloorFromSnapshot estOrQuoteId = do
+  mbFarePolicy <- getFarePolicyByEstOrQuoteIdWithoutFallback estOrQuoteId
+  pure $ scheduledRideMinWalletFloor . (.conditionalCharges) =<< mbFarePolicy
+
 getScheduledRideMinWalletBalance :: (CacheFlow m r) => DQuote.Quote -> TransporterConfig -> m (Maybe HighPrecMoney)
 getScheduledRideMinWalletBalance quote transporterConfig = do
   -- Snapshot from quote time, so a policy replaced since booking doesn't move this ride's floor.
   mbQuoteFarePolicy <- getFarePolicyByEstOrQuoteIdWithoutFallback quote.id.getId
-  let floorOf :: [DAC.ConditionalCharges] -> Maybe HighPrecMoney
-      floorOf = fmap (.charge) . find (\cc -> cc.chargeCategory == DAC.SCHEDULED_RIDE_MIN_WALLET_BALANCE)
-      -- Live policy only when the snapshot expired or was never written.
+  let -- Live policy only when the snapshot expired or was never written.
       mbFarePolicyFloor = case mbQuoteFarePolicy of
-        Just quoteFarePolicy -> floorOf quoteFarePolicy.conditionalCharges
-        Nothing -> floorOf . (.conditionalCharges) =<< quote.farePolicy
+        Just quoteFarePolicy -> scheduledRideMinWalletFloor quoteFarePolicy.conditionalCharges
+        Nothing -> scheduledRideMinWalletFloor . (.conditionalCharges) =<< quote.farePolicy
   pure $ mbFarePolicyFloor <|> transporterConfig.driverWalletConfig.minWalletAmountForScheduledRides
 
 getFarePolicyByEstOrQuoteId :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], ClickhouseFlow m r) => Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe CacKey -> [LYT.ConfigVersionMap] -> Maybe Text -> m FarePolicyD.FullFarePolicy
@@ -388,7 +402,7 @@ getBaseVariantFarePolicy transporterConfig mbFromLocation mbToLocation merchantO
   mbBaseVariantFarePolicy <- join <$> traverse (\fareProduct -> getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mbDistance mbDuration txnId Nothing Nothing mbAppDynamicLogicVersion mbSpecialLocName mbSpecialZoneId fareProduct configsInExperimentVersions dpInputsList (Just transporterConfig) Nothing) mbBaseVariantCarFareProduct
   case mbBaseVariantFarePolicy of
     Just baseVariantFullFarePolicy -> do
-      parameters <- calculateFareParametersForFarePolicy transporterConfig baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId
+      parameters <- calculateFareParametersForFarePolicy baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId
       let estimatedFare = SFC.fareSum parameters (Just [])
       -- estimatedFare <- calculateFareForFarePolicy baseVariantFullFarePolicy mbDistance mbDuration merchantOpCityId
       return $ Just estimatedFare
@@ -506,12 +520,12 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
               let addtionalFarePerKm = toRational $ fromMaybe 0 vehicleServiceTierItem.fareAdditionPerKmOverBaseServiceTier
               let mbAdditionalFare = mbDistance <&> \distance -> toHighPrecMoney ((fromIntegral distance.getMeters / 1000 :: Rational) * addtionalFarePerKm)
               let fareWithAddition = fromMaybe 0.0 mbBaseVaraintCarPrice + fromMaybe 0.0 mbAdditionalFare
-              parameters <- calculateFareParametersForFarePolicy transporterConfig fullFarePolicy mbDistance mbDuration fareProduct.merchantOperatingCityId
+              parameters <- calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration fareProduct.merchantOperatingCityId
               let estimatedFare = SFC.fareSum parameters (Just [])
               if fareWithAddition > estimatedFare
                 then do
                   logWarning $ "Fare with addition: " <> show fareWithAddition <> " is greater than estimated fare: " <> show estimatedFare
-                  let fullFarePolicy' = fullFarePolicy{additionalCongestionCharge = fareWithAddition - estimatedFare}
+                  let fullFarePolicy' = fullFarePolicy{FullFarePolicyD.additionalCongestionCharge = fareWithAddition - estimatedFare}
                   return $ Just fullFarePolicy'
                 else return $ Just fullFarePolicy
             else return $ Just fullFarePolicy
@@ -530,18 +544,19 @@ getFullFarePolicy mbFromLocation mbToLocation mbFromLocGeohash mbToLocGeohash mb
 updateCongestionChargeMultiplier :: FarePolicyD.FarePolicy -> Maybe FarePolicyD.CongestionChargeMultiplier -> Maybe DDriverExtraFeeBounds.DriverExtraFeeBounds -> FarePolicyD.FarePolicy
 updateCongestionChargeMultiplier FarePolicyD.FarePolicy {..} congestionMultiplier driverExtraFeeBounds' = FarePolicyD.FarePolicy {congestionChargeMultiplier = congestionMultiplier, driverExtraFeeBounds = maybe driverExtraFeeBounds (NE.nonEmpty . pure) driverExtraFeeBounds', ..}
 
-calculateFareParametersForFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r) => TransporterConfig -> FarePolicyD.FullFarePolicy -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> m DFareParameters.FareParameters
-calculateFareParametersForFarePolicy transporterConfig fullFarePolicy mbDistance mbDuration merchantOperatingCityId = do
+calculateFareParametersForFarePolicy :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, BeamFlow m r) => FarePolicyD.FullFarePolicy -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> m DFareParameters.FareParameters
+calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration merchantOperatingCityId = do
   currency <- SMerchant.getCurrencyByMerchantOpCity merchantOperatingCityId
   distanceUnit <- SMerchant.getDistanceUnitByMerchantOpCity merchantOperatingCityId
   now <- getCurrentTime
-  let gstBreakup = Just transporterConfig.taxConfig.rideGst
   let params =
         SFC.CalculateFareParametersParams
           { farePolicy = fullFarePolicy,
             computationPhase = SFC.FCEstimate,
             mbCapConfig = Nothing,
             mbEstimateFareParams = Nothing,
+            paymentChargeDetails = Nothing,
+            buyerOfferDiscount = Nothing,
             actualDistance = mbDistance,
             rideTime = now, ----------assumption as this logic should work only for one way book now trips
             returnTime = Nothing,
@@ -555,6 +570,7 @@ calculateFareParametersForFarePolicy transporterConfig fullFarePolicy mbDistance
             negativeFareAdjustment = Nothing,
             nightShiftCharge = Nothing,
             customerCancellationDues = Nothing,
+            customerCancellationDuesTaxBreakup = Nothing,
             nightShiftOverlapChecking = False, ---------considered only for one way
             isScheduled = False, ---------this rate-card path is for one-way book-now trips only
             estimatedDistance = mbDistance,
@@ -572,18 +588,19 @@ calculateFareParametersForFarePolicy transporterConfig fullFarePolicy mbDistance
             noOfStops = 0, ------fix it in future
             currency,
             distanceUnit,
-            merchantOperatingCityId = Just merchantOperatingCityId,
+            merchantOperatingCityId = merchantOperatingCityId,
             mbAdditonalChargeCategories = Nothing,
             numberOfLuggages = Nothing,
-            govtChargesRate = gstBreakup,
+            excessLuggageHalfUnits = Nothing,
             pickupGateId = Nothing,
             fareSettlementType = fullFarePolicy.fareSettlementType,
             isParkingFeeExempt = False
           }
   SFC.calculateFareParameters params
 
-mkFarePolicyBreakups :: (Text -> breakupItemValue) -> (Text -> breakupItemValue -> breakupItem) -> Maybe Meters -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe Double -> Bool -> FarePolicyD.FarePolicy -> [breakupItem]
-mkFarePolicyBreakups mkValue mkBreakupItem mbDistance mbCancellationCharge mbTollCharges estimatedTotalFare congestionChargeViaDp mbGovtChargesRate hasStops farePolicy = do
+mkFarePolicyBreakups :: (Text -> breakupItemValue) -> (Text -> breakupItemValue -> breakupItem) -> Maybe Meters -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe TransporterConfig -> Bool -> FarePolicyD.FarePolicy -> [breakupItem]
+mkFarePolicyBreakups mkValue mkBreakupItem mbDistance mbCancellationCharge mbTollCharges estimatedTotalFare congestionChargeViaDp mbTransporterConfig hasStops farePolicy = do
+  let mbGovtChargesRate = mfilter (> 0) $ mbTransporterConfig <&> \tc -> maybe (if tc.taxConfig.taxRegime == Just Tax.VAT then 0 else sum (mapMaybe (fmap (fromRational . (.getHighPrecMoney))) [tc.taxConfig.rideGst.cgstPercentage, tc.taxConfig.rideGst.sgstPercentage, tc.taxConfig.rideGst.igstPercentage])) (\t -> t.tax / 100) farePolicy.rideTaxConfig :: Double
   let distance = fromMaybe 0 mbDistance -- TODO: Fix Later
       driverExtraFeeBounds = FarePolicyD.findDriverExtraFeeBoundsByDistance distance <$> farePolicy.driverExtraFeeBounds
       nightShiftBounds = farePolicy.nightShiftBounds
@@ -635,7 +652,7 @@ mkFarePolicyBreakups mkValue mkBreakupItem mbDistance mbCancellationCharge mbTol
       serviceChargeItem = mkBreakupItem serviceChargeCaption . (mkValue . highPrecMoneyToText) <$> farePolicy.serviceCharge
 
       luggageChargeCaption = show Tags.LUGGAGE_CHARGE
-      luggageChargeItem = mkBreakupItem luggageChargeCaption . (mkValue . show) <$> farePolicy.perLuggageCharge
+      luggageChargeItem = mkBreakupItem luggageChargeCaption . (mkValue . show) <$> FarePolicyD.perUnitLuggageCharge farePolicy.luggageFitEnabled farePolicy.perLuggageCharge
 
       (boothChargeFixedItem, boothChargePercentageItem) =
         case farePolicy.boothCharges of
@@ -699,15 +716,7 @@ mkFarePolicyBreakups mkValue mkBreakupItem mbDistance mbCancellationCharge mbTol
       fixedCardChargeCaption = show Tags.FIXED_CARD_CHARGE
       fixedCardChargeItem = mkBreakupItem fixedCardChargeCaption . (mkValue . highPrecMoneyToText) <$> (farePolicy.cardCharge >>= (.fixed))
 
-      customerExtraFeeTaxItem = do
-        config <- farePolicy.vatChargeConfig
-        guard (FarePolicyD.CustomerExtraFeeComponent `elem` config.appliesOn)
-        case SFC.parseCodeValue config.value of
-          Just (SFC.ParsedPercentage pct) ->
-            Just $ mkBreakupItem (show Tags.CUSTOMER_EXTRA_FEE_TAX_MULTIPLIER) (mkValue $ show (1 + fromRational pct :: Double))
-          Just (SFC.ParsedFixed amount) ->
-            Just $ mkBreakupItem (show Tags.CUSTOMER_EXTRA_FEE_TAX_FIXED) (mkValue $ highPrecMoneyToText amount)
-          Nothing -> Nothing
+      customerExtraFeeTaxItem = mbGovtChargesRate <&> \rate -> mkBreakupItem (show Tags.CUSTOMER_EXTRA_FEE_TAX_MULTIPLIER) (mkValue $ show (1 + rate))
 
       additionalDetailsBreakups = processAdditionalDetails farePolicy.farePolicyDetails
       conditionalCharges = processAdditionalCharges farePolicy.conditionalCharges
@@ -765,6 +774,14 @@ mkFarePolicyBreakups mkValue mkBreakupItem mbDistance mbCancellationCharge mbTol
       DAC.NYREGULAR_SUBSCRIPTION_CHARGE -> Just Tags.NYREGULAR_SUBSCRIPTION_CHARGE
       DAC.BOOKING_DEPOSIT -> Just Tags.BOOKING_DEPOSIT
       DAC.SCHEDULED_RIDE_MIN_WALLET_BALANCE -> Nothing
+      -- PURPLE_RIDE_CHARGE/AUTO_INSTANT_CHARGE live on the base OneWay policy for
+      -- Domain.Action.UI.Plan.fareCategories (driver-facing plan pricing info) and are
+      -- conditional on ride-specific attributes this generic breakup can't evaluate (rider
+      -- disability tag, instant-booking flag) -- unlike SAFETY_PLUS_CHARGES/
+      -- NYREGULAR_SUBSCRIPTION_CHARGE, which are unconditional add-ons for every ride on the
+      -- policy. Nothing here keeps them out of the rider-facing quote.
+      DAC.PURPLE_RIDE_CHARGE -> Nothing
+      DAC.AUTO_INSTANT_CHARGE -> Nothing
     processAdditionalDetails = \case
       FarePolicyD.ProgressiveDetails det -> mkAdditionalProgressiveBreakups det
       FarePolicyD.SlabsDetails det -> mkAdditionalSlabBreakups $ FarePolicyD.findFPSlabsDetailsSlabByDistance (fromMaybe 0 mbDistance) det.slabs
@@ -817,11 +834,15 @@ mkFarePolicyBreakups mkValue mkBreakupItem mbDistance mbCancellationCharge mbTol
           includedKmPerHrCaption = show Tags.PER_HOUR_DISTANCE_KM
           includedKmPerHrItem = mkBreakupItem includedKmPerHrCaption . mkValue $ show det.kmPerPlannedExtraHour
 
+          -- with sections, the flat rate isn't charged; apps that don't read the step fares get the first section's rate
           plannedPerKmRateCaption = show Tags.PLANNED_PER_KM_CHARGE
-          plannedPerKmRateItem = mkBreakupItem plannedPerKmRateCaption . mkValue $ show det.perKmRateOneWay
+          plannedPerKmRateItem = mkBreakupItem plannedPerKmRateCaption . mkValue $ show (maybe det.perKmRateOneWay ((.perKmRate) . NE.head) det.perKmRateSectionsOneWay)
 
           plannedPerKmRateRoundCaption = show Tags.PLANNED_PER_KM_CHARGE_ROUND_TRIP
-          plannedPerKmRateRoundItem = mkBreakupItem plannedPerKmRateRoundCaption . mkValue $ show det.perKmRateRoundTrip
+          plannedPerKmRateRoundItem = mkBreakupItem plannedPerKmRateRoundCaption . mkValue $ show (maybe det.perKmRateRoundTrip ((.perKmRate) . NE.head) det.perKmRateSectionsRoundTrip)
+
+          plannedPerKmStepFareItems = mkPerKmRateSectionStepFareItems (\sectionStart sectionEnd -> show $ Tags.PLANNED_PER_KM_STEP_FARE sectionStart sectionEnd) det.perKmRateSectionsOneWay
+          plannedPerKmRoundTripStepFareItems = mkPerKmRateSectionStepFareItems (\sectionStart sectionEnd -> show $ Tags.PLANNED_PER_KM_ROUND_TRIP_STEP_FARE sectionStart sectionEnd) det.perKmRateSectionsRoundTrip
 
           perDayMaxHourAllowanceCaption = show Tags.PER_DAY_MAX_HOUR_ALLOWANCE
           perDayMaxHourAllowanceItem = mkBreakupItem perDayMaxHourAllowanceCaption . mkValue $ show det.perDayMaxHourAllowance
@@ -837,8 +858,16 @@ mkFarePolicyBreakups mkValue mkBreakupItem mbDistance mbCancellationCharge mbTol
 
       [minFareItem, pickupChargeBreakup, perHourChargeItem, perExtraMinRateItem, perExtraHourRateItem, perExtraKmRateItem, includedKmPerHrItem, plannedPerKmRateItem, plannedPerKmRateRoundItem, perDayMaxHourAllowanceItem]
         <> catMaybes [perDayMaxAllowanceInMinutesItem, stateEntryPermitChargesItem]
+        <> plannedPerKmStepFareItems
+        <> plannedPerKmRoundTripStepFareItems
         <> (oldNightShiftChargeBreakups det.nightShiftCharge)
         <> (newNightShiftChargeBreakups det.nightShiftCharge)
+      where
+        -- one step fare per section, the way progressive sends EXTRA_PER_KM_STEP_FARE: the last section has no end
+        mkPerKmRateSectionStepFareItems mkStepFareCaption = maybe [] $ \sections -> do
+          let sortedSections = toList $ NE.sortBy (comparing (.startDistance)) sections
+              sectionEnds = map (Just . (.startDistance.getMeters)) (List.drop 1 sortedSections) <> [Nothing]
+          List.zipWith (\section sectionEnd -> mkBreakupItem (mkStepFareCaption section.startDistance.getMeters sectionEnd) (mkValue $ highPrecMoneyToText section.perKmRate)) sortedSections sectionEnds
 
     mkAdditionalProgressiveBreakups det = do
       let perExtraKmFareSections = NE.nubBy (\x y -> x.perExtraKmRate == y.perExtraKmRate) $ NE.sortBy (comparing (.startDistance)) det.perExtraKmRateSections

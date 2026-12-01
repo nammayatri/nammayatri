@@ -48,6 +48,9 @@ import re
 import signal
 import urllib.request
 import urllib.error
+import urllib.parse
+import http.client
+import socket
 
 try:
     import pty as _pty
@@ -150,15 +153,37 @@ sys.stdout.reconfigure(line_buffering=True)
 sys.stderr.reconfigure(line_buffering=True)
 
 
+def _redis_cluster_port():
+    """This workspace's Redis cluster entry node. On a devbox every stack gets
+    its own remapped ports (e.g. 30061 instead of 30001), so the base port
+    would hit nothing, or another workspace's Redis."""
+    return _svc_port("redis-cluster-n1", 30001)
+
+
+def _redis_single_port():
+    """This workspace's standalone Redis (base 6379, remapped on a devbox)."""
+    return _svc_port("redis", 6379)
+
+
+def _redis_cluster_node_ports():
+    """Every cluster node port of this workspace (redis-cluster-n1..nN)."""
+    try:
+        ports = _read_ports_table().get("ports", {})
+    except Exception:
+        ports = {}
+    nodes = sorted(v for k, v in ports.items() if k.startswith("redis-cluster-n"))
+    return nodes or [_redis_cluster_port()]
+
+
 def redis_cmd(*args):
     """Run a redis-cli command against the cluster, fallback to single-node."""
     cluster_cmd = ["redis-cli", "--cluster",
-                   "call", "localhost:30001"] + list(args)
+                   "call", f"localhost:{_redis_cluster_port()}"] + list(args)
     r = subprocess.run(cluster_cmd, capture_output=True, text=True, timeout=10)
     if r.returncode == 0:
         return True, r.stdout
     # fallback single-node
-    r2 = subprocess.run(["redis-cli"] + list(args),
+    r2 = subprocess.run(["redis-cli", "-p", str(_redis_single_port())] + list(args),
                         capture_output=True, text=True, timeout=10)
     return r2.returncode == 0, r2.stdout
 
@@ -557,31 +582,383 @@ def _apply_local_testing_data():
         conn.close()
 
 
+# Google service account (base64 of its JSON, the format driver FCM configs store) that
+# lets a devbox send real pushes. Kept on the devbox host only: never in git, the
+# config-sync zip (public) or the logs.
+DEVBOX_FCM_KEY_FILE = Path(os.environ.get(
+    "DEVBOX_FCM_SERVICE_ACCOUNT_FILE", "~/.config/devbox/fcm-service-account.b64")).expanduser()
+# The same for the rider app (customer notifications), whose Firebase project can differ.
+DEVBOX_FCM_RIDER_KEY_FILE = Path(os.environ.get(
+    "DEVBOX_FCM_RIDER_SERVICE_ACCOUNT_FILE", "~/.config/devbox/fcm-rider-service-account.b64")).expanduser()
+# Per-merchant keys, for apps whose Firebase project differs from the default one:
+#   <DEVBOX_FCM_KEY_DIR>/driver/<MERCHANT_SHORT_ID>.b64   (driver app, e.g. driver/LYNX_PARTNER.b64)
+#   <DEVBOX_FCM_KEY_DIR>/rider/<MERCHANT_SHORT_ID>.b64    (rider app,  e.g. rider/LYNX.b64)
+# A key sends only to its own Firebase project, so a merchant is chosen by its short_id (always
+# in the DB), not by the project in its FCM URL: config-sync rewrites FCM URLs to the local mock
+# (jp-beckn-dev and fleetx on master data, every project on prod / prod_international data) and
+# feature-migration 0013 drops the path, so the URL no longer says which project a merchant uses.
+# Merchants without a file get the legacy single-file key above (Namma Yatri, Bridge, Bharat
+# Taxi: all on that key's project), exactly as before.
+DEVBOX_FCM_KEY_DIR = Path(os.environ.get(
+    "DEVBOX_FCM_KEY_DIR", "~/.config/devbox/fcm")).expanduser()
+# File names are matched to merchant.short_id ignoring case; the name is a bound SQL
+# parameter, the check only keeps out names that cannot be a short_id.
+_MERCHANT_SHORT_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _devbox_fcm_project(key: str) -> str:
+    """project_id of a base64-encoded service account; ValueError if it is not a usable one
+    (FCM needs client_email and private_key to sign its access token). Error messages name
+    fields only, never values."""
+    try:
+        account = json.loads(base64.b64decode(key, validate=True))
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"not base64 of a JSON service account ({type(e).__name__})") from None
+    if not isinstance(account, dict) or account.get("type") != "service_account":
+        raise ValueError("not a Google service account (type is not service_account)")
+    missing = [f for f in ("project_id", "client_email", "private_key") if not account.get(f)]
+    if missing:
+        raise ValueError(f"service account is missing {', '.join(missing)}")
+    return account["project_id"]
+
+
+def _read_devbox_fcm_key(key_file: Path) -> tuple[str, str]:
+    """(key, project_id) from a service account key file. All whitespace is dropped, so
+    files written by `base64` (which wraps lines at 76 characters) are accepted.
+    Raises OSError / ValueError."""
+    key = "".join(key_file.read_text().split())
+    return key, _devbox_fcm_project(key)
+
+
+def _fcm_url(project: str) -> str:
+    return f"https://fcm.googleapis.com/v1/projects/{project}/messages:send/"
+
+
+def _fcm_token_prefix(project: str) -> str:
+    return f"devbox-fcm-{project}"
+
+
+def _collect_devbox_fcm_keys(side: str):
+    """Keys for one app ("driver" or "rider"), as (default, merchant_keys, notes, error).
+
+    default is (key, project) from the legacy single file of that side, or None when the host
+    has none. merchant_keys maps a file's short_id to (key, project), one per
+    <DEVBOX_FCM_KEY_DIR>/<side>/<SHORT_ID>.b64. A per-merchant file that cannot be read is
+    skipped with a note (one app's bad file must not stop the others). error is set when the
+    legacy file is present but unusable, which fails the sync as before. Notes and errors name
+    files and fields only, never a key value."""
+    legacy = DEVBOX_FCM_KEY_FILE if side == "driver" else DEVBOX_FCM_RIDER_KEY_FILE
+    notes, default, error = [], None, None
+    if legacy.is_file():
+        try:
+            default = _read_devbox_fcm_key(legacy)
+        except (OSError, ValueError) as e:
+            error = f"[devbox-fcm] ERROR {legacy}: {e}; FCM not changed"
+            return None, {}, [error], error
+    merchant_keys = {}
+    side_dir = DEVBOX_FCM_KEY_DIR / side
+    for f in sorted(side_dir.glob("*.b64")) if side_dir.is_dir() else []:
+        if not _MERCHANT_SHORT_ID_RE.match(f.stem):
+            notes.append(f"[devbox-fcm] skipping {side}/{f.name}: name must be a merchant short_id")
+            continue
+        try:
+            merchant_keys[f.stem] = _read_devbox_fcm_key(f)
+        except (OSError, ValueError) as e:
+            notes.append(f"[devbox-fcm] skipping {side}/{f.name}: {e}")
+    return default, merchant_keys, notes, error
+
+
+def _set_fcm(cur, schema: str, table: str, key: str, project: str, short_id=None) -> int:
+    """Write one key (and the URL of its own project) to the FCM rows of one table: every row,
+    or only the rows of the merchant whose short_id matches (ignoring case). Returns rowcount.
+
+    The token cache prefix is set from the project too. The apps cache the Google access token
+    in Redis under <fcmTokenKeyPrefix>:mobility:fcm_token, and many merchants share one prefix
+    (ardu-bpp, NAMMA_YATRI, ...). With different keys, a merchant would reuse another project's
+    cached token and Firebase would reject every push (403). One prefix per project keeps one
+    token per project, and a fresh name means no token cached before the sync is reused."""
+    params = {"url": _fcm_url(project), "key": key, "prefix": _fcm_token_prefix(project)}
+    if table == "merchant_service_config":
+        sql = (f"UPDATE {schema}.merchant_service_config"
+               " SET config_json = (config_json::jsonb"
+               "   || jsonb_build_object('fcmUrl', %(url)s, 'fcmServiceAccount', %(key)s,"
+               "                         'fcmTokenKeyPrefix', %(prefix)s))::json")
+        where = ["service_name = 'Notification_FCM'"]
+    else:
+        sql = (f"UPDATE {schema}.transporter_config"
+               " SET fcm_url = %(url)s, fcm_service_account = %(key)s, fcm_token_key_prefix = %(prefix)s")
+        where = []
+    if short_id is not None:
+        where.append(f"merchant_id IN (SELECT id FROM {schema}.merchant"
+                     " WHERE upper(short_id) = upper(%(short_id)s))")
+        params["short_id"] = short_id
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    cur.execute(sql, params)
+    return cur.rowcount
+
+
+# Where each app reads FCM: driver-app from merchant_service_config (ride requests) and
+# transporter_config (other notifications); rider-app from merchant_service_config only.
+_FCM_TABLES = {
+    "driver": ("atlas_driver_offer_bpp", ("merchant_service_config", "transporter_config")),
+    "rider": ("atlas_app", ("merchant_service_config",)),
+}
+
+
+def _apply_devbox_fcm():
+    """Point driver and rider FCM at real Firebase when the devbox host has key files: each
+    app's legacy key on all its FCM rows (as before), then each per-merchant key on that
+    merchant's rows only. Every row's URL is built from the project inside the key it gets,
+    so URL and key always match. All keys are read and checked first, then everything is
+    written in one transaction: an unusable legacy file or a DB error changes nothing, and
+    re-running gives the same result. Must run before the apps restart.
+    Returns (ok, log lines, error); nothing returned ever includes a key."""
+    lines, keys = [], {}
+    for side in _FCM_TABLES:
+        default, merchant_keys, notes, error = _collect_devbox_fcm_keys(side)
+        lines += notes
+        if error:
+            return False, lines, error
+        keys[side] = (default, merchant_keys)
+    if not any(d or m for d, m in keys.values()):
+        return True, lines + ["[devbox-fcm] no key files; FCM stays on the mock"], None
+    summaries = []
+    conn = None
+    try:
+        conn = get_conn()
+        with conn, conn.cursor() as cur:
+            for side, (default, merchant_keys) in keys.items():
+                schema, tables = _FCM_TABLES[side]
+                applied, unknown = [], []
+                if default is not None:
+                    key, project = default
+                    counts = [_set_fcm(cur, schema, t, key, project) for t in tables]
+                    applied.append(f"default {project} ({'/'.join(map(str, counts))} rows)")
+                for short_id, (key, project) in merchant_keys.items():
+                    counts = [_set_fcm(cur, schema, t, key, project, short_id) for t in tables]
+                    if sum(counts) == 0:
+                        unknown.append(short_id)
+                    else:
+                        applied.append(f"{short_id} -> {project} ({'/'.join(map(str, counts))} rows)")
+                msg = f"[devbox-fcm] {side} FCM -> " + (", ".join(applied) if applied else "nothing to change")
+                if unknown:
+                    msg += f"; WARNING no merchant with short_id: {', '.join(unknown)} (file name must be the short_id)"
+                summaries.append(msg)
+    except Exception as e:
+        error = f"[devbox-fcm] ERROR updating FCM config ({type(e).__name__}); nothing changed"
+        return False, lines + [error], error
+    finally:
+        if conn is not None:
+            conn.close()
+    return True, lines + summaries, None
+
+
+PC_SOCKET_PATH = os.environ.get("PC_SOCKET_PATH") or str(PROJECT_ROOT / "data" / "process-compose.sock")
+PC_ACTIONS = {"start": ("POST", "/process/start/{}"), "stop": ("PATCH", "/process/stop/{}"), "restart": ("POST", "/process/restart/{}")}
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, socket_path, timeout=10):
+        super().__init__("localhost", timeout=timeout)
+        self._socket_path = socket_path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self._socket_path)
+
+
+def _pc_request(method, path, timeout=10):
+    if not os.path.exists(PC_SOCKET_PATH):
+        return 503, {"error": f"process-compose API socket not found at {PC_SOCKET_PATH}; start the stack with the API server enabled"}
+    conn = _UnixHTTPConnection(PC_SOCKET_PATH, timeout=timeout)
+    try:
+        conn.request(method, path, headers={"Accept": "application/json"})
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", "replace")
+        try:
+            body = json.loads(raw) if raw else {}
+        except ValueError:
+            body = {"raw": raw}
+        return resp.status, body
+    except OSError as e:
+        return 503, {"error": f"process-compose API unreachable: {e}"}
+    finally:
+        conn.close()
+
+
+def _pc_service_view(p):
+    return {
+        "name": p.get("name"),
+        "namespace": p.get("namespace"),
+        "status": p.get("status"),
+        "isReady": p.get("is_ready"),
+        "pid": p.get("pid"),
+        "restarts": p.get("restarts"),
+        "exitCode": p.get("exit_code"),
+        "age": p.get("age"),
+        "isRunning": p.get("is_running"),
+    }
+
+
+def pc_list_services():
+    status, body = _pc_request("GET", "/processes")
+    if status != 200:
+        return status, body
+    procs = body.get("data", body) if isinstance(body, dict) else body
+    services = sorted((_pc_service_view(p) for p in (procs or [])), key=lambda s: s["name"] or "")
+    return 200, {"socket": PC_SOCKET_PATH, "count": len(services), "services": services}
+
+
+def pc_get_service(name):
+    status, body = _pc_request("GET", f"/process/{urllib.parse.quote(name)}")
+    if status != 200:
+        return status, body
+    return 200, _pc_service_view(body)
+
+
+def pc_service_action(name, action):
+    if action not in PC_ACTIONS:
+        return 400, {"error": f"unknown action '{action}'", "actions": list(PC_ACTIONS)}
+    method, tmpl = PC_ACTIONS[action]
+    status, body = _pc_request(method, tmpl.format(urllib.parse.quote(name)), timeout=60)
+    if action == "stop" and status in (404, 405):
+        status, body = _pc_request("POST", tmpl.format(urllib.parse.quote(name)), timeout=60)
+    return status, {"service": name, "action": action, "ok": 200 <= status < 300, "response": body}
+
+
+def _pc_wait_ready(name, timeout):
+    """Poll process-compose until `name` reports Ready. True if it did."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        status, svc = pc_get_service(name)
+        if status == 200 and svc.get("isReady") == "Ready":
+            return True
+        time.sleep(3)
+    return False
+
+
 def _restart_haskell_services():
     """Kill rider/driver/mock-registry so process-compose restarts them and they
-    re-read boot-time config from the freshly-synced DB."""
-    proj = str(PROJECT_ROOT)
-    for exe in ("rider-app-exe", "dynamic-offer-driver-app-exe"):
+    re-read boot-time config from the freshly-synced DB (e.g. rider-app builds
+    its Beckn signing HTTP managers from the merchant table only at startup —
+    without a restart, search fails with HttpManagerNotFound).
+
+    Preferred: process-compose's own API (restart by service name). Fallback,
+    when the socket is missing or a restart call fails: each app is found by
+    the port THIS workspace resolved for it, and only the process LISTENING
+    there is killed — not its .cabal-wrapped launcher, and not another
+    workspace's or a CI runner's app on the same machine. The driver app
+    listens on dynamic-offer-driver-app-internal; dynamic-offer-driver-app is
+    the driver-proxy (Caddy) in front of it, which must stay up."""
+    if os.path.exists(PC_SOCKET_PATH):
+        # One at a time, waiting for each to be Ready before the next.
+        # driver-app depends on rider-app being healthy (nammayatri.nix
+        # cabalExecutables chain), so restarting both back to back left
+        # driver-app stopped and never started again.
+        results = []
+        for name, timeout in (("mock-registry", 180),
+                              ("rider-app-exe", 300),
+                              ("dynamic-offer-driver-app-exe", 300)):
+            status, body = pc_service_action(name, "restart")
+            results.append((status, body))
+            if not (200 <= status < 300):
+                break
+            if not _pc_wait_ready(name, timeout):
+                # Safety net: stopped but not started -> start it once.
+                print(f"  \033[96m[config-sync]\033[0m {name} not Ready after {timeout}s, starting it")
+                pc_service_action(name, "start")
+                _pc_wait_ready(name, 120)
+        if all(200 <= status < 300 for status, _ in results):
+            for _, body in results:
+                print(f"  \033[96m[config-sync]\033[0m restarted {body['service']} via process-compose API")
+            return
+    for name, default in (("rider-app", 8013),
+                          ("dynamic-offer-driver-app-internal", 8116),
+                          ("mock-registry", 8020)):
+        port = _svc_port(name, default)
         try:
-            r = subprocess.run(["pgrep", "-f", f"{proj}.*{exe}"],
+            r = subprocess.run(["lsof", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"],
                                capture_output=True, text=True, timeout=5)
-            for pid in r.stdout.strip().splitlines()[:1]:
-                if pid:
-                    subprocess.run(["kill", pid], timeout=5)
-                    print(f"  \033[96m[config-sync]\033[0m killed {exe} (PID {pid}) — process-compose will restart")
-        except Exception as e:
-            print(f"  \033[96m[config-sync]\033[0m restart {exe} failed: {e}")
-    mock_port = _svc_port("mock-registry", 8020)
-    try:
-        r = subprocess.run(["lsof", "-ti", f":{mock_port}"],
-                           capture_output=True, text=True, timeout=5)
-        for pid in r.stdout.strip().splitlines()[:1]:
-            if pid:
+            pids = r.stdout.split()
+            if not pids:
+                print(f"  \033[96m[config-sync]\033[0m {name}: nothing listening on port {port}, not restarted")
+            for pid in pids:
                 subprocess.run(["kill", pid], timeout=5)
-                print(f"  \033[96m[config-sync]\033[0m killed mock-registry (PID {pid}, port {mock_port})")
-    except Exception as e:
-        print(f"  \033[96m[config-sync]\033[0m restart mock-registry failed: {e}")
+                print(f"  \033[96m[config-sync]\033[0m killed {name} (PID {pid}, port {port}) — process-compose will restart")
+        except Exception as e:
+            print(f"  \033[96m[config-sync]\033[0m restart {name} failed: {e}")
     time.sleep(3)
+
+
+# Redis keys that hold copies of DB config. ConfigPilot keeps a hash per config
+# type (e.g. dynamic-offer-driver-app:ConfigPilot:MerchantServiceConfigDriver,
+# TTL ~4h) and CachedQueries keys cache single rows. If an app cached a value
+# before config-sync / local-testing-data rewrote the DB, a restart alone keeps
+# serving the stale copy. Only these patterns are deleted: a FLUSHALL would
+# also drop KV-mode rows that the drainer has not written to Postgres yet.
+_CONFIG_CACHE_PATTERNS = ("*ConfigPilot:*", "*CachedQueries:*", "CacheHash:*")
+
+
+def _redis_quote(key):
+    """Quote a key for redis-cli's stdin parser (keys may contain spaces)."""
+    return '"' + key.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _clear_config_caches_on_port(port, cluster):
+    """Scan + DEL the config cache keys on one Redis port.
+    Returns (ok, deleted). ok=False if any scan/DEL timed out, raised,
+    or exited non-zero."""
+    base = ["redis-cli", "-h", "localhost", "-p", str(port)]
+    keys = set()
+    for pattern in _CONFIG_CACHE_PATTERNS:
+        try:
+            r = subprocess.run(base + ["--scan", "--pattern", pattern],
+                               capture_output=True, text=True, timeout=30)
+        except Exception as e:
+            print(f"  \033[96m[config-sync]\033[0m redis :{port} scan failed: {e}")
+            return False, 0
+        if r.returncode != 0:
+            print(f"  \033[96m[config-sync]\033[0m redis :{port} scan exited {r.returncode}: {r.stderr.strip()}")
+            return False, 0
+        keys.update(k for k in r.stdout.splitlines() if k)
+    if not keys:
+        return True, 0
+    # -c follows MOVED redirects (a node can list keys it only replicates).
+    cmds = "".join(f"DEL {_redis_quote(k)}\n" for k in keys)
+    try:
+        r = subprocess.run(base[:1] + (["-c"] if cluster else []) + base[1:],
+                           input=cmds, capture_output=True, text=True, timeout=60)
+    except Exception as e:
+        print(f"  \033[96m[config-sync]\033[0m redis :{port} DEL failed: {e}")
+        return False, 0
+    if r.returncode != 0:
+        print(f"  \033[96m[config-sync]\033[0m redis :{port} DEL exited {r.returncode}: {r.stderr.strip()}")
+        return False, 0
+    return True, sum(int(x) for x in r.stdout.split() if x.isdigit())
+
+
+def _clear_config_caches():
+    """Delete cached config keys from this workspace's Redis (every cluster
+    node, plus the standalone instance). Retries a failed port once.
+    Returns (deleted, failed_ports)."""
+    targets = [(p, True) for p in _redis_cluster_node_ports()]
+    targets.append((_redis_single_port(), False))
+    total, failed = 0, []
+    for port, cluster in targets:
+        for attempt in (1, 2):
+            ok, n = _clear_config_caches_on_port(port, cluster)
+            if ok:
+                total += n
+                break
+            if attempt == 1:
+                time.sleep(2)  # give Redis a moment, then retry
+        else:
+            failed.append(port)  # both attempts failed
+    print(f"  \033[96m[config-sync]\033[0m cleared {total} cached config keys from Redis"
+          + (f"; FAILED on ports {failed}" if failed else ""))
+    return total, failed
 
 
 def run_config_sync(from_env: str, restart_services: bool = True, force_fetch: bool = False,
@@ -690,8 +1067,32 @@ def run_config_sync(from_env: str, restart_services: bool = True, force_fetch: b
                 _config_sync_state["error"] = f"feature-migrations exited with {rc}"
             return
 
-        # Step 4: restart so haskell services see the new config.
+        # Step 3b: real FCM (driver, rider) when the devbox host has key files (before the restart).
+        # The legacy single file of each app is the default key; per-merchant files under
+        # DEVBOX_FCM_KEY_DIR/{driver,rider}/<SHORT_ID>.b64 override it for their merchant.
+        # No key file is fine (FCM stays on the mock); an unusable legacy file or a failed
+        # update fails the sync and changes nothing, like the steps above.
+        ok, msgs, error = _apply_devbox_fcm()
+        for m in msgs:
+            _append_log(m)
+        if not ok:
+            with _config_sync_lock:
+                _config_sync_state["error"] = error
+            return
+
+        # Step 4: restart so haskell services see the new config. Clear the
+        # Redis config caches first, otherwise the restarted apps can keep
+        # reading values cached before the sync (ConfigPilot TTL is hours).
         if restart_services:
+            n, failed = _clear_config_caches()
+            if failed:
+                msg = (f"could not clear config caches on Redis port(s) {failed}; "
+                       "not restarting services (they would read stale config). Re-run the sync.")
+                _append_log(f"ERROR: {msg}")
+                with _config_sync_lock:
+                    _config_sync_state["error"] = msg
+                return
+            _append_log(f"Cleared {n} cached config keys from Redis.")
             _restart_haskell_services()
             _append_log("Restarted rider/driver/mock-registry to pick up synced config.")
 
@@ -1852,233 +2253,6 @@ def query(sql, params=()):
         return {"error": str(e)}
 
 
-# ── /api/db/{update,select} helpers ──────────────────────────────────────────
-# Narrow setup/diagnostic surface for integration tests. See allow_list.py for
-# which tables/columns are addressable. Hard rules enforced below:
-#   - /api/db/update WHERE is exactly one column = the table's PK.
-#   - Affected rows must be <= 1.
-#   - After a successful UPDATE the cache key
-#     `{tableCamel}_{pkCol}_{value}{shard-N}` is DEL'd from cluster Redis.
-#   - /api/db/select is read-only; tests must NOT use it for assertions.
-# Bearer-token auth via TEST_CONTEXT_API_TOKEN env (optional; unset = dev-open).
-
-import allow_list as _tca_allow_list
-
-_TCA_AUTH_TOKEN = os.environ.get("TEST_CONTEXT_API_TOKEN")
-_TCA_KV_SHARDS = int(os.environ.get("KV_SHARDS", "128"))
-_TCA_SELECT_CAP = 200
-_TCA_VALID_IDENT = re.compile(r"^[a-zA-Z][a-zA-Z0-9]*$")
-_TCA_CAMEL_BOUNDARY = re.compile(r"(?<!^)(?=[A-Z])")
-
-
-def _tca_camel_to_snake(name):
-    return _TCA_CAMEL_BOUNDARY.sub("_", name).lower()
-
-
-def _tca_valid_ident(name):
-    return isinstance(name, str) and bool(_TCA_VALID_IDENT.match(name))
-
-
-def _tca_kv_keys_for_all_shards(table_camel, pk_col_camel, pk_value):
-    """All possible cache keys for this PK across shards 0..KV_SHARDS-1."""
-    base = f"{table_camel}_{pk_col_camel}_{pk_value}"
-    return [f"{base}{{shard-{n}}}" for n in range(_TCA_KV_SHARDS)]
-
-
-def _tca_del_kv_key_all_shards(table_camel, pk_col_camel, pk_value):
-    """DEL the PK-keyed KV entry across every possible shard suffix.
-
-    The Haskell side computes shard = f(uuid) % KV_SHARDS where f is opaque
-    here; rather than try to mirror that math, issue DEL for every shard
-    variant via a single pipelined redis-cli session. Cluster redirects are
-    followed by -c. Returns total keys deleted.
-    """
-    keys = _tca_kv_keys_for_all_shards(table_camel, pk_col_camel, pk_value)
-    cmds = "".join(f"DEL {k}\n" for k in keys)
-    r = subprocess.run(
-        ["redis-cli", "-c", "-h", "localhost", "-p", "30001"],
-        input=cmds, capture_output=True, text=True, timeout=15,
-    )
-    if r.returncode != 0:
-        raise RuntimeError(f"redis-cli DEL pipeline failed: {r.stderr.strip()}")
-    total = 0
-    for line in r.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("(integer)"):
-            try:
-                total += int(line.split()[-1])
-            except ValueError:
-                pass
-        else:
-            try:
-                total += int(line)
-            except ValueError:
-                pass
-    return total
-
-
-def _tca_auth_ok(handler):
-    if not _TCA_AUTH_TOKEN:
-        return True
-    return handler.headers.get("Authorization", "") == f"Bearer {_TCA_AUTH_TOKEN}"
-
-
-def _tca_db_update(body):
-    from psycopg2 import sql as psql
-
-    table = body.get("table")
-    pk = body.get("primaryKey") or {}
-    set_map = body.get("set") or {}
-
-    if not isinstance(table, str):
-        return {"error": "table is required"}, 400
-    spec = _tca_allow_list.get(table)
-    if spec is None:
-        return {"error": f"table not allow-listed: {table}"}, 400
-
-    pk_col = pk.get("column")
-    pk_val = pk.get("value")
-    if pk_col != spec["pk"]:
-        return {"error": f"primaryKey.column must be {spec['pk']!r} for table {table!r}"}, 400
-    if not isinstance(pk_val, str) or not pk_val:
-        return {"error": "primaryKey.value is required (string)"}, 400
-
-    if not isinstance(set_map, dict) or not set_map:
-        return {"error": "set must be a non-empty object"}, 400
-    for col in set_map.keys():
-        if not _tca_valid_ident(col):
-            return {"error": f"invalid identifier: {col!r}"}, 400
-        if not _tca_allow_list.is_updatable(spec, col):
-            return {"error": f"column not updatable for {table!r}: {col}"}, 400
-
-    pg_table = spec.get("pg_table") or _tca_camel_to_snake(table)
-    set_parts = [
-        psql.SQL("{} = {}").format(psql.Identifier(_tca_camel_to_snake(c)), psql.Placeholder())
-        for c in set_map.keys()
-    ]
-    params = list(set_map.values()) + [pk_val]
-    sql_q = psql.SQL("UPDATE {sch}.{tbl} SET {sets} WHERE {pkc} = {ph}").format(
-        sch=psql.Identifier(spec["schema"]),
-        tbl=psql.Identifier(pg_table),
-        sets=psql.SQL(", ").join(set_parts),
-        pkc=psql.Identifier(_tca_camel_to_snake(pk_col)),
-        ph=psql.Placeholder(),
-    )
-
-    try:
-        conn = get_conn()
-        conn.autocommit = True
-        cur = conn.cursor()
-        cur.execute(sql_q, params)
-        rowcount = cur.rowcount
-        cur.close()
-        conn.close()
-    except Exception as e:
-        return {"error": f"db error: {e}"}, 500
-
-    if rowcount > 1:
-        return {"error": "update affected more than one row; refusing"}, 500
-
-    cache_deleted = None
-    cache_key_prefix = None
-    if rowcount == 1:
-        kv_table = spec.get("kv_table_name") or table
-        cache_key_prefix = f"{kv_table}_{pk_col}_{pk_val}{{shard-*}}"
-        try:
-            cache_deleted = _tca_del_kv_key_all_shards(kv_table, pk_col, pk_val)
-        except Exception as e:
-            return {
-                "updated": rowcount,
-                "cacheKeyPattern": cache_key_prefix,
-                "cacheDeleteError": f"failed to clear cache key: {e}",
-            }, 500
-
-    return {
-        "updated": rowcount,
-        "cacheKeyPattern": cache_key_prefix,
-        "cacheDeleted": cache_deleted,
-    }, 200
-
-
-def _tca_db_select(body):
-    from psycopg2 import sql as psql
-
-    table = body.get("table")
-    spec = _tca_allow_list.get(table) if isinstance(table, str) else None
-    if spec is None:
-        return {"error": f"table not allow-listed: {table}"}, 400
-
-    cols = body.get("columns")
-    if cols is None:
-        cols = ["*"]
-    if not isinstance(cols, list) or not cols:
-        return {"error": "columns must be a non-empty array"}, 400
-    if cols != ["*"]:
-        for c in cols:
-            if not _tca_valid_ident(c):
-                return {"error": f"invalid identifier: {c!r}"}, 400
-            if not _tca_allow_list.is_selectable(spec, c):
-                return {"error": f"column not selectable for {table!r}: {c}"}, 400
-
-    pk_block = body.get("primaryKey")
-    where_block = body.get("where")
-    if (pk_block is None) == (where_block is None):
-        return {"error": "exactly one of primaryKey or where is required"}, 400
-
-    if pk_block is not None:
-        pk_col = pk_block.get("column")
-        pk_val = pk_block.get("value")
-        if pk_col != spec["pk"]:
-            return {"error": f"primaryKey.column must be {spec['pk']!r}"}, 400
-        if not isinstance(pk_val, str) or not pk_val:
-            return {"error": "primaryKey.value is required"}, 400
-        filter_col, filter_val, limit = pk_col, pk_val, 1
-    else:
-        filter_col = where_block.get("column")
-        filter_val = where_block.get("value")
-        if not _tca_valid_ident(filter_col):
-            return {"error": "where.column required (valid identifier)"}, 400
-        if not _tca_allow_list.is_filter_column(spec, filter_col):
-            return {"error": f"column not filterable for {table!r}: {filter_col}"}, 400
-        limit = body.get("limit")
-        if not isinstance(limit, int) or limit <= 0:
-            return {"error": "limit (positive int) required for where-mode"}, 400
-        if limit > _TCA_SELECT_CAP:
-            return {"error": f"limit exceeds cap {_TCA_SELECT_CAP}"}, 400
-
-    pg_table = spec.get("pg_table") or _tca_camel_to_snake(table)
-    if cols == ["*"]:
-        select_sql = psql.SQL("*")
-    else:
-        select_sql = psql.SQL(", ").join(
-            psql.SQL("{} AS {}").format(
-                psql.Identifier(_tca_camel_to_snake(c)), psql.Identifier(c)
-            )
-            for c in cols
-        )
-    sql_q = psql.SQL("SELECT {cols} FROM {sch}.{tbl} WHERE {fc} = {ph} LIMIT {lim}").format(
-        cols=select_sql,
-        sch=psql.Identifier(spec["schema"]),
-        tbl=psql.Identifier(pg_table),
-        fc=psql.Identifier(_tca_camel_to_snake(filter_col)),
-        ph=psql.Placeholder(),
-        lim=psql.Literal(limit),
-    )
-
-    try:
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute(sql_q, [filter_val])
-        col_names = [d[0] for d in cur.description] if cur.description else []
-        rows = [dict(zip(col_names, r)) for r in cur.fetchall()]
-        cur.close()
-        conn.close()
-    except Exception as e:
-        return {"error": f"db error: {e}"}, 500
-
-    return {"rows": rows, "count": len(rows)}, 200
-
-
 def get_merchants():
     riders = query("""
         SELECT m.id, m.short_id, m.name, m.online_payment,
@@ -2500,26 +2674,23 @@ def get_finance_earnings(schema, counterparty_id=None):
         "TollCharges": "Toll Charges",
         "ParkingCharges": "Parking Charges",
         "Topup": "Wallet Top-up",
-        "GSTOnline": "GST (Online)",
-        "GSTCash": "GST (Cash)",
-        "VATOnline": "VAT (Online)",
-        "VATCash": "VAT (Cash)",
-        "TDSDeductionOnline": "TDS (Online)",
-        "TDSDeductionCash": "TDS (Cash)",
+        "RideGST": "GST",
+        "RideVAT": "VAT",
+        "TDSDeduction": "TDS",
         "TDSDeductionCancellation": "TDS (Cancellation)",
         "Payout": "Withdrawal",
         "AirportCashRecharge": "Airport cash recharge (booth)",
         "AirportEntryFee": "Airport Entry Fee",
         "AirportEntryFeeGST": "Airport Entry Fee GST",
-        "CommissionOnline": "Platform Commission (Online)",
-        "CommissionCash": "Platform Commission (Cash)",
+        "Commission": "Platform Commission",
+        "CommissionGST": "Platform Commission GST",
+        "CommissionVAT": "Platform Commission VAT",
         "DriverCancellationCharges": "Driver Cancellation Charges",
         "CustomerCancellationCharges": "Customer Cancellation Charges",
         "CustomerCancellationGST": "Customer Cancellation GST",
         "WalletIncentive": "Incentive",
         "D2DReferral": "Referral Bonus",
-        "DiscountsOnline": "Discounts (Online)",
-        "DiscountsCash": "Discounts (Cash)",
+        "Discounts": "Discounts",
         "RideVatOnDiscount": "VAT on Discount",
         "VATAbsorbedOnDiscount": "VAT Absorbed on Discount",
         "VATInput": "VAT Input",
@@ -3601,6 +3772,21 @@ class ContextHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return True
 
+        if method == "GET" and path == "/api/services":
+            status, body = pc_list_services()
+            self._send_json(body, status)
+            return True
+
+        m_svc = re.fullmatch(r"/api/services/([^/]+)(?:/(start|stop|restart))?", path)
+        if m_svc and method == "GET" and not m_svc.group(2):
+            status, body = pc_get_service(urllib.parse.unquote(m_svc.group(1)))
+            self._send_json(body, status)
+            return True
+        if m_svc and method == "POST" and m_svc.group(2):
+            status, body = pc_service_action(urllib.parse.unquote(m_svc.group(1)), m_svc.group(2))
+            self._send_json(body, status)
+            return True
+
         if method == "GET" and path == "/api/config-sync/envs":
             self._send_json({
                 "envs": list(CONFIG_SYNC_ENVS),
@@ -4558,7 +4744,7 @@ class ContextHandler(BaseHTTPRequestHandler):
                 # metro-log, etc.) with UnboundLocalError.
                 result = subprocess.run(
                     ["redis-cli", "--cluster", "call",
-                        "localhost:30001", "flushall"],
+                        f"localhost:{_redis_cluster_port()}", "flushall"],
                     capture_output=True, text=True, timeout=10
                 )
                 if result.returncode == 0:
@@ -4567,7 +4753,7 @@ class ContextHandler(BaseHTTPRequestHandler):
                 else:
                     # Fallback to single-node flush (non-cluster local setup)
                     result2 = subprocess.run(
-                        ["redis-cli", "-p", "6379", "flushall"],
+                        ["redis-cli", "-p", str(_redis_single_port()), "flushall"],
                         capture_output=True, text=True, timeout=10
                     )
                     if result2.returncode == 0:
@@ -4668,21 +4854,9 @@ class ContextHandler(BaseHTTPRequestHandler):
             self._send_json({"cleared": True})
             return True
 
-        if method == "POST" and path in ("/api/db/update", "/api/db/select"):
-            if not _tca_auth_ok(self):
-                self._send_json({"error": "unauthorized"}, 401)
-                return True
-            body = self._read_json_body() or {}
-            payload, status = (
-                _tca_db_update(body) if path.endswith("/update") else _tca_db_select(body)
-            )
-            self._send_json(payload, status)
-            return True
-
         # GET API endpoints (POST also allowed for metrics/push and webhook)
         _post_allowed = {
             "/api/metrics/push", "/api/webhook/run-all", "/metrics/push", "/webhook/run-all",
-            "/api/db/update", "/api/db/select",
             "/api/integration-tests/seed-toll-dashboard",
             "/api/local-testing-data/reapply",
         }

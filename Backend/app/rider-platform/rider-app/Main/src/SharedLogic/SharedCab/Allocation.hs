@@ -42,6 +42,7 @@ import qualified SharedLogic.SharedCab.RouteSnapshot as RouteSnapshot
 import SharedLogic.SharedCab.Schedule (withCityTickLease)
 import qualified SharedLogic.SharedCab.Seats as Seats
 import SharedLogic.SharedCab.SessionState (Session, SessionStatus (ACTIVE))
+import qualified SharedLogic.SharedCab.SessionState as Fields
 import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 
 cityLiveBookings ::
@@ -80,10 +81,16 @@ releaseSharedCabAllocation cfg bookingId expectedPlate outcome = do
   pure (isJust closed)
 
 -- | Rider skip: the plate joins the skipped set, and the rider's own skip is counted against the search, in the same booking-lock hold, so no claim can re-offer it first.
+-- A skip by the rider's choice (not "it arrived full") also lands in the rider-skipped key, which FALLBACK releases only after riderSkipTtlSec.
 skipSharedCabAllocation :: AllocFlow m r => Config.SharedCabTunables -> Id DFTB.FRFSTicketBooking -> Text -> Text -> SkipReason -> m Bool
 skipSharedCabAllocation cfg bookingId searchId plate reason = do
   let outcome = RiderSkipped reason
-  closed <- closeAllocation cfg bookingId plate outcome (addSkipped (allocKeyTtl cfg) bookingId plate >> when (usesRiderSkip reason) (recordRiderAction cfg.skipCancelCountTtlSec RiderSkip searchId))
+  closed <- closeAllocation cfg bookingId plate outcome $ do
+    addSkipped (allocKeyTtl cfg) bookingId plate
+    when (usesRiderSkip reason) $ do
+      now <- getCurrentTime
+      addRiderSkipped cfg.riderSkipTtlSec now bookingId plate
+      recordRiderAction cfg.skipCancelCountTtlSec RiderSkip searchId
   whenJust closed (triggerSharedCabAllocation . (.closedCity))
   pure (isJust closed)
 
@@ -154,7 +161,7 @@ readCity cityId = do
   live <- cityLiveBookings cityId
   let routes = nub [(route, lb.booking.integratedBppConfigId) | lb <- live, isFinding lb || isJust (allocatedPlate lb), Just route <- [lb.booking.routeCode]]
   positionsByRoute <- fmap catMaybes . forM (nubOn fst routes) $ \(routeCode, integratedBppConfigId) ->
-    try ((,) <$> readRoutePositions routeCode <*> Seats.routeStopRows integratedBppConfigId routeCode) >>= \case
+    try ((,) <$> readRoutePositions integratedBppConfigId routeCode <*> Seats.routeStopRows integratedBppConfigId routeCode) >>= \case
       -- Known limitation: a gps outage is not told apart from every cab being silent. A failed read skips the route, which is
       -- fail-safe: no allocation from stale data, no stand timer cleared.
       Left (e :: SomeException) -> Nothing <$ logError ("shared-cab tick: position read failed for route " <> routeCode <> ": " <> show e)
@@ -183,7 +190,7 @@ claimFindings cityId cfg now live positionsByRoute = do
       let sessions = map (.session) snapshot
       flip (eachIsolated (withTryCatch "sharedCabClaim") failed) bookings $ \booking -> do
         attempts <- readAttempts booking.bookingId
-        skipped <- skippedWhileFinding cfg now attempts booking.findingSince <$> readSkipped booking.bookingId
+        skipped <- skippedWhileFinding cfg now attempts booking.findingSince <$> readRiderSkipped cfg.riderSkipTtlSec now booking.bookingId <*> readSkipped booking.bookingId
         let freeFor s = fromMaybe 0 $ do
               cab <- find ((== s.vehicleNumber) . (.session.vehicleNumber)) snapshot
               range <- Seats.bookingRange cab.seats booking.boardStopCode booking.dropStopCode

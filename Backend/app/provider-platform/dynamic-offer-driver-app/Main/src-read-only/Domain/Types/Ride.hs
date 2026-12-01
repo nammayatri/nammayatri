@@ -3,6 +3,7 @@
 
 module Domain.Types.Ride where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax
 import Data.Aeson
 import qualified Domain.Types.Booking
 import qualified Domain.Types.CancellationReason
@@ -38,8 +39,9 @@ data Ride = Ride
     bookingId :: Kernel.Types.Id.Id Domain.Types.Booking.Booking,
     cancellationAdditionalInfo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     cancellationChargesOnCancel :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
-    cancellationCommission :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     cancellationConsequenceRowIdIfCancelled :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cancellationDuesCommission :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    cancellationDuesCommissionTaxBreakup :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxBreakup,
     cancellationFaultRule :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     cancellationFaultVerdict :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     cancellationFeeIfCancelled :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
@@ -53,6 +55,9 @@ data Ride = Ride
     clientId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     clientSdkVersion :: Kernel.Prelude.Maybe Kernel.Types.Version.Version,
     cloudType :: Kernel.Prelude.Maybe Kernel.Types.Version.CloudType,
+    collectedChargeableDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
+    collectedFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    collectedFareAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     commission :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     createdAt :: Kernel.Prelude.UTCTime,
     currency :: Kernel.Types.Common.Currency,
@@ -87,6 +92,7 @@ data Ride = Ride
     hasStops :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     id :: Kernel.Types.Id.Id Domain.Types.Ride.Ride,
     insuredAmount :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    integratedBppConfigId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     isAdvanceBooking :: Kernel.Prelude.Bool,
     isAirConditioned :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isDriverSpecialLocWarrior :: Kernel.Prelude.Bool,
@@ -119,6 +125,7 @@ data Ride = Ride
     returnStartedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     rideEndedBy :: Kernel.Prelude.Maybe Domain.Types.Ride.RideEndedBy,
     rideTags :: Kernel.Prelude.Maybe [Lib.Yudhishthira.Types.TagNameValue],
+    routeCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     routeDeviatedAtRideEnd :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     safetyAlertTriggered :: Kernel.Prelude.Bool,
     scheduledAcceptanceMode :: Kernel.Prelude.Maybe Domain.Types.Ride.ScheduledAcceptanceMode,
@@ -139,6 +146,7 @@ data Ride = Ride
     tripCategory :: Domain.Types.Common.TripCategory,
     tripEndPos :: Kernel.Prelude.Maybe Kernel.External.Maps.LatLong,
     tripEndTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tripStartPos :: Kernel.Prelude.Maybe Kernel.External.Maps.LatLong,
     tripStartTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     uiDistanceCalculationWithAccuracy :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -156,20 +164,45 @@ data EstimatedEndTimeRange = EstimatedEndTimeRange {end :: Kernel.Prelude.UTCTim
 data OdometerReading = OdometerReading {fileId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile), value :: Kernel.Types.Common.Centesimal}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
-data PickupBehaviour = REACHED_PICKUP | PROGRESSING | DETOURING | STALLED | MOVING_AWAY | GPS_DARK deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PickupBehaviour
+  = REACHED_PICKUP
+  | PROGRESSING
+  | DETOURING
+  | STALLED
+  | MOVING_AWAY
+  | GPS_DARK
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data RideEndedBy = Driver | Dashboard | CallBased | CronJob | Allocator | FleetOwner deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data RideEndedBy
+  = Driver
+  | Dashboard
+  | CallBased
+  | CronJob
+  | Allocator
+  | FleetOwner
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data RideStatus = UPCOMING | NEW | INPROGRESS | COMPLETED | CANCELLED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data RideStatus
+  = UPCOMING
+  | NEW
+  | INPROGRESS
+  | COMPLETED
+  | CANCELLED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data ScheduledAcceptanceMode = AcceptedAsScheduled | AcceptedFromBroadcast | AssignedByOps | AssignedByFleetOwner deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data ScheduledAcceptanceMode
+  = AcceptedAsScheduled
+  | AcceptedFromBroadcast
+  | AssignedByOps
+  | AssignedByFleetOwner
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''PickupBehaviour))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PickupBehaviour)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''RideEndedBy))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''RideEndedBy)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''RideStatus))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''RideStatus)
 
-$(mkHttpInstancesForEnum (''RideStatus))
+$(mkHttpInstancesForEnum ''RideStatus)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''ScheduledAcceptanceMode))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ScheduledAcceptanceMode)

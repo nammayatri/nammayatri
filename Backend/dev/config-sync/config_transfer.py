@@ -154,12 +154,23 @@ def get_dim_columns(schema_config, table_name):
     return schema_config.get(table_name, {}).get("dim", [])
 
 
+def get_unique_columns(schema_config, table_name):
+    """Columns that must be unique after patching (config.json "unique").
+    patches.json can rewrite different master values to the same local value
+    (e.g. two BPP hosts -> one localhost URL); import then keeps only the newest
+    row per key so lookups that expect one row don't break."""
+    return schema_config.get(table_name, {}).get("unique", [])
+
+
 def load_environments():
     return load_json_file(ASSETS_DIR / "environments.json")
 
 
 def load_patches():
+    """Prefer local patches.json; fall back to patches.json.example (git-tracked)."""
     path = ASSETS_DIR / "patches.json"
+    if not path.exists():
+        path = ASSETS_DIR / "patches.json.example"
     return json.load(open(path)) if path.exists() else {}
 
 
@@ -718,6 +729,36 @@ def _expand_patched_data_inplace(patched_base):
             count += 1
     if count:
         print(f"[import] resolved env-templates in {count} patched JSON file(s)")
+
+
+def _sanitize_patched_dir_with_global_replacements(patched_base, direction):
+    """Re-apply patches.json(.example) global_replacements onto an already-patched
+    tree. Lets local/devbox import clear leftover production hosts when the
+    CloudFront zip was built with an older patch set."""
+    patch_config = load_patches().get(direction, {})
+    reps = [r for r in patch_config.get("global_replacements", []) if "find" in r and "replace" in r]
+    if not reps:
+        return
+    files_touched = 0
+    replacements = 0
+    for jf in patched_base.rglob("*.json"):
+        try:
+            text = jf.read_text()
+        except OSError:
+            continue
+        new = text
+        for r in reps:
+            if r["find"] in new:
+                new = new.replace(r["find"], r["replace"])
+        if new != text:
+            jf.write_text(new)
+            files_touched += 1
+            replacements += 1
+    if files_touched:
+        print(
+            f"[import] re-applied {direction} global_replacements on "
+            f"{files_touched} file(s) (sanitize leftover prod hosts)"
+        )
 
 
 _MOCK_SERVER_BASE_PORT = "8080"
@@ -1695,6 +1736,11 @@ def _cmd_patch_inner(args, from_env, to_env, direction):
             print(f"  {w}")
         print()
 
+    prod_hosts = _find_production_hosts(dst_base, config_tables, schemas)
+    if prod_hosts:
+        _report_production_hosts(prod_hosts)
+        sys.exit(1)
+
     print(f"Patched data written to {dst_base}/")
 
     if getattr(args, "s3", False):
@@ -1758,6 +1804,37 @@ _RE_HTTP_NON_LOCAL = re.compile(
     r'http://(?!localhost)(?!0\.0\.0\.0)(?!127\.0\.0\.1)([^\s"\\,}{)\]]+)')
 _RE_SVC_CLUSTER = re.compile(r'[a-z0-9-]+\.[a-z]+\.svc\.cluster\.local')
 _RE_IP_PORT = re.compile(r'(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):(\d+)')
+
+
+_RE_PROD_HOST = re.compile(r'(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)+(?:moving\.tech|beckn\.juspay\.in))(?![A-Za-z0-9-])')
+
+
+def _find_production_hosts(base, config_tables, schemas):
+    from collections import defaultdict
+
+    found = defaultdict(set)
+    for schema in schemas:
+        if schema not in config_tables:
+            continue
+        for table in list_table_files(base, "", schema):
+            for _, batch in iter_table_rows(base, "", schema, table):
+                for row in batch:
+                    for val in row.values():
+                        if not isinstance(val, str):
+                            continue
+                        for host in _RE_PROD_HOST.findall(val):
+                            if host.lower() not in _AUDIT_SAFE_DOMAINS:
+                                found[host.lower()].add(f"{schema}/{table}")
+    return found
+
+
+def _report_production_hosts(found):
+    print(f"\n{'=' * 60}")
+    print(f"PRODUCTION HOSTS LEFT AFTER PATCHING ({len(found)})")
+    print(f"{'=' * 60}")
+    for host, tables in sorted(found.items()):
+        print(f"  {host}  ({', '.join(sorted(tables))})")
+    print("Add global_replacements for these hosts in patches.json and re-run patch.\n")
 
 
 def _audit_patched_output(patched_base, source_base, config_tables, schemas):
@@ -1928,6 +2005,23 @@ def cmd_import(args):
     # against this user's nix-shell env. Idempotent — safe to re-run.
     _expand_patched_data_inplace(patched_base)
 
+    import_base = Path(args.local_dir) if args.local_dir else patched_base
+    # CloudFront zip can lag patches.json.example; re-apply global_replacements
+    # in-place so leftover moving.tech / beckn.juspay.in hosts are rewritten
+    # before the hard refuse (common after rebase when master export grows).
+    _sanitize_patched_dir_with_global_replacements(import_base, direction)
+    # The replacements can introduce ${VAR:default} templates (a rule sending a
+    # prod host to `localhost:${MOCK_REGISTRY_PORT:8020}`), which the expansion
+    # above ran too early to see: resolve them now, so on a dev box they get
+    # this stack's ports, not another stack's canonical ones.
+    _expand_patched_data_inplace(import_base)
+
+    prod_hosts = _find_production_hosts(import_base, config_tables, schemas)
+    if prod_hosts:
+        _report_production_hosts(prod_hosts)
+        if not getattr(args, "allow_production_hosts", False):
+            sys.exit("Refusing to import data that still points at production hosts (pass --allow-production-hosts to override).")
+
     mock_server_port = _resolved_mock_server_port() if to_env == "local" else None
     if mock_server_port:
         print(f"[import] rewriting localhost:{_MOCK_SERVER_BASE_PORT} -> localhost:{mock_server_port} (MOCK_SERVER_PORT)")
@@ -2002,15 +2096,33 @@ def cmd_import(args):
             # ── First pass: collect dim values ──
             source_dims = set()
             total_rows = 0
+            unique_cols = get_unique_columns(schema_config, table)
+            newest = {}  # unique key -> (created_at, id) of the newest row
             for _, batch_rows in iter_table_rows(base, "", schema, table):
                 total_rows += len(batch_rows)
                 for row in batch_rows:
                     if dim_cols:
                         source_dims.add(tuple(row.get(c) for c in dim_cols))
+                    if unique_cols:
+                        k = tuple(row.get(c) for c in unique_cols)
+                        cand = (row.get("created_at") or "", row.get("id") or "")
+                        if k not in newest or cand > newest[k]:
+                            newest[k] = cand
 
             if total_rows == 0:
                 print(f"    [skip] {table}: 0 rows")
                 continue
+
+            # ── Dedupe rows that became identical after patching ──
+            keep_ids, dropped = None, 0
+            if unique_cols:
+                keep_ids = {v[1] for v in newest.values()}
+                dropped = total_rows - len(newest)
+                if dropped:
+                    msg = (f"{target_db_schema}.{table}: {dropped} duplicate "
+                           f"({', '.join(unique_cols)}) rows after patching, kept newest")
+                    print(f"    [dedupe] {msg}", flush=True)
+                    all_warnings.append(msg)
 
             # ── Coverage warnings ──
             if target_cursor and dim_cols:
@@ -2034,6 +2146,10 @@ def cmd_import(args):
             # ── Second pass: write INSERT SQL files batch by batch (data already patched) ──
             batch_idx = 0
             for _, batch_rows in iter_table_rows(base, "", schema, table):
+                if dropped:
+                    batch_rows = [r for r in batch_rows if r.get("id") in keep_ids]
+                    if not batch_rows:
+                        continue
                 if mock_server_port:
                     batch_rows = _rewrite_mock_server_port(batch_rows, mock_server_port)
                 insert_sql = generate_insert_sql(
@@ -2047,7 +2163,7 @@ def cmd_import(args):
                 batch_idx += 1
 
             files_msg = f", {batch_idx + 1} sql files" if batch_idx > 1 else ""
-            print(f"    [ok] {table}: {total_rows} rows{files_msg}")
+            print(f"    [ok] {table}: {total_rows - dropped} rows{files_msg}")
 
         if target_cursor:
             target_cursor.close()
@@ -2426,6 +2542,8 @@ Examples:
                              + ", ".join(f"{d}={DEFAULT_S3_PUBLIC_BUCKET.rstrip('/')}/{d}/{v}" for d, v in DEFAULT_FETCH_VERSIONS.items())))
     p_imp.add_argument("--skip-feature-migrations", action="store_true",
                        help="Skip running dev/feature-migrations/*.sql at the end of import (caller will run them separately)")
+    p_imp.add_argument("--allow-production-hosts", action="store_true",
+                       help="Import even if the patched data still references production hosts")
     p_imp.add_argument("--only-feature-migrations", action="store_true",
                        help="Run ONLY dev/feature-migrations/*.sql (skip the prod data import). Use after a separate import + seed step.")
 

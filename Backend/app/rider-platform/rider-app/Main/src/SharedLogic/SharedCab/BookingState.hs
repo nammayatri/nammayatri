@@ -5,6 +5,7 @@ module SharedLogic.SharedCab.BookingState
   ( readAlloc,
     readAllocs,
     writeAlloc,
+    rewriteAlloc,
     clearAlloc,
     readAttempts,
     writeAttempts,
@@ -12,12 +13,15 @@ module SharedLogic.SharedCab.BookingState
     writeFindingSince,
     readSkipped,
     addSkipped,
+    readRiderSkipped,
+    addRiderSkipped,
     readOffersMade,
     writeOffersMade,
     readPreferred,
     writePreferred,
     readPreferenceDropped,
     writePreferenceDropped,
+    writeDriverPassed,
     clearBookingState,
     bookingStateTtl,
     BookingStateView (..),
@@ -36,7 +40,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import SharedLogic.SharedCab.Allocation.Types (AllocationState)
 import SharedLogic.SharedCab.Booking (shared)
-import SharedLogic.SharedCab.Keys (bookingStateKey, fallbackPushedKey)
+import SharedLogic.SharedCab.Keys (bookingStateKey, fallbackPushedKey, riderSkippedKey)
 
 type BookingId = Id DFTB.FRFSTicketBooking
 
@@ -63,6 +67,13 @@ readAllocs bookingIds = do
 writeAlloc :: StateFlow m r => Int -> BookingId -> AllocationState -> m ()
 writeAlloc ttl bookingId = writeField ttl bookingId "alloc"
 
+-- | Rewrites the alloc record without extending the hash's TTL: that TTL is the allocation's outer bound (the rider's countdown with
+-- no timer running). A hash already gone is left gone, not recreated without a TTL.
+rewriteAlloc :: StateFlow m r => BookingId -> AllocationState -> m ()
+rewriteAlloc bookingId st = do
+  ttl <- bookingStateTtl bookingId
+  when (ttl > 0) $ writeAlloc (fromInteger ttl) bookingId st
+
 clearAlloc :: StateFlow m r => BookingId -> m ()
 clearAlloc bookingId = shared $ Redis.hDel (bookingStateKey bookingId) ["alloc"]
 
@@ -87,6 +98,24 @@ addSkipped ttl bookingId plate = do
   skipped <- readSkipped bookingId
   writeField ttl bookingId "skipped" (nub (plate : skipped))
 
+-- | The plates the rider skipped themselves within the last `ttlSec`. Unlike the rest of `skipped` (driver declines, lapsed offers, missed
+-- timers), these stay excluded in FALLBACK too, until `ttlSec` has passed since the skip; by then no other cab was found, so the old
+-- one may come back. Each plate carries its own skip time, so a later skip does not extend an earlier one.
+readRiderSkipped :: StateFlow m r => Int -> UTCTime -> BookingId -> m [Text]
+readRiderSkipped ttlSec now bookingId = map fst . liveRiderSkips ttlSec now <$> readRiderSkips bookingId
+
+-- | Read-modify-write, under the booking lock like `addSkipped`. The key lives `ttlSec` from the newest skip.
+addRiderSkipped :: StateFlow m r => Int -> UTCTime -> BookingId -> Text -> m ()
+addRiderSkipped ttlSec now bookingId plate = do
+  skips <- liveRiderSkips ttlSec now <$> readRiderSkips bookingId
+  shared $ Redis.setExp (riderSkippedKey bookingId) ((plate, now) : filter ((/= plate) . fst) skips) ttlSec
+
+readRiderSkips :: StateFlow m r => BookingId -> m [(Text, UTCTime)]
+readRiderSkips bookingId = fromMaybe [] <$> shared (Redis.get (riderSkippedKey bookingId))
+
+liveRiderSkips :: Int -> UTCTime -> [(Text, UTCTime)] -> [(Text, UTCTime)]
+liveRiderSkips ttlSec now = filter (\(_, skippedAt) -> diffUTCTime now skippedAt < fromIntegral ttlSec)
+
 -- | The rider has used the one skip this booking allows.
 -- | How many offers this booking has had (the next one's length depends on it).
 readOffersMade :: StateFlow m r => BookingId -> m Int
@@ -108,13 +137,18 @@ readPreferenceDropped bookingId = fromMaybe False <$> readField bookingId "prefe
 writePreferenceDropped :: StateFlow m r => Int -> BookingId -> m ()
 writePreferenceDropped ttl bookingId = writeField ttl bookingId "preferredDropped" True
 
+-- | A cab was released without the rider choosing it (declined, lapsed, timed out at the stop), so another is being found.
+writeDriverPassed :: StateFlow m r => Int -> BookingId -> m ()
+writeDriverPassed ttl bookingId = writeField ttl bookingId "driverPassed" True
+
 -- | The hash's fields a leg poll shows, from one HGETALL instead of a read per field.
 data BookingStateView = BookingStateView
   { allocState :: Maybe AllocationState,
     attemptCount :: Int,
     findingStintSince :: Maybe UTCTime,
     preferredPlate :: Maybe Text,
-    preferenceLost :: Bool
+    preferenceLost :: Bool,
+    driverPassed :: Bool
   }
 
 -- | A missing or undecodable field reads as its single-field reader's default.
@@ -125,7 +159,8 @@ bookingStateFrom fields =
       attemptCount = fromMaybe 0 (field "attempts"),
       findingStintSince = field "findingSince",
       preferredPlate = field "preferred",
-      preferenceLost = fromMaybe False (field "preferredDropped")
+      preferenceLost = fromMaybe False (field "preferredDropped"),
+      driverPassed = fromMaybe False (field "driverPassed")
     }
   where
     field :: FromJSON a => Text -> Maybe a
@@ -142,6 +177,7 @@ clearBookingState :: StateFlow m r => BookingId -> m ()
 clearBookingState bookingId = shared $ do
   Redis.del (bookingStateKey bookingId)
   Redis.del (fallbackPushedKey bookingId)
+  Redis.del (riderSkippedKey bookingId)
 
 -- | Seconds the hash has left, for a deadline when no timer is armed.
 bookingStateTtl :: StateFlow m r => BookingId -> m Integer

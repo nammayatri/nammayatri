@@ -41,15 +41,20 @@ DEVBOX_RESULT {"devbox": …, "workspace": …, "backend_url": …, "office_url"
 gateway, so testers' phones open them on any network:
 
 ```
-https://service-discovery.devenv.movingtech.net/api/<devbox>/8889/<name>   + /rider-app/... or /dynamic-offer-driver-app/...
+https://service-discovery.devenv.movingtech.net/api/<devbox>/8888/<name>   + /rider-app/... or /dynamic-offer-driver-app/...
 ```
 
-The dev-box's front desk serves only those two apps on `:8889` and announces
-it to hopper (nix-the-builder `scripts/daemonset/worker/devbox/frontdesk`). A dev-box hopper does not
-list as public is never picked. `pick` chooses among the machines hopper's
-`/node/list` names with node type `dev-box` (hopper-agent installed with
-`--node-type dev-box`), so a dev-box without hopper-agent is never picked either. `office_url` (`http://<office ip>:8888/<name>`,
-every service) and `cc_url` only answer on the office network or the tailnet.
+The dev-box announces its front desk (`:8888`) to hopper (nix-the-builder
+`scripts/daemonset/worker/devbox/frontdesk`), and the front desk gives requests
+from hopper's gateway only the testers' apps (rider, driver,
+location-tracking, control centre); everything else there answers `403`. A
+dev-box hopper does not list as public is never picked. `pick` chooses among
+the machines `hopper list --json` names with node type `dev-box` (hopper-agent
+installed with `--node-type dev-box`), so a dev-box without hopper-agent is
+never picked either. That needs the hopper CLI (with `list --json`) and
+`hopper up` on the machine running devbox_core. `office_url`
+(`http://<office ip>:8888/<name>`, every service) and `cc_url` only answer on
+the tailnet.
 
 Stages: `preparing`, `sync`, `build`, `start`, `data`, `cc`, `ready`.
 States: `started`, `done`, `skipped`, `failed` (with `error`).
@@ -59,7 +64,8 @@ States: `started`, `done`, `skipped`, `failed` (with `error`).
 | Variable | Used for |
 |---|---|
 | `DEVBOX_SSH_KEY_FILE` | private key for the dev-boxes (default: `~/.ssh/id_ed25519`, `id_rsa`, `id_ecdsa`) |
-| `HOPPER_GATEWAY_URL` | hopper's service discovery: the machine list (`/node/list`), the public URLs and the "is it public" check (default `https://service-discovery.devenv.movingtech.net`) |
+| `HOPPER_GATEWAY_URL` | hopper's public gateway: the public URLs and the "is it public" check (default `https://service-discovery.devenv.movingtech.net`) |
+| `HOPPER_CLI` | the hopper CLI that lists the machines (`hopper list --json`; default `hopper` on `PATH`) |
 | `CONFIG_SYNC_CLOUDFRONT_URL` / `CONFIG_SYNC_PUBLIC_BUCKET_URL` | where published data versions live (read through the dev-box: the bucket only answers the office's whitelisted line) |
 
 ## On the dev-box
@@ -71,4 +77,4 @@ States: `started`, `done`, `skipped`, `failed` (with `error`).
 | `…/data/stack.log`, `stack.json` | stack output and process group |
 | `…/data/cc-prefix` | the control centre's gateway path prefix (pre-flight writes it; caddy and the control-centre process read it) |
 | `http://<devbox>:8888/<name>/…` | front desk route to the workspace |
-| `http://<devbox>:8889/<name>/{rider-app,dynamic-offer-driver-app}/…` | public front desk (tailnet only; reached through hopper's gateway) |
+| `http://<devbox>:8889/<name>/{rider-app,dynamic-offer-driver-app}/…` | old public-only site (tailnet only); unused once builds use `:8888` |

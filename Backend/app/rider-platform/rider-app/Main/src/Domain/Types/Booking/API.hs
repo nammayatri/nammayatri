@@ -19,6 +19,9 @@ module Domain.Types.Booking.API where
 
 import qualified API.Types.UI.BookingDeposit as DepositAPI
 import qualified BecknV2.OnDemand.Enums as VehicleCategory
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import Data.Aeson (eitherDecode, encode)
 import qualified Data.HashMap.Strict as HM
 import Data.OpenApi (ToSchema (..), genericDeclareNamedSchema)
@@ -26,10 +29,10 @@ import qualified Data.Text as T
 import qualified Domain.Action.UI.FareBreakup as DAFareBreakup
 import qualified Domain.Action.UI.Location as SLoc
 import Domain.Action.UI.TollChargeApproval (TollChargeApprovalRequestRes, acknowledgeSurfacedTollChargeApproval, getPendingTollChargeApproval)
-import Domain.SharedLogic.RideDiscount (isProjectedFareParamTag)
 import Domain.Types
 import Domain.Types.Booking
 import Domain.Types.BookingCancellationReason
+import qualified Domain.Types.BookingPartiesLink as Fields
 import Domain.Types.BookingStatus
 import qualified Domain.Types.BppDetails as DBppDetails
 import Domain.Types.CancellationReason
@@ -39,6 +42,7 @@ import Domain.Types.Extra.Ride (RideAPIEntity (..))
 import Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Journey as DJourney
 import Domain.Types.Location (Location, LocationAPIEntity)
+import qualified Domain.Types.LocationMapping as Fields
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantServiceConfig as DOSC
@@ -49,14 +53,17 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.StopInformation as DSI
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as Trip
 import Domain.Types.VehicleVariant (VehicleVariant (..))
 import Environment (Flow)
 import EulerHS.Prelude hiding (elem, find, id, length, map, notElem, null)
 import Kernel.Beam.Functions
 import Kernel.External.Encryption (decrypt)
+import qualified Kernel.External.FleetEngine.Config as Fields
 import qualified Kernel.External.Payment.Interface as Payment
 import Kernel.External.Types (ServiceFlow)
+import qualified Kernel.External.Types as Lang
 import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -68,6 +75,7 @@ import Kernel.Utils.TH (mkHttpInstancesForEnum)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
+import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
@@ -81,6 +89,7 @@ import qualified Safety.Storage.Queries.Sos as SafetyQSos
 import SharedLogic.DriverNumber (getDriverMobileNumber)
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.Offer as SOffer
+import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.Sos ()
 import qualified Storage.CachedQueries.BppDetails as CQBPP
@@ -88,12 +97,14 @@ import qualified Storage.CachedQueries.Exophone as CQExophone
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as QOMSC
 import qualified Storage.CachedQueries.Sos as CQSos
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.JourneyLeg as QJL
+import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.OfferEntity as QOfferEntity
 import qualified Storage.Queries.Person as QP
@@ -101,6 +112,7 @@ import qualified Storage.Queries.QueriesExtra.RideLite as QRideLite
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.StopInformation as QSI
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.JSON as J
 import Tools.Metrics (CoreMetrics)
 import qualified Tools.Schema as S
@@ -133,6 +145,9 @@ data BookingAPIEntity = BookingAPIEntity
     tripTerms :: [Text],
     estimatedFareBreakup :: [FareBreakupAPIEntity],
     fareBreakup :: [FareBreakupAPIEntity],
+    -- | Collect payment: breakup of the fare the driver asked for mid-ride (rideList's collectedFare).
+    -- Only while the ride is in progress; [] otherwise, fareBreakup has the final breakup after ride end.
+    collectedFareBreakup :: [FareBreakupAPIEntity],
     bookingDetails :: BookingAPIDetails,
     tripCategory :: Maybe TripCategory,
     vehicleCategory :: Maybe VehicleCategory.VehicleCategory,
@@ -161,6 +176,9 @@ data BookingAPIEntity = BookingAPIEntity
     vehicleServiceTierType :: DVST.ServiceTierType,
     vehicleServiceTierSeatingCapacity :: Maybe Int,
     vehicleServiceTierLuggageCapacity :: Maybe Int,
+    numberOfPassengers :: Maybe Int,
+    numberOfCheckInBags :: Maybe Int,
+    numberOfCabinBags :: Maybe Int,
     vehicleServiceTierAirConditioned :: Maybe Double,
     vehicleIconUrl :: Maybe Text,
     billingCategory :: SLT.BillingCategory,
@@ -182,6 +200,8 @@ data BookingAPIEntity = BookingAPIEntity
     driverPreference :: Maybe [Text],
     specialLocationSupportNumber :: Maybe Text,
     commissionCharge :: Maybe HighPrecMoney,
+    componentGrossMultipliers :: Maybe (FB.RideTaxRates PaymentCharge.GrossMultiplier),
+    taxRates :: Maybe Tax.RiderTaxRates,
     bookingDepositAmount :: Maybe HighPrecMoney,
     bookingDeposit :: Maybe BookingDepositInfo,
     refunds :: [RideRefundInfo],
@@ -191,7 +211,16 @@ data BookingAPIEntity = BookingAPIEntity
     -- and a new one is being found, but the app should keep showing the trip as assigned.
     isSilentReallocation :: Maybe Bool,
     parentSearchRequestLocationInfo :: Maybe ParentSearchRequestLocationInfo,
-    fleetEngineEnabled :: Maybe Bool
+    fleetEngineEnabled :: Maybe Bool,
+    rentalStops :: Maybe [RentalStopAPIEntity],
+    maxPendingRentalStops :: Maybe Int,
+    stopsVersion :: Maybe Int
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+data RentalStopAPIEntity = RentalStopAPIEntity
+  { location :: LocationAPIEntity,
+    reachedAt :: Maybe UTCTime
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -234,7 +263,8 @@ data BookingCancellationReasonAPIEntity = BookingCancellationReasonAPIEntity
   { additionalInfo :: Maybe Text,
     reasonCode :: Maybe CancellationReasonCode,
     reasonStage :: Maybe CancellationStage,
-    source :: CancellationSource
+    source :: CancellationSource,
+    faultParty :: Maybe FaultParty
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -287,7 +317,8 @@ data BookingStatusAPIEntity = BookingStatusAPIEntity
     eligibleForBetterDriverSearch :: Maybe Bool,
     -- Set after a better-driver swap: the new Booking to switch polling to.
     supersededByBookingId :: Maybe (Id Booking),
-    betterDriverAbortRadiusMeters :: Maybe Int
+    betterDriverAbortRadiusMeters :: Maybe Int,
+    stopsVersion :: Maybe Int
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -401,6 +432,7 @@ makeBookingAPIEntity ::
   [DRide.Ride] ->
   [FareBreakup] ->
   [FareBreakup] ->
+  [FareBreakup] ->
   Maybe DExophone.Exophone ->
   Maybe Payment.PaymentMethodId ->
   Bool ->
@@ -412,19 +444,25 @@ makeBookingAPIEntity ::
   [RideRefundInfo] ->
   Maybe RideCardInfo ->
   m BookingAPIEntity
-makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreakups fareBreakups mbExophone paymentMethodId hasNightIssue mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon mbCancellationReason refunds cardInfo = do
+makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreakups fareBreakups collectedFareBreakups mbExophone paymentMethodId hasNightIssue mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon mbCancellationReason refunds cardInfo = do
   bookingDetails <- mkBookingAPIDetails booking requesterId
   merchant <- CQM.findById booking.merchantId
   let isOnlinePayment = maybe False (.onlinePayment) merchant
   rides <- mapM (buildRideAPIEntity (requesterId, booking, isOnlinePayment)) allRides
   person <- QP.findById requesterId >>= fromMaybeM (PersonNotFound requesterId.getId)
   riderMobile <- mapM decrypt person.mobileNumber
+  let language = fromMaybe Lang.ENGLISH person.language
+  serviceTierName <- traverse (CQTranslations.findTextByKeyOrOpsText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType)) booking.serviceTierName
+  serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrOpsText booking.merchantOperatingCityId language (ServiceTier_ShortDescription booking.vehicleServiceTierType)) booking.serviceTierShortDesc
   let riderName =
         let names = catMaybes [person.firstName, person.middleName, person.lastName]
          in if null names then Nothing else Just $ T.intercalate " " names
   let providerNum = fromMaybe "+91" bppDetails.supportNumber
   mbJourneyLeg <- QJL.findByLegSearchId (Just booking.transactionId)
   fleetEngineEnabled <- lookupFleetEngineEnabled booking.merchantId booking.merchantOperatingCityId
+  mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
+  mbRentalStops <- mkRentalStopsAPIEntity booking activeRide isValueAddNP
+  mbStopsVersion <- bookingStopsVersion booking
   return $
     BookingAPIEntity
       { id = booking.id,
@@ -436,16 +474,17 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
         estimatedFare = booking.estimatedFare.amountInt,
         discount = booking.discount <&> (.amountInt),
         estimatedTotalFare = booking.estimatedTotalFare.amountInt,
-        estimatedFareWithCurrency = mkPriceAPIEntity booking.estimatedFare,
-        discountWithCurrency = mkPriceAPIEntity <$> booking.discount,
-        estimatedTotalFareWithCurrency = mkPriceAPIEntity booking.estimatedTotalFare,
+        estimatedFareWithCurrency = mkRoundedPriceAPIEntity booking.estimatedFare,
+        discountWithCurrency = mkRoundedPriceAPIEntity <$> booking.discount,
+        estimatedTotalFareWithCurrency = mkRoundedPriceAPIEntity booking.estimatedTotalFare,
         fromLocation = SLoc.makeLocationAPIEntity booking.fromLocation,
         initialPickupLocation = SLoc.makeLocationAPIEntity booking.initialPickupLocation,
         rideList = rides,
         hasNightIssue = hasNightIssue,
         tripTerms = [],
-        estimatedFareBreakup = filter (not . isProjectedFareParamTag . (.description)) (DAFareBreakup.mkFareBreakupAPIEntity <$> estimatedFareBreakups),
-        fareBreakup = filter (not . isProjectedFareParamTag . (.description)) (DAFareBreakup.mkFareBreakupAPIEntity <$> fareBreakups),
+        estimatedFareBreakup = DAFareBreakup.mkFareBreakupAPIEntity <$> FB.withoutHiddenLines (.description) estimatedFareBreakups,
+        fareBreakup = DAFareBreakup.mkFareBreakupAPIEntity <$> FB.withoutHiddenLines (.description) fareBreakups,
+        collectedFareBreakup = DAFareBreakup.mkFareBreakupAPIEntity <$> FB.withoutHiddenLines (.description) collectedFareBreakups,
         rideScheduledTime = booking.startTime,
         returnTime = booking.returnTime,
         bookingDetails,
@@ -477,11 +516,14 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
         vehicleServiceTierType = booking.vehicleServiceTierType,
         vehicleServiceTierSeatingCapacity = booking.vehicleServiceTierSeatingCapacity,
         vehicleServiceTierLuggageCapacity = booking.vehicleServiceTierLuggageCapacity,
+        numberOfPassengers = booking.numberOfPassengers,
+        numberOfCheckInBags = booking.numberOfCheckInBags,
+        numberOfCabinBags = booking.numberOfCabinBags,
         vehicleServiceTierAirConditioned = booking.vehicleServiceTierAirConditioned,
         isAirConditioned = booking.isAirConditioned,
         driverCancellationNotAllowed = booking.driverCancellationNotAllowed,
-        serviceTierName = booking.serviceTierName,
-        serviceTierShortDesc = booking.serviceTierShortDesc,
+        serviceTierName,
+        serviceTierShortDesc,
         driversPreviousRideDropLocLat = if showPrevDropLocationLatLon then fmap (.lat) (activeRide >>= (.driversPreviousRideDropLoc)) else Nothing,
         driversPreviousRideDropLocLon = if showPrevDropLocationLatLon then fmap (.lon) (activeRide >>= (.driversPreviousRideDropLoc)) else Nothing,
         isScheduled = booking.isScheduled,
@@ -501,6 +543,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
         driverPreference = booking.driverPreference,
         specialLocationSupportNumber = booking.specialLocationSupportNumber,
         commissionCharge = booking.commission,
+        componentGrossMultipliers = PaymentCharge.grossMultipliers mbPaymentCharge <$> booking.riderTaxRates,
+        taxRates = booking.riderTaxRates,
         bookingDepositAmount = booking.bookingDepositAmount,
         bookingDeposit = Nothing,
         refunds = refunds,
@@ -508,7 +552,10 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
         cardInfo = cardInfo,
         isSilentReallocation = Nothing,
         parentSearchRequestLocationInfo = booking.parentSearchRequestLocationInfo,
-        fleetEngineEnabled = fleetEngineEnabled
+        fleetEngineEnabled = fleetEngineEnabled,
+        rentalStops = fst <$> mbRentalStops,
+        maxPendingRentalStops = snd <$> mbRentalStops,
+        stopsVersion = mbStopsVersion
       }
   where
     getRideDuration :: Maybe DRide.Ride -> Maybe Seconds
@@ -670,6 +717,67 @@ getActiveSos' mbRide personId = do
 makeCancellationReasonAPIEntity :: BookingCancellationReason -> BookingCancellationReasonAPIEntity
 makeCancellationReasonAPIEntity BookingCancellationReason {..} = BookingCancellationReasonAPIEntity {..}
 
+mkRentalStopsAPIEntity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Booking -> Maybe DRide.Ride -> Bool -> m (Maybe ([RentalStopAPIEntity], Int))
+mkRentalStopsAPIEntity booking mbActiveRide isValueAddNP = case (booking.bookingDetails, mbActiveRide) of
+  (RentalDetails _, Just ride) | isValueAddNP && ride.status == DRide.INPROGRESS -> do
+    mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+    if maybe False (fromMaybe False . (.enableRentalStopUpdates)) mbRiderConfig
+      then do
+        stops <- getCurrentRentalStops booking ride
+        let toAPIEntity stop = RentalStopAPIEntity {location = SLoc.makeLocationAPIEntity stop.location, reachedAt = stop.reachedAt}
+        pure $ Just (map toAPIEntity stops, 5)
+      else pure Nothing
+  _ -> pure Nothing
+
+data RentalStop = RentalStop
+  { order :: Int,
+    location :: Location,
+    reachedAt :: Maybe UTCTime
+  }
+
+getRentalStops :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DRide.Ride -> m [RentalStop]
+getRentalStops rideId = do
+  mappings <- QLM.getLatestStopsByEntityId' rideId.getId
+  stopsInfo <- QSI.findAllByRideIdFromKVAndDB rideId
+  forM mappings $ \mapping -> do
+    location <- QL.findById mapping.locationId >>= fromMaybeM (StopsLocationNotFound mapping.locationId.getId)
+    let reachedAt = (.waitingTimeStart) <$> find (\stopInfo -> stopInfo.stopOrder == mapping.order) stopsInfo
+    pure RentalStop {order = mapping.order, location, reachedAt}
+
+getCurrentRentalStops :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Booking -> DRide.Ride -> m [RentalStop]
+getCurrentRentalStops booking ride = do
+  rideStops <- getRentalStops ride.id
+  mbStopsVersion <- getRentalStopsVersion booking.id
+  if isJust mbStopsVersion
+    then pure rideStops
+    else do
+      searchStopsCount <- length <$> QLM.getLatestStopsByEntityId booking.transactionId
+      let reachedStops = filter (isJust . (.reachedAt)) rideStops
+          bookedPendingStops = if booking.hasStops == Just True then filter (isNothing . (.reachedAt)) (take searchStopsCount rideStops) else []
+          mbSingleStopLocation = case booking.bookingDetails of
+            RentalDetails details -> details.stopLocation
+            _ -> Nothing
+          isListed location = location.id `elem` map (.location.id) (reachedStops <> bookedPendingStops)
+          mbSinglePendingStop = do
+            singleStopLocation <- mbSingleStopLocation
+            guard (not $ isListed singleStopLocation)
+            find (\stop -> stop.location.id == singleStopLocation.id) rideStops
+      pure $ reachedStops <> bookedPendingStops <> maybeToList mbSinglePendingStop
+
+bookingStopsVersion :: (MonadFlow m, Redis.HedisFlow m r) => Booking -> m (Maybe Int)
+bookingStopsVersion booking = case booking.bookingDetails of
+  RentalDetails _ -> getRentalStopsVersion booking.id
+  _ -> pure Nothing
+
+getRentalStopsVersion :: (MonadFlow m, Redis.HedisFlow m r) => Id Booking -> m (Maybe Int)
+getRentalStopsVersion bookingId = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.get (rentalStopsVersionKey bookingId)
+
+setRentalStopsVersion :: (MonadFlow m, Redis.HedisFlow m r) => Id Booking -> Int -> m ()
+setRentalStopsVersion bookingId version = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.setExp (rentalStopsVersionKey bookingId) version (2 * 24 * 60 * 60)
+
+rentalStopsVersionKey :: Id Booking -> Text
+rentalStopsVersionKey bookingId = "RentalStops:Version:BookingId-" <> bookingId.getId
+
 buildBookingAPIEntity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, ServiceFlow m r, ClickhouseFlow m r, BeamFlow m r, PaymentBeamFlow.BeamFlow m r, CoreMetrics m, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasRequestId r) => Booking -> Id Person.Person -> Bool -> m BookingAPIEntity
 buildBookingAPIEntity booking personId dontNeedFareBreakup = do
   -- mbActiveRide <- runInReplica $ QRide.findActiveByRBId booking.id
@@ -677,7 +785,8 @@ buildBookingAPIEntity booking personId dontNeedFareBreakup = do
   let mbActiveRide = (\r -> if r.status == DRide.CANCELLED then Nothing else Just r) =<< mbRide
   -- nightIssue <- runInReplica $ QIssue.findNightIssueByBookingId booking.id
   (fareBreakups, estimatedFareBreakups) <- if dontNeedFareBreakup then pure ([], []) else (\breakdown -> (breakdown.finalRows, breakdown.estimateRows)) <$> SFareBreakdown.buildFareBreakdown booking mbRide
-  mbExoPhone <- getOneConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.primaryExophone))
+  collectedFareBreakups <- if dontNeedFareBreakup then pure [] else SFareBreakdown.getCollectedFareRows mbRide
+  mbExoPhone <- getOneConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
   bppDetails <- CQBPP.findBySubscriberIdAndDomain booking.providerId Context.MOBILITY >>= fromMaybeM (InternalError $ "BppDetails not found for providerId:-" <> booking.providerId <> "and domain:-" <> show Context.MOBILITY)
   mbSosStatus <- getActiveSos mbActiveRide personId
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
@@ -700,7 +809,7 @@ buildBookingAPIEntity booking personId dontNeedFareBreakup = do
         refunds' <- if refundsEnabled then getOrderRefunds mbOrder else pure []
         cardInfo' <- getOrderCardInfo mbOrder
         pure (refunds', cardInfo')
-  makeBookingAPIEntity personId booking mbActiveRide (maybeToList mbRide) estimatedFareBreakups fareBreakups mbExoPhone booking.paymentMethodId False mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon (makeCancellationReasonAPIEntity <$> mbCancellationReason) refunds cardInfo
+  makeBookingAPIEntity personId booking mbActiveRide (maybeToList mbRide) estimatedFareBreakups fareBreakups collectedFareBreakups mbExoPhone booking.paymentMethodId False mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon (makeCancellationReasonAPIEntity <$> mbCancellationReason) refunds cardInfo
 
 makeRideRefundInfo :: DRefunds.Refunds -> RideRefundInfo
 makeRideRefundInfo DRefunds.Refunds {..} = RideRefundInfo {amount = refundAmount, reference = arn, ..}
@@ -757,14 +866,15 @@ buildBookingStatusAPIEntity booking = do
   -- approval rides along here instead of needing its own poll. Only an in-progress ride can have one.
   tollChargeApproval <- case mbActiveRide of
     Just ride | ride.status == DRide.INPROGRESS -> do
-      mbPending <- getPendingTollChargeApproval ride.id
+      mbPending <- getPendingTollChargeApproval booking ride.id
       -- Surfacing the prompt here is what acknowledges it to the driver side.
       case mbPending of
         Just _ -> acknowledgeSurfacedTollChargeApproval booking ride.id
         Nothing -> pure ()
       pure mbPending
     _ -> pure Nothing
-  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated booking.status rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters
+  mbStopsVersion <- bookingStopsVersion booking
+  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated booking.status rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters mbStopsVersion
 
 favouritebuildBookingAPIEntity :: DRide.Ride -> FavouriteBookingAPIEntity
 favouritebuildBookingAPIEntity ride = makeFavouriteBookingAPIEntity ride
@@ -800,7 +910,7 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
           then pure mbBookingOfferEntity
           else QOfferEntity.findByEntityIdAndEntityType id.getId DOfferEntity.RIDE |<|>| pure mbBookingOfferEntity
       let currency = booking.estimatedFare.currency
-          mkPriceEntity = mkPriceAPIEntity . mkPrice (Just currency)
+          mkPriceEntity = mkRoundedPriceAPIEntity . mkPrice (Just currency)
       case mbOfferEntity of
         Just offerEntity -> do
           let estimatedOfferEntity = fromMaybe offerEntity mbBookingOfferEntity
@@ -840,19 +950,22 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
   tollChargeApproval <-
     if status == DRide.INPROGRESS
       then do
-        mbPending <- getPendingTollChargeApproval id
+        mbPending <- getPendingTollChargeApproval booking id
         Kernel.Prelude.whenJust mbPending $ \_ -> acknowledgeSurfacedTollChargeApproval booking id
         pure mbPending
       else pure Nothing
+  mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
   return $
     RideAPIEntity
       { shortRideId = shortId,
+        componentGrossMultipliers = PaymentCharge.grossMultipliers mbPaymentCharge <$> booking.riderTaxRates,
+        taxRates = booking.riderTaxRates,
         driverNumber = mbDriverNumber,
         driverRatings = driverRating',
         driverRegisteredAt = Just driverRegisteredAt',
         rideOtp = otp,
         computedPrice = totalFare <&> (.amountInt),
-        computedPriceWithCurrency = mkPriceAPIEntity <$> totalFare,
+        computedPriceWithCurrency = mkRoundedPriceAPIEntity <$> totalFare,
         chargeableRideDistance = distanceToHighPrecMeters <$> chargeableDistance,
         chargeableRideDistanceWithUnit = chargeableDistance,
         traveledRideDistance = traveledDistance,
@@ -862,6 +975,7 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
         talkedWithDriver = fromMaybe False talkedWithDriver,
         isInsured = Just isInsured,
         tipAmount = mkPriceAPIEntity <$> tipAmount,
+        collectedFare = mkPriceAPIEntity <$> collectedFare,
         ..
       }
 

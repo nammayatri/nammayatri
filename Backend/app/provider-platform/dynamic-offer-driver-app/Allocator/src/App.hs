@@ -20,7 +20,9 @@ import qualified Control.Concurrent.MVar as MVar
 import qualified Data.Bool as B
 import Data.Singletons (SingI)
 import qualified Data.Text as T
+import qualified Domain.Types.Merchant as Fields
 import Environment (Flow, HandlerCfg, HandlerEnv, buildHandlerEnv)
+import qualified Environment as Fields
 import "dynamic-offer-driver-app" Environment (AppCfg (..))
 import EulerHS.Interpreters (runFlow)
 import qualified EulerHS.Language as L
@@ -39,6 +41,7 @@ import Kernel.Storage.Queries.SystemConfigs as QSC
 import Kernel.Types.Beckn.City (initCityMaps)
 import Kernel.Types.Error
 import Kernel.Types.Flow (runFlowR)
+import qualified Kernel.Types.Id as Fields
 import Kernel.Utils.App (getPodName, handleLeft)
 import Kernel.Utils.Common
 import Kernel.Utils.Dhall
@@ -89,6 +92,7 @@ import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (sendScheduledSearc
 import SharedLogic.Allocator.Jobs.Settlement.SAPReportDispatch (runSAPPGSettlementDispatchJob, runSAPSubscriptionPurchaseDispatchJob)
 import SharedLogic.Allocator.Jobs.Settlement.SAPRideRevenueDispatch (runSAPRideRevenueDispatchJob)
 import SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion (runPgSettlementIngestionJob, runSettlementReportIngestionJob)
+import SharedLogic.Allocator.Jobs.SharedRun.MaterialiseSharedRuns (materialiseSharedRuns)
 import SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival (checkPickupZoneArrival)
 import SharedLogic.Allocator.Jobs.SpecialZoneQueue.TriggerSpecialZoneNotify (triggerSpecialZoneNotify)
 import SharedLogic.Allocator.Jobs.Subscription.ExpireSubscriptionPurchase (expireSubscriptionPurchase)
@@ -227,6 +231,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env processEndRideFinanceJob
           & putJobHandlerInListWrapper flowRt env walletIntegrityCheck
           & putJobHandlerInListWrapper flowRt env chargeWalletPenaltyJob
+          & putJobHandlerInListWrapper flowRt env materialiseSharedRuns
     }
 
 runDriverOfferAllocator ::
@@ -245,8 +250,7 @@ runDriverOfferAllocator configModifier = do
             ConnectionConfigDriver
               { esqDBCfg = handlerCfg.appCfg.esqDBCfg,
                 esqDBReplicaCfg = handlerCfg.appCfg.esqDBReplicaCfg,
-                hedisClusterCfg = handlerCfg.appCfg.hedisClusterCfg,
-                hedisSecondaryClusterCfg = handlerCfg.appCfg.hedisSecondaryClusterCfg
+                hedisClusterCfgs = handlerCfg.appCfg.hedisClusterCfgs
               }
             handlerCfg.appCfg.kvConfigUpdateFrequency
         )

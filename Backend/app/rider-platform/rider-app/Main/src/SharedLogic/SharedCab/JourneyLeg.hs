@@ -16,6 +16,8 @@ import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import qualified Domain.Types.JourneyLeg as DJourneyLeg
 import qualified Domain.Types.RiderConfig as DRC
+import qualified Domain.Types.RouteDetails as Fields
+import qualified Domain.Types.RouteStopMapping as Fields
 import qualified Domain.Types.Trip as DTrip
 import Kernel.External.Maps.Types (LatLong)
 import Kernel.Prelude
@@ -31,6 +33,7 @@ import SharedLogic.SharedCab.Allocation.Types (RiderFix (..), allocationDeadline
 import qualified SharedLogic.SharedCab.Approach as Approach
 import qualified SharedLogic.SharedCab.Booking as SharedCabBooking
 import SharedLogic.SharedCab.BookingState (readBookingState)
+import qualified SharedLogic.SharedCab.BookingState as Fields
 import qualified SharedLogic.SharedCab.Call as SharedCabCall
 import qualified SharedLogic.SharedCab.Config as Config
 import qualified SharedLogic.SharedCab.Degraded as SharedCabDegraded
@@ -116,7 +119,7 @@ getSharedCabLegState now riderLastPoints journeyLeg mode booking oldStatus booki
   skipUsed <- not <$> riderActionsLeft cfg.maxSkipsAndCancels RiderSkip booking.searchId.getId
   let assignedEtaSec = cabTrack >>= \(_, boardEta, _) -> boardEta
       approaching = mbState == Just SharedCabLeg.ALLOCATED
-      skipAvailable = maybe False (\st -> SharedCabLeg.skipAvailableFor st skipUsed assignedEtaSec) mbState
+      skipAvailable = maybe False (\st -> SharedCabLeg.skipAvailableFor cfg.skipMinEtaSec st skipUsed assignedEtaSec) mbState
   upcomingCabs <- case (shown, mbRouteCode) of
     (Just plate, Just routeCode) | approaching -> do
       snapshot <- RouteSnapshot.routeSnapshot booking.merchantOperatingCityId routeCode
@@ -149,7 +152,7 @@ getSharedCabLegState now riderLastPoints journeyLeg mode booking oldStatus booki
           fleetNo = journeyLeg.finalBoardedBusNumber,
           serviceTierType = Just Spec.SHARED_CAB,
           merchantOperatingCityId = booking.merchantOperatingCityId,
-          sharedCab = mkLegStatus visibleBooking mbDriverInfo cabsComing boardDeadlineSec cabTrack maskedCall chatChannel mbCancelReason preference (upcomingCabs, skipAvailable) <$> mbState
+          sharedCab = mkLegStatus visibleBooking mbDriverInfo cabsComing boardDeadlineSec cabTrack maskedCall chatChannel mbCancelReason preference (upcomingCabs, skipAvailable) bookingState.driverPassed <$> mbState
         }
   where
     mbRouteCode = listToMaybe journeyLeg.routeDetails >>= (.routeGtfsId) <&> gtfsIdtoDomainCode
@@ -163,7 +166,7 @@ readCabTrack :: LegFlow m r => UTCTime -> Config.SharedCabTunables -> DFRFSTicke
 readCabTrack now cfg booking = \case
   Just session
     | session.status /= SharedCabSessionState.ENDED -> do
-      mbCabTracking <- Lts.readRoutePosition session.routeCode session.vehicleNumber
+      mbCabTracking <- Lts.readRoutePosition session.integratedBppConfigId session.routeCode session.vehicleNumber
       pure $ do
         cab <- mbCabTracking
         guard (Select.isFreshPosition now cfg.ltsMaxAgeSec cab)
@@ -187,9 +190,10 @@ mkLegStatus ::
   Maybe SharedCabLeg.CancelReason ->
   (Maybe Text, Bool) ->
   ([SharedCabLeg.UpcomingCab], Bool) ->
+  Bool ->
   SharedCabLeg.SharedCabState ->
   SharedCabLeg.SharedCabLegStatus
-mkLegStatus booking mbDriverInfo cabsComing boardDeadlineSec cabTrack maskedCall chatChannel reason (preferredCab, preferredCabLost) (upcomingCabs, skipAvailable) st =
+mkLegStatus booking mbDriverInfo cabsComing boardDeadlineSec cabTrack maskedCall chatChannel reason (preferredCab, preferredCabLost) (upcomingCabs, skipAvailable) driverPassed st =
   SharedCabLeg.SharedCabLegStatus
     { state = st,
       bookingId = booking.id.getId,
@@ -208,7 +212,8 @@ mkLegStatus booking mbDriverInfo cabsComing boardDeadlineSec cabTrack maskedCall
       preferredCab,
       preferredCabLost,
       upcomingCabs,
-      skipAvailable
+      skipAvailable,
+      driverPassed = driverPassed && st == SharedCabLeg.FINDING
     }
   where
     live = if st `elem` [SharedCabLeg.DROPPED, SharedCabLeg.CANCELLED] then Nothing else cabTrack

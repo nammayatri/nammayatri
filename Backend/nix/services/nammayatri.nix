@@ -308,6 +308,23 @@ in
           CI_GHC=$(cat dist-newstyle/.ci-ghc-path)
           [ -x "$CI_GHC" ] && GHC_FLAG="-w $CI_GHC"
         fi
+        # A dev box's Build stage has already built this exact commit. There
+        # `cabal run` can still decide the configuration changed and recompile
+        # the whole package at start, and the liveness probe kills it before it
+        # finishes, so the release never starts. Run the built binary instead.
+        # Target "<package>:exe:<exe>" is built at
+        # dist-newstyle/build/<arch>/<ghc>/<package>-<version>/x/<exe>/build/<exe>/<exe>.
+        if [ "''${DEVBOX_PREBUILT:-}" = "1" ]; then
+          PKG="''${1%%:*}"
+          EXE="''${1##*:}"
+          for BIN in dist-newstyle/build/*/*/"$PKG"-[0-9]*/x/"$EXE"/build/"$EXE"/"$EXE"; do
+            if [ -x "$BIN" ]; then
+              echo "run-cabal-target: DEVBOX_PREBUILT=1, running $BIN"
+              exec "$BIN"
+            fi
+          done
+          echo "run-cabal-target: DEVBOX_PREBUILT=1 but no built $EXE found, falling back to cabal run"
+        fi
         # shellcheck disable=SC2086
         exec cabal run $GHC_FLAG "$1"
       '';
@@ -384,6 +401,7 @@ in
         cabalExecutables ++ [
           "rider-producer-exe"
           "kafka-ride-events-consumer-exe"
+          "kafka-ij-behavior-tick-consumer-exe"
           "kafka-fleet-analytics-consumer-exe"
           "ride-events-stream-groups"
           "nammayatri-init"
@@ -508,6 +526,34 @@ in
                 MASTER_PASSWORD=1 passetto-server
               '';
             });
+            # services-flake declares formatLogDirs/clusterId but never runs kafka-storage
+            # format. KRaft (process.roles) requires meta.properties before broker start.
+            kafka.command = lib.mkForce (pkgs.writeShellApplication {
+              name = "kafka-kraft";
+              runtimeInputs = [ pkgs.apacheKafka pkgs.coreutils ];
+              text = ''
+                set -euo pipefail
+                DATA_DIR="$(mkdir -p ./data/kafka/logs && cd ./data/kafka/logs && pwd)"
+                CONFIG_FILE="$DATA_DIR/server.properties"
+                {
+                  echo "process.roles=broker,controller"
+                  echo "node.id=1"
+                  echo "controller.quorum.voters=1@127.0.0.1:${toString ports.kafkaController}"
+                  echo "controller.listener.names=CONTROLLER"
+                  echo "listeners=PLAINTEXT://127.0.0.1:${toString ports.kafka},CONTROLLER://127.0.0.1:${toString ports.kafkaController}"
+                  echo "listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT"
+                  echo "log.dirs=$DATA_DIR"
+                  echo "offsets.topic.replication.factor=1"
+                  echo "transaction.state.log.replication.factor=1"
+                  echo "transaction.state.log.min.isr=1"
+                } > "$CONFIG_FILE"
+                if [ ! -f "$DATA_DIR/meta.properties" ]; then
+                  echo "Formatting Kafka KRaft storage in $DATA_DIR ..."
+                  kafka-storage.sh format -t MkU3OEVBNTcwNTJENDM2Qk -c "$CONFIG_FILE"
+                fi
+                exec kafka-server-start.sh "$CONFIG_FILE"
+              '';
+            });
           })
           {
             # Rider producer: same binary as producer-exe, different env vars
@@ -595,6 +641,9 @@ in
                   for i in $(seq 0 9); do
                     redis-cli -p ${toString ports.redis-cluster-n1} -c XGROUP CREATE "dynamic-offer-driver-app:ride_events_stream_$i" ride-events-consumers 0 MKSTREAM || true
                     redis-cli -p ${toString ports.redis} XGROUP CREATE "dynamic-offer-driver-app:ride_events_stream_$i" ride-events-consumers 0 MKSTREAM || true
+                    # IJ BehaviourMetricTick streams (IJ_BEHAVIOR_TICK_CONSUMER).
+                    redis-cli -p ${toString ports.redis-cluster-n1} -c XGROUP CREATE "dynamic-offer-driver-app:ij_behavior_tick_stream_$i" ij-behavior-tick-consumers 0 MKSTREAM || true
+                    redis-cli -p ${toString ports.redis} XGROUP CREATE "dynamic-offer-driver-app:ij_behavior_tick_stream_$i" ij-behavior-tick-consumers 0 MKSTREAM || true
                   done
                 '';
               };
@@ -631,6 +680,9 @@ in
                       key="dynamic-offer-driver-app:ride_events_stream_$i"
                       redis-cli -p ${toString ports.redis-cluster-n1} -c XGROUP CREATE "$key" ride-events-consumers 0 MKSTREAM >/dev/null 2>&1 || true
                       redis-cli -p ${toString ports.redis} XGROUP CREATE "$key" ride-events-consumers 0 MKSTREAM >/dev/null 2>&1 || true
+                      ij_key="dynamic-offer-driver-app:ij_behavior_tick_stream_$i"
+                      redis-cli -p ${toString ports.redis-cluster-n1} -c XGROUP CREATE "$ij_key" ij-behavior-tick-consumers 0 MKSTREAM >/dev/null 2>&1 || true
+                      redis-cli -p ${toString ports.redis} XGROUP CREATE "$ij_key" ij-behavior-tick-consumers 0 MKSTREAM >/dev/null 2>&1 || true
                     done
                     sleep 30
                   done
@@ -1107,7 +1159,7 @@ in
               };
               command = pkgs.writeShellApplication {
                 name = "db-manager-backend";
-                runtimeInputs = [ pkgs.nodejs_20 pkgs.coreutils ];
+                runtimeInputs = [ pkgs.nodejs_22 pkgs.coreutils ];
                 text = ''
                   DBJSON='{"primary":{"cloudName":"local","db_configs":[{"name":"bap","label":"Rider (atlas_app)","host":"localhost","port":${toString ports.db-primary},"user":"atlas_superuser","password":"","database":"atlas_dev","schemas":["atlas_app"],"defaultSchema":"atlas_app"},{"name":"bpp","label":"Driver (atlas_driver_offer_bpp)","host":"localhost","port":${toString ports.db-primary},"user":"atlas_superuser","password":"","database":"atlas_dev","schemas":["atlas_driver_offer_bpp"],"defaultSchema":"atlas_driver_offer_bpp"},{"name":"dashboard","label":"Dashboard (atlas_dashboard)","host":"localhost","port":${toString ports.db-primary},"user":"atlas_superuser","password":"","database":"atlas_dev","schemas":["atlas_dashboard"],"defaultSchema":"atlas_dashboard"}]},"secondary":[],"history":{"host":"localhost","port":${toString ports.db-primary},"user":"atlas_superuser","password":"","database":"atlas_dev"}}'
                   DATABASE_CONFIGS=$(printf '%s' "$DBJSON" | base64 | tr -d '\n')
@@ -1165,14 +1217,18 @@ in
             };
 
             # ── Control centre (nammayatri/control-center, frontend only) ─────
-            # Runs the Vite dev server when a control-center/ checkout sits at
-            # the repo root (the devbox workflow puts one there; most laptops
-            # have none, and then it just exits). Caddy serves it at
-            # /control-centre/; on a dev-box that is under hopper's gateway
-            # prefix (data/cc-prefix, written by the pre-flight), and Vite must
-            # be told the full path the browser uses (CC_BASE). Node comes from
-            # nixpkgs-unstable: the main pin is too old for the repo's Vite.
-            # Nothing depends on it, so the backend never waits for npm install.
+            # Runs when a control-center/ checkout sits at the repo root (the
+            # devbox workflow puts one there; most laptops have none, and then
+            # it just exits). Caddy serves it at /control-centre/; on a dev-box
+            # that is under hopper's gateway prefix (data/cc-prefix, written by
+            # the pre-flight), and Vite must be told the full path the browser
+            # uses (CC_BASE). On a laptop it is the Vite dev server. On a
+            # dev-box it is a production bundle: there every request crosses
+            # the public relay (~1.5 s each), and the dev server's hundreds of
+            # unbundled modules time out (408) so the page never loads.
+            # Node comes from nixpkgs-unstable: the main pin is too old for the
+            # repo's Vite. Nothing depends on it, so the backend never waits
+            # for npm install or the build.
             control-centre = {
               imports = [ common ];
               namespace = lib.mkForce "test";
@@ -1194,6 +1250,21 @@ in
                   echo "control-centre: serving under $CC_BASE"
                   cd "$ROOT/control-center"
                   npm install --no-audit --no-fund
+                  if [ -n "$CC_PREFIX" ]; then
+                    # vite build, not npm run build: the type check and lint
+                    # scripts add minutes and nothing to serving the page.
+                    # vite preview reuses server.proxy, so /api/... is unchanged.
+                    # The production build needs more than node's default heap.
+                    # (Set here, not in environment: process-compose's env parser
+                    # rejects a value that itself contains '='.)
+                    # NODE_ENV=development: control-center's api.ts sends calls
+                    # through this same-origin proxy only when import.meta.env.DEV
+                    # is true, and Vite takes DEV from NODE_ENV (not --mode).
+                    # Without it the bundle calls VITE_API_URL (127.0.0.1:8017)
+                    # and login fails with "Network Error". Still one bundled build.
+                    NODE_ENV=development NODE_OPTIONS=--max-old-space-size=8192 npx vite build
+                    exec npx vite preview --host 127.0.0.1 --port ${toString ports.control-centre} --strictPort
+                  fi
                   exec npm run dev -- --host 127.0.0.1 --port ${toString ports.control-centre} --strictPort
                 '';
               };
@@ -1227,6 +1298,28 @@ in
                 CONSUMER_TYPE = "RIDE_EVENTS_CONSUMER";
                 METRICS_PORT = toString ports.kafka-ride-events-consumer-metrics;
                 # See kafka-consumers-exe above.
+                GET_MY_SCHEMA = "atlas_driver_offer_bpp";
+              };
+              depends_on = {
+                "nammayatri-init".condition = "process_completed_successfully";
+                "mock-registry".condition = "process_healthy";
+                "dynamic-offer-driver-app-exe".condition = "process_healthy";
+              };
+              shutdown.signal = 9;
+            };
+
+            # IJ BehaviourMetricTick consumer: Accept/Cancel BT bump publishes to
+            # ij_behavior_tick_stream_*; this process runs JsonLogic bag eval +
+            # stats upsert. Required for IncentiveJourneyFlow suite 03's
+            # BehaviourMetricTick-only award path.
+            kafka-ij-behavior-tick-consumer-exe = {
+              imports = [
+                common
+                (haskellProcessFor "kafka-consumers-exe")
+              ];
+              environment = {
+                CONSUMER_TYPE = "IJ_BEHAVIOR_TICK_CONSUMER";
+                METRICS_PORT = toString ports.kafka-ij-behavior-tick-consumer-metrics;
                 GET_MY_SCHEMA = "atlas_driver_offer_bpp";
               };
               depends_on = {
@@ -1304,7 +1397,7 @@ in
             # Unified mock server for Juspay, Stripe, PayTM, Acko, SOS, WhatsApp, CMRL, CRIS, etc.
             mock-server = {
               imports = [ common ];
-              command = "${pkgs.python3.withPackages (ps: [ ps.pynacl ps.psycopg2 ])}/bin/python3 dev/mock-servers/server.py --port ${toString ports.mock-server}";
+              command = "${pkgs.python3.withPackages (ps: [ ps.pynacl ps.psycopg2 ps.cryptography ])}/bin/python3 dev/mock-servers/server.py --port ${toString ports.mock-server}";
               namespace = lib.mkForce "test";
               depends_on."nammayatri-init".condition = "process_completed_successfully";
               availability = {
@@ -1870,6 +1963,7 @@ in
             };
           };
 
+          # TODO remove zookeper after nixpkgs upgrade
           zookeeper."zookeeper" = {
             enable = true;
             port = ports.zookeeper;
@@ -1878,13 +1972,26 @@ in
           apache-kafka."kafka" = {
             enable = true;
             port = ports.kafka;
+            # Declared for documentation; services-flake does not honor these yet.
+            # Actual format+start is in settings.processes.kafka.command override above.
+            clusterId = "MkU3OEVBNTcwNTJENDM2Qk";
+            formatLogDirs = true;
             settings = {
+              "process.roles" = [ "broker" "controller" ];
+              "node.id" = 1;
+              "controller.quorum.voters" = [ "1@127.0.0.1:${toString ports.kafkaController}" ];
+              "controller.listener.names" = [ "CONTROLLER" ];
+              "listeners" = [
+                "PLAINTEXT://127.0.0.1:${toString ports.kafka}"
+                "CONTROLLER://127.0.0.1:${toString ports.kafkaController}"
+              ];
+              "listener.security.protocol.map" = [ "PLAINTEXT:PLAINTEXT" "CONTROLLER:PLAINTEXT" ];
               # Since the available brokers are only 1
               "offsets.topic.replication.factor" = 1;
-              "zookeeper.connect" = [ "localhost:${toString ports.zookeeper}" ];
+              "transaction.state.log.replication.factor" = 1;
+              "transaction.state.log.min.isr" = 1;
             };
           };
-
 
           nginx."nginx" = {
             enable = true;

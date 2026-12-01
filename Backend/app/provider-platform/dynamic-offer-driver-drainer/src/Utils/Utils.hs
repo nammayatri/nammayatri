@@ -10,6 +10,7 @@ import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BSL
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.HashMap.Strict as HM
+import qualified Data.HashSet as HS
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import Data.Text.Encoding as DTE
@@ -24,7 +25,7 @@ import Kafka.Producer
 import qualified Kafka.Producer as KafkaProd
 import qualified Kernel.Beam.Types as KBT
 import Kernel.Streaming.Kafka.Producer (produceToSecondaryProducer)
-import Kernel.Streaming.Kafka.Producer.Types (KafkaProducerTools)
+import Kernel.Streaming.Kafka.Producer.Types (KafkaProducerTools (..))
 import Kernel.Types.Common
 import System.Posix.Signals (raiseSignal, sigKILL)
 import System.Random.PCG
@@ -130,6 +131,17 @@ filterDeleteCommands :: (L.KVDBStreamEntryID, DBCommand, ByteString) -> Maybe (L
 filterDeleteCommands (id, Delete {}, val) = Just (id, val)
 filterDeleteCommands _ = Nothing
 
+splitBeforeRecreate :: [(L.KVDBStreamEntryID, DBCommand, ByteString)] -> [[(L.KVDBStreamEntryID, DBCommand, ByteString)]]
+splitBeforeRecreate = go HS.empty [] []
+  where
+    go _ current done [] = reverse (close current done)
+    go deleted current done (cmd@(_, dbCommand, _) : rest) = case dbCommand of
+      Delete {} -> go (HS.insert (dbCommandRowKey dbCommand) deleted) (cmd : current) done rest
+      Create {}
+        | dbCommandRowKey dbCommand `HS.member` deleted -> go HS.empty [cmd] (close current done) rest
+      _ -> go deleted (cmd : current) done rest
+    close current done = if null current then done else reverse current : done
+
 getStreamName :: Text -> Flow (Maybe Text)
 getStreamName streamName = do
   countWithErr <- RQ.incrementCounter $ T.pack C.ecRedisDBStreamCounter
@@ -201,7 +213,8 @@ createInKafka kafkaProducerTools dbObject dbStreamKey model = do
         { prTopic = TopicName topicName,
           prPartition = UnassignedPartition,
           prKey = Just $ TE.encodeUtf8 dbStreamKey,
-          prValue = Just . LBS.toStrict $ A.encode event
+          prValue = Just . LBS.toStrict $ A.encode event,
+          prHeaders = KafkaProd.headersFromList []
         }
 
 shouldPushToKafkaOnly :: DBModel -> [Text] -> Bool

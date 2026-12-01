@@ -13,6 +13,7 @@ import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.Text as T
 import Data.Time (UTCTime (..), fromGregorian)
+import qualified "dynamic-offer-driver-app" Domain.Action.Dashboard.Fleet.Registration as DFleetRegistration
 import qualified "dynamic-offer-driver-app" Domain.Action.DashboardAuth.Fleet.RegistrationV2 as DRegistrationV2
 import qualified "dynamic-offer-driver-app" Domain.Types.Merchant as DDM
 import qualified "lib-dashboard" Domain.Types.Merchant as DM
@@ -383,5 +384,22 @@ registrationUnitTests =
       testPostRegistrationV2RegisterWithRealExecution,
       testDataTypeValidation,
       testComplexScenariosWithRealFunctions,
-      testErrorHandlingWithRealFunctions
+      testErrorHandlingWithRealFunctions,
+      testFleetOwnerOtpKeyBinding
+    ]
+
+testFleetOwnerOtpKeyBinding :: TestTree
+testFleetOwnerOtpKeyBinding =
+  testGroup
+    "Fleet owner OTP key is bound to the mobile country code"
+    [ testCase "an OTP issued for +1 is not found under +91" $ do
+        let mkKey = DFleetRegistration.mkMobileNumberOtpKey DFleetRegistration.fleetOwnerOtpKeys
+        (mkKey "+1" "9876543210" /= mkKey "+91" "9876543210") @? "keys for different country codes must differ",
+      testCase "+91, 91 and padded +91 resolve to the same key" $ do
+        let mkKey = DFleetRegistration.mkMobileNumberOtpKey DFleetRegistration.fleetOwnerOtpKeys
+        mkKey "91" "9876543210" @?= mkKey "+91" "9876543210"
+        mkKey " +91 " "9876543210" @?= mkKey "+91" "9876543210",
+      testCase "the country-bound key never equals the legacy key" $ do
+        let keys = DFleetRegistration.fleetOwnerOtpKeys
+        (DFleetRegistration.mkMobileNumberOtpKey keys "+91" "9876543210" /= DFleetRegistration.mkLegacyMobileNumberOtpKey keys "9876543210") @? "new and legacy keys must differ"
     ]

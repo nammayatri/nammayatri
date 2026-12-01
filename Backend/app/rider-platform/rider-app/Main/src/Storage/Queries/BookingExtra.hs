@@ -8,6 +8,7 @@ import Domain.Types
 import Domain.Types.Booking as Domain
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingLocation as DBBL
+import qualified Domain.Types.BookingPartiesLink as Fields
 import Domain.Types.BookingStatus as Domain
 import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.FarePolicy.FareProductType as DQuote
@@ -171,7 +172,10 @@ data BPPInvoiceProviderFields = BPPInvoiceProviderFields
     supplierAddress :: Maybe Text,
     supplierGSTIN :: Maybe Text,
     supplierTaxNo :: Maybe Text,
-    supplierId :: Maybe Text
+    supplierId :: Maybe Text,
+    issuedByGstin :: Maybe Text,
+    issuedByTaxNo :: Maybe Text,
+    issuedByLogoUrl :: Maybe Text
   }
 
 updateBPPBookingIdAndProviderUrl ::
@@ -195,6 +199,9 @@ updateBPPBookingIdAndProviderUrl rbId bppRbId mbProviderUrl BPPInvoiceProviderFi
         <> maybe [] (\v -> [Se.Set BeamB.supplierAddress (Just v)]) supplierAddress
         <> maybe [] (\v -> [Se.Set BeamB.supplierGSTIN (Just v)]) supplierGSTIN
         <> maybe [] (\v -> [Se.Set BeamB.supplierTaxNo (Just v)]) supplierTaxNo
+        <> maybe [] (\v -> [Se.Set BeamB.issuedByGstin (Just v)]) issuedByGstin
+        <> maybe [] (\v -> [Se.Set BeamB.issuedByTaxNo (Just v)]) issuedByTaxNo
+        <> maybe [] (\v -> [Se.Set BeamB.issuedByLogoUrl (Just v)]) issuedByLogoUrl
         <> maybe [] (\v -> [Se.Set BeamB.supplierId (Just v)]) supplierId
     )
     [Se.Is BeamB.id (Se.Eq $ getId rbId)]
@@ -395,6 +402,16 @@ updateStop booking mbStopLoc isBookingUpdated = do
     )
     [Se.Is BeamB.id (Se.Eq $ getId booking.id)]
 
+updateRentalStops :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Booking -> Maybe (Id DL.Location) -> m ()
+updateRentalStops bookingId mbNextStopLocationId = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.stopLocationId (getId <$> mbNextStopLocationId),
+      Se.Set BeamB.hasStops (Just True),
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
 findAllByPersonIdLimitOffset :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Maybe Integer -> Maybe Integer -> m [Booking]
 findAllByPersonIdLimitOffset (Id personId) mlimit moffset = do
   let limit' = fmap fromIntegral $ mlimit <|> Just 100
@@ -535,7 +552,7 @@ fetchRidesCount personId = do
             )
             do
               B.all_ (BeamCommon.booking BeamCommon.atlasDB)
-  pure $ either (const Nothing) (\r -> if null r then Nothing else Just (head r)) res
+  pure $ either (const Nothing) listToMaybe res
 
 -- | Find bookings for invoice generation with optional filters
 -- Note: Filtering by ride types and billing categories is done in Haskell after fetching
@@ -561,9 +578,9 @@ findBookingsForInvoice personId startDate endDate mlimit moffset = do
     mlimit
     moffset
 
-findCompletedBookingById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> m (Maybe Booking)
-findCompletedBookingById (Id bookingId) = do
-  findOneWithKV [Se.And [Se.Is BeamB.id $ Se.Eq bookingId, Se.Is BeamB.status $ Se.Eq COMPLETED]]
+findCompletedBookingByIdAndRiderId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> Id Person -> m (Maybe Booking)
+findCompletedBookingByIdAndRiderId (Id bookingId) (Id riderId) = do
+  findOneWithKV [Se.And [Se.Is BeamB.id $ Se.Eq bookingId, Se.Is BeamB.riderId $ Se.Eq riderId, Se.Is BeamB.status $ Se.Eq COMPLETED]]
 
 -- | Find completed bookings for partner booking statement with pagination
 -- Returns bookings sorted by createdAt descending (most recent first)

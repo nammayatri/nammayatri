@@ -10,11 +10,14 @@ import qualified Data.List
 import qualified Data.Text
 import qualified Domain.Action.Beckn.Search
 import Domain.Types.BecknConfig as DBC
+import qualified Domain.Types.FarePolicy as Fields
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.App
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Price
+import qualified SharedLogic.Settlement
+import qualified Tools.Fields as Fields
 
 buildOnSearchMessage :: Domain.Action.Beckn.Search.DSearchRes -> DBC.BecknConfig -> Bool -> Maybe BecknV2.OnDemand.Types.OnSearchReqMessage
 buildOnSearchMessage res bppConfig isValueAddNP = do
@@ -54,7 +57,7 @@ tfCatalogProviders res bppConfig isValueAddNP = do
   let providerId_ = Just bppConfig.subscriberId
       providerLocations_ = Just $ Beckn.OnDemand.Utils.OnSearch.mkProviderLocations ((map (\(_, _, c, _) -> c) res.estimates) <> (map (\(_, _, c, _) -> c) res.quotes))
       providerPayments_ = Just $ mkPayment res.provider bppConfig Nothing (Beckn.OnDemand.Utils.Common.pickAdvertisedPaymentInstrument (show bppConfig.collectedBy) res.paymentMethodsInfo)
-      providerDescriptor_ = tfCatalogDescriptor res
+      providerDescriptor_ = Just $ Beckn.OnDemand.Utils.Common.mkProviderDescriptor res.provider
       pricings = (map (Beckn.OnDemand.Utils.Common.convertEstimateToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.estimates) <> (map (Beckn.OnDemand.Utils.Common.convertQuoteToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.quotes)
       providerFulfillments_ = map (tfProviderFulfillments res) pricings & Just
       providerItems_ = Just $ map (tfProviderItems res isValueAddNP) pricings
@@ -87,7 +90,7 @@ tfProviderFulfillments res pricing = do
       isScheduled = res.startTime > res.now
       mbScheduledPickupDuration = if isScheduled then Just (BUtils.formatTimeDifference res.transporterConfig.scheduleRideBufferTime) else Nothing
       fulfillmentStops_ = Beckn.OnDemand.Utils.Common.mkStops res.fromLocation res.toLocation res.stops res.startTime mbScheduledPickupDuration
-      fulfillmentTags_ = Beckn.OnDemand.Utils.Common.mkVehicleTags pricing.vehicleServiceTierAirConditioned pricing.isAirConditioned (pricing.fareParams >>= (.driverCancellationNotAllowed))
+      fulfillmentTags_ = Beckn.OnDemand.Utils.Common.mkVehicleTags pricing.vehicleServiceTierAirConditioned pricing.isAirConditioned (pricing.fareParams >>= (.driverCancellationNotAllowed)) (pricing.farePolicy >>= (.luggageFitEnabled))
       fulfillmentType_ = Just pricing.fulfillmentType
       fulfillmentVehicle_ = tfVehicle pricing
   BecknV2.OnDemand.Types.Fulfillment {fulfillmentAgent = fulfillmentAgent_, fulfillmentCustomer = fulfillmentCustomer_, fulfillmentId = fulfillmentId_, fulfillmentState = fulfillmentState_, fulfillmentStops = fulfillmentStops_, fulfillmentTags = fulfillmentTags_, fulfillmentType = fulfillmentType_, fulfillmentVehicle = fulfillmentVehicle_}
@@ -99,7 +102,8 @@ tfProviderItems res isValueAddNP pricing = do
       itemId_ = Just pricing.pricingId
       itemLocationIds_ = Beckn.OnDemand.Utils.OnSearch.mkItemLocationIds ((map (\(_, _, c, _) -> c) res.estimates) <> (map (\(_, _, c, _) -> c) res.quotes))
       itemPaymentIds_ = Nothing
-      itemTags_ = Beckn.OnDemand.Utils.OnSearch.mkItemTags pricing isValueAddNP res.fareParametersInRateCard (not $ null res.stops) res.reservedTime
+      riderTaxRates = SharedLogic.Settlement.riderTaxRates res.transporterConfig (pricing.farePolicy >>= (.rideTaxConfig)) (pricing.farePolicy >>= (.tollTaxConfig)) (pricing.farePolicy >>= (.parkingTaxConfig)) Nothing
+      itemTags_ = Beckn.OnDemand.Utils.OnSearch.mkItemTags pricing isValueAddNP (not $ null res.stops) res.reservedTime (Just riderTaxRates)
       itemPrice_ = tfItemPrice pricing
       itemCategoryIds_ = Just [BecknV2.OnDemand.Utils.Common.tripCategoryToCategoryCode pricing.tripCategory]
   let itemAddOns_ = Beckn.OnDemand.Utils.OnSearch.mkRentalAddOns pricing

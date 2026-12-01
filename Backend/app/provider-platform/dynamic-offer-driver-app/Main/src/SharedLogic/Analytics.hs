@@ -17,12 +17,18 @@ module SharedLogic.Analytics where
 import qualified Crypto.Hash as Hash
 import Data.Either (lefts)
 import Data.List (sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time hiding (getCurrentTime, secondsToNominalDiffTime)
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.DriverFlowStatus as DDF
 import qualified Domain.Types.DriverInformation as DI
+import qualified Domain.Types.DriverOperatorAssociation as Fields
+import qualified Domain.Types.DriverStats as Fields
+import qualified Domain.Types.FleetDriverAssociation as Fields
+import qualified Domain.Types.FleetRCAssociation as FRCA
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SubscriptionPurchase as DSP
@@ -41,15 +47,275 @@ import qualified SharedLogic.CancellationFault as CancellationFault
 import qualified SharedLogic.DriverFlowStatus as SDFStatus
 import SharedLogic.FleetAnalytics.Realtime
 import qualified SharedLogic.FleetOperatorStats as SFleetOperatorStats
+import qualified Lib.Finance.Domain.Types.Account as Account
+import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.Finance.Storage.Queries.Account as QAccount
+import qualified Storage.Clickhouse.DailyStats as CDaily
 import qualified Storage.Clickhouse.DriverInformation as CDI
+import qualified Storage.Clickhouse.DriverOperatorAssociation as CDOA
+import qualified Storage.Clickhouse.FleetDriverAssociation as CFDA
 import qualified Storage.Clickhouse.FleetOperatorDailyStats as CFleetOpDailyStats
+import qualified Storage.Queries.DailyStatsExtra as QDailyStatsExtra
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverOperatorAssociation as QDOA
+import qualified Storage.Queries.DriverRCAssociationExtra as QDRCAssoc
 import qualified Storage.Queries.DriverStats as QDriverStats
+import qualified Storage.Queries.DriverStatsExtra as QDriverStatsExtra
 import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.FleetOperatorDailyStatsExtra as QFleetOpsDailyExtra
+import qualified Storage.Queries.FleetRCAssociationExtra as QFRCAssoc
 import qualified Storage.Queries.SubscriptionPurchaseExtra as QSubscriptionPurchaseExtra
+import qualified Storage.Queries.VehicleRegistrationCertificateExtra as QVRCExtra
 import Tools.Error hiding (CustomerCancelled)
+
+-- | Use CH for online-duration KPIs only when ops has set a cutoff and the
+-- window starts on/after that merchant-local day. null cutoff → always PG.
+useClickhouseForOnlineDuration :: Maybe Day -> Day -> Bool
+useClickhouseForOnlineDuration mbCutoff fromDay =
+  maybe False (fromDay >=) mbCutoff
+
+-- | Inactive drivers in a window: average online hours below the threshold.
+-- Drivers with no summed row count as 0 hours. The caller passes only drivers eligible for that window.
+countInactiveDriversInWindow ::
+  Double ->
+  Int ->
+  [Id DP.Person] ->
+  [(Id DP.Person, Int)] ->
+  Int
+countInactiveDriversInWindow thresholdHours days driverIds sums =
+  let totals = Map.fromList sums
+      avgHrs secs = fromIntegral secs / 3600.0 / fromIntegral days
+   in length
+        [ ()
+          | driverId <- driverIds,
+            avgHrs (fromMaybe 0 (Map.lookup driverId totals)) < thresholdHours
+        ]
+
+data OperatorAllTimeKpis = OperatorAllTimeKpis
+  { averageLoginHours :: Maybe Double,
+    greaterThanOneRide :: Maybe Int,
+    greaterThanTenRide :: Maybe Int,
+    greaterThanFiftyRide :: Maybe Int,
+    incompleteFirstSubscription :: Maybe Int,
+    documentSubmissionCompletedDrivers :: Maybe Int,
+    documentSubmissionCompletedVehicles :: Maybe Int,
+    planActiveDrivers :: Maybe Int,
+    lowSubscriptionBalanceDrivers :: Maybe Int,
+    inactiveDrivers30 :: Maybe Int,
+    inactiveDrivers60 :: Maybe Int,
+    inactiveDrivers90 :: Maybe Int
+  }
+
+-- | All-Nothing KPIs so Redis/PG all-time metrics can still return when optional KPI queries fail.
+emptyOperatorAllTimeKpis :: OperatorAllTimeKpis
+emptyOperatorAllTimeKpis =
+  OperatorAllTimeKpis
+    { averageLoginHours = Nothing,
+      greaterThanOneRide = Nothing,
+      greaterThanTenRide = Nothing,
+      greaterThanFiftyRide = Nothing,
+      incompleteFirstSubscription = Nothing,
+      documentSubmissionCompletedDrivers = Nothing,
+      documentSubmissionCompletedVehicles = Nothing,
+      planActiveDrivers = Nothing,
+      lowSubscriptionBalanceDrivers = Nothing,
+      inactiveDrivers30 = Nothing,
+      inactiveDrivers60 = Nothing,
+      inactiveDrivers90 = Nothing
+    }
+
+-- | Extra overall / live KPIs for operator all-time analytics (no new endpoint).
+computeOperatorAllTimeKpis ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    Redis.HedisFlow m r,
+    BeamFlow m r,
+    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
+  ) =>
+  TC.TransporterConfig ->
+  Text ->
+  m OperatorAllTimeKpis
+computeOperatorAllTimeKpis transporterConfig operatorId = do
+  localNow <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
+  let today = utctDay localNow
+      lowBalanceThreshold = transporterConfig.analyticsConfig.lowSubscriptionBalanceThreshold
+      inactiveHoursThreshold = transporterConfig.analyticsConfig.inactiveAvgLoginHoursPerDayThreshold
+      onlineDurationChFrom = transporterConfig.analyticsConfig.onlineDurationClickhouseFrom
+      -- Epoch used only to route lifetime login hours. A cutoff at or before this stays on ClickHouse.
+      lifetimeFrom = fromGregorian 2018 1 1
+
+  roster <- SDFStatus.getOperatorAssociatedDrivers operatorId
+  let driverIds = Set.toList $ Set.fromList roster.allDriverIds
+      ownerIds = map getId driverIds
+      dcoDriverIds = Set.toList $ Set.fromList roster.dcoDriverIds
+      fleetOwnerIds = roster.fleetOwnerIds
+
+  -- Lifetime ride buckets from driver_stats.total_rides (one row per driver).
+  -- >=1 / >=10 / >=50 are totalRides > 0 / > 9 / > 49.
+  (gt1, gt10, gt50) <-
+    if null driverIds
+      then pure (0, 0, 0)
+      else do
+        stats <- QDriverStatsExtra.findAllByDriverIdList (cast <$> driverIds)
+        pure $ CDaily.countDriversInRideBuckets $ map (\s -> (cast s.driverId, s.totalRides)) stats
+
+  -- Enabled ids + doc status from one driver_information scan.
+  (enabledIds, statusCounts, enabledAtByDriver) <-
+    if null driverIds
+      then pure ([], [], Map.empty)
+      else CDI.getEnabledIdsAndStatusCountsByDriverIds driverIds
+
+  -- Avg login hrs = Σ online hrs of enabled drivers ÷ # enabled.
+  -- Going online already requires enabled, so hours only exist for that set.
+  -- Lifetime window starts at epoch → cutoff routes this to PG (driver_stats) unless
+  -- onlineDurationClickhouseFrom is set at/before lifetimeFrom.
+  -- The Postgres sum reads the table only, so seconds still in Redis are not included.
+  averageLoginHours <-
+    if null driverIds
+      then pure Nothing
+      else do
+        let enabledCount = length enabledIds
+            fromSeconds totalOnlineSec =
+              if enabledCount > 0
+                then Just (fromIntegral totalOnlineSec / 3600.0 / fromIntegral enabledCount)
+                else Just 0
+        if null enabledIds
+          then pure (fromSeconds 0)
+          else
+            if useClickhouseForOnlineDuration onlineDurationChFrom lifetimeFrom
+              then fromSeconds <$> CDaily.sumOnlineDurationSeconds enabledIds
+              else do
+                mbTotal <- QDriverStatsExtra.sumOnlineDurationSeconds (cast <$> enabledIds)
+                pure $ fromSeconds =<< mbTotal
+
+  -- Plan-active now (all associated). Status ACTIVE only — expiry job is source of truth.
+  planActiveOwnerIds <- QSubscriptionPurchaseExtra.findActiveOwnerIdsByOwnerIds ownerIds DSP.DRIVER
+  let planActiveSet = Set.fromList planActiveOwnerIds
+      planActiveDrivers = Set.size planActiveSet
+
+  -- Incomplete first subscription: DCO (operator-code) associations − completed/active first purchase.
+  -- Fleet-mediated drivers excluded until product confirms roster scope.
+  let dcoOwnerIds = map getId dcoDriverIds
+  purchasedCount <-
+    QSubscriptionPurchaseExtra.findDistinctOwnersWithStatuses
+      dcoOwnerIds
+      DSP.DRIVER
+      [DSP.ACTIVE, DSP.EXPIRED, DSP.EXHAUSTED]
+  let incompleteFirstSubscription = max 0 (length dcoDriverIds - purchasedCount)
+
+  -- Document submission completed (proxy: verified = all required docs approved)
+  let documentSubmissionCompletedDrivers =
+        sum [n | (Just True, _, n) <- statusCounts]
+
+  -- Vehicles: active driver_rc_association ∪ active fleet_rc_association, then verified RCs.
+  -- rc.fleet_owner_id is not the live fleet link: it can be set with no association and is not cleared when the association ends.
+  assocs <- QDRCAssoc.findAllActiveByDriverIds driverIds
+  fleetAssocs <- QFRCAssoc.findAllActiveByFleetOwnerIds (Id <$> fleetOwnerIds)
+  let rcIds =
+        Set.fromList $
+          QDRCAssoc.fetchRcIdFromAssocs assocs <> map (.rcId) (fleetAssocs :: [FRCA.FleetRCAssociation])
+  verifiedRcIds <- Set.fromList <$> QVRCExtra.findVerifiedIdsByIds (Set.toList rcIds)
+  let documentSubmissionCompletedVehicles = Set.size verifiedRcIds
+
+  -- Low subscription balance: RideCredit among drivers with an active plan only
+  -- (no plan / no account ⇒ excluded)
+  accounts <-
+    if null planActiveOwnerIds
+      then pure []
+      else
+        QAccount.findAllByCounterpartyIdsAndType
+          (map Just planActiveOwnerIds)
+          (Just Account.DRIVER)
+          Account.RideCredit
+          Nothing
+  let lowBalanceTotal =
+        Set.size $
+          Set.fromList $
+            mapMaybe
+              ( \acc ->
+                  acc.counterpartyId >>= \cid ->
+                    if Set.member cid planActiveSet && acc.balance < lowBalanceThreshold
+                      then Just cid
+                      else Nothing
+              )
+              accounts
+
+  -- Inactive 30/60/90 over completed days only (through yesterday), so today's
+  -- unflushed Redis duration is excluded. Nothing unless collection covers that window.
+  -- One scan of the oldest covered window returns all three sums.
+  -- A driver counts only when they are enabled now and their earliest active association
+  -- started on or before the window start. enabledAt, when present, must also be on or
+  -- before that day. A missing enabledAt stays in. ClickHouse associated_on is non-null.
+  let yesterday = addDays (negate 1) today
+      from90 = addDays (negate 90) today
+      from60 = addDays (negate 60) today
+      from30 = addDays (negate 30) today
+      localDayOf timestamp = utctDay $ addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) timestamp
+      collectionFromDay =
+        utctDay . addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc)
+          <$> transporterConfig.analyticsConfig.onlineDurationCalculateFrom
+      windowCovered fromDay = maybe False (<= fromDay) collectionFromDay
+      covered30 = windowCovered from30
+      covered60 = windowCovered from60
+      covered90 = windowCovered from90
+      oldestCovered =
+        if covered90 then Just from90 else if covered60 then Just from60 else if covered30 then Just from30 else Nothing
+      eligibleFor fromDay earliestAssociatedOn =
+        [ driverId
+          | driverId <- enabledIds,
+            maybe True (\enabledAt -> localDayOf enabledAt <= fromDay) (Map.lookup driverId enabledAtByDriver),
+            Just associatedOn <- [Map.lookup driverId earliestAssociatedOn],
+            localDayOf associatedOn <= fromDay
+        ]
+  (mbWindows, earliestAssociatedOn) <-
+    case oldestCovered of
+      Nothing -> pure (Just [], Map.empty)
+      Just fromDay -> do
+        dcoAssociatedOn <-
+          if null driverIds
+            then pure []
+            else CDOA.getActiveAssociatedOnByOperatorId operatorId
+        fleetAssociatedOn <-
+          if null fleetOwnerIds
+            then pure []
+            else CFDA.getActiveAssociatedOnByFleetOwnerIds fleetOwnerIds
+        let earliestAssociatedOn = Map.fromListWith min (dcoAssociatedOn <> fleetAssociatedOn)
+            eligible = eligibleFor from30 earliestAssociatedOn
+        mbSums <-
+          if null eligible
+            then pure (Just [])
+            else
+              if useClickhouseForOnlineDuration onlineDurationChFrom fromDay
+                then Just <$> CDaily.sumOnlineDurationSecondsByDriverForWindows eligible fromDay yesterday from30 from60
+                else QDailyStatsExtra.sumOnlineDurationSecondsByDriverForWindows eligible fromDay yesterday from30 from60
+        pure (mbSums, earliestAssociatedOn)
+  let inactiveFor covered days fromDay pick =
+        if not covered
+          then Nothing
+          else
+            countInactiveDriversInWindow inactiveHoursThreshold days (eligibleFor fromDay earliestAssociatedOn) . map pick
+              <$> mbWindows
+      inactiveDrivers30 = inactiveFor covered30 30 from30 (\(driverId, s30, _, _) -> (driverId, s30))
+      inactiveDrivers60 = inactiveFor covered60 60 from60 (\(driverId, _, s60, _) -> (driverId, s60))
+      inactiveDrivers90 = inactiveFor covered90 90 from90 (\(driverId, _, _, sFull) -> (driverId, sFull))
+
+  pure
+    OperatorAllTimeKpis
+      { averageLoginHours,
+        greaterThanOneRide = Just gt1,
+        greaterThanTenRide = Just gt10,
+        greaterThanFiftyRide = Just gt50,
+        incompleteFirstSubscription = Just incompleteFirstSubscription,
+        documentSubmissionCompletedDrivers = Just documentSubmissionCompletedDrivers,
+        documentSubmissionCompletedVehicles = Just documentSubmissionCompletedVehicles,
+        planActiveDrivers = Just planActiveDrivers,
+        lowSubscriptionBalanceDrivers = Just lowBalanceTotal,
+        inactiveDrivers30,
+        inactiveDrivers60,
+        inactiveDrivers90
+      }
 
 -- | Update analytics and driver stats counters for a cancelled ride.
 updateCancellationAnalyticsAndDriverStats ::

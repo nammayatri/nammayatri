@@ -15,16 +15,19 @@ import qualified Database.Beam.Backend as BeamBackend
 import Domain.Types
 import Domain.Types.Booking as Booking
 import qualified Domain.Types.Booking as DRB
+import qualified Domain.Types.BookingPartiesLink as Fields
 import Domain.Types.BookingStatus
 import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.Client as DC
 import qualified Domain.Types.FarePolicy.FareProductType as DQuote
+import qualified Domain.Types.Location as Fields
 import qualified Domain.Types.LocationMapping as DLM
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
 import Domain.Types.Ride as Ride
 import Domain.Types.RideStatus as Ride
+import EulerHS.KVConnector.Types (localKvRedis)
 import qualified EulerHS.Language as L
 import EulerHS.Prelude (ByteString, forM_, whenNothingM_)
 import EulerHS.Types (KVDBAnswer)
@@ -115,6 +118,8 @@ updateMultiple rideId ride = do
       Se.Set BeamR.totalFare (ride.totalFare <&> (.amount)),
       Se.Set BeamR.currency (ride.fare <&> (.currency)),
       Se.Set BeamR.commission ride.commission,
+      Se.Set BeamR.paymentCharge ride.paymentCharge,
+      Se.Set BeamR.paymentChargeBearer ride.paymentChargeBearer,
       Se.Set BeamR.chargeableDistance (distanceToHighPrecMeters <$> ride.chargeableDistance),
       Se.Set BeamR.chargeableDistanceValue $ distanceToHighPrecDistance distanceUnit <$> ride.chargeableDistance,
       Se.Set BeamR.traveledDistance (distanceToHighPrecMeters <$> ride.traveledDistance),
@@ -555,7 +560,7 @@ findLatestByDriverPhoneNumber :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, Enc
 findLatestByDriverPhoneNumber driverMobileNumber = do
   driverMobileNumberHash <- getDbHash driverMobileNumber
   let lookupKey = driverMobileNumberKey driverMobileNumberHash
-  rideIds_ <- L.runKVDB meshConfig.kvRedis $ L.smembers lookupKey
+  rideIds_ <- L.runKVDB (localKvRedis meshConfig) $ L.smembers lookupKey
   let rideIds = extractRideIds rideIds_
   logTagDebug "findLatestByDriverPhoneNumber" $ "KVDBAnswer:-" <> show rideIds_ <> ", decoded rideIds:-" <> show rideIds
   case rideIds of
@@ -602,7 +607,7 @@ appendByDriverPhoneNumber ride = do
         rideId = [TE.encodeUtf8 $ getId ride.id]
         expTime = toInteger storeRidesTimeLimit
     void $
-      L.runKVDB meshConfig.kvRedis $ do
+      L.runKVDB (localKvRedis meshConfig) $ do
         void $ L.sadd lookupKey rideId
         L.expire lookupKey expTime
 
@@ -667,7 +672,7 @@ findMostRecentRideForRider (Id personId) = do
             B.orderBy_ (\(_booking', ride') -> B.desc_ (BeamR.createdAt ride')) $
               B.filter_'
                 -- Include all payment instruments (incl. Cash/BoothOnline): cash rides can carry
-                -- overdue cancellation dues that must surface in getDueAmount and block new bookings.
+                -- pending cancellation dues that must surface in getDueAmount and block new bookings.
                 (\(booking', _ride') -> BeamB.riderId booking' B.==?. B.val_ personId)
                 do
                   booking' <- B.all_ (BeamCommon.booking BeamCommon.atlasDB)

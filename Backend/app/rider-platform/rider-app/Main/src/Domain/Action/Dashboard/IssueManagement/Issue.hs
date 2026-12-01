@@ -41,9 +41,9 @@ module Domain.Action.Dashboard.IssueManagement.Issue
     getIssueApiIntegrationList,
     postIssueApiIntegrationUpsert,
     postIssueApiIntegrationDelete,
-    postIssueApiIntegrationTest,
     getIssueFlowSimulate,
     postIssueChatUpload,
+    getIssueTicketDetails,
   )
 where
 
@@ -64,6 +64,7 @@ import qualified IssueManagement.Domain.Types.Issue.IssueCategory
 import qualified IssueManagement.Domain.Types.Issue.IssueMessage
 import qualified IssueManagement.Domain.Types.Issue.IssueOption
 import qualified IssueManagement.Domain.Types.Issue.IssueReport
+import qualified IssueManagement.Storage.Queries.Issue.IssueReport as QIR
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
@@ -75,6 +76,7 @@ import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Tools.DynamicLogic as DynamicLogic
+import qualified Tools.Fields as Fields
 
 dashboardIssueHandle :: DAI.ServiceHandle Environment.Flow
 dashboardIssueHandle = AUI.customerIssueHandle
@@ -491,14 +493,6 @@ postIssueApiIntegrationDelete ::
 postIssueApiIntegrationDelete (Kernel.Types.Id.ShortId merchantShortId) city apiIntegrationId =
   DIssue.postIssueApiIntegrationDelete (Kernel.Types.Id.ShortId merchantShortId) city apiIntegrationId dashboardIssueHandle Common.CUSTOMER
 
-postIssueApiIntegrationTest ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  IssueManagement.Common.Dashboard.Issue.TestApiIntegrationReq ->
-  Environment.Flow IssueManagement.Common.Dashboard.Issue.TestApiIntegrationRes
-postIssueApiIntegrationTest (Kernel.Types.Id.ShortId merchantShortId) city req =
-  DIssue.postIssueApiIntegrationTest (Kernel.Types.Id.ShortId merchantShortId) city req dashboardIssueHandle Common.CUSTOMER
-
 getIssueFlowSimulate ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
   Kernel.Types.Beckn.Context.City ->
@@ -509,3 +503,9 @@ getIssueFlowSimulate ::
   Environment.Flow IssueManagement.Common.UI.Issue.IssueOptionListRes
 getIssueFlowSimulate (Kernel.Types.Id.ShortId merchantShortId) city mbOptionId mbRideId mbSessionId categoryId =
   DIssue.getIssueFlowSimulate (Kernel.Types.Id.ShortId merchantShortId) city categoryId mbOptionId mbRideId mbSessionId dashboardIssueHandle Common.CUSTOMER
+
+getIssueTicketDetails :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id IssueManagement.Domain.Types.Issue.IssueReport.IssueReport -> Environment.Flow IssueManagement.Common.UI.Issue.IssueTicketDetailsRes)
+getIssueTicketDetails (Kernel.Types.Id.ShortId merchantShortId) opCity issueReportId = do
+  issueReport <- QIR.findById issueReportId >>= Kernel.Utils.Common.fromMaybeM (Kernel.Types.Error.InvalidRequest "Issue report not found")
+  void $ DIssue.checkMerchantCityAccess (Kernel.Types.Id.ShortId merchantShortId) opCity issueReport Nothing dashboardIssueHandle
+  DAI.getTicketDetails issueReportId dashboardIssueHandle True

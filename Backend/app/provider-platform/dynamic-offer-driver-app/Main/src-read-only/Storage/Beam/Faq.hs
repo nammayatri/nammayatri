@@ -14,12 +14,14 @@ import Tools.Beam.UtilsTH
 data FaqT f = FaqT
   { answer :: B.C f Kernel.Prelude.Text,
     category :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    displayOrder :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     faqGroupId :: B.C f Kernel.Prelude.Text,
     id :: B.C f Kernel.Prelude.Text,
     language :: B.C f Kernel.External.Types.Language,
     merchantId :: B.C f Kernel.Prelude.Text,
     merchantOperatingCityId :: B.C f Kernel.Prelude.Text,
     question :: B.C f Kernel.Prelude.Text,
+    subCategory :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     updatedAt :: B.C f Kernel.Prelude.UTCTime
   }

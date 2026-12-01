@@ -25,7 +25,9 @@ module Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate
     convertUTCTimetoDate,
     deactivateCurrentRC,
     linkRCStatus,
+    RCActivationSource (..),
     removeVehicle,
+    deactivateRC,
     endAllRCAssociationsAndRemoveVehicle,
     deleteRC,
     getAllLinkedRCs,
@@ -40,7 +42,6 @@ module Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate
   )
 where
 
-import AWS.S3 as S3
 import Control.Applicative ((<|>))
 import Control.Monad.Extra (maybeM)
 import Data.Aeson hiding (Success)
@@ -54,6 +55,7 @@ import qualified Domain.Types.DocStatus as DocStatus
 import qualified Domain.Types.DocumentVerificationConfig as ODC
 import qualified Domain.Types.DriverFlowStatus as DDFS
 import qualified Domain.Types.DriverInformation as DI
+import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.HyperVergeVerification as Domain
 import qualified Domain.Types.IdfyVerification as Domain
 import qualified Domain.Types.Image as Image
@@ -62,9 +64,11 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MorthVerification as MorthDomain
 import qualified Domain.Types.Person as Person
 import Domain.Types.RCValidationRules
+import Domain.Types.TranslationKeys (DocumentRejectReason (..), RcRuleFailure (..), TranslationKey (..), documentRejectReasonText)
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.VehicleCategory as DVC
+import qualified Domain.Types.VehicleDetails as Fields
 import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
 import qualified Domain.Types.VehicleRegistrationCertificate as Domain
 import qualified Domain.Types.VehicleVariant as DV
@@ -77,6 +81,7 @@ import qualified Kernel.External.Verification.Types as VT
 import Kernel.Prelude hiding (find)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
+import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Documents as Documents
 import Kernel.Types.Error
@@ -86,19 +91,24 @@ import Kernel.Utils.Common
 import qualified Kernel.Utils.Predicates as P
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Kernel.Utils.Validation
-import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
 import qualified SharedLogic.Analytics as Analytics
 import SharedLogic.DriverOnboarding
+import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
 import qualified SharedLogic.FleetDriverSettings as FDS
+import qualified SharedLogic.RCTakeoverVerification as RCTakeover
 import qualified SharedLogic.RCTransferNotice as RCTransferNotice
 import SharedLogic.Reminder.Helper (createReminder)
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Driver.OnBoarding as CQO
+import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
-import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as DIQuery
 import Storage.Queries.DriverRCAssociation (buildRcHM)
@@ -111,8 +121,6 @@ import qualified Storage.Queries.Image as ImageQuery
 import qualified Storage.Queries.MorthVerification as MorthQuery
 import qualified Storage.Queries.Person as Person
 import Storage.Queries.RCValidationRules
-import Storage.Queries.Ride as RQuery
-import qualified Storage.Queries.TranslationsExtra as QTranslation
 import qualified Storage.Queries.Vehicle as VQuery
 import qualified Storage.Queries.VehicleDetails as CQVD
 import qualified Storage.Queries.VehicleRegistrationCertificate as RCQuery
@@ -167,7 +175,10 @@ newtype DeleteRCReq = DeleteRCReq
 
 data RCStatusReq = RCStatusReq
   { rcNo :: Text,
-    isActivate :: Bool
+    isActivate :: Bool,
+    -- | Sent as true by driver app builds that have the RC takeover photo screen. Older builds send nothing,
+    --   so a takeover that needs a photo tells them to update the app instead of asking for a photo.
+    supportsTakeoverPhoto :: Maybe Bool
   }
   deriving (Generic, ToSchema, ToJSON, FromJSON)
 
@@ -240,6 +251,8 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
 
   (blocked, _) <- getDriverDocumentInfo person
   when blocked $ throwError AccountBlocked
+  VRCExtra.findLastVehicleRCWrapper req.vehicleRegistrationCertNumber >>= \mbBlockedRC ->
+    when ((mbBlockedRC >>= (.isBlocked)) == Just True) $ throwError RCBlocked
   whenJust mbMerchant $ \merchant -> do
     unless (merchant.id == person.merchantId) $ throwError (PersonNotFound personId.getId)
   when (person.role == Person.DRIVER) $ do
@@ -261,12 +274,16 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
   let mbAirConditioned = maybe req.airConditioned (\category -> if category `elem` [DVC.CAR, DVC.AMBULANCE, DVC.BUS] then req.airConditioned else Just False) req.vehicleCategory
       (mbOxygen, mbVentilator) = maybe (req.oxygen, req.ventilator) (\category -> if category == DVC.AMBULANCE then (req.oxygen, req.ventilator) else (Just False, Just False)) req.vehicleCategory
 
+  let isDriverAppRequest = not isDashboard && not bulkUpload && isNothing mbMerchant && isNothing mbFleetOwnerId
+      forceImageCheck = documentVerificationConfig.forceImageVerification == Just True && isDriverAppRequest
+  when (isDriverAppRequest && not isTtenCertificate) $
+    forM_ (req.imageId : maybeToList req.imageId2) ensureOwnRcImage
   unless isTtenCertificate $
     when
-      ( isNothing req.vehicleDetails && isNothing req.dateOfRegistration && documentVerificationConfig.checkExtraction
+      ( isNothing req.vehicleDetails && (forceImageCheck || isNothing req.dateOfRegistration) && documentVerificationConfig.checkExtraction
           && (not isDashboard || transporterConfig.checkImageExtractionForDashboard)
           && (not bulkUpload)
-          && (isNothing req.isRCImageValidated || req.isRCImageValidated == Just False)
+          && (forceImageCheck || isNothing req.isRCImageValidated || req.isRCImageValidated == Just False)
       )
       $ do
         image <- getImage req.imageId
@@ -327,9 +344,10 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
       Nothing ->
         Nothing <$ case req.vehicleDetails of
           Just vDetails@DriverVehicleDetails {..} -> do
+            merchantOpCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
             vehicleDetails <-
-              CQVD.findByMakeAndModelAndYear vehicleManufacturer vehicleModel vehicleModelYear
-                |<|>| CQVD.findByMakeAndModelAndYear vehicleManufacturer vehicleModel Nothing
+              CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel vehicleModelYear
+                |<|>| CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel Nothing
             let mbVehicleVariant =
                   (vehicleDetails <&> (.vehicleVariant)) <|> transporterConfig.missingMappingFallbackVariant
             void $ onVerifyRCHandler person (buildRCVerificationResponse vehicleDetails vehicleColour vehicleManufacturer vehicleModel req.vehicleCategory req.vehicleClass) req.vehicleCategory mbAirConditioned req.imageId req.imageId2 mbVehicleVariant vehicleDoors vehicleSeatBelts req.dateOfRegistration vDetails.vehicleModelYear mbOxygen mbVentilator Nothing (Just imageExtractionValidation) (Just encryptedRC) req.imageId Nothing Nothing (not autoApproved)
@@ -350,7 +368,16 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
       unless (imageMetadata.imageType == ODC.VehicleRegistrationCertificate) $
         throwError (ImageInvalidType (show ODC.VehicleRegistrationCertificate) "")
       Redis.withWaitAndLockRedis (imageS3Lock (imageMetadata.s3Path)) 5 50000 $
-        S3.get $ T.unpack imageMetadata.s3Path
+        readDocument imageMetadata
+
+    ensureOwnRcImage :: Id Image.Image -> Flow ()
+    ensureOwnRcImage imageId_ = do
+      imageMetadata <- ImageQuery.findById imageId_ >>= fromMaybeM (ImageNotFound imageId_.getId)
+      unless (imageMetadata.personId == personId) $ throwError (ImageNotFound imageId_.getId)
+      unless (imageMetadata.imageType == ODC.VehicleRegistrationCertificate) $
+        throwError (ImageInvalidType (show ODC.VehicleRegistrationCertificate) "")
+      fileContent <- readDocument imageMetadata
+      when (T.null fileContent) $ throwError (ImageNotFound imageId_.getId)
 
     -- When enabled via transporterConfig, update any existing VehicleRegistrationCertificate
     -- row for this registration number with the new fleetOwnerId.
@@ -486,7 +513,7 @@ mkMorthVerificationEntity person requestId docType documentNumber status issueDa
         updatedAt = now
       }
 
-onVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r) => Person.Person -> Maybe VerificationReqRecord -> VT.RCVerificationResponse -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Int -> Maybe Text -> Maybe VT.VerificationService -> Maybe DVC.VehicleCategory -> m AckResponse
+onVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)) => Person.Person -> Maybe VerificationReqRecord -> VT.RCVerificationResponse -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Int -> Maybe Text -> Maybe VT.VerificationService -> Maybe DVC.VehicleCategory -> m AckResponse
 onVerifyRC person mbVerificationReq rcVerificationResponse mbRemPriorityList mbImageExtractionValidation mbEncryptedRC imageId mbImageId2 mbRetryCnt mbReqStatus mbServiceName mbVehicleCategoryFromSyncRequest = do
   if maybe False (\req -> req.imageExtractionValidation == Domain.Skipped && compareRegistrationDates rcVerificationResponse.registrationDate req.issueDateOnDoc) mbVerificationReq
     then do
@@ -504,10 +531,10 @@ onVerifyRC person mbVerificationReq rcVerificationResponse mbRemPriorityList mbI
           mbImageExtractionValidation' = mbImageExtractionValidation <|> (mbVerificationReq <&> (.imageExtractionValidation))
           mbEncryptedRC' = mbEncryptedRC <|> (mbVerificationReq <&> (.documentNumber))
           mbImageId2' = (mbVerificationReq >>= (.documentImageId2)) <|> mbImageId2
-      void $ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirConditioned (maybe "" (.documentImageId1) mbVerificationReq) mbImageId2' Nothing Nothing Nothing Nothing Nothing mbOxygen mbVentilator mbRemPriorityList mbImageExtractionValidation' mbEncryptedRC' imageId mbRetryCnt mbReqStatus False
+      void $ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirConditioned (maybe imageId (.documentImageId1) mbVerificationReq) mbImageId2' Nothing Nothing Nothing Nothing Nothing mbOxygen mbVentilator mbRemPriorityList mbImageExtractionValidation' mbEncryptedRC' imageId mbRetryCnt mbReqStatus False
       return Ack
 
-onVerifyRCHandler :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r) => Person.Person -> VT.RCVerificationResponse -> Maybe DVC.VehicleCategory -> Maybe Bool -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe DV.VehicleVariant -> Maybe Int -> Maybe Int -> Maybe UTCTime -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe Int -> Maybe Text -> Bool -> m ()
+onVerifyRCHandler :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)) => Person.Person -> VT.RCVerificationResponse -> Maybe DVC.VehicleCategory -> Maybe Bool -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe DV.VehicleVariant -> Maybe Int -> Maybe Int -> Maybe UTCTime -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe Int -> Maybe Text -> Bool -> m ()
 onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirConditioned mbDocumentImageId mbDocumentImageId2 mbVehicleVariant mbVehicleDoors mbVehicleSeatBelts mbDateOfRegistration mbVehicleModelYear mbOxygen mbVentilator mbRemPriorityList mbImageExtractionValidation mbEncryptedRC imageId mbRetryCnt mbReqStatus' isDriverProvidedVehicleDetails = do
   let mbGrossVehicleWeight = rcVerificationResponse.grossVehicleWeight
       mbUnladdenWeight = rcVerificationResponse.unladdenWeight
@@ -519,7 +546,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
   let lang = fromMaybe ENGLISH person.language
   failures <- case rcValidationRules of
     Nothing -> pure []
-    Just rules -> validateRCResponse rcValidationReq rules lang
+    Just rules -> validateRCResponse person.merchantOperatingCityId rcValidationReq rules lang
   let mbReqStatus = if null failures then mbReqStatus' else Just "failed"
       rcInput = createRCInput mbVehicleCategory mbFleetOwnerId mbDocumentImageId mbDocumentImageId2 mbDateOfRegistration mbVehicleModelYear mbGrossVehicleWeight mbUnladdenWeight
       expiryFailures = getExpiryFailures transporterConfig rcInput now
@@ -534,7 +561,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
           ((Just <$>) . createVehicleRC nonTransportRejected person.merchantId person.merchantOperatingCityId rcInput vehicleVariant allFailures)
           (encrypt `mapM` rcVerificationResponse.registrationNumber)
       Nothing -> buildRC person.merchantId person.merchantOperatingCityId rcInput allFailures
-  if isNothing mbVehicleVariant && mbRemPriorityList /= Just [] && isJust mbRemPriorityList && ((mVehicleRC <&> (.verificationStatus)) == Just Documents.MANUAL_VERIFICATION_REQUIRED || join (mVehicleRC <&> (.reviewRequired)) == Just True)
+  if isNothing mbVehicleVariant && mbRemPriorityList /= Just [] && isJust mbRemPriorityList && (mVehicleRC <&> (.verificationStatus)) == Just Documents.MANUAL_VERIFICATION_REQUIRED
     then do
       flip (maybe (logError "imageExtrationValidation flag or encryptedRC or registrationNumber is null in onVerifyRCHandler. Not proceeding with alternate service providers !!!!!!!!!" >> initiateRCCreation transporterConfig mVehicleRC now mbFleetOwnerId allFailures)) ((,,,) <$> mbImageExtractionValidation <*> mbEncryptedRC <*> mbRemPriorityList <*> rcVerificationResponse.registrationNumber) $
         \(imageExtractionValidation, encryptedRC, remPriorityList, rcNum) -> do
@@ -601,7 +628,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
             | nonTransportRejected = Documents.INVALID
             | null failedRules = Documents.MANUAL_VERIFICATION_REQUIRED
             | otherwise = Documents.INVALID
-          computedRejectReason = if nonTransportRejected then Just "Non Transport vehicles are not allowed" else Nothing
+          computedRejectReason = if nonTransportRejected then Just (documentRejectReasonText NonTransportVehicle) else Nothing
       logInfo $ "createVehicleRC: Creating RC with verificationStatus=" <> show verificationStatus <> ", vehicleVariant=" <> show vehicleVariant <> ", failedRules=" <> show failedRules <> ", rejectReason=" <> show computedRejectReason <> ", registrationNumber=" <> show input.registrationNumber
       return $
         DVRC.VehicleRegistrationCertificate
@@ -643,6 +670,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
             vehicleDoors = mbVehicleDoors,
             vehicleSeatBelts = mbVehicleSeatBelts,
             rejectReason = computedRejectReason,
+            rejectReasonKey = show (DocumentReason_Text NonTransportVehicle) <$ computedRejectReason,
             createdAt = now,
             unencryptedCertificateNumber = input.registrationNumber,
             approved = Nothing,
@@ -651,7 +679,8 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
             verified = Nothing,
             pendingChallan = Nothing,
             initiatedBy = Nothing,
-            rcVehicleType = input.rcVehicleType
+            rcVehicleType = input.rcVehicleType,
+            isBlocked = Nothing
           }
     initiateRCCreation transporterConfig mVehicleRC now mbFleetOwnerId allFailures = do
       case mVehicleRC of
@@ -756,8 +785,8 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
             logWarning $ "guardApprovedRCDataUnchanged: rejecting re-registration of approved RC " <> existingRC.id.getId <> " by driver " <> person.id.getId <> ", mismatched columns: " <> T.intercalate ", " mismatchedColumns
             throwError (RCDataMismatch $ T.intercalate ", " mismatchedColumns)
 
-validateRCResponse :: forall r m. (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => RCValidationReq -> RCValidationRules -> Language -> m [Text]
-validateRCResponse rc rule language = do
+validateRCResponse :: forall r m. (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> RCValidationReq -> RCValidationRules -> Language -> m [Text]
+validateRCResponse merchantOpCityId rc rule language = do
   now <- getCurrentTime
   let fuelValid = maybe True (\ft -> isNothing rule.fuelType || Kernel.Prelude.any (\ftRule -> ftRule `T.isInfixOf` ft) (map T.toLower $ fromMaybe [] rule.fuelType)) (T.toLower <$> rc.fuelType)
       vehicleClassValid = maybe True (\vc -> isNothing rule.vehicleClass || Kernel.Prelude.any (\vcRule -> vcRule `T.isInfixOf` vc) (map T.toLower $ fromMaybe [] rule.vehicleClass)) (T.toLower <$> rc.vehicleClass)
@@ -774,18 +803,18 @@ validateRCResponse rc rule language = do
       vehicleAgeValid = ((.getMonths) <$> vehicleAge) <= rule.maxVehicleAge
       failureKeysWithValues =
         catMaybes
-          [ if not fuelValid then Just ("InvalidFuelType", fromMaybe "" rc.fuelType) else Nothing,
-            if not vehicleClassValid then Just ("InvalidVehicleClass", fromMaybe "" rc.vehicleClass) else Nothing,
-            if not manufacturerValid then Just ("InvalidOEM", fromMaybe "" (rc.manufacturer <|> rc.model)) else Nothing,
-            if not vehicleAgeValid then Just ("InvalidManufacturingYear", maybe "" (T.take 7 . T.pack . show) rc.mYManufacturing) else Nothing
+          [ if not fuelValid then Just (InvalidFuelType, fromMaybe "" rc.fuelType) else Nothing,
+            if not vehicleClassValid then Just (InvalidVehicleClass, fromMaybe "" rc.vehicleClass) else Nothing,
+            if not manufacturerValid then Just (InvalidOEM, fromMaybe "" (rc.manufacturer <|> rc.model)) else Nothing,
+            if not vehicleAgeValid then Just (InvalidManufacturingYear, maybe "" (T.take 7 . T.pack . show) rc.mYManufacturing) else Nothing
           ]
   forM failureKeysWithValues $ \(messageKey, value) ->
-    resolveTranslations language messageKey value
+    resolveTranslations merchantOpCityId language messageKey value
 
-resolveTranslations :: forall r m. (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Language -> Text -> Text -> m Text
-resolveTranslations language messageKey value = do
-  mbTranslation <- getConfig (TranslationDimensions {merchantOperatingCityId = Nothing, messageKey = messageKey, language = Just language}) (Just (QTranslation.findByErrorAndLanguage messageKey language))
-  let translatedMessage = maybe messageKey (.message) mbTranslation
+resolveTranslations :: forall r m. (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> RcRuleFailure -> Text -> m Text
+resolveTranslations merchantOpCityId language messageKey value = do
+  mbTranslation <- CQTranslations.findTextByKey (Just merchantOpCityId) language (RcRule_Failure messageKey)
+  let translatedMessage = fromMaybe (show messageKey) mbTranslation
       placeholder = failureValuePlaceholder messageKey
       renderedMessage = maybe translatedMessage (\ph -> T.replace ph value translatedMessage) placeholder
   pure $
@@ -795,43 +824,135 @@ resolveTranslations language messageKey value = do
         Just ph | ph `T.isInfixOf` translatedMessage -> renderedMessage
         _ -> translatedMessage <> ": " <> value
 
-failureValuePlaceholder :: Text -> Maybe Text
+failureValuePlaceholder :: RcRuleFailure -> Maybe Text
 failureValuePlaceholder = \case
-  "InvalidFuelType" -> Just "{#fuelType#}"
-  "InvalidVehicleClass" -> Just "{#vehicleClass#}"
-  "InvalidOEM" -> Just "{#manufacturer#}"
-  "InvalidManufacturingYear" -> Just "{#year#}"
-  _ -> Nothing
+  InvalidFuelType -> Just "{#fuelType#}"
+  InvalidVehicleClass -> Just "{#vehicleClass#}"
+  InvalidOEM -> Just "{#manufacturer#}"
+  InvalidManufacturingYear -> Just "{#year#}"
+  FitnessCertificateExpired -> Nothing
+  InsuranceExpired -> Nothing
+  PermitExpired -> Nothing
+  PUCExpired -> Nothing
 
 compareRegistrationDates :: Maybe Text -> Maybe UTCTime -> Bool
 compareRegistrationDates actualDate providedDate =
   isJust providedDate
     && ((convertUTCTimetoDate <$> providedDate) /= (convertUTCTimetoDate <$> convertTextToUTC actualDate))
 
-linkRCStatus :: OnboardingFlow m r => (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Bool -> RCStatusReq -> m APISuccess
-linkRCStatus (driverId, merchantId, merchantOpCityId) isTaxiBoothRequest req@RCStatusReq {..} = runInMasterDbAndRedis $ do
+-- | Who is activating the RC. Decides both the taxi-booth behaviour and the takeover photo rule, so call sites
+--   pass one value instead of positional Bools.
+data RCActivationSource = DriverApp | TaxiBooth | DashboardOps | Fleet | WMB | OperatorHub | AutoOnboarding
+  deriving (Eq, Show)
+
+-- | What a case 1 clash (RC active for another driver) needs, per source. Applies only while
+--   transporterConfig.requireRcTakeoverPhoto is on; when off, every source behaves as before.
+data TakeoverRule = RequirePhoto | RefuseTakeover | Exempt
+  deriving (Eq)
+
+takeoverRule :: RCActivationSource -> TakeoverRule
+takeoverRule = \case
+  DriverApp -> RequirePhoto
+  AutoOnboarding -> RefuseTakeover -- never take over a clashed RC automatically
+  TaxiBooth -> Exempt
+  -- (to build later) an audit row with source and actor, no photo.
+  DashboardOps -> Exempt
+  Fleet -> Exempt
+  WMB -> Exempt
+  -- an operator approving a hub inspection: the vehicle was checked in person
+  OperatorHub -> Exempt
+
+-- | takeoverRule for this clash: a same-fleet shift handover (both drivers in the RC's fleet) needs neither a
+--   photo nor a refusal, as the transfer push skips it too. The one place the rule is decided.
+clashTakeoverRule :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => RCActivationSource -> Domain.VehicleRegistrationCertificate -> Id Person.Person -> Id Person.Person -> m TakeoverRule
+clashTakeoverRule source rc holderId driverId = case takeoverRule source of
+  Exempt -> pure Exempt
+  rule -> do
+    handover <- RCTransferNotice.isFleetHandover rc holderId driverId
+    pure $ if handover then Exempt else rule
+
+-- | The message already on the driver's link, if known, saves a repeated write.
+refuseAutoTakeover :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Text -> Id Person.Person -> Domain.VehicleRegistrationCertificate -> m a
+refuseAutoTakeover storedMessage driverId rc = do
+  let message = "Vehicle is active on another driver account and was not switched automatically"
+  unless (storedMessage == Just message) $ DAQuery.updateRcErrorMessage driverId rc.id message
+  throwError RCActivationAutoTakeoverRefused
+
+linkRCStatus :: OnboardingFlow m r => (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> RCActivationSource -> RCStatusReq -> m APISuccess
+linkRCStatus (driverId, merchantId, merchantOpCityId) source req@RCStatusReq {..} = runInMasterDbAndRedis $ do
+  let isTaxiBoothRequest = source == TaxiBooth
   driverInfo <- DIQuery.findById (cast driverId) >>= fromMaybeM (PersonNotFound driverId.getId)
   rc <- RCQuery.findLastVehicleRCWrapper rcNo >>= fromMaybeM (RCNotFound rcNo)
+  when (req.isActivate && rc.isBlocked == Just True) $ throwError RCBlocked
   -- Activation gets its specific code; deactivation keeps the neutral error so clients never show activation copy for it.
   unless (rc.verificationStatus == Documents.VALID) $ do
     DAQuery.updateRcErrorMessage driverId rc.id "Vehicle is not ready to be linked"
     if req.isActivate then throwError RCActivationRCNotValid else throwError (InvalidRequest "Vehicle is not ready to be linked")
-  now <- getCurrentTime
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  let takeoverGateOn = transporterConfig.requireRcTakeoverPhoto == Just True
+  -- A source that never takes over (AutoOnboarding) is refused here, before the lock and the holder checks:
+  -- the status poll retries auto-activation on every call. Only for a driver already linked to the RC with
+  -- no blocker of their own, so the fleet-RC link is still created and the driver's own blocker still
+  -- reported by the full path. takeoverGate's refusal still covers a clash that appears after this read.
+  -- The clash read comes first: with no clash (the common case) this costs one read.
+  when (req.isActivate && takeoverGateOn && takeoverRule source == RefuseTakeover) $
+    DAQuery.findActiveAssociationByRC rc.id True >>= \case
+      Just holder | holder.driverId /= driverId -> do
+        now <- getCurrentTime
+        DAQuery.findLinkedByRCIdAndDriverId driverId rc.id now >>= mapM_ \link -> do
+          ownBlocker <- RCTakeover.driverActivationBlocker driverInfo transporterConfig rc
+          rule <- clashTakeoverRule source rc holder.driverId driverId
+          when (isNothing ownBlocker && rule == RefuseTakeover) $ refuseAutoTakeover link.errorMessage driverId rc
+      _ -> pure ()
+  let withActivationLock
+        | takeoverGateOn = Redis.withWaitAndLockRedis ("RCActivation:" <> rc.id.getId) 60 100000
+        | otherwise = identity
   if req.isActivate
-    then do
-      activationCheck <- validateRCActivation isTaxiBoothRequest driverInfo transporterConfig rc
+    then -- With the takeover gate on, one activation per RC at a time: two drivers verified against the same
+    -- holder can't both win; the second sees the new holder and gets RCTakeoverVerificationStale. The lock
+    -- expires after 60s, well past a normal activation. With the gate off, no lock: activation as before.
+    withActivationLock $ do
+      -- With the lock, read again after it: a request that waited must not use driver or RC state from before
+      -- the wait (the RC may have been invalidated meanwhile). Without it, the reads above, as before.
+      (lockedDriverInfo, lockedRc) <-
+        if takeoverGateOn
+          then do
+            di <- DIQuery.findById (cast driverId) >>= fromMaybeM (PersonNotFound driverId.getId)
+            r <- RCQuery.findById rc.id >>= fromMaybeM (RCNotFound rcNo)
+            unless (r.verificationStatus == Documents.VALID) $ do
+              DAQuery.updateRcErrorMessage driverId r.id "Vehicle is not ready to be linked"
+              throwError RCActivationRCNotValid
+            pure (di, r)
+          else pure (driverInfo, rc)
+      now <- getCurrentTime
+      activationCheck <- validateRCActivation source (supportsTakeoverPhoto == Just True) lockedDriverInfo transporterConfig lockedRc
       case activationCheck of
         RCAlreadyActive -> pure ()
-        RCCanBeActivated mbPreviousHolderId -> do
-          activateRC driverInfo merchantId merchantOpCityId transporterConfig now rc
-          -- Only once the new driver's activation has succeeded. The previous holder was already unlinked in
-          -- validateRCActivation, with no rollback if activateRC throws. One best-effort push in the background,
+        RCCanBeActivated mbPreviousHolderId mbStagedFromGate -> do
+          activateRC lockedDriverInfo merchantId merchantOpCityId transporterConfig now lockedRc
+          -- The holder is unlinked in validateRCActivation before activateRC, with no rollback. If activateRC
+          -- threw, the retry finds no clash and the gate doesn't run, so use the staged check, if any.
+          -- Only a driver-app activation that found no clash can be that retry; a clash means the gate ran
+          -- (or the source is exempt), so a staged check from earlier must not be used up or misattributed.
+          mbStaged <- case mbStagedFromGate of
+            Just staged -> pure (Just staged)
+            Nothing
+              | takeoverGateOn && source == DriverApp && isNothing mbPreviousHolderId ->
+                RCTakeover.findStagedTakeoverVerification driverId lockedRc.id
+              | otherwise -> pure Nothing
+          let holderUnlinkedEarlier = isNothing mbStagedFromGate && isJust mbStaged
+              stagedHolder = (.holder.holderDriverId) <$> mbStaged
+              -- On a no-clash retry, the staged holder lost the RC to this driver only if the earlier attempt
+              -- unlinked them; one who gave the RC up themselves gets no push (still in the audit log).
+              unlinkedByThisTakeover = (.holder.holderDriverId) <$> mfilter (isJust . (.holderUnlinkedAt)) mbStaged
+              pushTo = mbPreviousHolderId <|> unlinkedByThisTakeover
+          whenJust mbStaged $ RCTakeover.persistTakeoverAudit lockedRc (mbPreviousHolderId <|> stagedHolder) holderUnlinkedEarlier
+          -- Only once the new driver's activation has succeeded. One best-effort push in the background,
           -- so it never fails the activation. No push for taxi-booth requests: the booth assigns vehicles to
           -- drivers per booking (normal rotation, possibly mid-ride), not a lost vehicle.
           unless isTaxiBoothRequest $
-            whenJust mbPreviousHolderId $ \previousHolderId ->
-              fork "notifyRCTransfer" $ RCTransferNotice.notifyRCTransfer previousHolderId driverId rc
+            whenJust pushTo $ \previousHolderId ->
+              fork "notifyRCTransfer" $ RCTransferNotice.notifyRCTransfer previousHolderId driverId lockedRc
     else do
       deactivateRC isTaxiBoothRequest transporterConfig rc driverId
   return Success
@@ -869,7 +990,7 @@ endAllRCAssociationsAndRemoveVehicle transporterConfig driverId = do
     forM_ rcs $ \rc ->
       Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
 
-removeVehicle :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Bool -> Id Person.Person -> m ()
+removeVehicle :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Bool -> Id Person.Person -> m ()
 removeVehicle isTaxiBoothRequest driverId = do
   isOnRide <- DIQuery.findByDriverIdActiveRide (cast driverId)
   when ((not isTaxiBoothRequest) && isJust isOnRide) $ throwError RCVehicleOnRide
@@ -878,12 +999,17 @@ removeVehicle isTaxiBoothRequest driverId = do
 -- | Put the driver OFFLINE when the linked vehicle/variant changes so they cannot
 -- keep taking rides on a plan that no longer matches. Throws RCVehicleOnRide if
 -- they currently have an active ride. No-ops if already offline.
+-- Uses 'processingChangeOnline' so a closed ONLINE session still counts campaign OnlineMinutes
+-- (same as DriverMode offline) and emits session analytics.
 forceDriverOffline ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
     Redis.HedisFlow m r,
-    Redis.HedisLTSFlowEnv r
+    Redis.HedisLTSFlowEnv r,
+    BeamFlow m r,
+    Metrics.CoreMetrics m,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   ) =>
   DTC.TransporterConfig ->
   Id Person.Person ->
@@ -900,26 +1026,21 @@ forceDriverOffline transporterConfig driverId = do
 
 data RCActivationCheck
   = RCAlreadyActive
-  | -- | Carries the driver the RC (or its vehicle) was taken away from, if any.
-    RCCanBeActivated (Maybe (Id Person.Person))
+  | -- | Carries the driver the RC (or its vehicle) was taken away from, if any, and the staged photo check
+    --   the takeover gate used, if any.
+    RCCanBeActivated (Maybe (Id Person.Person)) (Maybe RCTakeover.StagedTakeoverVerification)
 
-validateRCActivation :: OnboardingFlow m r => Bool -> DI.DriverInformation -> DTC.TransporterConfig -> Domain.VehicleRegistrationCertificate -> m RCActivationCheck
-validateRCActivation isTaxiBoothRequest driverInfo transporterConfig rc = do
+validateRCActivation :: OnboardingFlow m r => RCActivationSource -> Bool -> DI.DriverInformation -> DTC.TransporterConfig -> Domain.VehicleRegistrationCertificate -> m RCActivationCheck
+validateRCActivation source appSupportsTakeoverPhoto driverInfo transporterConfig rc = do
   let driverId = driverInfo.driverId
   now <- getCurrentTime
-  mAssoc <- DAQuery.findLinkedByRCIdAndDriverId driverId rc.id now
-  case mAssoc of
-    Just _ -> return ()
-    Nothing -> do
-      unless (transporterConfig.allowDriverToUseFleetRcs == Just True) $ do
-        DAQuery.updateRcErrorMessage driverId rc.id "RC is not associated with the driver"
-        throwError RCActivationRCNotLinked
-      fleetDriverAssociation <- FDA.findByDriverId driverId True >>= fromMaybeM RCActivationRCNotLinked
-      let fleetOwnerId = fleetDriverAssociation.fleetOwnerId
-      unless (rc.fleetOwnerId == Just fleetOwnerId) $ do
-        DAQuery.updateRcErrorMessage driverId rc.id "RC does not belong to you or your fleet."
-        throwError RCActivationRCNotInFleet
-      createDriverRCAssociationIfPossible transporterConfig driverId rc
+  -- Same link check verify runs, from one place; only activation records the reason and creates the link.
+  RCTakeover.rcLinkCheck transporterConfig driverId rc now >>= \case
+    Right RCTakeover.Linked -> pure ()
+    Right RCTakeover.UsableFleetRc -> createDriverRCAssociationIfPossible transporterConfig driverId rc
+    Left (err, mbMessage) -> do
+      whenJust mbMessage $ DAQuery.updateRcErrorMessage driverId rc.id
+      throwError err
 
   -- check if rc is already active to other driver
   mActiveAssociation <- DAQuery.findActiveAssociationByRC rc.id True
@@ -929,8 +1050,8 @@ validateRCActivation isTaxiBoothRequest driverInfo transporterConfig rc = do
         then return RCAlreadyActive
         else do
           ensureDriverCanActivateRC driverInfo transporterConfig rc
-          deactivateIfWeCanDeactivate activeAssociation.driverId now (deactivateRC isTaxiBoothRequest transporterConfig rc)
-          return $ RCCanBeActivated (Just activeAssociation.driverId)
+          mbStaged <- deactivateIfWeCanDeactivate activeAssociation.driverId now (takeoverGate activeAssociation.driverId) (deactivateRC isTaxiBoothRequest transporterConfig rc)
+          return $ RCCanBeActivated (Just activeAssociation.driverId) mbStaged
     Nothing -> do
       ensureDriverCanActivateRC driverInfo transporterConfig rc
       -- check if vehicle of that rc number is already with other driver
@@ -939,29 +1060,49 @@ validateRCActivation isTaxiBoothRequest driverInfo transporterConfig rc = do
         Just vehicle -> do
           if vehicle.driverId /= driverId
             then do
-              deactivateIfWeCanDeactivate vehicle.driverId now removeVehicleAndGoOffline
-              return $ RCCanBeActivated (Just vehicle.driverId)
+              -- clash case 2 (only the vehicle row is with another driver): no photo, as before
+              void $ deactivateIfWeCanDeactivate vehicle.driverId now (pure Nothing) removeVehicleAndGoOffline
+              return $ RCCanBeActivated (Just vehicle.driverId) Nothing
             else do
               removeVehicle isTaxiBoothRequest driverId
-              return $ RCCanBeActivated Nothing
-        Nothing -> return $ RCCanBeActivated Nothing
+              return $ RCCanBeActivated Nothing Nothing
+        Nothing -> return $ RCCanBeActivated Nothing Nothing
   where
-    deactivateIfWeCanDeactivate oldDriverId now deactivateFunc
-      | isTaxiBoothRequest = deactivateFunc oldDriverId
+    isTaxiBoothRequest = source == TaxiBooth
+
+    -- Clash case 1 only. Runs after every existing holder check and right before the holder is unlinked, so a
+    -- photo never skips a check and a refused photo never strips the holder.
+    takeoverGate holderId
+      | transporterConfig.requireRcTakeoverPhoto /= Just True = pure Nothing
+      | otherwise =
+        clashTakeoverRule source rc holderId driverInfo.driverId >>= \case
+          Exempt -> pure Nothing
+          RequirePhoto
+            -- A vehicle type Grid can't check (TOTO, AMBULANCE, BUS, ..., or no variant): no photo is possible,
+            -- so none is required until Grid supports it. Logged, so these takeovers stay visible.
+            | isNothing (RCTakeover.expectedGridVehicleType rc) -> do
+              logInfo $ "RC takeover without photo, vehicle type not checkable: rcId=" <> rc.id.getId <> ", driverId=" <> driverInfo.driverId.getId <> ", variant=" <> show rc.vehicleVariant
+              pure Nothing
+            -- An app build without the photo screen can't take one: tell the driver to update the app, in the
+            -- errorMessage older builds already show for a reasonCode they don't know.
+            | not appSupportsTakeoverPhoto -> do
+              DAQuery.updateRcErrorMessage driverInfo.driverId rc.id "App update required to take over this RC"
+              throwError RCTakeoverAppUpdateRequired
+            | otherwise -> Just <$> RCTakeover.requireFreshTakeoverVerification driverInfo.driverId rc
+          RefuseTakeover -> refuseAutoTakeover Nothing driverInfo.driverId rc
+
+    deactivateIfWeCanDeactivate oldDriverId now gate deactivateFunc
+      | isTaxiBoothRequest = Nothing <$ deactivateFunc oldDriverId
       | otherwise = do
-        oldDriverInfo <- DIQuery.findById oldDriverId >>= fromMaybeM (PersonNotFound oldDriverId.getId)
-        when oldDriverInfo.onRide $ rejectActivation RCOtherDriverOnRide
-        let canUnlinkWhenOffline = transporterConfig.allowRcUnlinkWhenDriverOffline == Just True && oldDriverInfo.mode == Just DCommon.OFFLINE
-            withinCutOff since = nominalDiffTimeToSeconds (diffUTCTime now since) <= transporterConfig.automaticRCActivationCutOff
-        unless canUnlinkWhenOffline $ do
-          mLastRideAssigned <- RQuery.findLastRideAssigned oldDriverId
-          case mLastRideAssigned of
-            Just lastRide -> when (withinCutOff lastRide.createdAt) $ rejectActivation RCOtherDriverRecentRide
-            Nothing -> do
-              -- the other driver hasn't taken a ride yet: protect a freshly created account instead
-              person <- Person.findById oldDriverId >>= fromMaybeM (PersonNotFound oldDriverId.getId)
-              when (withinCutOff person.createdAt) $ rejectActivation RCOtherDriverAccountNew
-        deactivateFunc oldDriverId
+        -- Holder on a ride, a recent ride within the cutoff (unless offline and allowed), or a new account.
+        -- The same checks verify runs, from one place.
+        RCTakeover.holderUnlinkBlocker transporterConfig now oldDriverId >>= mapM_ \(err, message) -> do
+          -- The failed attempt is the activating driver's, so the readable text goes on their link.
+          DAQuery.updateRcErrorMessage driverInfo.driverId rc.id message
+          throwError err
+        mbStaged <- gate
+        RCTakeover.withHolderUnlinkMark mbStaged . void $ deactivateFunc oldDriverId
+        pure mbStaged
 
     -- Same end state as deactivateRC: a previous holder left without a vehicle must not stay online.
     -- Taxi-booth requests skip removeVehicle's ride check, so a holder on a ride is not set OFFLINE here.
@@ -972,27 +1113,14 @@ validateRCActivation isTaxiBoothRequest driverInfo transporterConfig rc = do
         offlineAt <- getCurrentTime
         DIQuery.updateActivityWithDriverFlowStatus False (Just DCommon.OFFLINE) (Just DDFS.OFFLINE) Nothing (Just offlineAt) (cast oldDriverId)
 
-    -- The failed attempt is the activating driver's, so the error goes on their link, not the holder's.
-    rejectActivation err = do
-      DAQuery.updateRcErrorMessage driverInfo.driverId rc.id (show err)
-      throwError err
-
 -- | Everything that can stop the activating driver from taking the RC. Runs before the RC (or its
 --   vehicle) is taken away from its current holder, so a rejected activation never strips them.
 ensureDriverCanActivateRC :: OnboardingFlow m r => DI.DriverInformation -> DTC.TransporterConfig -> Domain.VehicleRegistrationCertificate -> m ()
-ensureDriverCanActivateRC driverInfo transporterConfig rc = do
-  when (transporterConfig.requiresOnboardingInspection == Just True || transporterConfig.enableBotFlow == Just True || transporterConfig.unifiedOnboardingFlagsRecompute == Just True) $ do
-    unless driverInfo.enabled $ do
-      DAQuery.updateRcErrorMessage driverInfo.driverId rc.id "Driver is not enabled"
-      throwError RCActivationDriverNotEnabled
-    unless (fromMaybe False rc.approved) $ do
-      DAQuery.updateRcErrorMessage driverInfo.driverId rc.id "Vehicle is not approved"
-      throwError RCActivationRCNotApproved
-  -- activateRC swaps out the driver's current vehicle, which is refused mid-ride
-  isOnRide <- DIQuery.findByDriverIdActiveRide (cast driverInfo.driverId)
-  when (isJust isOnRide) $ do
-    DAQuery.updateRcErrorMessage driverInfo.driverId rc.id "Driver is on a ride"
-    throwError RCActivationDriverOnRide
+ensureDriverCanActivateRC driverInfo transporterConfig rc =
+  -- Same checks verify runs, from one place; only activation records the reason on the driver's link.
+  RCTakeover.driverActivationBlocker driverInfo transporterConfig rc >>= mapM_ \(err, message) -> do
+    DAQuery.updateRcErrorMessage driverInfo.driverId rc.id message
+    throwError err
 
 activateRC :: OnboardingFlow m r => DI.DriverInformation -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTC.TransporterConfig -> UTCTime -> Domain.VehicleRegistrationCertificate -> m ()
 activateRC driverInfo merchantId merchantOpCityId transporterConfig now rc = do

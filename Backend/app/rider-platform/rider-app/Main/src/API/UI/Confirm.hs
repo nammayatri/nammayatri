@@ -37,11 +37,13 @@ import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import Servant hiding (throwError)
 import qualified SharedLogic.CallBPP as CallBPP
+import qualified SharedLogic.Confirm as Fields
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
 import Tools.Auth
+import qualified Tools.Fields as Fields
 import Tools.FlowHandling (withFlowHandlerAPIPersonId)
 import qualified Tools.Metrics as Metrics
 
@@ -56,6 +58,9 @@ type API =
     :> QueryParam "isAdvancedBookingEnabled" Bool
     :> QueryParam "selectedOfferId" Text
     :> QueryParam "supportsBookingDeposit" Bool
+    :> QueryParam "numberOfPassengers" Int
+    :> QueryParam "numberOfCheckInBags" Int
+    :> QueryParam "numberOfCabinBags" Int
     :> Post '[JSON] ConfirmRes
 
 data ConfirmRes = ConfirmRes
@@ -81,8 +86,11 @@ confirm ::
   Maybe Bool ->
   Maybe Text ->
   Maybe Bool ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Int ->
   FlowHandler ConfirmRes
-confirm (personId, merchantId) quoteId mbPaymentMethodId mbPaymentInstrument isAdvanceBookingEnabled mbSelectedOfferId mbSupportsBookingDeposit = withFlowHandlerAPIPersonId personId $ confirm' (personId, merchantId) quoteId Nothing mbPaymentMethodId mbPaymentInstrument isAdvanceBookingEnabled mbSelectedOfferId mbSupportsBookingDeposit
+confirm (personId, merchantId) quoteId mbPaymentMethodId mbPaymentInstrument isAdvanceBookingEnabled mbSelectedOfferId mbSupportsBookingDeposit mbPassengers mbCheckInBags mbCabinBags = withFlowHandlerAPIPersonId personId $ confirm' (personId, merchantId) quoteId Nothing mbPaymentMethodId mbPaymentInstrument isAdvanceBookingEnabled mbSelectedOfferId mbSupportsBookingDeposit mbPassengers mbCheckInBags mbCabinBags
 
 confirm' ::
   (Id SP.Person, Id Merchant.Merchant) ->
@@ -93,12 +101,15 @@ confirm' ::
   Maybe Bool ->
   Maybe Text ->
   Maybe Bool ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Int ->
   Flow ConfirmRes
-confirm' (personId, _) quoteId mbDashboardAgentId mbPaymentMethodId mbPaymentInstrument isAdvanceBookingEnabled mbSelectedOfferId mbSupportsBookingDeposit =
+confirm' (personId, _) quoteId mbDashboardAgentId mbPaymentMethodId mbPaymentInstrument isAdvanceBookingEnabled mbSelectedOfferId mbSupportsBookingDeposit mbPassengers mbCheckInBags mbCabinBags =
   withPersonIdLogTag personId $ do
     -- BoothOnline (Paytm EDC) always requires payment before confirm; derived from paymentInstrument only
     let requiresPaymentBeforeConfirm = mbPaymentInstrument == Just DMPM.BoothOnline && mbPaymentMethodId == Just "PAYTM_EDC"
-    dConfirmRes <- DConfirm.confirm personId quoteId mbDashboardAgentId mbPaymentMethodId mbPaymentInstrument isAdvanceBookingEnabled requiresPaymentBeforeConfirm mbSupportsBookingDeposit mbSelectedOfferId
+    dConfirmRes <- DConfirm.confirm personId quoteId mbDashboardAgentId mbPaymentMethodId mbPaymentInstrument isAdvanceBookingEnabled requiresPaymentBeforeConfirm mbSupportsBookingDeposit mbSelectedOfferId mbPassengers mbCheckInBags mbCabinBags
     becknInitReq <- ACL.buildInitReqV2 dConfirmRes
     moc <- CQMOC.findByMerchantIdAndCity dConfirmRes.merchant.id dConfirmRes.city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> dConfirmRes.merchant.id.getId <> "-city-" <> show dConfirmRes.city)
     bapConfig <- (listToMaybe <$> getConfig (BecknConfigDimensions {merchantOperatingCityId = moc.id.getId, merchantId = dConfirmRes.merchant.id.getId, domain = Just "MOBILITY", vehicleCategory = Nothing, becknProtocol = Nothing}) (Just (SQBC.findByMerchantIdDomainandMerchantOperatingCityId (Just dConfirmRes.merchant.id) "MOBILITY" (Just moc.id)))) >>= fromMaybeM (InvalidRequest $ "BecknConfig not found for merchantId " <> show dConfirmRes.merchant.id.getId <> " merchantOperatingCityId " <> show moc.id.getId)

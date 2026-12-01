@@ -25,6 +25,10 @@ import qualified Domain.Action.Beckn.OnInit as DOnInit
 import qualified Domain.Action.Beckn.OnSearch as DOnSearch
 import qualified Domain.Action.Beckn.OnSelect as DOnSelect
 import Domain.Types
+import qualified Domain.Types.Estimate as Fields
+import qualified Domain.Types.FareBreakup as DFareBreakup
+import qualified Domain.Types.FareBreakupInfo as DFBI
+import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.VehicleVariant as DVeh
 import Environment
@@ -36,6 +40,7 @@ import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.Confirm as SConfirm
+import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.Type (BillingCategory)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QRideB
@@ -46,6 +51,7 @@ import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
 import Tools.Event
+import qualified Tools.Fields as Fields
 
 -- NOTE: field names (and JSON encoding) must stay in sync with the BPP client type
 -- in dynamic-offer-driver-app SharedLogic.CallBAPInternal.OneShotAssignReq.
@@ -92,7 +98,9 @@ data OneShotDriverDetails = OneShotDriverDetails
     registeredAt :: Maybe UTCTime,
     image :: Maybe Text,
     isDriverBirthDay :: Bool,
-    accountId :: Maybe Text
+    accountId :: Maybe Text,
+    -- | Driver's per-person Twilio call identity; absent from BPPs that predate it.
+    callIdentity :: Maybe Text
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -205,6 +213,7 @@ processAssignment req = do
         -- let quote = quote' {DQuote.selectedOfferId = Nothing}
         triggerQuoteEvent QuoteEventData {quote = quote, person = person, merchantId = searchRequest.merchantId}
         QQuote.createMany [quote]
+        unless (null quoteFareBreakupItems) $ SFareBreakupInfo.upsertFareBreakupInfo quote.id.getId DFareBreakup.QUOTE quoteFareBreakupItems (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
         dConfirmRes <-
           SConfirm.confirm
             SConfirm.DConfirmReq
@@ -216,6 +225,9 @@ processAssignment req = do
                 merchant = merchant,
                 requiresPaymentBeforeConfirm = False,
                 supportsBookingDeposit = Nothing,
+                numberOfPassengers = Nothing,
+                numberOfCheckInBags = Nothing,
+                numberOfCabinBags = Nothing,
                 mbBetterDriverSwapDetails = (\oldBooking -> SConfirm.BetterDriverSwapDetails {oldBookingId = oldBooking.id}) <$> mbOldBooking,
                 mbOneShotDetails =
                   Just
@@ -283,8 +295,10 @@ processAssignment req = do
           quoteValidTill = req.quoteValidTill,
           billingCategory = req.billingCategory,
           tripCategory = fromMaybe (OneWay OneWayOnDemandDynamicOffer) estimate.tripCategory,
-          quoteBreakupList = mkQuoteBreakupInfo <$> req.fareBreakups
+          quoteBreakupList = mkQuoteBreakupInfo <$> req.fareBreakups,
+          fareBreakups = quoteFareBreakupItems
         }
+    quoteFareBreakupItems = (\item -> DFBI.FareBreakupInfoItem {DFBI.description = item.title, DFBI.amount = item.amount, DFBI.currency = req.currency}) <$> req.fareBreakups
     mkQuoteBreakupInfo item =
       DOnSearch.QuoteBreakupInfo
         { title = item.title,
@@ -312,7 +326,8 @@ processAssignment req = do
                 isBetterDriverSwap = isJust req.oldBppBookingId,
                 isTierUpgrade = req.isTierUpgrade,
                 assignedServiceTierName = req.assignedServiceTierName,
-                betterDriverAbortRadiusMeters = req.betterDriverAbortRadiusMeters
+                betterDriverAbortRadiusMeters = req.betterDriverAbortRadiusMeters,
+                driverCallIdentity = req.driverDetails.callIdentity
               },
           isDriverBirthDay = req.driverDetails.isDriverBirthDay,
           isFreeRide = req.isFreeRide,
@@ -328,7 +343,7 @@ processAssignment req = do
           favCount = req.favCount,
           isSafetyPlus = req.isSafetyPlus,
           isSynchronousOnUpdateProcessing = True,
-          bppInvoiceProviderFields = QRideB.BPPInvoiceProviderFields Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing,
+          bppInvoiceProviderFields = QRideB.BPPInvoiceProviderFields Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing,
           bookingPrePersisted = True,
           isScheduledRideActivated = False
         }

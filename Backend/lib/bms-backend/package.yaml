@@ -51,11 +51,10 @@ default-extensions:
   - TypeSynonymInstances
   - UndecidableInstances
   - DerivingStrategies
+  - OverloadedRecordDot
 
 dependencies:
   - base >= 4.7 && < 5
-  - record-dot-preprocessor
-  - record-hasfield
   - aeson
   - text
   - time
@@ -75,13 +74,14 @@ dependencies:
 ghc-options:
   - -fwrite-ide-info
   - -hiedir=.hie
-  - -fplugin=RecordDotPreprocessor
 
 library:
   source-dirs:
     - src
   exposed-modules:
+    - Lib.BmsBackend.API.Attendance
     - Lib.BmsBackend.API.Events
+    - Lib.BmsBackend.API.Inspections
     - Lib.BmsBackend.Flow
     - Lib.BmsBackend.Types
   ghc-options:

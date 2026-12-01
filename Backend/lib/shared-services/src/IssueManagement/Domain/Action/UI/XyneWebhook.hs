@@ -43,15 +43,18 @@ where
 
 import qualified AWS.S3 as S3
 import qualified Data.Aeson as A
+import Data.List (sortOn)
 import qualified Data.Map as Map
 import Data.OpenApi (NamedSchema (..), ToSchema (declareNamedSchema), toInlinedSchema)
 import qualified Data.Text as T
 import Data.Time.Format.ISO8601 (iso8601Show)
 import qualified IssueManagement.Common as Common
 import qualified IssueManagement.Common.Dashboard.Issue as DCI
+import qualified IssueManagement.Common.UI.Issue as Fields
 import qualified IssueManagement.Domain.Action.Dashboard.Issue as DDI
 import qualified IssueManagement.Domain.Action.UI.Issue as DUI
 import qualified IssueManagement.Domain.Types.Issue.ChatMessage as DCM
+import qualified IssueManagement.Domain.Types.Issue.IssueCategory as Fields
 import qualified IssueManagement.Domain.Types.Issue.IssueReport as DIR
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import IssueManagement.Storage.BeamFlow
@@ -520,25 +523,66 @@ maxXyneIssuesPageSize = 100
 -- than dropped, so this flat shape loses no detail relative to a
 -- per-issue/nested response. 'senderEmail' stays 'Nothing' — there's no
 -- reliable email data to attach per message.
+--
+-- @mbChannelId@ (Xyne's channel) limits the feed to issues from the cities
+-- whose XyneSpaces config carries that channel, so each Xyne channel only
+-- pulls its own cities. The cities come from 'listXyneChannelCities', which
+-- reads the same config the response uses for 'channelId'. A failure while
+-- reading that config fails the request, so the caller retries the page
+-- instead of taking an empty page as the end of the window. The filter is
+-- applied in the query, not on the page, so offset paging stays stable and
+-- an empty page still means the window is done. Omitted, every city is
+-- returned, as before; supplied but empty, the request is rejected.
 fetchXyneIssues ::
   (Esq.EsqDBReplicaFlow m r, BeamFlow m r) =>
   Text ->
   (Id Common.Merchant -> Id Common.MerchantOperatingCity -> m Xyne.XyneSpacesCfg) ->
+  m [(Id Common.MerchantOperatingCity, Text)] ->
   DUI.ServiceHandle m ->
   Common.Identifier ->
+  Maybe Text ->
   Maybe UTCTime ->
   Maybe UTCTime ->
   Maybe Int ->
   Maybe Int ->
   Maybe Text ->
   m [Xyne.XyneInboundReq]
-fetchXyneIssues bearerToken lookupXyneCfg issueHandle identifier mbSince mbEndDate mbLimit mbOffset mbAuthHeader = do
+fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle identifier mbChannelId mbSince mbEndDate mbLimit mbOffset mbAuthHeader = do
   unless (mbAuthHeader == Just ("Bearer " <> bearerToken)) $
     throwError $ AuthBlocked "Invalid Authorization header"
   let cappedLimit = min maxXyneIssuesPageSize (fromMaybe maxXyneIssuesPageSize mbLimit)
-  issueReports <- QIR.findAllCreatedAfter mbSince mbEndDate (Just cappedLimit) mbOffset
-  concat <$> mapM toXyneInboundReqs issueReports
+  mbMocIds <- forM mbChannelId $ \channelId -> do
+    when (T.null (T.strip channelId)) $ throwError $ InvalidRequest "channelId must not be empty"
+    mocIds <- findMocIdsForChannel channelId
+    when (null mocIds) $ logWarning $ "Xyne issues feed: no city has XyneSpaces channelId " <> channelId
+    pure mocIds
+  case mbMocIds of
+    Just [] -> pure []
+    _ -> do
+      issueReports <- QIR.findAllCreatedAfter mbMocIds mbSince mbEndDate (Just cappedLimit) mbOffset
+      concat <$> mapM safeToXyneInboundReqs issueReports
   where
+    -- Matching a channel walks every city's config, and Xyne pages through a
+    -- window with one request per page, so the match is kept in Redis for a
+    -- few minutes instead of being redone on every page. An empty match is
+    -- not kept, so a channel that was just configured is picked up at once.
+    findMocIdsForChannel channelId = do
+      let key = channelMocIdsKey channelId
+      Redis.safeGet key >>= \case
+        Just mocIds -> pure mocIds
+        Nothing -> do
+          cities <- listXyneChannelCities
+          let mocIds = [mocId.getId | (mocId, cityChannelId) <- cities, cityChannelId == channelId]
+          unless (null mocIds) $ Redis.setExp key mocIds channelMocIdsTtlSeconds
+          pure mocIds
+    channelMocIdsKey channelId = "XyneIssuesFeed:channelMocIds:" <> T.pack (show identifier) <> ":" <> channelId
+    channelMocIdsTtlSeconds = 300 :: Int
+    safeToXyneInboundReqs issue =
+      withTryCatch "fetchXyneIssues:issue" (toXyneInboundReqs issue) >>= \case
+        Right reqs -> pure reqs
+        Left err -> do
+          logError $ "Xyne issues feed: skipping issue " <> issue.id.getId <> ": " <> show err
+          pure []
     toXyneInboundReqs issue = do
       mbCategory <- maybe (pure Nothing) (`CQIC.findById` identifier) issue.categoryId
       defaultChannelId <- resolveDefaultChannelId issue
@@ -548,9 +592,12 @@ fetchXyneIssues bearerToken lookupXyneCfg issueHandle identifier mbSince mbEndDa
       liveReqs <- forM chatMessages $ \chatMessage -> do
         item <- DUI.toChatMessageItem identifier chatMessage
         senderName <- resolveSenderName chatMessage
-        pure $ toXyneInboundReq channelId subject issue senderName item
+        pure (item.createdAt, toXyneInboundReq channelId subject issue senderName item)
       historicalReqs <- resolveHistoricalReqs issue channelId subject
-      pure $ liveReqs <> historicalReqs
+      -- Bot-flow history and live chat come from separate stores, so merge them
+      -- by message time. sortOn is stable: messages sharing a timestamp keep
+      -- their stored order.
+      pure $ withTicketFormFields issue.ticketFormFields (map snd $ sortOn fst (historicalReqs <> liveReqs))
     resolveDefaultChannelId issue = case (issue.merchantId, issue.merchantOperatingCityId) of
       (Just merchantId, Just mocId) -> either (const "") (.channelId) <$> withTryCatch "fetchXyneIssues:lookupXyneCfg" (lookupXyneCfg merchantId mocId)
       _ -> pure ""
@@ -571,13 +618,24 @@ fetchXyneIssues bearerToken lookupXyneCfg issueHandle identifier mbSince mbEndDa
             Nothing -> pure []
             Just issueConfig -> do
               language <- DUI.getLanguage issue.personId Nothing issueHandle
-              mbRideInfoRes <- mapM (DUI.getRideInfoWithFareLabels issueHandle language merchantId mocId) issue.rideId
+              resolvePlaceholder <- case issue.rideId of
+                Nothing -> pure (DUI.getConfigValue language issueConfig Nothing)
+                Just rideId ->
+                  withTryCatch "fetchXyneIssues:getRideInfo" (DUI.getRideInfoWithFareLabels issueHandle language merchantId mocId rideId) >>= \case
+                    Right rideInfo -> pure (DUI.getConfigValue language issueConfig (Just rideInfo))
+                    Left err -> do
+                      logWarning $ "Xyne issues feed: ride info unavailable for issue " <> issue.id.getId <> " ride " <> rideId.getId <> ", keeping ride placeholders unresolved: " <> show err
+                      pure (DUI.getConfigValueWithoutRideInfo language issueConfig)
               customerName <- resolvePersonName issue.personId
               let historicalChats = filter (\c -> c.chatType `elem` [Common.IssueMessage, Common.IssueOption, Common.IssueDescription]) issue.chats
                   issueForHistory = issue {DIR.chats = historicalChats}
-              chatDetails <- DUI.recreateIssueChats issueForHistory issueConfig mbRideInfoRes language identifier
-              pure $ catMaybes $ zipWith (toHistoricalReq channelId subject issue customerName) historicalChats chatDetails
+              chatDetails <- DUI.recreateIssueChatsWith resolvePlaceholder issueForHistory language identifier
+              pure $ catMaybes $ zipWith (\chat chatDetail -> (chatDetail.timestamp,) <$> toHistoricalReq channelId subject issue customerName chat chatDetail) historicalChats chatDetails
         _ -> pure []
+    withTicketFormFields (Just formFields) (firstReq : rest)
+      | not (Map.null formFields) =
+        firstReq {Xyne.additionalFormFields = Just (maybe formFields (`Map.union` formFields) firstReq.additionalFormFields)} : rest
+    withTicketFormFields _ reqs = reqs
     resolvePersonName personId = do
       mbPerson <- issueHandle.findPersonById personId
       pure $ fromMaybe "Customer" (mbPerson >>= personFullName)

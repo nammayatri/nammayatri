@@ -5,7 +5,7 @@ imports:
   CancellationStage: Domain.Types.CancellationReason
   Booking:  Domain.Types.Booking
   Ride: Domain.Types.Ride
-  LatLong: Kernel.External.Maps
+  LatLong: Kernel.External.Maps.Types
   Person: Domain.Types.Person
 
 BookingCancellationReason:
@@ -14,6 +14,8 @@ BookingCancellationReason:
   types:
     CancellationSource:
       enum: "ByUser, ByDriver, ByMerchant, ByAllocator, ByApplication"
+    FaultParty:
+      enum: "DriverAtFault, CustomerAtFault, SharedFault, NoFault"
 
 
   fields:
@@ -21,6 +23,7 @@ BookingCancellationReason:
     rideId : Maybe (Id Ride)
     merchantId : Maybe (Id Merchant)
     source : CancellationSource
+    faultParty : Maybe FaultParty
     reasonCode : Maybe CancellationReasonCode
     reasonStage : Maybe CancellationStage
     additionalInfo : Maybe Text
@@ -46,7 +49,7 @@ BookingCancellationReason:
       distanceUnit: Maybe DistanceUnit
 
   fromTType:
-    driverCancellationLocation: Kernel.External.Maps.LatLong <$> driverCancellationLocationLat <*> driverCancellationLocationLon|E
+    driverCancellationLocation: Kernel.External.Maps.Types.LatLong <$> driverCancellationLocationLat <*> driverCancellationLocationLon|E
     createdAt: getCreatedAt|M
     updatedAt: getUpdatedAt|M
     driverDistToPickup: Kernel.Types.Common.mkDistanceWithDefaultMeters distanceUnit driverDistToPickupValue <$> driverDistToPickup|E
@@ -54,8 +57,8 @@ BookingCancellationReason:
 
   # distanceUnit should be the same for all fields
   toTType:
-    driverCancellationLocationLat: (driverCancellationLocation <&> (.lat))|E
-    driverCancellationLocationLon: (driverCancellationLocation <&> (.lon))|E
+    driverCancellationLocationLat: (driverCancellationLocation <&> Kernel.External.Maps.Types.lat)|E
+    driverCancellationLocationLon: (driverCancellationLocation <&> Kernel.External.Maps.Types.lon)|E
     createdAt: Kernel.Prelude.Just|I
     updatedAt: Kernel.Prelude.Just|I
     driverDistToPickup: (Kernel.Types.Common.distanceToMeters <$> driverDistToPickup)|E
@@ -67,6 +70,7 @@ BookingCancellationReason:
 
   sqlType:
     source: character varying(255)
+    faultParty: character varying(255)
     reasonCode: character varying(255)
     addtionalInfo: character varying(255)
     reasonStage: character varying(255)

@@ -54,6 +54,7 @@ module Lib.Finance.FinanceM
     transferAllowZero,
     transferWithoutAttribution,
     getEntryIds,
+    includeEntryIds,
     liftFinance,
     liftFinanceM,
     getCtx,
@@ -90,7 +91,7 @@ import Lib.Finance.Domain.Types.DirectTaxTransaction (DirectTaxTransaction, TdsR
 import qualified Lib.Finance.Domain.Types.DirectTaxTransaction as DirectTax
 import Lib.Finance.Domain.Types.IndirectTaxTransaction (GstCreditType, IndirectTaxTransaction)
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as IndirectTax
-import Lib.Finance.Domain.Types.Invoice (Invoice)
+import Lib.Finance.Domain.Types.Invoice (Invoice (..))
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import Lib.Finance.Error.Types (FinanceError (..))
 import Lib.Finance.Invoice.Interface (DirectTaxInput (..), GstAmountBreakdown, IndirectTaxInput (..), InvoiceInput (..), InvoiceLineItem)
@@ -126,7 +127,7 @@ data FinanceCtx = FinanceCtx
     supplierName :: Maybe Text,
     supplierGSTIN :: Maybe Text,
     supplierVatNumber :: Maybe Text, -- fleet owner's VAT registration number
-    supplierAddress :: Maybe Text, -- fleet owner's address (from stripeAddress) for VAT invoices
+    supplierAddress :: Maybe Text, -- the supplier's own address (fleet owner or driver)
     merchantGstin :: Maybe Text, -- merchant's own GSTIN, for issued_by_tax_no (GST)
     merchantVatNumber :: Maybe Text, -- merchant's VAT number, for issued_by_tax_no (VAT)
     supplierId :: Maybe Text,
@@ -152,6 +153,7 @@ data InvoiceConfig = InvoiceConfig
     issuedToId :: Text,
     issuedToName :: Maybe Text,
     issuedToAddress :: Maybe Text,
+    issuedById :: Maybe Text,
     referenceId :: Maybe Text,
     lineItems :: [InvoiceLineItem],
     gstBreakdown :: Maybe GstAmountBreakdown,
@@ -282,6 +284,9 @@ getCtx = ask
 -- | Get the entry IDs collected so far in this FinanceM computation.
 getEntryIds :: (Monad m) => FinanceM m [Id LE.LedgerEntry]
 getEntryIds = gets (.collectedEntryIds)
+
+includeEntryIds :: (Monad m) => [Id LE.LedgerEntry] -> FinanceM m ()
+includeEntryIds entryIds = modify' (\st -> st {collectedEntryIds = st.collectedEntryIds <> entryIds})
 
 -- | Lift an @Either FinanceError a@ value into FinanceM.
 liftFinance :: (Monad m) => Either FinanceError a -> FinanceM m a
@@ -648,7 +653,8 @@ transferWithEntryType entryType mbSettlementStatus fromRole toRole amount refTyp
                 metadata = mbMetadata,
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
-                settlementStatus = mbSettlementStatus <|> ctx.initialSettlementStatus
+                settlementStatus = mbSettlementStatus <|> ctx.initialSettlementStatus,
+                isOnline = Just ctx.isOnline
               }
       result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
       collectAffectedAccount fromAcc
@@ -686,7 +692,8 @@ transferWithoutAttribution fromRole toRole amount refType = do
                 metadata = Nothing,
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
-                settlementStatus = ctx.initialSettlementStatus
+                settlementStatus = ctx.initialSettlementStatus,
+                isOnline = Just ctx.isOnline
               }
       result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
       collectAffectedAccount fromAcc
@@ -725,7 +732,8 @@ transfer_ fromRole toRole amount refType = do
               metadata = Nothing,
               merchantId = ctx.merchantId,
               merchantOperatingCityId = ctx.merchantOpCityId,
-              settlementStatus = ctx.initialSettlementStatus
+              settlementStatus = ctx.initialSettlementStatus,
+              isOnline = Just ctx.isOnline
             }
     _result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
     collectAffectedAccount fromAcc
@@ -778,7 +786,8 @@ transferPendingWithEntryType entryType metadata fromRole toRole amount refType =
                 metadata = metadata,
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
-                settlementStatus = ctx.initialSettlementStatus
+                settlementStatus = ctx.initialSettlementStatus,
+                isOnline = Just ctx.isOnline
               }
       result <- liftFinanceM (createEntry entryInput)
       collectEntryId result.id
@@ -816,7 +825,8 @@ transferAllowZero fromRole toRole amount refType = do
                 metadata = Nothing,
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
-                settlementStatus = ctx.initialSettlementStatus
+                settlementStatus = ctx.initialSettlementStatus,
+                isOnline = Just ctx.isOnline
               }
       result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
       collectAffectedAccount fromAcc
@@ -873,11 +883,11 @@ invoiceInner ctx config = do
             issuedToName = config.issuedToName,
             issuedToAddress = config.issuedToAddress,
             issuedByType = "BUYER",
-            issuedById = ctx.merchantId,
+            issuedById = fromMaybe ctx.merchantId config.issuedById,
             issuedByName = ctx.merchantName,
             issuedByAddress = ctx.issuedByAddress,
             supplierName = ctx.supplierName,
-            supplierAddress = if config.isVat then ctx.supplierAddress <|> ctx.issuedByAddress else ctx.issuedByAddress,
+            supplierAddress = if config.isVat then ctx.supplierAddress <|> ctx.issuedByAddress else ctx.supplierAddress,
             supplierGSTIN = ctx.supplierGSTIN,
             supplierTaxNo = if config.isVat then ctx.supplierVatNumber else ctx.supplierGSTIN,
             supplierId = ctx.supplierId,

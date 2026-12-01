@@ -23,10 +23,12 @@ import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.DriverStats as DDriverStats
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.MerchantPushNotification as Fields
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Rating as DRating
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderDriverCorrelation as RDCD
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import Environment
 import qualified EulerHS.Language as L
@@ -91,18 +93,16 @@ handler merchantId req ride = do
           case mbCorrelationRes of
             Just correlationRes -> do
               when (not correlationRes.favourite) $ do
-                mbMerchantPN_ <- CPN.findMatchingMerchantPNInRideFlow ride.merchantOperatingCityId "FAVOURITE_DRIVER_ALERT" Nothing Nothing driver.language booking.configInExperimentVersions
+                mbMerchantPN_ <- CPN.findMatchingMerchantPNInRideFlowByKey ride.merchantOperatingCityId DriverPush_Driver_MarkedFavourite Nothing Nothing driver.language booking.configInExperimentVersions
                 whenJust mbMerchantPN_ $ \merchantPN_ -> do
-                  let title = T.replace "{#riderName#}" (fromMaybe "" req.riderName) merchantPN_.title
-                      entityData = NotifReq {entityId = driverId.getId, title = title, message = merchantPN_.body}
+                  let entityData = mkNotifReq driverId.getId (pushContentOfRow merchantPN_ [("riderName", fromMaybe "" req.riderName)])
                   notifyDriverOnEvents ride.merchantOperatingCityId driver.id driver.deviceToken entityData merchantPN_.fcmNotificationType
                 RDC.updateFavouriteDriverForRider True (Id riderId) ride.driverId
                 SQD.incFavouriteRiderCount ride.driverId
             Nothing -> do
-              mbMerchantPN_ <- CPN.findMatchingMerchantPNInRideFlow ride.merchantOperatingCityId "FAVOURITE_DRIVER_ALERT" Nothing Nothing driver.language booking.configInExperimentVersions
+              mbMerchantPN_ <- CPN.findMatchingMerchantPNInRideFlowByKey ride.merchantOperatingCityId DriverPush_Driver_MarkedFavourite Nothing Nothing driver.language booking.configInExperimentVersions
               whenJust mbMerchantPN_ $ \merchantPN_ -> do
-                let title = T.replace "{#riderName#}" (fromMaybe "" req.riderName) merchantPN_.title
-                    entityData = NotifReq {entityId = driverId.getId, title = title, message = merchantPN_.body}
+                let entityData = mkNotifReq driverId.getId (pushContentOfRow merchantPN_ [("riderName", fromMaybe "" req.riderName)])
                 notifyDriverOnEvents ride.merchantOperatingCityId driver.id driver.deviceToken entityData merchantPN_.fcmNotificationType
               now <- getCurrentTime
               encPhoneNumber <- encrypt riderPhoneNum

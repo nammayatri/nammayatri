@@ -14,6 +14,11 @@
         "replace": "http://localhost:8015/v1"
       },
       {
+        "_comment": "Bare form (no scheme) is the gateway's registry subscriber_id; the atlas_registry.subscriber BG override matches the replaced value",
+        "find": "api.sandbox.moving.tech/dev/gateway/v1",
+        "replace": "localhost:${BECKN_GATEWAY_PORT:8015}/v1"
+      },
+      {
         "_comment": "Beckn registry URLs"
       },
       {
@@ -78,6 +83,13 @@
       },
       {
         "find": "http://beckn-osrm",
+        "replace": "http://localhost:5001"
+      },
+      {
+        "_comment": "Cloud OSRM private IP (Maps_Disha) is unreachable locally"
+      },
+      {
+        "find": "http://10.60.31.161:5000",
         "replace": "http://localhost:5001"
       },
       {
@@ -539,6 +551,111 @@
       {
         "find": "https://api.sandbox.beckn.juspay.in/loadtest",
         "replace": "http://localhost:8013/loadtest"
+      },
+      {
+        "_comment": "Leftover master hosts (CloudFront zip / newer master export). Path-specific rules above first; bare hosts last."
+      },
+      {
+        "find": "https://api.c2.sandbox.moving.tech/beckn",
+        "replace": "http://localhost:8015/v1"
+      },
+      {
+        "find": "http://api.c2.sandbox.moving.tech/dev/app",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "https://api.c2.sandbox.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "http://api.c2.sandbox.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "api.c2.sandbox.moving.tech",
+        "replace": "localhost:8013"
+      },
+      {
+        "_comment": "Master data from v15 on: atlas_app.merchant.cloud_base_url (the rider app's other-cloud address) is the prod c2 rider app; without this rule the import refuses the data as pointing at production"
+      },
+      {
+        "find": "https://api.c2.moving.tech/pilot/app",
+        "replace": "http://localhost:${RIDER_APP_PORT:8013}"
+      },
+      {
+        "_comment": "Master data from v15 on: a parking payment's browser return page (merchant_service_config returnUrl) goes to the mock server"
+      },
+      {
+        "find": "https://chennai.parkwise.moving.tech",
+        "replace": "http://localhost:8080/parkwise"
+      },
+      {
+        "find": "api.beckn.juspay.in/bap/beckn/v1",
+        "replace": "localhost:8013/beckn/cab/v1"
+      },
+      {
+        "find": "https://api.beckn.juspay.in",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "http://api.beckn.juspay.in",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "api.beckn.juspay.in",
+        "replace": "localhost:8013"
+      },
+      {
+        "find": "https://admin.eu.moving.tech",
+        "replace": "http://localhost:8022"
+      },
+      {
+        "find": "admin.eu.moving.tech",
+        "replace": "localhost:8022"
+      },
+      {
+        "find": "https://control-center.eu.moving.tech",
+        "replace": "http://localhost:8022"
+      },
+      {
+        "find": "control-center.eu.moving.tech",
+        "replace": "localhost:8022"
+      },
+      {
+        "find": "https://control-center.integ.moving.tech",
+        "replace": "http://localhost:8022"
+      },
+      {
+        "find": "control-center.integ.moving.tech",
+        "replace": "localhost:8022"
+      },
+      {
+        "find": "https://dashboard.eu.moving.tech",
+        "replace": "http://localhost:8022"
+      },
+      {
+        "find": "dashboard.eu.moving.tech",
+        "replace": "localhost:8022"
+      },
+      {
+        "find": "https://ocr.integ.moving.tech",
+        "replace": "http://localhost:8080/ocr"
+      },
+      {
+        "find": "ocr.integ.moving.tech",
+        "replace": "localhost:8080/ocr"
+      },
+      {
+        "find": "grpc.moving.tech",
+        "replace": "localhost"
+      },
+      {
+        "find": "api.sandbox.beckn.juspay.in",
+        "replace": "localhost:8013"
+      },
+      {
+        "find": "api.sandbox.moving.tech",
+        "replace": "localhost:8013"
       }
     ],
     "schema_replacements": {},
@@ -2100,7 +2217,8 @@
           {
             "where": {},
             "set": {
-              "driver_calling_option": "DirectCall"
+              "driver_calling_option": "DirectCall",
+              "calling_mode": "DirectCall"
             }
           }
         ]
@@ -2118,7 +2236,7 @@
             "where": {
               "type": "BG",
               "domain": "MOBILITY",
-              "subscriber_id": "api.sandbox.moving.tech/dev/gateway/v1"
+              "subscriber_id": "localhost:${BECKN_GATEWAY_PORT:8015}/v1"
             },
             "set": {
               "subscriber_id": "JUSPAY.BG.1",
@@ -2265,6 +2383,29 @@
       {
         "find": "api.moving.tech/dobpp/beckn",
         "replace": "localhost:8016/beckn"
+      },
+      {
+        "_comment": "Prod c2 cloud, sandbox and OCR hosts"
+      },
+      {
+        "find": "https://api.c2.moving.tech/dobpp",
+        "replace": "http://localhost:8016"
+      },
+      {
+        "find": "https://api.c2.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "https://api.sandbox.moving.tech/gtfs-inmemory",
+        "replace": "http://localhost:8080/gtfs-inmemory"
+      },
+      {
+        "find": "https://api.sandbox.moving.tech/nandi",
+        "replace": "http://localhost:8080/nandi"
+      },
+      {
+        "find": "https://ocr.moving.tech",
+        "replace": "http://localhost:8080/ocr"
       },
       {
         "_comment": "Prod BAP (rider) URLs — /bap/beckn/ path → rider-app at localhost:8013/bap/beckn/"
@@ -2543,6 +2684,10 @@
       },
       {
         "find": "http://beckn-osrm",
+        "replace": "http://localhost:5001"
+      },
+      {
+        "find": "http://10.60.31.161:5000",
         "replace": "http://localhost:5001"
       },
       {
@@ -4149,7 +4294,8 @@
           {
             "where": {},
             "set": {
-              "driver_calling_option": "DirectCall"
+              "driver_calling_option": "DirectCall",
+              "calling_mode": "DirectCall"
             }
           }
         ]
@@ -4315,6 +4461,92 @@
         "replace": "localhost:8016/beckn"
       },
       {
+        "_comment": "Prod international c2 cloud hosts. The registry, gateway, BAP and DoBPP path rules come before the bare host rule, which would otherwise send all of them to the rider app's port (Bridge merchants' registry_url/gateway_url and their atlas_registry.subscriber URLs)"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/registry",
+        "replace": "http://localhost:${MOCK_REGISTRY_PORT:8020}"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/gateway/v1",
+        "replace": "http://localhost:${BECKN_GATEWAY_PORT:8015}/v1"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/bap/beckn/v1",
+        "replace": "http://localhost:${RIDER_APP_PORT:8013}/beckn/cab/v1"
+      },
+      {
+        "find": "api.c2.eu.moving.tech/bap/beckn/v1",
+        "replace": "localhost:${RIDER_APP_PORT:8013}/beckn/cab/v1"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech/dobpp",
+        "replace": "http://localhost:${DRIVER_APP_PORT:8016}"
+      },
+      {
+        "find": "api.c2.eu.moving.tech/dobpp",
+        "replace": "localhost:${DRIVER_APP_PORT:8016}"
+      },
+      {
+        "_comment": "Repairs data zips patched before the rules above existed, where the bare host rule had already turned these URLs into the rider app's port"
+      },
+      {
+        "find": "http://localhost:8013/registry",
+        "replace": "http://localhost:${MOCK_REGISTRY_PORT:8020}"
+      },
+      {
+        "find": "http://localhost:8013/gateway/v1",
+        "replace": "http://localhost:${BECKN_GATEWAY_PORT:8015}/v1"
+      },
+      {
+        "find": "localhost:8013/bap/beckn/v1",
+        "replace": "localhost:${RIDER_APP_PORT:8013}/beckn/cab/v1"
+      },
+      {
+        "find": "http://localhost:8013/dobpp/beckn",
+        "replace": "http://localhost:${DRIVER_APP_PORT:8016}/beckn"
+      },
+      {
+        "find": "localhost:8013/dobpp/beckn",
+        "replace": "localhost:${DRIVER_APP_PORT:8016}/beckn"
+      },
+      {
+        "find": "https://api.c2.eu.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "https://dashboard.c2.eu.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "https://admin.c2.eu.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "https://control-center.c2.eu.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "api.c2.eu.moving.tech",
+        "replace": "localhost:8013"
+      },
+      {
+        "find": "https://dashboard.eu.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "https://control-center.eu.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
+        "find": "https://api.sandbox.moving.tech/gtfs-inmemory",
+        "replace": "http://localhost:8080/gtfs-inmemory"
+      },
+      {
+        "find": "https://api.sandbox.moving.tech/nandi",
+        "replace": "http://localhost:8080/nandi"
+      },
+      {
         "_comment": "Prod BAP (rider) URLs — /bap/beckn/ path → rider-app at localhost:8013/bap/beckn/"
       },
       {
@@ -6197,7 +6429,8 @@
           {
             "where": {},
             "set": {
-              "driver_calling_option": "DirectCall"
+              "driver_calling_option": "DirectCall",
+              "calling_mode": "DirectCall"
             }
           }
         ]

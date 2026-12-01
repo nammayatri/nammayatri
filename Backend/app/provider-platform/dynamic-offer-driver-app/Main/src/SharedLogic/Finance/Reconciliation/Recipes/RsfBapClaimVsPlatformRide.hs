@@ -13,6 +13,7 @@ import qualified Data.Aeson.Types as A
 import qualified Data.HashSet as HS
 import qualified Data.Map.Strict as Map
 import Data.Time (nominalDay)
+import qualified Domain.Types.Ride as Fields
 import qualified Domain.Types.RsfReconLedgerEntry as L
 import Kernel.Beam.Functions as B
 import Kernel.Prelude
@@ -58,7 +59,7 @@ fetchSources ::
   ReconT.DateRange ->
   m [ReconT.SourceRecord]
 fetchSources scope range = do
-  QLedger.findClaimsByMerchantStatusAndCreatedAtRange (Id scope.merchantId) L.PENDING range.from range.to >>= claimsToSourceRecords scope
+  QLedger.findClaimsByMerchantStatusAndCreatedAtRange (Id scope.merchantId) L.PENDING range.from range.to Nothing >>= claimsToSourceRecords scope
 
 fetchSourcesById ::
   (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m) =>

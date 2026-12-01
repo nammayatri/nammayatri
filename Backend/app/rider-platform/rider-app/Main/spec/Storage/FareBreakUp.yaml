@@ -32,8 +32,8 @@ FareBreakup:
       currency: Maybe Currency
 
   toTType:
-    amount: ((.amount) amount)|E
-    currency: (Just $ (.currency) amount)|E
+    amount: Kernel.Types.Price.getPriceAmount amount|E
+    currency: (Just $ Kernel.Types.Price.getPriceCurrency amount)|E
 
   fromTType:
     amount: Kernel.Types.Common.mkPrice currency amount|E
@@ -45,9 +45,10 @@ FareBreakup:
       amountWithCurrency: PriceAPIEntity
       derive': "Generic, Show, FromJSON, ToJSON, ToSchema"
     FareBreakupEntityType:
-      enum: "BOOKING_UPDATE_REQUEST, BOOKING, RIDE, INITIAL_BOOKING"
-    FareComponent:
-      enum: "RIDE_FARE, TOLL, PARKING, CANCELLATION_FEE, PAYMENT_CHARGE"
+      enum: "BOOKING_UPDATE_REQUEST, BOOKING, RIDE, INITIAL_BOOKING, ESTIMATE, QUOTE, COLLECTED_FARE"
+    RefundFareComponent:
+      enum: "RIDE_FARE, TOLL, PARKING, CANCELLATION_FEE"
+      derive: "Bounded, Enum"
 
   constraints:
     bookingId: SecondaryKey

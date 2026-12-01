@@ -14,6 +14,7 @@
 
 module Domain.Action.Beckn.Init where
 
+import BecknV2.OnDemand.Settlement (PaymentChargeDetails)
 import qualified BecknV2.OnDemand.Types as Spec
 -- import qualified Domain.Action.UI.DemandHotspots as DemandHotspots
 import Domain.Types
@@ -25,6 +26,7 @@ import qualified Domain.Types.DeliveryPersonDetails as DTDPD
 import qualified Domain.Types.DriverQuote as DDQ
 import qualified Domain.Types.Exophone as DExophone
 import qualified Domain.Types.FareParameters as DFP
+import qualified Domain.Types.FarePolicy as DFarePolicy
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
@@ -33,6 +35,7 @@ import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.Trip as DTrip
+import qualified Domain.Types.VehicleServiceTier as Fields
 import qualified Domain.Types.VehicleVariant as Veh
 import Kernel.Beam.Functions
 import Kernel.External.Types (ServiceFlow)
@@ -55,7 +58,9 @@ import SharedLogic.External.LocationTrackingService.Types (HasLocationService)
 import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.MetricsLabels as SML
+import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.RiderDetails as SRD
+import SharedLogic.Settlement (driverTaxRates)
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import qualified SharedLogic.Type as SLT
 import qualified Storage.CachedQueries.Exophone as CQExophone
@@ -67,6 +72,7 @@ import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsa
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverQuote as QDQuote
+import qualified Storage.Queries.FareParameters as QFP
 import qualified Storage.Queries.Location as QLoc
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.RiderDetails as QRD
@@ -74,6 +80,7 @@ import qualified Storage.Queries.SearchRequest as QSR
 import qualified Storage.Queries.SearchTry as QST
 import Tools.Error
 import Tools.Event
+import qualified Tools.Fields as Fields
 -- import qualified Tools.Maps as Maps
 import qualified Tools.Metrics.ARDUBPPMetrics as BPPMetrics
 
@@ -97,12 +104,18 @@ data InitReq = InitReq
     isInsured :: Maybe Bool,
     insuredAmount :: Maybe Text,
     paymentMode :: Maybe DMPM.PaymentMode,
+    paymentStatus :: Maybe Text, -- payment.status as sent by the BAP at init; stored on the booking and echoed back
     displayBookingId :: Maybe Text,
     riderGender :: Maybe Text,
     discountAmount :: Maybe HighPrecMoney,
+    paymentChargeDetails :: Maybe PaymentChargeDetails,
     -- | A BAP can select more than one add-on on the same item -- empty when
     -- none was echoed, never a single Maybe.
-    addOns :: [Spec.AddOn]
+    addOns :: [Spec.AddOn],
+    -- | The group's counts, sent at confirm for quotes, which have no select step.
+    numberOfPassengers :: Maybe Int,
+    numberOfCheckInBags :: Maybe Int,
+    numberOfCabinBags :: Maybe Int
   }
 
 data InitReqDetails = InitReqDeliveryDetails DTDD.DeliveryDetails
@@ -176,12 +189,15 @@ handler merchantId req validatedReq = do
         booking <- buildBooking (mkBuildBookingReq DRB.NEW (Just riderDetails.id) req.mbRiderName) searchRequest driverQuote searchTry.billingCategory driverQuote.id.getId driverQuote.tripCategory now mbPaymentMethod paymentUrl (Just driverQuote.distanceToPickup) req.initReqDetails searchRequest.configInExperimentVersions driverQuote.coinsRewardedOnGoldTierRide driverQuote.preferenceMatchScore (Just driverQuote.searchTryId) (Just driverQuote.durationToPickup) searchTry.emailDomain searchTry.businessEmailDomain driverQuote.isAutoAccepted searchTry.addOnData
         triggerBookingCreatedEvent BookingEventData {booking = booking, personId = driverQuote.driverId, merchantId = transporter.id}
         QRB.createBooking booking
+        QFP.updatePaymentCharge driverQuote.fareParams booking.fareParams
         QST.updateStatus DST.COMPLETED (searchTry.id)
         QST.markReallocationOutcome searchTry
         return (booking, Just driverQuote.driverName, Just driverQuote.driverId.getId)
-      ValidatedQuote quote -> do
-        booking <- buildBooking (mkBuildBookingReq DRB.NEW (Just riderDetails.id) req.mbRiderName) searchRequest quote SLT.PERSONAL quote.id.getId quote.tripCategory now mbPaymentMethod paymentUrl Nothing req.initReqDetails searchRequest.configInExperimentVersions Nothing Nothing Nothing Nothing Nothing Nothing Nothing quote.addOnData
+      ValidatedQuote validatedQuote -> do
+        (searchRequestWithLuggage, quote) <- applyPassengerLuggageToQuote req searchRequest validatedQuote
+        booking <- buildBooking (mkBuildBookingReq DRB.NEW (Just riderDetails.id) req.mbRiderName) searchRequestWithLuggage quote SLT.PERSONAL quote.id.getId quote.tripCategory now mbPaymentMethod paymentUrl Nothing req.initReqDetails searchRequest.configInExperimentVersions Nothing Nothing Nothing Nothing Nothing Nothing Nothing quote.addOnData
         QRB.createBooking booking
+        QFP.updatePaymentCharge quote.fareParams booking.fareParams
         cityLabel <- SML.getCityLabel searchRequest.merchantOperatingCityId
         distanceEdges <- SML.getDistanceBucketEdges searchRequest.merchantOperatingCityId
         let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
@@ -249,6 +265,8 @@ handler merchantId req validatedReq = do
           insuredAmount = req.insuredAmount,
           displayBookingId = req.displayBookingId,
           discountAmount = req.discountAmount,
+          paymentChargeDetails = req.paymentChargeDetails,
+          paymentStatus = req.paymentStatus,
           initialStatus = initialStatus',
           riderId = riderId',
           riderName = riderName'
@@ -257,8 +275,10 @@ handler merchantId req validatedReq = do
       mbPaymentMethod <- forM req.paymentMethodInfo $ \paymentMethodInfo -> do
         allPaymentMethods <-
           CQMPM.findAllByMerchantOpCityId merchantOpCityId
-        let mbPaymentMethod = find (compareMerchantPaymentMethod paymentMethodInfo) allPaymentMethods
-        mbPaymentMethod & fromMaybeM (InvalidRequest "Payment method not allowed")
+        let mbPaymentMethod = find (compareMerchantPaymentMethod (DMPM.bookablePaymentMethodInfo paymentMethodInfo)) allPaymentMethods
+        paymentMethod <- mbPaymentMethod & fromMaybeM (InvalidRequest "Payment method not allowed")
+        -- Keep the requested instrument: Online books against the UPI method but stays Online on the booking.
+        pure (paymentMethod :: DMPM.MerchantPaymentMethod) {DMPM.paymentInstrument = paymentMethodInfo.paymentInstrument}
       pure (mbPaymentMethod, Nothing) -- TODO : Remove paymentUrl from here altogether
 
 -- | Formerly-closure-captured inputs of buildBooking, so both Beckn init and the
@@ -275,6 +295,8 @@ data BuildBookingReq = BuildBookingReq
     insuredAmount :: Maybe Text,
     displayBookingId :: Maybe Text,
     discountAmount :: Maybe HighPrecMoney,
+    paymentChargeDetails :: Maybe PaymentChargeDetails,
+    paymentStatus :: Maybe Text, -- payment.status the BAP sent (Nothing => NOT_PAID on the wire)
     initialStatus :: DRB.BookingStatus,
     riderId :: Maybe (Id DRD.RiderDetails),
     riderName :: Maybe Text
@@ -322,15 +344,15 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
   exophone <- findRandomExophone searchRequest.merchantOperatingCityId searchRequest DExophone.CALL_RIDE
   vehicleServiceTierItem <- CQVST.findByServiceTierTypeAndCityIdInRideFlow driverQuote.vehicleServiceTier searchRequest.merchantOperatingCityId (searchRequest.area >>= SL.pickupSpecialZoneIdFromArea) >>= fromMaybeM (VehicleServiceTierNotFound (show driverQuote.vehicleServiceTier))
   mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback quoteId
-  commission <- FC.calculateCommission driverQuote.fareParams mbFarePolicy
-  cancellationCommission <- FC.calculateCancellationCommission driverQuote.fareParams mbFarePolicy
   mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
+  commission <- FC.calculateCommission driverQuote.fareParams mbFarePolicy
+  let cancellationDuesCommission = FC.calculateCancellationDuesCommission searchRequest.customerCancellationDuesCommission driverQuote.fareParams
   let mbClampedDiscount = FC.clampDiscountToDiscountable driverQuote.fareParams bArgs.discountAmount
       chargeRes =
         FC.finalisePaymentCharge
-          ((.driverWalletConfig) <$> mbTransporterConfig)
+          bArgs.paymentChargeDetails
           driverQuote.estimatedFare
-          (fromMaybe 0 driverQuote.fareParams.paymentProcessingFee + fromMaybe 0 driverQuote.fareParams.paymentProcessingFeeVat)
+          (fromMaybe 0 driverQuote.fareParams.paymentProcessingFee + fromMaybe 0 driverQuote.fareParams.paymentProcessingFeeTax)
           mbClampedDiscount
           driverQuote.fareParams
 
@@ -369,7 +391,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         updatedAt = now,
         isPetRide = isJust driverQuote.fareParams.petCharges,
         preferenceMatchScore = mbPreferenceMatchScore,
-        estimatedFare = driverQuote.estimatedFare,
+        estimatedFare = chargeRes.adjustedFare,
         currency = driverQuote.currency,
         distanceUnit = searchRequest.distanceUnit,
         customerLanguage = searchRequest.customerLanguage,
@@ -377,7 +399,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         billingCategory = billingCategory,
         estimatedDuration = searchRequest.estimatedDuration,
         estimatedStaticDuration = searchRequest.estimatedStaticDuration,
-        fareParams = driverQuote.fareParams,
+        fareParams = chargeRes.adjustedFareParams,
         specialLocationTag = driverQuote.specialLocationTag,
         specialLocationName = searchRequest.specialLocationName,
         specialZoneOtpCode = Nothing,
@@ -407,14 +429,22 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         isSafetyPlus = DTCC.SAFETY_PLUS_CHARGES `elem` map (.chargeCategory) driverQuote.fareParams.conditionalCharges,
         bookingDeposit = (.charge) <$> (find (\cc -> cc.chargeCategory == DTCC.BOOKING_DEPOSIT) . (.conditionalCharges) =<< mbFarePolicy),
         commission = commission,
-        cancellationCommission = cancellationCommission,
+        cancellationDuesCommission = cancellationDuesCommission,
+        cancellationDuesCommissionTaxBreakup = FC.calculateCancellationDuesCommissionTax searchRequest.customerCancellationDuesCommissionTaxBreakup driverQuote.fareParams,
         paymentCharge = chargeRes.paymentCharge,
+        paymentStatus = bArgs.paymentStatus,
         paymentChargeBearer = chargeRes.paymentChargeBearer,
+        paymentChargeDetails = bArgs.paymentChargeDetails,
+        taxRates = (\tc -> driverTaxRates tc (mbFarePolicy >>= (.rideTaxConfig)) (mbFarePolicy >>= (.tollTaxConfig)) (mbFarePolicy >>= (.parkingTaxConfig)) (mbFarePolicy >>= (.commissionTaxConfig)) bArgs.paymentChargeDetails) <$> mbTransporterConfig,
         isInsured = fromMaybe False bArgs.isInsured,
         insuredAmount = bArgs.insuredAmount,
         addOnData = addOnData,
         exotelDeclinedCallStatusReceivingTime = Nothing,
+        riderCallIdentity = Nothing,
         numberOfLuggages = searchRequest.numberOfLuggages,
+        numberOfCheckInBags = searchRequest.numberOfCheckInBags,
+        numberOfCabinBags = searchRequest.numberOfCabinBags,
+        numberOfPassengers = searchRequest.numberOfPassengers,
         isPickupOrDestinationEdited = Just False,
         paymentMode = searchRequest.paymentMode,
         searchTryId = searchTryId,
@@ -424,8 +454,54 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         ledgerWriteMode = Nothing,
         financeInvoiceId = Nothing,
         discountAmount = mbClampedDiscount,
+        -- a Beckn booking is never a shared-route run; the materialiser sets these on the runs it creates
+        tripId = Nothing,
+        routeCode = Nothing,
+        integratedBppConfigId = Nothing,
         ..
       }
+
+-- The group's counts price a quote-based booking when the quote's fare policy has the feature on:
+-- the counts are stored on the search request and the luggage above the tier trunk is charged.
+-- Without counts, or with the feature off, the quote is used as it is.
+applyPassengerLuggageToQuote ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
+  InitReq ->
+  DSR.SearchRequest ->
+  DQ.Quote ->
+  m (DSR.SearchRequest, DQ.Quote)
+applyPassengerLuggageToQuote req searchRequest quote =
+  case SPL.storedPassengerLuggage req.numberOfPassengers req.numberOfCheckInBags req.numberOfCabinBags of
+    Just passengerLuggage | (quote.farePolicy >>= (.luggageFitEnabled)) == Just True -> do
+      QSR.updatePassengerLuggage searchRequest.id searchRequest.isScheduled (Just passengerLuggage.passengers) (Just passengerLuggage.checkInBags) (Just passengerLuggage.cabinBags)
+      let searchRequestWithLuggage =
+            searchRequest
+              { DSR.numberOfPassengers = Just passengerLuggage.passengers,
+                DSR.numberOfCheckInBags = Just passengerLuggage.checkInBags,
+                DSR.numberOfCabinBags = Just passengerLuggage.cabinBags
+              }
+      -- Without bags there is no luggage above any trunk, so the tier is not needed.
+      mbExcessHalfUnits <-
+        if passengerLuggage.checkInBags == 0 && passengerLuggage.cabinBags == 0
+          then pure (Just 0)
+          else do
+            vehicleServiceTierItem <- CQVST.findByServiceTierTypeAndCityIdInRideFlow quote.vehicleServiceTier searchRequest.merchantOperatingCityId (searchRequest.area >>= SL.pickupSpecialZoneIdFromArea) >>= fromMaybeM (VehicleServiceTierNotFound (show quote.vehicleServiceTier))
+            pure $ SPL.excessLuggageHalfUnits vehicleServiceTierItem (Just passengerLuggage.checkInBags) (Just passengerLuggage.cabinBags)
+      let mbPerLuggageCharge = DFarePolicy.perUnitLuggageCharge (Just True) (quote.farePolicy >>= (.perLuggageCharge))
+          luggageCharge = SPL.excessLuggageCharge mbPerLuggageCharge mbExcessHalfUnits
+          fareChange = SPL.luggageFareAdjustment mbExcessHalfUnits mbPerLuggageCharge quote.fareParams.luggageCharge
+      if fareChange == 0
+        then pure (searchRequestWithLuggage, quote)
+        else do
+          newFareParamsId <- generateGUID
+          let quoteFareParams = quote.fareParams
+              newFareParams = quoteFareParams {DFP.id = newFareParamsId, DFP.luggageCharge = if luggageCharge > 0 then Just luggageCharge else Nothing}
+          QFP.create newFareParams
+          -- The quote keeps the luggage fare, so the later driver batches, a reallocation and a fleet reassign start from it.
+          let estimatedFareWithLuggage = quote.estimatedFare + fareChange
+          QQuote.updateEstimatedFareAndFareParameters quote.id estimatedFareWithLuggage newFareParamsId
+          pure (searchRequestWithLuggage, quote {DQ.estimatedFare = estimatedFareWithLuggage, DQ.fareParams = newFareParams})
+    _ -> pure (searchRequest, quote)
 
 makeBookingDeliveryDetails :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) => DSR.SearchRequest -> DTDD.DeliveryDetails -> Id DM.Merchant -> m (Maybe TripParty, Maybe DTDPD.DeliveryPersonDetails, Maybe DTDPD.DeliveryPersonDetails)
 makeBookingDeliveryDetails searchReq deliveryDetails mId = do

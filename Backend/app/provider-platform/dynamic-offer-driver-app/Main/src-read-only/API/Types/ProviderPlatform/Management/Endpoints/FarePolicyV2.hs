@@ -3,6 +3,7 @@
 
 module API.Types.ProviderPlatform.Management.Endpoints.FarePolicyV2 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax
 import qualified Dashboard.Common
 import Data.Aeson
 import Data.OpenApi (ToSchema)
@@ -126,6 +127,8 @@ data FPV2ConditionalChargeCategory
   | NO_CHARGES
   | BOOKING_DEPOSIT
   | SCHEDULED_RIDE_MIN_WALLET_BALANCE
+  | PURPLE_RIDE_CHARGE
+  | AUTO_INSTANT_CHARGE
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -229,6 +232,8 @@ data FPV2FareChargeComponent
   | GovtChargesComponent
   | PersonalDiscountComponent
   | BusinessDiscountComponent
+  | AirportEntryFeeComponent
+  | AirportEntryFeeTaxComponent
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -263,6 +268,8 @@ data FPV2InterCityDetails = FPV2InterCityDetails
     perHourCharge :: Kernel.Types.Common.HighPrecMoney,
     perKmRateOneWay :: Kernel.Types.Common.HighPrecMoney,
     perKmRateRoundTrip :: Kernel.Types.Common.HighPrecMoney,
+    perKmRateSectionsOneWay :: Kernel.Prelude.Maybe [FPV2InterCityPerKmRateSection],
+    perKmRateSectionsRoundTrip :: Kernel.Prelude.Maybe [FPV2InterCityPerKmRateSection],
     perExtraKmRate :: Kernel.Types.Common.HighPrecMoney,
     perExtraMinRate :: Kernel.Types.Common.HighPrecMoney,
     kmPerPlannedExtraHour :: Kernel.Types.Common.Kilometers,
@@ -275,6 +282,10 @@ data FPV2InterCityDetails = FPV2InterCityDetails
     waitingChargeInfo :: Kernel.Prelude.Maybe FPV2WaitingChargeInfo,
     nightShiftCharge :: Kernel.Prelude.Maybe FPV2NightShiftCharge
   }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data FPV2InterCityPerKmRateSection = FPV2InterCityPerKmRateSection {startDistance :: Kernel.Types.Common.Meters, perKmRate :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -322,6 +333,7 @@ data FPV2PlatformFeeMethod
   | None
   | SlabBased
   | NoCharge
+  | PlanBased
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -352,18 +364,21 @@ data FPV2Policy = FPV2Policy
     congestionChargeMultiplier :: Kernel.Prelude.Maybe FPV2CongestionChargeMultiplier,
     perDistanceUnitInsuranceCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     cardCharge :: Kernel.Prelude.Maybe FPV2CardCharge,
-    vatChargeConfig :: Kernel.Prelude.Maybe FPV2FareChargeConfig,
     commissionChargeConfig :: Kernel.Prelude.Maybe FPV2FareChargeConfig,
-    cancellationCommissionChargeConfig :: Kernel.Prelude.Maybe FPV2FareChargeConfig,
-    tollTaxChargeConfig :: Kernel.Prelude.Maybe FPV2FareChargeConfig,
+    rideTaxConfig :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxConfig,
+    tollTaxConfig :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxConfig,
+    parkingTaxConfig :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxConfig,
+    commissionTaxConfig :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxConfig,
     platformFee :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     platformFeeCgst :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     platformFeeSgst :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     platformFeeChargesBy :: Kernel.Prelude.Maybe FPV2PlatformFeeMethod,
+    platformFeeSlabSetId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     conditionalCharges :: Kernel.Prelude.Maybe [FPV2ConditionalCharge],
     driverCancellationNotAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     negotiationFareMinTolerancePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     negotiationFareMaxTolerancePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    luggageFitEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     cancellationFarePolicy :: Kernel.Prelude.Maybe FPV2CancellationFarePolicy,
     description :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
@@ -397,7 +412,9 @@ data FPV2PreviewReq = FPV2PreviewReq
     policy :: Kernel.Prelude.Maybe FPV2Policy,
     serviceTier :: Kernel.Prelude.Maybe Dashboard.Common.ServiceTierType,
     tripCategory :: Kernel.Prelude.Maybe Dashboard.Common.TripCategory,
-    sampleTrips :: [FPV2SampleTrip]
+    sampleTrips :: [FPV2SampleTrip],
+    paymentInstrument :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    discountAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -565,7 +582,11 @@ data FPV2TripPreview = FPV2TripPreview
     totalFare :: Kernel.Types.Common.HighPrecMoney,
     minFare :: Kernel.Types.Common.HighPrecMoney,
     maxFare :: Kernel.Types.Common.HighPrecMoney,
-    breakup :: [FPV2FareBreakupItem]
+    breakup :: [FPV2FareBreakupItem],
+    riderTotalFare :: Kernel.Types.Common.HighPrecMoney,
+    riderAdditions :: [FPV2FareBreakupItem],
+    netEarnings :: Kernel.Types.Common.HighPrecMoney,
+    driverDeductions :: [FPV2FareBreakupItem]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

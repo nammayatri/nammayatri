@@ -21,9 +21,12 @@ module SharedLogic.DriverOnboarding.ApprovalComms
   )
 where
 
+import qualified Domain.Types.DriverRCAssociation as Fields
+import qualified Domain.Types.Image as Fields
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.VehicleRegistrationCertificate as DRC
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification.Interface.Types as Notification
@@ -43,14 +46,15 @@ import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions
 import qualified Storage.Queries.DriverRCAssociation as QRCAssoc
 import qualified Storage.Queries.Image as QImage
 import qualified Storage.Queries.Person as QPerson
+import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as TN
 import qualified Tools.SMS as Sms
 
-onboardingApprovedKey :: Text
-onboardingApprovedKey = "ONBOARDING_APPROVED"
+onboardingApprovedKey :: DriverPushKey
+onboardingApprovedKey = DriverPush_Onboarding_Approved
 
-vehicleApprovedKey :: Text
-vehicleApprovedKey = "VEHICLE_APPROVED"
+vehicleApprovedKey :: DriverPushKey
+vehicleApprovedKey = DriverPush_Vehicle_Approved
 
 data ApprovedEntityData = ApprovedEntityData
   { personId :: Text,
@@ -89,7 +93,7 @@ notifyOnce key action =
     approvalNotifiedTtl = 3600
 
 -- | Push from merchant_push_notification; SMS from merchant_message when the city has dashboard SMS enabled. A missing row skips that channel.
-sendApproved :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> DP.Person -> Text -> DMM.MessageKey -> Maybe Text -> m ()
+sendApproved :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> DP.Person -> DriverPushKey -> DMM.MessageKey -> Maybe Text -> m ()
 sendApproved merchantOpCityId recipient pnKey smsKey mbVehicleNo = do
   let params = ("name", recipient.firstName) : maybe [] (\v -> [("vehicleNo", v)]) mbVehicleNo
       entityData = ApprovedEntityData {personId = recipient.id.getId, vehicleNo = mbVehicleNo}
@@ -98,7 +102,7 @@ sendApproved merchantOpCityId recipient pnKey smsKey mbVehicleNo = do
     else TN.notifyDriverOnMerchantPN merchantOpCityId recipient pnKey Notification.DRIVER_NOTIFY params entityData
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   when transporterConfig.enableDashboardSms $ do
-    mbMerchantMessage <- QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCityId smsKey Nothing Nothing
+    mbMerchantMessage <- QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCityId smsKey recipient.language Nothing Nothing
     case mbMerchantMessage of
       Nothing -> logInfo $ "Skipping " <> show smsKey <> " SMS for " <> recipient.id.getId <> ": no merchant_message row"
       Just merchantMessage -> do

@@ -14,6 +14,7 @@
 
 module SharedLogic.SearchTry where
 
+import BecknV2.OnDemand.Settlement (EstimateOfferDiscount, PaymentChargeDetails)
 import Control.Applicative ((<|>))
 import qualified Data.HashMap.Strict as HM
 import qualified Data.HashMap.Strict as HMS
@@ -22,15 +23,18 @@ import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
 import qualified Domain.Types.AddOnConfig as DAddOnConfig
+import qualified Domain.Types.Booking as Fields
 import Domain.Types.ConditionalCharges as DAC
 import Domain.Types.DriverPoolConfig
 import Domain.Types.Extra.LeanFlow (LeanFlowFeature (DYNAMIC_PRICING))
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
+import qualified Domain.Types.FareParameters as DFParams
 import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.TransporterConfig as DTTC
+import qualified Domain.Types.VehicleServiceTier as DVSTI
 import qualified EulerHS.Language as L
 import Kernel.Beam.Types (TxnIdKey (..))
 import Kernel.External.Maps
@@ -57,6 +61,7 @@ import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.FarePolicy
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import qualified SharedLogic.MetricsLabels as SML
+import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.Pricing
 import SharedLogic.ScheduledRideTopDrivers (topDriversLeadTime)
 import qualified SharedLogic.Type as SLT
@@ -70,6 +75,7 @@ import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverQuote as QDQ
 import qualified Storage.Queries.SearchTry as QST
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
 import qualified Tools.SharedRedisKeys as SharedRedisKeys
 import TransactionLogs.Types
@@ -112,11 +118,9 @@ getNextScheduleTime driverPoolConfig searchRequest now = do
     setKey scheduleTryTimes = Redis.withCrossAppRedis $ Redis.setExp scheduleSearchKey scheduleTryTimes 432000
     getKey = Redis.withCrossAppRedis $ Redis.safeGet scheduleSearchKey
 
--- | Radius of a stand-by better-driver search: the city's proximity abort radius
--- (betterDriverProximityAbortRadiusMeters), the same for every batch. A search only runs while
--- the assigned driver is outside that radius, so every driver found inside it is closer to the
--- pickup. Nothing for normal searches, or if the booking or the radius is missing (caller then
--- falls back to the normal radius).
+-- | Radius of a stand-by better-driver search: betterDriverSearchMaxRadiusMeters, the same for
+-- every batch. Nothing for normal searches, or if the booking or the radius is missing (caller
+-- then falls back to the normal radius).
 computeBetterDriverSearchRadiusOverride ::
   ( EncFlow m r,
     EsqDBReplicaFlow m r,
@@ -140,7 +144,7 @@ computeBetterDriverSearchRadiusOverride searchTry
           Nothing -> pure Nothing
           Just booking -> do
             mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-            pure $ highPrecMetersToMeters <$> (mbTransporterConfig >>= (.betterDriverProximityAbortRadiusMeters))
+            pure $ highPrecMetersToMeters <$> (mbTransporterConfig >>= (.betterDriverSearchMaxRadiusMeters))
 
 initiateDriverSearchBatch ::
   ( EncFlow m r,
@@ -312,7 +316,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
             Nothing -> do
               let searchRepeatType = if isJust standInForBookingId then DST.BETTER_DRIVER_SEARCH else DST.INITIAL
               mbBatchingMode <- resolveBatchingMode serviceTier tripCategory searchRepeatType 0
-              searchTry <- buildSearchTry merchant.id searchReq estimateOrQuoteIds estOrQuoteId estimatedFare 0 searchRepeatType tripCategory billingCategory customerExtraFee negativeFareAdjustment firstQuoteDetail.petCharges messageId estimateOrQuoteServiceTierNames serviceTier emailDomain searchBatchInput.businessEmailDomain driverPreference ((.paymentInstrument) <$> paymentMethodInfo) transporterConfig mbBatchingMode searchBatchInput.addOnData standInForBookingId
+              searchTry <- buildSearchTry merchant.id searchReq estimateOrQuoteIds estOrQuoteId estimatedFare 0 searchRepeatType tripCategory billingCategory customerExtraFee negativeFareAdjustment firstQuoteDetail.petCharges messageId estimateOrQuoteServiceTierNames serviceTier emailDomain searchBatchInput.businessEmailDomain driverPreference ((.paymentInstrument) <$> paymentMethodInfo) transporterConfig mbBatchingMode searchBatchInput.addOnData searchBatchInput.paymentChargeDetails searchBatchInput.estimateOfferDiscounts standInForBookingId
               _ <- QST.create searchTry
               return searchTry
             Just oldSearchTry -> do
@@ -325,7 +329,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
               -- unless (pureEstimatedFare == oldSearchTry.baseFare - fromMaybe 0 oldSearchTry.customerExtraFee) $
               --   throwError SearchTryEstimatedFareChanged
               mbBatchingMode <- resolveBatchingMode serviceTier tripCategory searchRepeatType (oldSearchTry.searchRepeatCounter + 1)
-              searchTry <- buildSearchTry merchant.id searchReq estimateOrQuoteIds estOrQuoteId estimatedFare (oldSearchTry.searchRepeatCounter + 1) searchRepeatType tripCategory billingCategory customerExtraFee negativeFareAdjustment firstQuoteDetail.petCharges messageId estimateOrQuoteServiceTierNames serviceTier emailDomain searchBatchInput.businessEmailDomain driverPreference ((.paymentInstrument) <$> paymentMethodInfo) transporterConfig mbBatchingMode searchBatchInput.addOnData standInForBookingId
+              searchTry <- buildSearchTry merchant.id searchReq estimateOrQuoteIds estOrQuoteId estimatedFare (oldSearchTry.searchRepeatCounter + 1) searchRepeatType tripCategory billingCategory customerExtraFee negativeFareAdjustment firstQuoteDetail.petCharges messageId estimateOrQuoteServiceTierNames serviceTier emailDomain searchBatchInput.businessEmailDomain driverPreference ((.paymentInstrument) <$> paymentMethodInfo) transporterConfig mbBatchingMode searchBatchInput.addOnData searchBatchInput.paymentChargeDetails searchBatchInput.estimateOfferDiscounts standInForBookingId
               -- A better-driver-search must never cancel the real, currently-assigned try -
               -- in practice this never fires for that case anyway, since the real try is
               -- already COMPLETED (not ACTIVE) by the time a rider can trigger one.
@@ -374,11 +378,13 @@ buildSearchTry ::
   DTTC.TransporterConfig ->
   Maybe BatchingMode ->
   [DAddOnConfig.AddOnData] ->
+  Maybe PaymentChargeDetails ->
+  [EstimateOfferDiscount] ->
   -- | Set only when searchRepeatType = BETTER_DRIVER_SEARCH: the booking this
   -- stand-by search is trying to find a better driver for.
   Maybe Text ->
   m DST.SearchTry
-buildSearchTry merchantId searchReq estimateOrQuoteIds estOrQuoteId baseFare searchRepeatCounter searchRepeatType tripCategory billingCategory customerExtraFee negativeFareAdjustment petCharges messageId estimateOrQuoteServTierNames serviceTier emailDomain businessEmailDomain driverPreference mbPaymentInstrument transporterConfig mbBatchingMode addOnData standInForBookingId = do
+buildSearchTry merchantId searchReq estimateOrQuoteIds estOrQuoteId baseFare searchRepeatCounter searchRepeatType tripCategory billingCategory customerExtraFee negativeFareAdjustment petCharges messageId estimateOrQuoteServTierNames serviceTier emailDomain businessEmailDomain driverPreference mbPaymentInstrument transporterConfig mbBatchingMode addOnData mbPaymentChargeDetails estimateOfferDiscounts standInForBookingId = do
   now <- getCurrentTime
   id_ <- Id <$> generateGUID
   vehicleServiceTierItem <- CQVST.findByServiceTierTypeAndCityIdInRideFlow serviceTier searchReq.merchantOperatingCityId (searchReq.area >>= SL.pickupSpecialZoneIdFromArea) >>= fromMaybeM (VehicleServiceTierNotFound (show serviceTier))
@@ -415,6 +421,8 @@ buildSearchTry merchantId searchReq estimateOrQuoteIds estOrQuoteId baseFare sea
         driverPreference = driverPreference,
         businessEmailDomain = businessEmailDomain,
         paymentInstrument = mbPaymentInstrument,
+        paymentChargeDetails = mbPaymentChargeDetails,
+        estimateOfferDiscounts = estimateOfferDiscounts,
         -- Cohort marker for the silent reallocation A/B: only a REALLOCATION try can sit inside the
         -- rider-side window, so every other repeat type stays Nothing rather than a misleading False.
         isSilentReallocation = if searchRepeatType == DST.REALLOCATION then Just (searchReq.isSilentReallocationEnabled == Just True) else Nothing,
@@ -459,8 +467,10 @@ buildTripQuoteDetail ::
   Maybe HighPrecMoney ->
   Maybe Bool ->
   Maybe HighPrecMoney -> -- bufferedFare, from this estimate/quote's FareParameters
+  Maybe DFP.FarePolicy -> -- the estimate's fare policy, for the luggage rate
+  Maybe DFParams.FareParameters -> -- the estimate's fare parameters, for the luggage charge it already holds
   m TripQuoteDetail
-buildTripQuoteDetail searchReq tripCategory vehicleServiceTier mbVehicleServiceTierName baseFare isDashboardRequest mbDriverMinFee mbDriverMaxFee mbStepFee mbDefaultStepFee mDriverPickUpCharge mbDriverParkingCharge estimateOrQuoteId conditionalCharges eligibleForUpgrade congestionCharges petCharges priorityCharges commissionCharges mbTollCharges govtCharges mbDriverCancellationNotAllowed bufferedFare = do
+buildTripQuoteDetail searchReq tripCategory vehicleServiceTier mbVehicleServiceTierName baseFare isDashboardRequest mbDriverMinFee mbDriverMaxFee mbStepFee mbDefaultStepFee mDriverPickUpCharge mbDriverParkingCharge estimateOrQuoteId conditionalCharges eligibleForUpgrade congestionCharges petCharges priorityCharges commissionCharges mbTollCharges govtCharges mbDriverCancellationNotAllowed bufferedFare mbEstimateFarePolicy mbEstimateFareParams = do
   mbVehicleServiceTierItem <- CQDVST.findByServiceTierTypeAndCityIdInRideFlow vehicleServiceTier searchReq.merchantOperatingCityId (searchReq.area >>= SL.pickupSpecialZoneIdFromArea)
   let vehicleCategory = mbVehicleServiceTierItem >>= (.vehicleCategory)
   vehicleServiceTierName <-
@@ -490,4 +500,32 @@ buildTripQuoteDetail searchReq tripCategory vehicleServiceTier mbVehicleServiceT
             mbDriverExtraFeeBounds <&> (.defaultStepFee),
             mbDriverCancellationNotAllowed <|> farePolicy.driverCancellationNotAllowed
           )
-  return $ TripQuoteDetail {..}
+  (luggageFareAdjustment, luggageCharges) <-
+    luggageQuoteCharges searchReq mbVehicleServiceTierItem mbEstimateFarePolicy mbEstimateFareParams $
+      getFarePolicyByEstOrQuoteId Nothing (Just $ getCoordinates searchReq.fromLocation) (Just . getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripCategory vehicleServiceTier searchReq.area estimateOrQuoteId Nothing isDashboardRequest searchReq.dynamicPricingLogicVersion (Just (TransactionId (Id searchReq.transactionId))) searchReq.configInExperimentVersions searchReq.specialLocationName
+  return $ TripQuoteDetail {baseFare = baseFare + luggageFareAdjustment, ..}
+
+-- The stored bags price the booking: the excess charge replaces the estimate's plain luggage charge.
+-- Returns the fare change and the luggage charge shown to the driver, present only when counts are stored.
+-- The fare policy is fetched only when there is an excess.
+luggageQuoteCharges ::
+  Monad m =>
+  DSR.SearchRequest ->
+  Maybe DVSTI.VehicleServiceTier ->
+  Maybe DFP.FarePolicy ->
+  Maybe DFParams.FareParameters ->
+  m DFP.FullFarePolicy ->
+  m (HighPrecMoney, Maybe HighPrecMoney)
+luggageQuoteCharges searchReq mbVehicleServiceTierItem mbEstimateFarePolicy mbEstimateFareParams fetchFarePolicy = do
+  let mbExcessHalfUnits = do
+        passengerLuggage <- SPL.storedPassengerLuggage searchReq.numberOfPassengers searchReq.numberOfCheckInBags searchReq.numberOfCabinBags
+        tier <- mbVehicleServiceTierItem
+        SPL.excessLuggageHalfUnits tier (Just passengerLuggage.checkInBags) (Just passengerLuggage.cabinBags)
+      luggageFareAdjustment = SPL.luggageFareAdjustment mbExcessHalfUnits (DFP.perUnitLuggageCharge ((.luggageFitEnabled) =<< mbEstimateFarePolicy) ((.perLuggageCharge) =<< mbEstimateFarePolicy)) (mbEstimateFareParams >>= (.luggageCharge))
+  luggageCharges <- case mbExcessHalfUnits of
+    Just excessHalfUnits | excessHalfUnits > 0 -> do
+      farePolicy <- fetchFarePolicy
+      let charge = SPL.excessLuggageCharge (DFP.perUnitLuggageCharge farePolicy.luggageFitEnabled farePolicy.perLuggageCharge) mbExcessHalfUnits
+      pure $ if charge > 0 then Just charge else Nothing
+    _ -> pure Nothing
+  pure (luggageFareAdjustment, luggageCharges)

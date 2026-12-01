@@ -8,22 +8,24 @@ import qualified Data.List as DL
 import qualified Data.Map as Map
 import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
+import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
 import qualified Domain.Types as DVST
 import Domain.Types.Common
 import Domain.Types.DriverGoHomeRequest as DDGR
 import Domain.Types.DriverPoolConfig
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import Domain.Types.GoHomeConfig (GoHomeConfig)
+import qualified Domain.Types.Location as Fields
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Driver)
 import qualified Domain.Types.RiderDetails as DRD
+import qualified Domain.Types.RiderDriverCorrelation as Fields
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.VehicleServiceTier as DVST
 import EulerHS.Prelude hiding (id)
-import Kernel.Beam.Lib.Utils (pushToKafka)
 import Kernel.Storage.Clickhouse.Config
 import qualified Kernel.Storage.ClickhouseV2 as CHV2
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -31,10 +33,13 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import Kernel.Types.Error
 import Kernel.Types.Id
+import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
 import Kernel.Utils.DatastoreLatencyCalculator
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Queries.GateInfo
+import qualified Lib.Queries.SpecialLocation as QSpecialLocation
+import qualified Lib.Types.GateInfo as Fields
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.AirportEntryFee as AirportEntryFee
@@ -42,7 +47,7 @@ import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.In
 import qualified SharedLogic.Beckn.Common as DTS
 import SharedLogic.DriverPool
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
-import qualified SharedLogic.FarePolicy as SFarePolicy
+import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.ScheduledRideTopDrivers as SRTD
 import Storage.Beam.SpecialZone ()
 import Storage.Beam.Yudhishthira ()
@@ -65,7 +70,7 @@ getNextDriverPoolBatch ::
     HasField "enableAPILatencyLogging" r Bool,
     HasField "enableAPIPrometheusMetricLogging" r Bool,
     Redis.HedisLTSFlowEnv r,
-    HasField "secondaryLTSHedisEnv" r (Maybe Redis.HedisEnv),
+    HasField "peerLTSHedisEnvs" r [(CloudType, Redis.HedisEnv)],
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
     ClickhouseFlow m r,
     HasField "enableLtsPoolDataForPooling" r Bool
@@ -98,7 +103,7 @@ assignTagsToDrivers driverIds driverTag =
                   (driverPoolResult dp :: DriverPoolResult)
                     { driverTags =
                         insertInObject
-                          (((driverTags :: DriverPoolResult -> Value) . driverPoolResult) dp)
+                          (((.driverTags) . driverPoolResult) dp)
                           [driverTag]
                     }
               }
@@ -122,7 +127,7 @@ prepareDriverPoolBatch ::
     HasField "enableAPILatencyLogging" r Bool,
     HasField "enableAPIPrometheusMetricLogging" r Bool,
     Redis.HedisLTSFlowEnv r,
-    HasField "secondaryLTSHedisEnv" r (Maybe Redis.HedisEnv),
+    HasField "peerLTSHedisEnvs" r [(CloudType, Redis.HedisEnv)],
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
     ClickhouseFlow m r,
     HasField "enableLtsPoolDataForPooling" r Bool
@@ -174,12 +179,18 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
 
     prepareDriverPoolBatch' previousBatchesDrivers batchNum merchantOpCityId txnId isValueAddNP = withLogTag ("BatchNum - " <> show batchNum <> " and txnId:- " <> show txnId) $ do
       transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist merchantOpCityId.getId)
-      mbFareSettlementTypeForPool <- SFarePolicy.getFareSettlementTypeForSpecialZone (searchReq.area >>= SL.pickupSpecialZoneIdFromArea)
+      let mbPickupSpecialLocationId = Id <$> (searchReq.area >>= SL.pickupSpecialZoneIdFromArea)
+      mbPickupSpecialLocation <- maybe (pure Nothing) QSpecialLocation.findById mbPickupSpecialLocationId
+      let mbFareSettlementTypeForPool = mbPickupSpecialLocation >>= (.fareSettlementType)
+          isAirportRequest = maybe False AirportEntryFee.isAirportSpecialLocation mbPickupSpecialLocation
+          poolType =
+            case mbPickupSpecialLocation >>= (.poolingMode) of
+              Just SL.QueuePooling | (mbPickupSpecialLocation >>= (.isQueueEnabled)) == Just True -> SpecialZoneQueuePool
+              _ -> NormalPool
       airportEntryFee <-
         if fromMaybe False transporterConfig.airportEntryFeeCheckAtStartRide
           then pure Nothing
           else AirportEntryFee.requiredDriverWalletAmountForBooking (fromMaybe False transporterConfig.airportEntryFeeEnabled) searchReq.pickupGateId (listToMaybe tripQuoteDetails <&> (.vehicleServiceTier)) mbFareSettlementTypeForPool (Just searchReq.currency)
-      isAirportRequest <- AirportEntryFee.isAirportPickupArea searchReq.area
       blockListedDriversForSearch <- Redis.withCrossAppRedis $ Redis.getList (mkBlockListedDriversKey searchReq.id)
       blockListedDriversForRider <- maybe (pure []) (Redis.withCrossAppRedis . Redis.getList . mkBlockListedDriversForRiderKey) searchReq.riderId
       riderCorrelations <- maybe (pure []) QFavDrivers.findAllCorrelationsForRider searchReq.riderId
@@ -189,21 +200,25 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
       -- Blocklisted drivers are excluded at LTS-level inside calculateDriverPoolWithActualDist;
       -- previously-attempted drivers are sorted to the tail of LTS candidates (chunking only
       -- pulls them in if fresher drivers run out — replaces the old fillBatch backfill).
-      (allDriversNotOnRideBeforeTollFilter, allOnRidePoolResultsBeforeTollFilter) <- withTimeAPI "driverPooling" "calcDriverPool" $ calcDriverPool NormalPool transporterConfig blockListedDrivers previousBatchesDrivers airportEntryFee isAirportRequest
+      (allDriversNotOnRideBeforeTollFilter, allOnRidePoolResultsBeforeTollFilter) <- withTimeAPI "driverPooling" "calcDriverPool" $ calcDriverPool poolType transporterConfig blockListedDrivers previousBatchesDrivers airportEntryFee isAirportRequest
+      let queueRank = Map.fromList (zip ((.driverPoolResult.driverId) <$> allDriversNotOnRideBeforeTollFilter) [0 :: Int ..])
+          restoreQueueOrder pool = case poolType of
+            SpecialZoneQueuePool -> DL.sortOn (\dp -> Map.lookup dp.driverPoolResult.driverId queueRank) pool
+            _ -> pool
       when (dispatchMode == ScheduledTopDriversDispatch) $ reportTopDriversBatch transporterConfig allDriversNotOnRideBeforeTollFilter
       (allDriversNotOnRide', allOnRideDriverPoolResults) <- filterTollRouteBlockedDrivers searchReq searchTry.id batchNum allDriversNotOnRideBeforeTollFilter allOnRidePoolResultsBeforeTollFilter
       let newFilteredDriversWithFavourites = assignTagsToDrivers favDriverIds FavouriteDriver allDriversNotOnRide'
       (driverPoolNotOnRide, driverPoolOnRide) <- do
         case batchNum of
           -1 -> do
-            gateTaggedDrivers <- withTimeAPI "driverPooling" "assignDriverGateTags" $ assignDriverGateTags searchReq newFilteredDriversWithFavourites
+            gateTaggedDrivers <- withTimeAPI "driverPooling" "assignDriverGateTags" $ assignDriverGateTags poolType searchReq newFilteredDriversWithFavourites
             goHomeTaggedDrivers <- withTimeAPI "driverPooling" "assignDriverGoHomeTags" $ assignDriverGoHomeTags gateTaggedDrivers searchReq searchTry tripQuoteDetails driverPoolCfg merchant goHomeConfig merchantOpCityId isValueAddNP transporterConfig paymentMethodInfo
             logDebug $ "GoHomeDriverPool and GateTaggedPool-" <> show goHomeTaggedDrivers
-            withTimeAPI "driverPooling" "calculateNormalBatchGoHome" $ calculateNormalBatch merchantOpCityId transporterConfig (bookAnyFilters transporterConfig goHomeTaggedDrivers) txnId allOnRideDriverPoolResults airportEntryFee isAirportRequest
+            withTimeAPI "driverPooling" "calculateNormalBatchGoHome" $ calculateNormalBatch merchantOpCityId transporterConfig poolType (restoreQueueOrder (bookAnyFilters transporterConfig goHomeTaggedDrivers)) txnId allOnRideDriverPoolResults airportEntryFee isAirportRequest
           _ -> do
             allNearbyNonGoHomeDrivers <- withTimeAPI "driverPooling" "filterM getDriverGoHomeRequestInfo" $ excludeActiveGoHomeDrivers merchantOpCityId newFilteredDriversWithFavourites
             logDebug $ "Calculating Normal Batch for the pool " <> show allNearbyNonGoHomeDrivers
-            withTimeAPI "driverPooling" "calculateNormalBatch" $ calculateNormalBatch merchantOpCityId transporterConfig (bookAnyFilters transporterConfig allNearbyNonGoHomeDrivers) txnId allOnRideDriverPoolResults airportEntryFee isAirportRequest
+            withTimeAPI "driverPooling" "calculateNormalBatch" $ calculateNormalBatch merchantOpCityId transporterConfig poolType (restoreQueueOrder (bookAnyFilters transporterConfig allNearbyNonGoHomeDrivers)) txnId allOnRideDriverPoolResults airportEntryFee isAirportRequest
       cacheBatch driverPoolNotOnRide Nothing
       cacheBatch driverPoolOnRide (Just True)
       let (poolNotOnRide, poolOnRide) =
@@ -212,40 +227,38 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
             )
       (poolWithSpecialZoneInfoNotOnRide, poolWithSpecialZoneInfoOnRide) <-
         if isJust searchReq.specialLocationTag
-          then (,) <$> addSpecialZonePickupInfo poolNotOnRide <*> addSpecialZonePickupInfo poolOnRide
+          then (,) <$> addSpecialZonePickupInfo poolType poolNotOnRide <*> addSpecialZonePickupInfo poolType poolOnRide
           else pure (poolNotOnRide, poolOnRide)
-      pure $ SDP.PrepareDriverPoolBatchEntity poolWithSpecialZoneInfoNotOnRide NormalPool Nothing poolWithSpecialZoneInfoOnRide
+      pure $ SDP.PrepareDriverPoolBatchEntity poolWithSpecialZoneInfoNotOnRide poolType Nothing poolWithSpecialZoneInfoOnRide
       where
-        -- Logs the top-drivers batch (how many drivers passed the rules) and publishes its event.
+        -- Logs the top-drivers batch: how many drivers passed the rules, and the rules in force.
         reportTopDriversBatch transporterConfig qualifiedDrivers = do
           now <- getCurrentTime
           let (topDriverRules, usedDefaults) = SRTD.resolveTopDriverRules transporterConfig searchTry.vehicleServiceTier now searchTry.startTime
               selected = take (getBatchSize driverPoolCfg.dynamicBatchSize batchNum driverPoolCfg.driverBatchSize) qualifiedDrivers
-              event =
-                SRTD.mkTopDriversRoundEvent
-                  searchTry.id.getId
-                  searchTry.merchantOperatingCityId.getId
-                  batchNum
-                  searchTry.startTime
-                  (length qualifiedDrivers)
-                  (map (\dp -> dp.driverPoolResult.driverId.getId) selected)
-                  topDriverRules
-                  usedDefaults
-                  now
           logInfo $
             "TopDrivers: searchTryId=" <> searchTry.id.getId <> " batch=" <> show batchNum
-              <> " qualified=" <> show (length qualifiedDrivers)
-              <> " selected=" <> show (length selected)
-              <> " rules(minRating=" <> show topDriverRules.minRating
-              <> " maxCancellationPct=" <> show topDriverRules.maxCancellationRatePct
-              <> " minRides=" <> show topDriverRules.minCompletedRides
-              <> " radius=" <> show topDriverRules.pickupRadiusMeters
-              <> " usedDefaults=" <> show usedDefaults <> ")"
-          fork "publishTopDriversRoundEvent" $ pushToKafka event SRTD.topDriversTopic searchTry.id.getId
+              <> " qualified="
+              <> show (length qualifiedDrivers)
+              <> " selected="
+              <> show (length selected)
+              <> " rules(minRating="
+              <> show topDriverRules.minRating
+              <> " maxCancellationPct="
+              <> show topDriverRules.maxCancellationRatePct
+              <> " minRides="
+              <> show topDriverRules.minCompletedRides
+              <> " radius="
+              <> show topDriverRules.pickupRadiusMeters
+              <> " usedDefaults="
+              <> show usedDefaults
+              <> ")"
 
-        addSpecialZonePickupInfo pool = do
-          (driversFromGate, restDrivers) <- splitDriverFromGateAndRest pool
-          pure $ restDrivers <> addSpecialZoneInfo searchReq.driverDefaultExtraFee driversFromGate
+        addSpecialZonePickupInfo poolType pool = case poolType of
+          SpecialZoneQueuePool -> pure $ map (\dp -> if dp.pickupZone then (dp :: DriverPoolWithActualDistResult) {specialZoneExtraTip = searchReq.driverDefaultExtraFee} else dp) pool
+          _ -> do
+            (driversFromGate, restDrivers) <- splitDriverFromGateAndRest pool
+            pure $ restDrivers <> addSpecialZoneInfo searchReq.driverDefaultExtraFee driversFromGate
 
         splitDriverFromGateAndRest pool =
           case searchReq.pickupZoneGateId of
@@ -275,6 +288,7 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
               tollCharges_ = listToMaybe tripQuoteDetails >>= (.tollCharges)
               parkingCharge = listToMaybe tripQuoteDetails >>= (.driverParkingCharge)
               currentRideTripCategoryValidForForwardBatching = driverPoolCfg.currentRideTripCategoryValidForForwardBatching
+              pickupSpecialLocationId = Id <$> (searchReq.area >>= SL.pickupSpecialZoneIdFromArea)
               driverPoolReq =
                 CalculateDriverPoolReq
                   { poolStage = DriverSelection,
@@ -290,27 +304,29 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
                     tollCharges = tollCharges_,
                     paymentInstrument = fmap (.paymentInstrument) paymentMethodInfo,
                     paymentMode = searchReq.paymentMode,
+                    passengerLuggage = SPL.storedPassengerLuggage searchReq.numberOfPassengers searchReq.numberOfCheckInBags searchReq.numberOfCabinBags,
                     excludeDriverIds = excludeDriverIds,
                     prevAttemptedDriverIds = prevAttemptedDriverIds,
                     mbSearchTryId = Just searchTry.id.getId,
+                    dedicatedDrivers = getDedicatedDrivers searchReq.customerNammaTags,
                     ..
                   }
           calculateDriverPoolWithActualDist driverPoolReq poolType currentSearchInfo batchNum dispatchMode
 
-        calculateNormalBatch mOCityId transporterConfig onlyNewNormalDrivers txnId' onRidePoolResults airportEntryFee isAirportRequest = do
+        calculateNormalBatch mOCityId transporterConfig poolType onlyNewNormalDrivers txnId' onRidePoolResults airportEntryFee isAirportRequest = do
           logDebug $ "calculateNormalBatch txnId " <> show txnId'
           -- Resolve the POOLING version once, on the first pool, then reuse it for the on-ride pool.
           -- Both pools used to read searchReq.poolingLogicVersion independently; while that snapshot
           -- is Nothing (the batch that pins it) each call re-tossed the rollout, so the two halves of
           -- a single batch could be scored by different versions and then sorted against each other
           -- on incomparable scales.
-          (mbPoolingVersion, normalBatchNotOnRide) <- withTimeAPI "driverPooling" "getDriverPoolNotOnRide" $ getDriverPoolNotOnRide mOCityId transporterConfig onlyNewNormalDrivers
+          (mbPoolingVersion, normalBatchNotOnRide) <- withTimeAPI "driverPooling" "getDriverPoolNotOnRide" $ getDriverPoolNotOnRide mOCityId transporterConfig poolType onlyNewNormalDrivers
           logDebug $ "NormalBatchNotOnRide-" <> show normalBatchNotOnRide <> " and txnId " <> show txnId'
-          normalBatchOnRide <- getDriverPoolOnRide mOCityId transporterConfig NormalPool onRidePoolResults airportEntryFee isAirportRequest mbPoolingVersion
+          normalBatchOnRide <- getDriverPoolOnRide mOCityId transporterConfig poolType onRidePoolResults airportEntryFee isAirportRequest mbPoolingVersion
           pure (normalBatchNotOnRide, normalBatchOnRide)
 
-        getDriverPoolNotOnRide mOCityId transporterConfig onlyNewNormalDrivers =
-          withTimeAPI "driverPooling" "mkDriverPoolBatch" $ mkDriverPoolBatch mOCityId onlyNewNormalDrivers transporterConfig batchSize False searchReq.poolingLogicVersion
+        getDriverPoolNotOnRide mOCityId transporterConfig poolType onlyNewNormalDrivers =
+          withTimeAPI "driverPooling" "mkDriverPoolBatch" $ mkDriverPoolBatch mOCityId onlyNewNormalDrivers transporterConfig batchSize False poolType searchReq.poolingLogicVersion
 
         filtersForNormalBatch mOCityId transporterConfig normalDriverPool = do
           allNearbyNonGoHomeDrivers <- excludeActiveGoHomeDrivers mOCityId normalDriverPool
@@ -327,7 +343,7 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
               allNearbyDriversCurrentlyOnRide <- calcDriverCurrentlyOnRidePool poolType transporterConfig batchNum allDriverPoolResults airportEntryFee isAirportRequest
               logDebug $ "NormalDriverPoolBatchOnRideCurrentlyOnRide-" <> show allNearbyDriversCurrentlyOnRide
               onlyNewNormalDriversOnRide <- filtersForNormalBatch mOCityId transporterConfig allNearbyDriversCurrentlyOnRide
-              (_, normalDriverPoolBatchOnRide) <- withTimeAPI "driverPooling" "mkDriverPoolBatchOnRide" $ mkDriverPoolBatch mOCityId onlyNewNormalDriversOnRide transporterConfig batchSizeOnRide True mbPoolingVersion
+              (_, normalDriverPoolBatchOnRide) <- withTimeAPI "driverPooling" "mkDriverPoolBatchOnRide" $ mkDriverPoolBatch mOCityId onlyNewNormalDriversOnRide transporterConfig batchSizeOnRide True poolType mbPoolingVersion
               validDriversFromPreviousBatch <-
                 filterM
                   ( \dpr -> do
@@ -365,7 +381,7 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
 
             filtered = filter (\d -> d.driverPoolResult.serviceTierDowngradeLevel >= config) results
 
-        mkDriverPoolBatch mOCityId onlyNewDrivers transporterConfig batchSize' isOnRidePool mbPoolingVersion = withTimeAPI "driverPooling" "makeTaggedDriverPool" $ SDP.makeTaggedDriverPool mOCityId transporterConfig searchReq onlyNewDrivers batchSize' isOnRidePool searchReq.customerNammaTags mbPoolingVersion batchNum driverPoolCfg searchTry mbRiderDetails
+        mkDriverPoolBatch mOCityId onlyNewDrivers transporterConfig batchSize' isOnRidePool poolType mbPoolingVersion = withTimeAPI "driverPooling" "makeTaggedDriverPool" $ SDP.makeTaggedDriverPool mOCityId transporterConfig searchReq onlyNewDrivers batchSize' isOnRidePool poolType searchReq.customerNammaTags mbPoolingVersion batchNum driverPoolCfg searchTry mbRiderDetails
 
         addDistanceSplitConfigBasedDelaysForDriversWithinBatch =
           addDelaysWithPrioritySplit driverPoolCfg.distanceBasedBatchSplit
@@ -436,6 +452,7 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
                   tollCharges_ = listToMaybe tripQuoteDetails >>= (.tollCharges)
                   parkingCharge = listToMaybe tripQuoteDetails >>= (.driverParkingCharge)
               let currentRideTripCategoryValidForForwardBatching = driverPoolCfg.currentRideTripCategoryValidForForwardBatching
+                  pickupSpecialLocationId = Id <$> (searchReq.area >>= SL.pickupSpecialZoneIdFromArea)
               let driverPoolReq =
                     CalculateDriverPoolReq
                       { poolStage = DriverSelection,
@@ -451,9 +468,12 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
                         tollCharges = tollCharges_,
                         paymentInstrument = fmap (.paymentInstrument) paymentMethodInfo,
                         paymentMode = searchReq.paymentMode,
+                        passengerLuggage = SPL.storedPassengerLuggage searchReq.numberOfPassengers searchReq.numberOfCheckInBags searchReq.numberOfCabinBags,
                         excludeDriverIds = [],
                         prevAttemptedDriverIds = [],
                         mbSearchTryId = Just searchTry.id.getId,
+                        -- The on-ride drivers passed in already come from the dedicated or normal pool.
+                        dedicatedDrivers = noDedicatedDrivers,
                         ..
                       }
               calculateDriverCurrentlyOnRideWithActualDist driverPoolReq onRideDrivers poolType currentSearchInfo
@@ -503,21 +523,25 @@ assignDriverGateTags ::
     CacheFlow m r,
     LT.HasLocationService m r
   ) =>
+  PoolType ->
   DSR.SearchRequest ->
   [DriverPoolWithActualDistResult] ->
   m [DriverPoolWithActualDistResult]
-assignDriverGateTags searchReq pool = do
+assignDriverGateTags poolType searchReq pool = do
   case searchReq.pickupZoneGateId of
     Just pickupZoneGateId -> do
       (onGateDrivers', outSideDrivers) <-
-        partitionM
-          ( \dd -> do
-              mbDriverGate <- findGateInfoIfDriverInsideGatePickupZone (LatLong dd.driverPoolResult.lat dd.driverPoolResult.lon)
-              pure $ case mbDriverGate of
-                Just driverGate -> driverGate.id.getId == pickupZoneGateId
-                Nothing -> False
-          )
-          pool
+        case poolType of
+          SpecialZoneQueuePool -> pure (DL.partition (.pickupZone) pool)
+          _ ->
+            partitionM
+              ( \dd -> do
+                  mbDriverGate <- findGateInfoIfDriverInsideGatePickupZone (LatLong dd.driverPoolResult.lat dd.driverPoolResult.lon)
+                  pure $ case mbDriverGate of
+                    Just driverGate -> driverGate.id.getId == pickupZoneGateId
+                    Nothing -> False
+              )
+              pool
       let onGateDrivers'' =
             map
               ( \(dp :: DriverPoolWithActualDistResult) ->
@@ -604,7 +628,7 @@ assignDriverGoHomeTags pool searchReq searchTry tripQuoteDetails driverPoolCfg m
                       (driverPoolResult dp :: DriverPoolResult)
                         { driverTags =
                             insertInObject
-                              (((driverTags :: DriverPoolResult -> Value) . driverPoolResult) dp)
+                              (((.driverTags) . driverPoolResult) dp)
                               [driverTag]
                         }
                   }

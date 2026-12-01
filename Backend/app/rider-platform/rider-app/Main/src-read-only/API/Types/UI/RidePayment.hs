@@ -8,6 +8,7 @@ import Data.OpenApi (ToSchema)
 import qualified Domain.Types.FareBreakup
 import qualified Domain.Types.RefundRequest
 import qualified Domain.Types.Ride
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
@@ -15,6 +16,7 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import qualified Lib.Payment.Domain.Types.PaymentOrder
+import qualified Lib.Payment.Domain.Types.SupportReferences
 import Servant
 import Tools.Auth
 
@@ -43,12 +45,16 @@ data ClearDuesStatus
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
-data DueAmountRide = DueAmountRide {amount :: Kernel.Types.Common.HighPrecMoney, rideId :: Kernel.Types.Id.Id Domain.Types.Ride.Ride}
+data DueAmountRide = DueAmountRide {amount :: Kernel.Types.Common.HighPrecMoney, items :: [DueItem], rideId :: Kernel.Types.Id.Id Domain.Types.Ride.Ride}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data DueItem = DueItem {amount :: Kernel.Types.Common.HighPrecMoney, reference :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data FareBreakupComponent = FareBreakupComponent
-  { component :: Domain.Types.FareBreakup.FareComponent,
+  { component :: Domain.Types.FareBreakup.RefundFareComponent,
     exclTax :: Kernel.Types.Common.PriceAPIEntity,
     tax :: Kernel.Types.Common.PriceAPIEntity,
     total :: Kernel.Types.Common.PriceAPIEntity
@@ -81,7 +87,7 @@ data PaymentMethodsResponse = PaymentMethodsResponse {defaultPaymentMethodId :: 
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data RefundComponentReq = RefundComponentReq {amount :: Kernel.Types.Common.PriceAPIEntity, component :: Domain.Types.FareBreakup.FareComponent}
+data RefundComponentReq = RefundComponentReq {amount :: Kernel.Types.Common.PriceAPIEntity, component :: Domain.Types.FareBreakup.RefundFareComponent}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -103,7 +109,7 @@ data RefundRequestReq = RefundRequestReq
 data RefundRequestResp = RefundRequestResp
   { code :: Domain.Types.RefundRequest.RefundRequestCode,
     createdAt :: Kernel.Prelude.UTCTime,
-    description :: Kernel.Prelude.Text,
+    description :: Domain.Types.TranslationKey.TranslatedText,
     evidence :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     refundPurpose :: Domain.Types.RefundRequest.RefundPurpose,
     refundsAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
@@ -111,6 +117,7 @@ data RefundRequestResp = RefundRequestResp
     responseDescription :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rideId :: Kernel.Types.Id.Id Domain.Types.Ride.Ride,
     status :: Domain.Types.RefundRequest.RefundRequestStatus,
+    supportReferences :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.SupportReferences.SupportReferences,
     transactionAmount :: Kernel.Types.Common.PriceAPIEntity,
     updatedAt :: Kernel.Prelude.UTCTime
   }

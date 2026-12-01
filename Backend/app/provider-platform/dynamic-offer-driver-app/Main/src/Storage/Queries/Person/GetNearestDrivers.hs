@@ -1,6 +1,7 @@
 module Storage.Queries.Person.GetNearestDrivers
   ( getNearestDrivers,
     fetchSortedLTSCandidates,
+    fetchSortedCandidatesByDriverIds,
     processCandidatesChunk,
     buildDriverResult,
     isTierEligibleForDriver,
@@ -23,9 +24,10 @@ import qualified Database.Redis as Hedis
 import Domain.Types
 import qualified Domain.Types.Common as DriverInfo
 import qualified Domain.Types.DriverInformation as DI
-import Domain.Types.DriverLocation (DriverLocation)
+import Domain.Types.DriverLocation (DriverLocation (..))
 import qualified Domain.Types.Extra.MerchantPaymentMethod as MP
 import Domain.Types.Merchant
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person as Person
 import qualified Domain.Types.SubscriptionPurchase as DSP
 import qualified Domain.Types.TransporterConfig as DTC
@@ -45,9 +47,11 @@ import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
+import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.Finance.Prepaid
 import SharedLogic.Finance.WalletAccount
+import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.Subscription.BillingModel (isExemptFromPostpaidDuesFlag)
 import Storage.Beam.Finance ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -133,7 +137,9 @@ data NearestDriversReq = NearestDriversReq
     applyParallelRequestFilter :: Bool,
     maxParallelSearchRequests :: Int,
     airportEntryFee :: Maybe HighPrecMoney,
-    isAirportRequest :: Bool
+    isAirportRequest :: Bool,
+    -- | The counts stored at select, present only when the policy has the feature on.
+    passengerLuggage :: Maybe SPL.PassengerLuggage
   }
 
 -- | A driver location candidate sorted by straight-line distance, with the
@@ -179,6 +185,31 @@ fetchSortedLTSCandidates NearestDriversReq {..} = do
       <> ", prevAtTail="
       <> show (length sortedPrev)
       <> ")"
+  pure sorted
+
+-- | Candidates for the given drivers wherever they are, ignoring the search radius, in the same order as
+-- 'fetchSortedLTSCandidates'. The location service returns a driver's last known location however old it is,
+-- so a location older than the given age is dropped: that driver's app has stopped sending locations.
+fetchSortedCandidatesByDriverIds ::
+  (MonadFlow m, MonadTime m, MonadReader r m, LT.HasLocationService m r, CoreMetrics m, CacheFlow m r, EsqDBFlow m r, HasShortDurationRetryCfg r c) =>
+  NearestDriversReq ->
+  Id DMOC.MerchantOperatingCity ->
+  NominalDiffTime ->
+  [Id Person.Driver] ->
+  m [SortedLTSCandidate]
+fetchSortedCandidatesByDriverIds NearestDriversReq {..} merchantOpCityId maxLocationAge driverIds = do
+  driverLocsRaw <- DL.nubBy (\x y -> x.driverId == y.driverId) <$> LF.driversLocation driverIds
+  let isUsable dl =
+        dl.driverId `elem` driverIds
+          && dl.driverId `notElem` excludeDriverIds
+          && dl.merchantId == merchantId
+          && maybe True (== merchantOpCityId) dl.merchantOperatingCityId
+          && diffUTCTime now dl.coordinatesCalculatedAt <= maxLocationAge
+      mkCandidate dl =
+        let dist = (realToFrac $ distanceBetweenInMeters fromLocLatLong (LatLong dl.lat dl.lon)) :: Double
+         in SortedLTSCandidate dl dist (dl.driverId `elem` prevAttemptedDriverIds)
+      sorted = DL.sortOn (\c -> (isPrevAttempted c, straightLineDistanceMeters c)) (mkCandidate <$> filter isUsable driverLocsRaw)
+  logDebug $ "DriverPool[1-ByDriverIds] " <> show (length sorted) <> " of " <> show (length driverIds) <> " drivers usable"
   pure sorted
 
 -- | Process one chunk of sorted candidates: parallel-cap filter, pool-data fetch,
@@ -312,8 +343,13 @@ buildDriverResult NearestDriversReq {..} isPrepaidEnabled poolDataMap cityServic
           if null serviceTiers
             then selectedDriverServiceTiers'
             else filter (`elem` selectedDriverServiceTiers') serviceTiers
-  guard $ not $ null matchingTiers
-  Just $ mapMaybe (mkResultHelper now dpd location dist mbDefaultServiceTierForDriver cityServiceTiersHashMap mbPrevDropLat mbPrevDropLon mbDistToDestination) matchingTiers
+  -- A vehicle with no luggage capacity uses the trunk of the requested tier, and the seats are those of that tier.
+  let fitsPassengerLuggageOnTier tier =
+        let mbServiceTier = HashMap.lookup tier cityServiceTiersHashMap
+         in maybe True (SPL.fitsLuggageCapacity dpd.luggageCapacity (mbServiceTier >>= (.luggageCapacity)) (mbServiceTier >>= (.seatingCapacity))) passengerLuggage
+      luggageFitTiers = filter fitsPassengerLuggageOnTier matchingTiers
+  guard $ not $ null luggageFitTiers
+  Just $ mapMaybe (mkResultHelper now dpd location dist mbDefaultServiceTierForDriver cityServiceTiersHashMap mbPrevDropLat mbPrevDropLon mbDistToDestination) luggageFitTiers
 
 mkResultHelper ::
   UTCTime ->
@@ -467,17 +503,10 @@ filterByWalletBalance NearestDriversReq {..} isPrepaidEnabled results = do
         then pure False
         else pure $ prepaidCreditsValidAtIn purchasesByOwner ownerId ownerType mbVehicleCategory creditsValidAt
 
-    checkAccountGates accountBalances (counterpartyType, ownerId) applyZeroBalanceGate mbRequired =
-      case Map.lookup (counterpartyType, ownerId) accountBalances of
-        Nothing -> False
-        Just (mbBalance, otherOfferHolds) ->
-          case mbBalance of
-            Nothing -> False
-            Just b ->
-              let available = b - otherOfferHolds
-               in (not applyZeroBalanceGate || available > 0) && maybe True (available >=) mbRequired
-
-    checkBalance accountBalances account required = checkAccountGates accountBalances account False (Just required)
+    checkBalance accountBalances account required =
+      case Map.lookup account accountBalances of
+        Nothing -> required < 0
+        Just (mbBalance, otherOfferHolds) -> fromMaybe 0 mbBalance - otherOfferHolds >= required
 
     passesLiabilityGates accountBalances cashReq airportReq applyScheduledGate r = do
       scheduledOk <-
@@ -489,9 +518,9 @@ filterByWalletBalance NearestDriversReq {..} isPrepaidEnabled results = do
           airportAccount = (counterpartyDriver, r.driverId.getId)
           liabilityOk = case (cashReq, airportReq) of
             (Nothing, Nothing) -> True
-            (Just c, Nothing) -> checkAccountGates accountBalances cashAccount True (Just c)
+            (Just c, Nothing) -> checkBalance accountBalances cashAccount c
             (Nothing, Just a) -> checkBalance accountBalances airportAccount a
             (Just c, Just a)
-              | cashAccount == airportAccount -> checkAccountGates accountBalances cashAccount True (Just (max c a))
-              | otherwise -> checkAccountGates accountBalances cashAccount True (Just c) && checkBalance accountBalances airportAccount a
+              | cashAccount == airportAccount -> checkBalance accountBalances cashAccount (max c a)
+              | otherwise -> checkBalance accountBalances cashAccount c && checkBalance accountBalances airportAccount a
       pure $ scheduledOk && liabilityOk

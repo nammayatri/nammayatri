@@ -11,21 +11,22 @@ imports:
   RefundRequestStatus: Domain.Types.RefundRequest
   RefundRequestCode: Domain.Types.RefundRequest
   RefundPurpose: Domain.Types.RefundRequest
-  FareComponent: Domain.Types.FareBreakup
+  RefundFareComponent: Domain.Types.FareBreakup
   FileType: AWS.S3
   PaymentOrder: Lib.Payment.Domain.Types.PaymentOrder
   Ride: Domain.Types.Ride
+  SupportReferences: Lib.Payment.Domain.Types.SupportReferences
 
 module: RidePayment
 types:
   SetupIntentResponse:
-    setupIntentClientSecret: Text
+    setupIntentClientSecret: "!Text"
     customerId: CustomerId
-    ephemeralKey: Text
+    ephemeralKey: "!Text"
   PaymentIntentResponse:
-    paymentIntentClientSecret: Text
+    paymentIntentClientSecret: "!Text"
     customerId: CustomerId
-    ephemeralKey: Text
+    ephemeralKey: "!Text"
   PaymentMethodsResponse:
     list: CustomerCardListResp
     defaultPaymentMethodId: Maybe PaymentMethodId
@@ -46,30 +47,35 @@ types:
     refundPurpose: RefundPurpose
     status: RefundRequestStatus
     code: RefundRequestCode
-    description: Text
-    responseDescription: Maybe Text
+    description: TranslatedText
+    responseDescription: "Maybe !Text"
     refundsAmount: Maybe PriceAPIEntity
-    evidence: Maybe Text
+    evidence: "Maybe !Text"
+    supportReferences: Maybe SupportReferences
     createdAt: UTCTime
     updatedAt: UTCTime
   RefundRequestListResp:
     refundRequests: "[RefundRequestResp]"
   # coarse customer-facing fare bucket — the fare-breakup output + refund-create input
-  # FareComponent lives in Domain.Types.FareBreakup (shared by this API + RefundRequest storage)
+  # RefundFareComponent lives in Domain.Types.FareBreakup (shared by this API + RefundRequest storage)
   FareBreakupComponent:
-    component: FareComponent
+    component: RefundFareComponent
     exclTax: PriceAPIEntity
     tax: PriceAPIEntity
     total: PriceAPIEntity
   RefundComponentReq:
-    component: FareComponent
+    component: RefundFareComponent
     amount: PriceAPIEntity
   FareBreakupRes:
     components: "Maybe [FareBreakupComponent]"
     totalAmount: PriceAPIEntity
+  DueItem:
+    reference: "!Text"
+    amount: HighPrecMoney
   DueAmountRide:
     rideId: Id Ride
     amount: HighPrecMoney
+    items: "[DueItem]"
   GetDueAmountResp:
     rides: "[DueAmountRide]"
     totalDueAmount: HighPrecMoney
@@ -90,9 +96,10 @@ types:
     amountCleared: HighPrecMoney
     currency: Currency
     ridesCleared: "[Id Ride]"
-    errorMessage: Maybe Text
+    # errorMessage is error text; errors are not keyed
+    errorMessage: "Maybe !Text"
   VpaFromNumberResp:
-    vpa: Text
+    vpa: "!Text"
 apis:
   - GET:
       endpoint: /payment/methods

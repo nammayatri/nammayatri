@@ -12,16 +12,19 @@ module SharedLogic.Finance.WalletPayout
     PayoutPrefetch (..),
     initiateWalletPayoutWith,
     reversalPendingPrefix,
+    WalletPayoutPlan (..),
   )
 where
 
 import qualified Data.Text as T
 import qualified Domain.Types.DriverBankAccount as DDBA
+import qualified Domain.Types.DriverInformation as Fields
 import Domain.Types.Extra.Plan
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantServiceConfig as DEMSC
 import qualified Domain.Types.Person as DP
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification.FCM.Types as FCM
@@ -33,7 +36,8 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance (LedgerEntryMetadata (..))
-import Lib.Finance.Balance (TransferAmount (..))
+import qualified Lib.Finance.AccountConfig as Fields
+import Lib.Finance.Balance (TransferAmount (..), ownerLockKey)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.Transfer as DTransfer
 import Lib.Finance.Error.Types (AccountErrorCode (InsufficientBalance), FinanceError (..), TransferErrorCode (..))
@@ -43,12 +47,13 @@ import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
 import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as PR
+import qualified Lib.Payment.Payout.Bulk.Transaction as BulkTransaction
 import qualified Lib.Payment.Payout.Bulk.Types as Bulk
 import qualified Lib.Payment.Payout.Request as PayoutRequest
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPR
-import SharedLogic.Finance.PostActions (runFinance)
+import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import qualified SharedLogic.Finance.Rails as Rails
 import SharedLogic.Finance.Wallet
 import SharedLogic.Finance.WalletAccount (makeWalletOfferHoldsKey)
@@ -60,6 +65,7 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.FleetOwnerInformationExtra as QFOI
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify
 import qualified Tools.Payout as Payout
 
@@ -100,7 +106,8 @@ type WalletPayoutFlow m r =
     HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],
     Redis.HedisLTSFlowEnv r,
     SchedulerFlow r,
-    HasField "blackListedJobs" r [Text]
+    HasField "blackListedJobs" r [Text],
+    PostActionsEnv r
   )
 
 loadPayoutContext ::
@@ -182,7 +189,7 @@ failBulkOrderIfAny mbBatchId requestId reason =
     orders <- QPayoutOrder.findAllByBatchId (Just batchId)
     let ordersOfRequest = [order | order <- orders, (listToMaybe =<< order.entityIds) == Just requestId.getId]
     forM_ ordersOfRequest $ \order ->
-      QPayoutOrder.updateBulkSettled IPayout.FAILURE Nothing Nothing Nothing (Just "NOT_SENT") (Just reason) order.id
+      BulkTransaction.updateBulkOrderOutcome IPayout.FAILURE Nothing Nothing Nothing (Just "NOT_SENT") (Just reason) order
 
 resolvePayoutVpa :: (MonadFlow m) => PayoutContext -> m Text
 resolvePayoutVpa ctx =
@@ -200,12 +207,12 @@ computePayoutFee (Just feeConfig) amount =
 --   outer lock goes away once every wallet read/write is behind the kernel lock.
 runWalletPayout :: (WalletPayoutFlow m r) => PayoutContext -> WalletPayoutParams -> m ()
 runWalletPayout ctx params =
-  PayoutRequest.runPayoutUnderLock (makeWalletRunningBalanceLockKey ctx.driverId.getId) 10 (findWalletPayoutAmount ctx params) (initiateWalletPayout ctx params.payoutType)
+  PayoutRequest.runPayoutUnderLock (ownerLockKey ctx.driverId.getId) 10 (findWalletPayoutAmount ctx params) (initiateWalletPayout ctx params.payoutType)
 
 -- | 'runWalletPayout' with a caller-supplied initiate step, under the same wallet lock and amount checks.
 runWalletPayoutWith :: (WalletPayoutFlow m r) => PayoutContext -> WalletPayoutParams -> (WalletPayoutPlan -> m ()) -> m ()
 runWalletPayoutWith ctx params initiate =
-  PayoutRequest.runPayoutUnderLock (makeWalletRunningBalanceLockKey ctx.driverId.getId) 10 (findWalletPayoutAmount ctx params) initiate
+  PayoutRequest.runPayoutUnderLock (ownerLockKey ctx.driverId.getId) 10 (findWalletPayoutAmount ctx params) initiate
 
 findWalletPayoutAmount :: (WalletPayoutFlow m r) => PayoutContext -> WalletPayoutParams -> m (Maybe WalletPayoutPlan)
 findWalletPayoutAmount ctx params = do
@@ -255,7 +262,8 @@ initiateWalletPayoutWith ::
     BeamFlow m r,
     ServiceFlow m r,
     HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],
-    Redis.HedisLTSFlowEnv r
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r
   ) =>
   PayoutContext ->
   HighPrecMoney -> -- payoutable balance
@@ -308,7 +316,7 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
             amount = netAmount,
             currency = ctx.transporterConfig.currency,
             payoutFee = if fee > 0 then Just fee else Nothing,
-            transferAmount = Just merchantTransferAmount,
+            transferAmount = Just (min netAmount merchantTransferAmount),
             merchantId = ctx.merchantId.getId,
             merchantOpCityId = ctx.mocId.getId,
             city = show merchantOperatingCity.city,
@@ -347,7 +355,9 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
             d2dReferralEarnings = Nothing,
             dailyStatsId = Nothing
           }
-      initiatedPush = Notify.sendNotificationToDriver ctx.person.merchantOperatingCityId FCM.SHOW Nothing FCM.PAYOUT_INITIATED "Payout Initiated" ("Your payout of " <> show netAmount <> " has been initiated." <> if fee > 0 then " (Fee: " <> show fee <> ")" else "") ctx.person ctx.person.deviceToken
+      initiatedPush = do
+        content <- Notify.buildMerchantPNContentWithFallback ctx.person.merchantOperatingCityId ctx.person.language (if fee > 0 then DriverPush_Payout_InitiatedWithFee else DriverPush_Payout_Initiated) [("amount", show netAmount), ("fee", show fee)] ("Payout Initiated", "Your payout of " <> show netAmount <> " has been initiated." <> if fee > 0 then " (Fee: " <> show fee <> ")" else "")
+        Notify.sendNotificationToDriver ctx.person.merchantOperatingCityId FCM.SHOW Nothing FCM.PAYOUT_INITIATED content ctx.person ctx.person.deviceToken
 
   if netAmount <= 0.0
     then pure Nothing

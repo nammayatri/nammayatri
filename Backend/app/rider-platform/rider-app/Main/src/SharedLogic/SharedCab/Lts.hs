@@ -10,6 +10,7 @@ module SharedLogic.SharedCab.Lts
     etaAt,
     stopEta,
     nextStopCode,
+    aheadStopCodes,
   )
 where
 
@@ -17,11 +18,14 @@ import qualified Data.Aeson as A
 import Data.List (sortOn)
 import qualified Data.Text as T
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
+import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.RouteStopMapping as DRSM
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Storage.CachedQueries.IntegratedBPPConfig as CQIBC
 import qualified Storage.CachedQueries.Merchant.MultiModalBus as CQMMB
 
 -- | One cab as gps-processor reports it.
@@ -37,7 +41,9 @@ data CabTrack = CabTrack
     -- | the stops still ahead, in arrival order
     etas :: [CQMMB.BusStopETA],
     -- | farther from its route than gps-processor's gate (it then lists no stops ahead)
-    offRoute :: Bool
+    offRoute :: Bool,
+    -- | gps-processor's answer: the cab is held at the stop at the head of `etas`. Nothing from a gps-processor that doesn't send it.
+    onStop :: Maybe Bool
   }
   deriving (Show)
 
@@ -59,7 +65,8 @@ data GpsEntry = GpsEntry
     stop_sequence :: Maybe Int,
     current_trip_id :: Maybe Text,
     eta_data :: Maybe [CQMMB.BusStopETA],
-    off_route :: Maybe Bool
+    off_route :: Maybe Bool,
+    is_on_stop :: Maybe Bool
   }
   deriving (Generic, FromJSON)
 
@@ -73,29 +80,34 @@ fromGps plate e =
       stopSequence = e.stop_sequence,
       tripId = e.current_trip_id,
       etas = sortOn (.arrivalTimeUnix) (fromMaybe [] e.eta_data),
-      offRoute = fromMaybe False e.off_route
+      offRoute = fromMaybe False e.off_route,
+      onStop = e.is_on_stop
     }
 
 -- | Read straight from the LTS Redis, the hot path (the tick every few seconds, every rider poll). Fields decode one by one: a bad one is
 -- dropped, not the route.
 readRoutePositions ::
-  (MonadFlow m, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, Log m) =>
+  (MonadFlow m, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, Log m, CacheFlow m r, EsqDBFlow m r) =>
+  Id DIBC.IntegratedBPPConfig ->
   Text ->
   m [CabTrack]
-readRoutePositions routeCode = do
-  pairs <- Redis.runInMultiCloudLTSRedisForListFromReplica $ Redis.hGetAll @A.Value (routeKey routeCode)
+readRoutePositions integratedBppConfigId routeCode = do
+  key <- routeKey integratedBppConfigId routeCode
+  pairs <- Redis.runInMultiCloudLTSRedisForListFromReplica $ Redis.hGetAll @A.Value key
   fmap catMaybes . forM pairs $ \(plate, raw) -> case A.fromJSON raw of
     A.Success entry -> pure (Just (fromGps plate entry))
     A.Error err -> Nothing <$ logWarning ("shared-cab: dropping gps field " <> plate <> " on route " <> routeCode <> ": " <> T.pack err)
 
 -- | One cab's position; a read failure is Nothing, like a cab with no position.
 readRoutePosition ::
-  (MonadFlow m, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  (MonadFlow m, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, CacheFlow m r, EsqDBFlow m r) =>
+  Id DIBC.IntegratedBPPConfig ->
   Text ->
   Text ->
   m (Maybe CabTrack)
-readRoutePosition routeCode plate = do
-  fields <- either (const []) identity <$> withTryCatch "sharedCab:readRoutePosition" (Redis.runInMultiCloudLTSRedisForListFromReplica $ maybeToList <$> Redis.hGet @A.Value (routeKey routeCode) plate)
+readRoutePosition integratedBppConfigId routeCode plate = do
+  key <- routeKey integratedBppConfigId routeCode
+  fields <- either (const []) identity <$> withTryCatch "sharedCab:readRoutePosition" (Redis.runInMultiCloudLTSRedisForListFromReplica $ maybeToList <$> Redis.hGet @A.Value key plate)
   pure $ case listToMaybe fields of
     Just raw | A.Success entry <- A.fromJSON raw -> Just (fromGps plate entry)
     _ -> Nothing
@@ -115,6 +127,16 @@ arrivalUtc e = posixSecondsToUTCTime (fromInteger e.arrivalTimeUnix)
 nextStopCode :: CabTrack -> Maybe Text
 nextStopCode cab = (.stopCode) <$> listToMaybe cab.etas
 
--- | gps-processor writes cab positions under the unprefixed key; a bus feed's redisPrefix names a partner feed's own hash.
-routeKey :: Text -> Text
-routeKey = CQMMB.mkRouteKey Nothing
+aheadStopCodes :: CabTrack -> [Text]
+aheadStopCodes cab = map (.stopCode) cab.etas
+
+routeKey :: (CacheFlow m r, EsqDBFlow m r) => Id DIBC.IntegratedBPPConfig -> Text -> m Text
+routeKey integratedBppConfigId routeCode = do
+  prefix <- (>>= redisPrefixOf) <$> CQIBC.findById integratedBppConfigId
+  pure $ CQMMB.mkRouteKey prefix routeCode
+
+redisPrefixOf :: DIBC.IntegratedBPPConfig -> Maybe Text
+redisPrefixOf config = case config.providerConfig of
+  DIBC.ONDC c -> c.redisPrefix
+  DIBC.DIRECT c -> c.redisPrefix
+  _ -> Nothing

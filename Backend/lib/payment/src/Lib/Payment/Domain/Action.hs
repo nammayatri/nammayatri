@@ -18,6 +18,7 @@ module Lib.Payment.Domain.Action
   ( PaymentStatusResp (..),
     createOrderService,
     orderStatusService,
+    fetchPaymentSupportReferences,
     juspayWebhookService,
     stripeWebhookService,
     mkStripeWebhookData,
@@ -79,6 +80,8 @@ module Lib.Payment.Domain.Action
     applyOfferService,
     applyOfferWithoutPaymentService,
     updateShortId,
+    PayoutPaymentStatus (..),
+    OrderTxn (..),
   )
 where
 
@@ -129,9 +132,10 @@ import qualified Lib.Payment.Domain.Types.PayoutRequest as DPayoutRequest
 import qualified Lib.Payment.Domain.Types.PayoutTransaction as PT
 import qualified Lib.Payment.Domain.Types.PersonDailyOfferStats as DPersonDailyOfferStats
 import Lib.Payment.Domain.Types.Refunds (Refunds (..))
+import Lib.Payment.Domain.Types.SupportReferences (SupportReferences, paymentSupportReferences)
 import qualified Lib.Payment.Domain.Types.WalletRewardPosting as DWalletRewardPosting
 import qualified Lib.Payment.Offer.Counters as Counters
-import Lib.Payment.PGFee (PGFeeConfig (..), PGFeeType (..), recordPGFeeLedgerEntries)
+import Lib.Payment.PGFee (PGFeeConfig (..), PGFeeResult (..), PGFeeType (..), recordPGFeeLedgerEntries)
 import qualified Lib.Payment.Payout.RequestStatus as RequestStatus
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQTransaction
@@ -147,6 +151,7 @@ import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPayoutRequest
 import qualified Lib.Payment.Storage.Queries.PayoutTransaction as QPayoutTransaction
 import qualified Lib.Payment.Storage.Queries.PersonDailyOfferStats as QPersonDailyOfferStats
 import qualified Lib.Yudhishthira.Tools.Utils as LYUtils
+import qualified Lib.Yudhishthira.Types as Fields
 
 data PaymentStatusResp
   = PaymentStatus
@@ -172,7 +177,8 @@ data PaymentStatusResp
         domainEntityId :: Maybe Text,
         amount :: HighPrecMoney,
         validTill :: Maybe UTCTime,
-        orderLoyaltyInfo :: Maybe Payment.LoyaltyInfo
+        orderLoyaltyInfo :: Maybe Payment.LoyaltyInfo,
+        supportReferences :: Maybe SupportReferences
       }
   | MandatePaymentStatus
       { status :: Payment.TransactionStatus,
@@ -1934,6 +1940,8 @@ orderStatusService merchantOpCityId personId orderId orderStatusCall = do
       case res of
         Left e -> logError $ "buildOrderOffer failed for orderId=" <> orderId.getId <> " err=" <> show e
         Right _ -> pure ()
+      let gatewayOrderId = if order.isExternalOrder == Just True then fromMaybe order.paymentServiceOrderId paymentServiceOrderId else order.paymentServiceOrderId
+          bankReferenceId = listToMaybe $ mapMaybe ((.rrn) . mkOrderTxn) txnList
       return $
         PaymentStatus
           { orderId = orderId,
@@ -1956,9 +1964,15 @@ orderStatusService merchantOpCityId personId orderId orderStatusCall = do
             paymentFulfillmentStatus = order.paymentFulfillmentStatus,
             domainEntityId = order.domainEntityId, -- To be filled by Domain
             orderLoyaltyInfo = loyaltyInfo,
+            supportReferences = Just $ paymentSupportReferences order.shortId gatewayOrderId bankReferenceId,
             ..
           }
     _ -> throwError $ InternalError "Unexpected Order Status Response."
+
+fetchPaymentSupportReferences :: PaymentBeamFlow.BeamFlow m r => DOrder.PaymentOrder -> m SupportReferences
+fetchPaymentSupportReferences order = do
+  transactions <- HQTransaction.findAllByOrderId order.id
+  pure $ paymentSupportReferences order.shortId order.paymentServiceOrderId $ listToMaybe $ mapMaybe (.rrn) $ sortBy (flip $ comparing (.updatedAt)) transactions
 
 data OrderTxn = OrderTxn
   { transactionUUID :: Maybe Text,
@@ -2025,56 +2039,56 @@ updateOrderTransaction merchantOpCityId order resp respDump = do
           HQTransaction.create merchantOpCityId transaction (Just "order status response or webhook")
         return mbTxn
       Nothing -> HQTransaction.findNewTransactionByOrderId order.id
-  let updOrder = order{status = resp.transactionStatus, isRetargeted = fromMaybe order.isRetargeted resp.isRetargeted, isRetried = fromMaybe order.isRetried resp.isRetried, retargetLink = resp.retargetLink}
+  let updOrder = order{DOrder.status = resp.transactionStatus, DOrder.isRetargeted = fromMaybe order.isRetargeted resp.isRetargeted, DOrder.isRetried = fromMaybe order.isRetried resp.isRetried, DOrder.retargetLink = resp.retargetLink}
   case mbTransaction of
     Nothing -> when (order.status /= updOrder.status && order.status `notElem` [Payment.CHARGED, Payment.AUTO_REFUNDED]) $ QOrder.updateStatusAndErrorAndVpa updOrder errorMessage errorCode vpa
     -- Nothing -> runInReplica $ HQTransaction.findNewTransactionByOrderId order.id
     Just transaction -> do
       let updTransaction =
-            transaction{statusId = resp.transactionStatusId,
-                        status = resp.transactionStatus,
-                        paymentMethodType = resp.paymentMethodType,
-                        paymentMethod = resp.paymentMethod,
-                        paymentMethodId = resp.paymentMethodId <|> transaction.paymentMethodId,
-                        respMessage = resp.respMessage,
-                        respCode = resp.respCode,
-                        gatewayReferenceId = resp.gatewayReferenceId,
-                        amount = resp.amount,
+            transaction{DTransaction.statusId = resp.transactionStatusId,
+                        DTransaction.status = resp.transactionStatus,
+                        DTransaction.paymentMethodType = resp.paymentMethodType,
+                        DTransaction.paymentMethod = resp.paymentMethod,
+                        DTransaction.paymentMethodId = resp.paymentMethodId <|> transaction.paymentMethodId,
+                        DTransaction.respMessage = resp.respMessage,
+                        DTransaction.respCode = resp.respCode,
+                        DTransaction.gatewayReferenceId = resp.gatewayReferenceId,
+                        DTransaction.amount = resp.amount,
                         -- Stripe reports no application fee for a platform-only intent, and the
                         -- fromMaybe below would then preserve the stale locally-written value and
                         -- over-report platform revenue. Pin it to 0 for those.
-                        applicationFeeAmount = case order.chargeRouting of
+                        DTransaction.applicationFeeAmount = case order.chargeRouting of
                           Just Payment.PlatformOnlyCharge -> 0
                           _ -> fromMaybe transaction.applicationFeeAmount resp.applicationFeeAmount,
-                        currency = resp.currency,
-                        mandateStatus = resp.mandateStatus,
-                        mandateStartDate = resp.mandateStartDate,
-                        mandateEndDate = resp.mandateEndDate,
-                        mandateId = resp.mandateId,
-                        mandateFrequency = resp.mandateFrequency,
-                        mandateMaxAmount = resp.mandateMaxAmount,
-                        juspayResponse = respDump,
-                        txnId = resp.txnId,
-                        splitSettlementResponse = resp.splitSettlementResponse,
-                        customerName = resp.customerName,
-                        gatewayName = resp.gatewayName,
+                        DTransaction.currency = resp.currency,
+                        DTransaction.mandateStatus = resp.mandateStatus,
+                        DTransaction.mandateStartDate = resp.mandateStartDate,
+                        DTransaction.mandateEndDate = resp.mandateEndDate,
+                        DTransaction.mandateId = resp.mandateId,
+                        DTransaction.mandateFrequency = resp.mandateFrequency,
+                        DTransaction.mandateMaxAmount = resp.mandateMaxAmount,
+                        DTransaction.juspayResponse = respDump,
+                        DTransaction.txnId = resp.txnId,
+                        DTransaction.splitSettlementResponse = resp.splitSettlementResponse,
+                        DTransaction.customerName = resp.customerName,
+                        DTransaction.gatewayName = resp.gatewayName,
                         -- Preserve, do not overwrite. The card is written at intent creation and
                         -- Stripe's payment_intent/charge events carry no card object, so a plain
                         -- assignment would null these out on the first webhook. Also hardens
                         -- Juspay, where a status response lacking a card object previously erased
                         -- values an earlier response had captured.
-                        cardType = resp.cardType <|> transaction.cardType,
-                        surchargeAmount = resp.surchargeAmount,
-                        taxAmount = resp.taxAmount,
-                        netAmount = resp.netAmount,
-                        epgTxnId = resp.epgTxnId,
-                        cardBrand = resp.cardBrand <|> transaction.cardBrand,
-                        cardIsin = resp.cardIsin <|> transaction.cardIsin,
-                        cardLastFourDigits = resp.cardLastFourDigits <|> transaction.cardLastFourDigits,
-                        cardIssuer = resp.cardIssuer <|> transaction.cardIssuer,
-                        authorizationDateTime = resp.authorizationDateTime,
-                        captureDateTime = resp.captureDateTime,
-                        rrn = resp.rrn <|> transaction.rrn
+                        DTransaction.cardType = resp.cardType <|> transaction.cardType,
+                        DTransaction.surchargeAmount = resp.surchargeAmount,
+                        DTransaction.taxAmount = resp.taxAmount,
+                        DTransaction.netAmount = resp.netAmount,
+                        DTransaction.epgTxnId = resp.epgTxnId,
+                        DTransaction.cardBrand = resp.cardBrand <|> transaction.cardBrand,
+                        DTransaction.cardIsin = resp.cardIsin <|> transaction.cardIsin,
+                        DTransaction.cardLastFourDigits = resp.cardLastFourDigits <|> transaction.cardLastFourDigits,
+                        DTransaction.cardIssuer = resp.cardIssuer <|> transaction.cardIssuer,
+                        DTransaction.authorizationDateTime = resp.authorizationDateTime,
+                        DTransaction.captureDateTime = resp.captureDateTime,
+                        DTransaction.rrn = resp.rrn <|> transaction.rrn
                        }
 
       -- Avoid updating status if already in CHARGED state to handle race conditions
@@ -2326,8 +2340,10 @@ stripePayoutWebhookService merchantOperatingCityId resp respDump webhookData = d
               "order_id not found in Stripe payout metadata for eventId: " <> resp.id.getId
         Just orderId -> do
           let statusResp = mkPayoutOrderStatusRespFromPayout orderId pObj
-          Redis.whenWithLockRedis (payoutStripeWebhookLockKey orderId) 60 $
+          Redis.whenWithLockRedis (payoutStripeWebhookLockKey orderId) 60 $ do
             payoutStatusUpdates orderId statusResp
+            whenJust pObj.traceId $ \payoutTraceId ->
+              QPayoutOrder.updateSettlementRefIfUnset payoutTraceId Payout.PARTNER_REF orderId
     PayoutStripeTransferWebhookData tObj ->
       logInfo $
         "Stripe transfer webhook (payout_order wiring pending): "
@@ -2441,7 +2457,8 @@ mkChargeOrderTxn PEInterface.Charge {..} = do
                         dateCreated = Just createdAt,
                         applicationFeeAmount = applicationFeeAmount,
                         bankErrorMessage = failureMessage,
-                        bankErrorCode = failureCode
+                        bankErrorCode = failureCode,
+                        rrn = networkTransactionId
                        }
   (orderShortId, orderTxn)
 
@@ -2735,6 +2752,11 @@ mkCreatePayoutOrderReq mRoutingId mConnectedAccountId CreatePayoutServiceReq {..
 payoutCreateCallFailedCode :: Text
 payoutCreateCallFailedCode = "CREATE_CALL_FAILED"
 
+-- | Marker stored in payout_order.response_code when the payout interface reported that nothing was
+--   sent to the partner ('PayoutNotSent'): the order is closed as failed and needs no status check.
+payoutNotSentCode :: Text
+payoutNotSentCode = "NOT_SENT"
+
 -- | 'createPayoutService' for callers that cannot tell what a failed call did to the payout: when the
 --   partner call throws, the saved order is marked as such and its status check is scheduled, so the
 --   real outcome is settled even though no answer came back; the exception is then rethrown. (Bulk has
@@ -2759,15 +2781,28 @@ createPayoutServiceWithStatusCheck merchantId mbMerchantOpCityId personId mbEnti
   withTryCatch "createPayoutService" (createPayoutService merchantId mbMerchantOpCityId personId mbEntityIds mbEntityName city req call mbPGFeeConfig afterPayoutOrderCreated) >>= \case
     Right res -> pure res
     Left err -> do
-      when (req.payoutServiceFlow /= PT.BulkFlow) $
+      when (req.payoutServiceFlow /= PT.BulkFlow && not (isOrderIdTaken err)) $
         withTryCatch "createPayoutService:findOrder" (QPayoutOrder.findByOrderId req.orderId) >>= \case
-          Right (Just order) -> do
-            void $
-              withTryCatch "createPayoutService:markCallFailed" $
-                QPayoutOrder.updateBulkSettled order.status order.transferStatus order.settlementRef order.settlementRefType (Just payoutCreateCallFailedCode) (Just "Payout create call failed before an answer arrived") order.id
-            void $ withTryCatch "afterPayoutOrderCreated:callFailed" (afterPayoutOrderCreated order)
+          Right (Just order) -> case fromException err of
+            Just (PayoutNotSent notSentReason) -> markNotSent order notSentReason
+            _ -> markCallFailed order
           _ -> pure ()
       throwM err
+  where
+    isOrderIdTaken createErr = case fromException createErr of
+      Just (PayoutOrderAlreadyExists _) -> True
+      _ -> False
+
+    markNotSent savedOrder notSentReason =
+      void $
+        withTryCatch "createPayoutService:markNotSent" $
+          QPayoutOrder.updateBulkSettled Payout.FAILURE savedOrder.transferStatus savedOrder.settlementRef savedOrder.settlementRefType (Just payoutNotSentCode) (Just notSentReason) savedOrder.id
+
+    markCallFailed savedOrder = do
+      void $
+        withTryCatch "createPayoutService:markCallFailed" $
+          QPayoutOrder.updateBulkSettled savedOrder.status savedOrder.transferStatus savedOrder.settlementRef savedOrder.settlementRefType (Just payoutCreateCallFailedCode) (Just "Payout create call failed before an answer arrived") savedOrder.id
+      void $ withTryCatch "afterPayoutOrderCreated:callFailed" (afterPayoutOrderCreated savedOrder)
 
 createPayoutService ::
   ( EncFlow m r,
@@ -2816,6 +2851,7 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
         createPayoutOrderResp.idAssignedByServiceProvider
         createPayoutOrderResp.transferStatus
         createPayoutOrderResp.transferId
+        (Just (createPayoutServiceReq.transferAmount + fromMaybe 0 createPayoutOrderResp.merchantTopUpAmount))
         createPayoutOrderResp.merchantTopUpAmount
       latestPayoutOrder <- QPayoutOrder.findByOrderId createPayoutServiceReq.orderId
       forM_ latestPayoutOrder $ \order ->
@@ -2846,6 +2882,7 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
             city = city,
             amount = mkPrice Nothing req.amount,
             transferAmount = Just req.transferAmount,
+            ledgerTransferAmount = Just req.transferAmount,
             idAssignedByServiceProvider = Nothing,
             entityIds = mbEntityIds,
             entityName = mbEntityName,

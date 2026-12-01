@@ -20,15 +20,16 @@ import qualified Lib.Finance.Storage.Beam.BeamFlow
 import qualified Lib.Finance.Storage.Beam.LedgerEntry as Beam
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry] -> m ()
 createMany = traverse_ create
 
 findByEntityReference ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Maybe Lib.Finance.Domain.Types.LedgerEntry.EntityReferenceType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
+  Kernel.Prelude.Maybe Lib.Finance.Domain.Types.LedgerEntry.EntityReferenceType ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
 findByEntityReference entityReferenceType entityReferenceId = do
   findAllWithKV
     [ Se.And
@@ -37,12 +38,13 @@ findByEntityReference entityReferenceType entityReferenceId = do
         ]
     ]
 
-findByFromAccount :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
+findByFromAccount :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry]
 findByFromAccount fromAccountId = do findAllWithKV [Se.Is Beam.fromAccountId $ Se.Eq (Kernel.Types.Id.getId fromAccountId)]
 
 findByFromAccountAndStatusAndReferenceType ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> Lib.Finance.Domain.Types.LedgerEntry.EntryStatus -> Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account ->
+  (Lib.Finance.Domain.Types.LedgerEntry.EntryStatus -> (Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry]))
 findByFromAccountAndStatusAndReferenceType fromAccountId status referenceType = do
   findAllWithKV
     [ Se.And
@@ -52,15 +54,16 @@ findByFromAccountAndStatusAndReferenceType fromAccountId status referenceType = 
         ]
     ]
 
-findById :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m (Maybe Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry))
+findById :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m (Maybe Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByReference :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Text -> Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
+findByReference :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> (Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
 findByReference referenceType referenceId = do findAllWithKV [Se.And [Se.Is Beam.referenceType $ Se.Eq referenceType, Se.Is Beam.referenceId $ Se.Eq referenceId]]
 
 findByReferenceAndFromAccount ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Text -> Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
+  Kernel.Prelude.Text ->
+  (Kernel.Prelude.Text -> (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry]))
 findByReferenceAndFromAccount referenceType referenceId fromAccountId = do
   findAllWithKV
     [ Se.And
@@ -72,7 +75,8 @@ findByReferenceAndFromAccount referenceType referenceId fromAccountId = do
 
 findByReferenceAndToAccount ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Text -> Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
+  Kernel.Prelude.Text ->
+  (Kernel.Prelude.Text -> (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry]))
 findByReferenceAndToAccount referenceType referenceId toAccountId = do
   findAllWithKV
     [ Se.And
@@ -82,20 +86,36 @@ findByReferenceAndToAccount referenceType referenceId toAccountId = do
         ]
     ]
 
-findByStatus :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.LedgerEntry.EntryStatus -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
+findByStatus :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.LedgerEntry.EntryStatus -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry]
 findByStatus status = do findAllWithKV [Se.Is Beam.status $ Se.Eq status]
 
-findByToAccount :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry])
+findByToAccount :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account -> m [Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry]
 findByToAccount toAccountId = do findAllWithKV [Se.Is Beam.toAccountId $ Se.Eq (Kernel.Types.Id.getId toAccountId)]
 
 findReversalOf ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry) -> m (Maybe Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry))
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry) ->
+  m (Maybe Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry)
 findReversalOf reversalOf = do findOneWithKV [Se.Is Beam.reversalOf $ Se.Eq (Kernel.Types.Id.getId <$> reversalOf)]
+
+updateReversedBy ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry) ->
+  (Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ())))
+updateReversedBy reversedBy updatedBy updatedById id = do
+  _now <- getCurrentTime
+  updateWithKV
+    [ Se.Set Beam.reversedBy (Kernel.Types.Id.getId <$> reversedBy),
+      Se.Set Beam.updatedBy updatedBy,
+      Se.Set Beam.updatedById updatedById,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateSettled ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Lib.Finance.Domain.Types.LedgerEntry.EntryStatus -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ())
+  Lib.Finance.Domain.Types.LedgerEntry.EntryStatus ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ()))))
 updateSettled status settledAt updatedBy updatedById id = do
   _now <- getCurrentTime
   updateWithKV
@@ -109,14 +129,16 @@ updateSettled status settledAt updatedBy updatedById id = do
 
 updateStatus ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Lib.Finance.Domain.Types.LedgerEntry.EntryStatus -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ())
+  Lib.Finance.Domain.Types.LedgerEntry.EntryStatus ->
+  (Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ())))
 updateStatus status updatedBy updatedById id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.status status, Se.Set Beam.updatedBy updatedBy, Se.Set Beam.updatedById updatedById, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateVoided ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Lib.Finance.Domain.Types.LedgerEntry.EntryStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ())
+  Lib.Finance.Domain.Types.LedgerEntry.EntryStatus ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ()))))
 updateVoided status voidReason updatedBy updatedById id = do
   _now <- getCurrentTime
   updateWithKV
@@ -130,10 +152,11 @@ updateVoided status voidReason updatedBy updatedById id = do
 
 findByPrimaryKey ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m (Maybe Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry ->
+  m (Maybe Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -148,6 +171,7 @@ updateByPrimaryKey (Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry {..}) = do
       Se.Set Beam.fromAccountId (Kernel.Types.Id.getId fromAccountId),
       Se.Set Beam.fromEndingBalance fromEndingBalance,
       Se.Set Beam.fromStartingBalance fromStartingBalance,
+      Se.Set Beam.isOnline isOnline,
       Se.Set Beam.merchantId merchantId,
       Se.Set Beam.merchantOperatingCityId merchantOperatingCityId,
       Se.Set Beam.metadataV2 (Data.Aeson.toJSON <$> metadataV2),
@@ -155,6 +179,7 @@ updateByPrimaryKey (Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry {..}) = do
       Se.Set Beam.referenceId referenceId,
       Se.Set Beam.referenceType referenceType,
       Se.Set Beam.reversalOf (Kernel.Types.Id.getId <$> reversalOf),
+      Se.Set Beam.reversedBy (Kernel.Types.Id.getId <$> reversedBy),
       Se.Set Beam.settledAt settledAt,
       Se.Set Beam.settlementId settlementId,
       Se.Set Beam.settlementStatus settlementStatus,
@@ -189,6 +214,7 @@ instance FromTType' Beam.LedgerEntry Lib.Finance.Domain.Types.LedgerEntry.Ledger
             fromEndingBalance = fromEndingBalance,
             fromStartingBalance = fromStartingBalance,
             id = Kernel.Types.Id.Id id,
+            isOnline = isOnline,
             merchantId = merchantId,
             merchantOperatingCityId = merchantOperatingCityId,
             metadataV2 = metadataV2 >>= Kernel.Utils.JSON.valueToMaybe,
@@ -196,6 +222,7 @@ instance FromTType' Beam.LedgerEntry Lib.Finance.Domain.Types.LedgerEntry.Ledger
             referenceId = referenceId,
             referenceType = referenceType,
             reversalOf = Kernel.Types.Id.Id <$> reversalOf,
+            reversedBy = Kernel.Types.Id.Id <$> reversedBy,
             settledAt = settledAt,
             settlementId = settlementId,
             settlementStatus = settlementStatus,
@@ -227,6 +254,7 @@ instance ToTType' Beam.LedgerEntry Lib.Finance.Domain.Types.LedgerEntry.LedgerEn
         Beam.fromEndingBalance = fromEndingBalance,
         Beam.fromStartingBalance = fromStartingBalance,
         Beam.id = Kernel.Types.Id.getId id,
+        Beam.isOnline = isOnline,
         Beam.merchantId = merchantId,
         Beam.merchantOperatingCityId = merchantOperatingCityId,
         Beam.metadataV2 = Data.Aeson.toJSON <$> metadataV2,
@@ -234,6 +262,7 @@ instance ToTType' Beam.LedgerEntry Lib.Finance.Domain.Types.LedgerEntry.LedgerEn
         Beam.referenceId = referenceId,
         Beam.referenceType = referenceType,
         Beam.reversalOf = Kernel.Types.Id.getId <$> reversalOf,
+        Beam.reversedBy = Kernel.Types.Id.getId <$> reversedBy,
         Beam.settledAt = settledAt,
         Beam.settlementId = settlementId,
         Beam.settlementStatus = settlementStatus,

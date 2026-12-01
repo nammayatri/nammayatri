@@ -17,10 +17,12 @@ module Environment where
 import qualified Control.Concurrent.MVar as MVar
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
+import "dynamic-offer-driver-app" Environment (RideEventsPublisherCfg)
 import EulerHS.Prelude hiding (maybe, show)
 import qualified EulerHS.Runtime as R
 import Kafka.Consumer
 import Kernel.External.Encryption (EncTools)
+import qualified Kernel.External.Encryption as Fields
 import Kernel.External.Types (SchedulerType)
 import qualified Kernel.Prelude
 import qualified Kernel.Prelude as Kernel
@@ -81,7 +83,14 @@ instance FromDhall ConsumerConfig where
         Nothing -> noAutoCommit
         Just v -> autoCommit (Millis $ fromIntegral v)
 
-data ConsumerType = LOCATION_UPDATE | BROADCAST_MESSAGE | FLEET_COMMUNICATION_DISPATCH | RIDE_EVENTS_CONSUMER | FLEET_ANALYTICS_REALTIME deriving (Generic, FromDhall, Read, Eq)
+data ConsumerType
+  = LOCATION_UPDATE
+  | BROADCAST_MESSAGE
+  | FLEET_COMMUNICATION_DISPATCH
+  | RIDE_EVENTS_CONSUMER
+  | FLEET_ANALYTICS_REALTIME
+  | IJ_BEHAVIOR_TICK_CONSUMER
+  deriving (Generic, FromDhall, Read, Eq)
 
 type ConsumerRecordD = ConsumerRecord (Maybe ByteString) (Maybe ByteString)
 
@@ -91,6 +100,7 @@ instance Show ConsumerType where
   show FLEET_COMMUNICATION_DISPATCH = "fleet-communication-dispatch"
   show RIDE_EVENTS_CONSUMER = "ride-events-consumer"
   show FLEET_ANALYTICS_REALTIME = "fleet-analytics-realtime"
+  show IJ_BEHAVIOR_TICK_CONSUMER = "ij-behavior-tick-consumer"
 
 -- | Which transport a given Dhall deployment uses. Each consumer-type Dhall
 -- file picks one; switching is a config change, not a code change.
@@ -107,11 +117,9 @@ data AppCfg = AppCfg
   { esqDBCfg :: EsqDBConfig,
     esqDBReplicaCfg :: EsqDBConfig,
     hedisCfg :: HedisCfg,
-    ltsRedisCfg :: HedisCfg,
-    secondaryLTSRedisCfg :: Maybe HedisCfg,
+    ltsRedisCfgs :: [HedisCloudCfg],
     ltsReplicaRedisCfg :: Maybe HedisCfg,
-    hedisClusterCfg :: HedisCfg,
-    hedisSecondaryClusterCfg :: HedisCfg,
+    hedisClusterCfgs :: [HedisCloudCfg],
     hedisNonCriticalCfg :: HedisCfg,
     hedisNonCriticalClusterCfg :: HedisCfg,
     hedisMigrationStage :: Bool,
@@ -148,7 +156,9 @@ data AppCfg = AppCfg
     jobInfoMap :: M.Map Text Bool,
     blackListedJobs :: [Text],
     shortDurationRetryCfg :: RetryCfg,
-    selfBaseUrl :: Kernel.BaseUrl
+    selfBaseUrl :: Kernel.BaseUrl,
+    -- | Needed for PostActionsEnv (wallet-floor offline → IJ onlineMinutes publish).
+    ijBehaviorTickPublisherCfg :: Maybe RideEventsPublisherCfg
   }
   deriving (Generic, FromDhall)
 
@@ -159,12 +169,12 @@ data AppEnv = AppEnv
     hostname :: Maybe Text,
     hedisEnv :: HedisEnv,
     ltsHedisEnv :: HedisEnv,
-    secondaryLTSHedisEnv :: Maybe HedisEnv,
+    peerLTSHedisEnvs :: [(CloudType, HedisEnv)],
     ltsReplicaHedisEnv :: Maybe HedisEnv,
     hedisNonCriticalEnv :: HedisEnv,
     hedisNonCriticalClusterEnv :: HedisEnv,
     hedisClusterEnv :: HedisEnv,
-    secondaryHedisClusterEnv :: Maybe HedisEnv,
+    peerHedisClusterEnvs :: [(CloudType, HedisEnv)],
     cutOffHedisCluster :: Bool,
     hedisMigrationStage :: Bool,
     kafkaConsumerCfg :: ConsumerConfig,
@@ -213,7 +223,8 @@ data AppEnv = AppEnv
     shortDurationRetryCfg :: RetryCfg,
     cloudType :: Maybe CloudType,
     actorInfo :: Finance.ActorInfo,
-    selfBaseUrl :: Kernel.BaseUrl
+    selfBaseUrl :: Kernel.BaseUrl,
+    ijBehaviorTickPublisherCfg :: Maybe RideEventsPublisherCfg
   }
   deriving (Generic)
 
@@ -239,16 +250,7 @@ buildAppEnv AppCfg {..} consumerType = do
   hostname <- map T.pack <$> lookupEnv "POD_NAME"
   version <- lookupDeploymentVersion
   hedisEnv <- connectHedis hedisCfg id
-  ltsHedisEnv <- connectHedis ltsRedisCfg id
-  secondaryLTSHedisEnv <-
-    case secondaryLTSRedisCfg of
-      Nothing -> pure Nothing
-      Just cfg' ->
-        Kernel.try (connectHedis cfg' id) >>= \case
-          Left (e :: SomeException) -> do
-            putStrLn $ "ERROR: Failed to connect to secondary LTS hedis: " ++ Kernel.Prelude.show e
-            pure Nothing
-          Right env -> pure (Just env)
+  (ltsHedisEnv, peerLTSHedisEnvs) <- connectHedisStandaloneClouds ltsRedisCfgs id
   ltsReplicaHedisEnv <-
     case ltsReplicaRedisCfg of
       Nothing -> pure Nothing
@@ -263,20 +265,15 @@ buildAppEnv AppCfg {..} consumerType = do
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   let sessionId = Nothing
   let kafkaProducerForART = Nothing
+  (localHedisClusterEnv, peerHedisClusterEnvs) <- connectHedisClusterClouds hedisClusterCfgs id
   hedisClusterEnv <-
     if cutOffHedisCluster
-      then pure hedisEnv
-      else connectHedisCluster hedisClusterCfg id
+      then disconnectHedis localHedisClusterEnv >> pure hedisEnv
+      else pure localHedisClusterEnv
   hedisNonCriticalClusterEnv <-
     if cutOffHedisCluster
       then pure hedisNonCriticalEnv
       else connectHedisCluster hedisNonCriticalClusterCfg id
-  secondaryHedisClusterEnv <-
-    Kernel.try (connectHedisCluster hedisSecondaryClusterCfg id) >>= \case
-      Left (e :: SomeException) -> do
-        putStrLn $ "ERROR: Failed to connect to secondary hedis cluster: " ++ Kernel.Prelude.show e
-        pure Nothing
-      Right env -> pure (Just env)
   loggerEnv <- prepareLoggerEnv loggerConfig hostname
   coreMetrics <- Metrics.registerCoreMetricsContainer
   eventRequestCounter <- registerEventRequestCounterMetric
@@ -299,6 +296,6 @@ releaseAppEnv AppEnv {..} = do
   releaseLoggerEnv loggerEnv
   disconnectHedis hedisEnv
   disconnectHedis ltsHedisEnv
-  Kernel.Prelude.maybe (pure ()) disconnectHedis secondaryLTSHedisEnv
+  mapM_ (disconnectHedis . snd) peerLTSHedisEnvs
   Kernel.Prelude.maybe (pure ()) disconnectHedis ltsReplicaHedisEnv
-  Kernel.Prelude.maybe (pure ()) disconnectHedis secondaryHedisClusterEnv
+  mapM_ (disconnectHedis . snd) peerHedisClusterEnvs

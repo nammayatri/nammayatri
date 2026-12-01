@@ -20,8 +20,12 @@ import qualified Control.Concurrent.MVar as MVar
 import qualified Data.Bool as B
 import Data.Singletons (SingI)
 import qualified Data.Text as T
+import qualified "rider-app" Domain.Types.BecknConfig as Fields
+import qualified "rider-app" Domain.Types.Merchant as Fields
 import Environment (Flow, HandlerCfg, HandlerEnv, buildHandlerEnv)
+import qualified Environment as Fields
 import "rider-app" Environment (AppCfg (..), buildAppEnv)
+import qualified "rider-app" Environment as Fields
 import EulerHS.Interpreters (runFlow)
 import qualified EulerHS.Language as L
 import qualified EulerHS.Runtime as R
@@ -75,9 +79,11 @@ import "rider-app" SharedLogic.Scheduler.Jobs.SafetyIVR
 import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
 import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
 import "rider-app" SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
+import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
 import "rider-app" SharedLogic.Scheduler.Jobs.SettlementReportIngestion
 import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabAllocationTick
 import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDegradedSweep
+import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
 import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabSessionExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.UnblockCustomer
@@ -124,6 +130,7 @@ schedulerHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env checkPNAndSendSMS
           & putJobHandlerInListWrapper flowRt env sendScheduledRideNotificationsToRider
           & putJobHandlerInListWrapper flowRt env silentReallocationExpiry
+          & putJobHandlerInListWrapper flowRt env sendRideInvoiceEmailJob
           & putJobHandlerInListWrapper flowRt env sendTagActionNotification
           & putJobHandlerInListWrapper flowRt env sendSafetyIVR
           & putJobHandlerInListWrapper flowRt env sendCallPoliceApi
@@ -164,6 +171,7 @@ schedulerHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env sharedCabAllocationTick
           & putJobHandlerInListWrapper flowRt env sharedCabSessionExpiry
           & putJobHandlerInListWrapper flowRt env sharedCabDegradedSweep
+          & putJobHandlerInListWrapper flowRt env sharedCabDemandNudge
     }
 
 runRiderAppScheduler ::
@@ -184,8 +192,7 @@ runRiderAppScheduler configModifier = do
             ConnectionConfigDriver
               { esqDBCfg = handlerCfg.appCfg.esqDBCfg,
                 esqDBReplicaCfg = handlerCfg.appCfg.esqDBReplicaCfg,
-                hedisClusterCfg = handlerCfg.appCfg.hedisClusterCfg,
-                hedisSecondaryClusterCfg = handlerCfg.appCfg.hedisSecondaryClusterCfg
+                hedisClusterCfgs = handlerCfg.appCfg.hedisClusterCfgs
               }
             handlerCfg.appCfg.kvConfigUpdateFrequency
         )

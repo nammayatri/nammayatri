@@ -1,10 +1,8 @@
 module Domain.Action.UI.SharedCabInternal
-  ( getSharedCabRoutesData,
-    postSharedCabRoutesDemand,
-    postSharedCabRouteOperations,
-    postSharedCabSessionOperations,
-    postSharedCabBookingOperations,
+  ( getSharedCabNearbyDemand,
+    getSharedCabRidePassengers,
     getSharedCabSession,
+    postSharedCabBookingOperations,
     getSharedCabBookingCallNumber,
     postSharedCabBookingMessage,
     chatMessageBody,
@@ -12,17 +10,18 @@ module Domain.Action.UI.SharedCabInternal
 where
 
 import qualified API.Types.UI.SharedCabInternal as API
-import qualified BecknV2.FRFS.Enums as Spec
+import Data.List (findIndex, lookup)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
 import qualified Domain.Types.FRFSTicketBooking as DFTB
+import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBookingStatus
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
-import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RiderConfig as DRC
-import qualified Domain.Types.Route as DRoute
 import qualified Domain.Types.RouteStopMapping as DRSM
+import qualified Domain.Types.SharedRoute as DSharedRoute
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Maps.Google.PolyLinePoints as KEPP
@@ -33,11 +32,12 @@ import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.SharedCab.Allocation as Allocation
 import qualified SharedLogic.SharedCab.Allocation.Types as AllocTypes
+import qualified SharedLogic.SharedCab.Approach as Approach
 import qualified SharedLogic.SharedCab.Booking as Booking
 import qualified SharedLogic.SharedCab.BookingState as BookingState
 import qualified SharedLogic.SharedCab.Call as SharedCabCall
+import qualified SharedLogic.SharedCab.CheckIn as CheckIn
 import qualified SharedLogic.SharedCab.Config as Config
 import qualified SharedLogic.SharedCab.Demand as Demand
 import SharedLogic.SharedCab.DriverAction (DriverAction (..), runDriverAction)
@@ -45,20 +45,20 @@ import qualified SharedLogic.SharedCab.LegState as LegState
 import qualified SharedLogic.SharedCab.Lts as Lts
 import qualified SharedLogic.SharedCab.Offer as Offer
 import SharedLogic.SharedCab.RateLimit (enforceCallLimit, enforceChatMessageLimit)
-import qualified SharedLogic.SharedCab.RouteSnapshot as RouteSnapshot
-import SharedLogic.SharedCab.Schedule (ensureAllocationTick)
 import qualified SharedLogic.SharedCab.Seats as Seats
-import qualified SharedLogic.SharedCab.Session as Session
 import SharedLogic.SharedCab.SessionState
 import qualified SharedLogic.SharedCab.SessionView as View
+import qualified SharedLogic.SharedCab.StopProgress as StopProgress
+import qualified SharedLogic.SharedRoute.Knobs as SharedRouteKnobs
+import qualified SharedLogic.SharedRoute.Manifest as Manifest
 import qualified Storage.CachedQueries.IntegratedBPPConfig as CQIBC
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.Queries.FRFSTicket as QFRFSTicket
 import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 import qualified Storage.Queries.JourneyLeg as QJourneyLeg
-import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PersonExtra as QPersonExtra
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.Notifications (SharedCabChatEntityData (..), notifyChatMessage)
 
 checkToken :: Maybe Text -> Environment.Flow ()
@@ -79,171 +79,165 @@ getIntegratedBppConfigByAgency agencyId =
 routeStops :: DIBC.IntegratedBPPConfig -> Text -> Environment.Flow [DRSM.RouteStopMapping]
 routeStops integratedBppConfig code = sortOn (.sequenceNum) <$> OTPRest.getRouteStopMappingByRouteCode code integratedBppConfig
 
-feedRoutes :: DIBC.IntegratedBPPConfig -> Environment.Flow [(DRoute.Route, [DRSM.RouteStopMapping])]
-feedRoutes integratedBppConfig = do
-  routes <- OTPRest.getRoutesByGtfsIdWithPolyline integratedBppConfig
-  forM routes $ \route -> (route,) <$> routeStops integratedBppConfig route.code
-
 routeDirection :: [DRSM.RouteStopMapping] -> Text
 routeDirection = maybe "" (.stopName) . listToMaybe . reverse
 
--- | The city's version of the feed, kept 5 min: every demand read carries it.
-feedVersion :: DIBC.IntegratedBPPConfig -> Environment.Flow (Maybe Text)
-feedVersion integratedBppConfig =
-  IM.withInMemCache ["SharedCabFeedVersion", integratedBppConfig.feedKey] 300 $
-    either (const Nothing) Just <$> withTryCatch "getGtfsVersion:sharedCab" (OTPRest.getGtfsVersion integratedBppConfig)
-
-getSharedCabRoutesData :: Text -> Maybe Text -> Environment.Flow View.SharedCabRouteDataResp
-getSharedCabRoutesData agencyId mbToken = do
+getSharedCabNearbyDemand :: Maybe Text -> Text -> Double -> Double -> Maybe Text -> Environment.Flow [API.NearbyStandDemand]
+getSharedCabNearbyDemand mbVehicleNumber agencyId latitude longitude mbToken = do
   checkToken mbToken
   integratedBppConfig <- getIntegratedBppConfigByAgency agencyId
-  routes <- feedRoutes integratedBppConfig
-  publicTransportVersion <- feedVersion integratedBppConfig
-  let toResp (route, stops) =
-        View.SharedCabRoute
-          { code = route.code,
-            name = route.longName,
-            direction = routeDirection stops,
-            fromStop = maybe "" (.stopName) (listToMaybe stops),
-            toStop = routeDirection stops,
-            stops = [View.sessionStopOf s.stopCode s.stopName s.stopPoint | s <- stops],
-            shapePolyline = route.polyline
-          }
-  pure View.SharedCabRouteDataResp {publicTransportVersion, routes = map toResp routes}
-
-postSharedCabRoutesDemand :: Maybe Text -> API.SharedCabDemandReq -> Environment.Flow View.SharedCabDemandResp
-postSharedCabRoutesDemand mbToken req = do
-  checkToken mbToken
-  integratedBppConfig <- getIntegratedBppConfigByAgency req.agencyId
   let cityId = integratedBppConfig.merchantOperatingCityId
   cfg <- Config.getTunables cityId
-  when (length req.routeCodes > cfg.maxDemandRoutes) $ throwError (InvalidRequest "Too many routes for one demand read")
-  candidates <- forM req.routeCodes $ \routeCode -> (routeCode,) . take cfg.demandStopsPerRoute . map (.stopCode) <$> routeStops integratedBppConfig routeCode
-  stops <- if null candidates then pure [] else Demand.demandOnRoutes cfg cityId.getId candidates
-  publicTransportVersion <- feedVersion integratedBppConfig
-  pure View.SharedCabDemandResp {publicTransportVersion, stops}
+  whenJust mbVehicleNumber $ fork "sharedCabSessionSeen" . Demand.markSessionSeen cfg cityId.getId
+  stands <- Demand.nearbyStandDemand cfg cityId.getId (LatLong latitude longitude)
+  pure [API.NearbyStandDemand {stopCode = s.stopCode, lat = s.point.lat, lon = s.point.lon, searching = s.searching} | s <- stands]
 
-required :: Text -> Maybe a -> Environment.Flow a
-required field = fromMaybeM (InvalidRequest (field <> " is required for this operation"))
-
-postSharedCabRouteOperations :: Maybe Text -> API.SharedCabRouteOperationReq -> Environment.Flow API.SelectRouteResp
-postSharedCabRouteOperations mbToken req = do
+getSharedCabRidePassengers :: Text -> Maybe Text -> Environment.Flow [API.SharedRunPassenger]
+getSharedCabRidePassengers rideId mbToken = do
   checkToken mbToken
-  case req.operation of
-    API.SELECT_ROUTE -> selectRoute req
-    API.RETURN_TRIP -> do
-      tripId <- required "vehicleTripId" req.vehicleTripId
-      ended . Just =<< (Session.endRoute req.driverId req.vehicleNumber forced (StartReturn tripId) >>= releasing AllocTypes.RouteChanged >>= mkSessionResp)
-    API.CHANGE_ROUTE -> do
-      merchantId <- agencyMerchant =<< required "agencyId" req.agencyId
-      ended . Just =<< (ownSession merchantId req.driverId req.vehicleNumber >>= mkSessionResp)
-    API.END_ROUTE -> do
-      void $ Session.endRoute req.driverId req.vehicleNumber forced (if req.atLastStop == Just True then EndRoute else EndForNow) >>= releasing AllocTypes.SessionClosed
-      ended Nothing
-  where
-    forced = req.forceEnd == Just True
-    ended session = pure API.SelectRouteResp {session, affectedRiders = Nothing}
-
-selectRoute :: API.SharedCabRouteOperationReq -> Environment.Flow API.SelectRouteResp
-selectRoute req = do
-  agencyId <- required "agencyId" req.agencyId
-  routeCode <- required "routeCode" req.routeCode
-  walkupCount <- required "walkupCount" req.walkupCount
-  tripId <- required "vehicleTripId" req.vehicleTripId
-  integratedBppConfig <- getIntegratedBppConfigByAgency agencyId
-  -- opening or changing a route attaches it, which fails on an unknown one; a route queued for after the last drop is only saved
-  void $ OTPRest.getRouteByRouteId integratedBppConfig routeCode >>= fromMaybeM (RouteNotFound routeCode)
-  priorRoute <- fmap (.routeCode) . mfilter ((/= ENDED) . (.status)) <$> Session.getSessionFresh integratedBppConfig.merchantId req.vehicleNumber
-  selected <-
-    Session.selectRoute
-      req.mode
-      tripId
-      OpenSessionReq
-        { driverId = req.driverId,
-          vehicleNumber = req.vehicleNumber,
-          merchantId = integratedBppConfig.merchantId,
-          merchantOperatingCityId = integratedBppConfig.merchantOperatingCityId,
-          integratedBppConfigId = integratedBppConfig.id,
-          serviceTierType = Spec.SHARED_CAB,
-          capacity = fromMaybe defaultCapacity req.capacity,
-          routeCode = routeCode
-        }
-  case selected of
-    Left onBoard -> do
-      affected <- mapM affectedRider onBoard
-      pure API.SelectRouteResp {session = Nothing, affectedRiders = Just affected}
-    Right session -> do
-      void $ seeded session
-      Session.setCabDriverInfo req.vehicleNumber Session.CabDriverInfo {driverName = req.driverName, vehicleModel = req.vehicleModel}
-      when (maybe False (/= session.routeCode) priorRoute) $ void $ releasing AllocTypes.RouteChanged session
-      session' <-
-        if walkupCount == session.walkupCount
-          then pure session
-          else Session.setWalkupCount req.driverId req.vehicleNumber session.version walkupCount
-      resp <- mkSessionResp session'
-      pure API.SelectRouteResp {session = Just resp, affectedRiders = Nothing}
-  where
-    affectedRider (booking :: DFTB.FRFSTicketBooking) = do
-      mbRider <- QPerson.findById booking.riderId
+  bookings <- QFRFSTicketBooking.findAllByRideIdAndStatuses (Just rideId) passengerStatuses
+  if null bookings
+    then pure []
+    else do
+      fork "sharedRunDropArrived" (StopProgress.dropArrivedRiders bookings)
+      tickets <- QFRFSTicket.findAllByTicketBookingIds (map (.id) bookings)
+      let statusByBooking = Map.fromList [(t.frfsTicketBookingId, t.status) | t <- tickets]
+      persons <- QPersonExtra.findAllByIds (map (.riderId) bookings)
+      parties <- Booking.partySizes bookings
       pure
-        API.AffectedRider
-          { bookingId = booking.id.getId,
-            firstName = fromMaybe "" (mbRider >>= (.firstName)),
-            dropStop = fromMaybe booking.toStationCode booking.toStationName
+        [ API.SharedRunPassenger
+            { ticketBookingId = b.id.getId,
+              firstName = riderFirstName persons b,
+              seats = Booking.bookingSeats (Booking.partyOf parties b) (maybeToList mbStatus),
+              boardStopCode = b.fromStationCode,
+              dropStopCode = b.toStationCode,
+              boarded = mbStatus == Just DFRFSTicket.INPROGRESS,
+              fare = b.totalPrice.amount
+            }
+          | b <- bookings,
+            let mbStatus = Map.lookup b.id statusByBooking
+        ]
+
+passengerStatuses :: [DFRFSTicketBookingStatus.FRFSTicketBookingStatus]
+passengerStatuses = [DFRFSTicketBookingStatus.CONFIRMED]
+
+riderFirstName :: [DP.Person] -> DFTB.FRFSTicketBooking -> Text
+riderFirstName persons b = fromMaybe "Rider" $ listToMaybe [w | p <- persons, p.id == b.riderId, Just n <- [p.firstName], w <- T.words n]
+
+-- | A shared-route run's passengers in the session's shape, read by the driver platform's run; a shared cab has no session here.
+getSharedCabSession :: Maybe Text -> Text -> Text -> Text -> Maybe Text -> Environment.Flow View.SharedCabSession
+getSharedCabSession mbRideId _agencyId _driver _plate mbToken = do
+  checkToken mbToken
+  rideId <- mbRideId & fromMaybeM (InvalidRequest "rideId is required")
+  runSessionView rideId
+
+-- | A shared-route run in the session's shape. The run is the driver platform's ride and its passengers the CONFIRMED
+-- bookings placed on it, each shown at the stops it boards and alights; the dropped and no-show ones are off the rider list
+-- but the boarded fares, dropped included, are the trip earnings the run's fare reads. Nothing of a cab's live state
+-- applies (no offers, walk-ups, demand, fix or check-in). The route and stops come from the first passenger's booking,
+-- as nothing else on this side names the run's route; an empty run shows none.
+runSessionView :: Text -> Environment.Flow View.SharedCabSession
+runSessionView rideId = do
+  passengers <- Manifest.runPassengers rideId
+  let live = [p | p <- passengers, p.state `elem` [DSharedRoute.WAITING, DSharedRoute.BOARDED]]
+      carried = [p.booking.totalPrice.amount | p <- passengers, p.state `elem` [DSharedRoute.BOARDED, DSharedRoute.DROPPED]]
+  (route, stops, addresses, feedKey) <- case [(p.booking, code) | p <- passengers, Just code <- [p.booking.routeCode]] of
+    (booking, code) : _ -> do
+      integratedBppConfig <- getIntegratedBppConfig booking.integratedBppConfigId
+      route <- sessionRoute integratedBppConfig code
+      stops <- routeStops integratedBppConfig code
+      addresses <- Booking.stopAddresses integratedBppConfig.merchantOperatingCityId (map (.stopCode) stops)
+      pure (route, stops, addresses, integratedBppConfig.feedKey)
+    [] -> pure (View.SessionRoute {code = "", name = "", direction = "", nextStops = [], nextStopCodes = [], nextStopEtas = Just []}, [], Map.empty, "")
+  let names = [(st.stopCode, st.stopName) | st <- stops]
+      nameOf code = fromMaybe code (lookup code names)
+      riderOf p =
+        View.SharedCabRider
+          { bookingId = p.booking.id.getId,
+            firstName = p.firstName,
+            seats = length p.tickets,
+            boardStop = nameOf p.booking.fromStationCode,
+            dropStop = nameOf p.booking.toStationCode,
+            fare = p.booking.totalPrice.amount,
+            riderStatus = if p.state == DSharedRoute.BOARDED then View.BOARDED else View.ARRIVING,
+            minutesAway = Nothing,
+            expiresAt = Nothing,
+            chatChannelId = Nothing,
+            callable = False,
+            callNumber = Nothing,
+            riderRating = Nothing,
+            boardStopAddress = Map.lookup p.booking.fromStationCode addresses,
+            dropStopAddress = Map.lookup p.booking.toStationCode addresses,
+            distanceMeters = Nothing,
+            boardStopCode = p.booking.fromStationCode,
+            dropStopCode = p.booking.toStationCode
           }
-
-seeded :: Session -> Environment.Flow Session
-seeded s = s <$ ensureAllocationTick s.merchantId s.merchantOperatingCityId
-
-releasing :: AllocTypes.AllocationOutcome -> Session -> Environment.Flow Session
-releasing outcome s = s <$ Allocation.releaseUnboarded s.vehicleNumber outcome
-
--- | `merchantId` is the rider-app merchant through which a session lost from Redis is rebuilt from driver-app's trip.
-ownSession :: Id DM.Merchant -> Text -> Text -> Environment.Flow Session
-ownSession merchantId driver plate = Session.getSession merchantId plate >>= either throwError pure . ownedSession driver
-
-agencyMerchant :: Text -> Environment.Flow (Id DM.Merchant)
-agencyMerchant agencyId = (.merchantId) <$> getIntegratedBppConfigByAgency agencyId
-
--- | The driver's session poll reads the cab's fix and seats from the route snapshot; an action's reply reads them fresh.
-getSharedCabSession :: Text -> Text -> Text -> Maybe Text -> Environment.Flow View.SharedCabSession
-getSharedCabSession agencyId driver plate mbToken = do
-  checkToken mbToken
-  merchantId <- agencyMerchant agencyId
-  ownSession merchantId driver plate >>= mkSessionRespFrom CachedCab
-
--- | Cab full: every unboarded allocation goes as SEAT_LOST, then walk-ups take the seats left, both under the plate lock; the releases'
--- pushes and re-ticks go out after it.
-postSharedCabSessionOperations :: Maybe Text -> API.SharedCabSessionOperationReq -> Environment.Flow View.SharedCabSession
-postSharedCabSessionOperations mbToken req = do
-  checkToken mbToken
-  case req.operation of
-    API.SET_SEATS -> do
-      version <- required "version" req.version
-      walkupCount <- required "walkupCount" req.walkupCount
-      Session.setWalkupCount req.driverId req.vehicleNumber version walkupCount >>= mkSessionResp
-    API.RESUME -> Session.resume req.driverId req.vehicleNumber >>= seeded >>= mkSessionResp
-    API.CAB_FULL -> do
-      (full, released) <- Session.markCabFull req.driverId req.vehicleNumber (Allocation.closeUnboarded plate AllocTypes.SeatLost)
-      Allocation.afterUnboarded plate AllocTypes.SeatLost released
-      mkSessionResp full
-  where
-    plate = req.vehicleNumber
+      riders = map riderOf live
+  pure
+    View.SharedCabSession
+      { route,
+        tripId = rideId,
+        gtfsId = feedKey,
+        queuedRoute = Nothing,
+        status = View.ACTIVE,
+        pauseReason = Nothing,
+        movement = View.SessionMovementMoving,
+        capacity = sum (map (.seats) riders),
+        walkupCount = 0,
+        available = 0,
+        version = 0,
+        riders,
+        pendingOffers = [],
+        stops = [View.sessionStopOf st.stopCode st.stopName st.stopPoint | st <- stops],
+        shapePolyline = Nothing,
+        vehicle = Nothing,
+        demandAhead = [],
+        tripEarnings = if null carried then Nothing else Just (sum carried),
+        checkIn = Nothing
+      }
 
 -- | The driver answers the offer on a newly allocated rider. Accepting arms the claim's normal timer and tells the rider; declining closes the
 -- allocation (the plate is skipped for this booking) and the next tick offers the next cab.
 postSharedCabBookingOperations :: Id DFTB.FRFSTicketBooking -> Maybe Text -> API.SharedCabBookingOperationReq -> Environment.Flow View.SharedCabSession
 postSharedCabBookingOperations bookingId mbToken req = do
   checkToken mbToken
-  case req.operation of
-    API.ACCEPT -> Offer.acceptOffer req.driverId req.vehicleNumber bookingId >>= owned >>= mkSessionResp
-    API.DECLINE -> Offer.declineOffer req.driverId req.vehicleNumber bookingId >>= owned >>= mkSessionResp
-    API.CANCEL -> driverAction DriverCancel
-    API.BOARDED_WITHOUT_CODE -> driverAction DriverBoarded
-    API.DROPPED -> driverAction DriverDropped
+  booking <- QFRFSTicketBooking.findById bookingId >>= fromMaybeM (InvalidRequest "Booking not found")
+  case booking.rideId of
+    -- a passenger of a shared-route run: the rider platform placed them on the ride, so the offer verbs do not apply and the
+    -- board / no-show / drop go to the run's manifest
+    Just rideId -> do
+      action <- case req.operation of
+        API.BOARDED_WITHOUT_CODE -> pure (Manifest.Board Nothing)
+        API.BOARDED_WITH_OTP -> Manifest.Board . Just <$> (req.otp & fromMaybeM (InvalidRequest "otp is required to board with OTP"))
+        API.NO_SHOW -> pure Manifest.NoShow
+        API.DROPPED -> pure Manifest.Drop
+        other -> throwError (InvalidRequest $ show other <> " is a shared-cab offer verb; a run's passengers are placed by the rider platform")
+      Manifest.applyRunAction rideId booking action req.vehicleNumber
+      runSessionView rideId
+    Nothing -> cabBookingOperation
   where
+    cabBookingOperation = case req.operation of
+      API.ACCEPT -> Offer.acceptOffer req.driverId req.vehicleNumber bookingId >>= owned >>= mkSessionResp
+      API.DECLINE -> Offer.declineOffer req.driverId req.vehicleNumber bookingId >>= owned >>= mkSessionResp
+      API.CANCEL -> driverAction DriverCancel
+      API.BOARDED_WITHOUT_CODE -> driverAction DriverBoarded
+      API.BOARDED_WITH_OTP -> boardWithOtp
+      API.NO_SHOW -> SharedRouteKnobs.notImplemented "NO_SHOW: the driver's wait at the stop and the no-show consequence (modules R and S)"
+      API.DROPPED -> driverAction DriverDropped
     driverAction action = runDriverAction action req.driverId req.vehicleNumber req.reason bookingId >>= mkSessionResp
     owned = either throwError pure . ownedSession req.driverId . Just
+    -- The boarding knob decides what the driver's OTP means: under NO_CHECK it is a plain board, under OTP it must
+    -- match the booking's code (module S lands the hash and the compare), under anything else it is refused.
+    boardWithOtp = do
+      otp <- req.otp & fromMaybeM (InvalidRequest "otp is required to board with OTP")
+      booking <- QFRFSTicketBooking.findById bookingId >>= fromMaybeM (InvalidRequest "Booking not found")
+      integratedBppConfig <- SIBC.findIntegratedBPPConfigById booking.integratedBppConfigId
+      knobs <- SharedRouteKnobs.requireDemandKnobs integratedBppConfig
+      case SharedRouteKnobs.verifyBoarding knobs.boarding (SharedRouteKnobs.PresentedOtp otp) of
+        SharedRouteKnobs.Admit -> driverAction DriverBoarded
+        SharedRouteKnobs.RejectBoarding why -> throwError (InvalidRequest why)
+        SharedRouteKnobs.CheckOtp _ -> SharedRouteKnobs.notImplemented "OTP boarding: compare against the booking's OTP hash (module S)"
+        other -> SharedRouteKnobs.notImplemented ("boarding with an OTP under a knob that asks for " <> show other)
 
 sessionRoute :: DIBC.IntegratedBPPConfig -> Text -> Environment.Flow View.SessionRoute
 sessionRoute integratedBppConfig code = do
@@ -254,7 +248,9 @@ sessionRoute integratedBppConfig code = do
       { code,
         name = maybe code (.longName) mbRoute,
         direction = routeDirection stops,
-        nextStops = map (.stopName) stops
+        nextStops = map (.stopName) stops,
+        nextStopCodes = map (.stopCode) stops,
+        nextStopEtas = Just [View.NextStop {code = st.stopCode, name = st.stopName, etaSec = Nothing} | st <- stops]
       }
 
 -- | The plate's live bookings as rider rows; status/ETA/deadline come from the booking's real state.
@@ -268,7 +264,7 @@ liveRiderRows cfg sessionTrip stopPoints polyline addresses plate = do
       persons <- QPersonExtra.findAllByIds (map (.riderId) bookings)
       now <- getCurrentTime
       let pointsByCode = Map.fromList stopPoints
-          nameOf b = fromMaybe "Rider" $ listToMaybe [w | p <- persons, p.id == b.riderId, Just n <- [p.firstName], w <- T.words n]
+          nameOf = riderFirstName persons
           statusesOf b = [t.status | t <- tickets, t.frfsTicketBookingId == b.id]
           onThisTrip b = LegState.tripMatches b.vehicleTripId sessionTrip
       parties <- Booking.partySizes bookings
@@ -322,13 +318,8 @@ liveRiderRows cfg sessionTrip stopPoints polyline addresses plate = do
 
 -- | Until the tick lands: moving, next stops are the whole route. `available` is the seats free from the cab's next stop
 -- to the route's end: what walk-ups could still take.
-data CabReads = FreshCab | CachedCab
-
 mkSessionResp :: Session -> Environment.Flow View.SharedCabSession
-mkSessionResp = mkSessionRespFrom FreshCab
-
-mkSessionRespFrom :: CabReads -> Session -> Environment.Flow View.SharedCabSession
-mkSessionRespFrom cabReads s = do
+mkSessionResp s = do
   integratedBppConfig <- getIntegratedBppConfig s.integratedBppConfigId
   route <- sessionRoute integratedBppConfig s.routeCode
   stops <- routeStops integratedBppConfig s.routeCode
@@ -338,20 +329,19 @@ mkSessionRespFrom cabReads s = do
   addresses <- Booking.stopAddresses integratedBppConfig.merchantOperatingCityId (map (.stopCode) stops)
   shapePolyline <- (>>= (.polyline)) <$> OTPRest.getRouteByRouteId integratedBppConfig s.routeCode
   let polyline = maybe [] KEPP.decode shapePolyline
-  snapshotCab <- case cabReads of
-    CachedCab -> find ((== s.vehicleNumber) . (.session.vehicleNumber)) <$> RouteSnapshot.routeSnapshot s.merchantOperatingCityId s.routeCode
-    FreshCab -> pure Nothing
-  -- a cab missing from the snapshot (PAUSED, or not yet in it) is read fresh
-  (mbTrack, available) <- case snapshotCab of
-    Just c -> pure (c.track, Seats.freeOver c.seats (Seats.nextStopIdx c.seats c.track, Seats.routeEnd c.seats))
-    Nothing -> do
-      mbTrack <- Lts.readRoutePosition s.routeCode s.vehicleNumber
-      (mbTrack,) <$> Seats.freeAhead s mbTrack
+  mbTrack <- Lts.readRoutePosition s.integratedBppConfigId s.routeCode s.vehicleNumber
+  available <- Seats.freeAhead s mbTrack
   let vehicle = (.position) <$> mbTrack
+      nextIdx = fromMaybe 0 (mbTrack >>= Lts.nextStopCode >>= \code -> findIndex ((== code) . (.stopCode)) stops)
+      ahead = if atRouteEnd cfg.atStopRadiusM stops nextIdx mbTrack then [] else drop nextIdx stops
   riderRows <- liveRiderRows cfg s.vehicleTripId [(stop.stopCode, stop.stopPoint) | stop <- stops] polyline addresses s.vehicleNumber
+  now <- getCurrentTime
+  checkIn <- if s.status == ACTIVE then (>>= CheckIn.checkInView now) <$> CheckIn.readCheckIn s.vehicleNumber else pure Nothing
+  tripEarnings <- Booking.tripEarnings s.vehicleTripId
+  let stopEtaSec st = Approach.plausibleEtaFrom now cfg st.stopCode st.stopPoint =<< mbTrack
   pure
     View.SharedCabSession
-      { route,
+      { route = route {View.nextStops = map (.stopName) ahead, View.nextStopCodes = map (.stopCode) ahead, View.nextStopEtas = Just [View.NextStop {code = st.stopCode, name = st.stopName, etaSec = stopEtaSec st} | st <- ahead]},
         tripId = s.vehicleTripId,
         gtfsId = integratedBppConfig.feedKey,
         queuedRoute,
@@ -362,13 +352,24 @@ mkSessionRespFrom cabReads s = do
         walkupCount = s.walkupCount,
         available,
         version = s.version,
-        riders = View.ridersOf [(st.stopCode, st.stopName) | st <- stops] riderRows,
+        riders = View.ridersOf (map (.stopCode) (take nextIdx stops)) [(st.stopCode, st.stopName) | st <- stops] riderRows,
         pendingOffers = View.pendingOffersOf [(st.stopCode, st.stopName) | st <- stops] riderRows,
         stops = [View.sessionStopOf st.stopCode st.stopName st.stopPoint | st <- stops],
         shapePolyline,
         vehicle,
-        demandAhead = Demand.demandAheadRows [(st.stopCode, st.stopName) | st <- stops] demand
+        demandAhead = Demand.demandAheadRows [(st.stopCode, st.stopName) | st <- stops] demand,
+        tripEarnings,
+        checkIn
       }
+
+-- | The cab is at the route's last stop: LTS still lists it as the next stop and never marks it reached, so being within the at-stop
+-- radius of it counts as arrived and the session shows no stops ahead.
+atRouteEnd :: Int -> [DRSM.RouteStopMapping] -> Int -> Maybe Lts.CabTrack -> Bool
+atRouteEnd radiusM stops nextIdx mbTrack = case (listToMaybe (reverse stops), mbTrack) of
+  (Just lastStop, Just track) ->
+    nextIdx == length stops - 1
+      && realToFrac (distanceBetweenInMeters track.position lastStop.stopPoint) <= (fromIntegral radiusM :: Double)
+  _ -> False
 
 -- | The rider's number for a driver-initiated masked call; only for the driver whose live cab holds the booking, inside the call window.
 getSharedCabBookingCallNumber :: Id DFTB.FRFSTicketBooking -> Text -> Text -> Maybe Text -> Environment.Flow API.RiderCallNumberResp

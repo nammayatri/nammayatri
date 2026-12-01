@@ -22,6 +22,10 @@ import qualified Beckn.ACL.Common as Common
 import qualified Beckn.OnDemand.Utils.Common as BUtils
 import qualified Beckn.OnDemand.Utils.OndcScheduledRide.Common as OSRCommon
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
+import BecknV2.OnDemand.FareBreakup.Tax (mkTaxBreakup)
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import qualified BecknV2.OnDemand.Settlement as Settlement
 import qualified BecknV2.OnDemand.Tags as Tags
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
@@ -34,12 +38,15 @@ import Domain.Types
 import qualified Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
+import qualified Domain.Types.CancellationConsequenceMatrix as Fields
 import qualified Domain.Types.CancellationDuesDetails as DCDD
+import qualified Domain.Types.DriverStats as Fields
 import qualified Domain.Types.FarePolicy as FarePolicyD
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.OnCancel as Reexport
 import qualified Domain.Types.OnCancel as OC
+import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
 import Domain.Types.Ride
 import qualified Domain.Types.Vehicle as DVeh
 import EulerHS.Prelude hiding (id)
@@ -51,6 +58,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (mkPrice)
 import qualified Kernel.Utils.Common as Common (mkPrice)
+import qualified SharedLogic.CancellationFault as CancellationFault
 import SharedLogic.FareCalculator
 import qualified SharedLogic.FarePolicy as SFP
 import SharedLogic.MerchantPaymentMethod (resolveBookingPaymentMethodInfo)
@@ -64,6 +72,7 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RiderDetails as QRiderDetails
 import qualified Storage.Queries.Vehicle as QVeh
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 buildOnCancelMessageV2 ::
   ( MonadFlow m,
@@ -100,6 +109,10 @@ buildOnCancelMessageV2 merchant mbBapCity mbBapCountry cancelStatus (OC.BookingC
     if isNothing mbCancellationDuesDetails && cancelStatus == show Enums.SOFT_CANCEL
       then maybe (pure Nothing) (QCCM.findByPrimaryKey . Id) (mbRide' >>= (.cancellationConsequenceRowIdIfCancelled))
       else pure Nothing
+  -- Fault verdict for the BAP, only when the customer is at fault. Driver cancels only, because after a
+  -- reallocation or driver swap the latest ride can still carry the previous driver's verdict, which
+  -- says nothing about this cancel.
+  let mbFaultParty = guard (cancellationSource == SBCR.ByDriver) *> mfilter (== show CancellationFault.CustomerAtFault) (mbRide' >>= (.cancellationFaultVerdict))
   let mbCollectionMode = (mbCancellationDuesDetails >>= (.cancellationCollectionMode)) <|> (show <$> (mbSoftCancelRow >>= (.collectionMode)))
   riderDetails <- runInReplica $ QRiderDetails.findById riderId >>= fromMaybeM (RiderDetailsNotFound riderId.getId)
   customerPhoneNo <- decrypt riderDetails.mobileNumber
@@ -117,7 +130,7 @@ buildOnCancelMessageV2 merchant mbBapCity mbBapCountry cancelStatus (OC.BookingC
   -- buildOnCancelReq, which every other cancel path also calls.
   isValueAddNP <- CQVAN.isValueAddNP booking.bapId
   mbPaymentMethodInfo <- resolveBookingPaymentMethodInfo booking
-  onCancelReq <- buildOnCancelReq Context.ON_CANCEL Context.MOBILITY msgId bppId bppUri city country cancelStatus merchant driverName driverGender customerPhoneNo (OC.BookingCancelledBuildReqV2 OC.DBookingCancelledReqV2 {..}) (mbRide' <&> (.status)) becknConfig mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails mbCollectionMode mbCustomerNotificationKey driverRating mbPaymentMethodInfo
+  onCancelReq <- buildOnCancelReq Context.ON_CANCEL Context.MOBILITY msgId bppId bppUri city country cancelStatus merchant driverName driverGender customerPhoneNo (OC.BookingCancelledBuildReqV2 OC.DBookingCancelledReqV2 {..}) (mbRide' <&> (.status)) becknConfig mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo
   patchedMessage <- OSRCommon.applyOnCancelOrderOverridesIfEnabled isValueAddNP booking onCancelReq.onCancelReqMessage
   pure onCancelReq {Spec.onCancelReqMessage = patchedMessage}
 
@@ -144,10 +157,11 @@ buildOnCancelReq ::
   Maybe DCDD.CancellationDuesDetails ->
   Maybe Text -> -- collection mode
   Maybe Text ->
+  Maybe Text -> -- fault party
   Maybe Text -> -- driverRating
   Maybe DMPM.PaymentMethodInfo ->
   m Spec.OnCancelReq
-buildOnCancelReq action domain messageId bppSubscriberId bppUri city country cancelStatus merchant driverName driverGender customerPhoneNo (OC.BookingCancelledBuildReqV2 OC.DBookingCancelledReqV2 {..}) rideStatus becknConfig mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails mbCollectionMode mbCustomerNotificationKey driverRating mbPaymentMethodInfo = do
+buildOnCancelReq action domain messageId bppSubscriberId bppUri city country cancelStatus merchant driverName driverGender customerPhoneNo (OC.BookingCancelledBuildReqV2 OC.DBookingCancelledReqV2 {..}) rideStatus becknConfig mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo = do
   ttl <- becknConfig.onCancelTTLSec & fromMaybeM (InternalError "Invalid ttl") <&> Utils.computeTtlISO8601
   bapUri <- Kernel.Prelude.parseBaseUrl booking.bapUri
   context <- CU.buildContextV2 action domain messageId (Just booking.transactionId) booking.bapId bapUri (Just bppSubscriberId) (Just bppUri) city country (Just ttl)
@@ -155,38 +169,52 @@ buildOnCancelReq action domain messageId bppSubscriberId bppUri city country can
     Spec.OnCancelReq
       { onCancelReqError = Nothing,
         onCancelReqContext = context,
-        onCancelReqMessage = buildOnCancelMessageReqV2 booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails mbCollectionMode mbCustomerNotificationKey driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl
+        onCancelReqMessage = buildOnCancelMessageReqV2 booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl
       }
 
-buildOnCancelMessageReqV2 :: DRB.Booking -> Text -> SBCR.CancellationSource -> Maybe PriceAPIEntity -> Maybe Text -> DM.Merchant -> Maybe Text -> Maybe Text -> Text -> DBC.BecknConfig -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe FarePolicyD.FullFarePolicy -> Maybe Text -> Maybe DCDD.CancellationDuesDetails -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Maybe Spec.ConfirmReqMessage
-buildOnCancelMessageReqV2 booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails' mbCollectionMode mbCustomerNotificationKey driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl = do
+buildOnCancelMessageReqV2 :: DRB.Booking -> Text -> SBCR.CancellationSource -> Maybe PriceAPIEntity -> Maybe Text -> DM.Merchant -> Maybe Text -> Maybe Text -> Text -> DBC.BecknConfig -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe FarePolicyD.FullFarePolicy -> Maybe Text -> Maybe DCDD.CancellationDuesDetails -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Maybe Spec.ConfirmReqMessage
+buildOnCancelMessageReqV2 booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails' mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl = do
   Just $
     Spec.ConfirmReqMessage
-      { confirmReqMessageOrder = tfOrder booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails' mbCollectionMode mbCustomerNotificationKey driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl
+      { confirmReqMessageOrder = tfOrder booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails' mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl
       }
 
-tfOrder :: DRB.Booking -> Text -> SBCR.CancellationSource -> Maybe PriceAPIEntity -> Maybe Text -> DM.Merchant -> Maybe Text -> Maybe Text -> Text -> DBC.BecknConfig -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe FarePolicyD.FullFarePolicy -> Maybe Text -> Maybe DCDD.CancellationDuesDetails -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Spec.Order
-tfOrder booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails' mbCollectionMode mbCustomerNotificationKey driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl = do
+tfOrder :: DRB.Booking -> Text -> SBCR.CancellationSource -> Maybe PriceAPIEntity -> Maybe Text -> DM.Merchant -> Maybe Text -> Maybe Text -> Text -> DBC.BecknConfig -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe FarePolicyD.FullFarePolicy -> Maybe Text -> Maybe DCDD.CancellationDuesDetails -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Spec.Order
+tfOrder booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails' mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl = do
   Spec.Order
     { orderId = Just booking.id.getId,
       -- ONDC on_cancel: attach the cancellation tax-invoice PDF (pre-signed URL) so
       -- the BAP receives it in the cancellation response, mirroring on_status.
       orderDocuments = Utils.mkInvoiceDocuments <$> mbInvoiceDocumentUrl,
       -- Cancellation-consequence handoff to the BAP: how the fee is collected
-      -- (matrix collectionMode) + the rider notification key
-      orderTags = Tags.convertToTagGroup [(Tags.CANCELLATION_COLLECTION_MODE, mbCollectionMode), (Tags.CUSTOMER_CANCELLATION_NOTIFICATION_KEY, mbCustomerNotificationKey)],
+      -- (matrix collectionMode) + the rider notification key + who the cancellation is blamed on
+      orderTags = Tags.convertToTagGroup [(Tags.CANCELLATION_COLLECTION_MODE, mbCollectionMode), (Tags.CUSTOMER_CANCELLATION_NOTIFICATION_KEY, mbCustomerNotificationKey), (Tags.CANCELLATION_FAULT_PARTY, mbFaultParty)],
       orderStatus = Just cancelStatus,
       orderFulfillments = tfFulfillments booking driverName driverGender customerPhoneNo rideStatus mbVehicle driverPhone driverRating,
       orderCancellation = tfCancellation (fromMaybe False becknConfig.sendOndcCancellationCodes) cancellationSource cancellationReasonCode,
       orderBilling = Nothing,
-      orderCancellationTerms = Just $ tfCancellationTerms cancellationFee,
+      orderCancellationTerms = Just $ tfCancellationTerms grossCancellationFee,
       orderItems = tfItems booking merchant mbFarePolicy,
-      orderPayments = tfPayments (Common.mkPrice (Just booking.currency) booking.estimatedFare) merchant becknConfig booking.paymentId (show <$> booking.paymentInstrument) mbPaymentMethodInfo,
-      orderProvider = BUtils.tfProvider becknConfig,
+      orderPayments = map (\payment -> payment {Spec.paymentTags = payment.paymentTags <> (mbCancellationDuesDetails' >>= cancellationSettlementTags)}) <$> tfPayments (Common.mkPrice (Just booking.currency) booking.estimatedFare) merchant becknConfig booking.paymentId (show <$> booking.paymentInstrument) mbPaymentMethodInfo booking.paymentStatus,
+      orderProvider = BUtils.tfProvider (Just merchant) becknConfig,
       orderQuote = tfQuotation booking mbCancellationDuesDetails',
       orderCreatedAt = Just booking.createdAt,
       orderUpdatedAt = Just booking.updatedAt
     }
+  where
+    customerPaymentCharge
+      | cancelStatus == show Enums.CANCELLED = maybe 0 (\cdd -> customerBorneCancellationCharge booking.paymentChargeDetails cdd.paymentCharge cdd.paymentChargeTaxBreakup) mbCancellationDuesDetails'
+      | otherwise = 0
+    grossCancellationFee = cancellationFee <&> \fee -> PriceAPIEntity {amount = fee.amount + customerPaymentCharge, currency = fee.currency}
+    cancellationSettlementTags cdd =
+      Settlement.settlementTagGroups
+        Settlement.SettlementTags
+          { commission = cdd.cancellationCommission,
+            commissionTaxBreakup = cdd.cancellationCommissionTaxBreakup,
+            paymentCharge = (+ Tax.taxTotal cdd.paymentChargeTaxBreakup) <$> cdd.paymentCharge,
+            paymentChargeTaxBreakup = cdd.paymentChargeTaxBreakup,
+            paymentChargeDetails = booking.paymentChargeDetails
+          }
 
 tfFulfillments :: DRB.Booking -> Maybe Text -> Maybe Text -> Text -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe Text -> Maybe Text -> Maybe [Spec.Fulfillment]
 tfFulfillments booking driverName driverGender customerPhoneNo rideStatus mbVehicle driverPhone driverRating = do
@@ -223,8 +251,8 @@ tfQuotationPrice booking =
   Just
     emptyPrice
       { Spec.priceCurrency = Just $ show booking.currency,
-        Spec.priceOfferedValue = Just $ encodeToText booking.estimatedFare,
-        Spec.priceValue = Just $ encodeToText booking.estimatedFare
+        Spec.priceOfferedValue = Just $ highPrecMoneyToText booking.estimatedFare,
+        Spec.priceValue = Just $ highPrecMoneyToText booking.estimatedFare
       }
 
 mkQuotationBreakup :: DRB.Booking -> Maybe DCDD.CancellationDuesDetails -> Maybe [Spec.QuotationBreakupInner]
@@ -232,21 +260,21 @@ mkQuotationBreakup booking mbCancellationDuesDetails' =
   Just $
     case mbCancellationDuesDetails' of
       Just cancellationDuesDetails ->
-        mkProjectFareParamsTagBreakupItemsForCancellation
-          mkPrice
-          mkQuotationBreakupInner
-          (fromMaybe 0 cancellationDuesDetails.cancellationFee)
-          (fromMaybe 0 cancellationDuesDetails.cancellationFeeTax)
-          <> [ mkQuotationBreakupInner (show Enums.RIDE_CANCELLATION_CHARGES) (mkPrice (fromMaybe 0 cancellationDuesDetails.cancellationFee)),
-               mkQuotationBreakupInner (show Enums.RIDE_CANCELLATION_TAX) (mkPrice (fromMaybe 0 cancellationDuesDetails.cancellationFeeTax))
-             ]
+        mkQuotationBreakupInner (show Enums.RIDE_CANCELLATION_CHARGES) (mkPrice (fromMaybe 0 cancellationDuesDetails.cancellationFee)) :
+        map (\(title, amount) -> mkQuotationBreakupInner title (mkPrice amount)) (componentTaxLines ((.cancellationFee) FB.taxTags) (cancellationDuesDetails.cancellationFeeTaxBreakup <|> mkTaxBreakup cancellationDuesDetails.cancellationFeeTax Nothing Nothing Nothing))
+          <> case (booking.paymentChargeDetails, cancellationDuesDetails.paymentCharge) of
+            (Just details, Just charge)
+              | details.bearer == PAYMENT_CUSTOMER ->
+                mkQuotationBreakupInner (show Enums.PAYMENT_CHARGE) (mkPrice charge) :
+                map (\(title, amount) -> mkQuotationBreakupInner title (mkPrice amount)) (componentTaxLines ((.paymentCharge) FB.taxTags) cancellationDuesDetails.paymentChargeTaxBreakup)
+            _ -> []
       Nothing -> []
   where
     mkPrice money =
       Just
         emptyPrice
           { Spec.priceCurrency = Just $ show booking.currency,
-            Spec.priceValue = Just $ encodeToText money
+            Spec.priceValue = Just $ highPrecMoneyToText money
           }
 
     mkQuotationBreakupInner title price =
@@ -255,11 +283,11 @@ mkQuotationBreakup booking mbCancellationDuesDetails' =
           quotationBreakupInnerTitle = Just title
         }
 
-tfPayments :: Price -> DM.Merchant -> DBC.BecknConfig -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe [Spec.Payment]
-tfPayments estimatedFare merchant bppConfig mbPaymentId mPaymentInstrument mbPaymentMethodInfo = do
+tfPayments :: Price -> DM.Merchant -> DBC.BecknConfig -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Maybe [Spec.Payment]
+tfPayments estimatedFare merchant bppConfig mbPaymentId mPaymentInstrument mbPaymentMethodInfo mbBapPaymentStatus = do
   let mPrice = Just estimatedFare
   let mkParams :: Maybe BknPaymentParams = decodeFromText =<< bppConfig.paymentParamsJson
-  Just . L.singleton $ mkPayment (show merchant.city) (BUtils.resolvePaymentCollectedBy mbPaymentMethodInfo bppConfig) Enums.NOT_PAID mPrice mbPaymentId mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing mPaymentInstrument
+  Just . L.singleton . BUtils.withBapPaymentStatus mbBapPaymentStatus $ mkPayment (show merchant.city) (BUtils.resolvePaymentCollectedBy mbPaymentMethodInfo bppConfig) Enums.NOT_PAID mPrice mbPaymentId mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing mPaymentInstrument
 
 tfItems :: DRB.Booking -> DM.Merchant -> Maybe FarePolicyD.FullFarePolicy -> Maybe [Spec.Item]
 tfItems booking merchant mbFarePolicy =
@@ -271,7 +299,7 @@ tfItems booking merchant mbFarePolicy =
           Spec.itemCategoryIds = Just [BUtils.tripCategoryToCategoryCode booking.tripCategory],
           Spec.itemPaymentIds = tfPaymentId booking.paymentId,
           Spec.itemPrice = tfItemPrice booking,
-          Spec.itemTags = BUtils.mkRateCardTag Nothing booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp (Just . FarePolicyD.fullFarePolicyToFarePolicy =<< mbFarePolicy) Nothing Nothing Nothing Nothing (not $ null booking.stops)
+          Spec.itemTags = BUtils.mkRateCardTag Nothing booking.fareParams.customerCancellationDues Nothing booking.estimatedFare booking.fareParams.congestionChargeViaDp (Just . FarePolicyD.fullFarePolicyToFarePolicy =<< mbFarePolicy) Nothing Nothing Nothing (not $ null booking.stops)
         }
     ]
 
@@ -285,7 +313,7 @@ tfItemPrice booking =
   Just
     emptyPrice
       { Spec.priceCurrency = Just $ show booking.currency,
-        Spec.priceValue = Just $ encodeToText booking.estimatedFare
+        Spec.priceValue = Just $ highPrecMoneyToText booking.estimatedFare
       }
 
 tfVehicle :: Maybe DVeh.Vehicle -> Maybe Spec.Vehicle

@@ -27,6 +27,7 @@ module SharedLogic.Allocator.Jobs.Wallet.WalletIntegrityCheck
 where
 
 import qualified Data.HashMap.Strict as HashMap
+import qualified Domain.Types.DriverFee as Fields
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan (ServiceNames (YATRI_SUBSCRIPTION))
@@ -38,6 +39,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Lib.Finance.Balance (withOwnerLock)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.Account as FAccount
 import qualified Lib.Finance.Storage.Beam.Account as BeamAccount
@@ -47,6 +49,7 @@ import Lib.Scheduler
 import qualified Sequelize as Se
 import SharedLogic.Allocator
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
+import SharedLogic.Finance.PostActions (PostActionsEnv)
 import SharedLogic.Finance.WalletAccount (getWalletBalanceByOwner, isWalletSubscriptionCity)
 import SharedLogic.Finance.WalletBalanceCache (setDriverWalletBalanceInPool)
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
@@ -61,10 +64,12 @@ walletIntegrityCheck ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
+    EncFlow m r,
     BeamFlow m r,
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
-    Redis.HedisLTSFlowEnv r
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r
   ) =>
   Job 'WalletIntegrityCheck ->
   m ExecutionResult
@@ -89,7 +94,7 @@ walletIntegrityCheck Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
               Right () -> pure ()
           when (length fees == integrityPageSize) $ checkFees ((.id) <$> lastMay fees)
         repairFeeDebit fee = do
-          incomplete <- WalletSubscription.walletDebitIncomplete fee
+          incomplete <- WalletSubscription.walletDebitIncomplete transporterConfig fee
           when incomplete $ do
             logError $ "WalletIntegrity: fee " <> fee.id.getId <> " is collected from the wallet but its debit is missing or partial; posting what is missing"
             WalletSubscription.debitDriverFeeFromWallet transporterConfig WalletSubscription.DailySubscription fee
@@ -112,12 +117,13 @@ walletIntegrityCheck Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
       forM_ driverAccounts $ \(driverId, balance) ->
         whenJust (HashMap.lookup driverId poolByDriver) $ \entry ->
           -- The pool keeps the balance as a JSON number (read back through Double), so it is compared to the paisa.
-          when (maybe True (\cached -> abs (cached - balance) >= 0.005) entry.walletBalance) $ do
-            -- The balance is read again: a posting that landed after this page was read must not be
-            -- overwritten with the older figure.
-            currentBalance <- fromMaybe 0 <$> getWalletBalanceByOwner FAccount.DRIVER driverId.getId
-            logWarning $ "WalletIntegrity: pool wallet balance drifted for driver " <> driverId.getId <> "; correcting"
-            setDriverWalletBalanceInPool driverId currentBalance
+          when (maybe True (\cached -> abs (cached - balance) >= 0.005) entry.walletBalance) $
+            -- Under the wallet lock with the balance read again: a posting that landed after this page was
+            -- read must not be overwritten with the older figure.
+            withOwnerLock driverId.getId $ do
+              currentBalance <- fromMaybe 0 <$> getWalletBalanceByOwner FAccount.DRIVER driverId.getId
+              logWarning $ "WalletIntegrity: pool wallet balance drifted for driver " <> driverId.getId <> "; correcting"
+              setDriverWalletBalanceInPool driverId currentBalance
 
 -- | Day fees the nightly run left PAYMENT_PENDING because their wallet debit failed (the debit is
 --   idempotent per fee, so trying again is safe). Only recent ones: older pending dues are the
@@ -126,10 +132,12 @@ retryFailedNightlyDebits ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
+    EncFlow m r,
     BeamFlow m r,
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
-    Redis.HedisLTSFlowEnv r
+    Redis.HedisLTSFlowEnv r,
+    PostActionsEnv r
   ) =>
   DTC.TransporterConfig ->
   Id MerchantOperatingCity ->

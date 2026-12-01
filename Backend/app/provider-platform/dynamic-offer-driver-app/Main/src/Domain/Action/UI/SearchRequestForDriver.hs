@@ -14,6 +14,9 @@
 
 module Domain.Action.UI.SearchRequestForDriver where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import BecknV2.OnDemand.Settlement (chargeOn, offerDiscountForEstimate)
+import qualified BecknV2.OnDemand.Settlement as Fields
 import Control.Applicative ((<|>))
 import Data.Aeson.TH
 import Domain.Types as DTC
@@ -30,20 +33,26 @@ import qualified Domain.Types.SearchReqLocation as DSSL
 import qualified Domain.Types.SearchRequest as DSR
 import Domain.Types.SearchRequestForDriver
 import qualified Domain.Types.SearchTry as DST
-import qualified Domain.Types.TransporterConfig as DTConf
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.VehicleVariant as DV
 import Kernel.External.Maps.Google.PolyLinePoints
+import Kernel.External.Types (Language)
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Types.CacheFlow (CacheFlow)
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Types.Price ()
-import qualified SharedLogic.FareCalculator as FC
+import qualified Lib.Types.SpecialLocation as SL
+import qualified SharedLogic.Settlement as Settlement
 import SharedLogic.Type
+import qualified Storage.CachedQueries.Translations as CQTranslations
 
 data IOSSearchRequestForDriverAPIEntity = IOSSearchRequestForDriverAPIEntity
   { searchRequestId :: Id DST.SearchTry, -- TODO: Deprecated, to be removed
     distanceToPickup :: Meters,
-    vehicleServiceTier :: Maybe Text,
+    vehicleServiceTier :: Maybe TranslatedText,
     baseFare :: Money,
     searchRequestValidTill :: UTCTime,
     distanceWithUnit :: Maybe Distance,
@@ -96,7 +105,8 @@ data SearchRequestForDriverAPIEntity = SearchRequestForDriverAPIEntity
     keepHiddenForSeconds :: Seconds,
     goHomeRequestId :: Maybe (Id DriverGoHomeRequest),
     requestedVehicleVariant :: DV.VehicleVariant,
-    vehicleServiceTier :: Maybe Text,
+    vehicleServiceTier :: Maybe TranslatedText,
+    vehicleServiceTierName :: Maybe Text, -- as configured for the city, not translated; vehicleServiceTier is the one to show
     airConditioned :: Maybe Bool,
     isTranslated :: Bool,
     -- customerCancellationDues :: HighPrecMoney,   -- not used in the ui therefore removing both of these fields
@@ -125,8 +135,13 @@ data SearchRequestForDriverAPIEntity = SearchRequestForDriverAPIEntity
     isPaymentOnline :: Maybe Bool,
     driverCancellationNotAllowed :: Maybe Bool,
     isScheduled :: Bool,
+    -- Only present when the driver is short of the minimum wallet balance this scheduled ride needs.
+    scheduledRideMinWalletBalance :: Maybe HighPrecMoney,
     customerRating :: Maybe Centesimal,
     showRoutePerRequest :: Maybe Bool,
+    luggageCharges :: Maybe HighPrecMoney,
+    numberOfCheckInBags :: Maybe Int,
+    numberOfCabinBags :: Maybe Int,
     -- Only present when at least one of the driver's own preferences applied to this request.
     preferenceMatchScore :: Maybe Double
   }
@@ -134,25 +149,35 @@ data SearchRequestForDriverAPIEntity = SearchRequestForDriverAPIEntity
 
 $(deriveJSON defaultOptions {omitNothingFields = True} ''SearchRequestForDriverAPIEntity)
 
-makeSearchRequestForDriverAPIEntity :: SearchRequestForDriver -> DSR.SearchRequest -> DST.SearchTry -> Maybe DSM.BapMetadata -> Seconds -> Maybe HighPrecMoney -> Seconds -> DVST.ServiceTierType -> Bool -> Bool -> Bool -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DTConf.DriverWalletConfig -> Maybe DRD.RiderDetails -> Maybe Bool -> SearchRequestForDriverAPIEntity
-makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata delayDuration mbDriverDefaultExtraForSpecialLocation keepHiddenForSeconds requestedVehicleServiceTier isTranslated isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharge safetyCharges congestionCharges petCharges priorityCharges tollCharges mbDriverWalletConfig mbRiderDetails showRoutePerRequest = do
+makeSearchRequestForDriverAPIEntity :: SearchRequestForDriver -> DSR.SearchRequest -> DST.SearchTry -> Maybe DSM.BapMetadata -> Seconds -> Maybe HighPrecMoney -> Seconds -> DVST.ServiceTierType -> Bool -> Bool -> Bool -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DFP.FullFarePolicy -> Maybe Tax.Regime -> Maybe DRD.RiderDetails -> Maybe Bool -> Maybe HighPrecMoney -> SearchRequestForDriverAPIEntity
+makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata delayDuration mbDriverDefaultExtraForSpecialLocation keepHiddenForSeconds requestedVehicleServiceTier isTranslated isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharge safetyCharges congestionCharges petCharges priorityCharges tollCharges govtCharges mbFarePolicy mbTaxRegime mbRiderDetails showRoutePerRequest luggageCharges = do
   let isTollApplicable = DTC.isTollApplicableForTrip requestedVehicleServiceTier searchTry.tripCategory
       specialZoneExtraTip = (\a -> if a == 0 then Nothing else Just a) =<< min nearbyReq.driverMaxExtraFee mbDriverDefaultExtraForSpecialLocation
       driverDefaultStepFee = specialZoneExtraTip <|> nearbyReq.driverDefaultStepFee
       driverStepFee = minNonZero specialZoneExtraTip nearbyReq.driverStepFee
       isAutoPlus = requestedVehicleServiceTier == DVST.AUTO_PLUS
-      cCharges = roundToIntegral <$> congestionCharges
-      pCharges = roundToIntegral <$> priorityCharges
+      taxRegime = fromMaybe Tax.GST mbTaxRegime
+      netFare mbTaxConfig mbComponent = Settlement.netTaxExclusive (mbFarePolicy >>= (.commissionChargeConfig)) searchTry.paymentChargeDetails taxRegime mbComponent mbTaxConfig
+      rideNet component = netFare (mbFarePolicy >>= (.rideTaxConfig)) (Just component)
+      tollTaxConfig = mbFarePolicy >>= (.tollTaxConfig)
+      parkingTaxConfig = mbFarePolicy >>= (.parkingTaxConfig)
+      cCharges = roundToIntegral . rideNet DFP.CongestionChargeComponent <$> congestionCharges
+      pCharges = roundToIntegral . rideNet DFP.PriorityChargeComponent <$> priorityCharges
       rawBaseFare = fromMaybe searchTry.baseFare nearbyReq.baseFare
-      paymentChargeDeduction = FC.paymentChargeFromFareTotal mbDriverWalletConfig rawBaseFare
-      netBaseFare = rawBaseFare - fromMaybe 0 nearbyReq.commissionCharges - paymentChargeDeduction
+      duesTax = (.total) <$> searchRequest.customerCancellationDuesTaxBreakup
+      componentTax = fromMaybe 0 govtCharges + maybe 0 (* Tax.taxRateOf tollTaxConfig) tollCharges + maybe 0 (* Tax.taxRateOf parkingTaxConfig) parkingCharge + fromMaybe 0 duesTax
+      driverPaymentCharge = searchTry.paymentChargeDetails <&> \details -> Tax.taxedTotal (chargeOn details (rawBaseFare - fromMaybe 0 (offerDiscountForEstimate (fromMaybe searchTry.estimateId nearbyReq.estimateId) searchTry.estimateOfferDiscounts)))
+      netBaseFare = Settlement.netTotalTaxInclusive taxRegime nearbyReq.commissionCharges driverPaymentCharge ((.bearer) <$> searchTry.paymentChargeDetails) componentTax rawBaseFare
+      customerExtraFee = rideNet DFP.CustomerExtraFeeComponent <$> searchTry.customerExtraFee
+      driverPickUpCharges' = rideNet DFP.DeadKmFareComponent <$> driverPickUpCharges
+      tollCharges' = netFare tollTaxConfig (Just DFP.TollChargesComponent) <$> tollCharges
       shownDistanceToPickup = fromMaybe nearbyReq.actualDistanceToPickup nearbyReq.displayDistanceToPickup
       shownDurationToPickup = fromMaybe nearbyReq.durationToPickup nearbyReq.displayDurationToPickup
    in SearchRequestForDriverAPIEntity
         { searchRequestId = nearbyReq.searchTryId,
           searchTryId = nearbyReq.searchTryId,
           congestionCharges = if isAutoPlus then pCharges else cCharges,
-          petCharges = roundToIntegral <$> petCharges,
+          petCharges = roundToIntegral . rideNet DFP.PetChargeComponent <$> petCharges,
           bapName = bapMetadata <&> (.name),
           bapLogo = bapMetadata >>= (.logoUrl),
           startTime = nearbyReq.startTime,
@@ -163,8 +188,8 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
           durationToPickup = shownDurationToPickup,
           baseFare = roundToIntegral netBaseFare, -- net fare = gross fare - commission
           baseFareWithCurrency = PriceAPIEntity (roundAmountByCurrency' nearbyReq.currency netBaseFare) nearbyReq.currency,
-          customerExtraFee = roundToIntegral <$> searchTry.customerExtraFee,
-          customerExtraFeeWithCurrency = flip PriceAPIEntity searchTry.currency <$> searchTry.customerExtraFee,
+          customerExtraFee = roundToIntegral <$> customerExtraFee,
+          customerExtraFeeWithCurrency = flip PriceAPIEntity searchTry.currency <$> customerExtraFee,
           fromLocation = convertDomainType searchRequest.fromLocation,
           toLocation = convertDomainType <$> searchRequest.toLocation,
           -- newFromLocation = searchRequest.fromLocation,
@@ -192,20 +217,24 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
           -- customerCancellationDuesWithCurrency = PriceAPIEntity nearbyReq.customerCancellationDues nearbyReq.currency,
           tripCategory = searchTry.tripCategory,
           isScheduled = searchTry.isScheduled,
+          scheduledRideMinWalletBalance = Nothing,
           preferenceMatchScore =
             if fromMaybe False nearbyReq.hasApplicablePreferences
               then nearbyReq.preferenceMatchScore
               else Nothing,
           duration = searchRequest.estimatedDuration,
           pickupZone = nearbyReq.pickupZone,
-          driverPickUpCharges = roundToIntegral <$> driverPickUpCharges,
-          driverPickUpChargesWithCurrency = flip PriceAPIEntity nearbyReq.currency <$> driverPickUpCharges,
+          driverPickUpCharges = roundToIntegral <$> driverPickUpCharges',
+          driverPickUpChargesWithCurrency = flip PriceAPIEntity nearbyReq.currency <$> driverPickUpCharges',
           specialZoneExtraTip = roundToIntegral <$> specialZoneExtraTip, -- TODO :: Deprecate this after UI stops consuming
           specialZoneExtraTipWithCurrency = flip PriceAPIEntity nearbyReq.currency <$> specialZoneExtraTip, -- TODO :: Deprecate this after UI stops consuming
-          vehicleServiceTier = nearbyReq.vehicleServiceTierName,
+          vehicleServiceTier = textAsReceived <$> nearbyReq.vehicleServiceTierName,
+          vehicleServiceTierName = nearbyReq.vehicleServiceTierName,
           airConditioned = nearbyReq.airConditioned,
           requestedVehicleVariant = DV.castServiceTierToVariant requestedVehicleServiceTier,
-          tollChargesWithCurrency = flip PriceAPIEntity searchRequest.currency <$> tollCharges,
+          tollCharges = tollCharges',
+          tollChargesWithCurrency = flip PriceAPIEntity searchRequest.currency <$> tollCharges',
+          parkingCharge = netFare parkingTaxConfig (Just DFP.ParkingChargeComponent) <$> parkingCharge,
           tollNames = if isTollApplicable then searchRequest.tollNames else Nothing,
           useSilentFCMForForwardBatch = useSilentFCMForForwardBatch && nearbyReq.isForwardRequest,
           isOnRide = nearbyReq.isForwardRequest,
@@ -213,18 +242,20 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
           isFavourite = nearbyReq.isFavourite,
           roundTrip = searchRequest.roundTrip,
           returnTime = searchRequest.returnTime,
-          cancellationCharges = roundToIntegral <$> searchRequest.customerCancellationDues,
+          cancellationCharges = roundToIntegral . Settlement.netTaxInclusive searchTry.paymentChargeDetails taxRegime duesTax searchRequest.customerCancellationDuesCommission <$> searchRequest.customerCancellationDues,
           middleStopCount = fromMaybe 0 nearbyReq.middleStopCount,
           parcelType = nearbyReq.parcelType,
           parcelQuantity = nearbyReq.parcelQuantity,
           conditionalCharges = nearbyReq.conditionalCharges,
           isSafetyPlus = fromMaybe False nearbyReq.isSafetyPlus,
           coinsRewardedOnGoldTierRide = nearbyReq.coinsRewardedOnGoldTierRide,
-          safetyPlusCharges = Just safetyCharges,
+          safetyPlusCharges = Just (rideNet DFP.ConditionalChargesComponent safetyCharges),
           commissionCharges = nearbyReq.commissionCharges,
           isPaymentOnline = deriveIsPaymentOnline searchTry.paymentInstrument,
           driverCancellationNotAllowed = nearbyReq.driverCancellationNotAllowed,
           customerRating = mbRiderDetails >>= (.customerRating),
+          numberOfCheckInBags = searchRequest.numberOfCheckInBags,
+          numberOfCabinBags = searchRequest.numberOfCabinBags,
           ..
         }
   where
@@ -233,6 +264,19 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
     minNonZero a b = min a b
     deriveIsPaymentOnline :: Maybe DMPM.PaymentInstrument -> Maybe Bool
     deriveIsPaymentOnline = fmap (\case DMPM.Cash -> False; _ -> True)
+
+mkSentEntityKey :: Id SearchRequestForDriver -> Text
+mkSentEntityKey sReqFDId = "SRFD:SentEntity:" <> sReqFDId.getId
+
+-- | The request's tier name in the driver's language; in a special zone (whose own tier name ops typed), the stored name.
+translatedTierName :: (CacheFlow m r, EsqDBFlow m r) => Language -> DSR.SearchRequest -> SearchRequestForDriver -> m (Maybe TranslatedText)
+translatedTierName language searchRequest sReqFD =
+  if fromMaybe SL.Default searchRequest.area == SL.Default
+    then forM sReqFD.vehicleServiceTierName (CQTranslations.findTranslatedText (Just sReqFD.merchantOperatingCityId) language (ServiceTier_Name sReqFD.vehicleServiceTier))
+    else pure (textAsReceived <$> sReqFD.vehicleServiceTierName)
+
+getSentEntity :: Redis.HedisFlow m r => SearchRequestForDriver -> m (Maybe SearchRequestForDriverAPIEntity)
+getSentEntity sReqFD = Redis.withCrossAppRedis $ Redis.safeGet (mkSentEntityKey sReqFD.id)
 
 extractDriverPickupCharges :: DFP.FarePolicyDetailsD s -> Maybe HighPrecMoney
 extractDriverPickupCharges farePolicyDetails =

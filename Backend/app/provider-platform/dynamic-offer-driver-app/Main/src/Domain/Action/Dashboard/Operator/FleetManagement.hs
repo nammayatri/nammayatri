@@ -19,6 +19,7 @@ import qualified Domain.Action.Dashboard.Fleet.RegistrationV2 as DRegistrationV2
 import qualified Domain.Action.Internal.DriverMode as DriverMode
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import qualified Domain.Types.FleetMemberAssociation as DFMA
+import qualified Domain.Types.FleetOperatorAssociation as Fields
 import qualified Domain.Types.FleetOwnerInformation as FOI
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person as DP
@@ -29,7 +30,9 @@ import Kernel.External.Encryption (decrypt, getDbHash)
 import qualified Kernel.External.SMS as Sms
 import Kernel.Prelude
 import Kernel.Sms.Config (useFakeSms)
+import qualified Kernel.Sms.Config as Fields
 import qualified Kernel.Storage.Hedis as Redis
+import qualified Kernel.Tools.Metrics.CoreMetrics.Types as Fields
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Id
@@ -57,6 +60,7 @@ import qualified Storage.Queries.Image as IQuery
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.VehicleRegistrationCertificateExtra as VRCQuery
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.SMS as SMSHelper
 
 ---------------------------------------------------------------------
@@ -96,7 +100,7 @@ getFleetManagementFleets merchantShortId opCity mbIsActive mbVerified mbEnabled 
           skipMessages = False -- Need translations for API response
       statusRes <-
         castStatusRes
-          <$> SStatus.statusHandler' person entityImagesInfo Nothing Nothing Nothing Nothing (Just True) shouldActivateRc Nothing skipMessages Nothing
+          <$> SStatus.statusHandler' Nothing person entityImagesInfo Nothing Nothing Nothing Nothing (Just True) shouldActivateRc Nothing skipMessages Nothing
       pure $
         Common.FleetInfo
           { id = ID.cast fleetOwnerPersonId,
@@ -175,12 +179,12 @@ postFleetManagementFleetUnlink merchantShortId opCity fleetOwnerId requestorId =
   let phoneNumber = fromMaybe "+91" fleetOwner.mobileCountryCode <> decryptedMobileNumber
   smsCfg <- asks (.smsCfg)
   (mbSender, message, templateId, messageType) <-
-    buildFleetUnlinkSuccessMessage merchantOpCityId $
+    buildFleetUnlinkSuccessMessage merchantOpCityId fleetOwner.language $
       BuildFleetLinkUnlinkSuccessMessageReq
         { operatorName = operator.firstName <> maybe "" (" " <>) operator.lastName
         }
   let sender = fromMaybe smsCfg.sender mbSender
-  SMSHelper.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq message phoneNumber sender templateId messageType) >>= Sms.checkSmsResult
+  SMSHelper.sendSMS merchant.id merchantOpCityId (SMSHelper.SendSMSReq message phoneNumber sender templateId messageType) >>= Sms.checkSmsResult
 
   pure Kernel.Types.APISuccess.Success
 
@@ -260,13 +264,13 @@ postFleetManagementFleetLinkSendOtpUtil merchantShortId opCity requestorId req s
       whenNothing_ mbUseFakeOtp $ do
         let operatorName = operator.firstName <> maybe "" (" " <>) operator.lastName
         (mbSenderHeader, message, templateId, messageType) <-
-          buildOperatorJoiningMessage merchantOpCityId $
+          buildOperatorJoiningMessage merchantOpCityId fleetOwner.language $
             BuildOperatorJoiningMessageReq
               { operatorName = operatorName,
                 otp = otpCode
               }
         let sender = fromMaybe smsCfg.sender mbSenderHeader
-        SMSHelper.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq message phoneNumber sender templateId messageType) >>= Sms.checkSmsResult
+        SMSHelper.sendSMS merchant.id merchantOpCityId (SMSHelper.SendSMSReq message phoneNumber sender templateId messageType) >>= Sms.checkSmsResult
       Redis.setExp key otpCode 3600
   pure $
     Common.FleetOwnerSendOtpRes
@@ -322,12 +326,12 @@ postFleetManagementFleetLinkVerifyOtp merchantShortId opCity requestorId req = d
   whenNothing_ mbUseFakeOtp $ do
     res <- withTryCatch "sendSMS:postFleetManagementFleetLinkVerifyOtp" $ do
       (mbSender, message, templateId, messageType) <-
-        buildFleetLinkSuccessMessage merchantOpCityId $
+        buildFleetLinkSuccessMessage merchantOpCityId fleetOwner.language $
           BuildFleetLinkUnlinkSuccessMessageReq
             { operatorName = operator.firstName <> maybe "" (" " <>) operator.lastName
             }
       let sender = fromMaybe smsCfg.sender mbSender
-      SMSHelper.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq message phoneNumber sender templateId messageType) >>= Sms.checkSmsResult
+      SMSHelper.sendSMS merchant.id merchantOpCityId (SMSHelper.SendSMSReq message phoneNumber sender templateId messageType) >>= Sms.checkSmsResult
     case res of
       Left err -> logError $ "Failed to send sms about fleet link. Please check templates: " <> show err
       Right () -> pure ()

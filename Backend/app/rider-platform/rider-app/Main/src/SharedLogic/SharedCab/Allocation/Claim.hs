@@ -25,7 +25,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
-import SharedLogic.SharedCab.Allocation.Select (ClaimPush (..), FindingBooking (..), LiveBooking (..), RankedCandidate (..), armedTimer, claimPush, claimable, skippedWhileFinding)
+import SharedLogic.SharedCab.Allocation.Select (ClaimPush (..), FindingBooking (..), LiveBooking (..), RankedCandidate (..), armedTimer, claimPush, claimable, pushedStage, skippedWhileFinding)
 import SharedLogic.SharedCab.Allocation.Types
 import SharedLogic.SharedCab.Booking (shared, stopAddresses, withBookingLock)
 import SharedLogic.SharedCab.BookingState
@@ -40,6 +40,7 @@ import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.FRFSTicket as QFRFSTicket
 import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 import qualified Storage.Queries.Person as QPerson
+import qualified Tools.Fields as Fields
 
 type InternalEndpointFlow m r = HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl]
 
@@ -114,7 +115,7 @@ claimUnderLocks ::
 claimUnderLocks cfg booking cand s = do
   now <- getCurrentTime
   attempts <- readAttempts booking.bookingId
-  skipped <- skippedWhileFinding cfg now attempts booking.findingSince <$> readSkipped booking.bookingId
+  skipped <- skippedWhileFinding cfg now attempts booking.findingSince <$> readRiderSkipped cfg.riderSkipTtlSec now booking.bookingId <*> readSkipped booking.bookingId
   mbLive <- findLive booking.bookingId
   markerAlive <- Degraded.isMarkerAlive booking.bookingId
   case claimGate s skipped mbLive markerAlive of
@@ -127,8 +128,10 @@ claimUnderLocks cfg booking cand s = do
     commit now = do
       offersMade <- readOffersMade booking.bookingId
       QFRFSTicketBooking.updateAllocatedVehicle (Just s.vehicleNumber) booking.bookingId Nothing
+      -- an offer tells the rider nothing yet; otherwise the claim's push (claimFirst) is the rider's first approach stage
+      let claimed = newAllocation s.vehicleNumber (armedTimer cfg now offersMade cand.rcStance) Nothing
+          st = if isOffered claimed then claimed else claimed {approachStage = Just (pushedStage (claimPush cand))}
       -- the key's TTL is only a garbage-collection backstop and must outlive the stacked timers (allocKeyTtl)
-      let st = AllocationState {vehicleNumber = s.vehicleNumber, timer = armedTimer cfg now offersMade cand.rcStance}
       writeAlloc (allocKeyTtl cfg) booking.bookingId st
       when cfg.driverAcceptEnabled $ writeOffersMade (allocKeyTtl cfg) booking.bookingId (offersMade + 1)
       pure st

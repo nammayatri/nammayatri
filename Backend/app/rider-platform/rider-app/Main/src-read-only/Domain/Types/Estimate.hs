@@ -4,6 +4,7 @@
 module Domain.Types.Estimate where
 
 import qualified BecknV2.OnDemand.Enums
+import qualified BecknV2.OnDemand.FareBreakup.Tax
 import Data.Aeson
 import qualified Domain.Types.Common
 import qualified Domain.Types.EstimateStatus
@@ -54,6 +55,7 @@ data Estimate = Estimate
     isInsured :: Kernel.Prelude.Bool,
     isMultimodalSearch :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     itemId :: Kernel.Prelude.Text,
+    luggageFitEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
     navigationInstruction :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -67,6 +69,8 @@ data Estimate = Estimate
     providerUrl :: Servant.Client.Core.BaseUrl,
     qar :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     requestId :: Kernel.Types.Id.Id Domain.Types.SearchRequest.SearchRequest,
+    riderTaxRates :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.RiderTaxRates,
+    selectedOfferDiscountAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     selectedOfferId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     serviceTierName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     serviceTierShortDesc :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

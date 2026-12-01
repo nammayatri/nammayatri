@@ -35,6 +35,7 @@ import Kernel.Utils.Common (fromMaybeM, getCurrentTime, logError)
 import qualified Storage.CachedQueries.Merchant as QMerchant
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.Meta (lookupMetaCfg)
 import WhatsappBot.Adapter.Backend (mkBackendHandle)
 import WhatsappBot.Adapter.PersonStore (mkPersonStore)
@@ -45,6 +46,7 @@ import WhatsappBot.Adapter.Translations (getTranslationsMap)
 import WhatsappBot.Engine (handleMessage)
 import WhatsappBot.Env (BotConfig (..), BotEnv (..))
 import WhatsappBot.Handles (Clock (..), RideRegistry (..))
+import qualified WhatsappBot.Handles as Fields
 import qualified WhatsappBot.I18n as WI
 import WhatsappBot.I18n.Types (LanguageStrings, SupportedLanguage)
 import WhatsappBot.Tracker (TrackerDeps (..))
@@ -64,23 +66,26 @@ parseRideType t = case T.toLower (T.strip t) of
 -- the single enablement + priority source: membership is "is it offered",
 -- position is display priority (see 'WhatsappBot.Flow.Booking.rideTypeButtons').
 -- Unrecognized entries are silently dropped, not an error.
-mkMerchantCtx :: Text -> DMWC.MetaBotCfg -> MerchantCtx
-mkMerchantCtx pnId c =
+-- The phone country code / length come from the row's own columns (India
+-- defaults when unset), the rest from its bot_config JSON.
+mkMerchantCtx :: DMWC.MetaWebhookConfig -> MerchantCtx
+mkMerchantCtx row =
   MerchantCtx
     { merchantLabel = c.merchantLabel,
-      phoneNumberId = pnId,
+      phoneNumberId = row.phoneNumberId,
       rideTypesOrder = mapMaybe parseRideType c.rideTypesOrder,
       maxDirectButtons = c.maxDirectButtons,
-      flexiBaseFare = c.flexiBaseFare,
-      flexiPerKm = c.flexiPerKm,
       flexiServiceArea = c.flexiServiceArea,
       flexiServiceRadiusKm = c.flexiServiceRadiusKm,
       flexiRentalDistanceM = c.flexiRentalDistanceM,
       flexiRentalDurationS = c.flexiRentalDurationS,
       flexiIntroVideoUrl = c.flexiIntroVideoUrl,
       flexiSupportPhone = c.flexiSupportPhone,
-      nyTrackingUrl = c.nyTrackingUrl,
+      trackingUrl = fromMaybe "" c.trackingUrl,
       appDownloadUrl = c.appDownloadUrl,
+      favouritesEnabled = fromMaybe False c.favouritesEnabled,
+      phoneCountryCode = fromMaybe "+91" row.phoneCountryCode,
+      phoneNumberLength = row.phoneNumberLength,
       cancelTriggers = c.cancelTriggers,
       statusTriggers = c.statusTriggers,
       flexiQuotePollAttempts = c.flexiQuotePollAttempts,
@@ -91,6 +96,8 @@ mkMerchantCtx pnId c =
       driverPollIntervalMs = c.driverPollIntervalMs,
       driverPollNotifyEvery = c.driverPollNotifyEvery
     }
+  where
+    c = row.botConfig
 
 -- | Resolve the DB row's typed merchantId/merchantOperatingCityId to rider-app
 -- ids + MerchantCtx. These are stored directly on MetaWebhookConfig (not
@@ -102,7 +109,7 @@ resolveMerchant :: DMWC.MetaWebhookConfig -> Flow (Id DM.Merchant, Id DMOC.Merch
 resolveMerchant cfg = do
   merchant <- QMerchant.findById cfg.merchantId >>= fromMaybeM (MerchantDoesNotExist cfg.merchantId.getId)
   moc <- CQMOC.findById cfg.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound cfg.merchantOperatingCityId.getId)
-  pure (merchant.id, moc.id, mkMerchantCtx cfg.phoneNumberId cfg.botConfig)
+  pure (merchant.id, moc.id, mkMerchantCtx cfg)
 
 mkClock :: Clock Flow
 mkClock = Clock {now = getCurrentTime, sleepMs = \n -> threadDelay (n * 1000)}

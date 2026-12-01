@@ -19,7 +19,10 @@ module Domain.Action.Dashboard.Fleet.Registration
     FleetOwnerRegisterReq (..),
     FleetOwnerRegisterRes (..),
     fleetOwnerVerify,
-    FleetOwnerVerifyHandle (..),
+    FleetOwnerOtpKeys (..),
+    fleetOwnerOtpKeys,
+    storeFleetOwnerOtp,
+    normalizeCountryCode,
     FleetOwnerVerifyRes (..),
     fleetOwnerVerifyHandler,
     otpAttemptsKey,
@@ -46,12 +49,14 @@ import qualified "beckn-spec" Domain.Types.Invoice as BeckInvoice
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import Domain.Types.TransporterConfig (TransporterConfig (..))
 import Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (encrypt, getDbHash)
 import qualified Kernel.External.Types as KET
 import Kernel.Sms.Config
 import qualified Kernel.Storage.Hedis as Redis
+import qualified Kernel.Tools.Metrics.CoreMetrics.Types as Fields
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.City as City
 import qualified Kernel.Types.Beckn.Context as Context
@@ -62,6 +67,7 @@ import qualified Kernel.Utils.Predicates as P
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Kernel.Utils.Validation
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import SMS.OtpCountryRestriction (validateSmsOtpCountryCode)
 import qualified SharedLogic.Allocator.Jobs.AggregatedCommissionInvoiceCreation.AggregatedCommissionInvoiceCreation as AggCommSched
 import qualified SharedLogic.DriverFleetOperatorAssociation as SA
 import qualified SharedLogic.DriverOnboarding as DomainRC
@@ -76,6 +82,7 @@ import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.PersonExtra as QPExtra
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.SMS as Sms hiding (Success)
 
 ---------------------------------------------------------------------
@@ -286,6 +293,9 @@ fleetOwnerLogin req = do
     fleetOwnerInfo <- QFOI.findByPrimaryKey person.id >>= fromMaybeM (PersonNotFound person.id.getId)
     unless fleetOwnerInfo.enabled (throwError $ InvalidRequest "fleetOwner is not enabled")
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just req.city)
+  when (isNothing person.useFakeOtp) $ do
+    transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+    validateSmsOtpCountryCode transporterConfig.smsOtpAllowedCountryCodes countryCode
   let useFakeOtpM = (show <$> useFakeSms smsCfg) <|> person.useFakeOtp
   otp <- maybe generateOTPCode return useFakeOtpM
   whenNothing_ useFakeOtpM $ do
@@ -295,7 +305,7 @@ fleetOwnerLogin req = do
     withLogTag ("mobileNumber" <> req.mobileNumber) $
       do
         (mbSender, message, templateId, messageType) <-
-          MessageBuilder.buildSendOTPMessage merchantOpCityId $
+          MessageBuilder.buildSendOTPMessage merchantOpCityId person.language $
             MessageBuilder.BuildSendOTPMessageReq
               { otp = otpCode,
                 hash = otpHash
@@ -303,12 +313,32 @@ fleetOwnerLogin req = do
         let sender = fromMaybe smsCfg.sender mbSender
         Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq message phoneNumber sender templateId messageType)
           >>= Sms.checkSmsResult
-  let key = makeMobileNumberOtpKey mobileNumber
-  expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-  Redis.setExp key otp expTime
-  -- A freshly issued OTP gets a fresh attempt budget.
-  Redis.del $ otpAttemptsKey key
+  storeFleetOwnerOtp fleetOwnerOtpKeys countryCode mobileNumber otp
   pure Success
+
+data FleetOwnerOtpKeys = FleetOwnerOtpKeys
+  { mkMobileNumberOtpKey :: Text -> Text -> Text,
+    mkLegacyMobileNumberOtpKey :: Text -> Text
+  }
+
+fleetOwnerOtpKeys :: FleetOwnerOtpKeys
+fleetOwnerOtpKeys =
+  FleetOwnerOtpKeys
+    { mkMobileNumberOtpKey = makeMobileNumberOtpKey,
+      mkLegacyMobileNumberOtpKey = makeLegacyMobileNumberOtpKey
+    }
+
+storeFleetOwnerOtp :: FleetOwnerOtpKeys -> Text -> Text -> Text -> Flow ()
+storeFleetOwnerOtp otpKeys countryCode mobileNumber otp = do
+  let key = otpKeys.mkMobileNumberOtpKey countryCode mobileNumber
+      legacyKey = otpKeys.mkLegacyMobileNumberOtpKey mobileNumber
+  expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
+  allowLegacy <- asks (.allowLegacyFleetOtpKey)
+  void $ Redis.setExp key otp expTime
+  Redis.del $ otpAttemptsKey key
+  when allowLegacy $ do
+    void $ Redis.setExp legacyKey otp expTime
+    Redis.del $ otpAttemptsKey legacyKey
 
 buildFleetOwnerAuthReq ::
   Id DMerchant.Merchant ->
@@ -335,23 +365,27 @@ fleetOwnerVerify ::
   FleetOwnerLoginReq ->
   Flow APISuccess
 fleetOwnerVerify req = do
-  let h = FleetOwnerVerifyHandle {mkMobileNumberOtpKey = makeMobileNumberOtpKey}
-  fleetOwnerVerifyHandler h req
-
-newtype FleetOwnerVerifyHandle = FleetOwnerVerifyHandle
-  { mkMobileNumberOtpKey :: Text -> Text
-  }
+  fleetOwnerVerifyHandler fleetOwnerOtpKeys req
 
 fleetOwnerVerifyHandler ::
-  FleetOwnerVerifyHandle ->
+  FleetOwnerOtpKeys ->
   FleetOwnerLoginReq ->
   Flow APISuccess
-fleetOwnerVerifyHandler h req = do
+fleetOwnerVerifyHandler otpKeys req = do
   otp <- req.otp & fromMaybeM InvalidAuthData
-  let otpKey = h.mkMobileNumberOtpKey req.mobileNumber
+  let otpKey = otpKeys.mkMobileNumberOtpKey req.mobileCountryCode req.mobileNumber
+      legacyKey = otpKeys.mkLegacyMobileNumberOtpKey req.mobileNumber
       attemptsKey = otpAttemptsKey otpKey
+      burnOtp = do
+        Redis.del otpKey
+        Redis.del legacyKey
+        Redis.del attemptsKey
+        Redis.del $ otpAttemptsKey legacyKey
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-  storedOtp :: Text <- Redis.safeGet otpKey >>= fromMaybeM InvalidAuthData
+  storedOtp :: Text <-
+    Redis.safeGet otpKey >>= \case
+      Just stored -> pure stored
+      Nothing -> legacyStoredOtp legacyKey req
   -- Count the attempt with INCR rather than read-modify-write. INCR is atomic and returns the
   -- post-increment value, so a parallel burst of guesses observes distinct counts; a get-then-set
   -- counter loses updates under exactly the concurrency a brute-force attempt produces, which is
@@ -363,14 +397,29 @@ fleetOwnerVerifyHandler h req = do
   Redis.expire attemptsKey expTime
   when (attempts > maxOtpVerifyAttempts) $ do
     -- Budget exhausted: burn the OTP so it cannot be guessed by requesting a fresh window.
-    Redis.del otpKey
-    Redis.del attemptsKey
+    burnOtp
     throwError $ AuthBlocked "Too many incorrect OTP attempts. Please request a new OTP."
   unless (constantTimeEqText storedOtp otp) $ throwError InvalidAuthData
   -- OTP is single use: drop it so the same verified request cannot be replayed.
-  Redis.del otpKey
-  Redis.del attemptsKey
+  burnOtp
   pure Success
+
+legacyStoredOtp :: Text -> FleetOwnerLoginReq -> Flow Text
+legacyStoredOtp legacyKey req = do
+  allowLegacy <- asks (.allowLegacyFleetOtpKey)
+  unless allowLegacy $ throwError InvalidAuthData
+  storedOtp :: Text <- Redis.safeGet legacyKey >>= fromMaybeM InvalidAuthData
+  let merchantShortId = ShortId req.merchantId
+  merchant <- QMerchant.findByShortId merchantShortId >>= fromMaybeM (MerchantNotFound merchantShortId.getShortId)
+  mobileNumberHash <- getDbHash req.mobileNumber
+  persons <- QPExtra.findAllByMobileNumberAndMerchant mobileNumberHash merchant.id
+  let requestedCode = normalizeCountryCode req.mobileCountryCode
+      otherCodes = filter (/= requestedCode) $ map (normalizeCountryCode . fromMaybe "" . (.mobileCountryCode)) persons
+  unless (null otherCodes) $ do
+    logError $ "LegacyFleetOtpKeyRejected: mobile number is registered under other country codes " <> show otherCodes
+    throwError InvalidAuthData
+  logInfo $ "LegacyFleetOtpKeyUsed for country code " <> req.mobileCountryCode
+  pure storedOtp
 
 -- | Incorrect OTP submissions allowed per issued OTP before it is invalidated.
 maxOtpVerifyAttempts :: Integer
@@ -389,8 +438,14 @@ constantTimeEqText a b =
   T.length a == T.length b
     && foldl' (\acc (x, y) -> acc + fromEnum (x /= y)) (0 :: Int) (T.zip a b) == 0
 
-makeMobileNumberOtpKey :: Text -> Text
-makeMobileNumberOtpKey mobileNumber = "MobileNumberOtp:mobileNumber-" <> mobileNumber
+makeMobileNumberOtpKey :: Text -> Text -> Text
+makeMobileNumberOtpKey countryCode mobileNumber = "MobileNumberOtp:mobileNumber-" <> normalizeCountryCode countryCode <> "-" <> mobileNumber
+
+makeLegacyMobileNumberOtpKey :: Text -> Text
+makeLegacyMobileNumberOtpKey mobileNumber = "MobileNumberOtp:mobileNumber-" <> mobileNumber
+
+normalizeCountryCode :: Text -> Text
+normalizeCountryCode = T.dropWhile (== '+') . T.strip
 
 makeMobileNumberHitsCountKey :: Text -> Text
 makeMobileNumberHitsCountKey mobileNumber = "MobileNumberOtp:mobileNumberHits-" <> mobileNumber <> ":hitsCount"

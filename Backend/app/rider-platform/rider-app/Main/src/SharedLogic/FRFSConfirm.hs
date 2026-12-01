@@ -11,6 +11,7 @@ import qualified Data.List.NonEmpty as NonEmpty hiding (groupBy, map, nub, nubBy
 import qualified Domain.Types.FRFSQuote as DFRFSQuote
 import qualified Domain.Types.FRFSQuoteCategory as FRFSQuoteCategory
 import Domain.Types.FRFSQuoteCategoryType
+import qualified Domain.Types.FRFSSearch as Fields
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBooking as DFTB
 import qualified Domain.Types.FRFSTicketBookingPayment as DFRFSTicketBookingPayment
@@ -67,6 +68,7 @@ import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
 import qualified Storage.CachedQueries.Merchant as CQM
+import qualified Storage.CachedQueries.Merchant.MultiModalBus as Fields
 import Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.CachedQueries.Seat as QSeat
 import qualified Storage.CachedQueries.VehicleSeatLayoutMappingExtra as CQVehicleSeatLayoutMapping
@@ -82,6 +84,7 @@ import qualified Storage.Queries.Location as QLocation
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.RouteDetails as QRouteDetails
 import Tools.Error
+import qualified Tools.Fields as Fields
 import Tools.Maps as Maps
 import Tools.Metrics.BAPMetrics (HasBAPMetrics)
 import qualified Tools.Metrics.BAPMetrics as Metrics
@@ -349,10 +352,6 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                             Nothing -> logWarning $ "FRFSConfirm: could not resolve pass for overrideAppliedEntityId=" <> newEntityId <> " on reconfirm, skipping overlapping-booking cap"
                             Just (_, appliedPass) ->
                               FRFSPassOverride.checkOverlappingBookingLimit rider appliedPass (Id newEntityId) (maybe booking.id.getId (.getId) booking.parentBookingId) tripWindow
-                  void $ QFRFSTicketBooking.updateBookingAuthCodeById mBookAuthCode booking.id
-                  void $ QFRFSTicketBooking.updateQuoteBppItemIdRouteStationsAndServiceTierById quote.id quote.bppItemId quote.routeStationsJson mbNewServiceTierType booking.id
-                  void $ QFRFSTicketBooking.updateIsFareChangedById Nothing booking.id
-                  void $ QFRFSTicketBooking.updateTotalPriceById totalPrice booking.id
                   let mbPassOption = snd <$> mbResolved
                       resolvedType = DFRFSTicketBooking.PassOverride <$ mbPassOption
                       resolvedAmount = (.overriddenTotalPrice.amount) <$> mbPassOption
@@ -367,8 +366,13 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                         <> " previousPass="
                         <> show booking.overrideAppliedEntityId
                         <> " (no purchasedPassPaymentId supplied by an authoritative caller)"
-                  when (overrideType' /= booking.overrideType || overriddenAmount' /= booking.overriddenAmount || overrideAppliedEntityId' /= booking.overrideAppliedEntityId) $
-                    QFRFSTicketBooking.updatePassOverrideById overrideType' overriddenAmount' overrideAppliedEntityId' booking.id
+                  settleableAmount' <- FRFSPassOverride.settleableAmountFor overrideAppliedEntityId' quote.id totalPrice.amount
+                  void $ QFRFSTicketBooking.updateBookingAuthCodeById mBookAuthCode booking.id
+                  void $ QFRFSTicketBooking.updateQuoteBppItemIdRouteStationsAndServiceTierById quote.id quote.bppItemId quote.routeStationsJson mbNewServiceTierType booking.id
+                  void $ QFRFSTicketBooking.updateIsFareChangedById Nothing booking.id
+                  void $ QFRFSTicketBooking.updateTotalPriceById totalPrice booking.id
+                  when (overrideType' /= booking.overrideType || overriddenAmount' /= booking.overriddenAmount || overrideAppliedEntityId' /= booking.overrideAppliedEntityId || settleableAmount' /= booking.settleableAmount) $
+                    QFRFSTicketBooking.updatePassOverrideById overrideType' overriddenAmount' overrideAppliedEntityId' settleableAmount' booking.id
                   return $
                     booking
                       { DFRFSTicketBooking.quoteId = quote.id,
@@ -378,7 +382,8 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                         DFRFSTicketBooking.serviceTierType = mbNewServiceTierType,
                         DFRFSTicketBooking.overrideType = overrideType',
                         DFRFSTicketBooking.overriddenAmount = overriddenAmount',
-                        DFRFSTicketBooking.overrideAppliedEntityId = overrideAppliedEntityId'
+                        DFRFSTicketBooking.overrideAppliedEntityId = overrideAppliedEntityId',
+                        DFRFSTicketBooking.settleableAmount = settleableAmount'
                       }
                 else return booking
             pure (rider, updatedBooking)
@@ -407,6 +412,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
           mbPassSearch <- QFRFSSearch.findById passQuote.searchId
           unless (FRFSPassOverride.passOfferAllowed integratedBppConfig (mbPassSearch >>= (.enforceFRFSPass))) $
             throwError (InvalidRequest $ "Passes are not offered on this search, purchasedPassPaymentId=" <> paymentId.getId)
+          adultBaseUnitPrice <- maybe adultUnitPriceForOverride (.price) . find (\category -> category.category == ADULT) <$> QFRFSQuoteCategory.findAllByQuoteId passQuote.id
           resolved <-
             FRFSPassOverride.resolvePassOverride
               integratedBppConfig
@@ -414,6 +420,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
               vehicleType
               bookingStartTime
               mbServiceTierType
+              adultBaseUnitPrice
               adultUnitPriceForOverride
               (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems)
               (\applicablePasses -> FRFSUtils.passLegStops integratedBppConfig applicablePasses passQuote.fromStationCode passQuote.toStationCode)
@@ -497,6 +504,10 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
           bookingOverrideType = if isReschedule then mbOldBooking >>= (.overrideType) else DFRFSTicketBooking.PassOverride <$ mbPassOption
           bookingOverriddenAmount = if isReschedule then mbOldBooking >>= (.overriddenAmount) else (.overriddenTotalPrice.amount) <$> mbPassOption
           bookingOverrideAppliedEntityId = if isReschedule then mbOldBooking >>= (.overrideAppliedEntityId) else (.purchasedPassPaymentId.getId) <$> mbPassOption
+      bookingSettleableAmount <-
+        if isReschedule
+          then pure (mbOldBooking >>= (.settleableAmount))
+          else FRFSPassOverride.settleableAmountFor bookingOverrideAppliedEntityId id fareParameters.totalPrice.amount
 
       let booking =
             DFRFSTicketBooking.FRFSTicketBooking
@@ -504,6 +515,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                 overrideType = bookingOverrideType,
                 overriddenAmount = bookingOverriddenAmount,
                 overrideAppliedEntityId = bookingOverrideAppliedEntityId,
+                settleableAmount = bookingSettleableAmount,
                 bppOrderId = Nothing,
                 bppPaymentId = Nothing,
                 quoteId = id,
@@ -558,6 +570,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                 isSpotBooking = isSpotBooking',
                 vehicleNumber = FRFSUtils.vehicleNumberForServiceTier mbServiceTierType isSpotBookingPath (quote'.vehicleNumber <|> mbVehicleNumber),
                 vehicleTripId = Nothing,
+                rideId = Nothing,
                 sharedCabNoShows = 0,
                 waybillNo = firstTripId <&> (fst . JourneyUtils.getWaybillNoAndTripNoFromTripId),
                 parentBookingId = (.oldBookingId) <$> mbRescheduleCtx,

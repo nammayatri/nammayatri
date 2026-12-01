@@ -21,12 +21,14 @@ import API.Types.UI.SubscriptionTransaction
 import qualified Data.Map as M
 import Data.Time hiding (getCurrentTime)
 import qualified Domain.Action.Dashboard.Common as DCommon
+import qualified Domain.Types.Booking as Fields
 import Domain.Types.DriverWallet
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
 import Domain.Types.Person
 import qualified Domain.Types.Plan as DP
 import qualified Domain.Types.SubscriptionPurchase as DSP
+import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleVariant as Vehicle
 import EulerHS.Prelude hiding (id)
 import Kernel.Types.Common
@@ -42,6 +44,7 @@ import qualified Storage.Queries.BookingExtra as QBookingE
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.SubscriptionPurchaseExtra as QSPE
 import qualified Storage.Queries.Vehicle as QVehicle
+import qualified Tools.Fields as Fields
 
 getSubscriptionTransactions ::
   (BeamFlow m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
@@ -82,29 +85,24 @@ getSubscriptionTransactions (mbDriverId, _, merchantOperatingCityId) mbFrom mbLi
   case mbAccount of
     Nothing -> pure (emptyResponse currentBalance)
     Just acc -> do
-      let referenceTypes = [prepaidRideDebitReferenceType, subscriptionCreditReferenceType, expiryCreditTransferReferenceType]
-      entries <-
-        findByAccountWithFilters
-          acc.id
-          (Just fromDate)
-          (Just toDate)
-          mbMinAmount
-          mbMaxAmount
-          mbStatus
-          (Just referenceTypes)
-      let downSorted = sortOn (Down . (.timestamp)) entries
-          upSorted = sortOn (.timestamp) entries
+      accountEntries <- filter entryMovedMoney <$> getEntriesByAccount acc.id
+      let referenceTypes = [prepaidRideDebitReferenceType, subscriptionCreditReferenceType, expiryCreditTransferReferenceType, prepaidCancellationDebitReferenceType]
+          entries = filter (matchesFilters referenceTypes fromDate toDate) accountEntries
+          downSorted = sortOn (Down . effectiveAt) entries
           rideEntries = filter (\e -> e.referenceType == prepaidRideDebitReferenceType) entries
           planEntries = filter (\e -> e.referenceType == subscriptionCreditReferenceType) entries
           expiryEntries = filter (\e -> e.referenceType == expiryCreditTransferReferenceType) entries
+          cancellationEntries = filter (\e -> e.referenceType == prepaidCancellationDebitReferenceType) entries
           paged = take limit . drop offset $ downSorted
           rideEarning = sum $ map (.amount) rideEntries
           planPurchased = sum $ map (.amount) planEntries
           expiryDeduction = sum $ map (.amount) expiryEntries
-          startingBalance = computeStartingBalance acc.id upSorted
-          finalBalance = computeFinalBalance acc.id upSorted
+          cancellationDeduction = sum $ map (.amount) cancellationEntries
+          balanceMoves = sortOn fst $ mapMaybe (\e -> (effectiveAt e,) <$> balancesOf acc.id e) accountEntries
+          startingBalance = computeStartingBalance fromDate balanceMoves
+          finalBalance = computeFinalBalance toDate startingBalance balanceMoves
       -- Enrich ride entries with booking locations
-      let bookingIds = mapMaybe (\e -> if e.referenceType == prepaidRideDebitReferenceType then Just (Id e.referenceId) else Nothing) paged
+      let bookingIds = mapMaybe (\e -> if isBookingEntry e then Just (Id e.referenceId) else Nothing) paged
       bookings <- if null bookingIds then pure [] else QBookingE.findByIds bookingIds
       let bookingMap = M.fromList $ map (\b -> (b.id, (b.fromLocation, b.toLocation))) bookings
       entities <- forM paged $ \entry -> do
@@ -113,9 +111,10 @@ getSubscriptionTransactions (mbDriverId, _, merchantOperatingCityId) mbFrom mbLi
               | entry.referenceType == prepaidRideDebitReferenceType -> pure RIDE
               | entry.referenceType == subscriptionCreditReferenceType -> pure PLAN_PURCHASE
               | entry.referenceType == expiryCreditTransferReferenceType -> pure SUBSCRIPTION_EXPIRY
+              | entry.referenceType == prepaidCancellationDebitReferenceType -> pure CANCELLATION_CHARGE
               | otherwise -> throwError $ InternalError $ "Unknown reference type: " <> show entry.referenceType
         let (fromLocation, toLocation) =
-              if entry.referenceType == prepaidRideDebitReferenceType
+              if isBookingEntry entry
                 then case M.lookup (Id entry.referenceId) bookingMap of
                   Just (fromLoc, toLoc) -> (Just fromLoc, toLoc)
                   Nothing -> (Nothing, Nothing)
@@ -129,7 +128,7 @@ getSubscriptionTransactions (mbDriverId, _, merchantOperatingCityId) mbFrom mbLi
               status = entry.status,
               fromLocation,
               toLocation,
-              createdAt = entry.timestamp,
+              createdAt = effectiveAt entry,
               updatedAt = entry.updatedAt
             }
       pure
@@ -140,10 +139,11 @@ getSubscriptionTransactions (mbDriverId, _, merchantOperatingCityId) mbFrom mbLi
             rideEarning,
             planPurchased,
             expiryDeduction,
+            cancellationDeduction,
             entities
           }
   where
-    maxLimit = 10
+    maxLimit = 500
     emptyResponse currentBalance =
       SubscriptionTransactionResponse
         { startingBalance = 0,
@@ -152,19 +152,40 @@ getSubscriptionTransactions (mbDriverId, _, merchantOperatingCityId) mbFrom mbLi
           rideEarning = 0,
           planPurchased = 0,
           expiryDeduction = 0,
+          cancellationDeduction = 0,
           entities = []
         }
-    computeStartingBalance accountId entries =
-      case entries of
-        [] -> 0
-        (firstEntry : _) ->
-          if firstEntry.fromAccountId == accountId
-            then fromMaybe 0 firstEntry.fromStartingBalance
-            else fromMaybe 0 firstEntry.toStartingBalance
-    computeFinalBalance accountId entries =
-      case reverse entries of
-        [] -> 0
-        (lastEntry : _) ->
-          if lastEntry.fromAccountId == accountId
-            then fromMaybe 0 lastEntry.fromEndingBalance
-            else fromMaybe 0 lastEntry.toEndingBalance
+    isBookingEntry :: LedgerEntry -> Bool
+    isBookingEntry entry = entry.referenceType `elem` [prepaidRideDebitReferenceType, prepaidCancellationDebitReferenceType]
+
+    effectiveAt :: LedgerEntry -> UTCTime
+    effectiveAt entry = fromMaybe entry.timestamp entry.settledAt
+
+    matchesFilters :: [Text] -> UTCTime -> UTCTime -> LedgerEntry -> Bool
+    matchesFilters referenceTypes rangeStart rangeEnd entry =
+      and
+        [ entry.referenceType `elem` referenceTypes,
+          effectiveAt entry >= rangeStart,
+          effectiveAt entry <= rangeEnd,
+          maybe True (\minAmt -> entry.amount >= minAmt) mbMinAmount,
+          maybe True (\maxAmt -> entry.amount <= maxAmt) mbMaxAmount,
+          maybe True (\st -> entry.status == st) mbStatus
+        ]
+
+    balancesOf :: Id Account -> LedgerEntry -> Maybe (HighPrecMoney, HighPrecMoney)
+    balancesOf accountId entry
+      | entry.fromAccountId == accountId = (,) <$> entry.fromStartingBalance <*> entry.fromEndingBalance
+      | otherwise = (,) <$> entry.toStartingBalance <*> entry.toEndingBalance
+
+    computeStartingBalance :: UTCTime -> [(UTCTime, (HighPrecMoney, HighPrecMoney))] -> HighPrecMoney
+    computeStartingBalance rangeStart moves =
+      case (reverse (filter ((< rangeStart) . fst) moves), filter ((>= rangeStart) . fst) moves) of
+        ((_, (_, closing)) : _, _) -> closing
+        ([], (_, (opening, _)) : _) -> opening
+        _ -> 0
+
+    computeFinalBalance :: UTCTime -> HighPrecMoney -> [(UTCTime, (HighPrecMoney, HighPrecMoney))] -> HighPrecMoney
+    computeFinalBalance rangeEnd openingBalance moves =
+      case reverse (filter ((<= rangeEnd) . fst) moves) of
+        (_, (_, closing)) : _ -> closing
+        [] -> openingBalance

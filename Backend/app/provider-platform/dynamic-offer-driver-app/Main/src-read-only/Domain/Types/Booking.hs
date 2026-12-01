@@ -3,6 +3,8 @@
 
 module Domain.Types.Booking where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax
+import qualified BecknV2.OnDemand.Settlement
 import Data.Aeson
 import qualified Domain.Types.AddOnConfig
 import qualified Domain.Types.Common
@@ -40,7 +42,8 @@ data Booking = Booking
     billingCategory :: SharedLogic.Type.BillingCategory,
     bookingDeposit :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     businessEmailDomain :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    cancellationCommission :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    cancellationDuesCommission :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    cancellationDuesCommissionTaxBreakup :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxBreakup,
     coinsRewardedOnGoldTierRide :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     commission :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     configInExperimentVersions :: [Lib.Yudhishthira.Types.ConfigVersionMap],
@@ -71,6 +74,7 @@ data Booking = Booking
     id :: Kernel.Types.Id.Id Domain.Types.Booking.Booking,
     initiatedAs :: Kernel.Prelude.Maybe Domain.Types.Trip.TripParty,
     insuredAmount :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    integratedBppConfigId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     isAirConditioned :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isAutoAccepted :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isDashboardRequest :: Kernel.Prelude.Bool,
@@ -83,16 +87,21 @@ data Booking = Booking
     ledgerWriteMode :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     maxEstimatedDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
+    numberOfCabinBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    numberOfCheckInBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     numberOfLuggages :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    numberOfPassengers :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     numberShareConsent :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     parcelQuantity :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     parcelType :: Kernel.Prelude.Maybe Domain.Types.ParcelType.ParcelType,
     paymentCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     paymentChargeBearer :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    paymentChargeDetails :: Kernel.Prelude.Maybe BecknV2.OnDemand.Settlement.PaymentChargeDetails,
     paymentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     paymentInstrument :: Kernel.Prelude.Maybe Domain.Types.Extra.MerchantPaymentMethod.PaymentInstrument,
     paymentMethodId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantPaymentMethod.MerchantPaymentMethod),
     paymentMode :: Kernel.Prelude.Maybe Domain.Types.Extra.MerchantPaymentMethod.PaymentMode,
+    paymentStatus :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     paymentUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     pickupGateId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     preferenceMatchScore :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -102,9 +111,11 @@ data Booking = Booking
     receiverDetails :: Kernel.Prelude.Maybe Domain.Types.DeliveryPersonDetails.DeliveryPersonDetails,
     reconciliationStatus :: Kernel.Prelude.Maybe Data.Aeson.Value,
     returnTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    riderCallIdentity :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     riderId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.RiderDetails.RiderDetails),
     riderName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     roundTrip :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    routeCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     searchTryId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.SearchTry.SearchTry),
     senderDetails :: Kernel.Prelude.Maybe Domain.Types.DeliveryPersonDetails.DeliveryPersonDetails,
     specialLocationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -114,6 +125,7 @@ data Booking = Booking
     status :: Domain.Types.Booking.BookingStatus,
     stopLocationId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Location.Location),
     stops :: [Domain.Types.Location.Location],
+    taxRates :: Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.DriverTaxRates,
     toLocGeohash :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     toLocation :: Kernel.Prelude.Maybe Domain.Types.Location.Location,
     tollCharges :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
@@ -121,6 +133,7 @@ data Booking = Booking
     tollNames :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     transactionId :: Kernel.Prelude.Text,
     tripCategory :: Domain.Types.Common.TripCategory,
+    tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     updatedAt :: Kernel.Prelude.UTCTime,
     vehicleServiceTier :: Domain.Types.Common.ServiceTierType,
     vehicleServiceTierAirConditioned :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -129,9 +142,18 @@ data Booking = Booking
   }
   deriving (Generic, Show, FromJSON, ToJSON)
 
-data BookingStatus = NEW | TRIP_ASSIGNED | COMPLETED | CANCELLED | REALLOCATED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data BookingStatus
+  = NEW
+  | TRIP_ASSIGNED
+  | COMPLETED
+  | CANCELLED
+  | REALLOCATED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data BookingType = SpecialZoneBooking | NormalBooking deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data BookingType
+  = SpecialZoneBooking
+  | NormalBooking
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''BookingStatus)
 

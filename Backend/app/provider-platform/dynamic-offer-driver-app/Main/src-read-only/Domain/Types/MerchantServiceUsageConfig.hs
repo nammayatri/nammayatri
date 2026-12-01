@@ -44,6 +44,7 @@ data MerchantServiceUsageConfigD (s :: UsageSafety) = MerchantServiceUsageConfig
     faceMatchService :: Kernel.External.Verification.Types.VerificationService,
     faceVerificationService :: Kernel.External.Verification.Types.VerificationService,
     getBankAccount :: Kernel.External.Payment.Types.PaymentService,
+    getDashboardRoutes :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.MapsService,
     getDistances :: Kernel.External.Maps.Types.MapsService,
     getDistancesForCancelRide :: Kernel.External.Maps.Types.MapsService,
     getDistancesForScheduledRides :: Kernel.External.Maps.Types.MapsService,
@@ -92,9 +93,9 @@ data ProviderLookUpKey
   | BUS
   | TRAIN
   | FLIGHT
-  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+  deriving (Eq, (Ord), (Show), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema))
 
-type MerchantServiceUsageConfig = MerchantServiceUsageConfigD 'Safe
+type MerchantServiceUsageConfig = MerchantServiceUsageConfigD ('Safe)
 
 instance FromJSON (MerchantServiceUsageConfigD 'Unsafe)
 

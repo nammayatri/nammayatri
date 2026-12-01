@@ -34,6 +34,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantServiceConfig as DEMSC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.ScheduledPayoutConfig as DSPC
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification.FCM.Types as FCM
@@ -46,6 +47,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Lib.Finance.Balance (withOwnerLockOrSkip)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Payment.Domain.Action as DPayment
@@ -54,16 +56,16 @@ import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
 import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as PR
 import qualified Lib.Payment.Payout.Bulk.Cycle as Bulk
+import qualified Lib.Payment.Payout.Bulk.Transaction as BulkTransaction
 import Lib.Payment.Payout.Bulk.Types (BulkFinalOutcome (..), finalStatusOf)
 import qualified Lib.Payment.Payout.Bulk.Types as Bulk
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
-import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPR
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobInWithCheck)
 import SharedLogic.Allocator
-import SharedLogic.Finance.Wallet (makeWalletRunningBalanceLockKey)
 import SharedLogic.Finance.WalletPayout (PayoutContext (..), PayoutPrefetch (..), WalletPayoutFlow, WalletPayoutParams (..), initiateWalletPayoutWith, runWalletPayout, runWalletPayoutWith)
+import qualified SharedLogic.Finance.WalletPayout as Fields
 import SharedLogic.Payout.Bulk.Claim (beneficiaryBankOf, claimBeneficiary)
 import SharedLogic.Payout.Bulk.Eligibility (BulkCandidate, usableBankDetails)
 import Storage.Beam.SchedulerJob ()
@@ -71,6 +73,7 @@ import Storage.ConfigPilot.Config.ScheduledPayoutConfig (ScheduledPayoutConfigDi
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverBankAccount as QDBA
 import qualified Storage.Queries.Person as QPerson
+import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify
 import qualified Tools.Payout as TPayout
 
@@ -297,12 +300,12 @@ settleBulkItemWith sendPush merchantOpCityId order mbRequest outcome
     callHdfcPayoutServiceAction _orderId _driverId _payoutConfig = do
       case outcome of
         BulkPaid mbSettlementRef refType mbSettleStatus mbCode mbNote ->
-          QPayoutOrder.updateBulkSettled Payout.SUCCESS mbSettleStatus (mbSettlementRef <|> order.settlementRef) (Just refType) mbCode mbNote order.id
+          BulkTransaction.updateBulkOrderOutcome Payout.SUCCESS mbSettleStatus (mbSettlementRef <|> order.settlementRef) (Just refType) mbCode mbNote order
         BulkRejected mbCode detail mbSettleStatus mbRef -> do
           let (newRef, newRefType) = case mbRef of
                 Just (ref, refType) -> (Just ref, Just refType)
                 Nothing -> (order.settlementRef, order.settlementRefType)
-          QPayoutOrder.updateBulkSettled Payout.FAILURE mbSettleStatus newRef newRefType mbCode detail order.id
+          BulkTransaction.updateBulkOrderOutcome Payout.FAILURE mbSettleStatus newRef newRefType mbCode detail order
       pure (status, order.orderId)
 
     -- Called inside the wallet lock right after the ledger step, so the flag proves the settle ran.
@@ -341,7 +344,7 @@ rerunWalletLedgerStep ::
   m ()
 rerunWalletLedgerStep merchantOpCityId merchantId personId request amount status afterLedger = do
   settleRan <- liftIO (newIORef False)
-  Redis.withWaitAndLockRedisWithTimeout (makeWalletRunningBalanceLockKey personId) 10 10 50000 $ do
+  withOwnerLockOrSkip personId $ do
     person <- QPerson.findById (Id personId) >>= fromMaybeM (PersonNotFound personId)
     transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId)
     UIPayout.settleDriverWalletPayoutLedgerFor (Id merchantOpCityId) merchantId person transporterConfig request amount status
@@ -367,12 +370,14 @@ notifyBulkPayoutOutcome ::
 notifyBulkPayoutOutcome person order kind mbFailureDetail =
   when (person.role `notElem` [DP.FLEET_OWNER, DP.FLEET_BUSINESS]) $ do
     let amount = order.amount.amount
-        (notificationTitle, notificationMessage, notificationType) = case kind of
+        (pushKey, defaultTitle, defaultMessage, notificationType) = case kind of
           BulkPushPaid ->
-            ("Payout Complete", "Your payout of Rs." <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
+            (DriverPush_Payout_Completed, "Payout Complete", "Your payout of Rs." <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
           BulkPushFailed ->
-            ( "Payout Failed",
+            ( maybe DriverPush_Payout_Failed (const DriverPush_Payout_FailedWithDetail) mbFailureDetail,
+              "Payout Failed",
               "Your payout of Rs." <> show amount <> " has failed" <> maybe "" (": " <>) mbFailureDetail <> ". Please retry or contact support.",
               FCM.PAYOUT_FAILED
             )
-    Notify.sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing notificationType notificationTitle notificationMessage person person.deviceToken
+    content <- Notify.buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language pushKey [("amount", show amount), ("failureDetail", fromMaybe "" mbFailureDetail)] (defaultTitle, defaultMessage)
+    Notify.sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing notificationType content person person.deviceToken

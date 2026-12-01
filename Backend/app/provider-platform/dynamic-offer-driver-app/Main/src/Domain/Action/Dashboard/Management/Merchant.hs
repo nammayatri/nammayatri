@@ -12,6 +12,7 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 {-# OPTIONS_GHC -Wno-deprecations #-}
+{-# OPTIONS_GHC -Wwarn=x-partial #-}
 
 module Domain.Action.Dashboard.Management.Merchant
   ( postMerchantServiceConfigMapsUpdate,
@@ -23,6 +24,9 @@ module Domain.Action.Dashboard.Management.Merchant
     postMerchantCloudCityUpdate,
     getMerchantConfigFareBreakup,
     postMerchantConfigFareBreakupUpdate,
+    getMerchantConfigWalletItemGroups,
+    postMerchantConfigWalletItemGroupsUpdate,
+    postMerchantConfigDriverWalletAccountClassUpdate,
     getMerchantServiceUsageConfig,
     postMerchantServiceConfigSmsUpdate,
     postMerchantServiceUsageConfigSmsUpdate,
@@ -46,6 +50,8 @@ module Domain.Action.Dashboard.Management.Merchant
     getMerchantToll,
     getMerchantConfigCommon,
     postMerchantConfigCommonUpdate,
+    getMerchantConfigCalling,
+    postMerchantConfigCallingUpdate,
     getMerchantConfigDriverPool,
     postMerchantConfigDriverPoolUpdate,
     postMerchantConfigDriverPoolCreate,
@@ -97,6 +103,10 @@ where
 
 import qualified API.Types.ProviderPlatform.Fleet.Endpoints.Onboarding
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as Common
+-- Aliased HMS, not HM: this module already binds HM to Data.Aeson.KeyMap (line above the
+-- ByteString imports), and cassava's NamedRecord is a Data.HashMap.Strict map.
+
+import qualified BecknV2.OnDemand.FareBreakup.SubItems as SubItems
 import Control.Applicative
 import qualified "lib-dashboard" Dashboard.Common.Merchant as DCM
 import qualified Data.Aeson as A
@@ -106,8 +116,6 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Csv
 import Data.Default.Class (def)
--- Aliased HMS, not HM: this module already binds HM to Data.Aeson.KeyMap (line above the
--- ByteString imports), and cassava's NamedRecord is a Data.HashMap.Strict map.
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.List as DL
 import qualified Data.List.NonEmpty as NE
@@ -119,6 +127,7 @@ import Data.Text.Encoding.Error (lenientDecode)
 import Data.Time (DayOfWeek (..))
 import qualified Data.Vector as V
 import qualified Domain.Action.UI.MerchantServiceConfig as DMSC
+import qualified Domain.Action.UI.Ride as DRideUI
 import Domain.Action.UI.Ride.EndRide.Internal (setDriverFeeCalcJobCache)
 import qualified Domain.Action.UI.Ride.EndRide.RecomputeDecision as RD
 import Domain.Types
@@ -142,6 +151,7 @@ import qualified Domain.Types.Geometry as DGEO
 import qualified Domain.Types.GoHomeConfig as DGoHomeConfig
 import qualified Domain.Types.LeaderBoardConfigs as DLC
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.Merchant as DMerchant (MerchantD (..))
 import qualified Domain.Types.MerchantMessage as DMM
 import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -185,7 +195,7 @@ import Kernel.Types.Id
 import Kernel.Types.Registry (SimpleLookupRequest (..), lookupRequestToRedisKey)
 import qualified Kernel.Types.Registry.Subscriber as BecknSub
 import Kernel.Types.TimeBound as TB
-import Kernel.Types.Value (MandatoryValue, OptionalValue)
+import Kernel.Types.Value (MandatoryValue (..), OptionalValue (..))
 import Kernel.Utils.Common
 import Kernel.Utils.Geometry
 import qualified Kernel.Utils.Registry as Registry
@@ -193,8 +203,13 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimit)
 import Kernel.Utils.Validation
 import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified Lib.Finance.AccountConfig as FinanceAccountConfig
 import qualified Lib.Finance.Domain.Types.Account as FAccount
+import Lib.Finance.Domain.Types.Extra.FinanceAccountConfig (CutoffSpec (..))
+import qualified Lib.Finance.Domain.Types.FinanceAccountConfig as DFAC
 import qualified Lib.Finance.Reconciliation.Job
+import qualified Lib.Finance.Reconciliation.Types as Fields
+import qualified Lib.Finance.Storage.Queries.FinanceAccountConfig as QFAC
 import qualified Lib.GateInfo.Geometry as GGeom
 import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Queries.SpecialLocation as QSL
@@ -202,6 +217,7 @@ import qualified Lib.Queries.SpecialLocationGeom as QSLG
 import qualified Lib.Scheduler.JobStorageType.DB.Queries as QDBJ
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.Scheduler.Types (AnyJob (..))
+import qualified Lib.Scheduler.Types as Fields
 import qualified Lib.Types.GateInfo as D
 import qualified Lib.Types.SpecialLocation as DSL
 import qualified Lib.Types.SpecialLocation as SL
@@ -211,7 +227,8 @@ import qualified MerchantDocuments.Domain.Action.UI.MerchantDocument as SMD
 import qualified MerchantDocuments.Domain.Types.MerchantDocument as DMD
 import qualified Registry.Beckn.Interface as RegistryIF
 import qualified Registry.Beckn.Interface.Types as RegistryT
-import SharedLogic.Allocator (AggregatedCommissionInvoiceCreationJobData, AllocatorJobType (..), BadDebtCalculationJobData, CalculateDriverFeesJobData, CongestionChargeCalculationRequestJobData, DriverReferralPayoutJobData, IffcoTokioInsuranceJobData, MigratePendingDuesToWalletJobData (..), RetryAutopayCollectionJobData, ScheduledBatchPayoutJobData, SendLegalPolicyNotificationJobData (..), SupplyDemandRequestJobData)
+import SharedLogic.Allocator (AggregatedCommissionInvoiceCreationJobData, AllocatorJobType (..), BadDebtCalculationJobData, CalculateDriverFeesJobData, CongestionChargeCalculationRequestJobData, DriverReferralPayoutJobData, IffcoTokioInsuranceJobData, MaterialiseSharedRunsJobData (..), MigratePendingDuesToWalletJobData (..), RetryAutopayCollectionJobData, ScheduledBatchPayoutJobData, SendLegalPolicyNotificationJobData (..), SupplyDemandRequestJobData)
+import qualified SharedLogic.Allocator as Fields
 import SharedLogic.Allocator.Jobs.FarePolicy.DeleteUnreferencedFarePolicies (scheduleDeleteUnreferencedFarePolicies)
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.DriverPool.Config as DriverPool
 import qualified SharedLogic.Allocator.Jobs.Wallet.MigratePendingDues as WalletDuesMigration
@@ -313,40 +330,33 @@ postMerchantUpdate merchantShortId opCity req = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let updMerchant =
-        merchant{DM.name = fromMaybe merchant.name req.name,
-                 DM.description = req.description <|> merchant.description,
-                 DM.enabled = fromMaybe merchant.enabled req.enabled
+        merchant{DMerchant.name = fromMaybe merchant.name req.name,
+                 DMerchant.description = req.description <|> merchant.description,
+                 DMerchant.enabled = fromMaybe merchant.enabled req.enabled
                 }
   now <- getCurrentTime
 
-  mbAllExophones <- forM req.exoPhones $ \exophones -> do
-    allExophones <- CQExophone.findAllExophones
-    let alreadyUsedPhones = getAllPhones $ filter (\exophone -> exophone.merchantOperatingCityId /= merchantOpCityId) allExophones
-    let reqPhones = getAllPhones $ toList exophones
-    let busyPhones = filter (`elem` alreadyUsedPhones) reqPhones
-    unless (null busyPhones) $ do
-      throwError $ InvalidRequest $ "Next phones are already in use: " <> show busyPhones
-    pure allExophones
+  mbAllExophones <- forM req.exoPhones $ const CQExophone.findAllExophones
 
   _ <- CQM.update updMerchant
-  whenJust req.exoPhones \exophones -> do
+  mbNewExophones <- forM req.exoPhones $ \exophones -> do
     CQExophone.deleteByMerchantOpCityId merchantOpCityId
-    forM_ exophones $ \exophoneReq -> do
+    forM (toList exophones) $ \exophoneReq -> do
       exophone <- buildExophone merchant.id merchantOpCityId now exophoneReq
       CQExophone.create exophone
+      pure exophone
   whenJust req.fcmConfig $
     \fcmConfig -> CQTC.updateFCMConfig merchantOpCityId fcmConfig.fcmUrl fcmConfig.fcmServiceAccount
 
   CQM.clearCache updMerchant
-  whenJust mbAllExophones $ \allExophones -> do
-    let oldExophones = filter (\exophone -> exophone.merchantOperatingCityId == merchantOpCityId) allExophones
-    CQExophone.clearCache merchantOpCityId oldExophones
+  let oldExophones = maybe [] (filter (\exophone -> exophone.merchantOperatingCityId == merchantOpCityId)) mbAllExophones
+  let newExophones = fromMaybe [] mbNewExophones
+  unless (null oldExophones && null newExophones) $
+    CQExophone.clearCache merchantOpCityId (oldExophones <> newExophones)
   whenJust req.fcmConfig $ \_ -> CQTC.clearCache merchantOpCityId
   whenJust req.fcmConfig $ \_ -> invalidateConfigInMem LYT.TransporterConfig
   logTagInfo "dashboard -> postMerchantUpdate : " (show merchant.id)
   return $ mkMerchantUpdateRes updMerchant
-  where
-    getAllPhones es = (es <&> (.primaryPhone)) <> (es <&> (.backupPhone))
 
 buildExophone :: MonadGuid m => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> UTCTime -> Common.ExophoneReq -> m DExophone.Exophone
 buildExophone merchantId merchantOpCityId now req = do
@@ -476,50 +486,50 @@ postMerchantConfigCommonUpdate merchantShortId opCity req = do
       Nothing -> pure Nothing
       Just stagesJson -> either (throwError . InvalidRequest) (pure . Just) (SRV.parseVisibilityStagesJson stagesJson)
   let updConfig =
-        config{pickupLocThreshold = mkDistanceField config.pickupLocThreshold req.pickupLocThresholdWithUnit req.pickupLocThreshold,
-               dropLocThreshold = mkDistanceField config.dropLocThreshold req.dropLocThresholdWithUnit req.dropLocThreshold,
-               rideTimeEstimatedThreshold = maybe config.rideTimeEstimatedThreshold (.value) req.rideTimeEstimatedThreshold,
-               defaultPopupDelay = maybe config.defaultPopupDelay (.value) req.defaultPopupDelay,
-               popupDelayToAddAsPenalty = maybe config.popupDelayToAddAsPenalty (.value) req.popupDelayToAddAsPenalty,
-               thresholdCancellationScore = maybe config.thresholdCancellationScore (.value) req.thresholdCancellationScore,
-               minRidesForCancellationScore = maybe config.minRidesForCancellationScore (.value) req.minRidesForCancellationScore,
-               negativeFareAdjustmentCongestionThreshold = maybe config.negativeFareAdjustmentCongestionThreshold (.value) req.negativeFareAdjustmentCongestionThreshold,
-               negativeFareAdjustmentMinDistanceMeters = maybe config.negativeFareAdjustmentMinDistanceMeters (.value) req.negativeFareAdjustmentMinDistanceMeters,
-               negativeFareAdjustmentMaxAmount = maybe config.negativeFareAdjustmentMaxAmount (.value) req.negativeFareAdjustmentMaxAmount,
-               mediaFileUrlPattern = maybe config.mediaFileUrlPattern (.value) req.mediaFileUrlPattern,
-               mediaFileSizeUpperLimit = maybe config.mediaFileSizeUpperLimit (.value) req.mediaFileSizeUpperLimit,
-               onboardingTryLimit = maybe config.onboardingTryLimit (.value) req.onboardingTryLimit,
-               onboardingRetryTimeInHours = maybe config.onboardingRetryTimeInHours (.value) req.onboardingRetryTimeInHours,
-               checkImageExtractionForDashboard = maybe config.checkImageExtractionForDashboard (.value) req.checkImageExtractionForDashboard,
-               searchRepeatLimit = maybe config.searchRepeatLimit (.value) req.searchRepeatLimit,
-               driverPaymentCycleBuffer = maybe config.driverPaymentCycleBuffer (.value) req.driverPaymentCycleBuffer,
-               driverPaymentCycleDuration = maybe config.driverPaymentCycleDuration (.value) req.driverPaymentCycleDuration,
-               driverPaymentCycleStartTime = maybe config.driverPaymentCycleStartTime (.value) req.driverPaymentCycleStartTime,
-               driverPaymentReminderInterval = maybe config.driverPaymentReminderInterval (.value) req.driverPaymentReminderInterval,
-               timeDiffFromUtc = maybe config.timeDiffFromUtc (.value) req.timeDiffFromUtc,
-               driverAutoPayNotificationTime = maybe config.driverAutoPayNotificationTime (.value) req.driverAutoPayNotificationTime,
-               driverAutoPayExecutionTime = maybe config.driverAutoPayExecutionTime (.value) req.driverAutoPayExecutionTime,
-               driverFeeMandateNotificationBatchSize = maybe config.driverFeeMandateNotificationBatchSize (.value) req.driverFeeMandateNotificationBatchSize,
-               driverFeeMandateExecutionBatchSize = maybe config.driverFeeMandateExecutionBatchSize (.value) req.driverFeeMandateExecutionBatchSize,
-               mandateNotificationRescheduleInterval = maybe config.mandateNotificationRescheduleInterval (.value) req.mandateNotificationRescheduleInterval,
-               mandateExecutionRescheduleInterval = maybe config.mandateExecutionRescheduleInterval (.value) req.mandateExecutionRescheduleInterval,
-               driverFeeCalculationTime = maybe config.driverFeeCalculationTime (.value) req.driverFeeCalculationTime,
-               driverFeeCalculatorBatchSize = maybe config.driverFeeCalculatorBatchSize (.value) req.driverFeeCalculatorBatchSize,
-               driverFeeCalculatorBatchGap = maybe config.driverFeeCalculatorBatchGap (.value) req.driverFeeCalculatorBatchGap,
-               orderAndNotificationStatusCheckTime = fromMaybe config.orderAndNotificationStatusCheckTime (req.orderAndNotificationStatusCheckTime >>= (.value)),
-               orderAndNotificationStatusCheckTimeLimit = fromMaybe config.orderAndNotificationStatusCheckTimeLimit (req.orderAndNotificationStatusCheckTimeLimit >>= (.value)),
-               snapToRoadConfidenceThreshold = maybe config.snapToRoadConfidenceThreshold (.value) req.snapToRoadConfidenceThreshold,
-               useWithSnapToRoadFallback = maybe config.useWithSnapToRoadFallback (.value) req.useWithSnapToRoadFallback,
-               graceTimeForScheduledRidePickup = maybe config.graceTimeForScheduledRidePickup (.value) req.graceTimeForScheduledRidePickup,
-               scheduleRideBufferTime = maybe config.scheduleRideBufferTime (.value) req.scheduleRideBufferTime,
-               scheduledRideJobRescheduleTime = maybe config.scheduledRideJobRescheduleTime (.value) req.scheduledRideJobRescheduleTime,
-               scheduledRideSearchRepeatLimit = maybe config.scheduledRideSearchRepeatLimit (.value) req.scheduledRideSearchRepeatLimit,
-               enableScheduleReallocation = maybe config.enableScheduleReallocation (.value) req.enableScheduleReallocation,
-               disableListScheduledBookingAPI = maybe config.disableListScheduledBookingAPI (.value) req.disableListScheduledBookingAPI,
-               driverCoolOffPeriod = maybe config.driverCoolOffPeriod (.value) req.driverCoolOffPeriod,
-               manualTollChargeConfig = maybe config.manualTollChargeConfig (fmap mkManualTollChargeConfig . (.value)) req.manualTollChargeConfig,
-               rideEvidenceConfig = maybe config.rideEvidenceConfig (fmap mkRideEvidenceConfig . (.value)) req.rideEvidenceConfig,
-               scheduledRideConfig =
+        config{DTC.pickupLocThreshold = mkDistanceField config.pickupLocThreshold req.pickupLocThresholdWithUnit req.pickupLocThreshold,
+               DTC.dropLocThreshold = mkDistanceField config.dropLocThreshold req.dropLocThresholdWithUnit req.dropLocThreshold,
+               DTC.rideTimeEstimatedThreshold = maybe config.rideTimeEstimatedThreshold (.value) req.rideTimeEstimatedThreshold,
+               DTC.defaultPopupDelay = maybe config.defaultPopupDelay (.value) req.defaultPopupDelay,
+               DTC.popupDelayToAddAsPenalty = maybe config.popupDelayToAddAsPenalty (.value) req.popupDelayToAddAsPenalty,
+               DTC.thresholdCancellationScore = maybe config.thresholdCancellationScore (.value) req.thresholdCancellationScore,
+               DTC.minRidesForCancellationScore = maybe config.minRidesForCancellationScore (.value) req.minRidesForCancellationScore,
+               DTC.negativeFareAdjustmentCongestionThreshold = maybe config.negativeFareAdjustmentCongestionThreshold (.value) req.negativeFareAdjustmentCongestionThreshold,
+               DTC.negativeFareAdjustmentMinDistanceMeters = maybe config.negativeFareAdjustmentMinDistanceMeters (.value) req.negativeFareAdjustmentMinDistanceMeters,
+               DTC.negativeFareAdjustmentMaxAmount = maybe config.negativeFareAdjustmentMaxAmount (.value) req.negativeFareAdjustmentMaxAmount,
+               DTC.mediaFileUrlPattern = maybe config.mediaFileUrlPattern (.value) req.mediaFileUrlPattern,
+               DTC.mediaFileSizeUpperLimit = maybe config.mediaFileSizeUpperLimit (.value) req.mediaFileSizeUpperLimit,
+               DTC.onboardingTryLimit = maybe config.onboardingTryLimit (.value) req.onboardingTryLimit,
+               DTC.onboardingRetryTimeInHours = maybe config.onboardingRetryTimeInHours (.value) req.onboardingRetryTimeInHours,
+               DTC.checkImageExtractionForDashboard = maybe config.checkImageExtractionForDashboard (.value) req.checkImageExtractionForDashboard,
+               DTC.searchRepeatLimit = maybe config.searchRepeatLimit (.value) req.searchRepeatLimit,
+               DTC.driverPaymentCycleBuffer = maybe config.driverPaymentCycleBuffer (.value) req.driverPaymentCycleBuffer,
+               DTC.driverPaymentCycleDuration = maybe config.driverPaymentCycleDuration (.value) req.driverPaymentCycleDuration,
+               DTC.driverPaymentCycleStartTime = maybe config.driverPaymentCycleStartTime (.value) req.driverPaymentCycleStartTime,
+               DTC.driverPaymentReminderInterval = maybe config.driverPaymentReminderInterval (.value) req.driverPaymentReminderInterval,
+               DTC.timeDiffFromUtc = maybe config.timeDiffFromUtc (.value) req.timeDiffFromUtc,
+               DTC.driverAutoPayNotificationTime = maybe config.driverAutoPayNotificationTime (.value) req.driverAutoPayNotificationTime,
+               DTC.driverAutoPayExecutionTime = maybe config.driverAutoPayExecutionTime (.value) req.driverAutoPayExecutionTime,
+               DTC.driverFeeMandateNotificationBatchSize = maybe config.driverFeeMandateNotificationBatchSize (.value) req.driverFeeMandateNotificationBatchSize,
+               DTC.driverFeeMandateExecutionBatchSize = maybe config.driverFeeMandateExecutionBatchSize (.value) req.driverFeeMandateExecutionBatchSize,
+               DTC.mandateNotificationRescheduleInterval = maybe config.mandateNotificationRescheduleInterval (.value) req.mandateNotificationRescheduleInterval,
+               DTC.mandateExecutionRescheduleInterval = maybe config.mandateExecutionRescheduleInterval (.value) req.mandateExecutionRescheduleInterval,
+               DTC.driverFeeCalculationTime = maybe config.driverFeeCalculationTime (.value) req.driverFeeCalculationTime,
+               DTC.driverFeeCalculatorBatchSize = maybe config.driverFeeCalculatorBatchSize (.value) req.driverFeeCalculatorBatchSize,
+               DTC.driverFeeCalculatorBatchGap = maybe config.driverFeeCalculatorBatchGap (.value) req.driverFeeCalculatorBatchGap,
+               DTC.orderAndNotificationStatusCheckTime = fromMaybe config.orderAndNotificationStatusCheckTime (req.orderAndNotificationStatusCheckTime >>= (.value)),
+               DTC.orderAndNotificationStatusCheckTimeLimit = fromMaybe config.orderAndNotificationStatusCheckTimeLimit (req.orderAndNotificationStatusCheckTimeLimit >>= (.value)),
+               DTC.snapToRoadConfidenceThreshold = maybe config.snapToRoadConfidenceThreshold (.value) req.snapToRoadConfidenceThreshold,
+               DTC.useWithSnapToRoadFallback = maybe config.useWithSnapToRoadFallback (.value) req.useWithSnapToRoadFallback,
+               DTC.graceTimeForScheduledRidePickup = maybe config.graceTimeForScheduledRidePickup (.value) req.graceTimeForScheduledRidePickup,
+               DTC.scheduleRideBufferTime = maybe config.scheduleRideBufferTime (.value) req.scheduleRideBufferTime,
+               DTC.scheduledRideJobRescheduleTime = maybe config.scheduledRideJobRescheduleTime (.value) req.scheduledRideJobRescheduleTime,
+               DTC.scheduledRideSearchRepeatLimit = maybe config.scheduledRideSearchRepeatLimit (.value) req.scheduledRideSearchRepeatLimit,
+               DTC.enableScheduleReallocation = maybe config.enableScheduleReallocation (.value) req.enableScheduleReallocation,
+               DTC.disableListScheduledBookingAPI = maybe config.disableListScheduledBookingAPI (.value) req.disableListScheduledBookingAPI,
+               DTC.driverCoolOffPeriod = maybe config.driverCoolOffPeriod (.value) req.driverCoolOffPeriod,
+               DTC.manualTollChargeConfig = maybe config.manualTollChargeConfig (fmap mkManualTollChargeConfig . (.value)) req.manualTollChargeConfig,
+               DTC.rideEvidenceConfig = maybe config.rideEvidenceConfig (fmap mkRideEvidenceConfig . (.value)) req.rideEvidenceConfig,
+               DTC.scheduledRideConfig =
                  DTC.ScheduledRideConfig
                    { maxHoldsPerDriver = maybe config.scheduledRideConfig.maxHoldsPerDriver (.value) req.maxScheduledHoldsPerDriver,
                      avgSpeedKmph = maybe config.scheduledRideConfig.avgSpeedKmph (.value) req.scheduledRideAvgSpeedKmph,
@@ -552,6 +562,34 @@ postMerchantConfigCommonUpdate merchantShortId opCity req = do
   CQTC.clearCache merchantOpCityId
   invalidateConfigInMem LYT.TransporterConfig
   logTagInfo "dashboard -> postMerchantConfigCommonUpdate : " (show merchant.id)
+  pure Success
+
+getMerchantConfigCalling :: ShortId DM.Merchant -> Context.City -> Flow Common.CallingConfigRes
+getMerchantConfigCalling merchantShortId opCity = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  config <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  callingOption <- DRideUI.effectiveCallingOption config
+  let mode = case callingOption of
+        DTC.ForceDirectCall -> Common.FORCED_DIRECT_CALLING
+        DTC.DirectCall -> Common.DIRECT_CALLING_WITH_CONSENT
+        DTC.DualCall -> Common.DIRECT_CALLING_WITH_CONSENT
+        DTC.AnonymousCall -> Common.CLOUD_CALLING
+  pure Common.CallingConfigRes {mode, callingMode = config.callingMode}
+
+postMerchantConfigCallingUpdate :: ShortId DM.Merchant -> Context.City -> Common.UpdateCallingConfigReq -> Flow APISuccess
+postMerchantConfigCallingUpdate merchantShortId opCity req = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  _ <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  let (callingOption, legacyOption, legacyForceDirect) = case req.mode of
+        Common.CLOUD_CALLING -> (DTC.AnonymousCall, DTC.AnonymousCall, False)
+        Common.DIRECT_CALLING_WITH_CONSENT -> (DTC.DirectCall, DTC.DirectCall, False)
+        Common.FORCED_DIRECT_CALLING -> (DTC.ForceDirectCall, DTC.DirectCall, True)
+  QTC.updateCallingMode (Just (show callingOption)) (Just legacyOption) (Just legacyForceDirect) merchantOpCityId
+  CQTC.clearCache merchantOpCityId
+  invalidateConfigInMem LYT.TransporterConfig
+  logTagInfo "dashboard -> postMerchantConfigCallingUpdate : " (show merchantOpCityId <> " mode: " <> show req.mode)
   pure Success
 
 getMerchantConfigSpecialLocationList :: ShortId DM.Merchant -> Context.City -> Maybe Int -> Maybe Int -> Maybe SL.SpecialLocationType -> Maybe [SL.SpecialLocationType] -> Flow [QSL.SpecialLocationFull]
@@ -675,6 +713,14 @@ postMerchantSchedulerTrigger merchantShortId opCity req = do
               createJobIn @_ @'SendLegalPolicyNotification (Just jobData.merchantId) (Just jobData.merchantOperatingCityId) diffTimeS (jobData :: SendLegalPolicyNotificationJobData)
               pure Success
             Nothing -> throwError $ InternalError "invalid job data"
+        -- the shared-run engine's daily clock for one city; it re-arms itself, so this is fired once per city
+        Just Common.MaterialiseSharedRunsTrigger -> do
+          let jobData' = decodeFromText jobDataRaw :: Maybe MaterialiseSharedRunsJobData
+          case jobData' of
+            Just jobData -> do
+              createJobIn @_ @'MaterialiseSharedRuns (Just jobData.merchantId) (Just jobData.merchantOperatingCityId) diffTimeS (jobData :: MaterialiseSharedRunsJobData)
+              pure Success
+            Nothing -> throwError $ InternalError "invalid job data"
         _ -> throwError $ InternalError "invalid job name"
 
 postMerchantSchedulerRevive :: ShortId DM.Merchant -> Context.City -> Common.ReviveSchedulerJobsReq -> Flow Common.ReviveSchedulerJobsRes
@@ -769,20 +815,20 @@ postMerchantConfigDriverPoolUpdate merchantShortId opCity reqTripDistanceValue r
   let serviceTier = DVeh.castVariantToServiceTier <$> mbVariant
   config <- getOneConfig (DriverPoolConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, tripDistance = Just tripDistance, area = Just area, vehicleVariant = serviceTier, tripCategory = Just tripCategory}) (Just (maybeToList <$> CQDPC.findByMerchantOpCityIdAndTripDistanceAndAreaAndDVeh merchantOpCityId tripDistance serviceTier tripCategory area (Just []) Nothing)) >>= fromMaybeM (DriverPoolConfigDoesNotExist merchantOpCityId.getId tripDistance)
   let updConfig =
-        config{minRadiusOfSearch = mkDistanceField config.minRadiusOfSearch req.minRadiusOfSearchWithUnit req.minRadiusOfSearch,
-               maxRadiusOfSearch = mkDistanceField config.maxRadiusOfSearch req.maxRadiusOfSearchWithUnit req.maxRadiusOfSearch,
-               driverPositionInfoExpiry = maybe config.driverPositionInfoExpiry (.value) req.driverPositionInfoExpiry,
-               actualDistanceThreshold = mkOptionalDistanceField config.actualDistanceThreshold req.actualDistanceThresholdWithUnit req.actualDistanceThreshold,
-               actualDistanceThresholdOnRide = mkOptionalDistanceField config.actualDistanceThresholdOnRide req.actualDistanceThresholdOnRideWithUnit req.actualDistanceThresholdOnRide,
-               maxDriverQuotesRequired = maybe config.maxDriverQuotesRequired (.value) req.maxDriverQuotesRequired,
-               driverQuoteLimit = maybe config.driverQuoteLimit (.value) req.driverQuoteLimit,
-               driverRequestCountLimit = maybe config.driverRequestCountLimit (.value) req.driverRequestCountLimit,
-               driverBatchSize = maybe config.driverBatchSize (.value) req.driverBatchSize,
-               maxNumberOfBatches = maybe config.maxNumberOfBatches (.value) req.maxNumberOfBatches,
-               maxParallelSearchRequests = maybe config.maxParallelSearchRequests (.value) req.maxParallelSearchRequests,
-               maxParallelSearchRequestsOnRide = maybe config.maxParallelSearchRequestsOnRide (.value) req.maxParallelSearchRequestsOnRide,
-               singleBatchProcessTime = maybe config.singleBatchProcessTime (.value) req.singleBatchProcessTime,
-               distanceBasedBatchSplit = maybe config.distanceBasedBatchSplit (map castBatchSplitByPickupDistance . (.value)) req.distanceBasedBatchSplit
+        config{DDPC.minRadiusOfSearch = mkDistanceField config.minRadiusOfSearch req.minRadiusOfSearchWithUnit req.minRadiusOfSearch,
+               DDPC.maxRadiusOfSearch = mkDistanceField config.maxRadiusOfSearch req.maxRadiusOfSearchWithUnit req.maxRadiusOfSearch,
+               DDPC.driverPositionInfoExpiry = maybe config.driverPositionInfoExpiry (.value) req.driverPositionInfoExpiry,
+               DDPC.actualDistanceThreshold = mkOptionalDistanceField config.actualDistanceThreshold req.actualDistanceThresholdWithUnit req.actualDistanceThreshold,
+               DDPC.actualDistanceThresholdOnRide = mkOptionalDistanceField config.actualDistanceThresholdOnRide req.actualDistanceThresholdOnRideWithUnit req.actualDistanceThresholdOnRide,
+               DDPC.maxDriverQuotesRequired = maybe config.maxDriverQuotesRequired (.value) req.maxDriverQuotesRequired,
+               DDPC.driverQuoteLimit = maybe config.driverQuoteLimit (.value) req.driverQuoteLimit,
+               DDPC.driverRequestCountLimit = maybe config.driverRequestCountLimit (.value) req.driverRequestCountLimit,
+               DDPC.driverBatchSize = maybe config.driverBatchSize (.value) req.driverBatchSize,
+               DDPC.maxNumberOfBatches = maybe config.maxNumberOfBatches (.value) req.maxNumberOfBatches,
+               DDPC.maxParallelSearchRequests = maybe config.maxParallelSearchRequests (.value) req.maxParallelSearchRequests,
+               DDPC.maxParallelSearchRequestsOnRide = maybe config.maxParallelSearchRequestsOnRide (.value) req.maxParallelSearchRequestsOnRide,
+               DDPC.singleBatchProcessTime = maybe config.singleBatchProcessTime (.value) req.singleBatchProcessTime,
+               DDPC.distanceBasedBatchSplit = maybe config.distanceBasedBatchSplit (map castBatchSplitByPickupDistance . (.value)) req.distanceBasedBatchSplit
               }
   _ <- CQDPC.update updConfig
   CQDPC.clearCache merchantOpCityId
@@ -1151,20 +1197,20 @@ postMerchantConfigDriverIntelligentPoolUpdate merchantShortId opCity req = do
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   config <- CDIPC.findByMerchantOpCityId merchantOpCityId Nothing >>= fromMaybeM (DriverIntelligentPoolConfigNotFound merchantOpCityId.getId)
   let updConfig =
-        config{availabilityTimeWeightage = maybe config.availabilityTimeWeightage (.value) req.availabilityTimeWeightage,
-               availabilityTimeWindowOption = fromMaybe config.availabilityTimeWindowOption req.availabilityTimeWindowOption,
-               acceptanceRatioWeightage = maybe config.acceptanceRatioWeightage (.value) req.acceptanceRatioWeightage,
-               acceptanceRatioWindowOption = fromMaybe config.acceptanceRatioWindowOption req.acceptanceRatioWindowOption,
-               cancellationRatioWeightage = maybe config.cancellationRatioWeightage (.value) req.cancellationRatioWeightage,
-               cancellationAndRideFrequencyRatioWindowOption = fromMaybe config.cancellationAndRideFrequencyRatioWindowOption req.cancellationAndRideFrequencyRatioWindowOption,
-               minQuotesToQualifyForIntelligentPool = maybe config.minQuotesToQualifyForIntelligentPool (.value) req.minQuotesToQualifyForIntelligentPool,
-               minQuotesToQualifyForIntelligentPoolWindowOption = fromMaybe config.minQuotesToQualifyForIntelligentPoolWindowOption req.minQuotesToQualifyForIntelligentPoolWindowOption,
-               intelligentPoolPercentage = maybe config.intelligentPoolPercentage (.value) req.intelligentPoolPercentage,
-               speedNormalizer = maybe config.speedNormalizer (.value) req.speedNormalizer,
-               driverSpeedWeightage = maybe config.driverSpeedWeightage (.value) req.driverSpeedWeightage,
-               minLocationUpdates = maybe config.minLocationUpdates (.value) req.minLocationUpdates,
-               locationUpdateSampleTime = maybe config.locationUpdateSampleTime (.value) req.locationUpdateSampleTime,
-               defaultDriverSpeed = maybe config.defaultDriverSpeed (.value) req.defaultDriverSpeed
+        config{DDIPC.availabilityTimeWeightage = maybe config.availabilityTimeWeightage (.value) req.availabilityTimeWeightage,
+               DDIPC.availabilityTimeWindowOption = fromMaybe config.availabilityTimeWindowOption req.availabilityTimeWindowOption,
+               DDIPC.acceptanceRatioWeightage = maybe config.acceptanceRatioWeightage (.value) req.acceptanceRatioWeightage,
+               DDIPC.acceptanceRatioWindowOption = fromMaybe config.acceptanceRatioWindowOption req.acceptanceRatioWindowOption,
+               DDIPC.cancellationRatioWeightage = maybe config.cancellationRatioWeightage (.value) req.cancellationRatioWeightage,
+               DDIPC.cancellationAndRideFrequencyRatioWindowOption = fromMaybe config.cancellationAndRideFrequencyRatioWindowOption req.cancellationAndRideFrequencyRatioWindowOption,
+               DDIPC.minQuotesToQualifyForIntelligentPool = maybe config.minQuotesToQualifyForIntelligentPool (.value) req.minQuotesToQualifyForIntelligentPool,
+               DDIPC.minQuotesToQualifyForIntelligentPoolWindowOption = fromMaybe config.minQuotesToQualifyForIntelligentPoolWindowOption req.minQuotesToQualifyForIntelligentPoolWindowOption,
+               DDIPC.intelligentPoolPercentage = maybe config.intelligentPoolPercentage (.value) req.intelligentPoolPercentage,
+               DDIPC.speedNormalizer = maybe config.speedNormalizer (.value) req.speedNormalizer,
+               DDIPC.driverSpeedWeightage = maybe config.driverSpeedWeightage (.value) req.driverSpeedWeightage,
+               DDIPC.minLocationUpdates = maybe config.minLocationUpdates (.value) req.minLocationUpdates,
+               DDIPC.locationUpdateSampleTime = maybe config.locationUpdateSampleTime (.value) req.locationUpdateSampleTime,
+               DDIPC.defaultDriverSpeed = maybe config.defaultDriverSpeed (.value) req.defaultDriverSpeed
               }
   _ <- CQDIPC.update updConfig
   CQDIPC.clearCache merchantOpCityId
@@ -1303,13 +1349,13 @@ postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity reqDocumentTyp
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
   let updConfig =
-        config{checkExtraction = maybe config.checkExtraction (.value) req.checkExtraction,
-               checkExpiry = maybe config.checkExpiry (.value) req.checkExpiry,
-               supportedVehicleClasses = maybe config.supportedVehicleClasses castSupportedVehicleClasses req.supportedVehicleClasses,
-               vehicleClassCheckType = maybe config.vehicleClassCheckType (castVehicleClassCheckType . (.value)) req.vehicleClassCheckType,
-               rcNumberPrefixList = maybe config.rcNumberPrefixList (.value) req.rcNumberPrefixList,
-               maxRetryCount = maybe config.maxRetryCount (.value) req.maxRetryCount,
-               documentFlowGrouping = maybe config.documentFlowGrouping (Just . castDocumentFlowGroupingFromReq . (.value)) req.documentFlowGrouping
+        config{DVC.checkExtraction = maybe config.checkExtraction (.value) req.checkExtraction,
+               DVC.checkExpiry = maybe config.checkExpiry (.value) req.checkExpiry,
+               DVC.supportedVehicleClasses = maybe config.supportedVehicleClasses castSupportedVehicleClasses req.supportedVehicleClasses,
+               DVC.vehicleClassCheckType = maybe config.vehicleClassCheckType (castVehicleClassCheckType . (.value)) req.vehicleClassCheckType,
+               DVC.rcNumberPrefixList = maybe config.rcNumberPrefixList (.value) req.rcNumberPrefixList,
+               DVC.maxRetryCount = maybe config.maxRetryCount (.value) req.maxRetryCount,
+               DVC.documentFlowGrouping = maybe config.documentFlowGrouping (Just . castDocumentFlowGroupingFromReq . (.value)) req.documentFlowGrouping
               }
   _ <- CQDVC.update updConfig
   CQDVC.clearCache merchantOpCityId
@@ -1442,7 +1488,8 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
   now <- getCurrentTime
   pure
     DVC.DocumentVerificationConfig
-      { merchantId = merchantId,
+      { aiImageVerificationEnabled = Nothing,
+        merchantId = merchantId,
         merchantOperatingCityId = merchantOpCityId,
         vehicleClassCheckType = castVehicleClassCheckType vehicleClassCheckType,
         supportedVehicleClasses = castSupportedVehicleClasses supportedVehicleClasses,
@@ -1467,6 +1514,9 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
         documentCategory = castDocumentCategory <$> documentCategory,
         documentFlowGrouping = Just $ maybe DVC.STANDARD castDocumentFlowGroupingFromReq documentFlowGrouping,
         allowLicenseTransfer = Just False,
+        forceImageVerification = Just False,
+        failedAttemptLimit = Nothing,
+        failedAttemptWindowSeconds = Nothing,
         rolesAllowedToUploadDocument = Nothing,
         isApprovalSupported = Nothing,
         isReminderSupported = Nothing,
@@ -1569,14 +1619,14 @@ postMerchantServiceUsageConfigMapsUpdate merchantShortId opCity req = do
     getOneConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
       >>= fromMaybeM (MerchantServiceUsageConfigNotFound merchantOpCityId.getId)
   let updMerchantServiceUsageConfig =
-        merchantServiceUsageConfig{getDistances = fromMaybe merchantServiceUsageConfig.getDistances req.getDistances,
-                                   getEstimatedPickupDistances = fromMaybe merchantServiceUsageConfig.getEstimatedPickupDistances req.getEstimatedPickupDistances,
-                                   getRoutes = fromMaybe merchantServiceUsageConfig.getRoutes req.getRoutes,
-                                   snapToRoad = fromMaybe merchantServiceUsageConfig.snapToRoad req.snapToRoad,
-                                   getPlaceName = fromMaybe merchantServiceUsageConfig.getPlaceName req.getPlaceName,
-                                   getPlaceDetails = fromMaybe merchantServiceUsageConfig.getPlaceDetails req.getPlaceDetails,
-                                   autoComplete = fromMaybe merchantServiceUsageConfig.autoComplete req.autoComplete,
-                                   getEstimatedPickupDistancesFallback = fromMaybe merchantServiceUsageConfig.getEstimatedPickupDistancesFallback (Just <$> req.getEstimatedPickupDistancesFallback)
+        merchantServiceUsageConfig{DMSUC.getDistances = fromMaybe merchantServiceUsageConfig.getDistances req.getDistances,
+                                   DMSUC.getEstimatedPickupDistances = fromMaybe merchantServiceUsageConfig.getEstimatedPickupDistances req.getEstimatedPickupDistances,
+                                   DMSUC.getRoutes = fromMaybe merchantServiceUsageConfig.getRoutes req.getRoutes,
+                                   DMSUC.snapToRoad = fromMaybe merchantServiceUsageConfig.snapToRoad req.snapToRoad,
+                                   DMSUC.getPlaceName = fromMaybe merchantServiceUsageConfig.getPlaceName req.getPlaceName,
+                                   DMSUC.getPlaceDetails = fromMaybe merchantServiceUsageConfig.getPlaceDetails req.getPlaceDetails,
+                                   DMSUC.autoComplete = fromMaybe merchantServiceUsageConfig.autoComplete req.autoComplete,
+                                   DMSUC.getEstimatedPickupDistancesFallback = fromMaybe merchantServiceUsageConfig.getEstimatedPickupDistancesFallback (Just <$> req.getEstimatedPickupDistancesFallback)
                                   }
   _ <- CQMSUC.updateMerchantServiceUsageConfig updMerchantServiceUsageConfig
   CQMSUC.clearCache merchantOpCityId
@@ -1604,7 +1654,7 @@ postMerchantServiceUsageConfigSmsUpdate merchantShortId opCity req = do
     getOneConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
       >>= fromMaybeM (MerchantServiceUsageConfigNotFound merchantOpCityId.getId)
   let updMerchantServiceUsageConfig =
-        merchantServiceUsageConfig{smsProvidersPriorityList = req.smsProvidersPriorityList
+        merchantServiceUsageConfig{DMSUC.smsProvidersPriorityList = req.smsProvidersPriorityList
                                   }
   _ <- CQMSUC.updateMerchantServiceUsageConfig updMerchantServiceUsageConfig
   CQMSUC.clearCache merchantOpCityId
@@ -1880,11 +1930,11 @@ data FarePolicyCSVRow = FarePolicyCSVRow
     returnFee :: Text,
     boothCharges :: Text,
     schedulingCharge :: Text,
-    vatChargeConfig :: Text,
     commissionChargeConfig :: Text,
-    tollTaxCharge :: Text,
     negotiationFareMinTolerancePct :: Text,
-    negotiationFareMaxTolerancePct :: Text
+    negotiationFareMaxTolerancePct :: Text,
+    platformFeeSlabSetId :: Text,
+    luggageFitEnabled :: Text
   }
   deriving (Show)
 
@@ -1998,11 +2048,11 @@ instance ToNamedRecord FarePolicyCSVRow where
           "return_fee" .= returnFee,
           "booth_charges" .= boothCharges,
           "scheduling_charge" .= schedulingCharge,
-          "vat_charge_config" .= vatChargeConfig,
           "commission_charge_config" .= commissionChargeConfig,
-          "toll_tax_charge_config" .= tollTaxCharge,
           "negotiation_fare_min_tolerance_pct" .= negotiationFareMinTolerancePct,
-          "negotiation_fare_max_tolerance_pct" .= negotiationFareMaxTolerancePct
+          "negotiation_fare_max_tolerance_pct" .= negotiationFareMaxTolerancePct,
+          "platform_fee_slab_set_id" .= platformFeeSlabSetId,
+          "luggage_fit_enabled" .= luggageFitEnabled
         ]
     where
       sanitizeNamedField (columnName, value) =
@@ -2112,11 +2162,11 @@ farePolicyCSVHeader =
       "return_fee",
       "booth_charges",
       "scheduling_charge",
-      "vat_charge_config",
       "commission_charge_config",
-      "toll_tax_charge_config",
       "negotiation_fare_min_tolerance_pct",
-      "negotiation_fare_max_tolerance_pct"
+      "negotiation_fare_max_tolerance_pct",
+      "platform_fee_slab_set_id",
+      "luggage_fit_enabled"
     ]
 
 instance FromNamedRecord FarePolicyCSVRow where
@@ -2231,12 +2281,12 @@ instance FromNamedRecord FarePolicyCSVRow where
           <*> r .: "booth_charges"
           -- optional column: old fare-policy CSV templates don't have it
           <*> (r .: "scheduling_charge" <|> pure "")
-          <*> r .: "vat_charge_config"
           <*> r .: "commission_charge_config"
-          <*> r .: "toll_tax_charge_config"
           -- optional columns: old fare-policy CSV templates don't have them
           <*> (r .: "negotiation_fare_min_tolerance_pct" <|> pure "")
           <*> (r .: "negotiation_fare_max_tolerance_pct" <|> pure "")
+          <*> (r .: "platform_fee_slab_set_id" <|> pure "")
+          <*> (r .: "luggage_fit_enabled" <|> pure "")
 
 -- | Total UTF-8 decode. TEnc.decodeUtf8 is partial and throws UnicodeException; the CSV paths
 -- must not fail on a byte sequence Postgres happened to accept.
@@ -2670,9 +2720,7 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
 
           -- JSON encode complex fields
           conditionalChargesJson = if null farePolicy.conditionalCharges then "" else TEnc.decodeUtf8 $ LBS.toStrict $ A.encode farePolicy.conditionalCharges
-          vatChargeJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode) farePolicy.vatChargeConfig
           commissionChargeJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode) farePolicy.commissionChargeConfig
-          tollTaxChargeJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode) farePolicy.tollTaxChargeConfig
           fareRecomputeCapConfigJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode) farePolicy.fareRecomputeCapConfig
           returnFeeVal = maybe "" showT farePolicy.returnFee
           boothChargesVal = maybe "" showT farePolicy.boothCharges
@@ -2905,11 +2953,11 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
                     returnFee = returnFeeVal,
                     boothCharges = boothChargesVal,
                     schedulingCharge = schedulingChargeVal,
-                    vatChargeConfig = vatChargeJson,
                     commissionChargeConfig = commissionChargeJson,
-                    tollTaxCharge = tollTaxChargeJson,
                     negotiationFareMinTolerancePct = maybe "" showT farePolicy.negotiationFareMinTolerancePct,
-                    negotiationFareMaxTolerancePct = maybe "" showT farePolicy.negotiationFareMaxTolerancePct
+                    negotiationFareMaxTolerancePct = maybe "" showT farePolicy.negotiationFareMaxTolerancePct,
+                    platformFeeSlabSetId = fromMaybe "" farePolicy.platformFeeSlabSetId,
+                    luggageFitEnabled = maybe "" showT farePolicy.luggageFitEnabled
                   }
        in map buildRow [0 .. numRows - 1]
 
@@ -3027,13 +3075,14 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
             "Invalid pricing slabs, rides on such a fare policy could not be ended: "
               <> show pricingSlabIssues
       let boundedAlreadyDeletedMap = Map.empty :: Map.Map Text Bool
-      (farePolicyErrors, _) <-
-        foldlM (processFarePolicyGroup merchantOpCity allCityFareProducts) ([], boundedAlreadyDeletedMap) groups
+      (farePolicyErrors, farePolicyWarnings, _) <-
+        foldlM (processFarePolicyGroup merchantOpCity allCityFareProducts) ([], [], boundedAlreadyDeletedMap) groups
           `finally` CQFProduct.clearCacheById merchantOpCity.id
       return $
         Common.UpsertFarePolicyResp
           { unprocessedFarePolicies = farePolicyErrors,
-            success = "Fare Policies updated successfully"
+            success = "Fare Policies updated successfully",
+            warnings = if null farePolicyWarnings then Nothing else Just farePolicyWarnings
           }
   case result of
     Right res -> do
@@ -3089,12 +3138,13 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
       where
         fst7 (dr, c, t, tr, a, tb, ss, en, _) = (dr, c, t, tr, a, tb, ss, en)
 
-    processFarePolicyGroup :: DMOC.MerchantOperatingCity -> [DFareProduct.FareProduct] -> ([Text], Map.Map Text Bool) -> [((Maybe Bool, Maybe Bool), Context.City, ServiceTierType, TripCategory, SL.Area, TimeBound, DFareProduct.SearchSource, Bool, FarePolicy.FarePolicy)] -> Flow ([Text], Map.Map Text Bool)
+    -- Errors are groups that were not saved; warnings are groups that were saved anyway.
+    processFarePolicyGroup :: DMOC.MerchantOperatingCity -> [DFareProduct.FareProduct] -> ([Text], [Text], Map.Map Text Bool) -> [((Maybe Bool, Maybe Bool), Context.City, ServiceTierType, TripCategory, SL.Area, TimeBound, DFareProduct.SearchSource, Bool, FarePolicy.FarePolicy)] -> Flow ([Text], [Text], Map.Map Text Bool)
     processFarePolicyGroup _ _ _ [] = throwError $ InvalidRequest "Empty Fare Policy Group"
-    processFarePolicyGroup merchantOpCity allCityFareProducts (errors, boundedAlreadyDeletedMap) (x : xs) = do
+    processFarePolicyGroup merchantOpCity allCityFareProducts (errors, groupWarnings, boundedAlreadyDeletedMap) (x : xs) = do
       let ((disableRecompute, disableDownwardRecompute), city, vehicleServiceTier, tripCategory, area, timeBounds, searchSource, enabled', firstFarePolicy) = x
       if city /= opCity
-        then return (errors <> ["Can't process fare policy for different city: " <> show city <> ", please login with this city in dashboard"], boundedAlreadyDeletedMap)
+        then return (errors <> ["Can't process fare policy for different city: " <> show city <> ", please login with this city in dashboard"], groupWarnings, boundedAlreadyDeletedMap)
         else do
           let mergeFarePolicy newId firstFarePolicy'@FarePolicy.FarePolicy {..} = do
                 let remainingfarePolicies = map (\(_, _, _, _, _, _, _, _, fp) -> fp) xs
@@ -3211,9 +3261,9 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
               allowUpdate = fromMaybe True (mbTransporterConfig >>= (.allowFarePolicyUpdateBelowMinBaseFare))
               anyBelowMin = any (isBaseFareBelowMin minBaseFare) baseFares
               belowMinMsg = "Base fare is below the minimum base fare for this city (area: " <> show area <> ", vehicleServiceTier: " <> show vehicleServiceTier <> ", tripCategory: " <> show tripCategory <> ")."
-              newErrors = if anyBelowMin then errors <> [belowMinMsg] else errors
+              newWarnings = if anyBelowMin then groupWarnings <> [belowMinMsg] else groupWarnings
           if anyBelowMin && not allowUpdate
-            then return (newErrors, boundedAlreadyDeletedMap)
+            then return (errors <> [belowMinMsg], groupWarnings, boundedAlreadyDeletedMap)
             else do
               CQFP.create finalFarePolicy
               -- Like every other column, additional_charges is what the new policy gets: blank means none.
@@ -3282,7 +3332,7 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
 
               scheduleDeleteUnreferencedFarePolicies merchantOpCity.merchantId merchantOpCity.id (map (.farePolicyId) oldFareProducts)
 
-              return (newErrors, newBoundedAlreadyDeletedMap)
+              return (errors, newWarnings, newBoundedAlreadyDeletedMap)
 
     checkIfvehicleServiceTierExists vehicleServiceTier merchanOperatingCityId = CQVST.findByServiceTierTypeAndCityId vehicleServiceTier merchanOperatingCityId Nothing >>= fromMaybeM (VehicleServiceTierNotFound $ show vehicleServiceTier)
 
@@ -3333,6 +3383,7 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
       let personalDiscountPercentage :: (Maybe Double) = readMaybeCSVField idx row.personalDiscountPercentage "Personal Discount Percentage"
       let negotiationFareMinTolerancePct :: (Maybe Double) = readMaybeCSVField idx row.negotiationFareMinTolerancePct "Negotiation Fare Min Tolerance Pct"
       let negotiationFareMaxTolerancePct :: (Maybe Double) = readMaybeCSVField idx row.negotiationFareMaxTolerancePct "Negotiation Fare Max Tolerance Pct"
+      let luggageFitEnabled :: (Maybe Bool) = readMaybeCSVField idx row.luggageFitEnabled "Luggage Fit Enabled"
       let validateNegotiationTolerance label mbPct =
             whenJust mbPct $ \pct ->
               when (pct < 0 || pct > FarePolicy.maxNegotiationTolerancePct) $
@@ -3351,6 +3402,7 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
       let platformFeeCgstFarePolicyLevel :: Maybe HighPrecMoney = readMaybeCSVField idx row.platformFeeCgstFarePolicyLevel "Platform Fee CGST Amount"
       let platformFeeSgstFarePolicyLevel :: Maybe HighPrecMoney = readMaybeCSVField idx row.platformFeeSgstFarePolicyLevel "Platform Fee SGST Amount"
       let platformFeeChargesBy :: Maybe FarePolicy.PlatformFeeMethods = readMaybeCSVField idx row.platformFeeChargesBy "Platform Fee Charges By"
+      let platformFeeSlabSetId = cleanMaybeCSVField idx row.platformFeeSlabSetId "Platform Fee Slab Set Id"
       description <- cleanCSVField idx row.description "Description"
       let mbCongestionChargeMultiplierValue :: (Maybe Centesimal) = readMaybeCSVField idx row.congestionChargeMultiplier "Congestion Charge Multiplier"
       let congestionChargeMultiplier =
@@ -3374,26 +3426,11 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
           DAT.Success (resp :: [DAC.ConditionalCharges]) -> return resp
           DAT.Error err -> throwError $ InvalidRequest ("Additional charges Parsing failed :: " <> show err)
 
-      -- Parse charge configs (vat, commission, toll tax) from JSON strings
-      let vatChargeConfigText = cleanMaybeCSVField idx row.vatChargeConfig "VAT Charge Config"
-      vatChargeConfig <- case vatChargeConfigText of
-        Nothing -> return Nothing
-        Just text -> case A.eitherDecode (LBS.fromStrict $ TEnc.encodeUtf8 text) of
-          Left err -> throwError $ InvalidRequest ("VAT Charge Config parsing failed :: " <> T.pack err)
-          Right config -> return (Just config)
-
       let commissionChargeConfigText = cleanMaybeCSVField idx row.commissionChargeConfig "Commission Charge Config"
       commissionChargeConfig <- case commissionChargeConfigText of
         Nothing -> return Nothing
         Just text -> case A.eitherDecode (LBS.fromStrict $ TEnc.encodeUtf8 text) of
           Left err -> throwError $ InvalidRequest ("Commission Charge Config parsing failed :: " <> T.pack err)
-          Right config -> return (Just config)
-
-      let tollTaxChargeConfigText = cleanMaybeCSVField idx row.tollTaxCharge "Toll Tax Charge"
-      tollTaxChargeConfig <- case tollTaxChargeConfigText of
-        Nothing -> return Nothing
-        Just text -> case A.eitherDecode (LBS.fromStrict $ TEnc.encodeUtf8 text) of
-          Left err -> throwError $ InvalidRequest ("Toll Tax Charge Config parsing failed :: " <> T.pack err)
           Right config -> return (Just config)
 
       currency :: Currency <- readCSVField idx row.currency "Currency"
@@ -3576,7 +3613,8 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
                       }
 
             let pricingSlabs = NE.fromList [FPIDPS.FPInterCityDetailsPricingSlabs {..}]
-            return $ FarePolicy.InterCityDetails FarePolicy.FPInterCityDetails {nightShiftCharge = mbNightCharges, perDayMaxAllowanceInMins = mbPerDayMaxAllowanceInMins, stateEntryPermitCharges = Nothing, ..}
+            -- per km rate sections aren't in the CSV, an uploaded policy is priced at its flat per km rates
+            return $ FarePolicy.InterCityDetails FarePolicy.FPInterCityDetails {nightShiftCharge = mbNightCharges, perDayMaxAllowanceInMins = mbPerDayMaxAllowanceInMins, stateEntryPermitCharges = Nothing, perKmRateSectionsOneWay = Nothing, perKmRateSectionsRoundTrip = Nothing, ..}
           FarePolicy.Ambulance -> do
             baseDistance :: Meters <- readCSVField idx row.baseDistance "Base Distance"
             baseFare :: HighPrecMoney <- readCSVField idx row.baseFare "Base Fare"
@@ -3633,7 +3671,7 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
             Left validationErr -> throwError $ InvalidRequest ("Fare Recompute Cap Config invalid (row " <> show idx <> ") :: " <> validationErr)
             Right () -> return (Just config)
 
-      return (((Just . mapToBool) row.disableRecompute, (Just . mapToBool) row.disableDownwardRecompute), city, vehicleServiceTier, tripCategory, area, timeBound, searchSource, enabled, FarePolicy.FarePolicy {id = Id idText, description = Just description, platformFee = platformFeeChargeFarePolicyLevel, sgst = platformFeeSgstFarePolicyLevel, cgst = platformFeeCgstFarePolicyLevel, platformFeeChargesBy = fromMaybe FarePolicy.Subscription platformFeeChargesBy, additionalCongestionCharge = 0, merchantId = Just merchantId, merchantOperatingCityId = Just merchantOpCity, conditionalCharges = conditionalCharges, perLuggageCharge = perLuggageCharge, returnFee = returnFee, boothCharges = boothCharges, schedulingCharge = schedulingCharge, vatChargeConfig = vatChargeConfig, commissionChargeConfig = commissionChargeConfig, cancellationCommissionChargeConfig = Nothing, tollTaxChargeConfig = tollTaxChargeConfig, fareRecomputeCapConfig = fareRecomputeCapConfig, ..})
+      return (((Just . mapToBool) row.disableRecompute, (Just . mapToBool) row.disableDownwardRecompute), city, vehicleServiceTier, tripCategory, area, timeBound, searchSource, enabled, FarePolicy.FarePolicy {id = Id idText, description = Just description, platformFee = platformFeeChargeFarePolicyLevel, sgst = platformFeeSgstFarePolicyLevel, cgst = platformFeeCgstFarePolicyLevel, platformFeeChargesBy = fromMaybe FarePolicy.Subscription platformFeeChargesBy, additionalCongestionCharge = 0, merchantId = Just merchantId, merchantOperatingCityId = Just merchantOpCity, conditionalCharges = conditionalCharges, perLuggageCharge = perLuggageCharge, returnFee = returnFee, boothCharges = boothCharges, schedulingCharge = schedulingCharge, commissionChargeConfig = commissionChargeConfig, rideTaxConfig = Nothing, tollTaxConfig = Nothing, parkingTaxConfig = Nothing, commissionTaxConfig = Nothing, fareRecomputeCapConfig = fareRecomputeCapConfig, ..})
 
     validateFarePolicyType farePolicyType = \case
       InterCity _ _ -> unless (farePolicyType `elem` [FarePolicy.InterCity, FarePolicy.Progressive]) $ throwError $ InvalidRequest "Fare Policy Type not supported for intercity"
@@ -3727,9 +3765,22 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
   let mbExistingSL = fst <$> existingSLWithGeom
       mbGeom = snd =<< existingSLWithGeom
   updatedSL <- mkSpecialLocation mbExistingSL mbGeom
+  -- Overlap checks. The new pricing polygon comes as GeoJSON in 'pricingGeoJson' ('geom' is PostGIS
+  -- hex); without one, the stored pricing polygon still applies.
+  let ownPricingGeoJson = request.pricingGeoJson <|> (mbExistingSL >>= (.geomGeoJson) >>= parsesAsPolygon)
+      storedQueueGeoJson = mbExistingSL >>= (.queueGeomGeoJson) >>= parsesAsPolygon
+      parsesAsPolygon g = g <$ GGeom.parseGatePolygons g
+  whenJust request.pricingGeoJson $ QSL.validatePricingGeomOutsideQueueBands mbSpecialLocationId updatedSL.locationName
+  -- The queue check's exemption depends on the zone's own pricing polygon, so a kept queue polygon
+  -- is re-checked whenever the pricing polygon changes.
+  case (request.queueGeom, request.pricingGeoJson) of
+    (Just newQueue, _) -> QSL.validateQueueGeomNoOverlap mbSpecialLocationId updatedSL.locationName ownPricingGeoJson newQueue
+    (Nothing, Just _) -> whenJust storedQueueGeoJson $ QSL.validateQueueGeomNoOverlap mbSpecialLocationId updatedSL.locationName ownPricingGeoJson
+    (Nothing, Nothing) -> pure ()
   void $
     runTransaction $
       if isJust mbExistingSL then QSLG.updateSpecialLocation updatedSL else QSLG.create updatedSL
+  QSL.clearSpecialLocationListCache $ mapMaybe (fmap (.getId) . (.merchantOperatingCityId)) (updatedSL : maybeToList mbExistingSL)
   QSL.clearSpecialZoneInMemCache
   return Success
   where
@@ -3781,14 +3832,18 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
             paymentModes = request.paymentModes <|> (mbExistingSpLoc >>= (.paymentModes)) <|> Just SL.defaultPaymentModes,
             fareSettlementType = request.fareSettlementType,
             boothSpecificFleet = mbExistingSpLoc >>= (.boothSpecificFleet),
+            poolingMode = request.poolingMode <|> (mbExistingSpLoc >>= (.poolingMode)),
+            queueGeomGeoJson = request.queueGeom <|> (mbExistingSpLoc >>= (.queueGeomGeoJson)),
+            skipQueue = mbExistingSpLoc >>= (.skipQueue),
             ..
           }
 
 deleteMerchantSpecialLocationDelete :: ShortId DM.Merchant -> Context.City -> Id SL.SpecialLocation -> Flow APISuccess
 deleteMerchantSpecialLocationDelete _merchantShortid _city specialLocationId = do
-  void $ QSL.findById specialLocationId >>= fromMaybeM (InvalidRequest "Special Location with given id not found")
+  specialLocation <- QSL.findById specialLocationId >>= fromMaybeM (InvalidRequest "Special Location with given id not found")
   void $ runTransaction $ QSL.deleteById specialLocationId
   QGI.deleteAll specialLocationId
+  QSL.clearSpecialLocationListCache $ mapMaybe (fmap (.getId) . (.merchantOperatingCityId)) [specialLocation]
   QSL.clearSpecialZoneInMemCache
   pure Success
 
@@ -3797,6 +3852,7 @@ postMerchantSpecialLocationGatesUpsert _merchantShortId _city specialLocationId 
   specialLocation <- QSL.findById specialLocationId >>= fromMaybeM (InvalidRequest "Cound not find a special location with the provided id")
   existingGates <- QGI.findAllGatesBySpecialLocationId specialLocationId
   createOrUpdateGate specialLocation existingGates request
+  QSL.clearSpecialLocationListCache $ mapMaybe (fmap (.getId) . (.merchantOperatingCityId)) [specialLocation]
   QSL.clearSpecialZoneInMemCache
   return Success
   where
@@ -3840,7 +3896,7 @@ postMerchantSpecialLocationGatesUpsert _merchantShortId _city specialLocationId 
             defaultMaxDriverThreshold = mbGate >>= (.defaultMaxDriverThreshold),
             defaultDemandThreshold = mbGate >>= (.defaultDemandThreshold),
             notificationCooldownInSec = mbGate >>= (.notificationCooldownInSec),
-            maxRideSkipsBeforeQueueRemoval = mbGate >>= (.maxRideSkipsBeforeQueueRemoval),
+            maxRideSkipsBeforeQueueRemoval = reqT.maxRideSkipsBeforeQueueRemoval <|> (mbGate >>= (.maxRideSkipsBeforeQueueRemoval)),
             pickupZoneArrivalTimeoutInSec = mbGate >>= (.pickupZoneArrivalTimeoutInSec),
             pickupRequestResponseTimeoutInSec = mbGate >>= (.pickupRequestResponseTimeoutInSec),
             notificationActiveTillInSec = mbGate >>= (.notificationActiveTillInSec),
@@ -3853,12 +3909,13 @@ postMerchantSpecialLocationGatesUpsert _merchantShortId _city specialLocationId 
 
 deleteMerchantSpecialLocationGatesDelete :: ShortId DM.Merchant -> Context.City -> Id SL.SpecialLocation -> Text -> Flow APISuccess
 deleteMerchantSpecialLocationGatesDelete _merchantShortId _city specialLocationId gateName = do
-  void $ QSL.findById specialLocationId >>= fromMaybeM (InvalidRequest "Cound not find a special location with the provided id")
+  specialLocation <- QSL.findById specialLocationId >>= fromMaybeM (InvalidRequest "Cound not find a special location with the provided id")
   existingGates <- QGI.findAllGatesBySpecialLocationId specialLocationId
   let existingGate = fst <$> find (\(gate, _mbGeom) -> normalizeName gate.name == normalizeName gateName) existingGates
   case existingGate of
     Nothing -> throwError $ InvalidRequest "Could not find any gates with the specified name for the given specialLocationId"
     Just gate -> QGI.deleteById gate.id
+  QSL.clearSpecialLocationListCache $ mapMaybe (fmap (.getId) . (.merchantOperatingCityId)) [specialLocation]
   QSL.clearSpecialZoneInMemCache
   return Success
 
@@ -4253,12 +4310,6 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
       mbMappingError <- City.validateAndAppendCityStdCodeMapping cityText stdCode
       whenJust mbMappingError $ \mappingError -> throwError $ InvalidRequest mappingError
 
-  -- Reject before any DB write if the requested exophone number is already in use by another operating city
-  existingExophones <- QExophone.findAllByPhone req.exophone
-  logDebug $ "createOperatingCity: Exophones already using phone " <> req.exophone <> ": " <> show existingExophones
-  unless (all (\e -> e.merchantOperatingCityId == newMerchantOperatingCityId) existingExophones) $
-    throwError $ InvalidRequest $ "Exophone number " <> req.exophone <> " is already in use by another operating city"
-
   finally
     ( do
         whenJust mbGeometry $ \geometry -> do
@@ -4472,7 +4523,8 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
           distanceUnit = fromMaybe baseCity.distanceUnit req.distanceUnit,
           cloudType = Nothing,
           cloudBaseUrl = Nothing,
-          gstin = req.gstin <|> baseCity.gstin
+          gstin = req.gstin <|> baseCity.gstin,
+          address = Nothing
         }
 
     buildIntelligentPoolConfig mId newCityId currentTime DDIPC.DriverIntelligentPoolConfig {..} =
@@ -5698,19 +5750,27 @@ postMerchantMerchantMessageUpsert merchantShortId opCity req = do
   messageKey <- readMaybe (T.unpack req.messageKey) & fromMaybeM (InvalidRequest $ "Invalid messageKey: " <> req.messageKey)
   channel <- traverse (\c -> readMaybe (T.unpack c) & fromMaybeM (InvalidRequest $ "Invalid channel: " <> c)) req.channel
   domain <- traverse (\d -> readMaybe (T.unpack d) & fromMaybeM (InvalidRequest $ "Invalid domain: " <> d)) req.domain
-  mbExisting <- QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCity.id messageKey req.vehicleCategory
+  let language = fromMaybe ENGLISH req.language
+  mbExisting <- QMM.findByMerchantOpCityIdMessageKeyLanguageVehicleCategory merchantOpCity.id messageKey language req.vehicleCategory
   now <- getCurrentTime
   case mbExisting of
     Nothing -> do
+      -- A new language row carries the link template and media of the key's English row unless the
+      -- request sets them; the builders read them from the row of the recipient's language.
+      mbEnglish <-
+        if language == ENGLISH || (isJust req.jsonData && isJust req.mediaUrl)
+          then pure Nothing
+          else QMM.findByMerchantOpCityIdMessageKeyLanguageVehicleCategory merchantOpCity.id messageKey ENGLISH req.vehicleCategory
       parsedJsonData <-
         case req.jsonData of
-          Nothing -> pure def
+          Nothing -> pure $ maybe def (.jsonData) mbEnglish
           Just v -> DAT.parseMaybe A.parseJSON v & fromMaybeM (InvalidRequest "Invalid jsonData payload")
       let merchantMessage =
             DMM.MerchantMessage
               { merchantId = merchant.id,
                 merchantOperatingCityId = merchantOpCity.id,
                 messageKey = messageKey,
+                language = language,
                 message = req.message,
                 templateId = req.templateId,
                 containsUrlButton = req.containsUrlButton,
@@ -5721,12 +5781,15 @@ postMerchantMerchantMessageUpsert merchantShortId opCity req = do
                 senderHeader = req.senderHeader,
                 templateName = req.templateName,
                 vehicleCategory = req.vehicleCategory,
-                mediaUrl = req.mediaUrl,
+                mediaUrl = req.mediaUrl <|> (mbEnglish >>= (.mediaUrl)),
+                senderEmail = Nothing,
+                title = Nothing,
                 createdAt = now,
                 updatedAt = now
               }
       QMM.create merchantMessage
       CQMM.clearCache merchantOpCity.id messageKey req.vehicleCategory
+      CQMM.clearCacheById merchantOpCity.id
     Just existing -> do
       parsedJsonData <-
         case req.jsonData of
@@ -5750,6 +5813,7 @@ postMerchantMerchantMessageUpsert merchantShortId opCity req = do
       CQMM.clearCache merchantOpCity.id messageKey existing.vehicleCategory
       when (req.vehicleCategory /= existing.vehicleCategory) $
         CQMM.clearCache merchantOpCity.id messageKey req.vehicleCategory
+      CQMM.clearCacheById merchantOpCity.id
   pure Success
 
 deleteMerchantMerchantMessage ::
@@ -5762,9 +5826,13 @@ deleteMerchantMerchantMessage merchantShortId opCity messageKeyText mbVehicleCat
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   messageKey <- readMaybe (T.unpack messageKeyText) & fromMaybeM (InvalidRequest $ "Invalid messageKey: " <> messageKeyText)
-  _ <- CQMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCity.id messageKey mbVehicleCategory Nothing >>= fromMaybeM (InvalidRequest $ "MerchantMessage not found for messageKey: " <> show messageKey)
+  -- A row in any language, of the vehicle category or else the general one: the delete removes the
+  -- key in every language.
+  rows <- concat <$> mapM (QMM.findAllByMerchantOpCityIdAndMessageKeyAndVehicleCategory merchantOpCity.id messageKey) (mbVehicleCategory : [Nothing | isJust mbVehicleCategory])
+  when (null rows) $ throwError (InvalidRequest $ "MerchantMessage not found for messageKey: " <> show messageKey)
   QMM.deleteByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCity.id messageKey mbVehicleCategory
   CQMM.clearCache merchantOpCity.id messageKey mbVehicleCategory
+  CQMM.clearCacheById merchantOpCity.id
   pure Success
 
 getMerchantCityList ::
@@ -5876,6 +5944,12 @@ getMerchantConfigDriverWallet merchantShortId opCity = do
         forceOnlineLedger = dwc.forceOnlineLedger,
         subscriptionFromWallet = Just driverWalletClass.subscriptionFromBalance,
         enforceMinWalletBalance = Just driverWalletClass.enforceMinBalance,
+        allowNegativeBalance = Just driverWalletClass.allowNegativeBalance,
+        instantTransferOutEnabled = Just driverWalletClass.instantTransferOutEnabled,
+        minTransferOutAmount = Just driverWalletClass.minTransferOutAmount,
+        redeemableCutoffDays = (.days) <$> driverWalletClass.redeemableCutoff,
+        redeemableCutoffTimeOfDay = (.timeOfDay) =<< driverWalletClass.redeemableCutoff,
+        redeemableCutoffTzOffsetSeconds = (.tzOffsetSeconds) <$> driverWalletClass.redeemableCutoff,
         rideCgstPercentage = rideGst.cgstPercentage,
         rideSgstPercentage = rideGst.sgstPercentage,
         rideIgstPercentage = rideGst.igstPercentage
@@ -5894,6 +5968,68 @@ postMerchantConfigDriverWalletMigratePendingDues merchantShortId opCity = do
   unless started $ throwError $ InvalidRequest "Pending dues are already being moved into the wallets for this city"
   createJobIn @_ @'MigratePendingDuesToWallet (Just merchant.id) (Just merchantOpCityId) 0 $
     MigratePendingDuesToWalletJobData {merchantId = merchant.id, merchantOperatingCityId = merchantOpCityId}
+  pure Success
+
+postMerchantConfigDriverWalletAccountClassUpdate :: ShortId DM.Merchant -> Context.City -> Common.DriverWalletAccountClassUpdateReq -> Flow APISuccess
+postMerchantConfigDriverWalletAccountClassUpdate merchantShortId opCity req = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  now <- getCurrentTime
+  rows <- QFAC.findAllByMerchantId merchant.id.getId
+  let isDriverWalletClass r = r.merchantOperatingCityId == merchantOpCityId.getId && r.accountType == FAccount.Liability && r.counterpartyType == Just FAccount.DRIVER && isNothing r.subLedger
+      applyCutoff current
+        | req.clearRedeemableCutoff == Just True = Nothing
+        | isNothing req.redeemableCutoffDays && isNothing req.redeemableCutoffTimeOfDay && isNothing req.redeemableCutoffTzOffsetSeconds = current
+        | otherwise =
+          Just
+            CutoffSpec
+              { days = fromMaybe (maybe 0 (.days) current) req.redeemableCutoffDays,
+                timeOfDay = req.redeemableCutoffTimeOfDay <|> (current >>= (.timeOfDay)),
+                tzOffsetSeconds = fromMaybe (maybe 0 (.tzOffsetSeconds) current) req.redeemableCutoffTzOffsetSeconds
+              }
+      applyReq r =
+        r
+          { DFAC.allowNegativeBalance = fromMaybe r.allowNegativeBalance req.allowNegativeBalance,
+            DFAC.transferOutEnabled = fromMaybe r.transferOutEnabled req.transferOutEnabled,
+            DFAC.instantTransferOutEnabled = fromMaybe r.instantTransferOutEnabled req.instantTransferOutEnabled,
+            DFAC.minTransferOutAmount = fromMaybe r.minTransferOutAmount req.minTransferOutAmount,
+            DFAC.redeemableCutoff = applyCutoff r.redeemableCutoff,
+            DFAC.updatedAt = now
+          }
+  case find isDriverWalletClass rows of
+    Just row -> QFAC.updateByPrimaryKey (applyReq row)
+    Nothing -> do
+      newId <- generateGUID
+      let defaults = FinanceAccountConfig.defaultAccountConfig
+      QFAC.create $
+        applyReq
+          DFAC.FinanceAccountConfig
+            { id = newId,
+              merchantId = merchant.id.getId,
+              merchantOperatingCityId = merchantOpCityId.getId,
+              accountType = FAccount.Liability,
+              counterpartyType = Just FAccount.DRIVER,
+              subLedger = Nothing,
+              allowNegativeBalance = defaults.allowNegativeBalance,
+              minRetainedBalance = defaults.minRetainedBalance,
+              redeemableCutoff = defaults.redeemableCutoff,
+              transferOutEnabled = defaults.transferOutEnabled,
+              instantTransferOutEnabled = defaults.instantTransferOutEnabled,
+              minTransferOutAmount = defaults.minTransferOutAmount,
+              maxTransferOutPerDay = defaults.maxTransferOutPerDay,
+              transferOutFee = defaults.transferOutFee,
+              transferInEnabled = defaults.transferInEnabled,
+              statusCheckIntervalSec = defaults.statusCheckIntervalSec,
+              statusCheckMaxAttempts = defaults.statusCheckMaxAttempts,
+              pointsConversionRate = defaults.pointsConversionRate,
+              autoTransferOut = defaults.autoTransferOut,
+              subscriptionFromBalance = Just defaults.subscriptionFromBalance,
+              enforceMinBalance = Just defaults.enforceMinBalance,
+              createdAt = now,
+              updatedAt = now
+            }
+  FinanceAccountConfig.clearAccountConfigCache merchant.id.getId
+  logTagInfo "dashboard -> postMerchantConfigDriverWalletAccountClassUpdate : " (show merchantOpCityId)
   pure Success
 
 getMerchantConfigFareBreakup :: ShortId DM.Merchant -> Context.City -> Flow Common.FareBreakupConfigRes
@@ -5919,3 +6055,40 @@ decodeFareBreakupSubItemsConfig :: A.Value -> Either Text [DTCExtra.FareBreakupN
 decodeFareBreakupSubItemsConfig val = case DAT.ifromJSON val of
   DAT.IError path err -> Left ("config does not match the fare breakup shape: " <> T.pack (DAT.formatError path err))
   DAT.ISuccess subItems -> Right subItems
+
+getMerchantConfigWalletItemGroups :: ShortId DM.Merchant -> Context.City -> Flow Common.WalletItemGroupsConfigRes
+getMerchantConfigWalletItemGroups merchantShortId opCity = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  config <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  pure
+    Common.WalletItemGroupsConfigRes
+      { config = A.toJSON <$> config.walletItemGroupsConfig,
+        dashboardConfig = A.toJSON <$> config.walletItemGroupsDashboardConfig
+      }
+
+postMerchantConfigWalletItemGroupsUpdate :: ShortId DM.Merchant -> Context.City -> Common.WalletItemGroupsConfigUpdateReq -> Flow APISuccess
+postMerchantConfigWalletItemGroupsUpdate merchantShortId opCity req = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  let decodeOrThrow = traverse (either (throwError . InvalidRequest) pure . decodeWalletItemGroupsConfig)
+  mbConfig <- decodeOrThrow req.config
+  mbDashboardConfig <- decodeOrThrow req.dashboardConfig
+  QTC.updateWalletItemGroupsConfig mbConfig mbDashboardConfig merchantOpCityId
+  CQTC.clearCache merchantOpCityId
+  invalidateConfigInMem LYT.TransporterConfig
+  logTagInfo "dashboard -> postMerchantConfigWalletItemGroupsUpdate : " (show merchantOpCityId)
+  pure Success
+
+decodeWalletItemGroupsConfig :: A.Value -> Either Text [DTCExtra.WalletItemGroupNode]
+decodeWalletItemGroupsConfig val = case DAT.ifromJSON val of
+  DAT.IError path err -> Left ("config does not match the wallet item groups shape: " <> T.pack (DAT.formatError path err))
+  DAT.ISuccess groups
+    | any (T.null . T.strip . (.key)) groups -> Left "every wallet item group needs a key"
+    | not (null nested) -> Left ("wallet item groups take reference types only, not sub items: " <> T.intercalate ", " nested)
+    | not (null repeated) -> Left ("reference types listed under more than one group: " <> T.intercalate ", " repeated)
+    | otherwise -> Right groups
+    where
+      nested = [key | SubItems.FareBreakupNode key (SubItems.SubItems _) <- groups]
+      refs = concat [tags | SubItems.FareBreakupNode _ (SubItems.FareTags tags) <- groups]
+      repeated = DL.nub (refs DL.\\ DL.nub refs)

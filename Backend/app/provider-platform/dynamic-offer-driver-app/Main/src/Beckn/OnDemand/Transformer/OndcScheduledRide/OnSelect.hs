@@ -18,13 +18,14 @@ import qualified Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.FarePolicy as FarePolicyD
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Quote as DQuote
-import Domain.Types.SearchRequest (SearchRequest)
+import Domain.Types.SearchRequest (SearchRequest (..))
 import qualified Domain.Types.VehicleServiceTier as DVST
 import qualified Domain.Types.VehicleVariant as Variant
 import Kernel.Prelude
 import qualified Kernel.Types.Common as Common (mkPrice)
 import Kernel.Utils.Common
 import SharedLogic.FareCalculator (mkFareParamsBreakups)
+import qualified Tools.Fields as Fields
 
 -- | Builds the on_select order from a Quote and applies the ONDC overrides (route info, fulfillment.type, vehicle.energy_type).
 mkOnSelectMessageV2FromQuote ::
@@ -50,7 +51,7 @@ mkOnSelectMessageV2FromQuote isValueAddNP bppConfig merchant searchRequest quote
             Spec.orderItems = Just [mkItemFromQuote fulfillment vehicleServiceTierItem quote mbFarePolicy hasStops],
             Spec.orderQuote = Just $ mkQuoteFromQuote isValueAddNP quote now,
             Spec.orderPayments = Just [paymentV2],
-            Spec.orderProvider = mkProviderFromQuote bppConfig
+            Spec.orderProvider = mkProviderFromQuote merchant bppConfig
           }
   patchedOrder <- OSRCommon.applyOnSelectOrderOverrides searchRequest.transactionId quote.addOnData order
   pure $ Spec.OnSelectReqMessage (Just patchedOrder)
@@ -120,7 +121,7 @@ mkPriceFromQuote quote =
 
 mkItemTagsFromQuote :: DQuote.Quote -> Maybe FarePolicyD.FullFarePolicy -> Bool -> Maybe [Spec.TagGroup]
 mkItemTagsFromQuote quote mbFarePolicy hasStops =
-  Utils.mkRateCardTag quote.distance quote.fareParams.customerCancellationDues Nothing quote.estimatedFare quote.fareParams.congestionChargeViaDp (Just . FarePolicyD.fullFarePolicyToFarePolicy =<< mbFarePolicy) Nothing Nothing Nothing Nothing hasStops
+  Utils.mkRateCardTag quote.distance quote.fareParams.customerCancellationDues Nothing quote.estimatedFare quote.fareParams.congestionChargeViaDp (Just . FarePolicyD.fullFarePolicyToFarePolicy =<< mbFarePolicy) Nothing Nothing Nothing hasStops
 
 mkQuoteFromQuote :: Bool -> DQuote.Quote -> UTCTime -> Spec.Quotation
 mkQuoteFromQuote isValueAddNP quote now = do
@@ -140,7 +141,7 @@ mkQuoteBreakupFromQuote isValueAddNP quote = do
       Just
         emptyPrice
           { Spec.priceCurrency = Just $ show quote.currency,
-            Spec.priceValue = Just $ encodeToText money
+            Spec.priceValue = Just $ highPrecMoneyToText money
           }
     mkQuotationBreakupInner title price =
       Spec.QuotationBreakupInner
@@ -152,6 +153,6 @@ mkQuoteBreakupFromQuote isValueAddNP quote = do
       Nothing -> Nothing
       Just newTitle -> Just breakup {Spec.quotationBreakupInnerTitle = Just newTitle}
 
-mkProviderFromQuote :: DBC.BecknConfig -> Maybe Spec.Provider
-mkProviderFromQuote becknConfig =
-  return $ emptyProvider {Spec.providerId = Just $ becknConfig.subscriberId}
+mkProviderFromQuote :: DM.Merchant -> DBC.BecknConfig -> Maybe Spec.Provider
+mkProviderFromQuote merchant becknConfig =
+  return $ emptyProvider {Spec.providerId = Just $ becknConfig.subscriberId, Spec.providerDescriptor = Just $ Utils.mkProviderDescriptor merchant}

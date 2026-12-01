@@ -14,14 +14,17 @@ import Control.Applicative ((<|>))
 import qualified Dashboard.Common as Common
 import qualified Domain.Action.UI.RidePayment as DRidePayment
 import qualified "this" Domain.Types.Booking as DBooking
+import qualified Domain.Types.BookingPayment as Fields
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified "this" Domain.Types.Person as DP
 import qualified "this" Domain.Types.RefundRequest as DRefundRequest
 import qualified Domain.Types.Ride as DRide
+import Domain.Types.TranslationKey (TranslatedText)
 import Environment
 import Kernel.Beam.Functions (runInReplica)
 import qualified Kernel.External.Payment.Interface
+import Kernel.External.Types (Language)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.Beckn.Context as Context
@@ -32,6 +35,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified "payment" Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
+import Lib.Payment.Domain.Types.SupportReferences (SupportReferences)
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.Finance.Rails as FinanceRails
@@ -44,11 +48,13 @@ import qualified Storage.Queries.BookingPayment as QBookingPayment
 import qualified Storage.Queries.RefundRequest as QRefundRequest
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
+import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify
 
 getPaymentRefundRequestList ::
   ShortId DM.Merchant ->
   Context.City ->
+  Maybe Language ->
   Maybe Int ->
   Maybe Int ->
   Maybe DRefundRequest.RefundRequestStatus ->
@@ -59,7 +65,7 @@ getPaymentRefundRequestList ::
   Maybe UTCTime ->
   Maybe Text ->
   Flow Common.RefundRequestResp
-getPaymentRefundRequestList merchantShortId opCity mbLimit mbOffset status code customerId orderId from to _mbRequestorId = do
+getPaymentRefundRequestList merchantShortId opCity mbDashboardLanguage mbLimit mbOffset status code customerId orderId from to _mbRequestorId = do
   merchant <- CQM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
   let limit = min maxLimit . fromMaybe defaultLimit $ mbLimit
@@ -67,15 +73,17 @@ getPaymentRefundRequestList merchantShortId opCity mbLimit mbOffset status code 
   refundRequests <- runInReplica $ QRefundRequest.findAllRefundRequestItem merchantOpCity.id limit offset status code customerId orderId from to
   let count = length refundRequests
   let summary = Common.Summary {totalCount = count, count}
-  pure $ Common.RefundRequestResp {refundRequests = mkRefundRequestItem <$> refundRequests, summary = summary}
+  items <- forM refundRequests $ \rr -> mkRefundRequestItem rr <$> DRidePayment.refundDescriptionText merchantOpCity.id mbDashboardLanguage rr.description
+  pure $ Common.RefundRequestResp {refundRequests = items, summary = summary}
   where
     maxLimit = 20
     defaultLimit = 10
 
-mkRefundRequestItem :: DRefundRequest.RefundRequest -> Common.RefundRequestItem
-mkRefundRequestItem DRefundRequest.RefundRequest {..} =
+mkRefundRequestItem :: DRefundRequest.RefundRequest -> TranslatedText -> Common.RefundRequestItem
+mkRefundRequestItem DRefundRequest.RefundRequest {..} translatedDescription =
   Common.RefundRequestItem
-    { refundsAmount = flip PriceAPIEntity currency <$> refundsAmount,
+    { description = translatedDescription,
+      refundsAmount = flip PriceAPIEntity currency <$> refundsAmount,
       requestedAmount = flip PriceAPIEntity currency <$> requestedAmount,
       transactionAmount = PriceAPIEntity transactionAmount currency,
       ..
@@ -84,12 +92,14 @@ mkRefundRequestItem DRefundRequest.RefundRequest {..} =
 getPaymentRefundRequestInfo ::
   ShortId DM.Merchant ->
   Context.City ->
+  Maybe Language ->
   Id DRefundRequest.RefundRequest ->
   Maybe Bool ->
   Maybe Text ->
   Flow Common.RefundRequestInfoResp
-getPaymentRefundRequestInfo merchantShortId opCity refundRequestId refreshRefunds _mbRequestorId = do
+getPaymentRefundRequestInfo merchantShortId opCity mbDashboardLanguage refundRequestId refreshRefunds _mbRequestorId = do
   refundRequest <- QRefundRequest.findById refundRequestId >>= fromMaybeM (RefundRequestDoesNotExist refundRequestId.getId)
+  translatedDescription <- DRidePayment.refundDescriptionText refundRequest.merchantOperatingCityId mbDashboardLanguage refundRequest.description
   mbRideId <- SPayment.getRideIdForOrder refundRequest.orderId
   let refundRequestInfoHandler =
         DRidePayment.RefundRequestInfoHandler
@@ -97,21 +107,24 @@ getPaymentRefundRequestInfo merchantShortId opCity refundRequestId refreshRefund
               merchant <- CQM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
               merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
               unless (rr.merchantOperatingCityId == merchantOpCity.id) $ throwError (RefundRequestDoesNotExist refundRequestId.getId),
-            mkRefundRequestInfoResp = mkRefundRequestInfoResp mbRideId,
+            mkRefundRequestInfoResp = mkRefundRequestInfoResp mbRideId translatedDescription,
             fetchRefunds = \refundsId -> (Just <$>) $ HQRefunds.findById refundsId >>= fromMaybeM (InvalidRequest $ "No refunds matches passed data \"" <> refundsId.getId <> "\" not exist.") -- required only for admin
           }
   DRidePayment.fetchPaymentRefundRequestInfo @Common.RefundRequestInfoResp refundRequestInfoHandler refreshRefunds refundRequest
 
 mkRefundRequestInfoResp ::
   Maybe (Id DRide.Ride) ->
+  TranslatedText ->
   DRefundRequest.RefundRequest ->
   Maybe Text ->
   Maybe Kernel.External.Payment.Interface.RefundStatus ->
   Maybe Text ->
+  Maybe SupportReferences ->
   Common.RefundRequestInfoResp
-mkRefundRequestInfoResp rideId DRefundRequest.RefundRequest {..} evidence refundStatus errorCode =
+mkRefundRequestInfoResp rideId translatedDescription DRefundRequest.RefundRequest {..} evidence refundStatus errorCode supportReferences =
   Common.RefundRequestInfoResp
-    { refundsAmount = flip PriceAPIEntity currency <$> refundsAmount,
+    { description = translatedDescription,
+      refundsAmount = flip PriceAPIEntity currency <$> refundsAmount,
       requestedAmount = flip PriceAPIEntity currency <$> requestedAmount,
       transactionAmount = PriceAPIEntity transactionAmount currency,
       requestedRefundComponents = map mkRefundComponentItem <$> requestedRefundComponents,
@@ -190,12 +203,12 @@ postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbReques
         let updRefundsAmount = Just (sum (map (.amount) comps))
         QRefundRequest.updateRefundDetails DRefundRequest.APPROVED req.responseDescription updRefundsAmount (refundRequest.refundsTries + 1) deductFromDriver (Just comps) refundRequest.id
         let updRefundRequest =
-              refundRequest{status = DRefundRequest.APPROVED,
-                            responseDescription = req.responseDescription,
-                            refundsAmount = updRefundsAmount,
-                            refundsTries = refundRequest.refundsTries + 1,
-                            deductFromDriver = deductFromDriver,
-                            approvedRefundedComponents = Just comps
+              refundRequest{DRefundRequest.status = DRefundRequest.APPROVED,
+                            DRefundRequest.responseDescription = req.responseDescription,
+                            DRefundRequest.refundsAmount = updRefundsAmount,
+                            DRefundRequest.refundsTries = refundRequest.refundsTries + 1,
+                            DRefundRequest.deductFromDriver = deductFromDriver,
+                            DRefundRequest.approvedRefundedComponents = Just comps
                            }
         QRide.updateRefundRequestStatus (Just updRefundRequest.status) rideId
         Notify.notifyRefunds updRefundRequest
@@ -205,7 +218,7 @@ postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbReques
     rejectRefunds refundRequest = do
       logInfo $ "Refund request rejected by admin: orderId: " <> refundRequest.orderId.getId
       QRefundRequest.updateRefundDetails DRefundRequest.REJECTED req.responseDescription refundRequest.refundsAmount refundRequest.refundsTries Nothing Nothing refundRequest.id
-      let updRefundRequest = refundRequest{status = DRefundRequest.REJECTED, responseDescription = req.responseDescription}
+      let updRefundRequest = refundRequest{DRefundRequest.status = DRefundRequest.REJECTED, DRefundRequest.responseDescription = req.responseDescription}
       mbRideId <- SPayment.getRideIdForOrder updRefundRequest.orderId
       whenJust mbRideId $ \rid -> QRide.updateRefundRequestStatus (Just updRefundRequest.status) rid
       Notify.notifyRefunds updRefundRequest
@@ -282,7 +295,7 @@ postPaymentRefundRequestInitiate merchantShortId opCity rideId mbAutoApprove _mb
                   refundsAmount = if autoApprove then Just total else Nothing
                   refundsTries = if autoApprove then 1 else 0
                   code = DRefundRequest.RefundRequestCode (if autoApprove then "ADMIN_INITIATED" else "AGENT_INITIATED")
-                  description = fromMaybe (if autoApprove then "Admin-initiated refund" else "Agent-initiated refund") req.description
+                  description = fromMaybe (snd (DRidePayment.defaultRefundDescription autoApprove)) req.description
                   comps = Just (map (\c -> DRefundRequest.RefundComponentAmount {amount = c.amount.amount, component = c.component}) req.refundComponents)
               DRidePayment.buildRefundRequestRow
                 ctx

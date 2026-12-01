@@ -15,7 +15,8 @@ import qualified Kernel.Prelude
 import Tools.Beam.UtilsTH
 
 data DocumentVerificationConfigT f = DocumentVerificationConfigT
-  { allowLicenseTransfer :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+  { aiImageVerificationEnabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    allowLicenseTransfer :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     allowNonTransportVehicle :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     applicableTo :: B.C f (Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentApplicableType),
     checkExpiry :: B.C f Kernel.Prelude.Bool,
@@ -31,7 +32,10 @@ data DocumentVerificationConfigT f = DocumentVerificationConfigT
     documentOnboardingStage :: B.C f (Kernel.Prelude.Maybe Domain.Types.DocumentOnboardingStage.DocumentOnboardingStage),
     documentType :: B.C f Domain.Types.DocumentVerificationConfig.DocumentType,
     faceMatchSourceDoc :: B.C f (Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentType),
+    failedAttemptLimit :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    failedAttemptWindowSeconds :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     filterForOldApks :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    forceImageVerification :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isApprovalSupported :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isDefaultEnabledOnManualVerification :: B.C f Kernel.Prelude.Bool,
     isDefaultVerifiedOnManualVerification :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),

@@ -1336,3 +1336,61 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN calling_mode te
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN customer_payable_fare_breakup_sub_items_config json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN shared_cab_trip_earnings_target double precision ;
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN shared_cab_daily_trip_target integer ;
+
+
+------- SQL updates -------
+
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN takeover_scoring json ;
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN require_rc_takeover_photo boolean ;
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN events_window_size integer NOT NULL default 100;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN enable_manual_arrival boolean  default false;
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN shared_run_config json ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN rental_next_stop_lock_threshold double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN sms_otp_allowed_country_codes text[] ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN customer_payable_fare_breakup_sub_items_dashboard_config json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN use_kapture_as_source_for_ongoing_issues boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN wallet_item_groups_dashboard_config json ;
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN wallet_item_groups_config json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN app_attestation_config jsonb ;

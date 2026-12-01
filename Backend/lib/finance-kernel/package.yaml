@@ -51,11 +51,10 @@ default-extensions:
   - TypeSynonymInstances
   - UndecidableInstances
   - DerivingStrategies
+  - OverloadedRecordDot
 
 dependencies:
   - base >= 4.7 && < 5
-  - record-dot-preprocessor
-  - record-hasfield
   - text
   - time
   - bytestring
@@ -70,6 +69,7 @@ dependencies:
   - beam-postgres
   - postgresql-simple
   - sequelize
+  - hedis
 
 ghc-options:
   - -fwrite-ide-info
@@ -79,7 +79,6 @@ ghc-options:
   - -Widentities
   - -fhide-source-paths
   - -Werror
-  - -fplugin=RecordDotPreprocessor
 
 library:
   source-dirs:

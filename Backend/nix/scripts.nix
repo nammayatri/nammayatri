@@ -402,7 +402,8 @@ _:
             # starts) so the list only shows what the profile actually runs;
             # they are still defined, so `process-compose process start <name>`
             # can bring one up on demand.
-            nix run --option warn-dirty false .#run-mobility-stack-nix -- -S NAME -d "$@"
+            mkdir -p "''${FLAKE_ROOT}/data"
+            nix run --option warn-dirty false .#run-mobility-stack-nix -- -U -u "''${FLAKE_ROOT}/data/process-compose.sock" -S NAME -d "$@"
           '';
         };
 
@@ -438,7 +439,8 @@ _:
             # starts) so the list only shows what the profile actually runs;
             # they are still defined, so `process-compose process start <name>`
             # can bring one up on demand.
-            nix run --option warn-dirty false .#run-mobility-stack-dev -- -S NAME -d "$@"
+            mkdir -p "''${FLAKE_ROOT}/data"
+            nix run --option warn-dirty false .#run-mobility-stack-dev -- -U -u "''${FLAKE_ROOT}/data/process-compose.sock" -S NAME -d "$@"
           '';
         };
 
@@ -463,6 +465,13 @@ _:
             ${lib.optionalString pkgs.stdenv.isLinux ''
               export LOCALE_ARCHIVE="${localeArchive}"
             ''}
+            # Every Haskell service here starts only after cabal-build has built
+            # this checkout, so it runs that built binary instead of `cabal run`,
+            # which can decide the configuration changed and recompile the whole
+            # package at start until the liveness probe kills it (run-cabal-target
+            # in services/nammayatri.nix). After editing code, restart cabal-build
+            # before restarting a service, or the service runs the old binary.
+            export DEVBOX_PREBUILT=1
 
             REGISTRY="/tmp/devbox-registry.json"
             DEVBOX_KEY=""
@@ -578,7 +587,7 @@ _:
             #    run has no prefix. ──
             CC_PREFIX=""
             if [[ "$DEVBOX_KEY" != local-* ]]; then
-              CC_PREFIX="/api/$(hostname)/''${FRONTDESK_PUBLIC_PORT:-8889}/$DEVBOX_KEY"
+              CC_PREFIX="/api/$(hostname)/''${FRONTDESK_PUBLIC_PORT:-8888}/$DEVBOX_KEY"
             fi
             mkdir -p "''${FLAKE_ROOT}/data"
             printf '%s\n' "$CC_PREFIX" > "''${FLAKE_ROOT}/data/cc-prefix"
@@ -646,7 +655,8 @@ _:
             # starts) so the list only shows what the profile actually runs;
             # they are still defined, so `process-compose process start <name>`
             # can bring one up on demand.
-            nix run --impure --option warn-dirty false .#run-mobility-stack-dev-on-available-ports -- -S NAME -d "$@"
+            mkdir -p "''${FLAKE_ROOT}/data"
+            nix run --impure --option warn-dirty false .#run-mobility-stack-dev-on-available-ports -- -U -u "''${FLAKE_ROOT}/data/process-compose.sock" -S NAME -d "$@"
           '';
         };
 
@@ -663,7 +673,8 @@ _:
               ulimit -s "$_hard" 2>/dev/null || true
               ulimit -n "$_hard" 2>/dev/null || true
             fi
-            nix run --option warn-dirty false .#run-mobility-stack-full -- -S NAME -d "$@"
+            mkdir -p "''${FLAKE_ROOT}/data"
+            nix run --option warn-dirty false .#run-mobility-stack-full -- -U -u "''${FLAKE_ROOT}/data/process-compose.sock" -S NAME -d "$@"
           '';
         };
 
@@ -678,7 +689,8 @@ _:
               ulimit -s "$_hard" 2>/dev/null || true
               ulimit -n "$_hard" 2>/dev/null || true
             fi
-            nix run .#run-local-test-dashboard -- -S NAME -d "$@"
+            mkdir -p "''${FLAKE_ROOT}/data"
+            nix run .#run-local-test-dashboard -- -U -u "''${FLAKE_ROOT}/data/process-compose-test-dashboard.sock" -S NAME -d "$@"
           '';
         };
 

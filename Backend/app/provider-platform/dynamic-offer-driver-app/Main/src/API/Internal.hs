@@ -29,7 +29,6 @@ import qualified API.Internal.GeometryList as GeometryList
 import qualified API.Internal.GeometryUpdate as GeometryUpdate
 import qualified API.Internal.InMemManagement as InMemManagement
 import qualified API.Internal.KnowYourDriver as KnowYourDriver
-import qualified API.Internal.MasterCloudForward as MasterCloudForward
 import qualified API.Internal.Multimodal as Multimodal
 import qualified API.Internal.NotificationWebhook as NotificationWebhook
 import qualified API.Internal.PersonCreate as PersonCreate
@@ -46,6 +45,7 @@ import qualified API.Internal.RiderConsent as RiderConsent
 import qualified API.Internal.SearchTryPoolStats as SearchTryPoolStats
 import qualified API.Internal.SendEmailOTP as SendEmailOTP
 import qualified API.Internal.SendSMS as SendSMS
+import qualified API.Internal.SendWelcomeEmail as SendWelcomeEmail
 import qualified API.Internal.SpecialLocationList as SpecialLocationList
 import qualified API.Internal.SpecialLocationUpsert as SpecialLocationUpsert
 import qualified API.Internal.StopDetection as StopDetection
@@ -53,6 +53,7 @@ import qualified API.Internal.TollChargeApproval as TollChargeApproval
 import qualified API.Internal.TollList as TollList
 import qualified API.Internal.TollUpsert as TollUpsert
 import qualified API.Internal.VehicleServiceTierList as VehicleServiceTierList
+import qualified API.Internal.VehicleTripOwner as VehicleTripOwner
 import qualified API.Internal.VerifyEmailUpdate as VerifyEmailUpdate
 import qualified API.Internal.ViolationDetection as ViolationDetection
 import qualified API.Internal.XyneWebhook as XyneWebhook
@@ -102,10 +103,10 @@ type API =
            :<|> GeometryUpdate.API
            :<|> SendSMS.API
            :<|> SendEmailOTP.API
+           :<|> SendWelcomeEmail.API
            :<|> VerifyEmailUpdate.API
            :<|> PersonCreate.API
            :<|> InMemManagement.API
-           :<|> MasterCloudForward.API
            :<|> XyneWebhook.API
            :<|> XyneWebhook.BearerAPI
            :<|> XyneWebhook.IssuesAPI
@@ -116,10 +117,11 @@ type API =
            :<|> VehicleServiceTierList.API
            :<|> BetterDriverSearch.API
            :<|> SharedCabInternal.API
+           :<|> VehicleTripOwner.API
        )
 
-handler :: AppEnv -> FlowServer API
-handler env =
+handler :: FlowServer API
+handler =
   DriverReferee.handler
     :<|> FeedbackForm.handler
     :<|> ReportACIssue.handler
@@ -160,10 +162,10 @@ handler env =
     :<|> GeometryUpdate.handler
     :<|> SendSMS.handler
     :<|> SendEmailOTP.handler
+    :<|> SendWelcomeEmail.handler
     :<|> VerifyEmailUpdate.handler
     :<|> PersonCreate.handler
     :<|> InMemManagement.handler
-    :<|> MasterCloudForward.handler env
     :<|> XyneWebhook.handler
     :<|> XyneWebhook.bearerHandler
     :<|> XyneWebhook.issuesHandler
@@ -174,3 +176,4 @@ handler env =
     :<|> VehicleServiceTierList.handler
     :<|> BetterDriverSearch.handler
     :<|> SharedCabInternal.handler
+    :<|> VehicleTripOwner.handler

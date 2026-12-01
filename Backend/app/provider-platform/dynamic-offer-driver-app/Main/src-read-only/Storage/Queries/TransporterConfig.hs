@@ -4,6 +4,7 @@
 
 module Storage.Queries.TransporterConfig (module Storage.Queries.TransporterConfig, module ReExport) where
 
+import qualified AppAttestation.Domain.Types.AppAttestationConfig
 import qualified Data.Aeson
 import qualified Data.Text
 import qualified Domain.Types.Extra.TransporterConfig
@@ -11,6 +12,7 @@ import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.TransporterConfig
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
+import qualified Kernel.External.Notification.FCM.Types
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
@@ -22,23 +24,25 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.TransporterConfig as Beam
 import Storage.Queries.TransporterConfigExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.TransporterConfig.TransporterConfig -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.TransporterConfig.TransporterConfig -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.TransporterConfig.TransporterConfig] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.TransporterConfig.TransporterConfig] -> m ()
 createMany = traverse_ create
 
 findByMerchantOpCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m (Maybe Domain.Types.TransporterConfig.TransporterConfig))
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m (Maybe Domain.Types.TransporterConfig.TransporterConfig)
 findByMerchantOpCityId merchantOperatingCityId = do findOneWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
 
 findExotelAppletMappingByMOCID ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m (Maybe Domain.Types.TransporterConfig.TransporterConfig))
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m (Maybe Domain.Types.TransporterConfig.TransporterConfig)
 findExotelAppletMappingByMOCID merchantOperatingCityId = do findOneWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
 
-update :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.TransporterConfig.TransporterConfig -> m ())
+update :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.TransporterConfig.TransporterConfig -> m ()
 update (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -110,9 +114,36 @@ update (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
     ]
     [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
 
+updateAppAttestationConfig ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe AppAttestation.Domain.Types.AppAttestationConfig.AppAttestationConfig ->
+  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.appAttestationConfig (Data.Aeson.toJSON <$> appAttestationConfig),
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
+
+updateCallingMode ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  (Kernel.Prelude.Maybe Domain.Types.TransporterConfig.CallingOption -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())))
+updateCallingMode callingMode driverCallingOption forceDirectCalling merchantOperatingCityId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.callingMode callingMode,
+      Se.Set Beam.driverCallingOption driverCallingOption,
+      Se.Set Beam.forceDirectCalling forceDirectCalling,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
+
 updateCustomerPayableFareBreakupSubItemsConfig ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.FareBreakupNode] -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.FareBreakupNode] ->
+  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
 updateCustomerPayableFareBreakupSubItemsConfig customerPayableFareBreakupSubItemsConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -121,7 +152,20 @@ updateCustomerPayableFareBreakupSubItemsConfig customerPayableFareBreakupSubItem
     ]
     [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.TransporterConfig.TransporterConfig -> m ())
+updateWalletItemGroupsConfig ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode] ->
+  (Kernel.Prelude.Maybe [Domain.Types.Extra.TransporterConfig.WalletItemGroupNode] -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ()))
+updateWalletItemGroupsConfig walletItemGroupsConfig walletItemGroupsDashboardConfig merchantOperatingCityId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.walletItemGroupsConfig (Kernel.Prelude.toJSON <$> walletItemGroupsConfig),
+      Se.Set Beam.walletItemGroupsDashboardConfig (Kernel.Prelude.toJSON <$> walletItemGroupsDashboardConfig),
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
+
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.TransporterConfig.TransporterConfig -> m ()
 updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -154,8 +198,9 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.allowPanReupload allowPanReupload,
       Se.Set Beam.allowRcUnlinkWhenDriverOffline allowRcUnlinkWhenDriverOffline,
       Se.Set Beam.allowedPaymentInstrumentForPayout allowedPaymentInstrumentForPayout,
-      Se.Set Beam.allowedReferralEntities (Just (Data.Text.pack . Kernel.Prelude.show <$> allowedReferralEntities)),
+      Se.Set Beam.allowedReferralEntities ((Just (Data.Text.pack . Kernel.Prelude.show <$> allowedReferralEntities))),
       Se.Set Beam.analyticsConfig ((Just . Data.Aeson.toJSON) analyticsConfig),
+      Se.Set Beam.appAttestationConfig (Data.Aeson.toJSON <$> appAttestationConfig),
       Se.Set Beam.areaPreferenceMinCells areaPreferenceMinCells,
       Se.Set Beam.arrivalTimeBufferOfVehicle (Kernel.Prelude.toJSON <$> arrivalTimeBufferOfVehicle),
       Se.Set Beam.arrivedPickupThreshold (Just arrivedPickupThreshold),
@@ -188,7 +233,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.bookAnyVehicleDowngradeLevel bookAnyVehicleDowngradeLevel,
       Se.Set Beam.bulkWaiveOffLimit (Just bulkWaiveOffLimit),
       Se.Set Beam.cacheOfferListByDriverId cacheOfferListByDriverId,
-      Se.Set Beam.cachedDevicesOSForSearchRequest (Just (Data.Text.pack . Kernel.Prelude.show <$> cachedDevicesOSForSearchRequest)),
+      Se.Set Beam.cachedDevicesOSForSearchRequest ((Just (Data.Text.pack . Kernel.Prelude.show <$> cachedDevicesOSForSearchRequest))),
       Se.Set Beam.callingMode callingMode,
       Se.Set Beam.canAddCancellationFee canAddCancellationFee,
       Se.Set Beam.canDowngradeToHatchback canDowngradeToHatchback,
@@ -222,6 +267,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.crossTravelCities crossTravelCities,
       Se.Set Beam.currency (Just currency),
       Se.Set Beam.customerPayableFareBreakupSubItemsConfig (Kernel.Prelude.toJSON <$> customerPayableFareBreakupSubItemsConfig),
+      Se.Set Beam.customerPayableFareBreakupSubItemsDashboardConfig (Kernel.Prelude.toJSON <$> customerPayableFareBreakupSubItemsDashboardConfig),
       Se.Set Beam.dailyConditionCooldownTimeHours dailyConditionCooldownTimeHours,
       Se.Set Beam.dailyMinRidesForBlocking dailyMinRidesForBlocking,
       Se.Set Beam.dailyMinRidesForNudging dailyMinRidesForNudging,
@@ -298,6 +344,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.enableGoOnlinePolicyBlocker enableGoOnlinePolicyBlocker,
       Se.Set Beam.enableGpsTollBehavior (Just enableGpsTollBehavior),
       Se.Set Beam.enableLegalComplianceDocuments enableLegalComplianceDocuments,
+      Se.Set Beam.enableManualArrival enableManualArrival,
       Se.Set Beam.enableMobileNumberValidation enableMobileNumberValidation,
       Se.Set Beam.enableMobilityBilling enableMobilityBilling,
       Se.Set Beam.enableOndcScheduledRideSupport enableOndcScheduledRideSupport,
@@ -310,15 +357,16 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.enableUdfForOffers enableUdfForOffers,
       Se.Set Beam.enableVendorCheckForCollectingDues enableVendorCheckForCollectingDues,
       Se.Set Beam.enforceUploadFileTypeCheck enforceUploadFileTypeCheck,
+      Se.Set Beam.eventsWindowSize eventsWindowSize,
       Se.Set Beam.exotelAppIdMapping exotelAppIdMapping,
       Se.Set Beam.exotelStatusCheckSchedulerDelay (Just $ Kernel.Types.Common.Seconds exotelStatusCheckSchedulerDelay),
       Se.Set Beam.fakeOtpEmails fakeOtpEmails,
       Se.Set Beam.fakeOtpMobileNumbers fakeOtpMobileNumbers,
       Se.Set Beam.fareRecomputePolicy (Kernel.Prelude.toJSON <$> fareRecomputePolicy),
       Se.Set Beam.favouriteDriverDailyCoinRideThreshold (Just favouriteDriverDailyCoinRideThreshold),
-      Se.Set Beam.fcmServiceAccount ((.fcmServiceAccount) fcmConfig),
-      Se.Set Beam.fcmTokenKeyPrefix ((.fcmTokenKeyPrefix) fcmConfig),
-      Se.Set Beam.fcmUrl (Kernel.Prelude.showBaseUrl $ (.fcmUrl) fcmConfig),
+      Se.Set Beam.fcmServiceAccount (Kernel.External.Notification.FCM.Types.fcmServiceAccount fcmConfig),
+      Se.Set Beam.fcmTokenKeyPrefix (Kernel.External.Notification.FCM.Types.fcmTokenKeyPrefix fcmConfig),
+      Se.Set Beam.fcmUrl (Kernel.Prelude.showBaseUrl (Kernel.External.Notification.FCM.Types.fcmUrl fcmConfig)),
       Se.Set Beam.feedbackNotificationConfig (Data.Aeson.toJSON <$> feedbackNotificationConfig),
       Se.Set Beam.fleetAlertThreshold fleetAlertThreshold,
       Se.Set Beam.fleetBankPayoutEnabled (Just fleetBankPayoutEnabled),
@@ -330,7 +378,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.freeTrialDays freeTrialDays,
       Se.Set Beam.generateReferralCodeForFleet generateReferralCodeForFleet,
       Se.Set Beam.generateReferralCodeForOperator generateReferralCodeForOperator,
-      Se.Set Beam.gpsTollBehaviorWindowDays gpsTollBehaviorWindowDays,
+      Se.Set Beam.gpsTollBehaviorWindowDays (gpsTollBehaviorWindowDays),
       Se.Set Beam.graceTimeForScheduledRidePickup (Kernel.Prelude.Just $ Kernel.Utils.Common.nominalDiffTimeToSeconds graceTimeForScheduledRidePickup),
       Se.Set Beam.includeDriverCurrentlyOnRide includeDriverCurrentlyOnRide,
       Se.Set Beam.individualPANCheck individualPANCheck,
@@ -421,7 +469,9 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.referralLinkPassword referralLinkPassword,
       Se.Set Beam.refillVehicleModel refillVehicleModel,
       Se.Set Beam.reminderSystemEnabled reminderSystemEnabled,
+      Se.Set Beam.rentalNextStopLockThreshold rentalNextStopLockThreshold,
       Se.Set Beam.requireFleetOwnerRegistrationForEnablement requireFleetOwnerRegistrationForEnablement,
+      Se.Set Beam.requireRcTakeoverPhoto requireRcTakeoverPhoto,
       Se.Set Beam.requireRouteMappingInVehicle (Just requireRouteMappingInVehicle),
       Se.Set Beam.requiresDriverOnboardingInspection requiresDriverOnboardingInspection,
       Se.Set Beam.requiresOnboardingInspection requiresOnboardingInspection,
@@ -444,7 +494,9 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.sendMembershipIdInProfile sendMembershipIdInProfile,
       Se.Set Beam.sendSmsOnEnablement sendSmsOnEnablement,
       Se.Set Beam.separateDriverVehicleEnablement separateDriverVehicleEnablement,
+      Se.Set Beam.sharedRunConfig (Kernel.Prelude.toJSON <$> sharedRunConfig),
       Se.Set Beam.showRoutePerRequest showRoutePerRequest,
+      Se.Set Beam.smsOtpAllowedCountryCodes smsOtpAllowedCountryCodes,
       Se.Set Beam.snapToRoadConfidenceThreshold snapToRoadConfidenceThreshold,
       Se.Set Beam.specialDrivers specialDrivers,
       Se.Set Beam.specialLocationTags specialLocationTags,
@@ -457,6 +509,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.subscriptionConfig ((Just . Data.Aeson.toJSON) subscriptionConfig),
       Se.Set Beam.subscriptionStartTime subscriptionStartTime,
       Se.Set Beam.supportedMapProviders supportedMapProviders,
+      Se.Set Beam.takeoverScoring (Data.Aeson.toJSON <$> takeoverScoring),
       Se.Set Beam.taxConfig ((Just . Data.Aeson.toJSON) taxConfig),
       Se.Set Beam.tdsEmailConfigurationSet tdsEmailConfigurationSet,
       Se.Set Beam.tdsFromEmail tdsFromEmail,
@@ -476,15 +529,18 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.upgradeTierDropRetentionTime upgradeTierDropRetentionTime,
       Se.Set Beam.useCategoryBasedVerificationPriorityList useCategoryBasedVerificationPriorityList,
       Se.Set Beam.useDBForAnalytics useDBForAnalytics,
+      Se.Set Beam.useKaptureAsSourceForOngoingIssues useKaptureAsSourceForOngoingIssues,
       Se.Set Beam.useOfferListCache useOfferListCache,
       Se.Set Beam.useSilentFCMForForwardBatch useSilentFCMForForwardBatch,
       Se.Set Beam.useSurgeConfigPricing useSurgeConfigPricing,
       Se.Set Beam.useWithSnapToRoadFallback useWithSnapToRoadFallback,
       Se.Set Beam.validNameComparePercentage validNameComparePercentage,
       Se.Set Beam.variantsToEnableForSubscription variantsToEnableForSubscription,
-      Se.Set Beam.vehicleCategoryExcludedFromVerification ((Data.Text.pack . Kernel.Prelude.show <$>) <$> vehicleCategoryExcludedFromVerification),
+      Se.Set Beam.vehicleCategoryExcludedFromVerification (((Data.Text.pack . Kernel.Prelude.show <$>) <$> vehicleCategoryExcludedFromVerification)),
       Se.Set Beam.videoFileSizeUpperLimit videoFileSizeUpperLimit,
       Se.Set Beam.volunteerSmsSendingLimit (Kernel.Prelude.toJSON <$> volunteerSmsSendingLimit),
+      Se.Set Beam.walletItemGroupsConfig (Kernel.Prelude.toJSON <$> walletItemGroupsConfig),
+      Se.Set Beam.walletItemGroupsDashboardConfig (Kernel.Prelude.toJSON <$> walletItemGroupsDashboardConfig),
       Se.Set Beam.weeklyConditionCooldownTimeHours weeklyConditionCooldownTimeHours,
       Se.Set Beam.weeklyMinRidesForBlocking weeklyMinRidesForBlocking,
       Se.Set Beam.weeklyMinRidesForNudging weeklyMinRidesForNudging,

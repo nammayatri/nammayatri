@@ -65,6 +65,21 @@ getTotalDriverCountByFleetOwnerIdsInDateRange fleetOwnerIds from to = do
           (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fleetDriverAssociationTTable)
   pure $ fromMaybe 0 (listToMaybe res)
 
+-- | Active fleet associations with the time they started. A driver can have more than one row.
+getActiveAssociatedOnByFleetOwnerIds ::
+  CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
+  [Text] ->
+  m [(Id DP.Person, UTCTime)]
+getActiveAssociatedOnByFleetOwnerIds fleetOwnerIds =
+  if null fleetOwnerIds
+    then pure []
+    else
+      CH.findAll $
+        CH.select_ (\assoc -> CH.notGrouped (assoc.driverId, assoc.associatedOn)) $
+          CH.filter_
+            (\assoc -> assoc.fleetOwnerId `CH.in_` fleetOwnerIds CH.&&. assoc.isActive CH.==. True)
+            (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fleetDriverAssociationTTable)
+
 getDriverIdsByFleetOwnerIds ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   [Text] ->

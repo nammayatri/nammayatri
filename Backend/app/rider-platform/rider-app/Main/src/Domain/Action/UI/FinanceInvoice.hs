@@ -1,14 +1,19 @@
 module Domain.Action.UI.FinanceInvoice (getFinanceInvoicePdf, renderFinanceInvoicePdf) where
 
 import qualified API.Types.UI.FinanceInvoice as API
+import Data.List.NonEmpty as NE
 import qualified Data.Time as DT
+import qualified Domain.Types.Booking as Fields
 import Domain.Types.Invoice (InvoiceType (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.RiderConfig as Fields
 import Environment (Flow)
+import qualified Environment as Fields
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Types (Language (ENGLISH))
-import Kernel.Prelude (head, listToMaybe, showBaseUrl)
+import Kernel.Prelude (listToMaybe)
+import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
@@ -16,13 +21,18 @@ import Lib.Finance.Domain.Types.Invoice (InvoiceStatus (..))
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.Finance.Invoice.PdfService
 import qualified Lib.Finance.Invoice.RenderTemplate as FRT
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTaxExtra
 import qualified Lib.Finance.Storage.Queries.Invoice as QFinanceInvoice
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QInvoiceExtra
+import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
+import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
+import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as YudhishthiraBeamFlow
 import qualified SharedLogic.RenderInvoiceFromTemplate as RIFT
 import Storage.Beam.Payment ()
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
+import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.QueriesExtra.RideLite as QRideLite
@@ -55,9 +65,7 @@ getFinanceInvoicePdf (mbPersonId, _) mbFrom mbInvoiceId mbInvoiceType mbLimit mb
         throwError $ InvalidRequest "Invoice does not belong to this rider"
       pure [inv]
     Nothing -> case (mbInvoiceType, mbReferenceId) of
-      (Just Ride, Just rideId) -> fetchInvoicesByRideId rideId personId (Just Ride)
-      (Just RideCancellation, Just rideId) -> fetchInvoicesByRideId rideId personId (Just RideCancellation)
-      (Just Refund, Just rideId) -> fetchInvoicesByRideId rideId personId (Just Refund)
+      (_, Just rideId) -> fetchInvoicesByRideId rideId personId mbInvoiceType
       (Just Ride, Nothing) -> throwError $ InvalidRequest "referenceId (rideId) is required for invoiceType=Ride"
       (Just RideCancellation, Nothing) -> throwError $ InvalidRequest "referenceId (rideId) is required for invoiceType=RideCancellation"
       (Just Refund, Nothing) -> throwError $ InvalidRequest "referenceId (rideId) is required for invoiceType=Refund"
@@ -73,7 +81,6 @@ getFinanceInvoicePdf (mbPersonId, _) mbFrom mbInvoiceId mbInvoiceType mbLimit mb
               Nothing
               (Just personId.getId)
               Nothing
-              Nothing
               []
               statusFilter
               limitArg
@@ -87,11 +94,22 @@ getFinanceInvoicePdf (mbPersonId, _) mbFrom mbInvoiceId mbInvoiceType mbLimit mb
 
 -- | Render the first (newest) renderable invoice to a base64 PDF. Returns
 -- (pdfBase64, invoiceNumber). Callers own the access checks on @invoices@.
-renderFinanceInvoicePdf :: Text -> Language -> [FInvoice.Invoice] -> Flow (Text, Text)
+renderFinanceInvoicePdf ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    ClickhouseFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    YudhishthiraBeamFlow.BeamFlow m r,
+    PaymentBeamFlow.BeamFlow m r
+  ) =>
+  Text ->
+  Language ->
+  [FInvoice.Invoice] ->
+  m (Text, Text)
 renderFinanceInvoicePdf merchantOperatingCityId lang invoices = do
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId}) Nothing
   let tz = maybe DT.utc (\rc -> DT.minutesToTimeZone (fromIntegral rc.timeDiffFromUtc `div` 60)) mbRiderConfig
-      tmplLogoUrl = mbRiderConfig >>= (.invoiceConfig) >>= (.logoUrl) <&> showBaseUrl
       -- AggregatedCommission isn't rendered for riders — these BPP-side fields aren't on RiderConfig.
       tmplSellerTradeName = Nothing :: Maybe Text
       tmplAppName = Nothing :: Maybe Text
@@ -116,13 +134,17 @@ renderFinanceInvoicePdf merchantOperatingCityId lang invoices = do
         logError $ "Skipping invoice " <> inv.invoiceNumber <> " (render failed): " <> show err
         pure Nothing
   let pdfDatas = catMaybes results
-  when (null pdfDatas) $
-    throwError $ InvalidRequest "No invoices could be rendered (all failed)"
+  pdfDatasNE <- case NE.nonEmpty pdfDatas of
+    Nothing -> throwError $ InvalidRequest "No invoices could be rendered (all failed)"
+    Just ne -> pure ne
 
   -- Always render a single invoice PDF; never aggregate. If multiple invoices
   -- match the filters, the first (newest by issuedAt DESC) is rendered.
-  let chosenPdfData = head pdfDatas
+  let chosenPdfData = NE.head pdfDatasNE
       chosenInv = chosenPdfData.financeInvoice
+  mbChosenRide <- maybe (pure Nothing) (QRideLite.findByIdLite . Id) chosenInv.referenceId
+  mbChosenBooking <- maybe (pure Nothing) (QBooking.findById . (.bookingId)) mbChosenRide
+  let tmplLogoUrl = mbChosenBooking >>= (.issuedByLogoUrl)
       ctx =
         FRT.buildInvoiceContext
           FRT.BuildInvoiceContextInput
@@ -163,4 +185,4 @@ fetchInvoicesByRideId rideId personId mbInvoiceType = do
   booking <- QBookingLite.findByIdLite ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
   unless (booking.riderId == personId) $
     throwError $ InvalidRequest "Ride does not belong to this rider"
-  QInvoiceExtra.findByReferenceIdWithOptions rideId mbInvoiceType Nothing [Draft, Issued, Paid] (Just 1) (Just 0)
+  QInvoiceExtra.findByReferenceIdWithStatusFallback rideId mbInvoiceType Nothing

@@ -6,6 +6,7 @@ module SharedLogic.SharedCab.Notify
     templateParams,
     notifyAssigned,
     notifyArriving,
+    notifyApproach,
     notifyReassigned,
     reassignReasonFor,
     notifyBoardAny,
@@ -19,13 +20,15 @@ import Control.Applicative ((<|>))
 import qualified Data.Text as T
 import Domain.Types.EmptyDynamicParam
 import qualified Domain.Types.FRFSTicketBooking as DFTB
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import qualified Kernel.External.Notification as Notification
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import Kernel.Utils.Common
-import SharedLogic.SharedCab.Allocation.Types (AllocationOutcome (..))
+import SharedLogic.SharedCab.Allocation.Types (AllocationOutcome (..), ApproachPush (..))
 import qualified Storage.Queries.Person as QPerson
-import Tools.Notifications (createNotificationReq, dynamicNotifyPerson)
+import qualified Tools.Fields as Fields
+import Tools.Notifications (createKeyedNotificationReq, dynamicNotifyPerson)
 
 data SharedCabNotificationType
   = SHARED_CAB_ASSIGNED
@@ -35,6 +38,8 @@ data SharedCabNotificationType
   | SHARED_CAB_ROUTE_CHANGE
   | SHARED_CAB_BOOKING_CANCELLED
   | SHARED_CAB_FINDING_TIMEOUT
+  | SHARED_CAB_ON_THE_WAY
+  | SHARED_CAB_ARRIVING_SOON
   deriving (Show, Eq, Enum, Bounded, Generic, ToJSON, FromJSON)
 
 data ReassignReason = SEAT_LOST | TIMEOUT | CAB_PULLED
@@ -52,6 +57,18 @@ data SharedCabNotificationEntityData = SharedCabNotificationEntityData
 
 notificationKey :: SharedCabNotificationType -> Text
 notificationKey = show
+
+pushKey :: SharedCabNotificationType -> RiderPushKey
+pushKey = \case
+  SHARED_CAB_ASSIGNED -> RiderPush_SharedCab_Assigned
+  SHARED_CAB_ARRIVING -> RiderPush_SharedCab_Arriving
+  SHARED_CAB_REASSIGNED -> RiderPush_SharedCab_Reassigned
+  SHARED_CAB_BOARD_ANY -> RiderPush_SharedCab_BoardAny
+  SHARED_CAB_ROUTE_CHANGE -> RiderPush_SharedCab_RouteChange
+  SHARED_CAB_BOOKING_CANCELLED -> RiderPush_SharedCab_BookingCancelled
+  SHARED_CAB_FINDING_TIMEOUT -> RiderPush_SharedCab_FindingTimeout
+  SHARED_CAB_ON_THE_WAY -> RiderPush_SharedCab_OnTheWay
+  SHARED_CAB_ARRIVING_SOON -> RiderPush_SharedCab_ArrivingSoon
 
 templateParams :: (Maybe Text, Text) -> (Maybe Text, Text) -> Maybe Text -> [(Text, Text)]
 templateParams (boardName, boardCode) (dropName, dropCode) mbVehicleNumber =
@@ -90,7 +107,7 @@ send notificationType mbRouteCode reassignReason mbVehicleNumber extraParams boo
         Just person ->
           dynamicNotifyPerson
             person
-            (createNotificationReq (notificationKey notificationType) identity)
+            (createKeyedNotificationReq (pushKey notificationType) identity)
             EmptyDynamicParam
             (Notification.Entity Notification.Product person.id.getId entityData)
             Nothing
@@ -104,6 +121,14 @@ notifyAssigned plate = send SHARED_CAB_ASSIGNED Nothing Nothing (Just plate) []
 -- | The allocated cab is within `atStopRadiusM` of the board stop. `deadlineSec` is the timer just armed: the countdown the app shows.
 notifyArriving :: (ServiceFlow m r, MonadFlow m, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => Text -> Int -> DFTB.FRFSTicketBooking -> m ()
 notifyArriving plate deadlineSec = send SHARED_CAB_ARRIVING Nothing Nothing (Just plate) [("boardDeadlineSec", show deadlineSec), ("vehicleLast4", T.takeEnd 4 plate)]
+
+-- | The tick's approach pushes between assigned and arrived.
+notifyApproach :: (ServiceFlow m r, MonadFlow m, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => Text -> ApproachPush -> DFTB.FRFSTicketBooking -> m ()
+notifyApproach plate p = send key Nothing Nothing (Just plate) [("vehicleLast4", T.takeEnd 4 plate)]
+  where
+    key = case p of
+      PushOnTheWay -> SHARED_CAB_ON_THE_WAY
+      PushArrivingSoon -> SHARED_CAB_ARRIVING_SOON
 
 notifyReassigned :: (ServiceFlow m r, MonadFlow m, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => ReassignReason -> DFTB.FRFSTicketBooking -> m ()
 notifyReassigned reason = send SHARED_CAB_REASSIGNED Nothing (Just reason) Nothing []

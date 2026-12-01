@@ -339,6 +339,11 @@ data PassError
   | PassAlreadyInProgress Text -- passId
   | PassOverlappingFRFSBooking Text -- purchasedPassPaymentId
   | PassNotActiveForTripDate Text Text -- purchasedPassPaymentId, reason
+  | PassRequestedVehicleOnOppositeRoute Text
+  | PassInvalidVehicleNumber Text
+  | PassUnserviceableBetweenRequestedStops Text Text
+  | PassUnserviceableOnServiceTier Text
+  | PassRecentTicketExists Int
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''PassError
@@ -360,6 +365,11 @@ instance IsBaseError PassError where
   toMessage (PassAlreadyInProgress _passId) = Just "Pass purchase already in progress, please try again."
   toMessage (PassOverlappingFRFSBooking _paymentId) = Just "You already have a ticket booked with this pass for this time period."
   toMessage (PassNotActiveForTripDate _paymentId reason) = Just reason
+  toMessage (PassRequestedVehicleOnOppositeRoute vehicleNumber) = Just $ "Bus " <> vehicleNumber <> " is running in the opposite direction of your trip."
+  toMessage (PassInvalidVehicleNumber vehicleNumber) = Just $ "Bus number " <> vehicleNumber <> " is invalid. Please check again."
+  toMessage (PassUnserviceableBetweenRequestedStops sourceStopCode destinationStopCode) = Just $ "This pass cannot be used between " <> sourceStopCode <> " and " <> destinationStopCode
+  toMessage (PassUnserviceableOnServiceTier serviceTier) = Just $ "This pass cannot be used on " <> serviceTier <> " buses"
+  toMessage (PassRecentTicketExists windowSeconds) = Just $ "You already booked a ticket with this pass in the last " <> show (max 1 (windowSeconds `div` 60)) <> " minute(s)."
 
 instance IsHTTPError PassError where
   toErrorCode = \case
@@ -379,6 +389,11 @@ instance IsHTTPError PassError where
     PassAlreadyInProgress _ -> "PASS_ALREADY_IN_PROGRESS"
     PassOverlappingFRFSBooking _ -> "PASS_OVERLAPPING_FRFS_BOOKING"
     PassNotActiveForTripDate _ _ -> "PASS_NOT_ACTIVE_FOR_TRIP_DATE"
+    PassRequestedVehicleOnOppositeRoute _ -> "REQUESTED_VEHICLE_ON_OPPOSITE_ROUTE"
+    PassInvalidVehicleNumber _ -> "INVALID_VEHICLE_NUMBER"
+    PassUnserviceableBetweenRequestedStops _ _ -> "PASS_UNSERVICEABLE_BETWEEN_REQUESTED_STOPS"
+    PassUnserviceableOnServiceTier _ -> "PASS_UNSERVICEABLE_ON_SERVICE_TIER"
+    PassRecentTicketExists _ -> "PASS_RECENT_TICKET_EXISTS"
   toHttpCode = \case
     PassNotFound _ -> E500
     PassCategoryNotFound _ -> E500
@@ -396,6 +411,11 @@ instance IsHTTPError PassError where
     PassAlreadyInProgress _ -> E409
     PassOverlappingFRFSBooking _ -> E400
     PassNotActiveForTripDate _ _ -> E400
+    PassRequestedVehicleOnOppositeRoute _ -> E400
+    PassInvalidVehicleNumber _ -> E400
+    PassUnserviceableBetweenRequestedStops _ _ -> E400
+    PassUnserviceableOnServiceTier _ -> E400
+    PassRecentTicketExists _ -> E400
 
 instance IsAPIError PassError
 
@@ -1531,6 +1551,7 @@ data SharedCabSessionError
   | NoReturnRoute
   | RidersOnBoard Int
   | CodeAmbiguous
+  | CheckInClosed
   deriving (Eq, Show, IsBecknAPIError)
 
 instance IsAPIError SharedCabSessionError
@@ -1546,8 +1567,9 @@ instance IsBaseError SharedCabSessionError where
     SessionVersionMismatch -> Just "Shared-cab session changed; refresh and retry."
     InvalidWalkupCount -> Just "Walk-up count must be between 0 and the vehicle capacity."
     NoReturnRoute -> Just "This route has no return route."
-    RidersOnBoard n -> Just $ show n <> " rider(s) still on board; drop them first or end with force."
+    RidersOnBoard n -> Just $ show n <> " rider(s) still on board; drop them first, or start the return trip with them aboard."
     CodeAmbiguous -> Just "More than one shared cab ends in that code. Pick your route to find the cab."
+    CheckInClosed -> Just "This route check is no longer open."
 
 instance IsHTTPError SharedCabSessionError where
   toErrorCode = \case
@@ -1560,6 +1582,7 @@ instance IsHTTPError SharedCabSessionError where
     NoReturnRoute -> "SHARED_CAB_NO_RETURN_ROUTE"
     RidersOnBoard _ -> "SHARED_CAB_RIDERS_ON_BOARD"
     CodeAmbiguous -> "SHARED_CAB_CODE_AMBIGUOUS"
+    CheckInClosed -> "SHARED_CAB_CHECK_IN_CLOSED"
   toHttpCode = \case
     SessionHeldByAnotherDriver -> E409
     SessionNotFound -> E404
@@ -1570,6 +1593,7 @@ instance IsHTTPError SharedCabSessionError where
     NoReturnRoute -> E400
     RidersOnBoard _ -> E409
     CodeAmbiguous -> E409
+    CheckInClosed -> E409
 
 -- | Shared-cab boarding engine: one generic error for every boarding failure, so callers can't tell "no cab here" from "wrong code".
 data SharedCabBoardingError
@@ -1760,3 +1784,25 @@ instance IsHTTPError OpenMeterError where
     OpenMeterRideInvalidState _ -> E400
 
 instance IsAPIError OpenMeterError
+
+data PassengerLuggageError
+  = PassengersExceedSeats Int Int Text
+  | TooMuchLuggage Text Int Integer Integer
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''PassengerLuggageError
+
+instance IsBaseError PassengerLuggageError where
+  toMessage = \case
+    PassengersExceedSeats passengers seats tierName -> Just $ show passengers <> " passengers do not fit the " <> show seats <> " seats of " <> tierName
+    TooMuchLuggage tierName passengers allowedHalfUnits loadHalfUnits -> Just $ "Too much luggage for " <> tierName <> " with " <> show passengers <> " passengers: at most " <> show allowedHalfUnits <> " half-bag units, got " <> show loadHalfUnits
+
+instance IsHTTPError PassengerLuggageError where
+  toErrorCode = \case
+    PassengersExceedSeats {} -> "PASSENGERS_EXCEED_SEATS"
+    TooMuchLuggage {} -> "TOO_MUCH_LUGGAGE"
+  toHttpCode = \case
+    PassengersExceedSeats {} -> E400
+    TooMuchLuggage {} -> E400
+
+instance IsAPIError PassengerLuggageError

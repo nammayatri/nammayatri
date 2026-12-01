@@ -13,6 +13,7 @@
 -- -}
 module SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider where
 
+import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.BookingStatus as DTB
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
@@ -23,6 +24,7 @@ import Kernel.Utils.Common
 import Lib.Scheduler
 import SharedLogic.JobScheduler
 import qualified Storage.Queries.Booking as QBooking
+import qualified Tools.Fields as Fields
 import Tools.Notifications (notifyAboutScheduledRide)
 
 sendScheduledRidePopupToRider ::
@@ -42,9 +44,7 @@ sendScheduledRidePopupToRider Job {id, jobInfo} = withLogTag ("JobId-" <> id.get
     DTB.CANCELLED -> terminateJob
     DTB.REALLOCATED -> terminateJob
     _ -> do
-      let title = "Scheduled Ride Reminder"
-          body = "Your scheduled ride is about to start. Please be ready for the ride."
-      void $ notifyAboutScheduledRide booking title body
+      void $ notifyAboutScheduledRide booking
       return Complete
   where
     terminateJob = return $ Terminate "Job Terminated because this booking is cancelled or reallocated"

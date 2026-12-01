@@ -34,11 +34,14 @@ import Data.Text as Text
 import Data.Time (Day)
 import qualified Domain.Action.UI.Ride as DRide
 import qualified Domain.Action.UI.Ride.CancelRide as RideCancel
+import qualified Domain.Action.UI.Ride.CollectPayment as RideCollectPayment
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.Ride.EndRide as RideEnd
 import qualified Domain.Action.UI.Ride.EndRideRequirements as RideEndRequirements
 import qualified Domain.Action.UI.Ride.StartRide as RideStart
+import qualified Domain.Types.Booking as Fields
 import Domain.Types.CancellationReason (CancellationReasonCode (..))
+import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -69,6 +72,7 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Auth
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 type API =
   "driver"
@@ -85,7 +89,7 @@ type API =
                     :> QueryParam "limit" Integer
                     :> QueryParam "offset" Integer
                     :> QueryParam "onlyActive" Bool
-                    :> QueryParam "status" Ride.RideStatus
+                    :> QueryParams "status" Ride.RideStatus
                     :> QueryParam "day" Day
                     :> QueryParam "numOfDay" Int
                     :> QueryParam "financeData" Bool
@@ -129,6 +133,13 @@ type API =
                     :> "charge-approval"
                     :> ReqBody '[JSON] RideEndRequirements.RequestTollChargeApprovalReq
                     :> Post '[JSON] APISuccess
+                    -- Collect payment: fare the rider would pay if the ride ended now. Does NOT end the ride.
+                    -- POST, not GET: it stores a fare snapshot on the ride and notifies the rider app.
+                    :<|> TokenAuth
+                    :> Capture "rideId" (Id Ride.Ride)
+                    :> "collectPayment"
+                    :> ReqBody '[JSON] RideCollectPayment.CollectPaymentReq
+                    :> Post '[JSON] RideCollectPayment.CollectPaymentResp
                     :<|> TokenAuth
                     :> Capture "rideId" (Id Ride.Ride)
                     :> "cancel"
@@ -224,6 +235,7 @@ handler =
              :<|> endRide
              :<|> endRideRequirements
              :<|> endRideChargeApproval
+             :<|> collectPayment
              :<|> cancelRide
              :<|> arrivedAtStop
              :<|> uploadOdometerReading
@@ -325,6 +337,11 @@ endRide (requestorId, merchantId, merchantOpCityId) rideId EndRideReq {..} = wit
   shandle <- withTimeAPI "endRide" "buildEndRideHandle" $ RideEnd.buildEndRideHandle merchantId rideMerchantOpCityId (Just rideId) False
   withTimeAPI "endRide" "driverEndRide" $ RideEnd.driverEndRide shandle rideId driverReq
 
+collectPayment :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> RideCollectPayment.CollectPaymentReq -> FlowHandler RideCollectPayment.CollectPaymentResp
+collectPayment (requestorId, merchantId, merchantOpCityId) rideId req =
+  withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $
+    RideCollectPayment.collectPayment (requestorId, merchantId, merchantOpCityId) rideId req
+
 cancelRide :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> CancelRideReq -> FlowHandler RideCancel.CancelRideResp
 cancelRide (personId, _, _) rideId CancelRideReq {reasonCode, additionalInfo, doCancellationRateBasedBlocking} = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ do
   let driverReq = RideCancel.CancelRideReq {reasonCode, additionalInfo, doCancellationRateBasedBlocking}
@@ -335,12 +352,12 @@ listDriverRides ::
   Maybe Integer ->
   Maybe Integer ->
   Maybe Bool ->
-  Maybe Ride.RideStatus ->
+  [Ride.RideStatus] ->
   Maybe Day ->
   Maybe Int ->
   Maybe Bool ->
   FlowHandler DRide.DriverRideListRes
-listDriverRides (driverId, _, mocId) mbLimit mbOffset mbOnlyActive mbRideStatus mbDay mbNumOfDay mbFinanceData = withFlowHandlerAPI $ DRide.listDriverRides driverId (Just mocId) mbLimit mbOffset mbOnlyActive mbRideStatus mbDay Nothing mbNumOfDay mbFinanceData
+listDriverRides (driverId, _, mocId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDay mbFinanceData = withFlowHandlerAPI $ DRide.listDriverRides driverId (Just mocId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay Nothing mbNumOfDay mbFinanceData
 
 getDriverRideById ::
   (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) ->
@@ -363,11 +380,7 @@ departedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock rid
 
 -- One stop update per ride at a time: concurrent taps would otherwise both see a stop as unreached and record it twice.
 withStopLock :: Id Ride.Ride -> Flow APISuccess -> Flow APISuccess
-withStopLock rideId action = do
-  let lockKey = "RideStopUpdate:RideId:" <> rideId.getId
-  isLocked <- Redis.tryLockRedis lockKey 30
-  unless isLocked $ throwError (InvalidRequest "Stop update already in progress for this ride")
-  finally action (Redis.unlockRedis lockKey)
+withStopLock = RideCommon.withRideStopsLock 1
 
 uploadOdometerReading :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> DRide.UploadOdometerReq -> FlowHandler DRide.UploadOdometerResp
 uploadOdometerReading (_, _, cityId) rideId req = withFlowHandlerAPI $ DRide.uploadOdometerReading cityId rideId req

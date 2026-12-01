@@ -26,6 +26,7 @@ module SharedLogic.OneShotAssign
   )
 where
 
+import BecknV2.OnDemand.Settlement (offerDiscountForEstimate)
 import qualified Domain.Action.Beckn.Init as DInit
 import qualified Domain.Action.UI.Person as SP
 import qualified Domain.Action.UI.Ride as DRideUI
@@ -67,13 +68,16 @@ import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.FareParameters as QFP
 import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.RiderDetails as QRD
 import qualified Storage.Queries.SearchTry as QST
 import qualified Storage.Queries.StopInformation as QSI
 import Tools.Error
 import Tools.Event
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
+import Tools.Utils (generateTwillioCallerIdentity)
 
 data OneShotAssignReq = OneShotAssignReq
   { merchant :: DM.Merchant,
@@ -111,7 +115,9 @@ oneShotAssign OneShotAssignReq {..} = do
               isInsured = Nothing,
               insuredAmount = Nothing,
               displayBookingId = Nothing,
-              discountAmount = Nothing,
+              discountAmount = offerDiscountForEstimate driverQuote.estimateId.getId searchTry.estimateOfferDiscounts,
+              paymentChargeDetails = searchTry.paymentChargeDetails,
+              paymentStatus = Nothing, -- no init on this path; NOT_PAID until confirm / update says otherwise
               initialStatus = DRB.TRIP_ASSIGNED,
               riderId = searchReq.riderId,
               riderName = searchReq.riderName
@@ -120,6 +126,7 @@ oneShotAssign OneShotAssignReq {..} = do
     booking <- (\b -> b {DRB.numberShareConsent = mbRiderConsent}) <$> DInit.buildBooking bArgs searchReq driverQuote searchTry.billingCategory driverQuote.id.getId driverQuote.tripCategory now Nothing Nothing (Just driverQuote.distanceToPickup) Nothing searchReq.configInExperimentVersions driverQuote.coinsRewardedOnGoldTierRide driverQuote.preferenceMatchScore (Just driverQuote.searchTryId) (Just driverQuote.durationToPickup) searchTry.emailDomain searchTry.businessEmailDomain driverQuote.isAutoAccepted searchTry.addOnData
     triggerBookingCreatedEvent BookingEventData {booking = booking, personId = driverQuote.driverId, merchantId = merchant.id}
     QRB.createBooking booking
+    QFP.updatePaymentCharge driverQuote.fareParams booking.fareParams
     -- One-shot bypasses the Beckn confirm handler, whose mkDConfirmResp is the only other
     -- BPP_booking_created_count site, so increment here too or one-shot bookings are uncounted.
     cityLabel <- SML.getCityLabel booking.merchantOperatingCityId
@@ -218,9 +225,10 @@ buildOneShotAssignPayload prefetch booking ride driver vehicle driverQuote = do
         bppRideId = ride.id.getId,
         currency = booking.currency,
         estimatedFare = booking.estimatedFare,
-        commission = booking.commission,
+        commission = if isJust booking.commission || isJust booking.cancellationDuesCommission then Just (fromMaybe 0 booking.commission + fromMaybe 0 booking.cancellationDuesCommission) else Nothing,
         paymentCharge = booking.paymentCharge,
         paymentChargeBearer = booking.paymentChargeBearer,
+        paymentChargeDetails = booking.paymentChargeDetails,
         fareBreakups = fareBreakups,
         quoteValidTill = driverQuote.validTill,
         otp = fromMaybe ride.otp ride.endOtp,
@@ -234,7 +242,8 @@ buildOneShotAssignPayload prefetch booking ride driver vehicle driverQuote = do
               registeredAt = Just driver.createdAt,
               image = rideAssignedReq.image,
               isDriverBirthDay = rideAssignedReq.isDriverBirthDay,
-              accountId = Nothing -- online payment is out of one-shot scope (phase 1 is cash/postpaid)
+              accountId = Nothing, -- online payment is out of one-shot scope (phase 1 is cash/postpaid)
+              callIdentity = generateTwillioCallerIdentity driver.id <$ booking.riderCallIdentity
             },
         vehicleDetails =
           CallBAPInternal.OneShotVehicleDetails
@@ -272,10 +281,10 @@ buildAssignedDriverRideRes :: DPerson.Person -> DDI.DriverInformation -> Transpo
 buildAssignedDriverRideRes driver driverInfo transporterConfig booking ride rideDetails = do
   let driverLanguage = fromMaybe KET.ENGLISH driver.language
   driverNumber <- RD.getDriverNumber rideDetails
-  mbExophone <- listToMaybe <$> getConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing, exophoneType = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.primaryExophone))
+  mbExophone <- listToMaybe <$> getConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing, exophoneType = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
   bapMetadata <- CQSM.findBySubscriberIdAndDomain (Id booking.bapId) BecknDomain.MOBILITY
   callingOption <- DRideUI.effectiveCallingOption transporterConfig
   resolvedCalling <- DRideUI.resolveCallingNumber booking ride callingOption (RideCommon.mkExoPhone mbExophone booking)
   isValueAddNP <- CQVAN.isValueAddNP booking.bapId
   stopsInfo <- if fromMaybe False ride.hasStops then QSI.findAllByRideId ride.id else pure []
-  RideCommon.mkDriverRideRes driverLanguage Nothing rideDetails driverNumber Nothing mbExophone (ride, booking) bapMetadata ride.driverGoHomeRequestId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling transporterConfig.showRoutePerRequest
+  RideCommon.mkDriverRideRes driverLanguage Nothing rideDetails driverNumber Nothing mbExophone (ride, booking) bapMetadata ride.driverGoHomeRequestId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling transporterConfig.showRoutePerRequest transporterConfig.enableManualArrival

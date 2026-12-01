@@ -48,6 +48,7 @@ import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.Ride as QRide
 import Text.Printf (printf)
+import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
 import qualified Tools.Notifications as Notify
 import TransactionLogs.Types
@@ -149,7 +150,7 @@ cancelBooking' notifyBAP booking mbDriver transporter = do
         CS.withDriverScheduledHoldLock (cast ride.driverId) $ do
           mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig (cast ride.driverId) booking.id
           QDI.updateLatestScheduledBookingAndPickup (fst <$> mbNextHold) (snd <$> mbNextHold) (cast ride.driverId)
-      void $ LF.rideDetails ride.id SRide.CANCELLED transporter.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just $ (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops}))
+      void $ LF.rideDetails ride.id SRide.CANCELLED transporter.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = Nothing}))
 
     -- Terminal system/error cancel (ByApplication source): drop demand and release the
     -- assigned driver's pickup-zone supply commitment. Idempotent on bookingId/requestId,
@@ -232,6 +233,7 @@ createTripType (Ambulance _) = "Ambulance"
 createTripType (Delivery _) = "Delivery"
 createTripType (EasyBooking _) = "EasyBooking"
 createTripType (IntercityRental _ _) = "IntercityRental"
+createTripType (SharedRoute _) = "SharedRoute"
 
 -- Generates Redis key for hash set storage of scheduled bookings.
 -- Format: "ScheduledBookings:cityId:YYYY-MM-DD"

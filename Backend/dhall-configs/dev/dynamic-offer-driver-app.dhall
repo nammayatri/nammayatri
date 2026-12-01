@@ -361,6 +361,7 @@ let AllocatorJobType =
       | ProcessEndRideFinance
       | WalletIntegrityCheck
       | ChargeWalletPenalty
+      | MaterialiseSharedRuns
       >
 
 let jobRetryOnExceptionMapx =
@@ -368,7 +369,9 @@ let jobRetryOnExceptionMapx =
       , { mapKey = AllocatorJobType.MigratePendingDuesToWallet
         , mapValue = True
         }
+      , { mapKey = AllocatorJobType.ProcessEndRideFinance, mapValue = True }
       , { mapKey = AllocatorJobType.WalletIntegrityCheck, mapValue = True }
+      , { mapKey = AllocatorJobType.ChargeWalletPenalty, mapValue = True }
       ]
 
 let jobInfoMapx =
@@ -476,10 +479,14 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.CheckBetterDriverSearchProximity
         , mapValue = True
         }
+      , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =
-      { url = "http://localhost:${ltsPort}/", secondaryUrl = None Text }
+      { clouds =
+        [ { cloud = common.CloudType.AWS, url = "http://localhost:${ltsPort}/" }
+        ]
+      }
 
 let VocaliticsConfig = { url = "http://0.0.0.0:8000/", token = "secret-key" }
 
@@ -562,6 +569,19 @@ let storagePublicServiceConfig =
       , gcsConfig = None GCSGcpConfig
       }
 
+let documentVaultConfig =
+      None
+        { region : Text
+        , processingKeyAliasPrefix : Text
+        , processingWindowDays : Integer
+        , processingRoleArns : List Text
+        , keyAdminRoleArn : Text
+        , archiveKeyArn : Text
+        , kmsEndpoint : Optional Text
+        , sealNewUploads : Bool
+        , documentTypes : List Text
+        }
+
 let rideEventsRedisEnabled = env:RIDE_EVENTS_REDIS_PUBLISH_ENABLED ? True
 
 let rideEventsKafkaEnabled = env:RIDE_EVENTS_KAFKA_PUBLISH_ENABLED ? False
@@ -581,6 +601,15 @@ let rideEventsPublisherCfg =
             if    rideEventsKafkaEnabled
             then  Some rideEventsKafkaCfg
             else  None { kafkaTopic : Text }
+        }
+
+let ijBehaviorTickRedisCfg =
+      { streamPrefix = "ij_behavior_tick_stream_", shardCount = +10 }
+
+let ijBehaviorTickPublisherCfg =
+      Some
+        { redisConfig = Some ijBehaviorTickRedisCfg
+        , kafkaConfig = None { kafkaTopic : Text }
         }
 
 let dashboardLoginRateLimitOptions =
@@ -622,15 +651,20 @@ in  { esqDBCfg
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
     , internalAuthAPIKey = "ae288466-2add-11ee-be56-0242ac120002"
+    , internalAuthAPIOldKeys = [] : List Text
     , exotelToken = sec.exotelToken
     , kafkaClickhouseCfg
     , driverClickhouseCfg
     , dashboardClickhouseCfg
     , hedisCfg = rcfg
-    , hedisClusterCfg = rccfg
-    , hedisSecondaryClusterCfg = rccfgSecondary
-    , ltsRedisCfg = ltsrcfg
-    , secondaryLTSRedisCfg = Some ltsrcfg
+    , hedisClusterCfgs =
+      [ { hedisCloud = common.CloudType.AWS, hedisCloudCfg = rccfg }
+      , { hedisCloud = common.CloudType.GCP, hedisCloudCfg = rccfgSecondary }
+      ]
+    , ltsRedisCfgs =
+      [ { hedisCloud = common.CloudType.AWS, hedisCloudCfg = ltsrcfg }
+      , { hedisCloud = common.CloudType.GCP, hedisCloudCfg = ltsrcfg }
+      ]
     , ltsReplicaRedisCfg = Some ltsrcfg
     , hedisNonCriticalCfg = rcfg
     , hedisNonCriticalClusterCfg = rccfg
@@ -686,6 +720,7 @@ in  { esqDBCfg
     , driverQuoteExpirationSeconds = +60
     , driverUnlockDelay = +2
     , dashboardToken = sec.dashboardToken
+    , issueLookupToken = Some sec.issueLookupToken
     , cloudSwitchPassword = sec.cloudSwitchPassword
     , cacheConfig
     , metricsSearchDurationTimeout = +45
@@ -710,6 +745,7 @@ in  { esqDBCfg
     , eventStreamMap = eventStreamMappings
     , kvConfigUpdateFrequency
     , locationTrackingServiceKey = sec.locationTrackingServiceKey
+    , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
     , schedulerSetName = "Scheduled_Jobs"
     , schedulerType = common.schedulerType.RedisBased
@@ -749,14 +785,16 @@ in  { esqDBCfg
     , emailServiceConfig
     , storageServiceConfig
     , storagePublicServiceConfig
+    , documentVaultConfig
     , ttenTokenCacheExpiry = +86390
     , imageExtractionTimeoutSec = +20
     , bulkRcPlaceholderImagePath =
         "driver-onboarding/bulk-upload/rc-placeholder.jpg"
     , masterCloudProxyConfig =
-      { masterUrl = None Text, masterSecret = Some "123" }
+      { masterUrl = None Text, masterSecret = None Text }
     , enableLtsPoolDataForPooling = True
     , rideEventsPublisherCfg
+    , ijBehaviorTickPublisherCfg
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"
     , xyneWebhookBearerToken = "<XYNE_WEBHOOK_BEARER_TOKEN>"
     }

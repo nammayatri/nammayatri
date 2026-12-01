@@ -2,6 +2,7 @@
 
 module Domain.Types.Extra.MerchantServiceConfig where
 
+import qualified AppAttestation.Domain.Types.Common as AppAttestation
 import ChatCompletion.Interface.Types
 import ChatCompletion.Types
 import qualified Data.List as List
@@ -19,6 +20,7 @@ import qualified Kernel.External.EventTracking.Interface.Types as EventTrackingI
 import Kernel.External.FleetEngine.Config (FleetEngineCfg)
 import qualified Kernel.External.GSTEInvoice.Interface.Types as GSTEInvoice
 import qualified Kernel.External.GSTEInvoice.Types as GSTEInvoice
+import qualified Kernel.External.Grid.Types as GridTypes
 import qualified Kernel.External.IncidentReport.Interface.Types as IncidentReport
 import qualified Kernel.External.Maps as Maps
 import Kernel.External.Maps.Interface.Types
@@ -54,9 +56,10 @@ data IffcoTokioConfig = IffcoTokioConfig
     insuredAddress :: Text,
     insuredEmail :: Text,
     fcmNotificationTitle :: Text,
-    fcmNotificationMessage :: Text
+    fcmNotificationMessage :: Text,
+    endpointPath :: Maybe Text
   }
-  deriving (Eq, Generic, Show)
+  deriving stock (Show, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
 data InsuranceProvider = IffcoTokio
@@ -75,7 +78,7 @@ data LiwipStoreCfg = LiwipStoreCfg
   { url :: BaseUrl,
     apiKey :: EncryptedField 'AsEncrypted Text
   }
-  deriving (Eq, Generic, Show)
+  deriving (Generic, Show)
   deriving anyclass (FromJSON, ToJSON)
 
 data SAPProvider = Journal
@@ -87,6 +90,10 @@ data FleetEngineProvider = GoogleFleetEngine
   deriving anyclass (FromJSON, ToJSON)
 
 data BmsProvider = DtcBms
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (FromJSON, ToJSON)
+
+data GridProvider = Grid
   deriving stock (Eq, Ord, Show, Read, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
@@ -125,6 +132,12 @@ data ServiceName
   | FleetEngineService FleetEngineProvider
   | BmsService BmsProvider
   | EventTrackingService EventTracking.EventTrackingService
+  | GridService GridProvider
+  | -- | Keys for Juspay's encrypted payout APIs. Optional: when a city has this row, Juspay payout
+    -- orders are created encrypted; when it has none, through the plain API.
+    JuspayPayoutEncryptionService
+  | AppAttestationService AppAttestation.AppAttestationProvider
+  | CaptchaService AppAttestation.CaptchaProvider
   deriving stock (Eq, Ord, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
@@ -165,6 +178,10 @@ instance Show ServiceName where
   show (FleetEngineService s) = "FleetEngine_" <> show s
   show (BmsService s) = "Bms_" <> show s
   show (EventTrackingService s) = "EventTracking_" <> show s
+  show (GridService s) = "Grid_" <> show s
+  show JuspayPayoutEncryptionService = "JuspayPayoutEncryption"
+  show (AppAttestationService s) = "AppAttestation_" <> show s
+  show (CaptchaService s) = "Captcha_" <> show s
 
 instance Read ServiceName where
   readsPrec d' =
@@ -307,6 +324,21 @@ instance Read ServiceName where
                  | r1 <- stripPrefix "EventTracking_" r,
                    (v1, r2) <- readsPrec (app_prec + 1) r1
                ]
+            ++ [ (GridService v1, r2)
+                 | r1 <- stripPrefix "Grid_" r,
+                   (v1, r2) <- readsPrec (app_prec + 1) r1
+               ]
+            ++ [ (JuspayPayoutEncryptionService, r1)
+                 | r1 <- stripPrefix "JuspayPayoutEncryption" r
+               ]
+            ++ [ (AppAttestationService v1, r2)
+                 | r1 <- stripPrefix "AppAttestation_" r,
+                   (v1, r2) <- readsPrec (app_prec + 1) r1
+               ]
+            ++ [ (CaptchaService v1, r2)
+                 | r1 <- stripPrefix "Captcha_" r,
+                   (v1, r2) <- readsPrec (app_prec + 1) r1
+               ]
       )
     where
       app_prec = 10
@@ -347,7 +379,11 @@ data ServiceConfigD (s :: UsageSafety)
   | FleetEngineServiceConfig !FleetEngineCfg
   | BmsServiceConfig !BmsBackendConfig
   | EventTrackingServiceConfig !EventTrackingInterface.EventTrackingServiceConfig
-  deriving (Generic, Eq, Show)
+  | GridServiceConfig !GridTypes.GridCfg
+  | JuspayPayoutEncryptionServiceConfig !Payout.JuspayPayoutEncryptionConfig
+  | AppAttestationServiceConfig !AppAttestation.PlayIntegrityConfig
+  | CaptchaServiceConfig !AppAttestation.CaptchaConfig
+  deriving (Generic, Show)
 
 type ServiceConfig = ServiceConfigD 'Safe
 

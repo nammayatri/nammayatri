@@ -221,7 +221,7 @@ instance IsBaseError ShardMappingError where
 
 instanceExceptionWithParent 'BaseException ''ShardMappingError
 
-data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(mkBeamInstancesForEnum ''BlockReasonFlag)
 
@@ -1501,6 +1501,7 @@ data DriverOnboardingError
   | ImageNotFound Text
   | ImageAccessDenied Text
   | ImageNotValid Text
+  | DocumentArchived Text
   | ImageNotBelongsToPerson Text
   | FaceMatchFailed
   | DriverAlreadyLinked
@@ -1515,6 +1516,7 @@ data DriverOnboardingError
   | RCMandatory Text
   | ActiveRCNotFound
   | RCVehicleOnRide
+  | RCBlocked
   | RCActiveOnOtherAccount
   | RCOtherDriverOnRide
   | RCOtherDriverRecentRide
@@ -1525,6 +1527,12 @@ data DriverOnboardingError
   | RCActivationRCNotValid
   | RCActivationRCNotLinked
   | RCActivationRCNotInFleet
+  | RCTakeoverPhotoRequired
+  | RCTakeoverAppUpdateRequired
+  | RCTakeoverVerificationStale
+  | RCTakeoverNoClash
+  | RCTakeoverCheckUnavailable
+  | RCActivationAutoTakeoverRefused
   | RCDataMismatch Text
   | VehicleIsNotRegistered
   | InvalidOperatingCity Text
@@ -1606,6 +1614,7 @@ instance IsBaseError DriverOnboardingError where
     ImageNotFound id_ -> Just $ "Image with imageId \"" <> id_ <> "\" not found."
     ImageAccessDenied id_ -> Just $ "Access denied for image with imageId \"" <> id_ <> "\"."
     ImageNotValid id_ -> Just $ "Image with imageId \"" <> id_ <> "\" is not valid."
+    DocumentArchived id_ -> Just $ "Document with imageId \"" <> id_ <> "\" can no longer be read. Please upload it again."
     ImageNotBelongsToPerson id_ -> Just $ "Image with imageId \"" <> id_ <> "\" belongs to another person/entity."
     FaceMatchFailed -> Just "Face match failed. The photo on this document does not match your selfie. Please re-upload."
     DriverAlreadyLinked -> Just "Document is already linked with driver."
@@ -1623,6 +1632,7 @@ instance IsBaseError DriverOnboardingError where
     ActiveRCNotFound -> Just "Vehicle Registration Certificate is not active with any driver."
     VehicleIsNotRegistered -> Just " Vehicle is not Registered "
     RCVehicleOnRide -> Just "Vehicle on ride. Please try again later."
+    RCBlocked -> Just "This vehicle registration certificate is blocked. Please contact support."
     RCActiveOnOtherAccount -> Just "RC active on another driver account."
     RCOtherDriverOnRide -> Just "This vehicle is on a ride with another driver account. Try again after that ride ends."
     RCOtherDriverRecentRide -> Just "This vehicle was used for a ride on another driver account recently. Try again later."
@@ -1633,6 +1643,12 @@ instance IsBaseError DriverOnboardingError where
     RCActivationRCNotValid -> Just "This vehicle's RC is not verified yet."
     RCActivationRCNotLinked -> Just "This RC is not linked to your account. Upload it before activating."
     RCActivationRCNotInFleet -> Just "This vehicle does not belong to you or your fleet."
+    RCTakeoverPhotoRequired -> Just "Take a photo of the vehicle to switch it to your account."
+    RCTakeoverAppUpdateRequired -> Just "Update the app to switch to this vehicle."
+    RCTakeoverVerificationStale -> Just "This vehicle's status changed. Take a new photo to continue."
+    RCTakeoverNoClash -> Just "No photo is needed to switch to this vehicle."
+    RCTakeoverCheckUnavailable -> Just "The vehicle photo check is unavailable right now. Try again later."
+    RCActivationAutoTakeoverRefused -> Just "This vehicle is active on another driver account and was not switched automatically."
     RCDataMismatch fields -> Just $ "Submitted RC data does not match the approved Vehicle Registration Certificate. Mismatched fields: " <> fields <> "."
     RCActivationFailedPaymentDue id_ -> Just $ "cannot activate RC for person \"" <> id_ <> "\" Due to paymentDue."
     RCDependentDocExpired detail -> Just $ "RC dependent doc not valid : " <> detail
@@ -1712,6 +1728,7 @@ instance IsHTTPError DriverOnboardingError where
     ImageNotFound _ -> "IMAGE_NOT_FOUND"
     ImageAccessDenied _ -> "IMAGE_ACCESS_DENIED"
     ImageNotValid _ -> "IMAGE_NOT_VALID"
+    DocumentArchived _ -> "DOCUMENT_ARCHIVED"
     ImageNotBelongsToPerson _ -> "IMAGE_NOT_BELONGS_TO_PERSON"
     FaceMatchFailed -> "FACE_MATCH_FAILED"
     DriverAlreadyLinked -> "DRIVER_ALREADY_LINKED"
@@ -1729,6 +1746,7 @@ instance IsHTTPError DriverOnboardingError where
     ActiveRCNotFound -> "ACTIVE_RC_NOT_FOUND"
     VehicleIsNotRegistered -> "VEHICLE_IS_NOT_REGISTERED"
     RCVehicleOnRide -> "RC_Vehicle_ON_RIDE"
+    RCBlocked -> "RC_BLOCKED"
     RCActiveOnOtherAccount -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
     -- RC activation errors keep the codes clients already branch on; the specific reason is in errorPayload.reasonCode.
     RCOtherDriverOnRide -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
@@ -1740,6 +1758,12 @@ instance IsHTTPError DriverOnboardingError where
     RCActivationRCNotValid -> "INVALID_REQUEST"
     RCActivationRCNotLinked -> "INVALID_REQUEST"
     RCActivationRCNotInFleet -> "INVALID_REQUEST"
+    RCTakeoverPhotoRequired -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
+    RCTakeoverAppUpdateRequired -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
+    RCTakeoverVerificationStale -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
+    RCTakeoverNoClash -> "INVALID_REQUEST"
+    RCTakeoverCheckUnavailable -> "SERVICE_UNAVAILABLE"
+    RCActivationAutoTakeoverRefused -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
     RCDataMismatch _ -> "RC_DATA_MISMATCH"
     RCActivationFailedPaymentDue _ -> "RC_ACTIVATION_FAILED_PAYMENT_DUE"
     RCDependentDocExpired _ -> "RC_DEPENDENT_DOC_EXPIRED"
@@ -1812,6 +1836,7 @@ instance IsHTTPError DriverOnboardingError where
     ImageNotFound _ -> E400
     ImageAccessDenied _ -> E403
     ImageNotValid _ -> E400
+    DocumentArchived _ -> E400
     ImageNotBelongsToPerson _ -> E403
     FaceMatchFailed -> E400
     DriverAlreadyLinked -> E400
@@ -1829,6 +1854,7 @@ instance IsHTTPError DriverOnboardingError where
     ActiveRCNotFound -> E400
     VehicleIsNotRegistered -> E400
     RCVehicleOnRide -> E400
+    RCBlocked -> E403
     RCActiveOnOtherAccount -> E400
     RCOtherDriverOnRide -> E400
     RCOtherDriverRecentRide -> E400
@@ -1839,6 +1865,12 @@ instance IsHTTPError DriverOnboardingError where
     RCActivationRCNotValid -> E400
     RCActivationRCNotLinked -> E400
     RCActivationRCNotInFleet -> E400
+    RCTakeoverPhotoRequired -> E400
+    RCTakeoverAppUpdateRequired -> E400
+    RCTakeoverVerificationStale -> E400
+    RCTakeoverNoClash -> E400
+    RCTakeoverCheckUnavailable -> E503
+    RCActivationAutoTakeoverRefused -> E400
     RCDataMismatch _ -> E400
     RCActivationFailedPaymentDue _ -> E400
     RCDependentDocExpired _ -> E400
@@ -1913,6 +1945,12 @@ rcActivationReasonCode = \case
   RCActivationRCNotValid -> Just "RC_ACTIVATION_RC_NOT_VALID"
   RCActivationRCNotLinked -> Just "RC_ACTIVATION_RC_NOT_LINKED"
   RCActivationRCNotInFleet -> Just "RC_ACTIVATION_RC_NOT_IN_FLEET"
+  RCTakeoverPhotoRequired -> Just "RC_TAKEOVER_PHOTO_REQUIRED"
+  RCTakeoverAppUpdateRequired -> Just "RC_TAKEOVER_APP_UPDATE_REQUIRED"
+  RCTakeoverVerificationStale -> Just "RC_TAKEOVER_VERIFICATION_STALE"
+  RCTakeoverNoClash -> Just "RC_TAKEOVER_NO_CLASH"
+  RCTakeoverCheckUnavailable -> Just "RC_TAKEOVER_CHECK_UNAVAILABLE"
+  RCActivationAutoTakeoverRefused -> Just "RC_AUTO_TAKEOVER_REFUSED"
   _ -> Nothing
 
 instanceExceptionWithParent 'HTTPException ''DriverOnboardingError
@@ -2593,6 +2631,26 @@ instance IsHTTPError ManualTollChargeError where
 
 instance IsAPIError ManualTollChargeError
 
+data CollectPaymentError
+  = -- | A shared-route run: each passenger pays their own fixed ticket fare, there is no single fare to collect.
+    CollectPaymentNotApplicableForSharedRoute
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''CollectPaymentError
+
+instance IsBaseError CollectPaymentError where
+  toMessage = \case
+    CollectPaymentNotApplicableForSharedRoute -> Just "Payment can not be collected for a shared-route run: each passenger pays their own ticket fare."
+
+instance IsHTTPError CollectPaymentError where
+  toErrorCode = \case
+    CollectPaymentNotApplicableForSharedRoute -> "COLLECT_PAYMENT_NOT_APPLICABLE_FOR_SHARED_ROUTE"
+
+  toHttpCode = \case
+    CollectPaymentNotApplicableForSharedRoute -> E400
+
+instance IsAPIError CollectPaymentError
+
 data RideFeedbackError
   = RideFeedbackConfigNotFound Text
   | RideFeedbackConfigAlreadyExists Text
@@ -2624,6 +2682,7 @@ data RideEvidenceError
   | RideEvidenceNotAllowed
   | RideEvidenceWindowClosed
   | RideEvidenceLimitReached
+  | RideEvidenceUploadLimitReached
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''RideEvidenceError
@@ -2634,6 +2693,7 @@ instance IsBaseError RideEvidenceError where
     RideEvidenceNotAllowed -> Just "Proofs cannot be added to an upcoming ride."
     RideEvidenceWindowClosed -> Just "The time for adding proofs to this ride has passed."
     RideEvidenceLimitReached -> Just "The maximum number of proofs for this ride has been reached."
+    RideEvidenceUploadLimitReached -> Just "Too many uploads. Try again later."
 
 instance IsHTTPError RideEvidenceError where
   toErrorCode = \case
@@ -2641,12 +2701,14 @@ instance IsHTTPError RideEvidenceError where
     RideEvidenceNotAllowed -> "RIDE_EVIDENCE_NOT_ALLOWED"
     RideEvidenceWindowClosed -> "RIDE_EVIDENCE_WINDOW_CLOSED"
     RideEvidenceLimitReached -> "RIDE_EVIDENCE_LIMIT_REACHED"
+    RideEvidenceUploadLimitReached -> "RIDE_EVIDENCE_UPLOAD_LIMIT_REACHED"
 
   toHttpCode = \case
     RideEvidenceDisabled -> E400
     RideEvidenceNotAllowed -> E400
     RideEvidenceWindowClosed -> E400
     RideEvidenceLimitReached -> E400
+    RideEvidenceUploadLimitReached -> E429
 
 instance IsAPIError RideEvidenceError
 

@@ -20,7 +20,7 @@ import Kernel.Utils.Common
 import qualified Lib.JourneyModule.Base as JM
 import qualified SharedLogic.SharedCab.Allocation as Allocation
 import SharedLogic.SharedCab.Allocation.Types (AllocationOutcome (RouteChanged), AllocationState, isOffered)
-import SharedLogic.SharedCab.Booking (isSharedCabBooking, noteOnPlate, withBookingLock)
+import SharedLogic.SharedCab.Booking (isSharedCabBooking, noteOnPlate, recordBoardedFare, withBookingLock)
 import SharedLogic.SharedCab.BookingState (clearAlloc, readAlloc)
 import SharedLogic.SharedCab.Cancel (CancelStage (ConfirmCancel), withSharedCabCancel)
 import SharedLogic.SharedCab.LegState (isDroppable)
@@ -32,6 +32,7 @@ import qualified Storage.Queries.FRFSTicket as QFRFSTicket
 import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import Tools.Error (SharedCabDriverActionError (..), SharedCabSessionError (SessionNotFound))
+import qualified Tools.Fields as Fields
 
 data DriverAction
   = -- | Cancel an allocation the rider hasn't boarded: the booking goes back to FINDING.
@@ -121,6 +122,7 @@ runDriverAction action driver plate mbReason bookingId = do
       forM_ (filter ((== DFRFSTicket.ACTIVE) . (.status)) tickets) $ \ticket ->
         QFRFSTicket.updateStatusByTBookingIdAndTicketNumber DFRFSTicket.INPROGRESS (Just plate) booking.id ticket.ticketNumber
       QFRFSTicketBooking.updateVehicleTripId (Just s.vehicleTripId) booking.id
+      recordBoardedFare s.vehicleTripId booking
       -- already on this plate, so already counted; a spot booking born in the cab may not be indexed yet
       noteOnPlate plate booking.id
       clearAlloc booking.id

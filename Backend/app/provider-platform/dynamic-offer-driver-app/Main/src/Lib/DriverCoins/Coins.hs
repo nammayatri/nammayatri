@@ -48,11 +48,13 @@ import qualified Domain.Types.Coins.CoinsConfig as DTCoinsConfig
 import qualified Domain.Types.Common as DTC
 import qualified Domain.Types.DriverStats as DDS
 import qualified Domain.Types.FleetConfig as DFC
+import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MonetaryRewardConfig as DWC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DR
+import qualified Domain.Types.TranslationKeys as TK
 import Domain.Types.TransporterConfig
 import Domain.Types.VehicleCategory as DTV
 import qualified Domain.Types.VehicleVariant as DTVeh
@@ -74,12 +76,13 @@ import qualified Lib.DriverCoins.Types as DCT
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Types as LYT
+import SharedLogic.Finance.PostActions (PostActionsEnv)
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
 import qualified SharedLogic.Finance.Wallet as SLFW
 import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
 import qualified Storage.CachedQueries.MonetaryRewardConfig as CWCQ
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.CoinsConfig (CoinsConfigDimensions (..))
-import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Coins.CoinHistory as CHistory
 import qualified Storage.Queries.Coins.CoinsConfig as SQCC
@@ -87,7 +90,6 @@ import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.FleetConfig as QFC
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDAE
 import qualified Storage.Queries.Person as Person
-import qualified Storage.Queries.Translations as MTQuery
 import qualified Tools.Notifications as Notify
 import Tools.Utils
 
@@ -167,7 +169,7 @@ resetTodayCoinsAndAdjustLifetime driverId timeDiffFromUtc = do
 -- matched per-leg against a config's 'DCT.RidesCompletedInSpecialLocation' scope:
 -- a Pickup/Drop milestone matches on that leg alone (regardless of the other),
 -- and PickupDrop requires both — so we compare the ids, not the whole Area.
-driverCoinsEvent :: (EventFlow m r, Finance.HasActorInfo m r) => Id DP.Person -> Maybe DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsEventType -> Maybe Text -> Maybe DTVeh.VehicleVariant -> Maybe DTC.ServiceTierType -> Maybe [LYT.ConfigVersionMap] -> Maybe SL.Area -> m ()
+driverCoinsEvent :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => Id DP.Person -> Maybe DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsEventType -> Maybe Text -> Maybe DTVeh.VehicleVariant -> Maybe DTC.ServiceTierType -> Maybe [LYT.ConfigVersionMap] -> Maybe SL.Area -> m ()
 driverCoinsEvent driverId mbDriver merchantId merchantOpCityId eventType entityId mbVehVarient mbServiceTierType mbConfigVersionMap mbRideArea = do
   let mbRidePickupSpecialLocationId = mbRideArea >>= SL.pickupSpecialZoneIdFromArea
       mbRideDropSpecialLocationId = mbRideArea >>= SL.dropSpecialZoneIdFromArea
@@ -238,6 +240,10 @@ driverCoinsEvent driverId mbDriver merchantId merchantOpCityId eventType entityI
                 SL.Drop slId -> mbRideDropSpecialLocationId == Just slId.getId
                 SL.PickupDrop pickupSlId dropSlId _ -> mbRidePickupSpecialLocationId == Just pickupSlId.getId && mbRideDropSpecialLocationId == Just dropSlId.getId
                 SL.Default -> False
+              DCT.SpotRideCompleted ->
+                tripCatType == DCT.OTPRideTrip
+                  && isNothing mbRidePickupSpecialLocationId
+                  && isNothing mbRideDropSpecialLocationId
               _ -> True
             scopedCoinConfiguration = filter matchesRideScoping coinConfiguration
         let applicableCoinConfiguration =
@@ -369,7 +375,7 @@ hasNonUnboundedTimeBound cc = case cc.timeBounds of
   Just tb -> tb /= TB.Unbounded
   Nothing -> False
 
-calculateCoins :: EventFlow m r => DCT.DriverCoinsEventType -> Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTCoinsConfig.CoinsConfig -> Maybe Int -> Int -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> IncentiveMetrics.IncentiveWindowKey -> m Int
+calculateCoins :: (EventFlow m r, PostActionsEnv r) => DCT.DriverCoinsEventType -> Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DTCoinsConfig.CoinsConfig -> Maybe Int -> Int -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> IncentiveMetrics.IncentiveWindowKey -> m Int
 calculateCoins eventType driverId merchantId merchantOpCityId coinsConfig mbexpirationTime numCoins transporterConfig entityId vehCategory mbServiceTierType metricWindow = do
   let eventFunction = coinsConfig.eventFunction
   case eventType of
@@ -414,7 +420,7 @@ hRating driverId merchantId merchantOpCityId ratingValue ride eventFunction mbex
         $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType
     _ -> pure 0
 
-hEndRide :: EventFlow m r => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Bool -> Maybe Int -> DR.Ride -> MetroRideType -> DCT.TripCategoryType -> DTCoinsConfig.CoinsConfig -> Maybe Int -> Int -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> IncentiveMetrics.IncentiveWindowKey -> m Int
+hEndRide :: (EventFlow m r, PostActionsEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Bool -> Maybe Int -> DR.Ride -> MetroRideType -> DCT.TripCategoryType -> DTCoinsConfig.CoinsConfig -> Maybe Int -> Int -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe DTC.ServiceTierType -> IncentiveMetrics.IncentiveWindowKey -> m Int
 hEndRide driverId merchantId merchantOpCityId isDisabled coinsRewardedOnGoldTierRide _ride metroRideType tripCategoryType coinsConfig mbexpirationTime numCoins _transporterConfig entityId vehCategory mbServiceTierType metricWindow = do
   let eventFunction = coinsConfig.eventFunction
   logDebug $ "Driver Coins Handle EndRide Event Triggered - " <> show eventFunction
@@ -504,6 +510,10 @@ hEndRide driverId merchantId merchantOpCityId isDisabled coinsRewardedOnGoldTier
       runActionWhenValidConditions
         [ pure goldTierRide
         ]
+        $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType
+    DCT.SpotRideCompleted ->
+      runActionWhenValidConditions
+        []
         $ updateEventAndGetCoinsvalue driverId merchantId merchantOpCityId eventFunction mbexpirationTime numCoins entityId vehCategory mbServiceTierType
     DCT.MetroRideCompleted mRideType maybeCount -> do
       metroRideCount <- fromMaybe 0 <$> getMetroRideCountByDriverIdKey driverId mRideType
@@ -642,14 +652,14 @@ sendCoinsNotificationV3 merchantOpCityId driverId coinsValue (DCT.MetroRideCompl
   B.runInReplica (Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)) >>= \driver ->
     let language = fromMaybe L.ENGLISH driver.language
         entityData = Notify.CoinsNotificationData {coins = coinsValue, event = DCT.MetroRideCompleted metroRideType Nothing}
-     in getConfig (TranslationDimensions {merchantOperatingCityId = Just merchantOpCityId.getId, messageKey = T.pack (show metroRideType), language = Just language}) (Just (MTQuery.findByErrorAndLanguage (T.pack (show metroRideType)) language)) >>= processMessage driver entityData
+     in CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_MetroMessage metroRideType) >>= processMessage driver entityData
   where
     processMessage driver entityData mbCoinsMessage =
       case mbCoinsMessage of
         Just coinsMessage ->
-          case T.splitOn " | " coinsMessage.message of
+          case T.splitOn " | " coinsMessage of
             [title, description] ->
-              Notify.sendCoinsNotificationV3 merchantOpCityId title (replaceCoinsValue description) driver (driver.deviceToken) entityData metroRideType
+              Notify.sendCoinsNotificationV3 merchantOpCityId (Notify.prebuiltPushContent title (replaceCoinsValue description)) driver (driver.deviceToken) entityData metroRideType
             _ -> logDebug "Invalid message format."
         Nothing -> logDebug "Could not find Translations."
     replaceCoinsValue = T.replace "{#pointsValue#}" (T.pack $ show coinsValue)
@@ -659,15 +669,15 @@ sendCoinsNotificationV2 :: (EventFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFl
 sendCoinsNotificationV2 merchantOpCityId driverId amount coinsValue (DCT.BulkUploadFunctionV2 messageKey) = do
   B.runInReplica (Person.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)) >>= \driver ->
     let language = fromMaybe L.ENGLISH driver.language
-     in getConfig (TranslationDimensions {merchantOperatingCityId = Just merchantOpCityId.getId, messageKey = T.pack (show messageKey), language = Just language}) (Just (MTQuery.findByErrorAndLanguage (T.pack (show messageKey)) language)) >>= processMessage driver amount
+     in CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message messageKey) >>= processMessage driver amount
   where
     processMessage driver amount' mbCoinsMessage =
       case mbCoinsMessage of
         Just coinsMessage ->
-          case T.splitOn " | " coinsMessage.message of
+          case T.splitOn " | " coinsMessage of
             [title, description] -> do
               let descriptionReplaced = replaceAmountValue amount' $ replaceCoinsValue description
-              Notify.sendNotificationToDriver merchantOpCityId FCM.SHOW Nothing FCM.COINS_SUCCESS title descriptionReplaced driver (driver.deviceToken)
+              Notify.sendNotificationToDriver merchantOpCityId FCM.SHOW Nothing FCM.COINS_SUCCESS (Notify.prebuiltPushContent title descriptionReplaced) driver (driver.deviceToken)
             _ -> logDebug "Invalid message format."
         Nothing -> logDebug "Could not find Translations."
     replaceCoinsValue = T.replace "{#coinsValue#}" (T.pack $ show coinsValue)
@@ -680,14 +690,14 @@ sendCoinsNotification merchantOpCityId driverId coinsValue eventFunction =
     let language = fromMaybe L.ENGLISH driver.language
         queryType = if coinsValue > 0 then CoinAdded else CoinSubtracted
         entityData = Notify.CoinsNotificationData {coins = coinsValue, event = eventFunction}
-     in getConfig (TranslationDimensions {merchantOperatingCityId = Just merchantOpCityId.getId, messageKey = T.pack (show queryType), language = Just language}) (Just (MTQuery.findByErrorAndLanguage (T.pack (show queryType)) language)) >>= processMessage driver entityData
+     in CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Coins_Message queryType) >>= processMessage driver entityData
   where
     processMessage driver entityData mbCoinsMessage =
       case mbCoinsMessage of
         Just coinsMessage ->
-          case T.splitOn " | " coinsMessage.message of
+          case T.splitOn " | " coinsMessage of
             [title, description] ->
-              Notify.sendCoinsNotification merchantOpCityId title (replaceCoinsValue description) driver (driver.deviceToken) entityData
+              Notify.sendCoinsNotification merchantOpCityId (Notify.prebuiltPushContent title (replaceCoinsValue description)) driver (driver.deviceToken) entityData
             _ -> logDebug "Invalid message format."
         Nothing -> logDebug "Could not find Translations."
     replaceCoinsValue = T.replace "{#coinsValue#}" (T.pack $ show coinsValue)
@@ -710,7 +720,7 @@ mkCoinAccumulationByDriverIdKey :: Id DP.Person -> Text -> Text
 mkCoinAccumulationByDriverIdKey driverId date = "DriverCoinBalance:DriverId:" <> driverId.getId <> ":" <> date
 
 -- | Wallet Incentive Pipeline
-driverMonetaryRewardEvent :: (EventFlow m r, Finance.HasActorInfo m r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsEventType -> Maybe Text -> DTV.VehicleCategory -> Maybe [LYT.ConfigVersionMap] -> TransporterConfig -> [DCT.DriverCoinsFunctionType] -> Maybe (Id DP.Person) -> m ()
+driverMonetaryRewardEvent :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsEventType -> Maybe Text -> DTV.VehicleCategory -> Maybe [LYT.ConfigVersionMap] -> TransporterConfig -> [DCT.DriverCoinsFunctionType] -> Maybe (Id DP.Person) -> m ()
 driverMonetaryRewardEvent driverId merchantId merchantOpCityId eventType entityId vehCategory mbConfigVersionMap transporterConfig combinedBlacklist mbFleetOwnerId = do
   monetaryRewardConfiguration <- CWCQ.fetchMonetaryRewardFunctionsOnEventbasis eventType merchantId merchantOpCityId vehCategory mbConfigVersionMap
   let filteredConfigAll = filter (\wc -> DWC.eventFunction wc `notElem` combinedBlacklist) monetaryRewardConfiguration
@@ -722,7 +732,7 @@ driverMonetaryRewardEvent driverId merchantId merchantOpCityId eventType entityI
     else do
       forM_ filteredConfigAll (\wc -> calculateMonetaryRewardCash eventType driverId merchantId merchantOpCityId (DWC.eventFunction wc) (DWC.monetaryRewardAmount wc) transporterConfig entityId vehCategory mbFleetOwnerId)
 
-calculateMonetaryRewardCash :: (EventFlow m r, Finance.HasActorInfo m r) => DCT.DriverCoinsEventType -> Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsFunctionType -> HighPrecMoney -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe (Id DP.Person) -> m Bool
+calculateMonetaryRewardCash :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => DCT.DriverCoinsEventType -> Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsFunctionType -> HighPrecMoney -> TransporterConfig -> Maybe Text -> DTV.VehicleCategory -> Maybe (Id DP.Person) -> m Bool
 calculateMonetaryRewardCash eventType driverId merchantId merchantOpCityId eventFunction amount transporterConfig entityId _ mbFleetOwnerId = do
   case eventType of
     DCT.EndRide {tripCategoryType} -> hMonetaryRewardEndRide driverId merchantId merchantOpCityId tripCategoryType eventFunction amount transporterConfig entityId mbFleetOwnerId
@@ -740,7 +750,7 @@ runActionWhenValidMonetaryRewardConditions conditions action = do
       isValid <- condition
       if isValid then checkAllConditions xs else pure False
 
-hMonetaryRewardEndRide :: (EventFlow m r, Finance.HasActorInfo m r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.TripCategoryType -> DCT.DriverCoinsFunctionType -> HighPrecMoney -> TransporterConfig -> Maybe Text -> Maybe (Id DP.Person) -> m Bool
+hMonetaryRewardEndRide :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.TripCategoryType -> DCT.DriverCoinsFunctionType -> HighPrecMoney -> TransporterConfig -> Maybe Text -> Maybe (Id DP.Person) -> m Bool
 hMonetaryRewardEndRide driverId merchantId merchantOpCityId tripCategoryType eventFunction amount transporterConfig entityId mbFleetOwnerId = do
   case eventFunction of
     DCT.RidesCompleted a -> do
@@ -750,7 +760,7 @@ hMonetaryRewardEndRide driverId merchantId merchantOpCityId tripCategoryType eve
       runActionWhenValidMonetaryRewardConditions [pure (validRideCount == a)] $ updateEventAndGetMonetaryRewardCredit driverId merchantId merchantOpCityId eventFunction amount transporterConfig entityId mbFleetOwnerId
     _ -> pure False
 
-updateEventAndGetMonetaryRewardCredit :: (EventFlow m r, Finance.HasActorInfo m r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsFunctionType -> HighPrecMoney -> TransporterConfig -> Maybe Text -> Maybe (Id DP.Person) -> m Bool
+updateEventAndGetMonetaryRewardCredit :: (EventFlow m r, Finance.HasActorInfo m r, PostActionsEnv r) => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> DCT.DriverCoinsFunctionType -> HighPrecMoney -> TransporterConfig -> Maybe Text -> Maybe (Id DP.Person) -> m Bool
 updateEventAndGetMonetaryRewardCredit driverId merchantId merchantOpCityId eventFunction amount transporterConfig entityId mbFleetOwnerId = do
   let referenceId = fromMaybe "wallet_incentive" entityId
   logDebug $
