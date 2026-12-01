@@ -1,12 +1,17 @@
 -- | Details of a picnic journey application (Assam SOP "Picnic Journeys by Road").
--- Only what the SOP requires is collected.
+--
+-- Applications saved before names were split hold whole names, and no ages or genders.
+-- The 'FromJSON' instances here read both shapes; only the new one is ever written. Last
+-- names, ages and genders are 'Maybe' only for those: 'checkForm' requires them.
 module Lib.Permit.Picnic.Types where
 
+import Data.Aeson ((.:), (.:?))
 import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as KM
 import Data.Map.Strict (Map)
+import qualified Data.Text as T
 import Data.Time (Day)
 import Kernel.Prelude
-import Lib.Permit.Types (RuleView)
 
 data PicnicVehicleCategory
   = CAR
@@ -28,18 +33,62 @@ instance A.FromJSONKey PicnicVehicleCategory where
 data PicnicVehicleUsage = PRIVATE_USE | HIRED
   deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
 
+data PicnicGender = MALE | FEMALE | OTHER
+  deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | A passenger or the handyman.
+data PicnicPerson = PicnicPerson
+  { firstName :: Text,
+    lastName :: Maybe Text,
+    age :: Maybe Int,
+    gender :: Maybe PicnicGender
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | Splits a whole name at its last space. A single word has no last name.
+splitName :: Text -> (Text, Maybe Text)
+splitName whole = case T.breakOnEnd " " (T.strip whole) of
+  ("", single) -> (single, Nothing)
+  (before, final) -> (T.strip before, Just final)
+
+personFromName :: Text -> PicnicPerson
+personFromName whole =
+  let (firstName, lastName) = splitName whole
+   in PicnicPerson {age = Nothing, gender = Nothing, ..}
+
+-- | Whether an object was saved in the old shape: it has the old key and not the new one.
+isOldShape :: A.Key -> A.Key -> A.Object -> Bool
+isOldShape oldKey newKey o = KM.member oldKey o && not (KM.member newKey o)
+
 data PicnicVehicle = PicnicVehicle
   { registrationNo :: Text,
     category :: PicnicVehicleCategory,
     usage :: PicnicVehicleUsage,
     seatingCapacity :: Int,
-    ownerName :: Text,
+    ownerFirstName :: Text,
+    ownerLastName :: Maybe Text,
     ownerMobileNumber :: Text,
     fitnessRequired :: Bool,
     permitRequired :: Bool,
     speedLimiterRequired :: Bool
   }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+  deriving (Show, Eq, Generic, ToJSON, ToSchema)
+
+instance FromJSON PicnicVehicle where
+  parseJSON = A.withObject "PicnicVehicle" $ \o -> do
+    registrationNo <- o .: "registrationNo"
+    category <- o .: "category"
+    usage <- o .: "usage"
+    seatingCapacity <- o .: "seatingCapacity"
+    (ownerFirstName, ownerLastName) <-
+      if isOldShape "ownerName" "ownerFirstName" o
+        then splitName <$> o .: "ownerName"
+        else (,) <$> o .: "ownerFirstName" <*> o .:? "ownerLastName"
+    ownerMobileNumber <- o .: "ownerMobileNumber"
+    fitnessRequired <- o .: "fitnessRequired"
+    permitRequired <- o .: "permitRequired"
+    speedLimiterRequired <- o .: "speedLimiterRequired"
+    pure PicnicVehicle {..}
 
 data PicnicChallans = PicnicChallans
   { onRecord :: Int,
@@ -51,7 +100,8 @@ data PicnicChallans = PicnicChallans
 -- | Licence validity is not repeated here: it is the valid-until date of the
 -- driving licence document.
 data PicnicDriver = PicnicDriver
-  { name :: Text,
+  { firstName :: Text,
+    lastName :: Maybe Text,
     mobileNumber :: Text,
     licenceNo :: Text,
     licenceClass :: Text,
@@ -61,7 +111,23 @@ data PicnicDriver = PicnicDriver
     medicallyFit :: Bool,
     knowsRoute :: Bool
   }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+  deriving (Show, Eq, Generic, ToJSON, ToSchema)
+
+instance FromJSON PicnicDriver where
+  parseJSON = A.withObject "PicnicDriver" $ \o -> do
+    (firstName, lastName) <-
+      if isOldShape "name" "firstName" o
+        then splitName <$> o .: "name"
+        else (,) <$> o .: "firstName" <*> o .:? "lastName"
+    mobileNumber <- o .: "mobileNumber"
+    licenceNo <- o .: "licenceNo"
+    licenceClass <- o .: "licenceClass"
+    licenceClassCovers <- o .: "licenceClassCovers"
+    suspended <- o .: "suspended"
+    recentConviction <- o .: "recentConviction"
+    medicallyFit <- o .: "medicallyFit"
+    knowsRoute <- o .: "knowsRoute"
+    pure PicnicDriver {..}
 
 data PicnicPlace = PicnicPlace
   { lat :: Double,
@@ -70,8 +136,16 @@ data PicnicPlace = PicnicPlace
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
 -- | 'departureTime' and 'returnTime' are "HH:MM" in Indian Standard Time.
+-- | Someone not travelling, for the police or a hospital to call.
+data PicnicEmergencyContact = PicnicEmergencyContact
+  { name :: Text,
+    mobileNumber :: Text
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+
 data PicnicDetails = PicnicDetails
-  { leaderName :: Text,
+  { leaderFirstName :: Text,
+    leaderLastName :: Maybe Text,
     travelDate :: Day,
     departureTime :: Text,
     returnTime :: Text,
@@ -84,12 +158,39 @@ data PicnicDetails = PicnicDetails
     vehicle :: PicnicVehicle,
     challans :: PicnicChallans,
     driver :: PicnicDriver,
-    handymanName :: Maybe Text,
-    passengerNames :: [Text],
+    handyman :: Maybe PicnicPerson,
+    passengers :: [PicnicPerson],
+    emergencyContact :: Maybe PicnicEmergencyContact,
     startLocation :: Maybe PicnicPlace,
     spotLocation :: Maybe PicnicPlace
   }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+  deriving (Show, Eq, Generic, ToJSON, ToSchema)
+
+instance FromJSON PicnicDetails where
+  parseJSON = A.withObject "PicnicDetails" $ \o -> do
+    let oldShape = isOldShape "leaderName" "leaderFirstName" o
+    (leaderFirstName, leaderLastName) <-
+      if oldShape
+        then splitName <$> o .: "leaderName"
+        else (,) <$> o .: "leaderFirstName" <*> o .:? "leaderLastName"
+    travelDate <- o .: "travelDate"
+    departureTime <- o .: "departureTime"
+    returnTime <- o .: "returnTime"
+    startPoint <- o .: "startPoint"
+    destinationDistrict <- o .: "destinationDistrict"
+    spot <- o .: "spot"
+    routeOut <- o .: "routeOut"
+    routeBack <- o .: "routeBack"
+    driveMinutes <- o .: "driveMinutes"
+    vehicle <- o .: "vehicle"
+    challans <- o .: "challans"
+    driver <- o .: "driver"
+    handyman <- if oldShape then fmap personFromName <$> o .:? "handymanName" else o .:? "handyman"
+    passengers <- if oldShape then map personFromName <$> o .: "passengerNames" else o .: "passengers"
+    emergencyContact <- o .:? "emergencyContact"
+    startLocation <- o .:? "startLocation"
+    spotLocation <- o .:? "spotLocation"
+    pure PicnicDetails {..}
 
 data EmergencyContactInfo = EmergencyContactInfo
   { label :: Text,
@@ -117,14 +218,10 @@ data PicnicLimits = PicnicLimits
     leadTimeDays :: Int,
     maxAdvanceMonths :: Int,
     returnByTime :: Text,
-    returnBySunset :: Bool,
-    dcApprovalRequired :: Bool,
     maxPassengers :: Int,
     requireZeroUnpaidChallans :: Bool,
     licenceClasses :: [Text],
     licenceClassesByCategory :: Map PicnicVehicleCategory [Text],
-    emergencyContacts :: [EmergencyContactInfo],
-    -- | The district's enabled rules, for the form to show and word.
-    rules :: [RuleView]
+    emergencyContacts :: [EmergencyContactInfo]
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)

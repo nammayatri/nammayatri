@@ -23,12 +23,6 @@ create = createWithKV
 createMany :: (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Permit.Domain.Types.PermitRule.PermitRule] -> m ()
 createMany = traverse_ create
 
-findAllByMerchantOpCityId ::
-  (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  Kernel.Types.Id.Id Lib.Permit.Domain.Types.Common.MerchantOperatingCity ->
-  m [Lib.Permit.Domain.Types.PermitRule.PermitRule]
-findAllByMerchantOpCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
-
 findAllByMerchantOpCityIdAndPermitType ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.Types.Id.Id Lib.Permit.Domain.Types.Common.MerchantOperatingCity ->

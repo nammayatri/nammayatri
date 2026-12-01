@@ -19,7 +19,8 @@ newtype PermitDetails = PermitDetails
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
 data PicnicSummary = PicnicSummary
-  { leaderName :: Text,
+  { leaderFirstName :: Text,
+    leaderLastName :: Maybe Text,
     vehicleRegistrationNo :: Text,
     spot :: Text
   }
@@ -46,7 +47,6 @@ data PermitDocumentInfo = PermitDocumentInfo
   { documentType :: PermitDocumentType,
     validUntil :: Maybe Day,
     lifetime :: Bool,
-    contentType :: Text,
     uploadedAt :: UTCTime
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
@@ -83,7 +83,16 @@ data PermitApplicationDetailsRes = PermitApplicationDetailsRes
     ruleFailures :: [RuleFinding],
     decision :: Maybe PermitDecisionInfo,
     history :: [PermitHistoryItem],
-    rejectionReasons :: [Text]
+    rejectionReasons :: [Text],
+    -- | How many more times the citizen may submit again after a rejection; a rejection at 0 is final.
+    resubmissionsLeft :: Int
+  }
+  deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | A rejection as the citizen sees it, without the official's name.
+data PermitRejection = PermitRejection
+  { reason :: Text,
+    rejectedAt :: UTCTime
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -114,11 +123,13 @@ instance HideSecrets PermitVerifyPassReq where
 
 data PicnicPassInfo = PicnicPassInfo
   { vehicleRegistrationNo :: Text,
-    driverName :: Text,
+    driverFirstName :: Text,
+    driverLastName :: Maybe Text,
     driverLicenceNo :: Text,
-    leaderName :: Text,
-    passengerNames :: [Text],
-    handymanName :: Maybe Text,
+    leaderFirstName :: Text,
+    leaderLastName :: Maybe Text,
+    passengers :: [PicnicPerson],
+    handyman :: Maybe PicnicPerson,
     travelDate :: Day,
     departureTime :: Text,
     returnTime :: Text,
@@ -127,7 +138,8 @@ data PicnicPassInfo = PicnicPassInfo
     spot :: Text,
     destinationDistrict :: Text,
     routeOut :: Text,
-    routeBack :: Text
+    routeBack :: Text,
+    emergencyContact :: Maybe PicnicEmergencyContact
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -143,9 +155,27 @@ data PermitVerifyPassRes = PermitVerifyPassRes
   { result :: ScanResult,
     reasons :: [RuleFinding],
     intensifiedCheck :: Bool,
-    pass :: Maybe PermitPassInfo
+    pass :: Maybe PermitPassInfo,
+    checkpointRejection :: Maybe PermitCheckpointRejection
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | Why a checkpoint officer cancelled a pass, and who did it.
+data PermitCheckpointRejection = PermitCheckpointRejection
+  { reason :: Text,
+    rejectedByName :: Maybe Text,
+    rejectedAt :: UTCTime
+  }
+  deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
+
+data PermitRejectPassReq = PermitRejectPassReq
+  { referenceNo :: Text,
+    reason :: Text
+  }
+  deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
+
+instance HideSecrets PermitRejectPassReq where
+  hideSecrets = identity
 
 -- Public (citizen) APIs -------------------------------------------------------
 
@@ -191,7 +221,6 @@ newtype PermitUpdateApplicationReq = PermitUpdateApplicationReq
 data PermitDocumentUploadReq = PermitDocumentUploadReq
   { documentType :: PermitDocumentType,
     imageBase64 :: Text,
-    contentType :: Text,
     validUntil :: Maybe Day,
     lifetime :: Bool
   }
@@ -206,11 +235,17 @@ data PermitMyApplicationRes = PermitMyApplicationRes
     details :: PermitDetails,
     documents :: [PermitDocumentInfo],
     requiredDocuments :: [PermitDocumentType],
-    -- | For a draft: everything that currently stops submission. Otherwise empty.
+    -- | For a draft, or a rejected application that can be submitted again: everything that
+    -- currently stops submission. Otherwise empty.
     ruleFailures :: [RuleFinding],
     decisionReason :: Maybe Text,
     decidedAt :: Maybe UTCTime,
-    editable :: Bool
+    editable :: Bool,
+    -- | Every rejection, oldest first.
+    rejections :: [PermitRejection],
+    resubmissionsLeft :: Int,
+    -- | Set once a checkpoint officer has cancelled the pass.
+    checkpointRejection :: Maybe PermitRejection
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 

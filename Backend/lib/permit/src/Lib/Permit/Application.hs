@@ -36,6 +36,7 @@ import Lib.Permit.Domain.Types.PermitApplication
 import Lib.Permit.Domain.Types.PermitApplicationDocument
 import Lib.Permit.Domain.Types.PermitApplicationEvent
 import qualified Lib.Permit.Domain.Types.PermitConfig as Fields
+import qualified Lib.Permit.History as History
 import Lib.Permit.Otp
 import qualified Lib.Permit.Picnic.Rules as Picnic
 import Lib.Permit.Picnic.Types
@@ -73,6 +74,15 @@ requireDraft :: BeamFlow m r => PermitApplication -> m ()
 requireDraft application =
   unless (application.status == DRAFT) $
     throwError $ InvalidRequest "A submitted application cannot be edited. Withdraw it and apply again."
+
+-- | A draft, or a rejected application that may still be submitted again.
+requireChangeable :: BeamFlow m r => PermitSettings -> PermitApplication -> m ()
+requireChangeable settings application = case application.status of
+  REJECTED -> do
+    now <- getCurrentTime
+    refusal <- History.resubmissionRefusal settings.config.maxResubmissions now application.validFrom <$> findEvents application.id
+    whenJust refusal $ throwError . InvalidRequest
+  _ -> requireDraft application
 
 failWith :: BeamFlow m r => [RuleFinding] -> m ()
 failWith failures =
@@ -175,6 +185,9 @@ updateDraft session applicationId req = withApplicationLock applicationId $ do
   details <- case application.permitType of
     PICNIC -> Picnic.normaliseDetails <$> requirePicnic req.details
   derived <- derive settings details
+  let rejected = application.status == REJECTED
+  when rejected $
+    whenJust (History.dateRefusal application.permitDate derived.permitDate) $ throwError . InvalidRequest
   encrypted <- encrypt (encodeDetails details)
   -- Photos go first: if saving then fails, the citizen only has to upload them again.
   removePhotos session application $
@@ -190,10 +203,16 @@ updateDraft session applicationId req = withApplicationLock applicationId $ do
         primaryConflictHash = Just derived.primaryConflictHash,
         secondaryConflictHash = Just derived.secondaryConflictHash,
         approvalLevel = derived.approvalLevel,
-        status = DRAFT,
+        -- A rejected application stays rejected until it is submitted again.
+        status = if rejected then REJECTED else DRAFT,
         consentAt = Nothing,
-        submittedAt = Nothing
+        submittedAt = if rejected then application.submittedAt else Nothing
       }
+  -- Once for each rejection, however often the form is saved.
+  when rejected $ do
+    events <- findEvents applicationId
+    unless (History.editedSinceRejection events) $
+      recordEvent applicationId APPLICANT session.applicantId.getId Nothing History.editedAfterRejectionAction Nothing
   when reopening $
     recordEvent applicationId APPLICANT session.applicantId.getId Nothing "REOPENED_BY_APPLICANT" Nothing
   pure Success
@@ -204,10 +223,15 @@ reopensSubmitted settings application = case application.status of
   SUBMITTED -> do
     (_, details) <- loadDetails application
     now <- getCurrentTime
-    refusal <- Picnic.reopenRefusal settings now details <$> wasOpenedForReview application.id
+    refusal <- Picnic.reopenRefusal settings now details . closedToApplicant <$> findEvents application.id
     whenJust refusal $ throwError . InvalidRequest
     pure True
-  _ -> requireDraft application >> pure False
+  _ -> requireChangeable settings application >> pure False
+
+-- | A submitted application can be taken back only before an official opens it, and never
+-- once it has been rejected: as a draft it would lose the date it was first accepted on.
+closedToApplicant :: [PermitApplicationEvent] -> Bool
+closedToApplicant events = History.openedSinceSubmission events || not (null (History.rejections events))
 
 removePhotos ::
   (BeamFlow m r, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
@@ -229,15 +253,20 @@ getMine session applicationId = do
   settings <- settingsFor session.merchantOperatingCityId application.permitType
   (_, details) <- loadDetails application
   documents <- findDocuments applicationId
+  now <- getCurrentTime
+  events <- findEvents applicationId
+  let resubmittable =
+        application.status == REJECTED
+          && settings.config.enabled
+          && isNothing (History.resubmissionRefusal settings.config.maxResubmissions now application.validFrom events)
   draftFailures <-
-    if application.status == DRAFT
+    if application.status == DRAFT || resubmittable
       then (\(_, failures, _) -> failures) <$> submissionState settings application
       else pure []
-  now <- getCurrentTime
-  editable <-
-    if application.status == SUBMITTED
-      then isNothing . Picnic.reopenRefusal settings now details <$> wasOpenedForReview applicationId
-      else pure False
+  let editable =
+        application.status == DRAFT
+          || resubmittable
+          || (application.status == SUBMITTED && isNothing (Picnic.reopenRefusal settings now details (closedToApplicant events)))
   pure
     PermitMyApplicationRes
       { applicationId,
@@ -251,7 +280,10 @@ getMine session applicationId = do
         ruleFailures = draftFailures,
         decisionReason = application.decisionReason,
         decidedAt = application.decidedAt,
-        editable
+        editable,
+        rejections = [PermitRejection {reason = fromMaybe "" event.reason, rejectedAt = event.createdAt} | event <- History.rejections events],
+        resubmissionsLeft = History.resubmissionsLeft settings.config.maxResubmissions events,
+        checkpointRejection = (\event -> PermitRejection {reason = fromMaybe "" event.reason, rejectedAt = event.createdAt}) <$> History.checkpointRejection events
       }
 
 -- | The type comes from the file's own first bytes, never from what the caller claims.
@@ -279,7 +311,8 @@ uploadDocument session applicationId req = do
   (detectedType, extension) <- imageExtension bytes & fromMaybeM (InvalidRequest "Upload a JPG or PNG photo.")
   withApplicationLock applicationId $ do
     application <- findOwned session applicationId
-    requireDraft application
+    settings <- settingsFor session.merchantOperatingCityId application.permitType
+    requireChangeable settings application
     when (maybe False (> Config.latestValidUntil application.permitDate) req.validUntil) $
       throwError $ InvalidRequest "Check the year: the date is too far ahead."
     fileId <- generateGUIDText
@@ -332,6 +365,10 @@ submissionState settings application = do
   (json, details) <- loadDetails application
   documents <- findDocuments application.id
   now <- getCurrentTime
+  appliedAt <-
+    if application.status == REJECTED
+      then fromMaybe now . History.acceptedAt <$> findEvents application.id
+      else pure now
   clashes <-
     QApplicationExtra.findActiveClashes
       application.merchantId
@@ -339,12 +376,18 @@ submissionState settings application = do
       application.permitDate
       application.primaryConflictHash
       application.secondaryConflictHash
+  applicant <- QApplicant.findById application.applicantId >>= fromMaybeM (InternalError "Permit applicant missing")
+  ownNumber <- forM details.emergencyContact $ \contact -> (== applicant.mobileNumber.hash) <$> getDbHash contact.mobileNumber
   let duplicates =
         [ codeFinding "DUPLICATE" "§2" "This vehicle or driver already has an application for that date."
           | any (\other -> other.id /= application.id) clashes
         ]
+      ownContact =
+        [ codeFinding "FORM_INVALID" "FORM" "Emergency contact: Choose someone who is not travelling. Your own number cannot be used."
+          | ownNumber == Just True
+        ]
       failures = case application.permitType of
-        PICNIC -> Picnic.checkSubmission settings now details (documentFacts documents)
+        PICNIC -> Picnic.checkSubmission settings appliedAt now details (documentFacts documents) <> ownContact
       otpContext = sha256Hex (json <> T.concat (sort (map (\d -> show d.documentType <> d.fileHash <> show d.validUntil <> show d.lifetime) documents)))
   pure (details, failures <> duplicates, otpContext)
 
@@ -356,7 +399,7 @@ requestUndertakingOtps :: (BeamFlow m r, EncFlow m r) => PermitHost m -> PermitS
 requestUndertakingOtps host session applicationId = do
   application <- findOwned session applicationId
   settings <- openSettings session.merchantOperatingCityId application.permitType
-  requireDraft application
+  requireChangeable settings application
   (details, failures, otpContext) <- submissionState settings application
   if not (null failures)
     then pure PermitUndertakingOtpRes {otpSent = False, ruleFailures = failures}
@@ -373,7 +416,7 @@ submit :: (BeamFlow m r, EncFlow m r, MonadMask m) => PermitSession -> Id Permit
 submit session applicationId req = withApplicationLock applicationId $ do
   application <- findOwned session applicationId
   settings <- openSettings session.merchantOperatingCityId application.permitType
-  requireDraft application
+  requireChangeable settings application
   unless (req.acceptUndertaking && req.ownerCertified && req.dataConsent) $
     throwError $ InvalidRequest "Accept the undertaking, the owner self-certification and the data consent."
   withConflictLocks application $ do
@@ -387,11 +430,17 @@ submit session applicationId req = withApplicationLock applicationId $ do
         { status = SUBMITTED,
           submittedAt = Just now,
           consentAt = Just now,
-          approvalLevel = Picnic.approvalLevelFor settings now details
+          approvalLevel = Picnic.approvalLevelFor settings now details,
+          -- The history keeps the rejection; a pending application has no decision.
+          decisionReason = Nothing,
+          decidedById = Nothing,
+          decidedByName = Nothing,
+          decidedAt = Nothing
         }
     discardOtp (applicantSlot applicationId)
     discardOtp (ownerSlot applicationId)
-  recordEvent applicationId APPLICANT session.applicantId.getId Nothing "SUBMITTED" Nothing
+    let action = if application.status == REJECTED then History.resubmittedAction else History.submittedAction
+    recordEvent applicationId APPLICANT session.applicantId.getId Nothing action Nothing
   pure Success
   where
     -- Two applications for the same vehicle or driver cannot both pass the duplicate check.
@@ -404,7 +453,7 @@ submit session applicationId req = withApplicationLock applicationId $ do
 withdraw :: (BeamFlow m r, MonadMask m) => PermitSession -> Id PermitApplication -> m APISuccess
 withdraw session applicationId = withApplicationLock applicationId $ do
   application <- findOwned session applicationId
-  unless (application.status `elem` [SUBMITTED, APPROVED]) $ throwError $ InvalidRequest "There is nothing to withdraw."
+  unless (application.status `elem` [SUBMITTED, AWAITING_DC, APPROVED]) $ throwError $ InvalidRequest "There is nothing to withdraw."
   QApplication.updateByPrimaryKey application {status = WITHDRAWN}
   recordEvent applicationId APPLICANT session.applicantId.getId Nothing "WITHDRAWN" Nothing
   pure Success

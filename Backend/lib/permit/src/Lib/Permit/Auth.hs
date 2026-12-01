@@ -6,7 +6,6 @@ module Lib.Permit.Auth
     verifyLoginOtp,
     authenticate,
     logout,
-    isMobileNumber,
   )
 where
 
@@ -53,7 +52,7 @@ sendLoginOtp :: (CacheFlow m r, MonadFlow m) => PermitHost m -> Id Merchant -> M
 sendLoginOtp host merchant mbClientAddress countryCode mobile = do
   unless (isMobileNumber mobile) $ throwError $ InvalidRequest "Enter a 10-digit mobile number starting with 6, 7, 8 or 9."
   limitHits ("loginOtp:" <> merchant.getId <> ":" <> sha256Hex (countryCode <> mobile)) 5 600
-  whenJust mbClientAddress $ \address -> limitHits ("loginOtpAddress:" <> sha256Hex address) 50 600
+  limitHits ("loginOtpAddress:" <> sha256Hex (fromMaybe "unknown" mbClientAddress)) 50 600
   issueOtp host (loginSlot merchant countryCode mobile) "" countryCode mobile
 
 verifyLoginOtp ::

@@ -63,7 +63,7 @@ findActiveClashes merchant permitType permitDate mbPrimary mbSecondary = do
             [ Se.Is Beam.merchantId $ Se.Eq merchant.getId,
               Se.Is Beam.permitType $ Se.Eq permitType,
               Se.Is Beam.permitDate $ Se.Eq permitDate,
-              Se.Is Beam.status $ Se.In [Domain.SUBMITTED, Domain.APPROVED],
+              Se.Is Beam.status $ Se.In [Domain.SUBMITTED, Domain.AWAITING_DC, Domain.APPROVED],
               Se.Or conflicts
             ]
         ]

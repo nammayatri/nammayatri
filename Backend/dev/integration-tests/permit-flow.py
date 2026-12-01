@@ -88,7 +88,8 @@ def sign_in(number):
 def picnic(travel_date, registration, licence, drive_minutes=40):
     return {
         "picnic": {
-            "leaderName": "Test Leader",
+            "leaderFirstName": "Test",
+            "leaderLastName": "Leader",
             "travelDate": travel_date,
             "departureTime": "07:30",
             "returnTime": "15:30",
@@ -103,7 +104,8 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
                 "category": "SUV_VAN",
                 "usage": "PRIVATE_USE",
                 "seatingCapacity": 7,
-                "ownerName": "Test Owner",
+                "ownerFirstName": "Test",
+                "ownerLastName": "Owner",
                 "ownerMobileNumber": mobile(),
                 "fitnessRequired": False,
                 "permitRequired": False,
@@ -111,7 +113,8 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
             },
             "challans": {"onRecord": 0, "unpaid": 0, "unpaidAmount": 0},
             "driver": {
-                "name": "Test Driver",
+                "firstName": "Test",
+                "lastName": "Driver",
                 "mobileNumber": mobile(),
                 "licenceNo": licence,
                 "licenceClass": "LMV",
@@ -121,8 +124,13 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
                 "medicallyFit": True,
                 "knowsRoute": True,
             },
-            "handymanName": None,
-            "passengerNames": ["Test Leader", "Passenger Two", "Passenger Three"],
+            "handyman": None,
+            "emergencyContact": {"name": "Mitali Das", "mobileNumber": "9800000009"},
+            "passengers": [
+                {"firstName": "Test", "lastName": "Leader", "age": 30, "gender": "FEMALE"},
+                {"firstName": "Passenger", "lastName": "Two", "age": 31, "gender": "MALE"},
+                {"firstName": "Passenger", "lastName": "Three", "age": 8, "gender": "OTHER"},
+            ],
         }
     }
 
@@ -131,7 +139,7 @@ def upload(headers, application_id, document_type, valid_until, content=PNG):
     return call(
         "POST",
         "/ui/permit/application/%s/document" % application_id,
-        {"documentType": document_type, "imageBase64": content, "contentType": "image/png", "validUntil": valid_until, "lifetime": False},
+        {"documentType": document_type, "imageBase64": content, "validUntil": valid_until, "lifetime": False},
         headers,
     )
 
@@ -221,7 +229,7 @@ def citizen_checks():
     status, fresh = call("GET", "/ui/permit/application/%s" % application_id, headers=citizen)
     check("a draft already says what stops submission", status == 200 and "DOCUMENT_MISSING" in [x["code"] for x in fresh["ruleFailures"]], (status, fresh))
     status, response = upload(citizen, application_id, "RC", valid_until, PDF)
-    check("a PDF is refused even when labelled as an image", status == 400, (status, response))
+    check("a PDF is refused", status == 400, (status, response))
     status, response = upload(citizen, application_id, "RC", valid_until, base64.b64encode(b"x" * (5 * 1024 * 1024 + 10)).decode())
     check("a photo over 5 MB is refused", status in (400, 413), (status, str(response)[:200]))
     status, response = upload(other, application_id, "RC", valid_until)
@@ -243,10 +251,10 @@ def citizen_checks():
     check("respelling the same registration keeps the photos", save(respelled) == 200 and uploaded() == sorted(required), uploaded())
     new_driver = json.loads(json.dumps(details))
     new_driver["picnic"]["driver"]["licenceNo"] = "AS0155" + run
-    check("a new driver removes only the licence photo", save(new_driver) == 200 and uploaded() == sorted(set(required) - {"DRIVING_LICENCE"}), uploaded())
+    check("a new driver removes the licence and driver Aadhaar photos", save(new_driver) == 200 and uploaded() == sorted(set(required) - {"DRIVING_LICENCE", "DRIVER_AADHAAR"}), uploaded())
     new_vehicle = json.loads(json.dumps(new_driver))
     new_vehicle["picnic"]["vehicle"]["registrationNo"] = "AS03TZ" + run
-    check("a new vehicle removes the vehicle photos", save(new_vehicle) == 200 and uploaded() == [], uploaded())
+    check("a new vehicle removes the vehicle photos and keeps the applicant's Aadhaar", save(new_vehicle) == 200 and uploaded() == ["APPLICANT_AADHAAR"], uploaded())
     check("the original details and photos can be restored", save(details) == 200 and upload_all(citizen, application_id, required, valid_until), uploaded())
 
     status, response = otps(citizen, application_id)
@@ -265,8 +273,8 @@ def citizen_checks():
     if not check("the application is submitted", status == 200, (status, response)):
         return None
 
-    status, response = call("PUT", "/ui/permit/application/%s" % application_id, {"details": details}, citizen)
-    check("a submitted application cannot be edited", status == 400, (status, response))
+    status, mine = call("GET", "/ui/permit/application/%s" % application_id, headers=citizen)
+    check("a submitted application can be changed until an official opens it", status == 200 and mine["editable"] is True, (status, mine))
     status, response = call("GET", "/ui/permit/application/%s/pass" % application_id, headers=citizen)
     check("there is no pass before approval", status == 400, (status, response))
 
@@ -277,15 +285,21 @@ def citizen_checks():
     check("the same vehicle on the same date is refused, however it is spelled", "DUPLICATE" in codes, (status, response))
 
     far, error = ready_application(citizen, picnic(travel, "AS02TZ" + run, "AS0277" + run, drive_minutes=75), valid_until)
-    if far:
-        otps(citizen, far["applicationId"])
-        submit(citizen, far["applicationId"])
-    check("a 75 minute trip is submitted", far is not None, error)
+    if check("a 75 minute trip is prepared", far is not None, error):
+        status, response = otps(citizen, far["applicationId"])
+        check("the undertaking OTPs are sent for the 75 minute trip", status == 200 and response["otpSent"], (status, response))
+        status, response = submit(citizen, far["applicationId"])
+        check("a 75 minute trip is submitted", status == 200, (status, response))
+
+    too_long, error = ready_application(other, picnic(travel, "AS04TZ" + run, "AS0466" + run, drive_minutes=95), valid_until)
+    status, response = otps(other, too_long["applicationId"]) if too_long else error
+    codes = [f["code"] for f in (response or {}).get("ruleFailures", [])] if status == 200 else []
+    check("a drive over 90 minutes is refused", "LONG_DRIVE" in codes, (status, response))
 
     status, listing = call("GET", "/ui/permit/application/list?permitType=" + PICNIC_TYPE, headers=citizen)
     check("the citizen sees their own applications", status == 200 and len(listing["applications"]) == 2, (status, listing))
 
-    return {"citizen": citizen, "standard": created, "dc": far}
+    return {"citizen": citizen, "standard": created, "details": details, "dc": far}
 
 
 def dashboard_checks(state):
@@ -302,6 +316,8 @@ def dashboard_checks(state):
     check("the reviewer sees the queue", status == 200 and any(a["applicationId"] == standard for a in listing["applications"]), (status, listing))
     status, details = call("GET", root + "/application/" + standard, headers=reviewer)
     check("the reviewer sees the details with no failed rules", status == 200 and details["ruleFailures"] == [], (status, details))
+    status, response = call("PUT", "/ui/permit/application/%s" % standard, {"details": state["details"]}, state["citizen"])
+    check("an application cannot be changed once an official opens it", status == 400, (status, response))
     status, photo = call("GET", root + "/application/%s/document/%s" % (standard, enum("RC")), headers=reviewer)
     check("the reviewer sees a photo", status == 200 and photo["imageBase64"] == PNG, (status, str(photo)[:200]))
 
@@ -312,14 +328,48 @@ def dashboard_checks(state):
     status, response = call("POST", root + "/application/%s/decision" % standard, approve, police)
     check("a checkpoint user cannot decide", status in (401, 403), (status, response))
 
-    status, response = call("POST", root + "/application/%s/decision" % far, approve, reviewer)
-    check("a reviewer cannot decide a DC trip with the standard decision", status == 400, (status, response))
-    status, response = call("POST", root + "/application/%s/dcDecision" % far, approve, reviewer)
-    check("a reviewer cannot call the DC decision", status in (401, 403), (status, response))
-    status, response = call("POST", root + "/application/%s/decision" % far, approve, dc)
-    check("even the DC cannot decide a DC trip with the standard decision", status == 400, (status, response))
+    status, listing = call("GET", root + "/application/list?permitType=%s&limit=50" % PICNIC_TYPE, headers=dc)
+    check("the DC sees every application", status == 200 and {standard, far} <= {a["applicationId"] for a in listing["applications"]}, (status, listing))
+    status, response = call("POST", root + "/application/%s/dcDecision" % standard, approve, dc)
+    check("the DC cannot decide a trip that needs only the DTO", status == 400, (status, response))
     status, response = call("POST", root + "/application/%s/dcDecision" % far, approve, dc)
-    check("the DC approves the DC trip", status == 200, (status, response))
+    check("the DC cannot decide a 75 minute trip before the DTO", status == 400, (status, response))
+    status, response = call("POST", root + "/application/%s/dcDecision" % far, approve, reviewer)
+    check("the DTO cannot call the DC decision", status in (401, 403), (status, response))
+    status, response = call("POST", root + "/application/%s/decision" % far, approve, reviewer)
+    check("the DTO approves the 75 minute trip", status == 200, (status, response))
+    status, details = call("GET", root + "/application/" + far, headers=dc)
+    check("the 75 minute trip then waits for the DC", status == 200 and details["status"] == "AWAITING_DC", (status, details))
+    status, response = call("GET", "/ui/permit/application/%s/pass" % far, headers=state["citizen"])
+    check("there is no pass while the DC has not decided", status == 400, (status, response))
+    status, response = call("POST", root + "/application/%s/decision" % far, approve, reviewer)
+    check("the DTO cannot decide it again", status == 400, (status, response))
+    status, response = call("POST", root + "/application/%s/dcDecision" % far, approve, dc)
+    check("the DC approves the 75 minute trip", status == 200, (status, response))
+    status, far_pass = call("GET", "/ui/permit/application/%s/pass" % far, headers=state["citizen"])
+    check("the citizen gets the pass once the DC approves", status == 200 and far_pass["qrText"].startswith("PMT1:"), (status, far_pass))
+
+    far_ref = state["dc"]["referenceNo"]
+    turned_back = {"referenceNo": far_ref.lower(), "reason": "Driver does not match the pass: a different driver"}
+    status, response = call("POST", root + "/pass/reject", turned_back, reviewer)
+    check("the DTO cannot reject a pass at a checkpoint", status in (401, 403), (status, response))
+    status, response = call("POST", root + "/pass/reject", {"referenceNo": far_ref, "reason": "  "}, police)
+    check("a checkpoint rejection needs a reason", status == 400, (status, response))
+    status, response = call("POST", root + "/pass/reject", turned_back, police)
+    check("the checkpoint rejects the pass", status == 200, (status, response))
+    status, response = call("POST", root + "/pass/reject", turned_back, police)
+    check("a pass cannot be rejected at a checkpoint twice", status == 400, (status, response))
+    if isinstance(far_pass, dict) and "qrText" in far_pass:
+        status, scan = call("POST", root + "/pass/verify", {"qrText": far_pass["qrText"]}, police)
+        codes = [r["code"] for r in scan["reasons"]] if status == 200 else []
+        remark = (scan.get("checkpointRejection") or {}).get("reason") if status == 200 else None
+        check("a later scan is red and shows the checkpoint's reason", scan.get("result") == "RED" and "CHECKPOINT_REJECTED" in codes and remark == turned_back["reason"], (status, scan))
+    status, mine = call("GET", "/ui/permit/application/%s" % far, headers=state["citizen"])
+    check("the citizen sees the pass cancelled with the reason", status == 200 and mine["status"] == "CHECKPOINT_REJECTED" and (mine.get("checkpointRejection") or {}).get("reason") == turned_back["reason"], (status, mine))
+    status, response = call("GET", "/ui/permit/application/%s/pass" % far, headers=state["citizen"])
+    check("a cancelled pass is no longer shown", status == 400, (status, response))
+    status, details = call("GET", root + "/application/" + far, headers=dc)
+    check("the DTO and DC see the checkpoint rejection", status == 200 and details["status"] == "CHECKPOINT_REJECTED" and any(h["action"] == "CHECKPOINT_REJECTED" and h["reason"] == turned_back["reason"] for h in details["history"]), (status, details))
 
     status, response = call("POST", root + "/application/%s/decision" % standard, {"approve": True, "reason": "  "}, reviewer)
     check("a decision needs a reason", status == 400, (status, response))

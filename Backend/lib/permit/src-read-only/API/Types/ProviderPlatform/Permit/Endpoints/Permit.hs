@@ -19,7 +19,7 @@ import qualified Lib.Permit.Types
 import Servant hiding (Summary)
 import Servant.Client
 
-type API = "permit" :> (GetPermitApplicationList :<|> (GetPermitApplicationHelper :<|> (GetPermitApplicationDocumentHelper :<|> (PostPermitApplicationDecisionHelper :<|> (PostPermitApplicationDcDecisionHelper :<|> PostPermitPassVerifyHelper)))))
+type API = "permit" :> (GetPermitApplicationList :<|> (GetPermitApplicationHelper :<|> (GetPermitApplicationDocumentHelper :<|> (PostPermitApplicationDecisionHelper :<|> (PostPermitApplicationDcDecisionHelper :<|> (PostPermitPassVerifyHelper :<|> PostPermitPassRejectHelper))))))
 
 type GetPermitApplicationList =
   "application"
@@ -187,19 +187,36 @@ type PostPermitPassVerifyHelper =
               )
        )
 
+type PostPermitPassReject = "pass" :> ("reject" :> (ReqBody ('[JSON]) Lib.Permit.Api.Types.PermitRejectPassReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess))
+
+type PostPermitPassRejectHelper =
+  "pass"
+    :> ( "reject"
+           :> ( MandatoryQueryParam "requestorId" Kernel.Prelude.Text
+                  :> ( MandatoryQueryParam "requestorName" Kernel.Prelude.Text
+                         :> ( ReqBody
+                                ('[JSON])
+                                Lib.Permit.Api.Types.PermitRejectPassReq
+                                :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+                            )
+                     )
+              )
+       )
+
 data PermitAPIs = PermitAPIs
   { getPermitApplicationList :: (Kernel.Prelude.Maybe (Lib.Permit.Domain.Types.PermitApplication.PermitStatus) -> (Kernel.Prelude.Maybe (Data.Time.Day) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Lib.Permit.Types.PermitType -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitApplicationListRes))))),
     getPermitApplication :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitApplicationDetailsRes))),
     getPermitApplicationDocument :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Lib.Permit.Domain.Types.PermitApplicationDocument.PermitDocumentType -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitDocumentRes)))),
     postPermitApplicationDecision :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Lib.Permit.Api.Types.PermitDecisionReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)))),
     postPermitApplicationDcDecision :: (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplication.PermitApplication -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Lib.Permit.Api.Types.PermitDecisionReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)))),
-    postPermitPassVerify :: (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Lib.Permit.Api.Types.PermitVerifyPassReq -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitVerifyPassRes)))
+    postPermitPassVerify :: (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Lib.Permit.Api.Types.PermitVerifyPassReq -> EulerHS.Types.EulerClient Lib.Permit.Api.Types.PermitVerifyPassRes))),
+    postPermitPassReject :: (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (Lib.Permit.Api.Types.PermitRejectPassReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)))
   }
 
 mkPermitAPIs :: Client EulerHS.Types.EulerClient API -> PermitAPIs
 mkPermitAPIs permitClient = (PermitAPIs {..})
   where
-    getPermitApplicationList :<|> getPermitApplication :<|> getPermitApplicationDocument :<|> postPermitApplicationDecision :<|> postPermitApplicationDcDecision :<|> postPermitPassVerify = permitClient
+    getPermitApplicationList :<|> getPermitApplication :<|> getPermitApplicationDocument :<|> postPermitApplicationDecision :<|> postPermitApplicationDcDecision :<|> postPermitPassVerify :<|> postPermitPassReject = permitClient
 
 data PermitUserActionType
   = GET_PERMIT_APPLICATION_LIST
@@ -208,6 +225,7 @@ data PermitUserActionType
   | POST_PERMIT_APPLICATION_DECISION
   | POST_PERMIT_APPLICATION_DC_DECISION
   | POST_PERMIT_PASS_VERIFY
+  | POST_PERMIT_PASS_REJECT
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

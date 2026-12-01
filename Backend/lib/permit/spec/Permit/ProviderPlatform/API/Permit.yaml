@@ -9,6 +9,7 @@ imports:
   PermitDecisionReq: Lib.Permit.Api.Types
   PermitVerifyPassReq: Lib.Permit.Api.Types
   PermitVerifyPassRes: Lib.Permit.Api.Types
+  PermitRejectPassReq: Lib.Permit.Api.Types
   Day: Data.Time
 
 module: Permit
@@ -103,6 +104,20 @@ apis:
         type: PermitVerifyPassRes
       migrate:
         capability: permit.pass.verify
+      helperApiExtra:
+        mandatoryQuery:
+          - requestorId: Text
+          - requestorName: Text
+
+  - POST:
+      endpoint: /pass/reject
+      auth: ApiAuthV2
+      request:
+        type: PermitRejectPassReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: permit.pass.reject
       helperApiExtra:
         mandatoryQuery:
           - requestorId: Text
