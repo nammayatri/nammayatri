@@ -15,7 +15,7 @@
 module Storage.Clickhouse.ExternalApiCallLogs where
 
 import Data.Aeson (eitherDecodeStrict)
-import Data.List (nubBy)
+import Data.List (nubBy, sortOn)
 import qualified Data.Text.Encoding as TE
 import Kernel.Prelude
 import Kernel.Storage.ClickhouseV2 as CH
@@ -58,19 +58,19 @@ findAllByEntityIdAndApiNames ::
   UTCTime ->
   Int ->
   m [ExternalApiCallLogs]
+-- No ORDER BY: on ClickHouse 26.8 it enables top-K filtering, which reads every column for the whole window when few rows match. Sorted here instead.
 findAllByEntityIdAndApiNames entityIds apiNames from to limit =
-  fmap (nubBy ((==) `on` (.id))) . CH.findAll $
+  fmap (sortOn (\logs -> let CH.DateTime t = logs.createdAt in t) . nubBy ((==) `on` (.id))) . CH.findAll $
     CH.select $
-      CH.orderBy_ (\logs _ -> CH.asc logs.createdAt) $
-        CH.limit_ limit $
-          CH.filter_
-            ( \logs ->
-                logs.createdAt >=. CH.DateTime from
-                  CH.&&. logs.createdAt <=. CH.DateTime to
-                  CH.&&. logs.entityId `CH.in_` map Just entityIds
-                  CH.&&. logs.apiName `CH.in_` map Just apiNames
-            )
-            (CH.all_ @CH.ATLAS_KAFKA externalApiCallLogsTTable)
+      CH.limit_ limit $
+        CH.filter_
+          ( \logs ->
+              logs.createdAt >=. CH.DateTime from
+                CH.&&. logs.createdAt <=. CH.DateTime to
+                CH.&&. logs.entityId `CH.in_` map Just entityIds
+                CH.&&. logs.apiName `CH.in_` map Just apiNames
+          )
+          (CH.all_ @CH.ATLAS_KAFKA externalApiCallLogsTTable)
 
 decodePayload :: FromJSON a => Text -> Maybe a
 decodePayload = rightToMaybe . eitherDecodeStrict . TE.encodeUtf8
