@@ -10,6 +10,7 @@ import EulerHS.Prelude ((+||), (||+))
 import Kernel.Beam.Lib.UtilsTH (mkBeamInstancesForEnumAndList)
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsSessionConfig)
+import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions)
 import Kernel.Utils.Common
 import Kernel.Utils.GenericPretty
@@ -25,6 +26,7 @@ data ConfigType
   | WALLET_CLASS_NAME
   | WALLET_QR_TYPE
   | FLEET_SYNC
+  | OFFER_ENROLLMENT
   deriving (Generic, Eq, Ord, Read, Show, ToSchema, ToParamSchema, ToJSON, FromJSON)
   deriving (PrettyShow) via Showable ConfigType
 
@@ -38,6 +40,7 @@ data PartnerOrganizationConfig
   | WalletClassName WalletClassNameConfig
   | WalletQRType WalletQRTypeConfig
   | FleetSync FleetSyncConfig
+  | OfferEnrollment OfferEnrollmentConfig
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
 data RegistrationConfig = RegistrationConfig
@@ -88,6 +91,49 @@ newtype BPPStatusCallConfig = BPPStatusCallConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
+-- | What a partner can do through the offer enrollment API. Fields that are Nothing take
+-- the default in the matching getter below.
+data OfferEnrollmentConfig = OfferEnrollmentConfig
+  { enabled :: Bool,
+    -- | True: every city that the partner's merchant operates. Then allowedCities is ignored.
+    allCities :: Maybe Bool,
+    allowedCities :: Maybe [Context.City],
+    allowedOfferCodes :: [Text],
+    allowedCountryCodes :: Maybe [Text],
+    tagName :: Maybe Text,
+    defaultValidityHours :: Maybe Int,
+    maxValidityHours :: Maybe Int,
+    maxBatchSize :: Maybe Int,
+    allowAutoApply :: Maybe Bool,
+    -- | False: only tag riders that exist.
+    allowCreate :: Maybe Bool
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+enrollmentAllCities :: OfferEnrollmentConfig -> Bool
+enrollmentAllCities cfg = fromMaybe False cfg.allCities
+
+enrollmentAllowedCountryCodes :: OfferEnrollmentConfig -> [Text]
+enrollmentAllowedCountryCodes cfg = fromMaybe ["+91"] cfg.allowedCountryCodes
+
+enrollmentTagName :: OfferEnrollmentConfig -> Text
+enrollmentTagName cfg = fromMaybe "partnerOffer" cfg.tagName
+
+enrollmentDefaultValidityHours :: OfferEnrollmentConfig -> Int
+enrollmentDefaultValidityHours cfg = fromMaybe 720 cfg.defaultValidityHours
+
+enrollmentMaxValidityHours :: OfferEnrollmentConfig -> Int
+enrollmentMaxValidityHours cfg = fromMaybe 2160 cfg.maxValidityHours
+
+enrollmentMaxBatchSize :: OfferEnrollmentConfig -> Int
+enrollmentMaxBatchSize cfg = fromMaybe 100 cfg.maxBatchSize
+
+enrollmentAllowAutoApply :: OfferEnrollmentConfig -> Bool
+enrollmentAllowAutoApply cfg = fromMaybe False cfg.allowAutoApply
+
+enrollmentAllowCreate :: OfferEnrollmentConfig -> Bool
+enrollmentAllowCreate cfg = fromMaybe True cfg.allowCreate
+
 getConfigType :: PartnerOrganizationConfig -> ConfigType
 getConfigType (Registration _) = REGISTRATION
 getConfigType (RateLimit _) = RATE_LIMIT
@@ -96,6 +142,7 @@ getConfigType (BPPStatusCall _) = BPP_STATUS_CALL
 getConfigType (WalletClassName _) = WALLET_CLASS_NAME
 getConfigType (WalletQRType _) = WALLET_QR_TYPE
 getConfigType (FleetSync _) = FLEET_SYNC
+getConfigType (OfferEnrollment _) = OFFER_ENROLLMENT
 
 getConfigJSON :: PartnerOrganizationConfig -> A.Value
 getConfigJSON (Registration cfg) = A.toJSON cfg
@@ -105,6 +152,7 @@ getConfigJSON (BPPStatusCall cfg) = A.toJSON cfg
 getConfigJSON (WalletClassName cfg) = A.toJSON cfg
 getConfigJSON (WalletQRType cfg) = A.toJSON cfg
 getConfigJSON (FleetSync cfg) = A.toJSON cfg
+getConfigJSON (OfferEnrollment cfg) = A.toJSON cfg
 
 getRegistrationConfig :: (MonadFlow m) => PartnerOrganizationConfig -> m RegistrationConfig
 getRegistrationConfig (Registration cfg) = pure cfg
@@ -133,6 +181,10 @@ getFleetSyncConfig cfg = throwError . InternalError $ unknownConfigType FLEET_SY
 getWalletQRTypeConfig :: (MonadFlow m) => PartnerOrganizationConfig -> m WalletQRTypeConfig
 getWalletQRTypeConfig (WalletQRType cfg) = pure cfg
 getWalletQRTypeConfig cfg = throwError . InternalError $ unknownConfigType WALLET_QR_TYPE cfg
+
+getOfferEnrollmentConfig :: (MonadFlow m) => PartnerOrganizationConfig -> m OfferEnrollmentConfig
+getOfferEnrollmentConfig (OfferEnrollment cfg) = pure cfg
+getOfferEnrollmentConfig cfg = throwError . InternalError $ unknownConfigType OFFER_ENROLLMENT cfg
 
 unknownConfigType :: ConfigType -> PartnerOrganizationConfig -> Text
 unknownConfigType cfgType cfg = "Unknown Partner Org Config type, expected:" +|| cfgType ||+ " but got:" +|| cfg ||+ ""
