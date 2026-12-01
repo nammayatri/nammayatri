@@ -31,10 +31,10 @@ library
       Lib.Permit.Auth
       Lib.Permit.Config
       Lib.Permit.Domain.Types.Common
+      Lib.Permit.History
       Lib.Permit.Otp
       Lib.Permit.Picnic.Facts
       Lib.Permit.Picnic.Rules
-      Lib.Permit.Picnic.Sunset
       Lib.Permit.Picnic.Types
       Lib.Permit.Review
       Lib.Permit.Rules

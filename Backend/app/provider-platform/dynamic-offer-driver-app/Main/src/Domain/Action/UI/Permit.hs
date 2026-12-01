@@ -17,16 +17,17 @@ module Domain.Action.UI.Permit
   )
 where
 
-import qualified Data.Text as T
 import Data.Time (Day)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Environment (Flow)
 import qualified Environment as Fields
 import Kernel.Prelude
+import qualified Kernel.Storage.Queries.SystemConfigs as KSQS
 import Kernel.Types.APISuccess (APISuccess (..))
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
+import Kernel.Utils.Text (decodeFromText')
 import Lib.Permit.Api.Types
 import qualified Lib.Permit.Application as Permit
 import qualified Lib.Permit.Auth as PermitAuth
@@ -37,6 +38,7 @@ import Lib.Permit.Types (PermitType (..))
 import qualified SharedLogic.Permit as SLPermit
 import Storage.Beam.Permit ()
 import Storage.Beam.SystemConfigs ()
+import qualified "utils" Utils.Common.RateLimit as RL
 
 -- | Anyone can reach the sign-in calls, so only cities with picnic permits switched on are served.
 resolvePermitCity :: Text -> Context.City -> Flow (Id DM.Merchant, Id DMOC.MerchantOperatingCity)
@@ -52,9 +54,15 @@ postPermitAuthOtp :: Maybe Text -> PermitAuthOtpReq -> Flow APISuccess
 postPermitAuthOtp mbForwardedFor req = do
   (merchantId, cityId) <- resolvePermitCity req.merchantShortId req.city
   host <- SLPermit.mkPermitHost merchantId cityId
-  let clientAddress = T.strip . T.takeWhile (/= ',') <$> mbForwardedFor
+  clientAddress <- clientAddressFrom mbForwardedFor
   PermitAuth.sendLoginOtp host (cast merchantId) clientAddress req.mobileCountryCode req.mobileNumber
   pure Success
+
+clientAddressFrom :: Maybe Text -> Flow (Maybe Text)
+clientAddressFrom mbForwardedFor = do
+  position <- liftIO RL.lookupClientIpPositionFromRight
+  trusted <- fromMaybe [] . decodeFromText' <$> KSQS.findById RL.trustedProxiesConfigId
+  pure $ mbForwardedFor >>= RL.clientIpFromXff position trusted
 
 postPermitAuthVerify :: PermitAuthVerifyReq -> Flow PermitAuthVerifyRes
 postPermitAuthVerify req = do

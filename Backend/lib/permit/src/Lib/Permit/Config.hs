@@ -2,10 +2,8 @@
 -- is handled, and its rules.
 module Lib.Permit.Config
   ( PermitSettings (..),
-    findSettings,
     openSettings,
     settingsFor,
-    clearSettingsCache,
     DocumentFact (..),
     requiredDocuments,
     checkDocuments,
@@ -49,7 +47,7 @@ settingsCacheSeconds :: Int
 settingsCacheSeconds = 3600
 
 -- | The city's settings for the permit type, or Nothing where it has none. Cached for an
--- hour; 'clearSettingsCache' makes a change take effect at once.
+-- hour; delete the key to make a change take effect at once.
 findSettings :: BeamFlow m r => Id MerchantOperatingCity -> PermitType -> m (Maybe PermitSettings)
 findSettings cityId permitType =
   Redis.safeGet (settingsKey cityId permitType) >>= \case
@@ -62,9 +60,6 @@ findSettings cityId permitType =
         pure PermitSettings {config, documents, rules}
       whenJust settings $ \found -> Redis.setExp (settingsKey cityId permitType) found settingsCacheSeconds
       pure settings
-
-clearSettingsCache :: BeamFlow m r => Id MerchantOperatingCity -> PermitType -> m ()
-clearSettingsCache cityId permitType = Redis.del (settingsKey cityId permitType)
 
 -- | For citizens: only where the city takes applications of this type.
 openSettings :: BeamFlow m r => Id MerchantOperatingCity -> PermitType -> m PermitSettings

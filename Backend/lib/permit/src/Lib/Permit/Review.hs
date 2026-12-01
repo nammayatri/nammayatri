@@ -8,7 +8,10 @@ module Lib.Permit.Review
     getForReview,
     getDocument,
     decide,
+    decisionRefusal,
     verifyPass,
+    rejectAtCheckpoint,
+    checkpointRejectionRefusal,
   )
 where
 
@@ -34,10 +37,10 @@ import Lib.Permit.Domain.Types.PermitApplication
 import Lib.Permit.Domain.Types.PermitApplicationDocument
 import Lib.Permit.Domain.Types.PermitApplicationEvent
 import qualified Lib.Permit.Domain.Types.PermitConfig as Fields
+import qualified Lib.Permit.History as History
 import qualified Lib.Permit.Picnic.Rules as Picnic
 import Lib.Permit.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Permit.Storage.Queries.PermitApplication as QApplication
-import qualified Lib.Permit.Storage.Queries.PermitApplicationEvent as QEvent
 import qualified Lib.Permit.Storage.Queries.PermitApplicationExtra as QApplicationExtra
 import Lib.Permit.Store
 import Lib.Permit.Types
@@ -89,7 +92,7 @@ listForReview scope wantedType mbStatus mbDate mbLimit mbOffset = do
   when (mbStatus == Just DRAFT) $ throwError $ InvalidRequest "Drafts are visible only to the applicant."
   let pageSize = max 1 (min maxPageSize (fromMaybe 20 mbLimit))
       offset = max 0 (fromMaybe 0 mbOffset)
-      statuses = maybe [SUBMITTED, APPROVED, REJECTED, WITHDRAWN] pure mbStatus
+      statuses = maybe [SUBMITTED, AWAITING_DC, APPROVED, REJECTED, CHECKPOINT_REJECTED, WITHDRAWN] pure mbStatus
   found <- QApplicationExtra.findAllForReview scope.merchantOperatingCityId wantedType statuses mbDate pageSize offset
   items <- forM (filter (inScope scope) found) $ \application -> do
     (_, details) <- loadDetails application
@@ -107,7 +110,7 @@ openForReview scope official application
         current <- findReviewable scope application.id
         openedMeanwhile <- wasOpenedForReview current.id
         when (current.status == SUBMITTED && not openedMeanwhile) $
-          recordEvent current.id OFFICIAL official.officialId (Just official.officialName) reviewOpenedAction Nothing
+          recordEvent current.id OFFICIAL official.officialId (Just official.officialName) History.reviewOpenedAction Nothing
         pure current
 
 getForReview :: (BeamFlow m r, EncFlow m r, MonadMask m) => Scope -> Official -> Id PermitApplication -> m PermitApplicationDetailsRes
@@ -115,11 +118,11 @@ getForReview scope official applicationId = do
   application <- findReviewable scope applicationId >>= openForReview scope official
   (_, details) <- loadDetails application
   documents <- findDocuments applicationId
-  events <- QEvent.findAllByApplicationId Nothing Nothing applicationId
+  events <- findEvents applicationId
   now <- getCurrentTime
   let failures = case application.permitType of
         PICNIC
-          | application.status == SUBMITTED -> Picnic.checkApproval scope.settings now details (documentFacts documents)
+          | application.status `elem` [SUBMITTED, AWAITING_DC] -> Picnic.checkApproval scope.settings now details (documentFacts documents)
           | otherwise -> []
       decision = do
         reason <- application.decisionReason
@@ -154,18 +157,19 @@ getForReview scope official applicationId = do
                   }
             )
             events,
-        rejectionReasons = scope.settings.config.rejectionReasons
+        rejectionReasons = scope.settings.config.rejectionReasons,
+        resubmissionsLeft = History.resubmissionsLeft scope.settings.config.maxResubmissions events
       }
 
 getDocument ::
-  (BeamFlow m r, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
+  (BeamFlow m r, MonadMask m, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
   Scope ->
   Official ->
   Id PermitApplication ->
   PermitDocumentType ->
   m PermitDocumentRes
 getDocument scope official applicationId wanted = do
-  _ <- findReviewable scope applicationId
+  _ <- findReviewable scope applicationId >>= openForReview scope official
   document <-
     findDocuments applicationId
       >>= fromMaybeM (InvalidRequest "No photo of that type was uploaded.") . find (\d -> d.documentType == wanted)
@@ -173,9 +177,10 @@ getDocument scope official applicationId wanted = do
   recordEvent applicationId OFFICIAL official.officialId (Just official.officialName) "DOCUMENT_VIEWED" (Just (show wanted))
   pure PermitDocumentRes {contentType = document.contentType, imageBase64}
 
--- | 'level' is the approval level the called endpoint may decide. Each of the two
--- decision endpoints has its own capability, which is how only the District
--- Commissioner decides trips over the standard driving time.
+-- | 'level' is the approval level the called endpoint decides; each decision endpoint has
+-- its own capability. Every application is decided at the STANDARD level first. One that an
+-- ESCALATE rule raised to the DC level goes on to the District Commissioner when approved
+-- there, and the DC's decision is final.
 decide ::
   (BeamFlow m r, EncFlow m r, MonadMask m) =>
   ApprovalLevel ->
@@ -190,36 +195,52 @@ decide level scope official applicationId req = do
   when (T.length reason > maxReasonLength) $ throwError $ InvalidRequest "The reason is too long."
   withApplicationLock applicationId $ do
     application <- findReviewable scope applicationId
-    unless (application.status == SUBMITTED) $ throwError $ InvalidRequest "Only a submitted application can be decided."
-    let effectiveLevel = if escalationEnabled scope.settings then application.approvalLevel else STANDARD
-    unless (effectiveLevel == level) $
-      throwError . InvalidRequest $ case effectiveLevel of
-        DC -> "Only the District Commissioner can decide this trip."
-        STANDARD -> "Use the standard decision for this trip."
+    whenJust (decisionRefusal level application.approvalLevel application.status) $ throwError . InvalidRequest
     now <- getCurrentTime
-    qrToken <-
-      if req.approve
-        then do
-          (_, details) <- loadDetails application
-          documents <- findDocuments applicationId
-          let failures = case application.permitType of
-                PICNIC -> Picnic.checkApproval scope.settings now details (documentFacts documents)
-          unless (null failures) $
-            throwError $ InvalidRequest $ "This cannot be approved. " <> T.intercalate " " (map (\failure -> fromMaybe failure.code failure.message) failures)
-          bytes <- liftIO (Random.getRandomBytes 32 :: IO BS.ByteString)
-          Just <$> encrypt (TE.decodeUtf8 (convertToBase Base64URLUnpadded bytes))
-        else pure Nothing
-    QApplication.updateByPrimaryKey
-      application
-        { status = if req.approve then APPROVED else REJECTED,
-          decisionReason = Just reason,
-          decidedById = Just official.officialId,
-          decidedByName = Just official.officialName,
-          decidedAt = Just now,
-          qrToken = qrToken
-        }
-    recordEvent applicationId OFFICIAL official.officialId (Just official.officialName) (if req.approve then "APPROVED" else "REJECTED") (Just reason)
+    when req.approve $ do
+      (_, details) <- loadDetails application
+      documents <- findDocuments applicationId
+      let failures = case application.permitType of
+            PICNIC -> Picnic.checkApproval scope.settings now details (documentFacts documents)
+      unless (null failures) $
+        throwError $ InvalidRequest $ "This cannot be approved. " <> T.intercalate " " (map (\failure -> fromMaybe failure.code failure.message) failures)
+    let record action = recordEvent applicationId OFFICIAL official.officialId (Just official.officialName) action (Just reason)
+    if req.approve && level == STANDARD && needsDcDecision scope application
+      then do
+        QApplication.updateByPrimaryKey application {status = AWAITING_DC}
+        record History.forwardedToDcAction
+      else do
+        qrToken <-
+          if req.approve
+            then do
+              bytes <- liftIO (Random.getRandomBytes 32 :: IO BS.ByteString)
+              Just <$> encrypt (TE.decodeUtf8 (convertToBase Base64URLUnpadded bytes))
+            else pure Nothing
+        QApplication.updateByPrimaryKey
+          application
+            { status = if req.approve then APPROVED else REJECTED,
+              decisionReason = Just reason,
+              decidedById = Just official.officialId,
+              decidedByName = Just official.officialName,
+              decidedAt = Just now,
+              qrToken = qrToken
+            }
+        record (if req.approve then "APPROVED" else History.rejectedAction)
   pure Success
+
+needsDcDecision :: Scope -> PermitApplication -> Bool
+needsDcDecision scope application = escalationEnabled scope.settings && application.approvalLevel == DC
+
+-- | Why the endpoint for 'level' cannot decide an application at 'applicationLevel' in
+-- 'status' now, if it cannot.
+decisionRefusal :: ApprovalLevel -> ApprovalLevel -> PermitStatus -> Maybe Text
+decisionRefusal level applicationLevel status = case (level, status) of
+  (STANDARD, SUBMITTED) -> Nothing
+  (DC, AWAITING_DC) -> Nothing
+  (STANDARD, AWAITING_DC) -> Just "This trip is already approved and is waiting for the District Commissioner's decision."
+  (DC, _) | applicationLevel /= DC -> Just "This trip does not need the District Commissioner's decision."
+  (DC, SUBMITTED) -> Just "The District Transport Officer decides this trip first."
+  _ -> Just "Only a submitted application can be decided."
 
 verifyPass :: (BeamFlow m r, EncFlow m r) => Scope -> Official -> PermitVerifyPassReq -> m PermitVerifyPassRes
 verifyPass scope official req = do
@@ -249,13 +270,56 @@ verifyPass scope official req = do
                   }
               ],
             intensifiedCheck = False,
-            pass = Nothing
+            pass = Nothing,
+            checkpointRejection = Nothing
           }
     Just application -> do
       (_, details) <- loadDetails application
-      let (colour, reasons, intensifiedCheck) = case application.permitType of
+      cancelled <- History.checkpointRejection <$> findEvents application.id
+      let (ruleColour, ruleReasons, intensifiedCheck) = case application.permitType of
             PICNIC -> Picnic.evaluateScan scope.settings now application.status details scannedFromQr
+          rejectedHere = application.status == CHECKPOINT_REJECTED
+          colour = if rejectedHere then RED else ruleColour
+          reasons = [cancelledFinding | rejectedHere] <> ruleReasons
       recordEvent application.id OFFICIAL official.officialId (Just official.officialName) "PASS_CHECKED" (Just (show colour))
-      pure PermitVerifyPassRes {result = colour, reasons, intensifiedCheck, pass = Just (passInfo scope.settings application details)}
+      pure
+        PermitVerifyPassRes
+          { result = colour,
+            reasons,
+            intensifiedCheck,
+            pass = Just (passInfo scope.settings application details),
+            checkpointRejection =
+              (\event -> PermitCheckpointRejection {reason = fromMaybe "" event.reason, rejectedByName = event.actorName, rejectedAt = event.createdAt})
+                <$> cancelled
+          }
   where
     nonBlank = mfilter (not . T.null) . fmap T.strip
+    cancelledFinding =
+      RuleFinding
+        { code = "CHECKPOINT_REJECTED",
+          outcome = BLOCK,
+          clause = Nothing,
+          conditions = Nothing,
+          message = Nothing
+        }
+
+-- | A checkpoint officer cancels an approved pass. Every later scan of it is red and shows the reason.
+rejectAtCheckpoint :: (BeamFlow m r, MonadMask m) => Scope -> Official -> PermitRejectPassReq -> m APISuccess
+rejectAtCheckpoint scope official req = do
+  let reason = T.strip req.reason
+  when (T.null reason) $ throwError $ InvalidRequest "Give a reason."
+  when (T.length reason > maxReasonLength) $ throwError $ InvalidRequest "The reason is too long."
+  found <- QApplication.findByReferenceNo (T.toUpper (T.strip req.referenceNo))
+  application <- find (inScope scope) found & fromMaybeM (InvalidRequest "No permit matches this reference number.")
+  withApplicationLock application.id $ do
+    current <- findReviewable scope application.id
+    whenJust (checkpointRejectionRefusal current.status) $ throwError . InvalidRequest
+    QApplication.updateByPrimaryKey current {status = CHECKPOINT_REJECTED}
+    recordEvent current.id OFFICIAL official.officialId (Just official.officialName) History.checkpointRejectedAction (Just reason)
+  pure Success
+
+checkpointRejectionRefusal :: PermitStatus -> Maybe Text
+checkpointRejectionRefusal = \case
+  APPROVED -> Nothing
+  CHECKPOINT_REJECTED -> Just "This pass was already rejected at a checkpoint."
+  _ -> Just "Only an approved pass can be rejected at a checkpoint."
