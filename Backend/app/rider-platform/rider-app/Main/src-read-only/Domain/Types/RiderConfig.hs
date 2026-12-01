@@ -79,6 +79,7 @@ data RiderConfig = RiderConfig
     domainRouteCalculationEnabledModes :: Kernel.Prelude.Maybe [Kernel.External.MultiModal.Interface.Types.GeneralVehicleType],
     driverReferredSearchReqExpiry :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     duesExcludedPaymentPurposes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    dynamicLinkTagValidityHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     dynamicLogicUpdatePassword :: Kernel.Prelude.Text,
     emailBusinessVerificationConfig :: Kernel.Prelude.Maybe Email.Types.EmailBusinessVerificationConfig,
     emailMagicLinkConfig :: Kernel.Prelude.Maybe Email.Types.EmailMagicLinkConfig,
