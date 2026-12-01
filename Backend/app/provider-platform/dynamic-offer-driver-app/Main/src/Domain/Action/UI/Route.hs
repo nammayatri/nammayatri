@@ -141,7 +141,7 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
   when (null req.waypoints) $ throwError $ InvalidRequest "waypoints must not be empty"
   checkSlidingWindowLimitWithOptions (navigationRouteHitsKey personId) navigationRouteRateLimitOptions
   osrmCfg <- Maps.getNavigationRoutingConfig merchantOpCityId
-  mbSearchRoute <- searchRouteToFollow personId req
+  searchRouteOrReason <- searchRouteToFollow personId req
   let fetchRoute viaPointsToUse =
         OSRM.getOsrmNavigationRoute
           (req.rideId <|> Just personId.getId)
@@ -152,25 +152,39 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
           req.waypoints
           OSRM.NavigationRouteOptions {originBearing = req.bearing, avoidTolls = fromMaybe False req.avoidTolls, viaPoints = viaPointsToUse}
   plain <- fetchRoute []
-  case mbSearchRoute of
-    Nothing -> pure plain
-    Just searchRoute -> do
+  let logDecision decision why details =
+        logInfo $
+          "NavigationRouteDecision decision=" <> decision <> " reason=" <> why
+            <> " rideId="
+            <> fromMaybe "-" req.rideId
+            <> " plainMeters="
+            <> routeMeters plain
+            <> foldMap (\(label, amount) -> " " <> label <> "=" <> amount) details
+  case searchRouteOrReason of
+    Left skipReason -> do
+      logDecision "PLAIN" skipReason []
+      pure plain
+    Right searchRoute -> do
       let guidePoints = divergenceGuidePoints searchRoute.quotedPoints (routeLine plain)
+          quoteDetails = [("quoteMeters", maybe "-" (show . roundMeters) searchRoute.quotedMeters), ("guidePoints", show (length guidePoints))]
       if null guidePoints
         then do
-          logInfo $ "Navigation route not guided, it already follows the search route: " <> routeLogSummary plain
+          logDecision "PLAIN" "follows_quote" quoteDetails
           pure plain
         else do
           guided <- fetchRoute guidePoints
+          let guidedDetails = quoteDetails <> [("guidedMeters", routeMeters guided)]
           if not guided.followsSearchRoute
-            then pure plain
+            then do
+              logDecision "PLAIN" "guide_points_refused" quoteDetails
+              pure plain
             else
               if addsDetour searchRoute.quotedMeters guided
                 then do
-                  logInfo $ "Navigation route not guided, the guide points made it longer than the search route: guided " <> routeLogSummary guided <> ", plain " <> routeLogSummary plain <> ", guidePoints=" <> show (length guidePoints)
+                  logDecision "PLAIN" "guided_too_long" guidedDetails
                   pure plain
                 else do
-                  logInfo $ "Navigation route guided along the search route: " <> routeLogSummary guided <> ", guidePoints=" <> show (length guidePoints)
+                  logDecision "GUIDED" "follows_quote_through_guide_points" guidedDetails
                   pure guided
 
 -- | The route quoted to the customer at search, as cached for the ride: its points, origin first, and its
@@ -184,24 +198,28 @@ data SearchRoute = SearchRoute
 -- so the driver takes the same roads as the quote and the distance driven, and with it the fare, stays
 -- close to it.
 --
--- Nothing, so that the route is made without guidance, unless the driver has a ride in progress without
--- stops, the request is for a single destination, the cached route is still there, and the driver is
--- within 'guideStartMaxMeters' of its start.
-searchRouteToFollow :: ServiceFlow m r => Id DP.Person -> NavigationRouteReq -> m (Maybe SearchRoute)
+-- Left, with the reason logged for monitoring, when the route is to be made without guidance: no ride in
+-- progress (the pickup leg), a ride with stops, more than one destination asked for, the quote no longer
+-- cached, or the driver further than 'guideStartMaxMeters' from its start.
+searchRouteToFollow :: ServiceFlow m r => Id DP.Person -> NavigationRouteReq -> m (Either Text SearchRoute)
 searchRouteToFollow personId req =
   QRide.getInProgressByDriverId personId >>= \case
-    Just ride | not (fromMaybe False ride.hasStops),
-                [_] <- req.waypoints -> do
-      mbBooking <- QBookingLite.findByIdLite ride.bookingId
-      mbRouteInfo :: Maybe RI.RouteInfo <-
-        join <$> forM mbBooking (\booking -> Redis.runInMultiCloudRedisMaybeResult $ Redis.withMasterRedis $ Redis.get (searchRequestKey booking.transactionId))
-      pure $ case mbRouteInfo of
-        Just routeInfo
-          | Just searchRoutePoints@(start : _) <- routeInfo.points,
-            distanceBetweenInMeters req.origin start < guideStartMaxMeters ->
-            Just SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = fromIntegral . getMeters <$> routeInfo.distance}
-        _ -> Nothing
-    _ -> pure Nothing
+    Nothing -> pure $ Left "no_ride_in_progress"
+    Just ride
+      | fromMaybe False ride.hasStops -> pure $ Left "ride_has_stops"
+      | [_] <- req.waypoints -> do
+        mbBooking <- QBookingLite.findByIdLite ride.bookingId
+        mbRouteInfo :: Maybe RI.RouteInfo <-
+          join <$> forM mbBooking (\booking -> Redis.runInMultiCloudRedisMaybeResult $ Redis.withMasterRedis $ Redis.get (searchRequestKey booking.transactionId))
+        pure $ case mbRouteInfo of
+          Nothing -> Left "quote_not_cached"
+          Just routeInfo -> case routeInfo.points of
+            Just searchRoutePoints@(start : _)
+              | distanceBetweenInMeters req.origin start < guideStartMaxMeters ->
+                Right SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = fromIntegral . getMeters <$> routeInfo.distance}
+              | otherwise -> Left "driver_away_from_quote_start"
+            _ -> Left "quote_has_no_points"
+      | otherwise -> pure $ Left "multiple_waypoints"
 
 -- | How far the driver may be from the start of the quoted route for the drop leg to keep to it.
 guideStartMaxMeters :: HighPrecMeters
@@ -286,10 +304,12 @@ metersToLine line point = minimum (zipWith segmentDistance line (drop 1 line))
 metersBetween :: Maps.LatLong -> Maps.LatLong -> Double
 metersBetween a b = realToFrac (getHighPrecMeters (distanceBetweenInMeters a b))
 
--- | The length of a navigation route and whether it follows the search route, for the log.
-routeLogSummary :: OSRM.NavigationRouteResp -> Text
-routeLogSummary route =
-  "followsSearchRoute=" <> show route.followsSearchRoute <> " osrmDistanceMeters=" <> show ((.distance) <$> listToMaybe route.routes)
+-- | A route's length in whole metres, for the log.
+routeMeters :: OSRM.NavigationRouteResp -> Text
+routeMeters resp = maybe "-" (show . roundMeters . (.distance)) (listToMaybe resp.routes)
+
+roundMeters :: Double -> Int
+roundMeters = round
 
 -- | Route requests allowed per driver: 10 a minute, above the most a driver can need (the app reroutes
 -- at most once every 8 s).
