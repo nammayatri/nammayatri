@@ -447,6 +447,7 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
             fareSettlementType = request.fareSettlementType,
             boothSpecificFleet = mbExistingSpLoc >>= (.boothSpecificFleet),
             skipQueue = mbExistingSpLoc >>= (.skipQueue),
+            poolingMode = request.poolingMode <|> (mbExistingSpLoc >>= (.poolingMode)),
             ..
           }
 
@@ -507,7 +508,7 @@ postMerchantSpecialLocationGatesUpsert _merchantShortId _city specialLocationId 
             defaultMaxDriverThreshold = mbGate >>= (.defaultMaxDriverThreshold),
             defaultDemandThreshold = mbGate >>= (.defaultDemandThreshold),
             notificationCooldownInSec = mbGate >>= (.notificationCooldownInSec),
-            maxRideSkipsBeforeQueueRemoval = mbGate >>= (.maxRideSkipsBeforeQueueRemoval),
+            maxRideSkipsBeforeQueueRemoval = reqT.maxRideSkipsBeforeQueueRemoval <|> (mbGate >>= (.maxRideSkipsBeforeQueueRemoval)),
             pickupZoneArrivalTimeoutInSec = mbGate >>= (.pickupZoneArrivalTimeoutInSec),
             pickupRequestResponseTimeoutInSec = mbGate >>= (.pickupRequestResponseTimeoutInSec),
             notificationActiveTillInSec = mbGate >>= (.notificationActiveTillInSec),
@@ -1771,7 +1772,8 @@ data SpecialLocationCSVRow = SpecialLocationCSVRow
     gateInfoEntryFeeDisabledServiceTiers :: Maybe Text,
     gateInfoGateConfig :: Maybe Text,
     paymentModes :: Maybe Text,
-    fareSettlementType :: Maybe Text
+    fareSettlementType :: Maybe Text,
+    poolingMode :: Maybe Text
   }
   deriving (Show)
 
@@ -1825,6 +1827,7 @@ instance FromNamedRecord SpecialLocationCSVRow where
     gateInfoGateConfig <- optional (r .: "gate_info_gate_config")
     paymentModes <- optional (r .: "payment_modes")
     fareSettlementType <- optional (r .: "fare_settlement_type")
+    poolingMode <- optional (r .: "pooling_mode")
     pure SpecialLocationCSVRow {..}
 
 postMerchantConfigSpecialLocationUpsert :: ShortId DM.Merchant -> Context.City -> Common.UpsertSpecialLocationCsvReq -> Flow Common.APISuccessWithUnprocessedEntities
@@ -1881,6 +1884,7 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
           supportNumber :: Maybe Text = cleanMaybeCSVField idx (fromMaybe "" row.supportNumber) "Support Number"
           mbRender :: Maybe DSL.RenderType = readMaybeCSVField idx (fromMaybe "" row.render) "Render"
           mbFareSettlementType :: Maybe DSL.FareSettlementType = readMaybeCSVField idx (fromMaybe "" row.fareSettlementType) "Payment Collection Mode"
+          mbPoolingMode :: Maybe DSL.PoolingMode = readMaybeCSVField idx (fromMaybe "" row.poolingMode) "Pooling Mode"
           mbFetchAllGateFareProduct :: Maybe Bool = readMaybeCSVField idx (fromMaybe "" row.fetchAllGateFareProduct) "Fetch All Gate Fare Product"
       enabled :: Bool <- readCSVField idx row.enabled "Enabled"
       resolvedPaymentModes <- resolvePaymentModes idx row.paymentModes
@@ -1931,7 +1935,8 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
                 paymentModes = resolvedPaymentModes,
                 fareSettlementType = mbFareSettlementType,
                 boothSpecificFleet = Nothing,
-                skipQueue = Nothing
+                skipQueue = Nothing,
+                poolingMode = mbPoolingMode
               }
           gateInfo =
             DGI.GateInfo
@@ -2031,6 +2036,7 @@ postMerchantConfigSpecialLocationUpsert merchantShortId opCity req = do
       new{DSL.isQueueEnabled = new.isQueueEnabled <|> old.isQueueEnabled,
           DSL.parkingFeeExemptionEnabled = new.parkingFeeExemptionEnabled <|> old.parkingFeeExemptionEnabled,
           DSL.paymentModes = new.paymentModes <|> old.paymentModes,
+          DSL.poolingMode = new.poolingMode <|> old.poolingMode,
           DSL.skipQueue = new.skipQueue <|> old.skipQueue
          }
 

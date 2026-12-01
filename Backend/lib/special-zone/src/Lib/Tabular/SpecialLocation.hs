@@ -29,6 +29,7 @@ derivePersistField "Domain.SpecialLocationType"
 derivePersistField "Domain.RenderType"
 derivePersistField "Domain.PaymentMode"
 derivePersistField "Domain.FareSettlementType"
+derivePersistField "Domain.PoolingMode"
 
 mkPersist
   defaultSqlSettings
@@ -55,6 +56,7 @@ mkPersist
       fareSettlementType Domain.FareSettlementType Maybe
       boothSpecificFleet Text Maybe
       skipQueue Bool Maybe
+      poolingMode Domain.PoolingMode Maybe
       geomGeoJson Text Maybe
       createdAt UTCTime
       updatedAt UTCTime

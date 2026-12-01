@@ -64,6 +64,14 @@ data FareSettlementType
 
 $(mkBeamInstancesForEnum ''FareSettlementType)
 
+data PoolingMode
+  = RadiusPooling
+  | QueuePooling
+  deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
+  deriving (PrettyShow) via Showable PoolingMode
+
+$(mkBeamInstancesForEnum ''PoolingMode)
+
 edcCollectsParking :: Maybe FareSettlementType -> Bool
 edcCollectsParking = (`elem` [Just ParkingOnly, Just CommissionAndParking])
 
@@ -112,6 +120,7 @@ data SpecialLocation = SpecialLocation
     fareSettlementType :: Maybe FareSettlementType,
     boothSpecificFleet :: Maybe Text,
     skipQueue :: Maybe Bool,
+    poolingMode :: Maybe PoolingMode,
     createdAt :: UTCTime,
     updatedAt :: UTCTime
   }

@@ -107,6 +107,7 @@ data SpecialLocationCSVRow = SpecialLocationCSVRow
     gateInfoFeeItems :: Maybe Text,
     paymentModes :: Maybe Text,
     fareSettlementType :: Maybe Text,
+    poolingMode :: Maybe Text,
     boothSpecificFleet :: Maybe Text
   }
   deriving (Show)
@@ -161,6 +162,7 @@ instance FromNamedRecord SpecialLocationCSVRow where
     gateInfoFeeItems <- optional (r .: "gate_info_fee_items")
     paymentModes <- optional (r .: "payment_modes")
     fareSettlementType <- optional (r .: "fare_settlement_type")
+    poolingMode <- optional (r .: "pooling_mode")
     boothSpecificFleet <- optional (r .: "booth_specific_fleet")
     pure SpecialLocationCSVRow {..}
 
@@ -317,6 +319,7 @@ makeSpecialLocation locationGeomFiles gateGeomFiles merchantOpCity idx row = do
       boothSpecificFleet :: Maybe Text = cleanMaybeCSVField idx (fromMaybe "" row.boothSpecificFleet) "Booth Specific Fleet"
       mbRender :: Maybe DSL.RenderType = readMaybeCSVField idx (fromMaybe "" row.render) "Render"
       mbFareSettlementType :: Maybe DSL.FareSettlementType = readMaybeCSVField idx (fromMaybe "" row.fareSettlementType) "Payment Collection Mode"
+      mbPoolingMode :: Maybe DSL.PoolingMode = readMaybeCSVField idx (fromMaybe "" row.poolingMode) "Pooling Mode"
       mbFetchAllGateFareProduct :: Maybe Bool = readMaybeCSVField idx (fromMaybe "" row.fetchAllGateFareProduct) "Fetch All Gate Fare Product"
   pickupPriority :: Int <- readCSVField idx row.pickupPriority "Pickup Priority"
   dropPriority :: Int <- readCSVField idx row.dropPriority "Drop Priority"
@@ -370,7 +373,8 @@ makeSpecialLocation locationGeomFiles gateGeomFiles merchantOpCity idx row = do
             paymentModes = resolvedPaymentModes,
             fareSettlementType = mbFareSettlementType,
             boothSpecificFleet = boothSpecificFleet,
-            skipQueue = Nothing
+            skipQueue = Nothing,
+            poolingMode = mbPoolingMode
           }
       gateInfo =
         DGI.GateInfo
@@ -518,7 +522,8 @@ mergeSpecialLocationWithExisting new (Just old) =
       DSL.enforceTollRoute = new.enforceTollRoute <|> old.enforceTollRoute,
       DSL.fareSettlementType = new.fareSettlementType <|> old.fareSettlementType,
       DSL.boothSpecificFleet = new.boothSpecificFleet <|> old.boothSpecificFleet,
-      DSL.skipQueue = new.skipQueue <|> old.skipQueue
+      DSL.skipQueue = new.skipQueue <|> old.skipQueue,
+      DSL.poolingMode = new.poolingMode <|> old.poolingMode
      }
 
 mergeGateInfoWithExisting :: DGI.GateInfo -> Maybe DGI.GateInfo -> DGI.GateInfo
