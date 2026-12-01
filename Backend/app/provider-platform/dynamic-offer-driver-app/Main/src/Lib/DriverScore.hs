@@ -56,6 +56,7 @@ import qualified SharedLogic.BehaviourManagement.EventsWindow as EventsWindow
 import SharedLogic.BehaviourManagement.IssueBreach (IssueBreachType (..))
 import qualified SharedLogic.BehaviourManagement.IssueBreach as Fields
 import qualified SharedLogic.BehaviourManagement.IssueBreachMitigation as IBM
+import qualified SharedLogic.BehaviourManagement.Judge as Judge
 import qualified SharedLogic.BehaviourManagement.RunRules as RunRules
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverPool as DP
@@ -205,6 +206,9 @@ eventPayloadHandler merchantOpCityId DST.OnDriverCancellation {..} = do
       | a <= 0 = 1
       | otherwise = a
 eventPayloadHandler merchantOpCityId DST.OnRideCompletion {..} = do
+  -- Judge first, in its own fork: a ride end with offences pending schedules the judge
+  -- (one Redis read, never throws), even if the stats work below throws or finds no stats.
+  fork "JUDGE_RIDE_END_CHECK" $ Judge.scheduleJudgeIfPending driverId merchantOpCityId
   mbDriverStats <- B.runInReplica $ DSQ.findById (cast driverId) -- always be just because stats will be created at OnNewRideAssigned
   -- mbDriverStats <- DSQ.findById (cast driverId) -- always be just because stats will be created at OnNewRideAssigned
   updateDailyStats driverId merchantOpCityId ride fareParameter

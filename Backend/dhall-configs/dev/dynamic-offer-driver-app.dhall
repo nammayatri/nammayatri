@@ -362,6 +362,7 @@ let AllocatorJobType =
       | WalletIntegrityCheck
       | ChargeWalletPenalty
       | MaterialiseSharedRuns
+      | JudgeBehaviour
       >
 
 let jobRetryOnExceptionMapx =
