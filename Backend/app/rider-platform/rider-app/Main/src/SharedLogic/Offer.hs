@@ -178,15 +178,7 @@ offerListCache merchantId personId merchantOperatingCityId paymentServiceType pr
       then do
         let domainOfferCall = \_ -> do
               personOfferStats <- QOfferStats.findAllByEntityIdAndEntityType personId.getId DOfferStats.Person
-              staticPersonOfferStats <- do
-                personPhone <- mapM decrypt person.mobileNumber
-                case personPhone of
-                  Just phone -> do
-                    staticId <- SLUtils.getStaticCustomerId person phone
-                    if staticId /= personId.getId
-                      then QOfferStats.findAllByEntityIdAndEntityType staticId DOfferStats.StaticPerson
-                      else pure []
-                  Nothing -> pure []
+              staticPersonOfferStats <- findStaticPersonOfferStats person
               deviceOfferStats <- case person.deviceId of
                 Just did | not (T.null did) -> QOfferStats.findAllByEntityIdAndEntityType did DOfferStats.Device
                 _ -> pure []
@@ -799,25 +791,24 @@ offerListWithBasketForPerson mbLanguage person merchantId merchantOperatingCityI
               mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
               when (isNothing mbRiderConfig) $ logWarning $ "No rider config for city " <> merchantOperatingCityId.getId <> ": offers with a maxApplyCount are withheld"
               let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc}
-                  readStaticPersonOfferStats = do
-                    personPhone <- mapM decrypt person.mobileNumber
-                    case personPhone of
-                      Just phone -> do
-                        staticId <- SLUtils.getStaticCustomerId person phone
-                        if staticId /= personId.getId
-                          then QOfferStats.findAllByEntityIdAndEntityType staticId DOfferStats.StaticPerson
-                          else pure []
-                      Nothing -> pure []
-                  readDeviceOfferStats = case person.deviceId of
+              activeOffers <- DPayment.findActiveDomainOffers merchantId.getId merchantOperatingCityId.getId
+              ruleStats <-
+                if DPayment.needsDomainContext activeOffers
+                  then readRuleStats
+                  else pure ([], [], Nothing)
+              pure (mbRider, activeOffers, ruleStats)
+            -- Only offer eligibility rules read these.
+            readRuleStats = do
+              today <- utctDay <$> getCurrentTime
+              let readDeviceOfferStats = case person.deviceId of
                     Just did | not (T.null did) -> QOfferStats.findAllByEntityIdAndEntityType did DOfferStats.Device
                     _ -> pure []
-              today <- utctDay <$> getCurrentTime
               (staticPersonOfferStats, (deviceOfferStats, mbPersonDailyOfferStats)) <-
                 bothAtOnce
-                  readStaticPersonOfferStats
+                  (findStaticPersonOfferStats person)
                   (bothAtOnce readDeviceOfferStats (QPersonDailyOfferStats.findByPersonIdAndDate personId.getId today))
-              pure (mbRider, staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats)
-        ((personOfferStats, mbPersonStats), (mbRider, staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats)) <-
+              pure (staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats)
+        ((personOfferStats, mbPersonStats), (mbRider, activeOffers, (staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats))) <-
           bothAtOnce readSetupReads readDomainStats
         -- RideHailing product ids are service tiers (show vehicleServiceTierType), so each
         -- product's eligibility runs with its own serviceTierType for tier-specific offer rules.
@@ -842,7 +833,7 @@ offerListWithBasketForPerson mbLanguage person merchantId merchantOperatingCityI
                           quote = mkQuoteData <$> mbQuote
                         }
             currency = maybe INR ((.currency) . snd) (listToMaybe products)
-        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRider
+        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket activeOffers productsWithAmount currency domainContextFor mbRider
         let mbRideData = mkRideData <$> mbRide
             mbBookingData = mkBookingData <$> mbBooking
             language = fromMaybe ENGLISH (mbLanguage <|> person.language)
@@ -870,6 +861,19 @@ offerListWithBasketForPerson mbLanguage person merchantId merchantOperatingCityI
           filteredOffers <- applyOffersFraudChecksWithLogics fraudLogics offersForProduct mbRide mbBooking mbSearchReq mbRideData mbBookingData mbSearchReqData isMultipleOrNoDeviceIdExist isDriverNumberSameAsCustomer personOfferStats mbPersonStats person.hasTakenValidRide person.totalRidesCount
           pure (productId, filteredOffers)
   pure $ map (\(productId, resp) -> (productId, overrideOfferListRespAutoApply autoApplyOfferCodes resp)) productOffers
+
+-- | Offer stats kept against the person's phone-based static customer ID. The phone is
+--   decrypted only when the person has one; otherwise there are no such stats.
+findStaticPersonOfferStats ::
+  (MonadFlow m, CacheFlow m r, EncFlow m r, ServiceFlow m r, EsqDBReplicaFlow m r) =>
+  Person.Person ->
+  m [DOfferStats.OfferStats]
+findStaticPersonOfferStats person = do
+  isPhoneBased <- SLUtils.hasPhoneBasedStaticCustomerId person
+  mbPhone <- if isPhoneBased then mapM decrypt person.mobileNumber else pure Nothing
+  case mbPhone of
+    Just phone -> QOfferStats.findAllByEntityIdAndEntityType (SLUtils.getPureStaticCustomerId person phone) DOfferStats.StaticPerson
+    Nothing -> pure []
 
 -- | Runs two reads at the same time. Unlike 'mapConcurrently', a read that fails fails the call
 --   instead of silently going missing, so the offer rules never see half the data.

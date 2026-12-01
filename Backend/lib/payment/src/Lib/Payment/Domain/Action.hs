@@ -53,6 +53,8 @@ module Lib.Payment.Domain.Action
     invalidateOfferListCacheService,
     invalidateOfferListCacheServiceForAllServiceTypes,
     listDomainOffers,
+    findActiveDomainOffers,
+    needsDomainContext,
     listDomainOffersWithBasket,
     splitOfferRespByProduct,
     createWalletService,
@@ -1251,6 +1253,20 @@ activeDomainOffers merchantId merchantOperatingCityId now = do
   allActiveOffers <- QOffer.findAllActiveByMerchant merchantId merchantOperatingCityId True
   pure $ filter (\offer -> maybe True (<= now) offer.validFrom && maybe True (> now) offer.validTill) allActiveOffers
 
+-- | Offers of the merchant city that can apply right now.
+findActiveDomainOffers ::
+  (EncFlow m r, PaymentBeamFlow.BeamFlow m r) =>
+  Text ->
+  Text ->
+  m [DOffer.Offer]
+findActiveDomainOffers merchantId merchantOperatingCityId = do
+  now <- getCurrentTime
+  filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
+
+-- | Whether any of the offers reads the domain context, which only an eligibility rule does.
+needsDomainContext :: [DOffer.Offer] -> Bool
+needsDomainContext = any (isJust . (.offerEligibilityJsonLogic))
+
 listDomainOffers ::
   (EncFlow m r, PaymentBeamFlow.BeamFlow m r) =>
   Text ->
@@ -1358,16 +1374,14 @@ buildDomainOfferList orderAmount eligible =
 --   and the rider's usage limit is checked once per offer, only for offers some product passes.
 listDomainOffersWithBasket ::
   (EncFlow m r, PaymentBeamFlow.BeamFlow m r) =>
-  Text ->
-  Text ->
+  [DOffer.Offer] -> -- from 'findActiveDomainOffers'
   [(Text, HighPrecMoney)] -> -- [(productId, amount)]
   Currency ->
   (Text -> Maybe Value) -> -- domain context for a productId
   Maybe Counters.OfferRiderContext ->
   m [(Text, PInterface.OfferListResp)]
-listDomainOffersWithBasket merchantId merchantOperatingCityId products _currency mkDomainContext mbRider = do
+listDomainOffersWithBasket activeOffers products _currency mkDomainContext mbRider = do
   now <- getCurrentTime
-  activeOffers <- filter (.isActive) <$> activeDomainOffers merchantId merchantOperatingCityId now
   passedIdsByProduct <-
     forM products $ \(productId, _) ->
       fmap catMaybes . forM activeOffers $ \offer -> do

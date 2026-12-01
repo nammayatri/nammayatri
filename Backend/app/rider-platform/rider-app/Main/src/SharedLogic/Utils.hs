@@ -14,6 +14,7 @@
 
 module SharedLogic.Utils
   ( getStaticCustomerId,
+    hasPhoneBasedStaticCustomerId,
     generateTwillioCallerIdentity,
     getPureStaticCustomerId,
     getPersonUdf1,
@@ -62,18 +63,18 @@ getPureStaticCustomerId person phone =
   let key = phone <> ":" <> person.merchantId.getId
    in UUID.generateStaticUUID key
 
-getStaticCustomerId :: (MonadFlow m, EsqDBReplicaFlow m r, EsqDBFlow m r, CacheFlow m r) => DP.Person -> Text -> m Text
-getStaticCustomerId person phone = do
+-- | Whether the person's static customer ID comes from their phone number rather than
+-- their person ID: only for people created after the city's threshold day.
+hasPhoneBasedStaticCustomerId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DP.Person -> m Bool
+hasPhoneBasedStaticCustomerId person = do
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing
   let mbThreshold = mbRiderConfig >>= (.staticCustomerIdThresholdDay)
-  case mbThreshold of
-    Just threshold ->
-      if Time.utctDay person.createdAt > threshold
-        then do
-          let key = phone <> ":" <> person.merchantId.getId
-          return $ UUID.generateStaticUUID key
-        else return person.id.getId
-    Nothing -> return person.id.getId
+  pure $ maybe False (Time.utctDay person.createdAt >) mbThreshold
+
+getStaticCustomerId :: (MonadFlow m, EsqDBReplicaFlow m r, EsqDBFlow m r, CacheFlow m r) => DP.Person -> Text -> m Text
+getStaticCustomerId person phone = do
+  isPhoneBased <- hasPhoneBasedStaticCustomerId person
+  pure $ if isPhoneBased then getPureStaticCustomerId person phone else perbson.id.getId
 
 -- | Twilio identity for a person's in-app calls: MD5 of the person id, as 32 lowercase hex characters.
 generateTwillioCallerIdentity :: Fields.Id DP.Person -> Text
