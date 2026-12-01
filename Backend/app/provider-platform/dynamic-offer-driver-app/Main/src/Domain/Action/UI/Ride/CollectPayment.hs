@@ -79,6 +79,10 @@ data CollectPaymentResp = CollectPaymentResp
   { -- | What the rider would pay if the ride ended now (same number end ride would bill at this point).
     fare :: PriceAPIEntity,
     fareBreakup :: [CollectPaymentFareBreakupItem],
+    -- | The booking's estimated fare (what the rider saw at booking time), for comparison with 'fare'.
+    estimatedFare :: PriceAPIEntity,
+    -- | Breakup of 'estimatedFare', built the same way as 'fareBreakup' so the two lists line up.
+    estimatedFareBreakup :: [CollectPaymentFareBreakupItem],
     chargeableDistance :: Distance,
     -- | Toll included in 'fare' (Nothing = no toll).
     tollCharges :: Maybe PriceAPIEntity,
@@ -134,6 +138,8 @@ collectPayment (driverId, merchantId, _) rideId req = do
     CollectPaymentResp
       { fare = mkPriceEntity preview.fare,
         fareBreakup = Fare.mkFareParamsBreakups True mkPriceEntity CollectPaymentFareBreakupItem preview.fareParams,
+        estimatedFare = mkPriceEntity booking.estimatedFare,
+        estimatedFareBreakup = Fare.mkFareParamsBreakups True mkPriceEntity CollectPaymentFareBreakupItem booking.fareParams,
         chargeableDistance = convertMetersToDistance booking.distanceUnit preview.chargeableDistance,
         tollCharges = mkPriceEntity <$> preview.tollCharges,
         tollPendingConfirmation = preview.tollPendingConfirmation,
