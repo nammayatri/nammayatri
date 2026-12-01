@@ -15,6 +15,7 @@ import Lib.Permit.Config (DocumentFact (..), PermitSettings)
 import Lib.Permit.Domain.Types.PermitApplication
 import Lib.Permit.Domain.Types.PermitApplicationDocument
 import Lib.Permit.Domain.Types.PermitApplicationEvent
+import qualified Lib.Permit.History as History
 import qualified Lib.Permit.Picnic.Rules as Picnic
 import Lib.Permit.Picnic.Types
 import Lib.Permit.Storage.Beam.BeamFlow (BeamFlow)
@@ -80,7 +81,8 @@ listItem application details =
       picnic =
         Just
           PicnicSummary
-            { leaderName = details.leaderName,
+            { leaderFirstName = details.leaderFirstName,
+              leaderLastName = details.leaderLastName,
               vehicleRegistrationNo = details.vehicle.registrationNo,
               spot = details.spot
             }
@@ -96,11 +98,13 @@ passInfo settings application details =
         Just
           PicnicPassInfo
             { vehicleRegistrationNo = details.vehicle.registrationNo,
-              driverName = details.driver.name,
+              driverFirstName = details.driver.firstName,
+              driverLastName = details.driver.lastName,
               driverLicenceNo = details.driver.licenceNo,
-              leaderName = details.leaderName,
-              passengerNames = details.passengerNames,
-              handymanName = details.handymanName,
+              leaderFirstName = details.leaderFirstName,
+              leaderLastName = details.leaderLastName,
+              passengers = details.passengers,
+              handyman = details.handyman,
               travelDate = details.travelDate,
               departureTime = details.departureTime,
               returnTime = details.returnTime,
@@ -132,9 +136,9 @@ recordEvent applicationId actorType actorId actorName action reason = do
         updatedAt = now
       }
 
-reviewOpenedAction :: Text
-reviewOpenedAction = "REVIEW_OPENED"
+-- | Oldest first.
+findEvents :: BeamFlow m r => Id PermitApplication -> m [PermitApplicationEvent]
+findEvents = QEvent.findAllByApplicationId Nothing Nothing
 
 wasOpenedForReview :: BeamFlow m r => Id PermitApplication -> m Bool
-wasOpenedForReview applicationId =
-  any (\event -> event.action == reviewOpenedAction) <$> QEvent.findAllByApplicationId Nothing Nothing applicationId
+wasOpenedForReview applicationId = History.openedSinceSubmission <$> findEvents applicationId

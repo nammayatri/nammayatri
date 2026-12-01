@@ -68,10 +68,11 @@ minutesOf (TimeOfDay hour minute _) = hour * 60 + minute
 monthsUntil :: Day -> Day -> Int
 monthsUntil today day = fromMaybe 1200 (find (\months -> addGregorianMonthsClip (fromIntegral months) today >= day) [0 .. 1200])
 
-tripPairs :: UTCTime -> PicnicDetails -> [(Text, A.Value)]
-tripPairs now details =
+-- | Notice is counted from 'appliedAt'; every other time is measured from 'now'.
+tripPairs :: UTCTime -> UTCTime -> PicnicDetails -> [(Text, A.Value)]
+tripPairs appliedAt now details =
   [ "trip"
-      .=? [ "daysAhead" .= diffDays details.travelDate today,
+      .=? [ "daysAhead" .= diffDays details.travelDate (fst (istParts appliedAt)),
             "monthsAhead" .= monthsUntil today details.travelDate,
             "departureMinutes" .= departure,
             "returnMinutes" .= comeBack,
@@ -114,21 +115,21 @@ tripPairs now details =
     comeBack = clockMinutes details.returnTime
     departureAt = addUTCTime (negate (fromIntegral istOffset)) (UTCTime details.travelDate (timeOfDayToTime (TimeOfDay (departure `div` 60) (departure `mod` 60) 0)))
     minutesToDeparture = floor (diffUTCTime departureAt now / 60) :: Int
-    passengers = length details.passengerNames
-    crew = 1 + maybe 0 (const 1) details.handymanName
+    passengers = length details.passengers
+    crew = 1 + maybe 0 (const 1) details.handyman
     licenceClass = T.unwords (T.words details.driver.licenceClass)
 
 (.=?) :: Text -> [(AK.Key, A.Value)] -> (Text, A.Value)
 group' .=? pairs = (group', A.object pairs)
 
-tripFacts :: UTCTime -> PicnicDetails -> A.Value
-tripFacts now details = A.object [(AK.fromText key, value) | (key, value) <- tripPairs now details]
+tripFacts :: UTCTime -> UTCTime -> PicnicDetails -> A.Value
+tripFacts appliedAt now details = A.object [(AK.fromText key, value) | (key, value) <- tripPairs appliedAt now details]
 
 -- | The trip's facts, plus the application's status and the moment of the scan.
 scanFacts :: UTCTime -> PermitStatus -> Bool -> PicnicDetails -> A.Value
 scanFacts now status fromQr details =
   A.object $
-    [(AK.fromText key, value) | (key, value) <- tripPairs now details]
+    [(AK.fromText key, value) | (key, value) <- tripPairs now now details]
       <> [ "application" .= A.object ["status" .= status],
            "scan"
              .= A.object
