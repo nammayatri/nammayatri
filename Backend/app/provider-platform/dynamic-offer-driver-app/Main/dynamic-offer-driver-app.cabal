@@ -619,6 +619,7 @@ library
       SharedLogic.Allocator.Jobs.IncentiveJourney.BulkUserCohortMappingUpload
       SharedLogic.Allocator.Jobs.Insurance.IffcoTokioInsurance
       SharedLogic.Allocator.Jobs.Invoice.InvoicePdfMaterialisation
+      SharedLogic.Allocator.Jobs.JudgeBehaviour
       SharedLogic.Allocator.Jobs.Mandate.Execution
       SharedLogic.Allocator.Jobs.Mandate.Notification
       SharedLogic.Allocator.Jobs.Mandate.OrderAndNotificationStatusUpdate
@@ -678,6 +679,7 @@ library
       SharedLogic.BehaviourManagement.GpsTollBehavior
       SharedLogic.BehaviourManagement.IssueBreach
       SharedLogic.BehaviourManagement.IssueBreachMitigation
+      SharedLogic.BehaviourManagement.Judge
       SharedLogic.BehaviourManagement.LowRating
       SharedLogic.BehaviourManagement.Packs
       SharedLogic.BehaviourManagement.PickupStall

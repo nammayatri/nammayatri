@@ -65,6 +65,7 @@ import SharedLogic.Allocator.Jobs.FleetEngine.Retry (fleetEngineRetryHandler)
 import SharedLogic.Allocator.Jobs.IncentiveJourney.BulkUserCohortMappingUpload (runBulkUserCohortMappingUploadJob)
 import SharedLogic.Allocator.Jobs.Insurance.IffcoTokioInsurance (triggerIffcoTokioInsuranceForOnRideDrivers)
 import SharedLogic.Allocator.Jobs.Invoice.InvoicePdfMaterialisation (runGenerateInvoicePdfJob)
+import SharedLogic.Allocator.Jobs.JudgeBehaviour (judgeBehaviour)
 import SharedLogic.Allocator.Jobs.Mandate.Execution (startMandateExecutionForDriver)
 import SharedLogic.Allocator.Jobs.Mandate.Notification (sendPDNNotificationToDriver)
 import SharedLogic.Allocator.Jobs.Mandate.OrderAndNotificationStatusUpdate (notificationAndOrderStatusUpdate)
@@ -211,6 +212,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env walletIntegrityCheck
           & putJobHandlerInListWrapper flowRt env chargeWalletPenaltyJob
           & putJobHandlerInListWrapper flowRt env materialiseSharedRuns
+          & putJobHandlerInListWrapper flowRt env judgeBehaviour
     }
 
 runDriverOfferAllocator ::

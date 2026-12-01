@@ -133,6 +133,7 @@ data AllocatorJobType
   | WalletIntegrityCheck
   | ChargeWalletPenalty
   | MaterialiseSharedRuns
+  | JudgeBehaviour
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -224,6 +225,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
   restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
+  restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -1084,3 +1086,15 @@ data MaterialiseSharedRunsJobData = MaterialiseSharedRunsJobData
 instance JobInfoProcessor 'MaterialiseSharedRuns
 
 type instance JobContent 'MaterialiseSharedRuns = MaterialiseSharedRunsJobData
+
+-- | One judge run for a driver (SharedLogic.BehaviourManagement.Judge): runs the rulebook of every
+-- behaviour with an offence pending, never while the driver is on a ride.
+data JudgeBehaviourJobData = JudgeBehaviourJobData
+  { driverId :: Id DP.Person,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'JudgeBehaviour
+
+type instance JobContent 'JudgeBehaviour = JudgeBehaviourJobData
