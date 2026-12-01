@@ -775,6 +775,7 @@ library
       SharedLogic.TollDashboard
       SharedLogic.TollUpsert
       SharedLogic.Towing
+      SharedLogic.TowingAgency
       SharedLogic.Type
       SharedLogic.Utils
       Storage.Beam.BecknRequest

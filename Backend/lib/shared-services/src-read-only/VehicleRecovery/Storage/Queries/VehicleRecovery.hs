@@ -32,7 +32,8 @@ updateByPrimaryKey :: (VehicleRecovery.Storage.BeamFlow.BeamFlow m r) => Vehicle
 updateByPrimaryKey (VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.agencyEntityId agencyEntityId,
+    [ Se.Set Beam.acceptedAt acceptedAt,
+      Se.Set Beam.agencyId agencyId,
       Se.Set Beam.agentId agentId,
       Se.Set Beam.assignedAt assignedAt,
       Se.Set Beam.assignedBy assignedBy,
@@ -83,7 +84,8 @@ instance FromTType' Beam.VehicleRecovery VehicleRecovery.Domain.Types.VehicleRec
     pure $
       Just
         VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery
-          { agencyEntityId = agencyEntityId,
+          { acceptedAt = acceptedAt,
+            agencyId = agencyId,
             agentId = agentId,
             assignedAt = assignedAt,
             assignedBy = assignedBy,
@@ -133,7 +135,8 @@ instance FromTType' Beam.VehicleRecovery VehicleRecovery.Domain.Types.VehicleRec
 instance ToTType' Beam.VehicleRecovery VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery where
   toTType' (VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery {..}) = do
     Beam.VehicleRecoveryT
-      { Beam.agencyEntityId = agencyEntityId,
+      { Beam.acceptedAt = acceptedAt,
+        Beam.agencyId = agencyId,
         Beam.agentId = agentId,
         Beam.assignedAt = assignedAt,
         Beam.assignedBy = assignedBy,

@@ -15,7 +15,8 @@ import qualified Kernel.Types.Common
 import qualified VehicleRecovery.Domain.Types.VehicleRecovery
 
 data VehicleRecoveryT f = VehicleRecoveryT
-  { agencyEntityId :: (B.C f (Kernel.Prelude.Maybe Data.Text.Text)),
+  { acceptedAt :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime)),
+    agencyId :: (B.C f (Kernel.Prelude.Maybe Data.Text.Text)),
     agentId :: (B.C f (Kernel.Prelude.Maybe Data.Text.Text)),
     assignedAt :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime)),
     assignedBy :: (B.C f (Kernel.Prelude.Maybe Data.Text.Text)),
