@@ -344,14 +344,14 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
               logDebug $ "NormalDriverPoolBatchOnRideCurrentlyOnRide-" <> show allNearbyDriversCurrentlyOnRide
               onlyNewNormalDriversOnRide <- filtersForNormalBatch mOCityId transporterConfig allNearbyDriversCurrentlyOnRide
               (_, normalDriverPoolBatchOnRide) <- withTimeAPI "driverPooling" "mkDriverPoolBatchOnRide" $ mkDriverPoolBatch mOCityId onlyNewNormalDriversOnRide transporterConfig batchSizeOnRide True poolType mbPoolingVersion
+              -- Narrow to previous-batch drivers first, so only they cost a request-count Redis GET.
+              let previousBatchOnRideDrivers = filter (\dpr -> dpr.driverPoolResult.driverId `elem` previousDriverOnRide) allNearbyDriversCurrentlyOnRide
               validDriversFromPreviousBatch <-
                 filterM
-                  ( \dpr -> do
-                      isHasValidRequests <- SDP.checkRequestCount searchTry.id (SDP.isBookAny $ tripQuoteDetails <&> (.vehicleServiceTier)) dpr.driverPoolResult.driverId dpr.driverPoolResult.serviceTier dpr.driverPoolResult.serviceTierDowngradeLevel driverPoolCfg
-                      let isPreviousBatchDriver = dpr.driverPoolResult.driverId `elem` previousDriverOnRide
-                      return $ isHasValidRequests && isPreviousBatchDriver
+                  ( \dpr ->
+                      SDP.checkRequestCount searchTry.id (SDP.isBookAny $ tripQuoteDetails <&> (.vehicleServiceTier)) dpr.driverPoolResult.driverId dpr.driverPoolResult.serviceTier dpr.driverPoolResult.serviceTierDowngradeLevel driverPoolCfg
                   )
-                  allNearbyDriversCurrentlyOnRide
+                  previousBatchOnRideDrivers
               logDebug $ "NormalDriverPoolBatchOnRide-" <> show normalDriverPoolBatchOnRide
               logDebug $ "ValidDriversFromPreviousBatchOnRide-" <> show validDriversFromPreviousBatch
               let finalBatchOnRide = take batchSizeOnRide $ normalDriverPoolBatchOnRide <> validDriversFromPreviousBatch
