@@ -121,6 +121,7 @@ library
       API.UI.Maps
       API.UI.ParkingBooking
       API.UI.PartnerOrganizationFRFS
+      API.UI.PartnerOrganizationOffer
       API.UI.Pass
       API.UI.Payment
       API.UI.PersonStats
@@ -395,6 +396,7 @@ library
       Domain.Action.UI.ParkingBooking
       Domain.Action.UI.PartnerBookingStatement
       Domain.Action.UI.PartnerOrganizationFRFS
+      Domain.Action.UI.PartnerOrganizationOffer
       Domain.Action.UI.Pass
       Domain.Action.UI.PassDetails
       Domain.Action.UI.Payment
@@ -1421,6 +1423,7 @@ library
       Domain.Types.ParcelDetails
       Domain.Types.ParkingTransaction
       Domain.Types.PartnerInvoiceDataLog
+      Domain.Types.PartnerOfferEnrollment
       Domain.Types.PartnerOrganization
       Domain.Types.PartnerOrgConfig
       Domain.Types.PartnerOrgStation
@@ -1602,6 +1605,7 @@ library
       Storage.Beam.ParcelDetails
       Storage.Beam.ParkingTransaction
       Storage.Beam.PartnerInvoiceDataLog
+      Storage.Beam.PartnerOfferEnrollment
       Storage.Beam.PartnerOrganization
       Storage.Beam.PartnerOrgConfig
       Storage.Beam.PartnerOrgStation
@@ -1867,6 +1871,7 @@ library
       Storage.Queries.ParcelDetails
       Storage.Queries.ParkingTransaction
       Storage.Queries.PartnerInvoiceDataLog
+      Storage.Queries.PartnerOfferEnrollment
       Storage.Queries.PartnerOrganization
       Storage.Queries.PartnerOrgConfig
       Storage.Queries.PartnerOrgStation
