@@ -51,14 +51,14 @@ data ValidatedRefCode
 applyReferralCode :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl]) => Person.Person -> Bool -> Text -> Maybe LatLong -> m (Either APISuccess.APISuccess APITypes.ReferrerInfo)
 applyReferralCode person shouldShareReferrerInfo refCode mbCustomerLocation = withPersonIdLogTag person.id $ do
   validatedCode <- validateRefCode person refCode
-  res <- getReferrerInfo person shouldShareReferrerInfo mbCustomerLocation validatedCode
+  (res, mbCustomerExistsAsDriver) <- getReferrerInfo person shouldShareReferrerInfo mbCustomerLocation validatedCode
   when (isNothing person.referralCode) $ do
     void $ QPerson.updateRefCode person.id refCode
     case validatedCode of
       Rider _ referrer referrerStats -> do
         void $ QPS.updateReferralCount (referrerStats.referralCount + 1) referrer.id
         void $ QPerson.updateReferredByCustomer person.id referrer.id.getId
-      _ -> return ()
+      Driver {} -> whenJust mbCustomerExistsAsDriver $ \existsAsDriver -> QPerson.updateReferralFlaggedAsDriver person.id existsAsDriver
   return res
 
 validateRefCode :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r) => Person.Person -> Text -> m ValidatedRefCode
@@ -85,7 +85,8 @@ validateRefCode person refCode =
 isCustomerReferralCode :: Text -> Bool
 isCustomerReferralCode = T.isPrefixOf "C"
 
-getReferrerInfo :: (CacheFlow m r, EsqDBFlow m r, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl]) => Person.Person -> Bool -> Maybe LatLong -> ValidatedRefCode -> m (Either APISuccess.APISuccess APITypes.ReferrerInfo)
+-- | Also returns whether a driver account has the rider's phone number, when the driver app checked it (driver codes only).
+getReferrerInfo :: (CacheFlow m r, EsqDBFlow m r, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl]) => Person.Person -> Bool -> Maybe LatLong -> ValidatedRefCode -> m (Either APISuccess.APISuccess APITypes.ReferrerInfo, Maybe Bool)
 getReferrerInfo person shouldShareReferrerInfo mbCustomerLocation = \case
   Rider _ referrer referrerStats -> do
     let avgRating = bool Nothing (Just . toCentesimal $ div' referrer.totalRatingScore referrer.totalRatings) (referrer.totalRatings > 0)
@@ -102,13 +103,13 @@ getReferrerInfo person shouldShareReferrerInfo mbCustomerLocation = \case
               applicableServiceTiers = Nothing,
               referrerImageUri = Nothing
             }
-    return $ bool (Left APISuccess.Success) (Right referrerInfo) shouldShareReferrerInfo
+    return (bool (Left APISuccess.Success) (Right referrerInfo) shouldShareReferrerInfo, Nothing)
   Driver refCode mobileNumber countryCode ->
     case person.referralCode of
       Just code | not shouldShareReferrerInfo && code /= refCode -> do
         throwError (InvalidRequest "Driver Referral Code is not same")
       Just code | not shouldShareReferrerInfo && code == refCode -> do
-        return $ Left APISuccess.Success
+        return (Left APISuccess.Success, Nothing)
       _ -> do
         merchant <- QMerchant.findById person.merchantId >>= fromMaybeM (MerchantNotFound person.merchantId.getId)
         merchantOpCity <- QMerchantO.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
@@ -123,7 +124,8 @@ getReferrerInfo person shouldShareReferrerInfo mbCustomerLocation = \case
             (bool person.deviceId Nothing alreadyReferred)
         mOpCityId <- merchantOpCity.driverOfferMerchantOperatingCityId & fromMaybeM (MerchantOperatingCityNotFound $ "Need driver offer merchant operating city id to be congifured in rider side merchant operating city table.")
         DReferral.LinkRefereeRes res <- CallBPPInternal.linkReferee merchant.driverOfferApiKey merchant.driverOfferBaseUrl merchant.driverOfferMerchantId mOpCityId refCode mobileNumber countryCode isMultipleDeviceIdExist (Just alreadyReferred) (Just shouldShareReferrerInfo) mbCustomerLocation
-        return $
+        let mbCustomerExistsAsDriver = either (const Nothing) (.customerExistsAsDriver) res
+        return . (,mbCustomerExistsAsDriver) $
           mapRight
             ( \info ->
                 APITypes.ReferrerInfo

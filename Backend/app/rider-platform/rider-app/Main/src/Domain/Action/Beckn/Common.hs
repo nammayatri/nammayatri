@@ -145,6 +145,7 @@ import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Offer as SOffer
 import SharedLogic.Payment as SPayment
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
+import qualified SharedLogic.Referral as Referral
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.Scheduler.Jobs.SafetyCSAlert as SIVR
 import qualified SharedLogic.SilentReallocation as SilentRealloc
@@ -1986,8 +1987,34 @@ customerReferralPayout ride currency isValidRide riderConfig person_ merchantId 
             referredByPerson <- QP.findById (Id referredByCustomerId) >>= fromMaybeM (PersonNotFound referredByCustomerId)
             sendPNToPerson referredByPerson True
             handlePayout referredByPerson payoutConfig.referralRewardAmountPerRide payoutConfig True referredByPersonStats DLP.REFERRAL_AWARD_RIDE dailyPayoutCount
+      when isDriverReferee $ driverReferredRiderPayout payoutConfig
     Nothing -> logTagError "Payout Config Error" $ "PayoutConfig Not Found for cityId: " <> merchantOperatingCityId.getId <> " and category: " <> show vehicleCategory
   where
+    -- One code per account: a saved driver code with no referring customer means the rider was referred by a driver (D2R).
+    isDriverReferee = isNothing person_.referredByCustomer && maybe False (not . Referral.isCustomerReferralCode) person_.referralCode
+
+    -- D2R: the rider who applied a driver's code is paid once, on their first completed ride ever.
+    driverReferredRiderPayout payoutConfig = do
+      let amount = fromMaybe 0 payoutConfig.d2rReferredByRewardAmount
+      when (amount > 0 && fromMaybe False isValidRide && riderConfig.payoutReferralProgram && payoutConfig.isPayoutEnabled) $ do
+        -- person_ is read before this ride sets hasTakenValidRide, so False here means no earlier valid ride
+        personsWithSameDeviceId <- QP.findAllByDeviceId person_.deviceId
+        let isFirstRideEver = not person_.hasTakenValidRide
+            deviceIdCheck = fromMaybe False riderConfig.isDeviceIdCheckDisabled || length personsWithSameDeviceId == 1
+            isConsideredForPayout = maybe False (\referredAt -> referredAt >= riderConfig.payoutReferralStartDate) person_.referredAt
+            isNotFlaggedAsDriver = person_.referralFlaggedAsDriver /= Just True
+        logDebug $ "D2R rider payout checks, personId: " <> person_.id.getId <> " firstRideEver: " <> show isFirstRideEver <> " deviceIdCheck: " <> show deviceIdCheck <> " considered: " <> show isConsideredForPayout <> " notFlaggedAsDriver: " <> show isNotFlaggedAsDriver
+        when (isFirstRideEver && deviceIdCheck && isConsideredForPayout && isNotFlaggedAsDriver) $ do
+          -- guards against a duplicate ride-completed event paying twice; the PersonStats check below is the lasting guard
+          gotLock <- Redis.tryLockRedis (driverReferredRiderPayoutLockKey person_.id.getId) 86400
+          when gotLock $ do
+            personStats <- getPersonStats person_.id
+            let notPaidYet = personStats.referredByEarnings == 0 && isNothing personStats.referredByEarningsPayoutStatus
+            when notPaidYet $ do
+              QPersonStats.updateReferredByEarning amount person_.id
+              sendPNToPerson person_ False
+              handlePayout person_ amount payoutConfig False personStats DLP.REFERRED_BY_AWARD 0
+
     handlePayout person amount payoutConfig isReferredByPerson referredByPersonStats entity dailyPayoutCount = do
       case person.payoutVpa of
         Just vpa -> do
@@ -2101,6 +2128,9 @@ payoutProcessingLockKey personId = "Payout:Processing:PersonId" <> personId
 
 getDailyPayoutCountKey :: Text -> Text
 getDailyPayoutCountKey personId = "Payout:Daily:PId" <> personId
+
+driverReferredRiderPayoutLockKey :: Text -> Text
+driverReferredRiderPayoutLockKey personId = "Payout:D2RReferredBy:PId-" <> personId
 
 getMonthlyPayoutKey :: Text -> Text
 getMonthlyPayoutKey personId = "Payout:Monthly:PId-" <> personId

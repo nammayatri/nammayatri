@@ -553,6 +553,16 @@ updateReferredByCustomer personId referredByPersonId = do
     [ Se.Is BeamP.id $ Se.Eq $ getId personId
     ]
 
+updateReferralFlaggedAsDriver :: (MonadFlow m, EsqDBFlow m r) => Id Person -> Bool -> m ()
+updateReferralFlaggedAsDriver personId flaggedAsDriver = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamP.referralFlaggedAsDriver (Just flaggedAsDriver),
+      Se.Set BeamP.updatedAt now
+    ]
+    [ Se.Is BeamP.id $ Se.Eq $ getId personId
+    ]
+
 updateCustomerReferralCode :: (MonadFlow m, EsqDBFlow m r) => Id Person -> Text -> m () -- TODO: move this once DSL Bug Fixed
 updateCustomerReferralCode personId refferalCode = do
   now <- getCurrentTime
