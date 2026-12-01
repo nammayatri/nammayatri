@@ -40,6 +40,7 @@ module Domain.Action.Dashboard.AppManagement.Tickets
     postTicketPlaceViolationRespond,
     getTicketCityViolations,
     getTicketPlaceTowings,
+    getTicketPlaceTowingsMine,
     getTicketPlaceTowing,
     postTicketPlaceTowingManage,
     postTicketPlaceTowingMedia,
@@ -633,6 +634,22 @@ getTicketPlaceTowings merchantShortId opCity placeId status vehicleNumber agentI
   city <- operatingCity merchantShortId opCity
   place <- placeInCity city placeId
   Towing.list place status vehicleNumber agentId limit offset
+
+-- | The caller's own towings, for the tow agent: always of the caller (requestorId), so no agent can read another agent's list.
+getTicketPlaceTowingsMine ::
+  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Kernel.Types.Id.Id DTP.TicketPlace ->
+  Kernel.Prelude.Maybe DVR.RecoveryStatus ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Environment.Flow API.TowingListResp
+getTicketPlaceTowingsMine merchantShortId opCity placeId status limit offset mbRequestorId = do
+  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
+  city <- operatingCity merchantShortId opCity
+  place <- placeInCity city placeId
+  Towing.list place status Nothing (Just requestorId) limit offset
 
 getTicketPlaceTowing ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->

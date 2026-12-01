@@ -537,6 +537,27 @@ apis:
       migrate:
         capability: city-operations.parking_towing.read
 
+  # The caller's own towings, for the tow agent: the list is always of the caller (requestorId), whatever is asked.
+  # Declared before /towing/{recoveryId} so that "mine" is never read as a towing id.
+  - GET:
+      endpoint: /ticket/places/{placeId}/towing/mine
+      name: GetTicketPlaceTowingsMine
+      auth: ApiAuthV2
+      params:
+        placeId: Id TicketPlace
+      query:
+        - status: RecoveryStatus
+        - limit: Int
+        - offset: Int
+      response:
+        type: TowingListResp
+      helperApiExtra:
+        query:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.parking_towing.field
+
   - GET:
       endpoint: /ticket/places/{placeId}/towing/{recoveryId}
       name: GetTicketPlaceTowing
