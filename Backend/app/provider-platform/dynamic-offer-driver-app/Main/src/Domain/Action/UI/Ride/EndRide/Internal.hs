@@ -380,6 +380,19 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
   _ <- Redis.setNxExpire routeKey (3 * 24 * 3600) liveServiceName
   serviceName <- fromMaybe liveServiceName <$> Redis.withMasterRedis (Redis.get routeKey)
 
+  let rideTax = fromMaybe 0 newFareParams.govtCharges
+      isVat = fromMaybe False newFareParams.isVatTaxType
+  rideTaxOnFee <-
+    if rideTax == 0 || isVat || walletFinanceEnabled
+      then pure 0
+      else do
+        let forceOnline = fromMaybe False thresholdConfig.driverWalletConfig.forceOnlineLedger
+        mbPaymentMethod <- forM booking.paymentMethodId $ \paymentMethodId ->
+          CQMPM.findByIdAndMerchantOpCityId paymentMethodId booking.merchantOperatingCityId
+            >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
+        let paidOnline = forceOnline || maybe False (isOnlinePaymentInstrument . (.paymentInstrument)) mbPaymentMethod
+        pure (if paidOnline then 0 else rideTax)
+
   -- 1. Subscription Flow — route by serviceName.
   case serviceName of
     PREPAID_SUBSCRIPTION -> processEndRidePrepaidSubscription baseFare mbVehicleCategory expiredPrepaidPurchases
@@ -395,7 +408,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
         -- Read from the master: the previous run's marker may not be on a replica yet.
         alreadyAccrued <- fromMaybe False <$> Redis.withMasterRedis (Redis.get accrualKey)
         unless alreadyAccrued $
-          createDriverFee booking.providerId booking.merchantOperatingCityId driverId ride.fare ride.currency newFareParams driverInfo booking serviceName (Redis.setExp accrualKey True (3 * 24 * 3600))
+          createDriverFee booking.providerId booking.merchantOperatingCityId driverId ride.fare ride.currency newFareParams rideTaxOnFee driverInfo booking serviceName (Redis.setExp accrualKey True (3 * 24 * 3600))
     _ -> pure ()
 
   -- 2. Wallet Flow
@@ -1120,25 +1133,25 @@ createDriverFee ::
   Maybe HighPrecMoney ->
   Currency ->
   DFare.FareParameters ->
+  HighPrecMoney ->
   DI.DriverInformation ->
   SRB.Booking ->
   ServiceNames ->
   m () -> -- marks the ride accrued; run right after the fee and vendor-fee writes
   m ()
-createDriverFee merchantId merchantOpCityId driverId rideFare currency newFareParams driverInfo booking serviceName markAccrued = do
+createDriverFee merchantId merchantOpCityId driverId rideFare currency newFareParams govtCharges driverInfo booking serviceName markAccrued = do
   unless (newFareParams.platformFeeChargesBy == DFP.None) $ do
     transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
     fleetDriverAssoc <- QFDAE.findByDriverId driverId True
     fleetOwnerInfo <- maybe (pure Nothing) (\fda -> QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) fleetDriverAssoc
     let fleetIsSubscriptionEligble = maybe True (.isEligibleForSubscription) fleetOwnerInfo
     freeTrialDaysLeft' <- getFreeTrialDaysLeft transporterConfig.freeTrialDays driverInfo
-    let govtCharges = fromMaybe 0.0 newFareParams.govtCharges
     let chargeBy = if not fleetIsSubscriptionEligble then DFP.NoCharge else newFareParams.platformFeeChargesBy
     case chargeBy of
       DFP.NoCharge -> pure ()
-      _ -> createDriverFee' transporterConfig freeTrialDaysLeft' govtCharges
+      _ -> createDriverFee' transporterConfig freeTrialDaysLeft'
   where
-    createDriverFee' transporterConfig freeTrialDaysLeft' govtCharges = do
+    createDriverFee' transporterConfig freeTrialDaysLeft' = do
       let currentVehicleCategory = Just $ Variant.castVehicleVariantToVehicleCategory $ Variant.castServiceTierToVariant booking.vehicleServiceTier
       -- PlanBased behaves like FixedAmount, except the charge is dropped when the driver's plan
       -- waives special ride charges. The plan is resolved here rather than reusing mbDriverPlan
@@ -1338,7 +1351,6 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId rideFare gov
       endTime = addUTCTime transporterConfig.driverPaymentCycleDuration startTime
       payBy = if isNothing transporterConfig.driverFeeCalculationTime then addUTCTime transporterConfig.driverPaymentCycleBuffer endTime else addUTCTime (transporterConfig.driverAutoPayNotificationTime + transporterConfig.driverAutoPayExecutionTime) endTime
       platformFee_ = if isNothing transporterConfig.driverFeeCalculationTime then DF.PlatformFee {fee = platformFee, cgst, sgst, currency} else DF.PlatformFee {fee = 0, cgst = 0, sgst = 0, currency}
-      govtCharges_ = if isNothing transporterConfig.driverFeeCalculationTime then govtCharges else 0
       isPlanMandatory = maybe False (\vcList -> isJust $ DL.find (\enabledVc -> maybe False (enabledVc ==) currentVehicleCategory) vcList) (subsConfig >>= (.executionEnabledForVehicleCategories))
       totalFee = platformFee + cgst + sgst
       (specialZoneRideCount, specialZoneAmount) = specialZoneMetricsIntialization totalFee
@@ -1364,7 +1376,7 @@ mkDriverFee serviceName now startTime' endTime' merchantId driverId rideFare gov
           (Nothing, _) -> DF.RECURRING_INVOICE
           (Just plan_, True) -> if plan_.paymentMode == MANUAL then DF.RECURRING_INVOICE else DF.RECURRING_EXECUTION_INVOICE
           (Just _, False) -> DF.RECURRING_INVOICE,
-        govtCharges = govtCharges_,
+        govtCharges,
         offerId = Nothing,
         planOfferTitle = Nothing,
         autopayPaymentStage = Nothing,
