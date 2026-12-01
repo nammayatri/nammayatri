@@ -327,6 +327,7 @@ RiderConfig:
     nearbyBusMaxTimeThreshold: Maybe Int
     specialVehicleNotificationConfigs: "Maybe [SpecialVehicleNotificationConfig]"
     offerListCacheVersion: Maybe Text
+    dynamicLinkTagValidityHours: Maybe Int
     frfsMetricsApiKey: Maybe Text
     subwayRestrictionStartTime: Maybe TimeOfDay
     subwayRestrictionEndTime: Maybe TimeOfDay
