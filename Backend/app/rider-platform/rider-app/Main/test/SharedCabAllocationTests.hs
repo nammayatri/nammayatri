@@ -20,7 +20,6 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import "rider-app" Domain.Action.UI.SharedCab (skipReason)
 import qualified "beckn-spec" Domain.Types.FRFSTicketBookingStatus as BS
 import qualified "beckn-spec" Domain.Types.FRFSTicketStatus as TS
-import "beckn-spec" Domain.Types.SharedCabSession (DemandAtStop (..))
 import qualified "beckn-spec" Domain.Types.SharedCabSession as SCS
 import "mobility-core" Kernel.External.Maps.Types (LatLong (..))
 import "mobility-core" Kernel.Types.Id (Id (..))
