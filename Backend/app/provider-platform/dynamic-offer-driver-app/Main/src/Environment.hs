@@ -369,6 +369,7 @@ data AppEnv = AppEnv
     gateNotifiedKeyShards :: Int,
     activeDriversListKeyShards :: Int,
     enableDriverFeeShardedFanOut :: Bool,
+    allowLegacyFleetOtpKey :: Bool,
     version :: Metrics.DeploymentVersion,
     enableRedisLatencyLogging :: Bool,
     enablePrometheusMetricLogging :: Bool,
@@ -493,6 +494,7 @@ buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpiratio
   let requestId = Nothing
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   enableDriverFeeShardedFanOut <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "ENABLE_DRIVER_FEE_SHARDED_FAN_OUT"
+  allowLegacyFleetOtpKey <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "ALLOW_LEGACY_FLEET_OTP_KEY"
   let sessionId = Nothing
   let kafkaProducerForART = Just kafkaProducerTools
   bppMetrics <- registerBPPMetricsContainer metricsSearchDurationTimeout

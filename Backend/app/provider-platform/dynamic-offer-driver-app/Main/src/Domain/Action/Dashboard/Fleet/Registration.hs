@@ -19,7 +19,10 @@ module Domain.Action.Dashboard.Fleet.Registration
     FleetOwnerRegisterReq (..),
     FleetOwnerRegisterRes (..),
     fleetOwnerVerify,
-    FleetOwnerVerifyHandle (..),
+    FleetOwnerOtpKeys (..),
+    fleetOwnerOtpKeys,
+    storeFleetOwnerOtp,
+    normalizeCountryCode,
     FleetOwnerVerifyRes (..),
     fleetOwnerVerifyHandler,
     otpAttemptsKey,
@@ -310,12 +313,32 @@ fleetOwnerLogin req = do
         let sender = fromMaybe smsCfg.sender mbSender
         Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq message phoneNumber sender templateId messageType)
           >>= Sms.checkSmsResult
-  let key = makeMobileNumberOtpKey mobileNumber
-  expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-  Redis.setExp key otp expTime
-  -- A freshly issued OTP gets a fresh attempt budget.
-  Redis.del $ otpAttemptsKey key
+  storeFleetOwnerOtp fleetOwnerOtpKeys countryCode mobileNumber otp
   pure Success
+
+data FleetOwnerOtpKeys = FleetOwnerOtpKeys
+  { mkMobileNumberOtpKey :: Text -> Text -> Text,
+    mkLegacyMobileNumberOtpKey :: Text -> Text
+  }
+
+fleetOwnerOtpKeys :: FleetOwnerOtpKeys
+fleetOwnerOtpKeys =
+  FleetOwnerOtpKeys
+    { mkMobileNumberOtpKey = makeMobileNumberOtpKey,
+      mkLegacyMobileNumberOtpKey = makeLegacyMobileNumberOtpKey
+    }
+
+storeFleetOwnerOtp :: FleetOwnerOtpKeys -> Text -> Text -> Text -> Flow ()
+storeFleetOwnerOtp otpKeys countryCode mobileNumber otp = do
+  let key = otpKeys.mkMobileNumberOtpKey countryCode mobileNumber
+      legacyKey = otpKeys.mkLegacyMobileNumberOtpKey mobileNumber
+  expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
+  allowLegacy <- asks (.allowLegacyFleetOtpKey)
+  void $ Redis.setExp key otp expTime
+  Redis.del $ otpAttemptsKey key
+  when allowLegacy $ do
+    void $ Redis.setExp legacyKey otp expTime
+    Redis.del $ otpAttemptsKey legacyKey
 
 buildFleetOwnerAuthReq ::
   Id DMerchant.Merchant ->
@@ -342,23 +365,27 @@ fleetOwnerVerify ::
   FleetOwnerLoginReq ->
   Flow APISuccess
 fleetOwnerVerify req = do
-  let h = FleetOwnerVerifyHandle {mkMobileNumberOtpKey = makeMobileNumberOtpKey}
-  fleetOwnerVerifyHandler h req
-
-newtype FleetOwnerVerifyHandle = FleetOwnerVerifyHandle
-  { mkMobileNumberOtpKey :: Text -> Text
-  }
+  fleetOwnerVerifyHandler fleetOwnerOtpKeys req
 
 fleetOwnerVerifyHandler ::
-  FleetOwnerVerifyHandle ->
+  FleetOwnerOtpKeys ->
   FleetOwnerLoginReq ->
   Flow APISuccess
-fleetOwnerVerifyHandler h req = do
+fleetOwnerVerifyHandler otpKeys req = do
   otp <- req.otp & fromMaybeM InvalidAuthData
-  let otpKey = h.mkMobileNumberOtpKey req.mobileNumber
+  let otpKey = otpKeys.mkMobileNumberOtpKey req.mobileCountryCode req.mobileNumber
+      legacyKey = otpKeys.mkLegacyMobileNumberOtpKey req.mobileNumber
       attemptsKey = otpAttemptsKey otpKey
+      burnOtp = do
+        Redis.del otpKey
+        Redis.del legacyKey
+        Redis.del attemptsKey
+        Redis.del $ otpAttemptsKey legacyKey
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-  storedOtp :: Text <- Redis.safeGet otpKey >>= fromMaybeM InvalidAuthData
+  storedOtp :: Text <-
+    Redis.safeGet otpKey >>= \case
+      Just stored -> pure stored
+      Nothing -> legacyStoredOtp legacyKey req
   -- Count the attempt with INCR rather than read-modify-write. INCR is atomic and returns the
   -- post-increment value, so a parallel burst of guesses observes distinct counts; a get-then-set
   -- counter loses updates under exactly the concurrency a brute-force attempt produces, which is
@@ -370,14 +397,29 @@ fleetOwnerVerifyHandler h req = do
   Redis.expire attemptsKey expTime
   when (attempts > maxOtpVerifyAttempts) $ do
     -- Budget exhausted: burn the OTP so it cannot be guessed by requesting a fresh window.
-    Redis.del otpKey
-    Redis.del attemptsKey
+    burnOtp
     throwError $ AuthBlocked "Too many incorrect OTP attempts. Please request a new OTP."
   unless (constantTimeEqText storedOtp otp) $ throwError InvalidAuthData
   -- OTP is single use: drop it so the same verified request cannot be replayed.
-  Redis.del otpKey
-  Redis.del attemptsKey
+  burnOtp
   pure Success
+
+legacyStoredOtp :: Text -> FleetOwnerLoginReq -> Flow Text
+legacyStoredOtp legacyKey req = do
+  allowLegacy <- asks (.allowLegacyFleetOtpKey)
+  unless allowLegacy $ throwError InvalidAuthData
+  storedOtp :: Text <- Redis.safeGet legacyKey >>= fromMaybeM InvalidAuthData
+  let merchantShortId = ShortId req.merchantId
+  merchant <- QMerchant.findByShortId merchantShortId >>= fromMaybeM (MerchantNotFound merchantShortId.getShortId)
+  mobileNumberHash <- getDbHash req.mobileNumber
+  persons <- QPExtra.findAllByMobileNumberAndMerchant mobileNumberHash merchant.id
+  let requestedCode = normalizeCountryCode req.mobileCountryCode
+      otherCodes = filter (/= requestedCode) $ map (normalizeCountryCode . fromMaybe "" . (.mobileCountryCode)) persons
+  unless (null otherCodes) $ do
+    logError $ "LegacyFleetOtpKeyRejected: mobile number is registered under other country codes " <> show otherCodes
+    throwError InvalidAuthData
+  logInfo $ "LegacyFleetOtpKeyUsed for country code " <> req.mobileCountryCode
+  pure storedOtp
 
 -- | Incorrect OTP submissions allowed per issued OTP before it is invalidated.
 maxOtpVerifyAttempts :: Integer
@@ -396,8 +438,14 @@ constantTimeEqText a b =
   T.length a == T.length b
     && foldl' (\acc (x, y) -> acc + fromEnum (x /= y)) (0 :: Int) (T.zip a b) == 0
 
-makeMobileNumberOtpKey :: Text -> Text
-makeMobileNumberOtpKey mobileNumber = "MobileNumberOtp:mobileNumber-" <> mobileNumber
+makeMobileNumberOtpKey :: Text -> Text -> Text
+makeMobileNumberOtpKey countryCode mobileNumber = "MobileNumberOtp:mobileNumber-" <> normalizeCountryCode countryCode <> "-" <> mobileNumber
+
+makeLegacyMobileNumberOtpKey :: Text -> Text
+makeLegacyMobileNumberOtpKey mobileNumber = "MobileNumberOtp:mobileNumber-" <> mobileNumber
+
+normalizeCountryCode :: Text -> Text
+normalizeCountryCode = T.dropWhile (== '+') . T.strip
 
 makeMobileNumberHitsCountKey :: Text -> Text
 makeMobileNumberHitsCountKey mobileNumber = "MobileNumberOtp:mobileNumberHits-" <> mobileNumber <> ":hitsCount"

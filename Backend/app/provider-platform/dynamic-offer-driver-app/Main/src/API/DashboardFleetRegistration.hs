@@ -48,6 +48,7 @@ import Servant hiding (throwError)
 import qualified "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified "lib-dashboard" Storage.Queries.Merchant as QMerchant
 import qualified "lib-dashboard" Storage.Queries.Person as QP
+import qualified Tools.Auth.DashboardRegistration as DashboardRegistration
 
 type API =
   "fleet"
@@ -103,6 +104,7 @@ fleetOwnerVerify req = withFlowHandlerAPI' $ do
     runInDashboardDb $
       QP.findByMobileNumber req.mobileNumber req.mobileCountryCode
         >>= fromMaybeM (PersonDoesNotExist req.mobileNumber)
+  runInDashboardDb $ DashboardRegistration.assertFleetLoginRole person
   merchant <- resolveDashboardMerchant req.merchantId req.city
   void $ DP.fleetOwnerVerify req
   token <- runInDashboardDb $ DashboardReg.generateToken person.id
