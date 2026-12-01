@@ -32,6 +32,9 @@ $(mkBeamInstancesForEnum ''DashboardAccessType)
 
 genSingletons [''DashboardAccessType]
 
+allowsMultiSession :: DashboardAccessType -> Bool
+allowsMultiSession accessType = accessType `elem` [FLEET_OWNER, RENTAL_FLEET_OWNER]
+
 -------- Person Role --------
 
 data Role = Role
