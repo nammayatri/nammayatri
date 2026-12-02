@@ -17,6 +17,7 @@ import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Pass as DPass
 import Domain.Types.PassOverrideConfig
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.Route as DRoute
 import qualified Domain.Types.Station as DStation
 import qualified ExternalBPP.ExternalAPI.CallAPI as CallAPI
 import qualified ExternalBPP.Flow.Fare as FlowFare
@@ -91,6 +92,7 @@ resolveRoutePassTerm person pass config selection = do
   integratedBPPConfig <- SIBC.findIntegratedBPPConfig Nothing pass.merchantOperatingCityId (frfsVehicleCategoryToBecknVehicleCategory pass.vehicleType) DIBC.MULTIMODAL
   void $ normaliseStopCode integratedBPPConfig sourceStopCode
   void $ normaliseStopCode integratedBPPConfig destinationStopCode
+  ensureRouteServesApplicableTier integratedBPPConfig pass sourceStopCode destinationStopCode
   let serviceTier = config.pricing.primaryServiceTier
   outboundFare <- passReferenceFare person pass integratedBPPConfig serviceTier sourceStopCode destinationStopCode
   referenceFare <-
@@ -198,6 +200,27 @@ passReferenceFare person pass integratedBPPConfig serviceTier sourceStopCode des
   case mbAmount of
     Just amount -> pure amount
     Nothing -> do
+      sourceStopName <- stopNameForError integratedBPPConfig sourceStopCode
+      destinationStopName <- stopNameForError integratedBPPConfig destinationStopCode
+      throwError (PassUnserviceableBetweenRequestedStops sourceStopName destinationStopName)
+
+-- | Any pass can be restricted to specific service tiers (DPass.applicableVehicleServiceTiers,
+-- the same field instant-book/journey-leg matching already gates on); an empty list means
+-- unrestricted. A tier-restricted pass is only purchasable between stops where some route
+-- actually runs one of its tiers.
+ensureRouteServesApplicableTier ::
+  RoutePassFlow m r c =>
+  DIBC.IntegratedBPPConfig ->
+  DPass.Pass ->
+  Text ->
+  Text ->
+  m ()
+ensureRouteServesApplicableTier integratedBPPConfig pass sourceStopCode destinationStopCode =
+  unless (null pass.applicableVehicleServiceTiers) $ do
+    routesInfo <- Fields.getPossibleRoutesBetweenTwoStops sourceStopCode destinationStopCode integratedBPPConfig
+    let routeTiers (route :: DRoute.Route) = fromMaybe (maybeToList route.serviceTierType) route.applicableServiceTypes
+        servesApplicableTier = any (\routeInfo -> any (`elem` pass.applicableVehicleServiceTiers) (routeTiers routeInfo.route)) routesInfo
+    unless servesApplicableTier $ do
       sourceStopName <- stopNameForError integratedBPPConfig sourceStopCode
       destinationStopName <- stopNameForError integratedBPPConfig destinationStopCode
       throwError (PassUnserviceableBetweenRequestedStops sourceStopName destinationStopName)

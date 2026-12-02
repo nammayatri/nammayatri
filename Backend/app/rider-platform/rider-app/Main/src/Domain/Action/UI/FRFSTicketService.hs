@@ -283,18 +283,20 @@ getFrfsRoutesV2 ::
   (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
   Maybe Text ->
   Maybe DIBC.PlatformType ->
+  Maybe Spec.ServiceTierType ->
   Maybe Text ->
   Context.City ->
   Spec.VehicleCategory ->
   Environment.Flow [API.Types.UI.FRFSTicketService.FRFSJourneyRouteAPI]
-getFrfsRoutesV2 (_personId, _mId) mbEndStationCode mbPlatformType mbStartStationCode _city _vehicleType = do
+getFrfsRoutesV2 (_personId, _mId) mbEndStationCode mbPlatformType mbServiceTier mbStartStationCode _city _vehicleType = do
   merchantOpCity <- CQMOC.findByMerchantIdAndCity _mId _city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> _mId.getId <> "-city-" <> show _city)
   let platformType = fromMaybe DIBC.APPLICATION mbPlatformType
+      tierMatches route = maybe True (\tier -> route.serviceTierType == Just tier) mbServiceTier
   integratedBPPConfigs <- SIBC.findAllIntegratedBPPConfig merchantOpCity.id (frfsVehicleCategoryToBecknVehicleCategory _vehicleType) platformType
   SIBC.fetchAllIntegratedBPPConfigResult integratedBPPConfigs $ \integratedBPPConfig ->
     case (mbStartStationCode, mbEndStationCode) of
       (Just startStationCode, Just endStationCode) -> do
-        directRoutesInfo <- getPossibleRoutesBetweenEquivalentStops startStationCode endStationCode integratedBPPConfig
+        directRoutesInfo <- filter (tierMatches . (.route)) <$> getPossibleRoutesBetweenEquivalentStops startStationCode endStationCode integratedBPPConfig
         let directJourneys = map (\routeInfo -> FRFSTicketService.FRFSJourneyRouteAPI {legs = [FRFSTicketService.FRFSRouteLegAPI {legRoute = toFRFSRouteAPI integratedBPPConfig routeInfo, interchangeStopCode = Nothing}]}) directRoutesInfo
         if not (null directJourneys) || _vehicleType /= Spec.METRO
           then return directJourneys
@@ -306,7 +308,7 @@ getFrfsRoutesV2 (_personId, _mId) mbEndStationCode mbPlatformType mbStartStation
                 catMaybes
                   <$> mapConcurrently
                     ( \hopJourney ->
-                        try @_ @SomeException (buildHopJourney integratedBPPConfig hopJourney)
+                        try @_ @SomeException (buildHopJourney integratedBPPConfig mbServiceTier hopJourney)
                           >>= either
                             ( \err -> do
                                 logError $ "Dropping metro hop journey after resolution failure: " <> show err
@@ -320,7 +322,7 @@ getFrfsRoutesV2 (_personId, _mId) mbEndStationCode mbPlatformType mbStartStation
                 logError $ "Metro hop lookup failed for " <> startStationCode <> " -> " <> endStationCode <> ", returning no routes for this provider: " <> show err
                 return []
       _ -> do
-        routes <- OTPRest.getRoutesByVehicleType integratedBPPConfig _vehicleType
+        routes <- filter tierMatches <$> OTPRest.getRoutesByVehicleType integratedBPPConfig _vehicleType
         return $
           map
             ( \Route.Route {..} ->
@@ -341,13 +343,13 @@ getPossibleRoutesBetweenEquivalentStops startStationCode endStationCode integrat
   nubBy ((==) `on` (.route.code)) . concat
     <$> mapConcurrently (\code -> getPossibleRoutesBetweenTwoStops code endStationCode integratedBPPConfig) startStationCodes
 
-buildHopJourney :: DIBC.IntegratedBPPConfig -> [MetroHopLeg] -> Environment.Flow (Maybe FRFSTicketService.FRFSJourneyRouteAPI)
-buildHopJourney integratedBPPConfig hopLegs = do
+buildHopJourney :: DIBC.IntegratedBPPConfig -> Maybe Spec.ServiceTierType -> [MetroHopLeg] -> Environment.Flow (Maybe FRFSTicketService.FRFSJourneyRouteAPI)
+buildHopJourney integratedBPPConfig mbServiceTier hopLegs = do
   let lastIdx = length hopLegs - 1
   legs <-
     mapConcurrently
       ( \(idx, hopLeg) ->
-          try @_ @SomeException (buildHopLeg integratedBPPConfig (idx == lastIdx) hopLeg)
+          try @_ @SomeException (buildHopLeg integratedBPPConfig mbServiceTier (idx == lastIdx) hopLeg)
             >>= either
               ( \err -> do
                   logError $ "Metro hop leg resolution failed: " <> hopLeg.routeCode <> " - " <> show err
@@ -362,12 +364,14 @@ buildHopJourney integratedBPPConfig hopLegs = do
       return Nothing
     else return $ Just FRFSTicketService.FRFSJourneyRouteAPI {legs = catMaybes legs}
 
-buildHopLeg :: DIBC.IntegratedBPPConfig -> Bool -> MetroHopLeg -> Environment.Flow (Maybe FRFSTicketService.FRFSRouteLegAPI)
-buildHopLeg integratedBPPConfig isLastLeg hopLeg = do
+buildHopLeg :: DIBC.IntegratedBPPConfig -> Maybe Spec.ServiceTierType -> Bool -> MetroHopLeg -> Environment.Flow (Maybe FRFSTicketService.FRFSRouteLegAPI)
+buildHopLeg integratedBPPConfig mbServiceTier isLastLeg hopLeg = do
   routesInfo <- getPossibleRoutesBetweenEquivalentStops hopLeg.srcStopCode hopLeg.destStopCode integratedBPPConfig
   -- A stop pair can be served by more than one line, so an unmatched hop leg must be dropped
-  -- rather than resolved to whichever route happens to come first.
-  let mbRouteInfo = find (\ri -> ri.route.code == hopLeg.routeCode || ri.route.code `elem` hopLeg.alternateRouteCodes) routesInfo
+  -- rather than resolved to whichever route happens to come first. A route that doesn't carry
+  -- the requested service tier is unmatched the same way.
+  let tierMatches ri = maybe True (\tier -> ri.route.serviceTierType == Just tier) mbServiceTier
+      mbRouteInfo = find (\ri -> (ri.route.code == hopLeg.routeCode || ri.route.code `elem` hopLeg.alternateRouteCodes) && tierMatches ri) routesInfo
       interchangeStopCode = if isLastLeg then Nothing else Just hopLeg.destStopCode
   case mbRouteInfo of
     Just routeInfo -> return $ Just FRFSTicketService.FRFSRouteLegAPI {legRoute = toFRFSRouteAPI integratedBPPConfig routeInfo, interchangeStopCode}
@@ -1138,16 +1142,21 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
       else do
         let quoteRouteCodes = nub $ mapMaybe (.routeCode) quotesRes
         routeTiers <- forM quoteRouteCodes $ \quoteRouteCode -> do
-          mbTier <-
+          mbTiers <-
             withTryCatch "getFrfsSearchQuote:routeTier" (OTPRest.getRouteByRouteId integratedBppConfig quoteRouteCode) <&> \case
-              Right (Just route) -> route.serviceTierType
+              -- applicableServiceTypes is only sent when a route runs more than one tier; a single-tier route still resolves via serviceTierType.
+              Right (Just route) -> route.applicableServiceTypes <|> ((: []) <$> route.serviceTierType)
               _ -> Nothing
-          pure $ (quoteRouteCode,) <$> mbTier
+          pure $ (quoteRouteCode,) <$> mbTiers
         pure $ Map.fromList (catMaybes routeTiers)
   if Map.null routeTierByRouteCode
     then return quotesRes
     else do
-      let isRouteTierQuote quoteRes = isJust quoteRes.serviceTierType && (quoteRes.routeCode >>= (`Map.lookup` routeTierByRouteCode)) == quoteRes.serviceTierType
+      let isRouteTierQuote quoteRes =
+            fromMaybe False $ do
+              tier <- quoteRes.serviceTierType
+              tiers <- quoteRes.routeCode >>= (`Map.lookup` routeTierByRouteCode)
+              pure (tier `elem` tiers)
           (matchingRouteTier, otherTiers) = partition isRouteTierQuote quotesRes
       logInfo $ "getFrfsSearchQuote routeTiers=" <> show (Map.toList routeTierByRouteCode) <> " quotesAtRouteTier=" <> show (length matchingRouteTier)
       return $ matchingRouteTier <> otherTiers

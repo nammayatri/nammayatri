@@ -464,6 +464,7 @@ parseRoutesFromInMemoryServer routes integratedBppConfigId merchantId merchantOp
               vehicleType = route.mode,
               stopCount = route.stopCount,
               serviceTierType = route.serviceTierType,
+              applicableServiceTypes = route.applicableServiceTypes,
               routeTag = route.routeTag,
               timeBounds = Unbounded,
               createdAt = now,
