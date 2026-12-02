@@ -31,6 +31,8 @@ data ShuttleInterest = ShuttleInterest
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
     passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
+    pausedFrom :: Kernel.Prelude.Maybe Data.Time.Day,
+    pausedUntil :: Kernel.Prelude.Maybe Data.Time.Day,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     pickupAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     pickupAddress :: Kernel.Prelude.Text,

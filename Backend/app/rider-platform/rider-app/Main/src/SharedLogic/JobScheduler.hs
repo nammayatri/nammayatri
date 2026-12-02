@@ -18,7 +18,7 @@
 module SharedLogic.JobScheduler where
 
 import Data.Singletons.TH
-import Data.Time (Day, TimeOfDay (..))
+import Data.Time (Day)
 import Domain.Types.Booking
 import qualified Domain.Types.BookingStatus as DEB
 import qualified Domain.Types.EmailTemplate as DET
@@ -606,8 +606,8 @@ instance JobInfoProcessor 'IssueSharedCabPassTickets
 
 type instance JobContent 'IssueSharedCabPassTickets = IssueSharedCabPassTicketsJobData
 
--- | Corporate shuttle: once a session's cancellation window closes, fixes its plan and records every rider's trip; once
--- ops load that day's feed into GIMS, books the riders' tickets on it. Runs every intervalSeconds per city.
+-- | Corporate shuttle: fixes each session's plan showRideBeforeSec before its first departure (the city's
+-- rider_config.corporateShuttleConfig) and records every rider's trip. Runs every intervalSeconds per city.
 data FinaliseShuttleSessionsJobData = FinaliseShuttleSessionsJobData
   { merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
@@ -615,14 +615,11 @@ data FinaliseShuttleSessionsJobData = FinaliseShuttleSessionsJobData
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
--- | When the cancellation windows close (the city's local time): tomorrow's morning trips at morningCutoff, today's
--- evening trips at eveningCutoff.
--- target: one date and session whose window closes at targetCutoff, whatever the date (the control centre's demo
--- window); the daily cutoffs above still apply to tomorrow's morning and today's evening.
+-- | How often the job runs. The sessions' timings are the city's rider_config.corporateShuttleConfig, not the job's.
+-- target: one date and session whose plan is fixed at targetCutoff, whatever the date (the control centre's demo
+-- window); every other session is still fixed by the city's config.
 data ShuttleSessionConfig = ShuttleSessionConfig
-  { morningCutoff :: TimeOfDay,
-    eveningCutoff :: TimeOfDay,
-    intervalSeconds :: Int,
+  { intervalSeconds :: Int,
     targetDate :: Maybe Day,
     targetSession :: Maybe DShuttleTrip.ShuttleSession,
     targetCutoff :: Maybe UTCTime
@@ -630,7 +627,7 @@ data ShuttleSessionConfig = ShuttleSessionConfig
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
 defaultShuttleSessionConfig :: ShuttleSessionConfig
-defaultShuttleSessionConfig = ShuttleSessionConfig {morningCutoff = TimeOfDay 21 0 0, eveningCutoff = TimeOfDay 14 0 0, intervalSeconds = 300, targetDate = Nothing, targetSession = Nothing, targetCutoff = Nothing}
+defaultShuttleSessionConfig = ShuttleSessionConfig {intervalSeconds = 300, targetDate = Nothing, targetSession = Nothing, targetCutoff = Nothing}
 
 instance JobInfoProcessor 'FinaliseShuttleSessions
 

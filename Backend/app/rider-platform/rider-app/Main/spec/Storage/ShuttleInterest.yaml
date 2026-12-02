@@ -6,6 +6,7 @@ imports:
   UTCTime: Data.Time
   DayOfWeek: Data.Time.Calendar
   TimeOfDay: Data.Time.LocalTime
+  Day: Data.Time
 
 # Corporate shuttle interest form: one row per employee (resubmitting replaces it). Collected before routes and stops are
 # fixed, so ops can plan them from real demand. Only employees whose verified work (business) email belongs to a company
@@ -37,6 +38,10 @@ ShuttleInterest:
     # to-home leg: when the employee wants to leave the office (TO_HOME / ROUND_TRIP)
     dropTime: Maybe TimeOfDay
     daysOfWeek: "[DayOfWeek]"
+    # the rider paused the shuttle: not planned from pausedFrom through pausedUntil (local dates); no pausedUntil: stopped
+    # until they resume
+    pausedFrom: Maybe Day
+    pausedUntil: Maybe Day
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     createdAt: UTCTime
@@ -73,6 +78,8 @@ ShuttleInterest:
     pickupTime: time
     dropTime: time
     daysOfWeek: "text[]"
+    pausedFrom: date
+    pausedUntil: date
 
   constraints:
     personId: PrimaryKey

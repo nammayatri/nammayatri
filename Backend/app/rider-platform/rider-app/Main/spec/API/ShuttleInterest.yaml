@@ -35,15 +35,52 @@ types:
     cancel: Bool
 
   # The employee's trip on a date and session: its route and trip once the session is planned, its ticket once issued.
+  # Once the plan is fixed it is shown like a scheduled ride: the times at the rider's stop and the office, until when it
+  # can be cancelled or rescheduled (the city's changeWindowSec before boarding), and the driver and vehicle from the
+  # ticket booking from driverDetailsBeforeSec before boarding.
   ShuttleTripResp:
     serviceDate: Day
     session: ShuttleSession
     status: Maybe ShuttleTripStatus # none: not cancelled, not planned yet
     finalised: Bool
     stopCode: "Maybe !Text"
+    stopName: "Maybe !Text" # the rider's own stop: their pickup (morning) or drop (evening)
     routeId: "Maybe !Text"
     tripId: "Maybe !Text"
     ticketId: "Maybe !Text"
+    boardingTime: Maybe UTCTime # when the shuttle is at the stop the rider boards at
+    arrivalTime: Maybe UTCTime # when it reaches the stop they leave at
+    showRide: Bool # within showRideBeforeSec of boarding and not yet arrived: show it as an upcoming ride
+    changeWindowClosesAt: Maybe UTCTime # cancel and reschedule are open until then
+    canCancel: Bool
+    canUndoCancel: Bool # cancelled, the window still open, and a seat still free on the trip
+    canReschedule: Bool # the window is open and another time at the rider's stop has a free seat
+    driverDetailsFrom: Maybe UTCTime # the driver and vehicle show from then
+    driverName: "Maybe !Text"
+    driverMobileNumber: "Maybe !Text"
+    vehicleNumber: "Maybe !Text"
+
+  # The rides to show on the home screen: every fixed trip of the caller from showRideBeforeSec before boarding until it
+  # arrives, soonest first.
+  ShuttleUpcomingTripsResp:
+    trips: "[ShuttleTripResp]"
+
+  # Another departure of the same date and session that stops at the rider's stop and has a free seat.
+  ShuttleRescheduleOption:
+    routeId: "!Text"
+    tripId: "!Text"
+    boardingTime: UTCTime
+    arrivalTime: UTCTime
+    freeSeats: Int
+
+  ShuttleRescheduleOptionsResp:
+    options: "[ShuttleRescheduleOption]" # empty: no other time has a free seat, or the window has closed
+
+  # Move the caller's trip of a date and session onto another of its times (one of the reschedule options).
+  ShuttleTripRescheduleReq:
+    serviceDate: Day
+    session: ShuttleSession
+    tripId: "!Text"
 
   # Corporate shuttle interest form. The person and the company come from the auth token and the verified work email.
   ShuttleInterestReq:
@@ -79,6 +116,8 @@ types:
     pickupTime: Maybe TimeOfDay
     dropTime: Maybe TimeOfDay
     daysOfWeek: "[DayOfWeek]"
+    pausedFrom: Maybe Day # the rider paused the shuttle from this date
+    pausedUntil: Maybe Day # through this date; none with pausedFrom: stopped until they resume
     submittedAt: UTCTime
     updatedAt: UTCTime
 
@@ -118,6 +157,24 @@ types:
     officeLon: Maybe Double
     hasSubmittedInterest: Bool
 
+  # Pause the shuttle (or stop it: no untilDate) from a date. The rider is not planned on those dates; trips already
+  # planned in them are cancelled while their change window is open, the rest are kept.
+  ShuttlePauseReq:
+    fromDate: Day
+    untilDate: Maybe Day
+
+  ShuttlePauseResp:
+    tripsCancelled: Int # planned trips in the pause that were cancelled
+    tripsKept: Int # planned trips in the pause past their change window (or ticketed): still booked
+
+  # What the home screen's corporate shuttle banner asks the rider to do; the app owns its text.
+  ShuttleBannerAction:
+    enum: "VERIFY_WORK_EMAIL, FILL_INTEREST, RESUME"
+
+  ShuttleBannerResp:
+    showBanner: Bool
+    action: Maybe ShuttleBannerAction
+
 apis:
   # POST /shuttle/interest  (creates the caller's interest, or replaces the one they already submitted)
   - POST:
@@ -134,6 +191,29 @@ apis:
       auth: TokenAuth
       response:
         type: ShuttleInterestResp
+
+  # POST /shuttle/interest/pause  (pause the shuttle for some dates, or stop it until resumed)
+  - POST:
+      endpoint: /shuttle/interest/pause
+      auth: TokenAuth
+      request:
+        type: ShuttlePauseReq
+      response:
+        type: ShuttlePauseResp
+
+  # POST /shuttle/interest/resume  (end the pause: the rider is planned again from the next session not yet fixed)
+  - POST:
+      endpoint: /shuttle/interest/resume
+      auth: TokenAuth
+      response:
+        type: APISuccess
+
+  # GET /shuttle/banner  (whether to show the home screen banner to the caller, and what it asks them to do)
+  - GET:
+      endpoint: /shuttle/banner
+      auth: TokenAuth
+      response:
+        type: ShuttleBannerResp
 
   # GET /shuttle/eligibility  (after the work-email OTP: which company the caller belongs to, before showing the form)
   - GET:
@@ -158,6 +238,32 @@ apis:
         session: ShuttleSession
       response:
         type: ShuttleTripResp
+
+  # GET /shuttle/trips/upcoming  (the rides to show now, like scheduled rides)
+  - GET:
+      endpoint: /shuttle/trips/upcoming
+      auth: TokenAuth
+      response:
+        type: ShuttleUpcomingTripsResp
+
+  # GET /shuttle/trip/rescheduleOptions  (the other times the caller can move this trip to: same stop, a free seat)
+  - GET:
+      endpoint: /shuttle/trip/rescheduleOptions
+      auth: TokenAuth
+      mandatoryQuery:
+        serviceDate: Day
+        session: ShuttleSession
+      response:
+        type: ShuttleRescheduleOptionsResp
+
+  # POST /shuttle/trip/reschedule  (move the trip onto one of those times, while the change window is open)
+  - POST:
+      endpoint: /shuttle/trip/reschedule
+      auth: TokenAuth
+      request:
+        type: ShuttleTripRescheduleReq
+      response:
+        type: APISuccess
 
   - GET:
       endpoint: /shuttle/stops

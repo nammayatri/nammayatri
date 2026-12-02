@@ -14,6 +14,17 @@ import qualified Kernel.Types.Common
 import Servant
 import Tools.Auth
 
+data ShuttleBannerAction
+  = VERIFY_WORK_EMAIL
+  | FILL_INTEREST
+  | RESUME
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleBannerResp = ShuttleBannerResp {action :: Kernel.Prelude.Maybe ShuttleBannerAction, showBanner :: Kernel.Prelude.Bool}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleCommute = ShuttleCommute {daysOfWeek :: [Data.Time.Calendar.DayOfWeek], tripType :: Domain.Types.ShuttleInterest.ShuttleTripType}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -39,6 +50,8 @@ data ShuttleInterestDetails = ShuttleInterestDetails
     dropLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
     dropLon :: Kernel.Prelude.Double,
     dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    pausedFrom :: Kernel.Prelude.Maybe Data.Time.Day,
+    pausedUntil :: Kernel.Prelude.Maybe Data.Time.Day,
     pickupAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     pickupAddress :: Kernel.Prelude.Text,
     pickupLat :: Kernel.Prelude.Double,
@@ -72,6 +85,28 @@ data ShuttleInterestReq = ShuttleInterestReq
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleInterestResp = ShuttleInterestResp {interest :: Kernel.Prelude.Maybe ShuttleInterestDetails}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttlePauseReq = ShuttlePauseReq {fromDate :: Data.Time.Day, untilDate :: Kernel.Prelude.Maybe Data.Time.Day}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttlePauseResp = ShuttlePauseResp {tripsCancelled :: Kernel.Prelude.Int, tripsKept :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleRescheduleOption = ShuttleRescheduleOption
+  { arrivalTime :: Kernel.Prelude.UTCTime,
+    boardingTime :: Kernel.Prelude.UTCTime,
+    freeSeats :: Kernel.Prelude.Int,
+    routeId :: Kernel.Prelude.Text,
+    tripId :: Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleRescheduleOptionsResp = ShuttleRescheduleOptionsResp {options :: [ShuttleRescheduleOption]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -111,15 +146,35 @@ data ShuttleTripCancelReq = ShuttleTripCancelReq {cancel :: Kernel.Prelude.Bool,
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleTripRescheduleReq = ShuttleTripRescheduleReq {serviceDate :: Data.Time.Day, session :: Domain.Types.ShuttleTrip.ShuttleSession, tripId :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleTripResp = ShuttleTripResp
-  { finalised :: Kernel.Prelude.Bool,
+  { arrivalTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    boardingTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    canCancel :: Kernel.Prelude.Bool,
+    canReschedule :: Kernel.Prelude.Bool,
+    canUndoCancel :: Kernel.Prelude.Bool,
+    changeWindowClosesAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    driverDetailsFrom :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    driverMobileNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    driverName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    finalised :: Kernel.Prelude.Bool,
     routeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     serviceDate :: Data.Time.Day,
     session :: Domain.Types.ShuttleTrip.ShuttleSession,
+    showRide :: Kernel.Prelude.Bool,
     status :: Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleTripStatus,
     stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     ticketId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleUpcomingTripsResp = ShuttleUpcomingTripsResp {trips :: [ShuttleTripResp]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

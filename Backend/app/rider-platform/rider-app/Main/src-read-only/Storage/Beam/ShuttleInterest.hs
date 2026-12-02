@@ -26,6 +26,8 @@ data ShuttleInterestT f = ShuttleInterestT
     merchantId :: (B.C f Kernel.Prelude.Text),
     merchantOperatingCityId :: (B.C f Kernel.Prelude.Text),
     passOrganizationId :: (B.C f Kernel.Prelude.Text),
+    pausedFrom :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
+    pausedUntil :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
     personId :: (B.C f Kernel.Prelude.Text),
     pickupAccuracyMeters :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
     pickupAddress :: (B.C f Kernel.Prelude.Text),

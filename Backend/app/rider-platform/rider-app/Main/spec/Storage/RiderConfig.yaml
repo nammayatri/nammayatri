@@ -77,6 +77,18 @@ RiderConfig:
       enum: "ERSS,GJ112,Trinity"
     SharedCabCallMode:
       enum: "MASKED,DIRECT"
+    # Corporate shuttle per-city timings, all in seconds before the rider boards (their stop's time on their trip), and
+    # the seats on one shuttle. Every field is required: a city without this config cannot plan or show shuttle rides.
+    CorporateShuttleConfig:
+      derive: "Eq"
+      showRideBeforeSec: Int # X: the ride card shows from this long before boarding; the session's plan is fixed this long before its first departure
+      driverDetailsBeforeSec: Int # K: the driver and vehicle from the ticket booking show from this long before boarding
+      changeWindowSec: Int # Y: cancel and reschedule close this long before boarding (at most showRideBeforeSec); tickets are issued after it
+      seatsPerShuttle: Int # riders one shuttle carries: the planner fills to it, and reschedule offers a trip only below it
+      requireSubscription: Bool # true: only riders with a subscription covering the date are planned; false: the interest form alone confirms the rider
+      bannerEnabled: Bool # show the corporate shuttle banner on the home screen (GET /shuttle/banner)
+      bannerForUnverifiedRiders: Bool # also show it to riders without a verified work email, inviting them to verify it
+      bannerCompanyIds: "Maybe [Text]" # pass organisation ids whose employees see it; null: every onboarded company
     SharedCabConfig:
       derive: "Eq"
       enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig
@@ -227,6 +239,7 @@ RiderConfig:
     busApproachingNotificationTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
     frfsKeepJourneyConfirmedUntilDeparture: Maybe Bool
     frfsDriverDetailsLeadTimeSeconds: Maybe Seconds
+    corporateShuttleConfig: "Maybe CorporateShuttleConfig" # corporate shuttle timings (X, K, Y) and seats; null: the city has no corporate shuttle
     sharedCabConfig: "Maybe SharedCabConfig" # shared-cab per-city settings; a missing field takes the code default
     journeyOptionsSortingType: Maybe JourneyOptionsSortingType
     maxAllowedPublicTransportLegs: Int
@@ -450,6 +463,7 @@ RiderConfig:
     nearByDriverRingBucketCfg: Maybe Value
     studentPassVerifyConfig: Maybe Value
     passExtraConfig: Maybe Value
+    corporateShuttleConfig: Maybe Value
     sharedCabConfig: Maybe Value
     fareCacheRentalsConfig : Maybe Value
     fareCacheInterCitySearchLocations : Maybe Value
@@ -524,6 +538,7 @@ RiderConfig:
     nearByDriverRingBucketCfg: nearByDriverRingBucketCfg >>= Kernel.Utils.JSON.valueToMaybe|E
     studentPassVerifyConfig: studentPassVerifyConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     passExtraConfig: passExtraConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    corporateShuttleConfig: corporateShuttleConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     sharedCabConfig: sharedCabConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     fareCacheRentalsConfig : fareCacheRentalsConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Kernel.Utils.JSON.valueToMaybe|E
@@ -590,6 +605,7 @@ RiderConfig:
     nearByDriverRingBucketCfg: nearByDriverRingBucketCfg >>= Just . Data.Aeson.toJSON|E
     studentPassVerifyConfig: studentPassVerifyConfig >>= Just . Data.Aeson.toJSON|E
     passExtraConfig: passExtraConfig >>= Just . Data.Aeson.toJSON|E
+    corporateShuttleConfig: corporateShuttleConfig >>= Just . Data.Aeson.toJSON|E
     sharedCabConfig: sharedCabConfig >>= Just . Data.Aeson.toJSON|E
     fareCacheRentalsConfig : fareCacheRentalsConfig >>= Just . Data.Aeson.toJSON|E
     fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Just . Data.Aeson.toJSON|E
@@ -729,6 +745,7 @@ RiderConfig:
     nearByDriverRingBucketCfg: "json"
     studentPassVerifyConfig: "json"
     passExtraConfig: "json"
+    corporateShuttleConfig: "json"
     sharedCabConfig: "json"
     fareCacheRentalsConfig : "json"
     fareCacheInterCitySearchLocations : "json"

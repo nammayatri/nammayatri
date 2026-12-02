@@ -2201,7 +2201,8 @@ postMerchantSchedulerTrigger merchantShortId opCity req = do
           createJobIn @_ @'IssueSharedCabPassTickets (Just merchant.id) (Just merchantOpCity.id) diffTimeS jobData
           pure Success
         Just Common.FinaliseShuttleSessionsTrigger -> do
-          -- jobData: the cutoffs as JSON, e.g. {"morningCutoff":"21:00:00","eveningCutoff":"14:00:00","intervalSeconds":300}; else the defaults
+          -- jobData: the run interval as JSON, e.g. {"intervalSeconds":300}; else the default. When each session's plan is fixed
+          -- comes from the city's rider_config.corporateShuttleConfig
           let jobData =
                 FinaliseShuttleSessionsJobData
                   { merchantId = merchant.id,

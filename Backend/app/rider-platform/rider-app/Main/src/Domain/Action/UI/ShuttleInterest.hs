@@ -4,11 +4,17 @@ module Domain.Action.UI.ShuttleInterest
     getShuttleEligibility,
     postShuttleTripCancel,
     getShuttleTrip,
+    getShuttleTripsUpcoming,
+    getShuttleTripRescheduleOptions,
+    postShuttleTripReschedule,
     getShuttleStops,
     getShuttleCommute,
     postShuttleCommute,
     postShuttleSubscribe,
     getShuttleSubscription,
+    postShuttleInterestPause,
+    postShuttleInterestResume,
+    getShuttleBanner,
   )
 where
 
@@ -20,12 +26,14 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Data.Time (Day, addDays)
 import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
+import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.PassOrganization as DPassOrganization
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
+import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.ShuttleInterest as DShuttleInterest
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import qualified Environment
@@ -34,7 +42,9 @@ import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.CorporateMembership as SCorporate
+import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import qualified SharedLogic.CorporateShuttle.RoutePlanner as RP
+import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
 import qualified SharedLogic.External.Nandi.Flow as NandiFlow
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.SharedCabPass as SharedCabPass
@@ -44,7 +54,6 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PurchasedPass as QPurchasedPass
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 import qualified Storage.Queries.ShuttleInterest as QShuttleInterest
-import qualified Storage.Queries.ShuttleTrip as QShuttleTrip
 import Tools.Error
 import qualified Tools.Maps as Maps
 import qualified Tools.MultiModal as MM
@@ -84,6 +93,9 @@ postShuttleInterest (mbPersonId, _) req = do
             DShuttleInterest.pickupTime = if needsPickupTime req.tripType then req.pickupTime else Nothing,
             DShuttleInterest.dropTime = if needsDropTime req.tripType then req.dropTime else Nothing,
             DShuttleInterest.daysOfWeek = nub req.daysOfWeek,
+            -- editing the form keeps a pause; it ends only by resuming
+            DShuttleInterest.pausedFrom = mbExisting >>= (.pausedFrom),
+            DShuttleInterest.pausedUntil = mbExisting >>= (.pausedUntil),
             DShuttleInterest.merchantId = person.merchantId,
             DShuttleInterest.merchantOperatingCityId = person.merchantOperatingCityId,
             DShuttleInterest.createdAt = maybe now (.createdAt) mbExisting,
@@ -120,6 +132,8 @@ mkInterestDetails i =
       API.pickupTime = i.pickupTime,
       API.dropTime = i.dropTime,
       API.daysOfWeek = i.daysOfWeek,
+      API.pausedFrom = i.pausedFrom,
+      API.pausedUntil = i.pausedUntil,
       API.submittedAt = i.createdAt,
       API.updatedAt = i.updatedAt
     }
@@ -203,25 +217,79 @@ postShuttleTripCancel (mbPersonId, _) req = do
   DShuttleSession.cancelTrip person req.serviceDate req.session req.cancel
   pure Success
 
--- | The employee's trip on a date and session: cancelled or not, and once planned its stop, route and trip (to track
--- the shuttle) and ticket.
+-- | The employee's trip on a date and session: cancelled or not; once its plan is fixed, its stop, route, trip and times,
+-- whether it can still be cancelled or rescheduled, and (from driverDetailsBeforeSec before boarding) the driver and
+-- vehicle from its ticket booking.
 getShuttleTrip :: (Maybe (Id DP.Person), Id DM.Merchant) -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow API.ShuttleTripResp
 getShuttleTrip (mbPersonId, _) serviceDate session = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  trip <- QShuttleTrip.findByPersonIdAndServiceDateAndSession personId serviceDate session
-  finalised <- DShuttleSession.isFinalised person.merchantOperatingCityId serviceDate session
+  mkTripResp serviceDate session <$> DShuttleSession.riderTripView person serviceDate session
+
+-- | The caller's rides to show now, like scheduled rides: from showRideBeforeSec before boarding until the shuttle arrives.
+getShuttleTripsUpcoming :: (Maybe (Id DP.Person), Id DM.Merchant) -> Environment.Flow API.ShuttleUpcomingTripsResp
+getShuttleTripsUpcoming (mbPersonId, _) = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  rides <- DShuttleSession.upcomingRides person
+  pure API.ShuttleUpcomingTripsResp {trips = [mkTripResp date session view | (date, session, view) <- rides]}
+
+-- | The other times the caller can move their trip of a date and session to: the same stop, a free seat.
+getShuttleTripRescheduleOptions :: (Maybe (Id DP.Person), Id DM.Merchant) -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow API.ShuttleRescheduleOptionsResp
+getShuttleTripRescheduleOptions (mbPersonId, _) serviceDate session = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  options <- DShuttleSession.rescheduleOptions person serviceDate session
   pure
-    API.ShuttleTripResp
-      { serviceDate,
-        session,
-        status = (.status) <$> trip,
-        finalised,
-        stopCode = trip >>= (.stopCode),
-        routeId = trip >>= (.routeId),
-        tripId = trip >>= (.tripId),
-        ticketId = trip >>= (.ticketId)
+    API.ShuttleRescheduleOptionsResp
+      { options =
+          [ API.ShuttleRescheduleOption
+              { routeId = o.optionRouteId,
+                tripId = o.optionTripId,
+                boardingTime = o.optionBoardingAt,
+                arrivalTime = o.optionArrivalAt,
+                freeSeats = o.optionFreeSeats
+              }
+            | o <- options
+          ]
       }
+
+-- | Move the caller's trip onto one of those times, while its change window is open.
+postShuttleTripReschedule :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.ShuttleTripRescheduleReq -> Environment.Flow APISuccess
+postShuttleTripReschedule (mbPersonId, _) req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  DShuttleSession.rescheduleTrip person req.serviceDate req.session req.tripId
+  pure Success
+
+mkTripResp :: Day -> DShuttleTrip.ShuttleSession -> DShuttleSession.RiderTripView -> API.ShuttleTripResp
+mkTripResp serviceDate session view =
+  API.ShuttleTripResp
+    { serviceDate,
+      session,
+      status = (.status) <$> trip,
+      finalised = view.viewFinalised,
+      stopCode = trip >>= (.stopCode),
+      stopName = (.name) . (.legStop) <$> view.viewLeg,
+      routeId = trip >>= (.routeId),
+      tripId = trip >>= (.tripId),
+      ticketId = trip >>= (.ticketId),
+      boardingTime = (.boardingAt) <$> view.viewLeg,
+      arrivalTime = (.arrivalAt) <$> view.viewLeg,
+      showRide = view.viewShowRide,
+      changeWindowClosesAt = view.viewChangeClosesAt,
+      canCancel = view.viewCanCancel,
+      canUndoCancel = view.viewCanUndoCancel,
+      canReschedule = view.viewCanReschedule,
+      driverDetailsFrom = view.viewDriverDetailsFrom,
+      driverName = booking >>= (.driverName),
+      driverMobileNumber = booking >>= (.driverMobileNumber),
+      vehicleNumber = booking >>= (.vehicleNumber)
+    }
+  where
+    trip = view.viewTrip
+    booking :: Maybe DFRFSTicketBooking.FRFSTicketBooking
+    booking = view.viewBooking
 
 -- | The company's stops as GIMS serves them: every stop on the company's routes (CORP-<ORG>-...) in the city's corporate
 -- feed. The one nearest the company's office is the office stop; the rest are pickups, nearest the employee's home first.
@@ -392,3 +460,56 @@ mkSubscription t =
       endDate = t.endDate,
       status = show t.status
     }
+
+-- | Pause the shuttle from a date, through untilDate or (without one) until the rider resumes: they are left out of every
+-- session not yet planned on those dates. Their trips already planned on them are cancelled while each one's change
+-- window is open; the others stay booked, and the answer says how many of each.
+postShuttleInterestPause :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.ShuttlePauseReq -> Environment.Flow API.ShuttlePauseResp
+postShuttleInterestPause (mbPersonId, _) req = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  interest <- QShuttleInterest.findByPrimaryKey personId >>= fromMaybeM (InvalidRequest "Fill the shuttle interest form first")
+  timeDiff <- SharedCabPass.cityTimeDiff person.merchantOperatingCityId
+  now <- getCurrentTime
+  when (req.fromDate < Rules.localDay timeDiff now) $ throwError $ InvalidRequest "A pause cannot start in the past"
+  whenJust req.untilDate $ \untilDate -> when (untilDate < req.fromDate) $ throwError $ InvalidRequest "A pause cannot end before it starts"
+  QShuttleInterest.updateByPrimaryKey interest {DShuttleInterest.pausedFrom = Just req.fromDate, DShuttleInterest.pausedUntil = req.untilDate, DShuttleInterest.updatedAt = now}
+  (tripsCancelled, tripsKept) <- DShuttleSession.cancelTripsInPause person req.fromDate req.untilDate
+  pure API.ShuttlePauseResp {tripsCancelled, tripsKept}
+
+-- | End the pause: the rider is planned again from the next session whose plan is not fixed yet. Trips the pause
+-- cancelled stay cancelled; each can be taken back on its ride card while its window is open and a seat is free.
+postShuttleInterestResume :: (Maybe (Id DP.Person), Id DM.Merchant) -> Environment.Flow APISuccess
+postShuttleInterestResume (mbPersonId, _) = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  interest <- QShuttleInterest.findByPrimaryKey personId >>= fromMaybeM (InvalidRequest "Fill the shuttle interest form first")
+  now <- getCurrentTime
+  QShuttleInterest.updateByPrimaryKey interest {DShuttleInterest.pausedFrom = Nothing, DShuttleInterest.pausedUntil = Nothing, DShuttleInterest.updatedAt = now}
+  pure Success
+
+-- | The home screen's corporate shuttle banner, for the riders the city's corporateShuttleConfig targets (bannerEnabled;
+-- employees of bannerCompanyIds, or of any onboarded company; riders without a verified work email only with
+-- bannerForUnverifiedRiders). It asks a targeted rider for the next step: verify their work email, fill the interest
+-- form, or resume a paused shuttle. Hidden in a city without the corporate shuttle, and for a rider with nothing to do.
+getShuttleBanner :: (Maybe (Id DP.Person), Id DM.Merchant) -> Environment.Flow API.ShuttleBannerResp
+getShuttleBanner (mbPersonId, _) = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  action <-
+    SShuttleConfig.findShuttleConfig person.merchantOperatingCityId >>= \case
+      Just (cfg :: DRC.CorporateShuttleConfig) | cfg.bannerEnabled -> do
+        mbCompany <- fmap fst <$> SCorporate.findCorporateOrg person
+        mbInterest <- QShuttleInterest.findByPrimaryKey personId
+        timeDiff <- SharedCabPass.cityTimeDiff person.merchantOperatingCityId
+        today <- Rules.localDay timeDiff <$> getCurrentTime
+        let targeted company = maybe True (company.id.getId `elem`) cfg.bannerCompanyIds
+            verified = person.businessProfileVerified == Just True
+        pure $ case (mbCompany, mbInterest) of
+          (Just company, _) | not (targeted company) -> Nothing
+          (Just _, Nothing) -> Just API.FILL_INTEREST
+          (Just _, Just interest) | TripRules.pausedOn today interest -> Just API.RESUME
+          (Just _, Just _) -> Nothing
+          (Nothing, _) | not verified && cfg.bannerForUnverifiedRiders -> Just API.VERIFY_WORK_EMAIL
+          (Nothing, _) -> Nothing
+      _ -> pure Nothing
+  pure API.ShuttleBannerResp {showBanner = isJust action, action}

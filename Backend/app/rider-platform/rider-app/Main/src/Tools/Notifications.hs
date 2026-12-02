@@ -2672,3 +2672,55 @@ notifyShuttleBookingConfirmed personId bookingId = do
           let riderName = fromMaybe "Rider" person.firstName
           sendWhatsAppTemplateIfOptedIn person DMM.WHATSAPP_SHUTTLE_BOOKING_CONFIRMED [Just riderName, Just origin, Just destination, Just departure]
           pure True
+
+-- | What the app gets with the corporate shuttle's trip-planned push: it tells this push apart by notificationKey and
+-- opens the ride card for the date and session.
+data ShuttleTripPlannedData = ShuttleTripPlannedData
+  { notificationKey :: Text,
+    serviceDate :: Day,
+    session :: Text,
+    tripId :: Text,
+    stopName :: Text,
+    boardingTime :: UTCTime
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | The corporate shuttle's daily trip details: sent to each rider once their session's plan is fixed
+-- (showRideBeforeSec before its first departure), with the stop they board at and when.
+notifyShuttleTripPlanned ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  Day ->
+  Text ->
+  Text ->
+  Text ->
+  UTCTime ->
+  m ()
+notifyShuttleTripPlanned person serviceDate session tripId stopName boardingAt = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist merchantOperatingCityId.getId)
+  let boardingTime = showLocalTime riderConfig.timeDiffFromUtc boardingAt
+      payload = ShuttleTripPlannedData {notificationKey = "SHUTTLE_TRIP_PLANNED", serviceDate, session, tripId, stopName, boardingTime = boardingAt}
+  (title, body) <-
+    buildMerchantPNContentWithFallback
+      merchantOperatingCityId
+      person.language
+      RiderPush_Shuttle_TripPlanned
+      [("stopName", stopName), ("boardingTime", boardingTime)]
+      ("Your shuttle is planned", unwords ["Board at", stopName, "on", boardingTime <> "."])
+  let notificationData =
+        Notification.NotificationReq
+          { category = Notification.PASS_RELATED,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product person.id.getId payload,
+            body = body,
+            title = title,
+            dynamicParams = payload,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = Nothing,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing
