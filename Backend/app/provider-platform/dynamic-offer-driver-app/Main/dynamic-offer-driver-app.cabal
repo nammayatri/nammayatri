@@ -91,6 +91,7 @@ library
       API.Internal.Ride
       API.Internal.RideFeedback
       API.Internal.RiderConsent
+      API.Internal.RideRun
       API.Internal.SearchTryPoolStats
       API.Internal.SendEmailOTP
       API.Internal.SendSMS
@@ -368,6 +369,7 @@ library
       Domain.Action.Internal.Ride
       Domain.Action.Internal.RideFeedback
       Domain.Action.Internal.RiderConsent
+      Domain.Action.Internal.RideRun
       Domain.Action.Internal.SearchTryPoolStats
       Domain.Action.Internal.SendEmailOTP
       Domain.Action.Internal.SendSMS

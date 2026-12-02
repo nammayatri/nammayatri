@@ -41,6 +41,7 @@ import qualified API.Internal.ReportACIssue as ReportACIssue
 import qualified API.Internal.ReportIssue as ReportIssue
 import qualified API.Internal.Ride as Ride
 import qualified API.Internal.RideFeedback as RideFeedback
+import qualified API.Internal.RideRun as RideRun
 import qualified API.Internal.RiderConsent as RiderConsent
 import qualified API.Internal.SearchTryPoolStats as SearchTryPoolStats
 import qualified API.Internal.SendEmailOTP as SendEmailOTP
@@ -73,6 +74,7 @@ type API =
            :<|> CustomerCancellationDues.API
            :<|> DriverInactiveFCM.API
            :<|> CallCustomerFCM.API
+           :<|> RideRun.API
            :<|> Cac.API
            :<|> FavouriteDrivers.API
            :<|> RiderConsent.API
@@ -132,6 +134,7 @@ handler =
     :<|> CustomerCancellationDues.handler
     :<|> DriverInactiveFCM.handler
     :<|> CallCustomerFCM.handler
+    :<|> RideRun.handler
     :<|> Cac.handler
     :<|> FavouriteDrivers.handler
     :<|> RiderConsent.handler

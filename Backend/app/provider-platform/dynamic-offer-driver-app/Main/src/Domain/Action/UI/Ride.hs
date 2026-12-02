@@ -49,6 +49,7 @@ import qualified Data.Text as T hiding (count, map)
 import qualified Data.Text as Text
 import Data.Time (Day)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import qualified Domain.Action.Internal.RideRun as RideRunInternal
 import qualified Domain.Action.Internal.ViolationDetection as VID
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.RideDetails as RD
@@ -301,6 +302,7 @@ buildDriverRideResItem fetchSharedRunPassengers driverId driverInfo driverLangua
       else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
   RideCommon.mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTC.showRoutePerRequest) (bookingCityConfig >>= DTC.enableManualArrival)
     >>= RideCommon.withSharedRunPassengers fetchSharedRunPassengers ride booking
+    >>= RideCommon.withRideRunPassengers fetchSharedRunPassengers ride booking
 
 arrivedAtPickup :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, HasShortDurationRetryCfg r c, HasFlowEnv m r '["nwAddress" ::: BaseUrl], HasHttpClientOptions r c, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], HasFlowEnv m r '["ondcTokenHashMap" ::: HM.HashMap KeyConfig TokenConfig], HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl], Hedis.HedisLTSFlowEnv r, Alloc.SchedulerJobFlow r) => Id DRide.Ride -> ArrivedAtPickupReq -> m APISuccess
 arrivedAtPickup rideId req = do
@@ -634,8 +636,10 @@ bookedStopAction rideId pt stopLocId action = do
             void $ stopAction rideId pt stopLocId DEPART
       pure Success
   where
-    isValidStopArrivedAction stopLM =
-      all (\stopInfo -> stopInfo.stopOrder < stopLM.order && isJust stopInfo.waitingTimeEnd && isJust stopInfo.stopEndLatLng)
+    -- a stop skipped because a shared-run passenger left may lie ahead of the one being reached; it never blocks it
+    isValidStopArrivedAction stopLM stopsInfo' =
+      not (any (\stopInfo -> stopInfo.stopLocId == stopLM.locationId) stopsInfo')
+        && all (\stopInfo -> RideRunInternal.isSkippedStop stopInfo || (stopInfo.stopOrder < stopLM.order && isJust stopInfo.waitingTimeEnd && isJust stopInfo.stopEndLatLng)) stopsInfo'
     -- isValidStopDepartedAction stopsInfo = do
     --   let stopInfo = find (\stop -> stop.stopLocId == stopLocId) stopsInfo
     --   isJust stopInfo

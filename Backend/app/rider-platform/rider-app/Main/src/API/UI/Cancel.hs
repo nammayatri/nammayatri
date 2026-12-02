@@ -43,6 +43,8 @@ import Kernel.Utils.Common
 import Servant
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.Cancel as SharedCancel
+import qualified SharedLogic.RideRun as RideRunCore
+import qualified SharedLogic.RideRun.Flow as RideRun
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.Queries.Booking as QRB
@@ -95,21 +97,29 @@ softCancel ::
 softCancel bookingId (personId, merchantId) mbLanguage =
   withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ do
     booking <- QBookingLite.findByIdLite bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
-    dCancelRes <- DCancel.softCancel booking (personId, merchantId)
-    cancelBecknReq <- ACL.buildCancelReqV2 dCancelRes Nothing
-    void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl cancelBecknReq
-    -- Our provider delivers on_cancel before acking cancel, so its quote is already saved under this message id
-    messageId <- BecknUtils.getMessageIdText cancelBecknReq.cancelReqContext
-    mbQuote <- DOnCancel.getSoftCancelQuote messageId
-    cancellationReasons <- DCancellationReasons.getCancellationReasonsForBooking booking mbLanguage
-    return $
-      DCancel.SoftCancelRes
-        { result = "Success",
-          cancellationReasons,
-          cancellationFee = mbQuote >>= (.cancellationFee),
-          cancellationFeeImmediateCapture = mbQuote >>= (.cancellationFeeImmediateCapture),
-          isQuoteAvailable = Just (isJust mbQuote)
-        }
+    fullBooking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+    isRunPassenger <- RideRunCore.isPassengerBooking fullBooking
+    if isRunPassenger
+      then do
+        -- a passenger of a shared run leaves locally: nothing goes to the BPP, so there is no fee quote
+        cancellationReasons <- DCancellationReasons.getCancellationReasonsForBooking booking mbLanguage
+        pure DCancel.SoftCancelRes {result = "Success", cancellationReasons, cancellationFee = Nothing, cancellationFeeImmediateCapture = Nothing, isQuoteAvailable = Just False}
+      else do
+        dCancelRes <- DCancel.softCancel booking (personId, merchantId)
+        cancelBecknReq <- ACL.buildCancelReqV2 dCancelRes Nothing
+        void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl cancelBecknReq
+        -- Our provider delivers on_cancel before acking cancel, so its quote is already saved under this message id
+        messageId <- BecknUtils.getMessageIdText cancelBecknReq.cancelReqContext
+        mbQuote <- DOnCancel.getSoftCancelQuote messageId
+        cancellationReasons <- DCancellationReasons.getCancellationReasonsForBooking booking mbLanguage
+        return $
+          DCancel.SoftCancelRes
+            { result = "Success",
+              cancellationReasons,
+              cancellationFee = mbQuote >>= (.cancellationFee),
+              cancellationFeeImmediateCapture = mbQuote >>= (.cancellationFeeImmediateCapture),
+              isQuoteAvailable = Just (isJust mbQuote)
+            }
 
 getCancellationDuesDetails ::
   (Id Person.Person, Id Merchant.Merchant) ->
@@ -135,7 +145,12 @@ cancel bookingId (personId, merchantId) req =
         void $ SharedCancel.cancelSearchUtil (personId, merchantId) silentCtx.estimateId
         return Success
       _ -> do
-        mRide <- B.runInReplica $ QR.findActiveByRBId booking.id
-        dCancelRes <- DCancel.cancel booking mRide req SBCR.ByUser
-        void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate
+        isRunPassenger <- RideRunCore.isPassengerBooking booking
+        if isRunPassenger
+          then -- a Beckn cancel would carry the anchor's BPP booking and cancel the run for everyone
+            RideRun.passengerLeave booking SBCR.ByUser
+          else do
+            mRide <- B.runInReplica $ QR.findActiveByRBId booking.id
+            dCancelRes <- DCancel.cancel booking mRide req SBCR.ByUser
+            void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate
         return Success

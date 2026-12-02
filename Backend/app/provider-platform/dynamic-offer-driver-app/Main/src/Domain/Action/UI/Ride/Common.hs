@@ -21,6 +21,7 @@ module Domain.Action.UI.Ride.Common
     mkDriverRideRes,
     translatedTierName,
     withSharedRunPassengers,
+    withRideRunPassengers,
     CallingNumberType (..),
     CallingNumberAPIEntity (..),
     ResolvedCalling (..),
@@ -318,10 +319,12 @@ data DriverRideRes = DriverRideRes
     enableManualArrival :: Maybe Bool,
     routeCode :: Maybe Text,
     sharedRunPassengers :: Maybe [CallBAPInternal.SharedRunPassenger],
+    -- a shared ride-hailing run: the passengers on this ride (filled for the active ride only, read live from the BAP)
+    rideRunPassengers :: Maybe [CallBAPInternal.RideRunPassenger],
+    isSharedRun :: Maybe Bool,
     invoiceId ::
       Maybe Text, -- finance invoice id (booking.financeInvoiceId); the client fetches the PDF on demand via /finance/invoice/pdf (kept out of the hot list path — no per-row presign)
-    tripId :: Maybe Text,
-    routeCode :: Maybe Text
+    tripId :: Maybe Text
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -1025,7 +1028,10 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         showRoutePerRequest,
         enableManualArrival,
         routeCode = ride.routeCode,
+        tripId = ride.tripId,
         sharedRunPassengers = Nothing,
+        rideRunPassengers = Nothing,
+        isSharedRun = Nothing,
         invoiceId = mbInvoiceId
       }
 
@@ -1058,6 +1064,27 @@ fetchSharedRunPassengers runRideId = do
     Right passengers -> pure passengers
     Left err -> do
       logError $ "Shared-run passengers failed for ride " <> runRideId.getId <> ": " <> T.pack (show err)
+      pure []
+
+-- | A shared ride-hailing run is an ordinary ride with stops whose passengers live on the BAP; no column marks it, so
+-- only an active ride with stops asks the BAP (normal rides with stops get an empty list back and stay unmarked).
+withRideRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes -> Flow DriverRideRes
+withRideRunPassengers fetch ride booking res
+  | fetch && not (DTC.isSharedRouteTrip booking.tripCategory) && not (null booking.stops) && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
+    passengers <- fetchRideRunPassengers ride.id
+    pure $
+      if null passengers
+        then res
+        else res {rideRunPassengers = Just passengers, isSharedRun = Just True}
+  | otherwise = pure res
+
+fetchRideRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.RideRunPassenger]
+fetchRideRunPassengers rideId = do
+  bap <- asks (.appBackendBapInternal)
+  withTryCatch "rideRunPassengers" (IM.withInMemCache ["RideRunPassengers", rideId.getId] 3 $ CallBAPInternal.getRideRunPassengers bap.apiKey bap.url rideId.getId) >>= \case
+    Right passengers -> pure passengers
+    Left err -> do
+      logError $ "Ride run passengers failed for ride " <> rideId.getId <> ": " <> T.pack (show err)
       pure []
 
 -- calculateLocations moved from UI.Ride

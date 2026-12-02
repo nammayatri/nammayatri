@@ -568,7 +568,7 @@ rideAssignedReqHandler req = do
         _ | req.isScheduledRideActivated -> DRide.NEW
         Just merchant | (maybe True not booking.isMultimodalSearch) && diffUTCTime booking.startTime now > merchant.scheduleRideBufferTime -> DRide.UPCOMING
         _ -> DRide.NEW
-  mbRide <- QRide.findByBPPRideId bppRideId
+  mbRide <- QRide.findAnchorByBPPRideId bppRideId
   case mbRide of
     Just ride -> do
       QERIDE.updateStatus ride.id rideStatus

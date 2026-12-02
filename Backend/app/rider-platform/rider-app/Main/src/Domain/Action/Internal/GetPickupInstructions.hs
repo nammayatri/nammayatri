@@ -47,7 +47,7 @@ getPickupInstructions bppRideId apiKey = do
   logInfo $ "GetPickupInstructions: Processing request for bppRideId: " <> bppRideId.getId
 
   -- Find the ride by BPP ride ID
-  ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideNotFound bppRideId.getId)
+  ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideNotFound bppRideId.getId)
   logInfo $ "GetPickupInstructions: Found ride with bookingId: " <> ride.bookingId.getId
 
   -- Find the booking to get personId

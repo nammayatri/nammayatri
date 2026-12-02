@@ -57,6 +57,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import SharedLogic.Person as SLP
+import qualified SharedLogic.RideRun as RideRun
 import qualified SharedLogic.Scheduler.Jobs.SafetyCSAlert as SIVR
 import qualified Slack.Flow as Slack
 import Storage.Beam.IssueManagement ()
@@ -133,7 +134,8 @@ feedback request personId = do
   booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
   merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
-  bppBookingId <- booking.bppBookingId & fromMaybeM (BookingFieldNotPresent "bppBookingId")
+  -- a passenger of a shared run rates through the anchor's BPP booking
+  bppBookingId <- RideRun.resolveBppBookingId booking
   let bppRideId = ride.bppRideId
   badgeMetadata <- case request.feedbackAnswers of
     Just feedbackAnswers

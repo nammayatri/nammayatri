@@ -1,0 +1,72 @@
+imports:
+  Booking: Domain.Types.Booking
+  RideStatus: Domain.Types.RideStatus
+  BookingStatus: Domain.Types.BookingStatus
+  APISuccess: Kernel.Types.APISuccess
+
+module: RideRunInternal
+
+# A shared ride-hailing run: one BPP ride carrying several passengers. The anchor booking (an ops account) holds the BPP
+# booking id; each passenger gets their own booking + ride on the same BPP ride. Internal only (token = internal API key).
+types:
+  RideRunPoint:
+    lat: Double
+    lon: Double
+    address: "!Text"
+
+  AttachRunPassenger:
+    personId: "!Text"
+    pickup: RideRunPoint
+    drop: RideRunPoint
+
+  AttachRunPassengersReq:
+    passengers: "[AttachRunPassenger]"
+
+  AttachRunPassengersRes:
+    bookingIds: "[!Text]"
+    bppRideId: "!Text"
+
+  RideRunPassenger:
+    bookingId: "!Text"
+    rideId: "!Text"
+    personId: "!Text"
+    name: "!Text"
+    bookingStatus: BookingStatus
+    rideStatus: RideStatus
+    pickupLat: Double
+    pickupLon: Double
+    pickupAddress: "!Text"
+    dropLat: Double
+    dropLon: Double
+    dropAddress: "!Text"
+
+apis:
+  - POST:
+      endpoint: /rideRun/{anchorBookingId}/attachPassengers
+      auth: NoAuth
+      headers:
+        token: Text
+      params:
+        anchorBookingId: Id Booking
+      request:
+        type: AttachRunPassengersReq
+      response:
+        type: AttachRunPassengersRes
+  - GET:
+      endpoint: /rideRun/{bppRideId}/passengers
+      auth: NoAuth
+      headers:
+        token: Text
+      params:
+        bppRideId: Text
+      response:
+        type: "[RideRunPassenger]"
+  - POST:
+      endpoint: /rideRun/passenger/{bookingId}/leave
+      auth: NoAuth
+      headers:
+        token: Text
+      params:
+        bookingId: Id Booking
+      response:
+        type: APISuccess

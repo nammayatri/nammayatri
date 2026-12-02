@@ -49,6 +49,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
+import qualified SharedLogic.RideRun.Flow as RideRun
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Ride as QRide
@@ -103,6 +104,8 @@ onCancel ValidatedBookingCancelledReq {..} = do
     void . withTryCatch "onCancel:reconcileDeposit" $ DPaymentAction.reconcileDepositPayment True booking
   abandonedPayScreen <- BookingDeposit.isUnpaidDepositAbandon booking castedCancellationSource
   Common.cancellationTransaction booking mbRide castedCancellationSource mbFaultParty cancellationReasonCode cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge (resolveBapCollectsFee riderConfig collectionMode) cancellationSettlement
+  -- a shared ride-hailing run: the anchor's cancel is the run's cancel, so its passengers are cancelled too
+  whenJust mbRide $ \ride -> RideRun.safely "onCancel" $ RideRun.onRunCancelled ride.bppRideId castedCancellationSource
   -- rider push for the cancellation consequence, keyed by the matrix row's notification key
   unless abandonedPayScreen $
     whenJust customerCancellationNotificationKey $ \pnKey ->

@@ -143,6 +143,52 @@ stopEvents apiKey internalUrl request = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (stopEventsClient (Just apiKey) request) "StopEvents" stopEventsApi
 
+-- | A passenger of a shared ride-hailing run, as the rider platform knows them (see the rider app's RideRunInternal).
+-- The driver platform keeps no copy: it reads them live for the driver's ride screen.
+data RideRunPassenger = RideRunPassenger
+  { bookingId :: Text,
+    rideId :: Text,
+    personId :: Text,
+    name :: Text,
+    bookingStatus :: Text,
+    rideStatus :: Text,
+    pickupLat :: Double,
+    pickupLon :: Double,
+    pickupAddress :: Text,
+    dropLat :: Double,
+    dropLon :: Double,
+    dropAddress :: Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+type RideRunPassengersAPI =
+  "internal"
+    :> "rideRun"
+    :> Capture "bppRideId" Text
+    :> "passengers"
+    :> Header "token" Text
+    :> Get '[JSON] [RideRunPassenger]
+
+rideRunPassengersClient :: Text -> Maybe Text -> EulerClient [RideRunPassenger]
+rideRunPassengersClient = client (Proxy @RideRunPassengersAPI)
+
+rideRunPassengersApi :: Proxy RideRunPassengersAPI
+rideRunPassengersApi = Proxy
+
+getRideRunPassengers ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  m [RideRunPassenger]
+getRideRunPassengers apiKey internalUrl bppRideId = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunPassengersClient bppRideId (Just apiKey)) "GetRideRunPassengers" rideRunPassengersApi
+
 data SharedRunPassenger = SharedRunPassenger
   { ticketBookingId :: Text,
     firstName :: Text,

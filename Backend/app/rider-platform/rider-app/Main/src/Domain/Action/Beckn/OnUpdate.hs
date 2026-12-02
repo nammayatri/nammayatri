@@ -128,6 +128,7 @@ import SharedLogic.JobScheduler
 import qualified SharedLogic.LocationMapping as SLM
 import SharedLogic.Payment as SPayment
 import qualified SharedLogic.Person as SLP
+import qualified SharedLogic.RideRun.Flow as RideRun
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import qualified Storage.CachedQueries.Merchant as QCM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
@@ -585,10 +586,16 @@ onUpdate ::
 onUpdate = \case
   OUValidatedScheduledRideAssignedReq req -> Common.rideAssignedReqHandler req
   OUValidatedRideAssignedReq req -> Common.rideAssignedReqHandler req
-  OUValidatedRideStartedReq req -> Common.rideStartedReqHandler req
-  OUValidatedRideCompletedReq req -> Common.rideCompletedReqHandler req
+  OUValidatedRideStartedReq req -> do
+    Common.rideStartedReqHandler req
+    RideRun.safely "started" $ RideRun.onRunStarted req.ride.bppRideId
+  OUValidatedRideCompletedReq req -> do
+    Common.rideCompletedReqHandler req
+    RideRun.safely "completed" $ RideRun.onRunCompleted req.ride.bppRideId
   OUValidatedFarePaidReq req -> Common.farePaidReqHandler req
-  OUValidatedBookingCancelledReq req -> Common.bookingCancelledReqHandler req
+  OUValidatedBookingCancelledReq req -> do
+    Common.bookingCancelledReqHandler req
+    whenJust req.mbRide $ \ride -> RideRun.safely "cancelled" $ RideRun.onRunCancelled ride.bppRideId req.cancellationSource
   OUValidatedBookingReallocationReq ValidatedBookingReallocationReq {..} -> do
     now <- getCurrentTime
     mbRide <- QRide.findActiveByRBId booking.id
@@ -602,8 +609,12 @@ onUpdate = \case
     SharedCancel.releaseCancellationLock booking.transactionId
     void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
     Notify.notifyOnBookingReallocated booking
-  OUValidatedDriverArrivedReq req -> Common.driverArrivedReqHandler req
-  OUValidatedNewMessageReq ValidatedNewMessageReq {..} -> Notify.notifyOnNewMessage booking message
+  OUValidatedDriverArrivedReq req -> do
+    Common.driverArrivedReqHandler req
+    RideRun.safely "driver arrived" $ RideRun.onRunDriverArrivedAtPickup req.ride.bppRideId DRide.DRIVER_REACHED
+  OUValidatedNewMessageReq ValidatedNewMessageReq {..} -> do
+    Notify.notifyOnNewMessage booking message
+    RideRun.safely "new message" $ RideRun.onRunNewMessage ride.bppRideId message
   OUValidatedEstimateRepetitionReq ValidatedEstimateRepetitionReq {..} -> do
     when (cancellationSource /= DBCR.ByUser) $ do
       -- in case cancellation is by user, we don't need to create a new booking cancellation reason as already created in the previous step
@@ -717,6 +728,7 @@ onUpdate = \case
       logDebug $ "Exotel Safety alert scheduleAfter : " <> show scheduleAfter
       createJobIn @_ @'SafetyIVR (Just booking.merchantId) (Just merchantOperatingCityId) scheduleAfter (safetyIvrJobData :: SafetyIVRJobData)
     Notify.notifySafetyAlert booking code
+    RideRun.safely "safety alert" $ RideRun.onRunSafetyAlert ride.bppRideId code
   OUValidatedStopArrivedReq ValidatedStopArrivedReq {..} -> do
     QRB.updateStop booking Nothing Nothing
     Notify.notifyOnStopReached booking ride
@@ -786,6 +798,7 @@ onUpdate = \case
     unless (isJust ride.driverArrivalTime) $ do
       QPFS.clearCache booking.riderId
       Common.updateAndNotifyDriverArrivalStatus booking ride DRide.DRIVER_REACHED
+      RideRun.safely "near pickup" $ RideRun.onRunDriverArrivedAtPickup ride.bppRideId DRide.DRIVER_REACHED
   OUValidatedRideFareUpdatedReq ValidatedRideFareUpdatedReq {..} ->
     -- Two guards keep the final fare authoritative and the snapshot monotonic:
     --   * only an in-progress ride: a RIDE_FARE_UPDATED that arrives after RIDE_ENDED must not show a
@@ -911,7 +924,7 @@ validateRequest = \case
     unless (ride.status == DRide.INPROGRESS) $ throwError (BookingInvalidStatus "$ show booking.status")
     return $ OUValidatedSafetyAlertReq ValidatedSafetyAlertReq {..}
   OUStopArrivedReq StopArrivedReq {..} -> do
-    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
+    ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
     booking <- runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> ride.bookingId.getId)
     unless (ride.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus ("This ride-(" <> ride.id.getId <> ") is not in progress")
     case booking.bookingDetails of
@@ -928,7 +941,7 @@ validateRequest = \case
         unless (isJust stopLocation) $ throwError (InvalidRequest $ "Can't find stop to be reached for bpp ride " <> bppRideId.getId)
         return $ OUValidatedStopArrivedReq ValidatedStopArrivedReq {..}
   OUStopsUpdatedReq StopsUpdatedReq {..} -> do
-    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
+    ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
     booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
     unless (ride.status `elem` [DRide.INPROGRESS, DRide.COMPLETED]) $
       throwError $ RideInvalidStatus ("Stops can't be updated for ride " <> ride.id.getId <> " in status " <> show ride.status)
@@ -962,34 +975,34 @@ validateRequest = \case
     ride <- runInReplica $ QRide.findOneByBookingId bookingUpdateReqDetails.bookingId
     return $ OUValidatedEditDestError ValidatedEditDestErrorReq {bookingUpdateReqId = Id messageId, ..}
   OUDestinationReachedReq DestinationReachedReq {..} -> do
-    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
+    ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
     unless (ride.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus "This ride is not in progress"
     booking <- runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> ride.bookingId.getId)
     return $ OUValidatedDestinationReachedReq ValidatedDestinationReachedReq {..}
   OUDriverNearPickupReq DriverNearPickupReq {..} -> do
-    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
+    ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
     unless (ride.status == DRide.NEW) $ throwError $ RideInvalidStatus "This ride has already started"
     booking <- runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> ride.bookingId.getId)
     return $ OUValidatedDriverNearPickupReq ValidatedDriverNearPickupReq {..}
   OURideFareUpdatedReq RideFareUpdatedReq {..} -> do
     -- Status is checked in the handler, not here: a late update for a completed ride is an expected
     -- race (collect payment and end ride back to back), so it is ignored rather than failed.
-    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
+    ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
     booking <- runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> ride.bookingId.getId)
     return $ OUValidatedRideFareUpdatedReq ValidatedRideFareUpdatedReq {..}
   OUReturnTripStartedReq ReturnTripStartedReq {..} -> do
-    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
+    ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
     unless (ride.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus "This ride is not in progress"
     booking <- runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> ride.bookingId.getId)
     return $ OUValidatedReturnTripStartedReq ValidatedReturnTripStartedReq {..}
   OUEstimatedEndTimeRangeReq EstimatedEndTimeRangeReq {..} -> do
-    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
+    ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
     unless (ride.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus "This ride is not in progress"
     booking <- runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> ride.bookingId.getId)
     let estimatedEndTimeRange = DRide.EstimatedEndTimeRange {start = estimatedEndTimeRangeStart, end = estimatedEndTimeRangeEnd}
     return $ OUValidatedEstimatedEndTimeRangeReq ValidatedEstimatedEndTimeRangeReq {..}
   OUParcelImageFileUploadReq ParcelImageFileUploadReq {..} -> do
-    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
+    ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
     unless (ride.status == DRide.NEW) $ throwError $ RideInvalidStatus "This ride is not in progress"
     booking <- runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> ride.bookingId.getId)
     return $ OUValidatedParcelImageFileUploadReq ValidatedParcelImageFileUploadReq {..}

@@ -141,7 +141,7 @@ data DUpdatedRide = DUpdatedRide
 
 buildRideEntity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasFlowEnv m r '["cloudType" ::: Maybe CloudType]) => DB.Booking -> (DRide.Ride -> DRide.Ride) -> DCommon.BookingDetails -> m RideEntity
 buildRideEntity booking updRide newRideInfo = do
-  mbExistingRide <- B.runInReplica $ QRide.findByBPPRideId newRideInfo.bppRideId
+  mbExistingRide <- B.runInReplica $ QRide.findAnchorByBPPRideId newRideInfo.bppRideId
   case mbExistingRide of
     Nothing -> do
       mbMerchant <- CQM.findById booking.merchantId
