@@ -385,10 +385,13 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
       Redis.withWaitAndLockRedis lockKey 5 50000 $ do
         QEstimate.createMany estimates
         QQuote.createMany quotes
+        -- Estimate and quote ids were just made by generateGUID above, so no fare_breakup_info row can
+        -- exist for them yet: create directly instead of upsert (no per-entity lock, no lookup that
+        -- always misses KV and falls through to Postgres). This block already holds estimateBuildLock.
         forM_ (zip estimates preferredEstimatesInfo) $ \(estimate, estimateInfo) ->
-          whenJust estimateInfo.fareBreakups $ \items -> SFareBreakupInfo.upsertFareBreakupInfo estimate.id.getId DFareBreakup.ESTIMATE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+          whenJust estimateInfo.fareBreakups $ \items -> SFareBreakupInfo.createFareBreakupInfoRow estimate.id.getId DFareBreakup.ESTIMATE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
         forM_ (zip quotes preferredQuotesInfo) $ \(quote, quoteInfo) ->
-          whenJust quoteInfo.fareBreakups $ \items -> SFareBreakupInfo.upsertFareBreakupInfo quote.id.getId DFareBreakup.QUOTE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+          whenJust quoteInfo.fareBreakups $ \items -> SFareBreakupInfo.createFareBreakupInfoRow quote.id.getId DFareBreakup.QUOTE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
         -- Same reason as the guard in Domain.Action.UI.Search: a pending booking fee is the
         -- rider's only route back to the pay-fee screen and nothing re-derives it. on_search
         -- fires for every search, including one made while a fee is owed, so clearing
