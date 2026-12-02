@@ -284,7 +284,9 @@ feedback request personId = do
           xyneExternalId = Nothing,
           xyneBotLabel = Just "RIDE_END_FEEDBACK",
           xyneCustomerRating = Just request.rating,
-          xyneAirportType = xyneFields.airportType
+          xyneAirportType = xyneFields.airportType,
+          xyneBookingId = Nothing,
+          xyneScheduledAt = Nothing
         }
 
     generateSlackMessage :: Person.Person -> DRide.Ride -> Maybe Text -> Text -> Int -> Maybe Text -> Flow Text

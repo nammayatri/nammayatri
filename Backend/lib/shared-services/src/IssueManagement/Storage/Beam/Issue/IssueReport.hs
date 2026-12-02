@@ -28,6 +28,7 @@ data IssueReportT f = IssueReportT
     personId :: B.C f Text,
     rideId :: B.C f (Maybe Text),
     ticketBookingId :: B.C f (Maybe Text),
+    rideBookingId :: B.C f (Maybe Text),
     scheduledBookingTransactionId :: B.C f (Maybe Text),
     merchantOperatingCityId :: B.C f (Maybe Text),
     description :: B.C f Text,

@@ -105,6 +105,7 @@ import Domain.Types.TranslationKeys (RiderPushKey (..))
 import Domain.Types.VehicleVariant
 import Environment
 import EulerHS.Prelude (whenNothingM_)
+import qualified IssueManagement.Domain.Action.UI.Issue as IssueAction
 import Kernel.Beam.Functions
 import Kernel.External.Maps.Google.MapsClient.Types as Maps
 import Kernel.External.Types as DLanguage
@@ -129,6 +130,7 @@ import qualified SharedLogic.LocationMapping as SLM
 import SharedLogic.Payment as SPayment
 import qualified SharedLogic.Person as SLP
 import qualified SharedLogic.SilentReallocation as SilentRealloc
+import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.Merchant as QCM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
@@ -696,6 +698,9 @@ onUpdate = \case
     void $ QRide.updateStatus ride.id DRide.CANCELLED
     void $ QPFS.updateStatus booking.riderId flowStatus
     SharedCancel.releaseCancellationLock booking.transactionId
+    when booking.isScheduled $
+      fork "Move scheduled booking issues to the new booking" $
+        IssueAction.moveBookingIssuesOnReallocation (cast booking.riderId) (cast booking.id) (cast bookingId)
     -- Same reasoning as the estimate-repetition branch above.
     fork "quoteRepetition: cancel payment intent and notify customer" $ do
       void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id

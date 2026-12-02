@@ -115,6 +115,20 @@ findAllByPerson (Id personId) mbStatuses mbLimit mbOffset =
 findAllByPersonAndRideId :: BeamFlow m r => Id Person -> Id Ride -> m [IssueReport]
 findAllByPersonAndRideId (Id personId) (Id rideId) = findAllWithOptionsKV [And [Is BeamIR.personId $ Eq personId, Is BeamIR.rideId $ Eq (Just rideId), Is BeamIR.deleted $ Eq False]] (Desc BeamIR.updatedAt) Nothing Nothing
 
+findAllByPersonAndRideBookingId :: BeamFlow m r => Id Person -> Id Booking -> m [IssueReport]
+findAllByPersonAndRideBookingId (Id personId) (Id rideBookingId) = findAllWithOptionsKV [And [Is BeamIR.personId $ Eq personId, Is BeamIR.rideBookingId $ Eq (Just rideBookingId), Is BeamIR.deleted $ Eq False]] (Desc BeamIR.updatedAt) Nothing Nothing
+
+-- | Points the report at another booking: used when a scheduled booking is
+-- reallocated, so reads find the live booking's next ride.
+updateRideBookingId :: BeamFlow m r => Id IssueReport -> Id Booking -> m ()
+updateRideBookingId (Id issueReportId) (Id rideBookingId) = do
+  now <- getCurrentTime
+  updateWithKV
+    [ Set BeamIR.rideBookingId (Just rideBookingId),
+      Set BeamIR.updatedAt (T.utcToLocalTime T.utc now)
+    ]
+    [Is BeamIR.id (Eq issueReportId)]
+
 safeToDelete :: BeamFlow m r => Id IssueReport -> Id Person -> m (Maybe IssueReport)
 safeToDelete (Id issueReportId) (Id personId) = findOneWithKV [And [Is BeamIR.id $ Eq issueReportId, Is BeamIR.personId $ Eq personId, Is BeamIR.deleted $ Eq False]]
 
@@ -249,6 +263,7 @@ instance FromTType' BeamIR.IssueReport IssueReport where
             driverId = Id <$> driverId,
             rideId = Id <$> rideId,
             ticketBookingId = Id <$> ticketBookingId,
+            rideBookingId = Id <$> rideBookingId,
             scheduledBookingTransactionId = scheduledBookingTransactionId,
             merchantOperatingCityId = Id <$> merchantOperatingCityId,
             categoryId = Id <$> categoryId,
@@ -278,6 +293,7 @@ instance ToTType' BeamIR.IssueReport IssueReport where
         BeamIR.driverId = getId <$> driverId,
         BeamIR.rideId = getId <$> rideId,
         BeamIR.ticketBookingId = getId <$> ticketBookingId,
+        BeamIR.rideBookingId = getId <$> rideBookingId,
         BeamIR.scheduledBookingTransactionId = scheduledBookingTransactionId,
         BeamIR.merchantOperatingCityId = getId <$> merchantOperatingCityId,
         BeamIR.description = description,

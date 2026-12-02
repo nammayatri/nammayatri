@@ -20,6 +20,8 @@ data IssueReport = IssueReport
     driverId :: Maybe (Id Person),
     rideId :: Maybe (Id Ride),
     ticketBookingId :: Maybe (Id FRFSTicketBooking),
+    -- | Cab booking the report is about; set even when the booking has no ride yet (scheduled rides).
+    rideBookingId :: Maybe (Id Booking),
     scheduledBookingTransactionId :: Maybe Text,
     merchantOperatingCityId :: Maybe (Id MerchantOperatingCity),
     description :: Text,

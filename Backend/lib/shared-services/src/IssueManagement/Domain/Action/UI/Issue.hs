@@ -97,6 +97,8 @@ data ServiceHandle m = ServiceHandle
     mbReportIssue :: Maybe (BaseUrl -> Text -> Text -> IssueReportType -> m APISuccess),
     mbFindLatestBookingByPersonId :: Maybe (Id Person -> m (Maybe Booking)),
     mbFindRideByBookingId :: Maybe (Id Booking -> Id Merchant -> m (Maybe Ride)),
+    -- | rider-app: a cab booking as the issue flows see it.
+    mbGetBookingIssueInfo :: Maybe (Id Booking -> m (Maybe BookingIssueInfo)),
     mbSyncRide :: Maybe (Id Merchant -> Id Ride -> m ()),
     mbSendUnattendedTicketAlert :: Maybe (Text -> m ()),
     findRideByRideShortId :: Id Merchant -> ShortId Ride -> m (Maybe Ride),
@@ -152,6 +154,45 @@ data ServiceHandle m = ServiceHandle
     mbKapturePullTicket :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.KapturePullTicketReq -> m TIT.KapturePullTicketResp),
     mbUseKaptureAsSourceForOngoingIssues :: Maybe (Id MerchantOperatingCity -> m Bool)
   }
+
+-- | A rider's cab booking as the issue flows see it.
+data BookingIssueInfo = BookingIssueInfo
+  { bookingId :: Id Booking,
+    -- | Set once a driver is assigned.
+    rideId :: Maybe (Id Ride),
+    isScheduled :: Bool,
+    scheduledTime :: UTCTime,
+    -- | Ride details built from the booking, used while it has no ride.
+    bookingRideInfo :: RideInfoRes,
+    bookingCard :: Common.IssueReportRideInfo
+  }
+
+-- | What an issue is about. A ride is used as it always was; the booking is
+-- looked up only when there is no ride (a scheduled ride before its driver),
+-- and then gives its ride too once a driver is assigned.
+data IssueTrip = IssueTrip
+  { tripRideId :: Maybe (Id Ride),
+    tripBooking :: Maybe BookingIssueInfo
+  }
+
+resolveIssueTrip :: Monad m => ServiceHandle m -> Maybe (Id Ride) -> Maybe (Id Booking) -> m IssueTrip
+resolveIssueTrip issueHandle mbRideId mbRideBookingId = case (mbRideId, mbRideBookingId, issueHandle.mbGetBookingIssueInfo) of
+  (Nothing, Just rideBookingId, Just getBookingInfo) -> do
+    mbBooking <- getBookingInfo rideBookingId
+    pure IssueTrip {tripRideId = mbBooking >>= (.rideId), tripBooking = mbBooking}
+  _ -> pure IssueTrip {tripRideId = mbRideId, tripBooking = Nothing}
+
+-- | Ride details for the trip: from the ride when there is one, else from the booking.
+tripRideInfo :: BeamFlow m r => ServiceHandle m -> Language -> Id Merchant -> Id MerchantOperatingCity -> IssueTrip -> m (Maybe RideInfoRes)
+tripRideInfo issueHandle language merchantId merchantOpCityId trip = case trip.tripRideId of
+  Just rideId -> Just <$> getRideInfoWithFareLabels issueHandle language merchantId merchantOpCityId rideId
+  Nothing -> traverse (withFareLabels language . (.bookingRideInfo)) trip.tripBooking
+
+-- | Ride details for a stored report: its ride, else its booking (or the booking's ride once assigned).
+reportRideInfo :: BeamFlow m r => ServiceHandle m -> Language -> Id Merchant -> Id MerchantOperatingCity -> D.IssueReport -> m (Maybe RideInfoRes)
+reportRideInfo issueHandle language merchantId merchantOpCityId report = case report.rideId of
+  Just rideId -> Just <$> getRideInfoWithFareLabels issueHandle language merchantId merchantOpCityId rideId
+  Nothing -> resolveIssueTrip issueHandle Nothing report.rideBookingId >>= tripRideInfo issueHandle language merchantId merchantOpCityId
 
 data IssueReportCreationContext = IssueReportCreationContext
   { person :: Person,
@@ -237,15 +278,17 @@ getIssueOption ::
   Maybe (Id D.IssueOption) ->
   Maybe (Id D.IssueReport) ->
   Maybe (Id Ride) ->
+  Maybe (Id Booking) ->
   Maybe Language ->
   ServiceHandle m ->
   Identifier ->
   m Common.IssueOptionListRes
-getIssueOption (personId, merchantId, merchantOpCityId) issueCategoryId issueOptionId issueReportId mbRideId mbLanguage issueHandle identifier = do
+getIssueOption (personId, merchantId, merchantOpCityId) issueCategoryId issueOptionId issueReportId mbRideId mbRideBookingId mbLanguage issueHandle identifier = do
   category <- CQIC.findById issueCategoryId identifier >>= fromMaybeM (IssueCategoryDoesNotExist issueCategoryId.getId)
   mbIssueOption <- maybe (return Nothing) (`CQIO.findById` identifier) issueOptionId
   language <- getLanguage personId mbLanguage issueHandle
-  mbRideInfoRes <- mapM (getRideInfoWithFareLabels issueHandle language merchantId merchantOpCityId) mbRideId
+  trip <- resolveIssueTrip issueHandle mbRideId mbRideBookingId
+  mbRideInfoRes <- tripRideInfo issueHandle language merchantId merchantOpCityId trip
   case (mbRideInfoRes, category.maxAllowedRideAge) of
     (Just rideInfo, Just maxAllowedRideAge) -> do
       now <- utctimeToSeconds <$> getCurrentTime
@@ -264,7 +307,7 @@ getIssueOption (personId, merchantId, merchantOpCityId) issueCategoryId issueOpt
   -- The app only ever sees the resolved step's ordinary messages.
   mbMerchantOpCity <- issueHandle.findMOCityById adjMerchantOpCityId
   (issueMessageTranslationList, flowCtx) <-
-    resolveApiCallSteps personId issueCategoryId mbRideId mbMerchantOpCity language identifier issueHandle initialMessageTranslationList (3 :: Int)
+    resolveApiCallSteps personId issueCategoryId trip mbMerchantOpCity language identifier issueHandle initialMessageTranslationList (3 :: Int)
   let issueMessages = map (interpolateMessage flowCtx) $ mkIssueMessageList (Just issueMessageTranslationList) language issueConfig mbRideInfoRes
   issueOptionTranslationList <- do
     case (issueOptionId, issueReportId) of
@@ -354,11 +397,14 @@ issueReportList (personId, merchantId, merchantOpCityId) mbLanguage issueHandle 
   language <- getLanguage personId mbLanguage issueHandle
   issueConfig <- issueHandle.findIssueConfig merchantOpCityId identifier >>= fromMaybeM (IssueConfigNotFound merchantOpCityId.getId)
   now <- getCurrentTime
-  let rideIds = mapMaybe (.rideId) issueReports
+  bookingTrips <- forM [r | r <- issueReports, isNothing r.rideId, isJust r.rideBookingId] $ \r ->
+    (r.id,) <$> resolveIssueTrip issueHandle Nothing r.rideBookingId
+  let tripByReport = Map.fromList bookingTrips
+      rideIds = mapMaybe (.rideId) issueReports <> mapMaybe ((.tripRideId) . snd) bookingTrips
   rideInfoMap <- case issueHandle.mbGetRideCardInfoByRideIds of
     Just getRideCardInfo | not (null rideIds) -> Map.fromList <$> getRideCardInfo rideIds
     _ -> pure mempty
-  issues <- mapM (processIssueReport issueConfig now language rideInfoMap) issueReports
+  issues <- mapM (\r -> processIssueReport issueConfig now language rideInfoMap (Map.lookup r.id tripByReport) r) issueReports
   return $ Common.IssueReportListRes {issues}
   where
     fetchIssueReportsFromKapture = do
@@ -381,9 +427,10 @@ issueReportList (personId, merchantId, merchantOpCityId) mbLanguage issueHandle 
       UTCTime ->
       Language ->
       Map.Map (Id Ride) Common.IssueReportRideInfo ->
+      Maybe IssueTrip ->
       D.IssueReport ->
       m Common.IssueReportListItem
-    processIssueReport iConfig currTime language rideInfoMap iReport = do
+    processIssueReport iConfig currTime language rideInfoMap mbTrip iReport = do
       let timeDiff = realToFrac (currTime `diffUTCTime` iReport.updatedAt) / 3600
       if iReport.status == RESOLVED && timeDiff > iConfig.autoMarkIssueClosedDuration
         then do
@@ -393,8 +440,8 @@ issueReportList (personId, merchantId, merchantOpCityId) mbLanguage issueHandle 
           let updatedChats =
                 iReport.chats ++ map (\messageId -> mkIssueChat IssueMessage messageId.getId currTime) issueMessages
           QIR.updateChats iReport.id updatedChats
-          mkIssueReport iReport (Just CLOSED) language rideInfoMap
-        else mkIssueReport iReport Nothing language rideInfoMap
+          mkIssueReport iReport (Just CLOSED) language rideInfoMap mbTrip
+        else mkIssueReport iReport Nothing language rideInfoMap mbTrip
 
     mkIssueReport ::
       BeamFlow m r =>
@@ -402,11 +449,13 @@ issueReportList (personId, merchantId, merchantOpCityId) mbLanguage issueHandle 
       Maybe IssueStatus ->
       Language ->
       Map.Map (Id Ride) Common.IssueReportRideInfo ->
+      Maybe IssueTrip ->
       m Common.IssueReportListItem
-    mkIssueReport issueReport issueStatus language rideInfoMap = do
+    mkIssueReport issueReport issueStatus language rideInfoMap mbTrip = do
       mbCategoryRow <- forM issueReport.categoryId $ \catId -> CQIC.findByIdAndLanguage catId language identifier >>= fromMaybeM (IssueCategoryNotFound catId.getId)
       mbIssueOption <- maybe (return Nothing) (`CQIO.findById` identifier) issueReport.optionId
       let rowCategory = mbCategoryRow <&> \(issueCategory, issueCategoryTranslation) -> fromMaybe issueCategory.category $ issueCategoryTranslation <&> (.translation)
+          bookingRideInfo = ((mbTrip >>= (.tripRideId)) >>= (`Map.lookup` rideInfoMap)) <|> (mbTrip >>= (.tripBooking) <&> (.bookingCard))
       return $
         Common.IssueReportListItem
           { issueReportId = issueReport.id,
@@ -415,10 +464,11 @@ issueReportList (personId, merchantId, merchantOpCityId) mbLanguage issueHandle 
             rideId = issueReport.rideId,
             ticketBookingId = issueReport.ticketBookingId,
             ticketId = issueReport.ticketId,
+            rideBookingId = issueReport.rideBookingId,
             optionLabel = mbIssueOption >>= (.label),
             status = fromMaybe issueReport.status issueStatus,
             createdAt = issueReport.createdAt,
-            rideInfo = issueReport.rideId >>= (`Map.lookup` rideInfoMap)
+            rideInfo = (issueReport.rideId >>= (`Map.lookup` rideInfoMap)) <|> bookingRideInfo
           }
 
 createMediaEntry :: BeamFlow m r => Text -> S3.FileType -> Text -> m Common.IssueMediaUploadRes
@@ -800,7 +850,7 @@ createIssueReportWithContext creationContext args@(personId, _merchantId) mbLang
   -- the guard for the case it's meant to catch.
 
   let scheduledBookingTransactionId = creationContext >>= (.scheduledBookingTransactionId)
-      dedupKey = "IssueSubmitDedup:" <> personId.getId <> ":" <> maybe "" (.getId) categoryId <> ":" <> fromMaybe "" categoryName <> ":" <> maybe "" (.getId) optionId <> ":" <> maybe "" (.getId) rideId <> ":" <> maybe "" show createTicket <> ":" <> show (fromMaybe False isFeedback) <> ":" <> maybe "" (.getId) ticketBookingId <> ":" <> maybe "" (<> ":") scheduledBookingTransactionId <> T.take 200 description
+      dedupKey = "IssueSubmitDedup:" <> personId.getId <> ":" <> maybe "" (.getId) categoryId <> ":" <> fromMaybe "" categoryName <> ":" <> maybe "" (.getId) optionId <> ":" <> maybe "" (.getId) rideId <> ":" <> maybe "" ((<> ":") . (.getId)) rideBookingId <> maybe "" show createTicket <> ":" <> show (fromMaybe False isFeedback) <> ":" <> maybe "" (.getId) ticketBookingId <> ":" <> maybe "" (<> ":") scheduledBookingTransactionId <> T.take 200 description
   -- Atomic claim (SETNX-style): only the request that actually creates the
   -- key proceeds to do the work. A plain GET-then-SET has a race window —
   -- two requests that both arrive before either has written the cache can
@@ -874,8 +924,10 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
     whenJust ((,) <$> issueOption.issueCategoryId <*> categoryId) $ \(optionCategoryId, catId) ->
       when (optionCategoryId /= catId) $ throwError (IssueOptionInvalid justOptionId.getId catId.getId)
     return issueOption
-  mbRide <- forM rideId \justRideId -> do
-    B.runInReplica (issueHandle.findRideById justRideId merchantId) >>= fromMaybeM (RideNotFound justRideId.getId)
+  trip <- resolveIssueTrip issueHandle rideId rideBookingId
+  mbRide <-
+    forM trip.tripRideId \justRideId -> do
+      B.runInReplica (issueHandle.findRideById justRideId merchantId) >>= fromMaybeM (RideNotFound justRideId.getId)
   mbFRFSTicketBooking <- case (ticketBookingId, issueHandle.mbFindFRFSTicketBookingById) of
     (Just justTicketBookingId, Just findFRFSTicketBookingById) ->
       findFRFSTicketBookingById justTicketBookingId
@@ -884,7 +936,8 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
   uploadedMediaFiles <- forM mediaFiles $ \mediaFile ->
     CQMF.findById mediaFile identifier >>= fromMaybeM (FileDoesNotExist mediaFile.getId)
   person <- maybe (issueHandle.findPersonById personId >>= fromMaybeM (PersonNotFound personId.getId)) (pure . (.person)) creationContext
-  let defaultMocId = fromMaybe person.merchantOperatingCityId ((.merchantOperatingCityId) <$> mbRide <|> (.merchantOperatingCityId) <$> mbFRFSTicketBooking)
+  let bookingMocId = trip.tripBooking >>= \booking -> Id <$> booking.bookingRideInfo.merchantOperatingCityId
+      defaultMocId = fromMaybe person.merchantOperatingCityId ((.merchantOperatingCityId) <$> mbRide <|> bookingMocId <|> (.merchantOperatingCityId) <$> mbFRFSTicketBooking)
       mocId = maybe defaultMocId (.merchantOperatingCityId) creationContext
   moCity <-
     issueHandle.findMOCityById mocId
@@ -918,7 +971,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
         | otherwise = []
   issueMessageTranslationList <- mapM (\messageId -> CQIM.findByIdAndLanguage messageId language identifier) onCreateIssueMsgs
   now <- getCurrentTime
-  mbRideInfoRes <- traverse (getRideInfoWithFareLabels issueHandle language merchantId mocId) rideId
+  mbRideInfoRes <- tripRideInfo issueHandle language merchantId mocId trip
   let messages = mkIssueMessageList (Just $ catMaybes issueMessageTranslationList) language issueConfig mbRideInfoRes
       chats_ = fromMaybe [] chats
       -- Clients that pass 'categoryName' (instead of an option tree id) send no
@@ -931,7 +984,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
   config <- issueHandle.findMerchantConfig merchantId mocId (Just personId)
   let mbIssueReportType = mbOption >>= (.label) >>= A.decode . A.encode
   processIssueReportTypeActions (personId, merchantId) mbIssueReportType mbRide (Just config) True identifier issueHandle
-  issueReport <- mkIssueReport mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel now
+  issueReport <- mkIssueReport trip mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel now
   let isLOFeedback = (identifier == CUSTOMER) && checkForLOFeedback config.sensitiveWords config.sensitiveWordsForExactMatch (Just description)
   when isLOFeedback $
     fork "notify on slack" $ do
@@ -963,7 +1016,9 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
           [] -> (Nothing, Nothing, xyneDescriptionExternalId issueReport.id, [])
           ((chat, Left botMessage) : rest) -> (Just botMessage, Just "Auto Reply", xyneChatExternalId issueReport.id chat, rest)
           ((chat, Right userText) : rest) -> (Just userText, Nothing, xyneChatExternalId issueReport.id chat, rest)
-    ticket <- buildTicket issueReport categoryText mbCategory mbSubCategoryOption mbRide mbRideInfoRes mbFRFSTicketBooking person moCity config now issueHandle uploadedMediaFiles mbTicketBody mbSenderName ticketExternalId botLabel
+    -- a scheduled booking without a ride: its pickup time goes on the desk ticket
+    let mbScheduledAt = if isNothing trip.tripRideId then (.scheduledTime) <$> find (.isScheduled) trip.tripBooking else Nothing
+    ticket <- buildTicket issueReport categoryText mbCategory mbSubCategoryOption mbRide mbRideInfoRes mbFRFSTicketBooking person moCity config now issueHandle uploadedMediaFiles mbTicketBody mbSenderName ticketExternalId botLabel mbScheduledAt
     withTryCatch "createTicket:storeFormFields" (QIR.updateTicketFormFields issueReport.id (xyneTicketFormFields ticket)) >>= \case
       Left err -> logWarning $ "Could not store ticket form fields for issue " <> issueReport.id.getId <> ": " <> show err
       Right _ -> pure ()
@@ -999,7 +1054,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
         logTagInfo "Create Ticket API failed - " $ show err
   pure $ Common.IssueReportRes {issueReportId = issueReport.id, issueReportShortId = issueReport.shortId, messages}
   where
-    mkIssueReport mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel now = do
+    mkIssueReport trip mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel now = do
       id <- generateGUID
       shortId <- generateShortId
       pure $
@@ -1008,8 +1063,9 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             shortId = Just shortId,
             personId,
             driverId = maybe (if identifier == CUSTOMER then Nothing else Just personId) (.driverId) creationContext,
-            rideId = rideId,
+            rideId = trip.tripRideId,
             ticketBookingId = ticketBookingId,
+            rideBookingId = if isNothing trip.tripRideId then (.bookingId) <$> trip.tripBooking else Nothing,
             scheduledBookingTransactionId = creationContext >>= (.scheduledBookingTransactionId),
             merchantOperatingCityId = Just mocId,
             optionId = optionId,
@@ -1112,8 +1168,8 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
               <> show moCity.city
               <> "\n"
 
-    buildTicket :: (EncFlow m r, BeamFlow m r) => D.IssueReport -> Text -> Maybe D.IssueCategory -> Maybe D.IssueOption -> Maybe Ride -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> MerchantOperatingCity -> MerchantConfig -> UTCTime -> ServiceHandle m -> [D.MediaFile] -> Maybe Text -> Maybe Text -> Text -> Maybe Text -> m TIT.CreateTicketReq
-    buildTicket issue categoryText mbCategory mbSubCategoryOption mbRide mbRideInfoRes mbFRFSTicketBooking person moCity merchantCfg now iHandle riderUploadedMediaFiles mbTicketBody mbSenderName ticketExternalId mbBotLabel = do
+    buildTicket :: (EncFlow m r, BeamFlow m r) => D.IssueReport -> Text -> Maybe D.IssueCategory -> Maybe D.IssueOption -> Maybe Ride -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> MerchantOperatingCity -> MerchantConfig -> UTCTime -> ServiceHandle m -> [D.MediaFile] -> Maybe Text -> Maybe Text -> Text -> Maybe Text -> Maybe UTCTime -> m TIT.CreateTicketReq
+    buildTicket issue categoryText mbCategory mbSubCategoryOption mbRide mbRideInfoRes mbFRFSTicketBooking person moCity merchantCfg now iHandle riderUploadedMediaFiles mbTicketBody mbSenderName ticketExternalId mbBotLabel mbScheduledAt = do
       info <- buildRideInfo moCity now mbRide mbRideInfoRes mbFRFSTicketBooking person iHandle
       phoneNumber <- mapM decrypt person.mobileNumber
       let merchantShortId = moCity.merchantShortId.getShortId
@@ -1149,7 +1205,10 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             xyneExternalId = Just ticketExternalId,
             xyneBotLabel = mbBotLabel,
             xyneCustomerRating = Nothing,
-            xyneAirportType = Nothing
+            xyneAirportType = Nothing,
+            -- set only on a ticket raised before its ride exists
+            xyneBookingId = (.getId) <$> issue.rideBookingId,
+            xyneScheduledAt = mbScheduledAt
           }
 
     buildRideInfo :: (BeamFlow m r, EncFlow m r) => MerchantOperatingCity -> UTCTime -> Maybe Ride -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> ServiceHandle m -> m TIT.RideInfo
@@ -1205,7 +1264,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
               vehicleServiceTier = (.vehicleServiceTierName) =<< mbRideInfoRes,
               status = maybe "" (show . (.rideStatus)) mbRideInfoRes,
               rideType = (.rideType) =<< mbRideInfoRes,
-              rideCreatedAt = maybe now (.createdAt) mbRide,
+              rideCreatedAt = maybe (maybe now (.rideCreatedAt) mbRideInfoRes) (.createdAt) mbRide,
               pickupLocation = mkLocation ((.customerPickupLocation) <$> mbRideInfoRes),
               dropLocation = mkLocation . (.customerDropLocation) <$> mbRideInfoRes,
               fare = (.actualFare) =<< mbRideInfoRes
@@ -1343,7 +1402,7 @@ issueInfo issueReportId (personId, merchantId, merchantOpCityId) mbLanguage issu
   unless (issueReport.personId == personId) $
     throwError (InvalidRequest "This issue does not belong to the caller.")
   mediaFiles <- CQMF.findAllInForIssueReportId issueReport.mediaFiles issueReportId identifier
-  mbRideInfoRes <- mapM (getRideInfoWithFareLabels issueHandle language merchantId merchantOpCityId) issueReport.rideId
+  mbRideInfoRes <- reportRideInfo issueHandle language merchantId merchantOpCityId issueReport
   let adjMerchantOpCityId = maybe merchantOpCityId Id ((.merchantOperatingCityId) =<< mbRideInfoRes)
   issueConfig <-
     issueHandle.findIssueConfig adjMerchantOpCityId identifier
@@ -1428,7 +1487,7 @@ updateIssueStatus (personId, merchantId, merchantOpCityId) issueReportId mbLangu
   Redis.withWaitAndLockRedis (makeIssueReportKey issueReportId) 60 50000 $ do
     language <- getLanguage personId mbLanguage issueHandle
     issueReport <- QIR.findById issueReportId >>= fromMaybeM (IssueReportDoesNotExist issueReportId.getId)
-    mbRideInfoRes <- mapM (getRideInfoWithFareLabels issueHandle language merchantId merchantOpCityId) issueReport.rideId
+    mbRideInfoRes <- reportRideInfo issueHandle language merchantId merchantOpCityId issueReport
     if issueReport.status == NOT_APPLICABLE
       then pure Common.IssueStatusUpdateRes {messages = []}
       else case (status, customerResponse) of
@@ -1481,6 +1540,15 @@ updateIssueStatus (personId, merchantId, merchantOpCityId) issueReportId mbLangu
               { messages = issueMessages
               }
         _ -> throwError $ InternalError "Cannot Update Issue : Incorrect Status Provided"
+
+-- | A scheduled booking was reallocated onto a new booking: its unresolved
+-- reports raised before any driver (no ride id) follow it, so reads and the
+-- app's open-ticket check find them. Reports with a ride id are left as they are.
+moveBookingIssuesOnReallocation :: BeamFlow m r => Id Person -> Id Booking -> Id Booking -> m ()
+moveBookingIssuesOnReallocation personId oldBookingId newBookingId = do
+  reports <- QIR.findAllByPersonAndRideBookingId personId oldBookingId
+  forM_ [report | report <- reports, isNothing report.rideId, report.status `elem` [OPEN, REOPENED, PENDING_INTERNAL, PENDING_EXTERNAL, IN_PROGRESS]] $ \report ->
+    QIR.updateRideBookingId report.id newBookingId
 
 updateTicketStatus ::
   ( EncFlow m r,
@@ -2370,7 +2438,7 @@ resolveApiCallSteps ::
   ) =>
   Id Person ->
   Id D.IssueCategory ->
-  Maybe (Id Ride) ->
+  IssueTrip ->
   Maybe MerchantOperatingCity ->
   Language ->
   Identifier ->
@@ -2378,7 +2446,7 @@ resolveApiCallSteps ::
   [(D.IssueMessage, D.DetailedTranslation, [Text])] ->
   Int ->
   m ([(D.IssueMessage, D.DetailedTranslation, [Text])], Map.Map Text A.Value)
-resolveApiCallSteps personId categoryId mbRideId mbMerchantOpCity language identifier issueHandle initialList maxHops = do
+resolveApiCallSteps personId categoryId trip mbMerchantOpCity language identifier issueHandle initialList maxHops = do
   -- Fast path: most steps have no lookup, so skip the Redis read of stored
   -- flow context entirely; the pure builtins are still available for {{var}}
   -- interpolation on ordinary messages.
@@ -2395,7 +2463,8 @@ resolveApiCallSteps personId categoryId mbRideId mbMerchantOpCity language ident
         [ ("personId", A.String personId.getId),
           ("categoryId", A.String categoryId.getId)
         ]
-          <> maybe [] (\rideId -> [("rideId", A.String rideId.getId)]) mbRideId
+          <> maybe [] (\rideId -> [("rideId", A.String rideId.getId)]) trip.tripRideId
+          <> maybe [] (\booking -> [("bookingId", A.String booking.bookingId.getId), ("isScheduled", A.Bool booking.isScheduled)]) trip.tripBooking
           <> maybe
             []
             ( \moCity ->

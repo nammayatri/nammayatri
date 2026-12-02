@@ -193,7 +193,9 @@ notifyErrorToSupport person merchantId merchantOpCityId driverPhone _ errs = do
           xyneExternalId = Nothing,
           xyneBotLabel = Nothing,
           xyneCustomerRating = Nothing,
-          xyneAirportType = Nothing
+          xyneAirportType = Nothing,
+          xyneBookingId = Nothing,
+          xyneScheduledAt = Nothing
         }
 
 throwImageError :: OnboardingFlow m r => Id Domain.Image -> DriverOnboardingError -> m b

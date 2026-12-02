@@ -296,6 +296,7 @@ createIssueReportV2 _merchantShortId _city Common.IssueReportReqV2 {..} issueHan
             additionalTicketIds = Nothing,
             ticketFormFields = Nothing,
             scheduledBookingTransactionId = Nothing,
+            rideBookingId = Nothing,
             ..
           }
 
@@ -372,6 +373,7 @@ issueList merchantShortId opCity mbLimit mbOffset mbStatus mbCategoryId mbCatego
             personId = cast issueReport.personId,
             rideId = cast <$> issueReport.rideId,
             ticketBookingId = cast <$> issueReport.ticketBookingId,
+            rideBookingId = cast <$> issueReport.rideBookingId,
             deleted = issueReport.deleted,
             category = categoryText,
             categoryId = cast <$> issueReport.categoryId,
@@ -440,14 +442,18 @@ issueInfo merchantShortId opCity mbIssueReportId mbIssueReportShortId issueHandl
         CUSTOMER -> Just <$> UIR.recreateIssueChats issueReport issueConfig Nothing ENGLISH identifier
         _ -> return Nothing
       unread <- B.runInReplica $ QCM.countUnread issueReport.id DCM.SENDER_RIDER
+      trip <- UIR.resolveIssueTrip issueHandle issueReport.rideId issueReport.rideBookingId
+      let scheduledBooking = find (.isScheduled) trip.tripBooking
       pure $
         Common.IssueInfoDRes
           { issueReportId = cast issueReport.id,
             issueReportShortId = issueReport.shortId,
             personDetail,
             complainantDetail,
-            rideId = cast <$> issueReport.rideId,
+            rideId = cast <$> trip.tripRideId,
             ticketBookingId = cast <$> issueReport.ticketBookingId,
+            rideBookingId = cast . (.bookingId) <$> trip.tripBooking,
+            rideBookingScheduledTime = (.scheduledTime) <$> scheduledBooking,
             category = category,
             chats = issueChats,
             option = option <&> (.option),
@@ -2620,7 +2626,7 @@ getIssueFlowSimulate merchantShortId city categoryId mbOptionId mbRideId mbSessi
   -- Falls back to the city id when no session is supplied.
   let sessionKey = fromMaybe moCity.id.getId mbSessionId
       simulatorPersonId = Id $ "dashboard-simulator-" <> sessionKey
-  UIR.getIssueOption (simulatorPersonId, moCity.merchantId, moCity.id) categoryId mbOptionId Nothing mbRideId (Just ENGLISH) issueHandle identifier
+  UIR.getIssueOption (simulatorPersonId, moCity.merchantId, moCity.id) categoryId mbOptionId Nothing mbRideId Nothing (Just ENGLISH) issueHandle identifier
 
 -- IGM Dashboard APIs
 
