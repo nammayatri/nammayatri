@@ -17,6 +17,7 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
 
@@ -32,6 +33,7 @@ postDriverTagUpdate (mbPersonId, _, _) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   tagName <- validateTagPart "tagName" req.tagName
   mbTagValue <- traverse (validateTagPart "tagValue") req.tagValue
+  void $ DPP.enforcePreferenceChange personId merchantOpCityId (DPP.TagUpdate tagName)
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   updatedTags <- case req.action of
     APIT.ADD_TAG -> pure (Yudhishthira.replaceTagNameValue person.driverTag (addedTag tagName mbTagValue))
