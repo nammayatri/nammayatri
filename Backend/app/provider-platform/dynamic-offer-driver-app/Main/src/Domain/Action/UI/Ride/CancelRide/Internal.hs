@@ -222,8 +222,8 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
             (cancellationDisToPickup, _mbDriverLocation) <- getDistanceToPickup booking (Just ride)
             -- ONE decision (signals → fault verdict → consequence-matrix row) feeds every
             -- consequence below through the orchestrator; nothing re-derives it.
-            decision <- decideCancellationConsequences booking ride transporterConfig bookingCReason.source bookingCReason.reasonCode cancellationDisToPickup
             driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+            decision <- decideCancellationConsequences booking ride driver transporterConfig bookingCReason.source bookingCReason.reasonCode cancellationDisToPickup
             let consequenceCtx = ConsequenceCtx {merchant = merchant, booking = booking, ride = ride, transporterConfig = transporterConfig, driver = driver, source = bookingCReason.source, decision = decision}
             mbVehicle <- QVeh.findById ride.driverId
             vehicle <- case mbVehicle of

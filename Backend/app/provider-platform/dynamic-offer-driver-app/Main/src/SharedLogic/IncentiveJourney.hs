@@ -8,6 +8,7 @@
 module SharedLogic.IncentiveJourney
   ( hasAssignedJourneys,
     findAssignmentsByUserId,
+    cohortJourneyMappingIdsFromTags,
     findDashboardAssignmentsByUserId,
     selectPreferredJourney,
     orderJourneysForDisplay,
@@ -98,6 +99,8 @@ import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
+import qualified Lib.Yudhishthira.Tools.Utils as YUtils
+import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverOnlineHoursCache as DriverOnlineHoursCache
 import qualified SharedLogic.DriverPool as DriverPool
 import qualified SharedLogic.Finance.PostActions as FinancePostActions
@@ -197,6 +200,19 @@ findAssignmentsByUserId personId = do
         (cast person.merchantOperatingCityId)
         (T.pack . show <$> (mbVehicle >>= (.category)))
         localNow
+
+-- | The CohortJourneyMapping ids a driver is enrolled in, read from the driver's campaign
+-- membership tags (Person.driverTag) — the same source the campaign dxCancel/dafCancel
+-- behaviour bump uses. Zero assignment query; expired tags are filtered out. NOTE this is
+-- the lazily-reconciled tag view (written by forkEnsureAssignedCampaignTags), so a freshly
+-- enrolled / auto-apply cohort only shows up after the driver's next tag refresh.
+-- | Cohort ids a driver is enrolled in, read from their IJCampaign person tags. Pure over
+-- the tags the caller already holds (driverTag on the loaded Person) — no Person read here.
+-- 'now' drops expired tags before extracting cjm ids.
+cohortJourneyMappingIdsFromTags :: Maybe [LYT.TagNameValueExpiry] -> UTCTime -> [Id DCJM.CohortJourneyMapping]
+cohortJourneyMappingIdsFromTags mbTags now =
+  let tags = YUtils.filterExpiredTags' now (fromMaybe [] mbTags)
+   in map (\m -> Id m.cjmId) (CampaignBehaviorBump.membershipsFromPersonTags tags)
 
 -- | Dashboard list: pending OptIn invites included (no optedInAt filter).
 findDashboardAssignmentsByUserId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DP.Person -> m [IJ.JourneyAssignment]
