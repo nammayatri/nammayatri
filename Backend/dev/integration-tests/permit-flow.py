@@ -32,7 +32,8 @@ PNG = base64.b64encode(
         "57bfabd40000000049454e44ae426082"
     )
 ).decode()
-PDF = base64.b64encode(b"%PDF-1.4 not a photo").decode()
+PDF = base64.b64encode(b"%PDF-1.4 a scanned document").decode()
+TEXT = base64.b64encode(b"just some text, not a document").decode()
 
 results = []
 
@@ -90,6 +91,8 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
         "picnic": {
             "leaderFirstName": "Test",
             "leaderLastName": "Leader",
+            "leaderAge": 35,
+            "leaderGender": "FEMALE",
             "travelDate": travel_date,
             "endDate": travel_date,
             "departureTime": "07:30",
@@ -127,11 +130,8 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
             },
             "handyman": None,
             "emergencyContact": {"name": "Mitali Das", "mobileNumber": "9800000009"},
-            "passengers": [
-                {"firstName": "Test", "lastName": "Leader", "age": 30, "gender": "FEMALE"},
-                {"firstName": "Passenger", "lastName": "Two", "age": 31, "gender": "MALE"},
-                {"firstName": "Passenger", "lastName": "Three", "age": 8, "gender": "OTHER"},
-            ],
+            "adults": 3,
+            "children": 0,
         }
     }
 
@@ -230,7 +230,9 @@ def citizen_checks():
     status, fresh = call("GET", "/ui/permit/application/%s" % application_id, headers=citizen)
     check("a draft already says what stops submission", status == 200 and "DOCUMENT_MISSING" in [x["code"] for x in fresh["ruleFailures"]], (status, fresh))
     status, response = upload(citizen, application_id, "RC", valid_until, PDF)
-    check("a PDF is refused", status == 400, (status, response))
+    check("a PDF is accepted as a document", status == 200, (status, response))
+    status, response = upload(citizen, application_id, "RC", valid_until, TEXT)
+    check("a file that is not a JPG, PNG or PDF is refused", status == 400, (status, response))
     status, response = upload(citizen, application_id, "RC", valid_until, base64.b64encode(b"x" * (5 * 1024 * 1024 + 10)).decode())
     check("a photo over 5 MB is refused", status in (400, 413), (status, str(response)[:200]))
     status, response = upload(other, application_id, "RC", valid_until)
