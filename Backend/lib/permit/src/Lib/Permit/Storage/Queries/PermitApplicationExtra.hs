@@ -2,7 +2,7 @@
 
 module Lib.Permit.Storage.Queries.PermitApplicationExtra where
 
-import Data.Time (Day)
+import Data.Time (Day, UTCTime (..), addUTCTime)
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -42,19 +42,23 @@ findAllForReview city permitType statuses mbDate limit offset =
     (Just offset)
 
 -- | Submitted or approved applications of the merchant, in any city, that share a
--- conflict value on the same permit date.
+-- conflict value and whose days overlap 'firstDay' to 'lastDay'. Another trip overlaps
+-- when it starts on or before 'lastDay' and returns on or after 'firstDay' in IST.
 findActiveClashes ::
   BeamFlow.BeamFlow m r =>
   Id DCommon.Merchant ->
   PermitType ->
   Day ->
+  Day ->
   Maybe Text ->
   Maybe Text ->
   m [Domain.PermitApplication]
-findActiveClashes merchant permitType permitDate mbPrimary mbSecondary = do
+findActiveClashes merchant permitType firstDay lastDay mbPrimary mbSecondary = do
   let conflicts =
         [Se.Is Beam.primaryConflictHash $ Se.Eq (Just primary) | Just primary <- [mbPrimary]]
           <> [Se.Is Beam.secondaryConflictHash $ Se.Eq (Just secondary) | Just secondary <- [mbSecondary]]
+      -- Midnight IST at the start of 'firstDay'.
+      firstDayStart = addUTCTime (-19800) (UTCTime firstDay 0)
   if null conflicts
     then pure []
     else
@@ -62,7 +66,8 @@ findActiveClashes merchant permitType permitDate mbPrimary mbSecondary = do
         [ Se.And
             [ Se.Is Beam.merchantId $ Se.Eq merchant.getId,
               Se.Is Beam.permitType $ Se.Eq permitType,
-              Se.Is Beam.permitDate $ Se.Eq permitDate,
+              Se.Is Beam.permitDate $ Se.LessThanOrEq lastDay,
+              Se.Is Beam.validTill $ Se.GreaterThanOrEq firstDayStart,
               Se.Is Beam.status $ Se.In [Domain.SUBMITTED, Domain.AWAITING_DC, Domain.APPROVED],
               Se.Or conflicts
             ]

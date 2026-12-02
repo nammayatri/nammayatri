@@ -91,6 +91,7 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
             "leaderFirstName": "Test",
             "leaderLastName": "Leader",
             "travelDate": travel_date,
+            "endDate": travel_date,
             "departureTime": "07:30",
             "returnTime": "15:30",
             "startPoint": "Ganeshguri",
