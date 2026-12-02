@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.PassTypeExtra where
 
 import qualified Domain.Types.PassCategory as DPassCategory

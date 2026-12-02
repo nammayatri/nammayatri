@@ -1,5 +1,3 @@
-{-# LANGUAGE UndecidableInstances #-}
-
 module IssueManagement.Domain.Types.Issue.IssueReport where
 
 import Data.Aeson

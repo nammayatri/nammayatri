@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.DigilockerVerificationExtra where
 
 import Kernel.Beam.Functions

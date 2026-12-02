@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.PurchasedPassPaymentExtra where
 
 import Data.Time hiding (getCurrentTime)

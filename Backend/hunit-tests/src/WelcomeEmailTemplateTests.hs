@@ -1,6 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE PackageImports #-}
-
 -- | Tests for the placeholder filling of the dashboard welcome email.
 --
 -- The template lives in @merchant_message@ and is filled in by 'renderTemplate'. The password is

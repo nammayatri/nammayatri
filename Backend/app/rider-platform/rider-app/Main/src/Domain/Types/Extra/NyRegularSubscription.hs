@@ -1,5 +1,4 @@
 {-# LANGUAGE ApplicativeDo #-}
-{-# OPTIONS_GHC -Wno-dodgy-exports #-}
 -- Added for orphan instance
 {-# OPTIONS_GHC -Wno-orphans #-}
 

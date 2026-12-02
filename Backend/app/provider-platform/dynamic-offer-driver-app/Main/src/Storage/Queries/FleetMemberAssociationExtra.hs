@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.FleetMemberAssociationExtra where
 
 import qualified Domain.Types.FleetMemberAssociation

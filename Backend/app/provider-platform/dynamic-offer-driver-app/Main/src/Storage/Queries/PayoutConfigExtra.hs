@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.PayoutConfigExtra where
 
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as Common

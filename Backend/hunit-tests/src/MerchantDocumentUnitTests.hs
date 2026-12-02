@@ -1,6 +1,3 @@
-{-# LANGUAGE DuplicateRecordFields #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module MerchantDocumentUnitTests where
 
 import qualified "dynamic-offer-driver-app" API.Types.ProviderPlatform.Management.Endpoints.Merchant as Common

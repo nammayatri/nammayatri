@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wno-orphans #-}
 
 -- | City+tier cache over surge_config. Deliberately no per-version stickiness:
 -- clearing this one key on any status change makes activation and rollback

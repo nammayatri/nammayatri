@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.PurchasedPassExtra where
 
 import Data.List.Split (chunksOf)

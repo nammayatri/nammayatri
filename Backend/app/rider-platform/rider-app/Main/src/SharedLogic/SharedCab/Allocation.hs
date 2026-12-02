@@ -1,5 +1,3 @@
-{-# LANGUAGE TypeApplications #-}
-
 -- | The allocation tick and its entry points: read the city's bookings and cab positions, expire timers, claim.
 module SharedLogic.SharedCab.Allocation
   ( InternalEndpointFlow,

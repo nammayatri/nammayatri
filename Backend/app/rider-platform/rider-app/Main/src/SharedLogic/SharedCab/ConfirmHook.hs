@@ -1,5 +1,3 @@
-{-# LANGUAGE TypeApplications #-}
-
 -- | A confirmed shared-cab booking is allocated now, not at the next tick. Both confirm paths end in
 -- Domain.Action.Beckn.FRFS.OnConfirm.onConfirm, which calls this.
 module SharedLogic.SharedCab.ConfirmHook

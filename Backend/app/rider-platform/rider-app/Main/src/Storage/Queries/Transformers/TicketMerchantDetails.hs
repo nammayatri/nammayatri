@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.Transformers.TicketMerchantDetails where
 
 import qualified Domain.Types.TicketMerchantDetails

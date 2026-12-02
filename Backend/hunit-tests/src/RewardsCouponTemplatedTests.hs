@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module RewardsCouponTemplatedTests (tests) where
 
 import qualified Domain.Action.Rewards.Coupon as Coupon

@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.WalletTransactionExtra where
 
 import qualified Domain.Types.WalletTransaction as Domain

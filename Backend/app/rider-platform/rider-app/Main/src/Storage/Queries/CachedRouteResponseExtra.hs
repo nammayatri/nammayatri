@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.CachedRouteResponseExtra where
 
 import qualified Data.List as DL

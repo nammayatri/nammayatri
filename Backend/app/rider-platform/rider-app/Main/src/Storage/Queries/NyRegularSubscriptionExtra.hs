@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.NyRegularSubscriptionExtra where
 
 -- import qualified Data.Text as T

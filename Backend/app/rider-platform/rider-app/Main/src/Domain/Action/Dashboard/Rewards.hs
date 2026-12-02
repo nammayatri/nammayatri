@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module Domain.Action.Dashboard.Rewards
   ( postRewardsCampaign,
     putRewardsCampaign,

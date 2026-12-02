@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.JourneyLegExtra where
 
 import qualified BecknV2.FRFS.Enums

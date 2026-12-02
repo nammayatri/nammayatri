@@ -1,5 +1,3 @@
-{-# LANGUAGE ScopedTypeVariables #-}
-
 module IssueManagement.Domain.Action.Dashboard.Issue where
 
 import qualified AWS.S3 as S3

@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.Transformers.FleetRcDailyStats where
 
 import qualified Kernel.Prelude

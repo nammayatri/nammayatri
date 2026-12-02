@@ -1,5 +1,3 @@
-{-# LANGUAGE StandaloneDeriving #-}
-
 module Lib.Payment.API.Payout.Types where
 
 import Kernel.Prelude

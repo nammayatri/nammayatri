@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module FileManagementUnitTests (fileManagementUnitTests) where
 
 import FileManagement.Common.UI.File

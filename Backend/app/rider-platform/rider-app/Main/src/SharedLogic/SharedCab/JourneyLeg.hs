@@ -1,5 +1,3 @@
-{-# LANGUAGE TypeApplications #-}
-
 module SharedLogic.SharedCab.JourneyLeg
   ( getSharedCabLegState,
     noBookingLegState,

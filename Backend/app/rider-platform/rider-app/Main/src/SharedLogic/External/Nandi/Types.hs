@@ -1,5 +1,3 @@
-{-# LANGUAGE DuplicateRecordFields #-}
-
 module SharedLogic.External.Nandi.Types where
 
 import qualified BecknV2.FRFS.Enums

@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.MonetaryRewardConfigExtra where
 
 import qualified Domain.Types.Merchant as DM

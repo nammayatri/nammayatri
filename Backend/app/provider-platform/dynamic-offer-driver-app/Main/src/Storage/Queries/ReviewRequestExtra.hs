@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.ReviewRequestExtra where
 
 import qualified Domain.Types.Merchant as DM
