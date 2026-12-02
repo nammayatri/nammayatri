@@ -303,6 +303,8 @@ RiderConfig:
     enableOnlinePaymentRide: Maybe Bool
     enableEditLocationWithoutRide: Maybe Bool
     enableRentalStopUpdates: Maybe Bool
+    enableOneWayStopEdits: Maybe Bool # Riders can add, edit, reorder and remove stops on dynamic one-way rides once a driver is assigned; Nothing = off
+    maxStopsOnOneWayRide: Maybe Int # Most stops (reached + unreached) a one-way ride can have after a stop change; Nothing = 2. Keep equal to transporterConfig.maxStopsOnOneWayRide on the driver app: if the rider value is higher, the driver app refuses the change only after the rider has a fare preview request
     enableShareNumberWithDriver: Maybe Bool
     pushConsentToBpp: Maybe Bool
     nearbyBusMaxTimeThreshold: Maybe Int

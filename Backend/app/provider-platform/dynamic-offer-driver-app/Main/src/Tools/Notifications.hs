@@ -74,6 +74,7 @@ module Tools.Notifications
     notifyPaymentModeManualOnSuspend,
     sendOverlay,
     sendUpdateLocOverlay,
+    notifyStopsChangeAccepted,
     sendPickupLocationChangedOverlay,
     editDestinationPayloadKey,
     cachePayloadForIOS,
@@ -239,6 +240,8 @@ data UpdateLocationNotificationReq = UpdateLocationNotificationReq
     origin :: Maybe Location,
     destination :: Maybe Location,
     stops :: Maybe [Location],
+    -- | STOPS for a stop change (stops holds the new list); Nothing for a destination edit. Older driver apps ignore it.
+    changeType :: Maybe DBUR.BookingUpdateRequestChangeType,
     bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
     newEstimatedDistance :: HighPrecMeters,
     newEstimatedDistanceWithUnit :: Distance,
@@ -2201,8 +2204,34 @@ notifyEditDestination ::
   m ()
 notifyEditDestination merchantOpCityId driver = do
   logDebug $ "We are in edit destination when driver accepted edited location"
+  notifyEditAccepted merchantOpCityId driver DriverPush_Ride_EditDestinationAccepted ("Edit Destination", "Driver accepted edited destination.")
+
+-- | Same push as an accepted destination edit (DRIVER_ACCEPTED_EDITED_LOCATION, so every app version handles it),
+-- with the stop-change wording.
+notifyStopsChangeAccepted ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Person ->
+  m ()
+notifyStopsChangeAccepted merchantOpCityId driver =
+  notifyEditAccepted merchantOpCityId driver DriverPush_Ride_StopsChangeAccepted ("Stops Updated", "You accepted the customer's stop change.")
+
+notifyEditAccepted ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Person ->
+  DriverPushKey ->
+  (Text, Text) ->
+  m ()
+notifyEditAccepted merchantOpCityId driver pushKey fallbackContent = do
   fcmConfig <- findFCMConfigWithFallback merchantOpCityId driver.id
-  content <- buildMerchantPNContentWithFallback merchantOpCityId driver.language DriverPush_Ride_EditDestinationAccepted [] ("Edit Destination", "Driver accepted edited destination.")
+  content <- buildMerchantPNContentWithFallback merchantOpCityId driver.language pushKey [] fallbackContent
   let notificationData =
         FCM.FCMData
           { fcmNotificationType = FCM.DRIVER_ACCEPTED_EDITED_LOCATION,

@@ -73,7 +73,7 @@ module Domain.Action.Beckn.OnUpdate
 where
 
 import qualified Data.HashMap.Strict as HM
-import Data.List (nub)
+import Data.List (nub, sortOn)
 import qualified Data.Text as Text
 import Data.Time hiding (getCurrentTime)
 import qualified Domain.Action.Beckn.Common as Common
@@ -245,6 +245,7 @@ data EditDestSoftUpdateReq = EditDestSoftUpdateReq
     fareBreakups :: [Common.DFareBreakup],
     newEstimatedDistance :: HighPrecMeters,
     currentPoint :: Maybe LatLong,
+    validTill :: Maybe UTCTime,
     bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
     transactionId :: Text
   }
@@ -252,6 +253,8 @@ data EditDestSoftUpdateReq = EditDestSoftUpdateReq
 data EditDestConfirmUpdateReq = EditDestConfirmUpdateReq
   { bppBookingId :: Id DRB.BPPBooking,
     bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
+    -- | The stops the BPP applied, or why they couldn't be read; only a stop change needs them.
+    confirmedStops :: Either Text [UpdatedStop],
     transactionId :: Text
   }
 
@@ -260,6 +263,7 @@ data ValidatedEditDestSoftUpdateReq = ValidatedEditDestSoftUpdateReq
     fareBreakups :: [Common.DFareBreakup],
     newEstimatedDistance :: HighPrecMeters,
     currentPoint :: Maybe LatLong,
+    validTill :: Maybe UTCTime,
     bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
     booking :: DRB.Booking,
     ride :: Maybe DRide.Ride,
@@ -268,6 +272,7 @@ data ValidatedEditDestSoftUpdateReq = ValidatedEditDestSoftUpdateReq
 
 data ValidatedEditDestConfirmUpdateReq = ValidatedEditDestConfirmUpdateReq
   { bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
+    confirmedStops :: Either Text [UpdatedStop],
     booking :: DRB.Booking,
     ride :: Maybe DRide.Ride,
     bookingUpdateRequest :: DBUR.BookingUpdateRequest
@@ -726,11 +731,20 @@ onUpdate = \case
     breakups <- traverse (Common.buildFareBreakupV2 bookingUpdateRequestId.getId DFareBreakup.BOOKING_UPDATE_REQUEST) fareBreakups
     SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) breakups
     QBUR.updateMultipleById Nothing (Just newEstimatedDistance) (Just fare.amount) Nothing currentPointLat currentPointLon bookingUpdateRequestId
+    whenJust validTill $ \validTill' -> QBUR.updateValidTillById (Just validTill') bookingUpdateRequestId
   OUValidatedEditDestConfirmUpdateReq ValidatedEditDestConfirmUpdateReq {..} -> do
+    -- A stop change needs the stops the BPP applied; checked before anything is saved.
+    mbStops <-
+      if bookingUpdateRequest.changeType == Just DBUR.STOPS
+        then Just <$> either (throwError . InvalidRequest) pure confirmedStops
+        else pure Nothing
     dropLocMapping <- QLM.getLatestEndByEntityId bookingUpdateRequest.id.getId >>= fromMaybeM (InternalError $ "Latest drop location mapping not found for bookingUpdateRequestId: " <> bookingUpdateRequest.id.getId)
-    prevOrder <- QLM.maxOrderByEntity booking.id.getId
-    dropLocMap <- SLM.buildLocationMapping' dropLocMapping.locationId booking.id.getId DLM.BOOKING (Just bookingUpdateRequest.merchantId) (Just bookingUpdateRequest.merchantOperatingCityId) prevOrder
-    QLM.create dropLocMap
+    case mbStops of
+      Just stops -> applyConfirmedStops booking ride bookingUpdateRequest.id stops
+      Nothing -> do
+        prevOrder <- QLM.maxOrderByEntity booking.id.getId
+        dropLocMap <- SLM.buildLocationMapping' dropLocMapping.locationId booking.id.getId DLM.BOOKING (Just bookingUpdateRequest.merchantId) (Just bookingUpdateRequest.merchantOperatingCityId) prevOrder
+        QLM.create dropLocMap
     fareBreakupsBUR <- SFareBreakupInfo.getFareBreakupsWithFallback bookingUpdateRequest.id.getId DFareBreakup.BOOKING_UPDATE_REQUEST (QFareBreakup.findAllByEntityIdAndEntityType bookingUpdateRequest.id.getId DFareBreakup.BOOKING_UPDATE_REQUEST)
     fareBreakups <-
       mapM
@@ -742,6 +756,8 @@ onUpdate = \case
     SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) fareBreakups
     estimatedFare <- bookingUpdateRequest.estimatedFare & fromMaybeM (InternalError "Estimated fare not found for bookingUpdateRequestId")
     QRB.updateMultipleById True estimatedFare estimatedFare (convertHighPrecMetersToDistance bookingUpdateRequest.distanceUnit <$> bookingUpdateRequest.estimatedDistance) bookingUpdateRequest.bookingId
+    -- Only once the booking has the new stops (or drop) and fare, so the app never sees "accepted" without them.
+    QBUR.updateBppStatusById (Just DBUR.DRIVER_ACCEPTED) bookingUpdateRequest.id
     whenJust ride $ \_ride -> do
       mbJourneyLeg <- QJourneyLeg.findByLegSearchId (Just booking.transactionId)
       whenJust mbJourneyLeg $ \journeyLeg -> do
@@ -769,7 +785,14 @@ onUpdate = \case
         mbPerson <- runInReplica $ QPerson.findById booking.riderId
         (title, body) <- maybe (pure (errorCode, errorMessage)) (\person -> Notify.editDestErrorContent person errorCode errorMessage) mbPerson
         QBUR.updateErrorObjById (Just DBUR.ErrorObj {errorCode = title, errorMessage = body}) bookingUpdateReqId
-      else Notify.notifyOnTripUpdate booking ride (Just (errorCode, errorMessage))
+      else do
+        -- The driver's answer after the rider confirmed: keep it on the request so the app can read it
+        -- without depending on the push below.
+        mbPerson <- runInReplica $ QPerson.findById booking.riderId
+        (title, body) <- maybe (pure (errorCode, errorMessage)) (\person -> Notify.editDestErrorContent person errorCode errorMessage) mbPerson
+        QBUR.updateErrorObjById (Just DBUR.ErrorObj {errorCode = title, errorMessage = body}) bookingUpdateReqId
+        QBUR.updateBppStatusById (Just $ bppStatusFromEditDestError errorCode) bookingUpdateReqId
+        Notify.notifyOnTripUpdate booking ride (Just (errorCode, errorMessage))
   OUValidatedDestinationReachedReq ValidatedDestinationReachedReq {..} -> do
     QRide.updateDestinationReachedAt (Just destinationReachedTime) ride.id
     whenJust mbReturnOtp $ \otp -> QRide.updateReturnOtp (Just otp) ride.id
@@ -1032,6 +1055,56 @@ stashRequestedStops :: Id DRB.Booking -> [DL.Location] -> Flow ()
 stashRequestedStops bookingId locations =
   Hedis.runInMasterCloudRedisCellWithCrossAppRedis $
     forM_ locations $ \location -> Hedis.hSetExp (requestedStopsKey bookingId) location.id.getId location 3600
+
+-- | Applies a stop change the driver accepted: the booking's (and ride's) stops become the BPP's list, in its
+-- order (so stop events keep matching), with the unchanged drop after them. A stop at the spot of a current one
+-- keeps its location, so stops already reached keep their stop records; a new stop takes the location the rider
+-- sent with the request (its structured address), and only a stop matching neither is built from the Beckn
+-- address, which arrives as one line.
+applyConfirmedStops :: DRB.Booking -> Maybe DRide.Ride -> Id DBUR.BookingUpdateRequest -> [UpdatedStop] -> Flow ()
+applyConfirmedStops booking mbRide bookingUpdateRequestId confirmedStops =
+  Hedis.withWaitAndLockMasterCloudCrossAppRedis "oneWayStops" "waitForStopsConfirmedLock" ("OneWayStops:Confirmed:BookingId-" <> booking.id.getId) 10 100000 $ do
+    let locationsOf entityId = do
+          mappings <- QLM.getLatestStopsByEntityId entityId
+          forM mappings $ \mapping -> QL.findById mapping.locationId >>= fromMaybeM (InternalError $ "Stop location not found: " <> mapping.locationId.getId)
+    currentStops <- locationsOf booking.id.getId
+    requestedStops <- locationsOf bookingUpdateRequestId.getId
+    dropMapping <- QLM.getLatestEndByEntityId booking.id.getId >>= fromMaybeM (InternalError $ "Latest drop location mapping not found for bookingId: " <> booking.id.getId)
+    now <- getCurrentTime
+    -- Each location is used once. The BPP's list starts with the reached stops, so they take their own
+    -- locations first, and a later stop at a reached spot (a revisit) gets a location of its own.
+    let pickLocation unused stop =
+          case break (`SLM.isSameSpot` stop.gps) unused of
+            (before, location : after) -> pure (before <> after, location.id)
+            (_, []) ->
+              (unused,) <$> do
+                locationId <- generateGUID
+                QL.create
+                  DL.Location
+                    { id = locationId,
+                      lat = stop.gps.lat,
+                      lon = stop.gps.lon,
+                      address = stop.address,
+                      createdAt = now,
+                      updatedAt = now,
+                      merchantId = Just booking.merchantId,
+                      merchantOperatingCityId = Just booking.merchantOperatingCityId
+                    }
+                pure locationId
+    (_, stopLocationIds) <- mapAccumM pickLocation (currentStops <> requestedStops) (sortOn (.order) confirmedStops)
+    SLM.syncStopMappings' booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId) stopLocationIds dropMapping.locationId
+    QRB.updateHasStops booking.id (Just True)
+    whenJust mbRide $ \ride -> do
+      SLM.syncStopMappings' ride.id.getId DLM.RIDE (Just booking.merchantId) (Just booking.merchantOperatingCityId) stopLocationIds dropMapping.locationId
+      QRide.updateHasStops ride.id (Just True)
+
+-- | What the BPP's edit error code (BecknV2.OnDemand.Enums.EditDestinationError, sent as its constructor name)
+-- means for a request the rider already confirmed. Unknown codes from newer BPPs count as not possible.
+bppStatusFromEditDestError :: Text -> DBUR.BookingUpdateRequestBppStatus
+bppStatusFromEditDestError = \case
+  "DECLINED_BY_DRIVER" -> DBUR.DRIVER_REJECTED
+  "UNANSWERED_BY_DRIVER" -> DBUR.DRIVER_UNANSWERED
+  _ -> DBUR.NOT_POSSIBLE
 
 applyStopsUpdated :: DRB.Booking -> DRide.Ride -> Int -> [UpdatedStop] -> Flow ()
 applyStopsUpdated booking ride stopsVersion updatedStops =

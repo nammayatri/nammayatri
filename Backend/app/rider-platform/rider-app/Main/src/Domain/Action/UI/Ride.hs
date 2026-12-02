@@ -343,6 +343,9 @@ buildbookingUpdateRequest booking = do
         oldEstimatedDistance = distanceToHighPrecMeters <$> booking.estimatedDistance,
         totalDistance = Nothing,
         errorObj = Nothing,
+        bppStatus = Nothing,
+        validTill = Nothing,
+        changeType = Nothing,
         travelledDistance = Nothing,
         distanceUnit = booking.distanceUnit
       }

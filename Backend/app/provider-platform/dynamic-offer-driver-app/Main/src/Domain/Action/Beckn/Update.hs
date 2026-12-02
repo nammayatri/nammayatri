@@ -47,10 +47,13 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.OnUpdate
 import qualified Domain.Types.Overlay as DOverlay
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as Fields
 import qualified Domain.Types.RideRoute as RR
+import qualified Domain.Types.StopInformation as Fields
+import qualified Domain.Types.TransporterConfig as DTConf
 import Domain.Types.Trip (isRideOtpTrip)
 import qualified Domain.Types.Trip as DTC
 import qualified Domain.Types.VehicleServiceTier as Fields
@@ -66,6 +69,7 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
+import Kernel.Utils.Version (textToVersionDefault)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.LocationUpdates (editDestinationSnapEntityIdSuffix)
@@ -102,6 +106,7 @@ import qualified Storage.Queries.QueriesExtra.SearchRequestLite as SQSRLite
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRD
+import qualified Storage.Queries.StopInformation as QSI
 import Toll.SharedLogic.TollsDetector
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
@@ -130,6 +135,9 @@ data EditLocationReq = EditLocationReq
     rideId :: Maybe (Id DRide.Ride),
     origin' :: Maybe DL.Location',
     destination' :: Maybe DL.Location',
+    -- | Set only when the BAP sent the EDIT_STOPS tag: the stops it wants still to be reached, in order
+    -- (Just [] removes them all). Nothing keeps today's destination edit.
+    stops' :: Maybe [DL.Location'],
     status :: Enums.OrderStatus,
     bapBookingUpdateRequestId :: Text,
     transactionId :: Text
@@ -422,7 +430,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
         FleetEngine.notifyPickupChanged booking.merchantOperatingCityId ride.id Maps.LatLong {lat = startLocation.lat, lon = startLocation.lon}
     QRB.updateIsPickupOrDestinationEdited (Just True) bookingId
 
-  whenJust destination $ \dropLocation -> do
+  whenJust destination $ \requestedDropLocation -> do
     --------------------TO DO ----------------------- Dependency on other people changes
     -----------1. Add a check for forward dispatch ride -----------------
     -----------2. Add a check for last location timestamp of driver ----------------- LTS dependency
@@ -433,10 +441,21 @@ handler (UEditLocationReq EditLocationReq {..}) = do
       else do
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
         now <- getCurrentTime
-        QL.create dropLocation
+        -- A stop change keeps the booking's own drop and is checked once, at SOFT_UPDATE; its CONFIRM_UPDATE
+        -- works from the stops saved on the booking update request.
+        (dropLocation, mbStopChange) <- case stops' of
+          Nothing -> do
+            QL.create requestedDropLocation
+            pure (requestedDropLocation, Nothing)
+          Just requestedStops -> do
+            currentDrop <- booking.toLocation & fromMaybeM (InternalError $ "Drop location not found for bookingId: " <> booking.id.getId)
+            mbStopChange <- case status of
+              Enums.SOFT_UPDATE -> Just <$> resolveStopChange booking mbRide mbPerson transporterConfig bapBookingUpdateRequestId (map (mkLocation mocId) requestedStops)
+              _ -> pure Nothing
+            pure (currentDrop, mbStopChange)
         let dropLatLong = Maps.LatLong {lat = dropLocation.lat, lon = dropLocation.lon}
         let srcPt = Maps.LatLong {lat = booking.fromLocation.lat, lon = booking.fromLocation.lon}
-        let bookedsStops = booking.stops
+        let bookedsStops = maybe booking.stops (.finalStops) mbStopChange
         let stopLatLongs = map (\stop -> Maps.LatLong {lat = stop.lat, lon = stop.lon}) bookedsStops
         merchantOperatingCity <- CQMOC.findById booking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound booking.merchantOperatingCityId.getId)
         case status of
@@ -460,7 +479,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                     reachedStops = sortOn (.timestamp) $ map snd reachedStopsMap
                     unprocessedReachedStops = filter (\r -> Set.notMember r.stopIndex processedStopIndices) reachedStops
                     reachedStopIndices = Set.fromList $ map (.stopIndex) reachedStops
-                    pendingStops = [latLong | (latLong, idx) <- zip stopLatLongs [1 ..], Set.notMember idx reachedStopIndices]
+                    pendingStops = maybe [latLong | (latLong, idx) <- zip stopLatLongs [1 ..], Set.notMember idx reachedStopIndices] (map locationLatLong . (.pendingStops)) mbStopChange
                     rawGpsTriples = map (\(ll, t) -> (ll, False, t)) (editDestinationWaypoints <> map (\w -> (Maps.LatLong w.lat w.lon, fromMaybe nowTs w.ts)) currentLocationPointsBatch.loc)
                 unless (null unprocessedReachedStops) $ do
                   void $ Redis.sAddExp (VID.mkProcessedStopsKey ride.id) (map VID.stopIndex unprocessedReachedStops) 86400
@@ -488,7 +507,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                 deleteEditDestinationWaypoints ride.driverId
                 case bookedsStops of
                   [] -> return (srcPt :| (pickedWaypointsForEditDestination finalMergedPath 8 ++ pendingStops ++ [dropLatLong]), Just currentPoint, Just snapToRoadFailed)
-                  _ -> return (srcPt :| (pickedWaypointsForEditDestination finalMergedPath (8 - length pendingStops) ++ pendingStops ++ [dropLatLong]), Just currentPoint, Just snapToRoadFailed)
+                  _ -> return (srcPt :| (pickedWaypointsForEditDestination finalMergedPath (max 0 (8 - length pendingStops)) ++ pendingStops ++ [dropLatLong]), Just currentPoint, Just snapToRoadFailed)
               _ -> return (srcPt :| (stopLatLongs ++ [dropLatLong]), Nothing, Nothing)
             logTagInfo "update Ride soft update" $ "pickedWaypoints: " <> show pickedWaypoints
             routeResponse <-
@@ -506,8 +525,10 @@ handler (UEditLocationReq EditLocationReq {..}) = do
             let routeInfo = RR.RouteInfo {distance = Just estimatedDistance, distanceWithUnit = Just (convertMetersToDistance booking.distanceUnit estimatedDistance), duration = Just duration, points = Just shortestRoute.points, routeToken = shortestRoute.routeToken, trafficSegments = shortestRoute.trafficSegments}
             let mapsRouteReqInText = T.pack $ show Maps.GetRoutesReq {waypoints = pickedWaypoints, mode = Just Maps.CAR, calcPoints = True}
             let routeInfoInText = T.pack $ show routeInfo
-            Redis.setExp (bookingRequestKeySoftUpdate booking.id.getId) routeInfo 600
-            Redis.setExp (multipleRouteKeySoftUpdate booking.id.getId) (map RR.createMultipleRouteInfo routeResponse) 600
+            -- Read back when the driver accepts, so it must outlive the request's validTill.
+            let softUpdateRouteTtl = max 600 (fromIntegral transporterConfig.editLocTimeThreshold + 60)
+            Redis.setExp (bookingRequestKeySoftUpdate booking.id.getId) routeInfo softUpdateRouteTtl
+            Redis.setExp (multipleRouteKeySoftUpdate booking.id.getId) (map RR.createMultipleRouteInfo routeResponse) softUpdateRouteTtl
             mbTollInfo <- getTollInfoOnRoute merchantOperatingCity.id.getId Nothing Nothing shortestRoute.points
             let isTollAllowed =
                   maybe
@@ -565,7 +586,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                     roundTrip = fromMaybe False booking.roundTrip,
                     waitingTime = Nothing,
                     stopWaitingTimes = [],
-                    noOfStops = length booking.stops,
+                    noOfStops = length bookedsStops,
                     actualRideDuration = Nothing,
                     driverSelectedFare = booking.fareParams.driverSelectedFare,
                     petCharges = booking.fareParams.petCharges,
@@ -602,17 +623,26 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                 currentDiscount = (mbRide >>= (.discountAmount)) <|> booking.discountAmount
             rawDiscountAmount <- CallBAPInternal.refreshOfferDiscount booking currentDiscount Nothing booking.fareParams fareParameters
             let clampedDiscount = FC.clampDiscountToDiscountable booking.fixedPriceIncludedCharges fareParameters rawDiscountAmount
-            bookingUpdateReq <- buildbookingUpdateRequest booking merchantOperatingCity.merchantId bapBookingUpdateRequestId fareParameters farePolicy.id maxEstimatedDist currentPoint estimatedDistance duration shortestRoute.staticDuration validTill mapsRouteReqInText routeInfoInText snapToRoadFailed clampedDiscount
+            bookingUpdateReq <- buildbookingUpdateRequest booking merchantOperatingCity.merchantId bapBookingUpdateRequestId fareParameters farePolicy.id maxEstimatedDist currentPoint estimatedDistance duration shortestRoute.staticDuration validTill mapsRouteReqInText routeInfoInText snapToRoadFailed clampedDiscount (DBUR.STOPS <$ mbStopChange)
             startLocMapping <- QLM.getLatestStartByEntityId bookingId.getId >>= fromMaybeM (InternalError $ "Latest start location mapping not found for bookingId: " <> bookingId.getId)
-            dropLocMapping <- QLM.getLatestEndByEntityId bookingId.getId >>= fromMaybeM (InternalError $ "Latest drop location mapping not found for bookingId: " <> bookingId.getId)
             startLocMap <- SLM.buildPickUpLocationMapping startLocMapping.locationId bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId)
             QLM.create startLocMap
-            dropLocMap <- SLM.buildDropLocationMapping dropLocMapping.locationId bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId)
-            QLM.create dropLocMap
+            case mbStopChange of
+              Nothing -> do
+                dropLocMapping <- QLM.getLatestEndByEntityId bookingId.getId >>= fromMaybeM (InternalError $ "Latest drop location mapping not found for bookingId: " <> bookingId.getId)
+                dropLocMap <- SLM.buildDropLocationMapping dropLocMapping.locationId bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId)
+                QLM.create dropLocMap
+                destLocMapNew <- SLM.buildDropLocationMapping dropLocation.id bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId)
+                QLM.create destLocMapNew
+              Just stopChange -> do
+                -- The whole new list on the request: stops at 1..n (reached first), the unchanged drop at n+1.
+                mapM_ QL.create stopChange.newLocations
+                stopLocMaps <- SLM.buildStopsLocationMapping stopChange.finalStops bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId)
+                mapM_ QLM.create stopLocMaps
+                dropLocMap <- SLM.buildLocationMapping' dropLocation.id bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId) (length stopChange.finalStops + 1)
+                QLM.create dropLocMap
             QBUR.create bookingUpdateReq
             cacheFarePolicyByBookingUpdateRequestId bookingUpdateReq.id.getId (fromIntegral transporterConfig.editLocTimeThreshold + 600) farePolicy
-            destLocMapNew <- SLM.buildDropLocationMapping dropLocation.id bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId)
-            QLM.create destLocMapNew
             sendUpdateEditDestToBAP booking mbRide bookingUpdateReq (Just dropLocation) currentPoint SOFT_UPDATE
           Enums.CONFIRM_UPDATE -> do
             bookingUpdateReq <- QBUR.findByBAPBUReqId bapBookingUpdateRequestId >>= fromMaybeM (InternalError $ "BookingUpdateRequest not found with BAPBookingUpdateRequestId" <> bapBookingUpdateRequestId)
@@ -627,13 +657,20 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                     newEstimatedDistance <- bookingUpdateReq.estimatedDistance & fromMaybeM (InternalError $ "No estimated distance found for bookingUpdateReq with Id :" <> bookingUpdateReq.id.getId)
                     oldEstimatedDistance <- bookingUpdateReq.oldEstimatedDistance & fromMaybeM (InternalError $ "No estimated distance found for booking with Id :" <> booking.id.getId)
                     hasAdvanceBooking <- QDI.findById person.id <&> maybe False (.hasAdvanceBooking)
+                    let isStopChange = bookingUpdateReq.changeType == Just DBUR.STOPS
+                    requestStops <- if isStopChange then getBookingUpdateRequestStops bookingUpdateReq.id else pure []
+                    reachedStopIds <- if isStopChange && ride.hasStops == Just True then map (.stopLocId) <$> QSI.findAllByRideId ride.id else pure []
+                    let unreachedStops = filter (\stop -> stop.id `notElem` reachedStopIds) requestStops
+                        -- Navigate goes to the next stop to reach, or to the drop when none is left.
+                        navigateTo = fromMaybe dropLocation (listToMaybe unreachedStops)
                     let entityData =
                           Notify.UpdateLocationNotificationReq
                             { rideId = ride.id,
                               hasAdvanceBooking,
                               origin = Nothing,
                               destination = Just dropLocation,
-                              stops = Nothing,
+                              stops = if isStopChange then Just requestStops else Nothing,
+                              changeType = bookingUpdateReq.changeType,
                               bookingUpdateRequestId = bookingUpdateReq.id,
                               newEstimatedDistance,
                               newEstimatedDistanceWithUnit = convertHighPrecMetersToDistance bookingUpdateReq.distanceUnit newEstimatedDistance,
@@ -644,13 +681,18 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                               validTill = bookingUpdateReq.validTill,
                               notifiedAt = Just now
                             }
-                    overlay <- CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory booking.merchantOperatingCityId "UPDATE_LOC_FCM" (fromMaybe ENGLISH person.language) (Just udf1) Nothing Nothing >>= fromMaybeM (InternalError "Overlay not found for UPDATE_LOC_FCM")
+                    let findOverlay key = CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory booking.merchantOperatingCityId key (fromMaybe ENGLISH person.language) (Just udf1) Nothing Nothing
+                    -- Stop changes have their own wording; a city without those rows falls back to the edit-destination overlay.
+                    mbStopsOverlay <- if isStopChange then findOverlay "UPDATE_STOPS_FCM" else pure Nothing
+                    overlay <- maybe (findOverlay "UPDATE_LOC_FCM" >>= fromMaybeM (InternalError "Overlay not found for UPDATE_LOC_FCM")) pure mbStopsOverlay
                     let isRideInProgress = ride.status == DRide.INPROGRESS
                         overlayActions2 = if isRideInProgress then overlay.actions2 else map withoutNavigate overlay.actions2
-                        actions2 = map (mkActions2 bookingUpdateReq.id.getId dropLocation.lat dropLocation.lon) overlayActions2
+                        actions2 = map (mkActions2 bookingUpdateReq.id.getId navigateTo.lat navigateTo.lon) overlayActions2
                         secondaryActions2 = fmap (map (mkSecondaryActions2 bookingUpdateReq.id.getId)) overlay.secondaryActions2
                         okButtonText = if isRideInProgress then overlay.okButtonText else Just "Accept"
-                        overlay' = overlay{DOverlay.actions2 = actions2, DOverlay.secondaryActions2 = secondaryActions2, DOverlay.okButtonText = okButtonText}
+                        stopAddresses = T.intercalate " \8594 " (map stopAddressText unreachedStops)
+                        description = T.replace (Notify.templateText "stopAddress") stopAddresses <$> overlay.description
+                        overlay' = overlay{DOverlay.actions2 = actions2, DOverlay.secondaryActions2 = secondaryActions2, DOverlay.okButtonText = okButtonText, DOverlay.description = description}
                     Notify.sendUpdateLocOverlay merchantOperatingCity.id person (Notify.mkOverlayReq overlay') entityData
                   else void $ EditBooking.postEditResult (Just person.id, merchantOperatingCity.merchantId, merchantOperatingCity.id) bookingUpdateReq.id (EditBooking.EditBookingRespondAPIReq {action = EditBooking.ACCEPT})
               _ -> EditBooking.postEditResultNoRide booking bookingUpdateReq dropLocation
@@ -913,8 +955,8 @@ updateFleetEngineStops ride stops =
   where
     stopLatLong stop = Maps.LatLong {lat = stop.location.lat, lon = stop.location.lon}
 
-buildbookingUpdateRequest :: MonadFlow m => DBooking.Booking -> Id DM.Merchant -> Text -> DFP.FareParameters -> Id DFP.FarePolicy -> Maybe Meters -> Maybe Maps.LatLong -> Meters -> Seconds -> Maybe Seconds -> UTCTime -> Text -> Text -> Maybe Bool -> Maybe HighPrecMoney -> m DBUR.BookingUpdateRequest
-buildbookingUpdateRequest booking merchantId bapBookingUpdateRequestId fareParams farePolicyId maxEstimatedDistance currentPoint estimatedDistance estimatedDuration estimatedStaticDuration validTill mapsRouteReqInText routeInfoInText snapToRoadFailed discountAmount = do
+buildbookingUpdateRequest :: MonadFlow m => DBooking.Booking -> Id DM.Merchant -> Text -> DFP.FareParameters -> Id DFP.FarePolicy -> Maybe Meters -> Maybe Maps.LatLong -> Meters -> Seconds -> Maybe Seconds -> UTCTime -> Text -> Text -> Maybe Bool -> Maybe HighPrecMoney -> Maybe DBUR.BookingUpdateRequestChangeType -> m DBUR.BookingUpdateRequest
+buildbookingUpdateRequest booking merchantId bapBookingUpdateRequestId fareParams farePolicyId maxEstimatedDistance currentPoint estimatedDistance estimatedDuration estimatedStaticDuration validTill mapsRouteReqInText routeInfoInText snapToRoadFailed discountAmount changeType = do
   guid <- generateGUID
   now <- getCurrentTime
   return $
@@ -948,3 +990,65 @@ buildbookingUpdateRequest booking merchantId bapBookingUpdateRequestId fareParam
         discountAmount,
         ..
       }
+
+-- | A rider's stop change on a one-way ride, as the BPP will price and apply it.
+data StopChange = StopChange
+  { -- | The ride's stops after the change: stops already reached first (unchanged), then the requested ones.
+    finalStops :: [DL.Location],
+    -- | The requested stops still to be reached, in order.
+    pendingStops :: [DL.Location],
+    -- | Locations this request brings that are not stored yet.
+    newLocations :: [DL.Location]
+  }
+
+-- | Checks a stop change against the rules for one-way rides and builds the final stop list. The BAP sends
+-- only the stops it wants still to be reached. If it hasn't heard yet that the driver reached a stop, it
+-- still sends that stop, first in its list: requested stops at the start of the list that match reached
+-- stops in order are those stops, so they are not added twice. A reached spot later in the list is a new
+-- stop (the rider going back there) and is kept. On a failed check the BAP gets an edit error and the
+-- request stops here.
+resolveStopChange :: DBooking.Booking -> Maybe DRide.Ride -> Maybe DP.Person -> DTConf.TransporterConfig -> Text -> [DL.Location] -> Flow StopChange
+resolveStopChange booking mbRide mbPerson transporterConfig bapBookingUpdateRequestId requestedStops = do
+  unless (booking.tripCategory == DTC.OneWay DTC.OneWayOnDemandDynamicOffer) $
+    rejectStopChange booking bapBookingUpdateRequestId Enums.STOP_CHANGE_NOT_ALLOWED "Stops can be changed only on one-way rides."
+  ride <- case mbRide of
+    Just ride | ride.status `elem` [DRide.NEW, DRide.INPROGRESS] -> pure ride
+    _ -> rejectStopChange booking bapBookingUpdateRequestId Enums.STOP_CHANGE_NOT_ALLOWED "Stops can be changed only after a driver is assigned and before the ride ends."
+  whenJust transporterConfig.minDriverAppVersionForStopEdits $ \minVersion ->
+    unless (maybe False (>= textToVersionDefault minVersion) (mbPerson >>= (.clientBundleVersion))) $
+      rejectStopChange booking bapBookingUpdateRequestId Enums.DRIVER_APP_OUTDATED "The driver's app can't take stop changes yet."
+  reachedStopIds <- if ride.hasStops == Just True then map (.stopLocId) <$> QSI.findAllByRideId ride.id else pure []
+  let (reachedStops, currentPendingStops) = List.partition (\stop -> stop.id `elem` reachedStopIds) ride.stops
+      requested = SLM.dropStaleReachedStops SLM.isSameSpot reachedStops requestedStops
+      finalStops = reachedStops <> requested
+      maxStops = fromMaybe 2 transporterConfig.maxStopsOnOneWayRide
+  when (length finalStops > maxStops) $
+    rejectStopChange booking bapBookingUpdateRequestId Enums.STOP_CHANGE_NOT_ALLOWED ("A ride can have at most " <> show maxStops <> " stops.")
+  -- The stop the driver is heading to can't be swapped out from under them once they are almost there.
+  when (ride.status == DRide.INPROGRESS) $
+    whenJust (listToMaybe currentPendingStops) $ \nextStop ->
+      unless (maybe False (SLM.isSameSpot nextStop) (listToMaybe requested)) $ do
+        mbDriverLocation <- getDriverLocation ride
+        case mbDriverLocation of
+          Nothing -> logWarning $ "No location for driver " <> ride.driverId.getId <> " of ride " <> ride.id.getId <> ": the stop change goes to the driver unchecked"
+          Just driverLocation ->
+            when (distanceBetweenInMeters driverLocation (locationLatLong nextStop) <= fromMaybe 500 transporterConfig.arrivedStopThreshold) $
+              rejectStopChange booking bapBookingUpdateRequestId Enums.DRIVER_NEAR_STOP "The driver is about to reach the next stop, so it can't be changed now."
+  pure StopChange {finalStops, pendingStops = requested, newLocations = requested}
+
+rejectStopChange :: DBooking.Booking -> Text -> Enums.EditDestinationError -> Text -> Flow a
+rejectStopChange booking bapBookingUpdateRequestId errorCode message = do
+  sendUpdateEditDestErrToBAP booking bapBookingUpdateRequestId errorCode message
+  throwError (InvalidRequest message)
+
+-- | The stops saved on a booking update request (orders 1..n; the drop at n+1 is left out).
+getBookingUpdateRequestStops :: Id DBUR.BookingUpdateRequest -> Flow [DL.Location]
+getBookingUpdateRequestStops bookingUpdateReqId = do
+  stopMappings <- QLM.getLatestStopsByEntityId bookingUpdateReqId.getId
+  forM stopMappings $ \mapping -> QL.findById mapping.locationId >>= fromMaybeM (InternalError $ "Stop location not found: " <> mapping.locationId.getId)
+
+locationLatLong :: DL.Location -> Maps.LatLong
+locationLatLong location = Maps.LatLong {lat = location.lat, lon = location.lon}
+
+stopAddressText :: DL.Location -> Text
+stopAddressText location = fromMaybe "" (location.address.fullAddress <|> location.address.area)

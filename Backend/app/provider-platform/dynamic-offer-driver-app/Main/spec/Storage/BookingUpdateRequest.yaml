@@ -15,6 +15,9 @@ BookingUpdateRequest:
     BookingUpdateRequestStatus:
       enum: "SOFT, DRIVER_ACCEPTED, DRIVER_REJECTED, USER_CONFIRMED"
       derive: "HttpInstance"
+    BookingUpdateRequestChangeType:
+      enum: "DESTINATION, STOPS"
+      derive: "HttpInstance"
 
   beamInstance: MakeTableInstancesWithTModifier []
 
@@ -46,6 +49,7 @@ BookingUpdateRequest:
     routeInfoResp: Maybe Text
     snapToRoadFailed: Maybe Bool
     discountAmount: Maybe HighPrecMoney
+    changeType: Maybe BookingUpdateRequestChangeType
     estimatedDuration: Maybe Seconds # edit route duration (original pickup -> new drop), written to the booking on confirm
     estimatedStaticDuration: Maybe Seconds # traffic-free duration of the same route
 

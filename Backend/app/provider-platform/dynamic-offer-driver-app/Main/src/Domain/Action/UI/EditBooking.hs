@@ -16,6 +16,7 @@ import qualified Domain.Types.OnUpdate as OU
 import qualified Domain.Types.Person
 import qualified Domain.Types.Ride as DRide
 import Domain.Types.RideRoute
+import qualified Domain.Types.StopInformation as DSI
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Beam.Functions as B
@@ -46,6 +47,7 @@ import qualified Storage.Queries.Person as SQP
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 import qualified Storage.Queries.Ride as QR
 import qualified Storage.Queries.SearchRequest as QSR
+import qualified Storage.Queries.StopInformation as QSI
 import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify
 
@@ -75,8 +77,17 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
       if hasAdvancedRide && not isAdvanceRide
         then do
           CallBAP.sendUpdateEditDestErrToBAP booking bookingUpdateReq.bapBookingUpdateRequestId Enums.DRIVER_HAS_UPCOMING_RIDE "Driver has an upcoming ride near your drop location. "
+          void $ Redis.unlockRedis (editDestinationLockKey driverId)
           throwError $ InvalidRequest "You have an upcoming ride near your current drop location."
         else do
+          -- Read before any write, so a missing route leaves the booking as it was.
+          mbRouteInfo :: Maybe RouteInfo <- Redis.runInMultiCloudRedisMaybeResult (Redis.get (bookingRequestKeySoftUpdate booking.id.getId))
+          routeInfo <- case mbRouteInfo of
+            Just routeInfo -> pure routeInfo
+            Nothing -> do
+              void $ Redis.unlockRedis (editDestinationLockKey driverId)
+              throwError $ InternalError $ "BookingRequestRoute not found for bookingId: " <> booking.id.getId
+          multipleRoutes :: Maybe [RouteAndDeviationInfo] <- Redis.runInMultiCloudRedisMaybeResult $ Redis.safeGet $ multipleRouteKeySoftUpdate booking.id.getId
           clearIOSPayload
           QBUR.updateStatusById DRIVER_ACCEPTED bookingUpdateReqId
           QB.updateIsPickupOrDestinationEdited (Just True) booking.id
@@ -89,14 +100,20 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
             let dropLatLong = LatLong {lat = dl.lat, lon = dl.lon}
             QDI.updateTripCategoryAndTripEndLocationByDriverId (Kernel.Types.Id.cast driverId) Nothing (Just dropLatLong)
             unless isAdvanceRide $ updatePassedThroughDrop driverId
-          prevOrder <- QLM.maxOrderByEntity bookingUpdateReq.bookingId.getId
-          dropLocMapBooking <- SLM.buildLocationMapping' dropLocMapping.locationId bookingUpdateReq.bookingId.getId DLM.BOOKING (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId) prevOrder
-          prevOrderforRide <- QLM.maxOrderByEntity ride.id.getId
-          dropLocMapRide <- SLM.buildLocationMapping' dropLocMapping.locationId ride.id.getId DLM.RIDE (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId) prevOrderforRide
-          QLM.create dropLocMapBooking
-          QLM.create dropLocMapRide
-          routeInfo :: RouteInfo <- Redis.runInMultiCloudRedisMaybeResult (Redis.get (bookingRequestKeySoftUpdate booking.id.getId)) >>= fromMaybeM (InternalError $ "BookingRequestRoute not found for bookingId: " <> booking.id.getId)
-          multipleRoutes :: Maybe [RouteAndDeviationInfo] <- Redis.runInMultiCloudRedisMaybeResult $ Redis.safeGet $ multipleRouteKeySoftUpdate booking.id.getId
+          let isStopChange = bookingUpdateReq.changeType == Just STOPS
+          rideDropLocationId <-
+            if isStopChange
+              then do
+                applyBookingUpdateRequestStops booking ride bookingUpdateReq dropLocMapping.locationId
+                pure dropLocMapping.locationId
+              else do
+                prevOrder <- QLM.maxOrderByEntity bookingUpdateReq.bookingId.getId
+                dropLocMapBooking <- SLM.buildLocationMapping' dropLocMapping.locationId bookingUpdateReq.bookingId.getId DLM.BOOKING (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId) prevOrder
+                prevOrderforRide <- QLM.maxOrderByEntity ride.id.getId
+                dropLocMapRide <- SLM.buildLocationMapping' dropLocMapping.locationId ride.id.getId DLM.RIDE (Just bookingUpdateReq.merchantId) (Just bookingUpdateReq.merchantOperatingCityId) prevOrderforRide
+                QLM.create dropLocMapBooking
+                QLM.create dropLocMapRide
+                pure dropLocMapRide.locationId
           Redis.setExp (searchRequestKey booking.transactionId) routeInfo 3600
           whenJust multipleRoutes $ \allRoutes -> do
             Redis.setExp (multipleRouteKey booking.transactionId) allRoutes 3600
@@ -108,7 +125,7 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
           CallBAP.sendUpdateEditDestToBAP updatedBooking (Just ride) bookingUpdateReq Nothing Nothing OU.CONFIRM_UPDATE
           void $ Redis.unlockRedis (editDestinationLockKey driverId)
           driver <- SQP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-          mbUpdatedloc <- QL.findById dropLocMapRide.locationId
+          mbUpdatedloc <- QL.findById rideDropLocationId
           whenJust mbUpdatedloc $ \updatedloc -> do
             let (lat, lon) = (updatedloc.lat, updatedloc.lon)
             let mbGeohash = T.pack <$> DG.encode 9 (lat, lon)
@@ -120,15 +137,22 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
               whenJust ride.tripStartPos $ \startPoint -> do
                 -- LTS checks pickup arrival on every RideInfo it gets, so a manual-arrival ride must keep the flag here too.
                 mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing
-                rideInfo <- SInternal.mkInProgressRideLtsInfo ride {DRide.toLocation = Just updatedloc} startPoint (mbTransporterConfig >>= (.enableManualArrival))
+                -- LTS tracks the ride's stops too, so a stop change sends the ride as it is now.
+                rideForLts <- if isStopChange then QR.findById ride.id >>= fromMaybeM (InternalError $ "Ride not found: " <> ride.id.getId) else pure ride
+                rideInfo <- SInternal.mkInProgressRideLtsInfo rideForLts {DRide.toLocation = Just updatedloc} startPoint (mbTransporterConfig >>= (.enableManualArrival))
                 void $ LF.rideStart ride.id startPoint.lat startPoint.lon bookingUpdateReq.merchantId driverId (Just rideInfo)
-          Notify.notifyEditDestination ride.merchantOperatingCityId driver -- when ride.status in [INPROGRESS, NEW]
+          if isStopChange
+            then Notify.notifyStopsChangeAccepted ride.merchantOperatingCityId driver
+            else Notify.notifyEditDestination ride.merchantOperatingCityId driver -- when ride.status in [INPROGRESS, NEW]
           return Success
     else do
       let (errorReason, errorMessage) = errorMessageByBookingType lockEditDestination
       CallBAP.sendUpdateEditDestErrToBAP booking bookingUpdateReq.bapBookingUpdateRequestId errorReason errorMessage
       clearIOSPayload
       QBUR.updateStatusById DRIVER_REJECTED bookingUpdateReqId
+      -- A reject or ignore took the lock too; holding it until it expires (20s) made the driver's next accept
+      -- fail with NOT_POSSIBLE_NOW. Release only a lock this call took.
+      when lockEditDestination $ void $ Redis.unlockRedis (editDestinationLockKey driverId)
       return Success
   where
     errorMessageByBookingType :: Bool -> (Enums.EditDestinationError, Text)
@@ -190,3 +214,23 @@ getEditDestination (mbPersonId, _, _) bookingUpdateReqId = do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   Redis.withCrossAppRedis (Redis.safeGet (Notify.editDestinationPayloadKey driverId bookingUpdateReqId))
     >>= fromMaybeM (InvalidRequest "Edit destination request expired or not found")
+
+-- | Applies an accepted stop change: the booking's and the ride's stops become the ones reached by now followed
+-- by the request's stops still to reach ('SLM.stopsOnAccept'), with the unchanged drop after them.
+applyBookingUpdateRequestStops :: Domain.Types.Booking.Booking -> DRide.Ride -> BookingUpdateRequest -> Kernel.Types.Id.Id Domain.Types.Location.Location -> Environment.Flow ()
+applyBookingUpdateRequestStops booking ride bookingUpdateReq dropLocationId = do
+  let locationsOf entityId =
+        QLM.getLatestStopsByEntityId entityId
+          >>= mapM (\mapping -> QL.findById mapping.locationId >>= fromMaybeM (InternalError $ "Stop location not found: " <> mapping.locationId.getId))
+  requestedStops <- locationsOf bookingUpdateReq.id.getId
+  -- Reached now, not at the fare preview: the driver may have reached a stop while answering.
+  reachedStopIds <- if ride.hasStops == Just True then Kernel.Prelude.map (.stopLocId) <$> QSI.findAllByRideId ride.id else pure []
+  reachedStops <- Kernel.Prelude.filter (\stop -> stop.id `Kernel.Prelude.elem` reachedStopIds) <$> locationsOf ride.id.getId
+  let finalStops = SLM.stopsOnAccept (\a b -> a.id == b.id) SLM.isSameSpot reachedStops requestedStops
+      stopIds = Kernel.Prelude.map (.id) finalStops
+  SLM.syncStopMappings' booking.id.getId DLM.BOOKING (Just booking.providerId) (Just booking.merchantOperatingCityId) stopIds dropLocationId
+  SLM.syncStopMappings' ride.id.getId DLM.RIDE ride.merchantId (Just ride.merchantOperatingCityId) stopIds dropLocationId
+  QB.updateHasStops booking.id (Just True)
+  QR.updateHasStops ride.id (Just True)
+  fork "FleetEngine:notifyStopsChanged" $
+    FleetEngine.notifyStopsChanged ride.merchantOperatingCityId ride.id (Kernel.Prelude.map (\location -> LatLong {lat = location.lat, lon = location.lon}) finalStops)
