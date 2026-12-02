@@ -1,16 +1,10 @@
--- | Details of a picnic journey application (Assam SOP "Picnic Journeys by Road").
---
--- Applications saved before names were split hold whole names, and no ages or genders.
--- The 'FromJSON' instances here read both shapes; only the new one is ever written. Last
--- names, ages, genders and the end date are 'Maybe' only for those: 'checkForm' requires them.
--- An application saved before end dates existed is a one-day trip.
+-- | Details of a picnic journey application (Assam SOP "Picnic Journeys by Road"). Last names,
+-- ages, genders and the end date are 'Maybe' so that a draft can be saved part-filled: 'checkForm'
+-- requires them.
 module Lib.Permit.Picnic.Types where
 
-import Data.Aeson ((.:), (.:?))
 import qualified Data.Aeson as A
-import qualified Data.Aeson.KeyMap as KM
 import Data.Map.Strict (Map)
-import qualified Data.Text as T
 import Data.Time (Day)
 import Kernel.Prelude
 
@@ -37,7 +31,7 @@ data PicnicVehicleUsage = PRIVATE_USE | HIRED
 data PicnicGender = MALE | FEMALE | OTHER
   deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
 
--- | A passenger or the handyman.
+-- | The handyman.
 data PicnicPerson = PicnicPerson
   { firstName :: Text,
     lastName :: Maybe Text,
@@ -45,21 +39,6 @@ data PicnicPerson = PicnicPerson
     gender :: Maybe PicnicGender
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
-
--- | Splits a whole name at its last space. A single word has no last name.
-splitName :: Text -> (Text, Maybe Text)
-splitName whole = case T.breakOnEnd " " (T.strip whole) of
-  ("", single) -> (single, Nothing)
-  (before, final) -> (T.strip before, Just final)
-
-personFromName :: Text -> PicnicPerson
-personFromName whole =
-  let (firstName, lastName) = splitName whole
-   in PicnicPerson {age = Nothing, gender = Nothing, ..}
-
--- | Whether an object was saved in the old shape: it has the old key and not the new one.
-isOldShape :: A.Key -> A.Key -> A.Object -> Bool
-isOldShape oldKey newKey o = KM.member oldKey o && not (KM.member newKey o)
 
 data PicnicVehicle = PicnicVehicle
   { registrationNo :: Text,
@@ -73,23 +52,7 @@ data PicnicVehicle = PicnicVehicle
     permitRequired :: Bool,
     speedLimiterRequired :: Bool
   }
-  deriving (Show, Eq, Generic, ToJSON, ToSchema)
-
-instance FromJSON PicnicVehicle where
-  parseJSON = A.withObject "PicnicVehicle" $ \o -> do
-    registrationNo <- o .: "registrationNo"
-    category <- o .: "category"
-    usage <- o .: "usage"
-    seatingCapacity <- o .: "seatingCapacity"
-    (ownerFirstName, ownerLastName) <-
-      if isOldShape "ownerName" "ownerFirstName" o
-        then splitName <$> o .: "ownerName"
-        else (,) <$> o .: "ownerFirstName" <*> o .:? "ownerLastName"
-    ownerMobileNumber <- o .: "ownerMobileNumber"
-    fitnessRequired <- o .: "fitnessRequired"
-    permitRequired <- o .: "permitRequired"
-    speedLimiterRequired <- o .: "speedLimiterRequired"
-    pure PicnicVehicle {..}
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
 data PicnicChallans = PicnicChallans
   { onRecord :: Int,
@@ -113,23 +76,7 @@ data PicnicDriver = PicnicDriver
     medicallyFit :: Bool,
     knowsRoute :: Bool
   }
-  deriving (Show, Eq, Generic, ToJSON, ToSchema)
-
-instance FromJSON PicnicDriver where
-  parseJSON = A.withObject "PicnicDriver" $ \o -> do
-    (firstName, lastName) <-
-      if isOldShape "name" "firstName" o
-        then splitName <$> o .: "name"
-        else (,) <$> o .: "firstName" <*> o .:? "lastName"
-    mobileNumber <- o .: "mobileNumber"
-    licenceNo <- o .: "licenceNo"
-    licenceClass <- o .: "licenceClass"
-    licenceClassCovers <- o .: "licenceClassCovers"
-    suspended <- o .: "suspended"
-    recentConviction <- o .: "recentConviction"
-    medicallyFit <- o .: "medicallyFit"
-    knowsRoute <- o .: "knowsRoute"
-    pure PicnicDriver {..}
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
 data PicnicPlace = PicnicPlace
   { lat :: Double,
@@ -145,10 +92,12 @@ data PicnicEmergencyContact = PicnicEmergencyContact
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
 -- | 'departureTime' and 'returnTime' are "HH:MM" in Indian Standard Time, and apply on every
--- day from 'travelDate' to the end date.
+-- day from 'travelDate' to the end date. The group leader is one of the adults.
 data PicnicDetails = PicnicDetails
   { leaderFirstName :: Text,
     leaderLastName :: Maybe Text,
+    leaderAge :: Maybe Int,
+    leaderGender :: Maybe PicnicGender,
     travelDate :: Day,
     -- | The last day of the trip: the travel date itself for a one-day trip.
     endDate :: Maybe Day,
@@ -164,39 +113,13 @@ data PicnicDetails = PicnicDetails
     challans :: PicnicChallans,
     driver :: PicnicDriver,
     handyman :: Maybe PicnicPerson,
-    passengers :: [PicnicPerson],
+    adults :: Int,
+    children :: Int,
     emergencyContact :: Maybe PicnicEmergencyContact,
     startLocation :: Maybe PicnicPlace,
     spotLocation :: Maybe PicnicPlace
   }
-  deriving (Show, Eq, Generic, ToJSON, ToSchema)
-
-instance FromJSON PicnicDetails where
-  parseJSON = A.withObject "PicnicDetails" $ \o -> do
-    let oldShape = isOldShape "leaderName" "leaderFirstName" o
-    (leaderFirstName, leaderLastName) <-
-      if oldShape
-        then splitName <$> o .: "leaderName"
-        else (,) <$> o .: "leaderFirstName" <*> o .:? "leaderLastName"
-    travelDate <- o .: "travelDate"
-    endDate <- o .:? "endDate"
-    departureTime <- o .: "departureTime"
-    returnTime <- o .: "returnTime"
-    startPoint <- o .: "startPoint"
-    destinationDistrict <- o .: "destinationDistrict"
-    spot <- o .: "spot"
-    routeOut <- o .:? "routeOut"
-    routeBack <- o .:? "routeBack"
-    driveMinutes <- o .: "driveMinutes"
-    vehicle <- o .: "vehicle"
-    challans <- o .: "challans"
-    driver <- o .: "driver"
-    handyman <- if oldShape then fmap personFromName <$> o .:? "handymanName" else o .:? "handyman"
-    passengers <- if oldShape then map personFromName <$> o .: "passengerNames" else o .: "passengers"
-    emergencyContact <- o .:? "emergencyContact"
-    startLocation <- o .:? "startLocation"
-    spotLocation <- o .:? "spotLocation"
-    pure PicnicDetails {..}
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
 -- | The last day of the trip.
 lastDay :: PicnicDetails -> Day

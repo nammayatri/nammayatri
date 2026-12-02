@@ -88,10 +88,6 @@ cleanText = T.unwords . T.words . T.map (straight . spaced) . T.filter visible
 cleanOptional :: Maybe Text -> Maybe Text
 cleanOptional = mfilter (not . T.null) . fmap cleanText
 
--- | First and last name as one cleaned text.
-fullName :: Text -> Maybe Text -> Text
-fullName given mbLast = cleanText (T.unwords (given : maybeToList mbLast))
-
 data Run = Run (Char -> Bool) Int Int
 
 matchesRuns :: [Run] -> Text -> Bool
@@ -138,11 +134,8 @@ checkForm :: UTCTime -> PicnicDetails -> [RuleFinding]
 checkForm now details =
   concat
     [ personName "Group leader" details.leaderFirstName details.leaderLastName,
-      [ invalid ("List the group leader, " <> leader <> ", as a passenger, or change the leader's name.")
-        | not (T.null leader),
-          not (null details.passengers),
-          T.toCaseFold leader `notElem` map (\person -> T.toCaseFold (fullName person.firstName person.lastName)) details.passengers
-      ],
+      [invalid "Group leader: Enter the age in whole years. The leader must be an adult, 18 or older." | maybe True (outside 18 120) details.leaderAge],
+      [invalid "Group leader: Choose the gender." | isNothing details.leaderGender],
       place "Starting point" details.startPoint,
       textField "Destination district" 80 (madeOf 3 districtChar) "Enter the district name, like Kamrup Metropolitan." details.destinationDistrict,
       place "Picnic spot" details.spot,
@@ -167,7 +160,7 @@ checkForm now details =
           comeBack <= departure
       ],
       [invalid "Driving time must be between 1 and 600 minutes." | details.driveMinutes < 1 || details.driveMinutes > 600],
-      [invalid "Enter the registered seating capacity, from 1 to 100." | details.vehicle.seatingCapacity < 1 || details.vehicle.seatingCapacity > 100],
+      [invalid "Enter the registered seating capacity, from 1 to 50." | details.vehicle.seatingCapacity < 1 || details.vehicle.seatingCapacity > 50],
       [invalid "Challans on record: Enter a number from 0 to 999." | outside 0 999 details.challans.onRecord],
       [invalid "Unpaid challans: Enter a number from 0 to 999." | outside 0 999 details.challans.unpaid],
       [ invalid "Unpaid challans cannot be more than challans on record."
@@ -175,11 +168,8 @@ checkForm now details =
           details.challans.unpaid > details.challans.onRecord
       ],
       unpaidAmount,
-      [invalid "List every passenger, including the group leader." | null details.passengers],
-      [ invalid ("Remove " <> show (length details.passengers - maxListedPassengers) <> " names: you can list up to " <> show maxListedPassengers <> " passengers.")
-        | length details.passengers > maxListedPassengers
-      ],
-      concat (zipWith (\index -> traveller ("Passenger " <> show index)) [1 :: Int ..] (take maxListedPassengers details.passengers)),
+      [invalid ("Adults: Enter how many adults are travelling, including the group leader, from 1 to " <> show maxListedPassengers <> ".") | outside 1 maxListedPassengers details.adults],
+      [invalid ("Children: Enter how many children are travelling, from 0 to " <> show maxListedPassengers <> ".") | outside 0 maxListedPassengers details.children],
       maybe [] (traveller "Handyman") details.handyman,
       emergencyContact
     ]
@@ -187,7 +177,6 @@ checkForm now details =
     invalid = codeFinding "FORM_INVALID" "FORM"
     today = istDay now
     (currentYear, _, _) = toGregorian today
-    leader = fullName details.leaderFirstName details.leaderLastName
     outside low high value = value < low || value > high
     oneOf :: String -> Char -> Bool
     oneOf = flip elem
@@ -274,7 +263,6 @@ normaliseDetails PicnicDetails {..} =
       vehicle = normaliseVehicle vehicle,
       driver = normaliseDriver driver,
       handyman = mfilter isFilledIn (normalisePerson <$> handyman),
-      passengers = map normalisePerson passengers,
       emergencyContact = (\contact -> contact {name = cleanText contact.name, mobileNumber = T.strip contact.mobileNumber}) <$> emergencyContact,
       ..
     }
@@ -288,7 +276,7 @@ normaliseDetails PicnicDetails {..} =
     normaliseDriver PicnicDriver {firstName = given, lastName = mbLast, licenceNo = licence, licenceClass = chosenClass, ..} =
       PicnicDriver {firstName = cleanText given, lastName = cleanOptional mbLast, licenceNo = cleanText licence, licenceClass = cleanText chosenClass, ..}
 
--- | The most names a form can carry. The district's own limit is a rule.
+-- | The most adults, or children, a form can carry. The district's own limit is a rule.
 maxListedPassengers :: Int
 maxListedPassengers = 200
 
