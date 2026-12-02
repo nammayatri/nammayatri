@@ -51,6 +51,7 @@
  * matters and is stronger than verifying a signature we would have had to guess.
  */
 
+const settings = require('./settings');
 const restricted = require('./restricted');
 
 /** Whole MRU. Moosyl quotes integers and the price is 30, so there is no unit
@@ -100,16 +101,24 @@ const DZ_MERCHANT = 'algeria0-0000-0000-0000-00000algeria';
  * bound on nonsense and on mistakes, not a business rule.
  */
 const MAX_TOPUP_DAYS = Number(process.env.WALLET_MAX_TOPUP_DAYS || 100);
+/**
+ * The day's price and the smallest top-up are READ, not fixed at start: the
+ * console's Réglages can change them (2026-12-02, `settings.js`), and the
+ * environment variables above are now the defaults a country falls back to.
+ * Getters, so every caller below -- the charge, the top-up bounds, `canWork`,
+ * the status the app shows -- sees the same number at the same moment.
+ */
+const countryConfig = (code, currency, gateway) => ({
+  currency,
+  gateway,
+  get price() { return settings.get(code).price; },
+  get minTopup() { return settings.get(code).minTopup; },
+  get maxTopup() { return settings.get(code).price * MAX_TOPUP_DAYS; },
+});
 const COUNTRIES = {
-  MR: { price: PRICE, minTopup: MIN_TOPUP, currency: CURRENCY, gateway: 'moosyl' },
-  DZ: {
-    price: Number(process.env.WALLET_DAY_PRICE_DZ || 100),
-    minTopup: Number(process.env.WALLET_MIN_TOPUP_DZ || 200),
-    currency: 'DZD',
-    gateway: 'chargily',
-  },
+  MR: countryConfig('MR', CURRENCY, 'moosyl'),
+  DZ: countryConfig('DZ', 'DZD', 'chargily'),
 };
-for (const c of Object.values(COUNTRIES)) c.maxTopup = c.price * MAX_TOPUP_DAYS;
 const CHARGILY_SECRET = process.env.CHARGILY_SECRET_KEY || '';
 const CHARGILY = (process.env.CHARGILY_BASE || 'https://pay.chargily.net/test/api/v2').replace(/\/$/, '');
 const MAX_BODY = 64 * 1024;

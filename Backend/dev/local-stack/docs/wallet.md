@@ -171,6 +171,21 @@ Invoice numbers are drawn from `movin.invoice_seq` at the moment a payment is
 *applied*, never when a page is opened, so an abandoned checkout burns none and
 the series has no holes.
 
+### The day's price and the smallest top-up — `maps-shim/settings.js`, since 2026-12-02
+
+They were environment variables only (`WALLET_DAY_PRICE`, `WALLET_MIN_TOPUP`,
+`…_DZ`), so a change was a release. Now an admin sets them per country in the
+console (Réglages), into `movin.wallet_setting` (the website's migration 024),
+and `settings.js` reads that table at start, every minute, and at once when the
+console asks (`/internal/console-settings`, action `refresh`). `wallet.js`
+(the charge, `canWork`, the top-up bounds, the status the app shows: getters
+on `COUNTRIES`) and `restricted.js` (dispatch) read `settings.get(country)` at
+the moment they need it, so the charge and the gate never disagree about the
+price -- the reason they used to share one variable. **A country with no row, a
+row that makes no sense (a top-up under one day), a table not yet created or a
+database that does not answer leaves the environment value**: a bad read never
+leaves a country without a price. `tests/console-settings.test.js`, section 6.
+
 ### The welcome gift — `gift`, since 2026-11-05
 
 The boss's decision of 2026-11-04: **every new driver receives 3 000 DA

@@ -40,14 +40,13 @@ const net = require('net');
 /** 0 disables the cap entirely. The variable keeps its subscription-era name
     so a server's existing setting goes on meaning the same thing. */
 const RIDE_CAP = Number(process.env.SUBSCRIPTION_RIDE_CAP || 300);
-/** What one day costs, and therefore the credit needed to start one. Read from
-    the same environment variable `wallet.js` uses, so the gate and the charge
-    can never disagree about the price. */
-const DAY_PRICE = Number(process.env.WALLET_DAY_PRICE || 30);
-/** Two countries since 2026-09-13, each with its own day: 30 MRU in Mauritania,
-    100 DA in Algeria. A driver's country is his merchant. Both read from the
-    same variables wallet.js uses, for the same reason as above. */
-const DAY_PRICE_DZ = Number(process.env.WALLET_DAY_PRICE_DZ || 100);
+/** What one day costs, and therefore the credit needed to start one: read
+    from `settings.js` at each refresh, the same source `wallet.js` charges
+    from, so the gate and the charge can never disagree about the price. Two
+    countries since 2026-09-13, each with its own day (30 MRU in Mauritania,
+    100 DA in Algeria by default); a driver's country is his merchant. Since
+    2026-12-02 the console's Réglages can change either. */
+const settings = require('./settings');
 const DZ_MERCHANT = 'algeria0-0000-0000-0000-00000algeria';
 const EVERY_MS = Number(process.env.RESTRICTED_REFRESH_MS || 5 * 60 * 1000);
 const REDIS_HOST = process.env.REDIS_HOST || 'localhost';
@@ -112,7 +111,7 @@ const SQL = `
      )`;
 
 async function compute(pool) {
-  const q = await pool.query(SQL, [RIDE_CAP, DAY_PRICE, DZ_MERCHANT, DAY_PRICE_DZ]);
+  const q = await pool.query(SQL, [RIDE_CAP, settings.get('MR').price, DZ_MERCHANT, settings.get('DZ').price]);
   return q.rows.map((r) => r.id);
 }
 

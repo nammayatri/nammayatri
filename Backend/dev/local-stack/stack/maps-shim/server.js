@@ -27,6 +27,8 @@ const driverPush = require('./driver-push');
 const numberChange = require('./number-change');
 const rideStart = require('./ride-start');
 const virtualRiderRoute = require('./virtual-rider-route');
+const consoleSettings = require('./console-settings');
+const settings = require('./settings');
 const { directions, OSRM_URL } = require('./directions');
 const { send } = require('./reply');
 const places = require('./places');
@@ -139,6 +141,12 @@ http.createServer((req, res) => {
     });
     return undefined;
   }
+
+  // The console's Réglages (2026-12-02): a price, the supplement's bands, or
+  // « re-read the driver's day now ». admin-api calls it from its container,
+  // like driver-push: loopback and the docker bridge only, and the edge routes
+  // nothing under /internal/. See console-settings.js.
+  if (url.pathname === '/internal/console-settings') return consoleSettings.handle(pool, req, res, send);
 
   // The virtual passenger, from the console's Tests page (day 8, 2026-11-18).
   // Like driver-push: admin-api calls it from its container, so the docker
@@ -446,6 +454,8 @@ http.createServer((req, res) => {
 }).listen(PORT, () => {
   // Who dispatch should skip. Published to Redis, where the driver binary
   // reads it -- see restricted.js for why the policy lives here and not there.
+  // The driver's day as the console set it, before anything charges one.
+  settings.start(pool);
   restricted.start(pool);
 
   /* Take the day off each driver's first ride.

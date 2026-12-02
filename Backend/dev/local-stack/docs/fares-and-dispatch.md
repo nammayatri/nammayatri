@@ -6,6 +6,20 @@ What a ride costs in each country, how "a car is near" is decided, and how a dri
 
 ## The tariff — `./apply-tariff.sh`
 
+> **Since 2026-12-02 the prices are changed from the console** (Réglages, admin
+> only: the boss asked to set the price per km himself). The console never
+> writes these tables: admin-api checks the role and the bounds and calls
+> maps-shim, `POST /internal/console-settings` (`maps-shim/console-settings.js`),
+> which locks the row, compares it with what the screen read (`expect`, a 409
+> otherwise), writes `fare_policy` or `restricted_extra_fare` for ONE merchant,
+> and clears both fare caches below, by SCAN and DEL, exactly as this script
+> does. Tested for real in `tests/console-settings.test.js` (PGlite and a fake
+> Redis). **This script still works, and it puts the FILES' prices back over
+> whatever the console set**: run it only to restore the grid of the two
+> `*-tariff.sql` files, and say so in the console's history. The website's
+> `docs/api.md`, *Réglages*, is the console side.
+
+
 ```bash
 ./apply-tariff.sh          # applies BOTH countries' files, in one transaction, AND clears the caches
 ./apply-tariff.sh db/algeria-tariff.sql   # one file, only when that is truly meant

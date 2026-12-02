@@ -65,13 +65,31 @@ async function gateways() {
   return g;
 }
 
-/** Redis, as far as `SET key value` goes: keeps the last value of each key. */
+/**
+ * Redis, as far as the shims go: `SET key value` keeps the last value of each
+ * key; since 2026-12-02 also `SCAN 0 MATCH <glob> COUNT n` (one page, `*` only)
+ * and `DEL key...`, for console-settings.js clearing the fare caches.
+ */
 async function redis() {
-  const r = { values: new Map(), sets: 0, down: false };
+  const r = { values: new Map(), sets: 0, down: false, commands: [] };
+  const glob = (pattern) =>
+    new RegExp(`^${pattern.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, (c) => `\\${c}`)).join('.*')}$`);
+  const bulk = (v) => `$${Buffer.byteLength(v)}\r\n${v}\r\n`;
   const server = net.createServer((sock) => {
     sock.on('data', (buf) => {
       if (r.down) return sock.destroy();
       const words = buf.toString('utf8').split('\r\n').filter((l) => l !== '' && !/^[*$]/.test(l));
+      r.commands.push(words[0]);
+      if (words[0] === 'SCAN') {
+        const re = glob(words[words.indexOf('MATCH') + 1]);
+        const keys = [...r.values.keys()].filter((k) => re.test(k));
+        return sock.write(`*2\r\n${bulk('0')}*${keys.length}\r\n${keys.map(bulk).join('')}`);
+      }
+      if (words[0] === 'DEL') {
+        let n = 0;
+        for (const k of words.slice(1)) if (r.values.delete(k)) n += 1;
+        return sock.write(`:${n}\r\n`);
+      }
       if (words[0] === 'SET') { r.values.set(words[1], words[2]); r.sets += 1; }
       sock.write('+OK\r\n');
     });
