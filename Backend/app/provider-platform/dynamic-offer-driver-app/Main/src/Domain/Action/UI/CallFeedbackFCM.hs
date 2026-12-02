@@ -33,7 +33,7 @@ makeCallFeedbackEntity callId category merchantOperatingCityId language = do
   optionsText <-
     mapM
       ( \option -> do
-          mbTranslation <- CQTranslations.findByOpsKey (Just merchantOperatingCityId) language option.messageKey
+          mbTranslation <- CQTranslations.findByUntypedKey (Just merchantOperatingCityId) language option.messageKey
           case mbTranslation of
             Just translation -> return $ Options {messageKey = option.messageKey, message = translation.message}
             Nothing -> throwError $ InternalError ("Translation not found for message key: " <> option.messageKey)

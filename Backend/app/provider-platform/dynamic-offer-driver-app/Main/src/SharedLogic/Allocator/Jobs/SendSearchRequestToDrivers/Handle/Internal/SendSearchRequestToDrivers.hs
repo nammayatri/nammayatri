@@ -241,6 +241,17 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
   languageDictionary <- foldM (addLanguageToDictionary transporterConfig searchReq) M.empty dispatchPool
   searchRequestsForDrivers <- mapM (\dp -> buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs localTime False driverPoolConfig.autoAssignMaxPickupDistance (M.lookup dp.driverPoolResult.driverId.getId dynamicPickupMetrics) dp) dispatchPool
   let driverPoolZipSearchRequests = zip dispatchPool searchRequestsForDrivers
+  -- The new-ride push row of a language and the tier name of a language and tier are the same for
+  -- every driver of the batch that shares them, so each is read once, like the translated request.
+  newRidePushes <- fmap M.fromList . forM (List.nub (map (.driverPoolResult.language) dispatchPool)) $ \mbLanguage ->
+    (\mbPush -> (mbLanguage, mbPush)) <$> Notify.findNewRidePush searchTry.merchantOperatingCityId (Just searchTry.tripCategory) mbLanguage
+  let tierNameKey language sReqFD = (language, sReqFD.vehicleServiceTier, sReqFD.vehicleServiceTierName)
+      addTierName names (dPoolRes, sReqFD) = do
+        let language = fromMaybe Maps.ENGLISH dPoolRes.driverPoolResult.language
+        if M.member (tierNameKey language sReqFD) names
+          then pure names
+          else (\mbName -> M.insert (tierNameKey language sReqFD) mbName names) <$> USRD.translatedTierName language searchReq sReqFD
+  tierNames <- foldM addTierName M.empty driverPoolZipSearchRequests
   (merchantLabel, cityLabel) <- SML.getMetricsLabels searchReq.providerId searchReq.merchantOperatingCityId
   let metricsDistanceBucketEdges = SML.distanceBucketEdges transporterConfig
   -- Previous batch's still-active unresponded requests, fetched once: shared by the
@@ -330,11 +341,12 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
     farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory tripQuoteDetail.vehicleServiceTier searchReq.area tripQuoteDetail.estimateOrQuoteId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
     -- Scheduled rides: when this driver is short of the minimum balance, send that minimum so the app can guide them to recharge.
     mbScheduledRideMinWalletBalance <- getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime flagNow (getScheduledRideMinWalletFloorFromSnapshot tripQuoteDetail.estimateOrQuoteId) dPoolRes.driverPoolResult.driverId.getId
-    mbTierName <- USRD.translatedTierName language searchReq sReqFD
+    let mbTierName = join (M.lookup (tierNameKey language sReqFD) tierNames)
     let entityData = (USRD.makeSearchRequestForDriverAPIEntity sReqFD translatedSearchReq searchTry bapMetadata dPoolRes.intelligentScores.rideRequestPopupDelayDuration dPoolRes.specialZoneExtraTip dPoolRes.keepHiddenForSeconds tripQuoteDetail.vehicleServiceTier needTranslation isValueAddNP useSilentFCMForForwardBatch tripQuoteDetail.driverPickUpCharge tripQuoteDetail.driverParkingCharge safetyCharges tripQuoteDetail.congestionCharges tripQuoteDetail.petCharges tripQuoteDetail.priorityCharges tripQuoteDetail.tollCharges tripQuoteDetail.govtCharges (Just farePolicy) transporterConfig.taxConfig.taxRegime mbRiderDetails transporterConfig.showRoutePerRequest tripQuoteDetail.luggageCharges) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
     Notify.cachePayloadForIOS sReqFD.clientDevice (USRD.mkSentEntityKey sReqFD.id) entityData entityData.searchRequestValidTill
     -- Notify.notifyOnNewSearchRequestAvailable searchReq.merchantOperatingCityId sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData
-    notificationData <- Notify.buildSendSearchRequestNotificationData searchTry.merchantOperatingCityId transporterConfig.timeDiffFromUtc sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken dPoolRes.driverPoolResult.language entityData EmptyDynamicParam (Just searchTry.tripCategory)
+    newRidePush <- join (M.lookup dPoolRes.driverPoolResult.language newRidePushes) & fromMaybeM (InternalError "MerchantPushNotification not found for NEW_RIDE_AVAILABLE")
+    let notificationData = Notify.sendSearchRequestNotificationData transporterConfig.timeDiffFromUtc sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData EmptyDynamicParam newRidePush
     let otherMerchantIds = [Just (Id "840327a8-f17c-4d7c-8199-a583cfaadc5f"), Just (Id "7e6a2982-f8b5-4c67-b8af-bf41f1b4a2c9"), Just (Id "8c91f173-a0e3-4c5b-b3a1-2a58d00f29b2")] :: [Maybe (Id DM.Merchant)] -- Array Contents are : [Dev/Master , UAT , Prod]
     let fallBackCity =
           bool

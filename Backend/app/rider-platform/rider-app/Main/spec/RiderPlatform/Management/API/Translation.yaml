@@ -1,5 +1,6 @@
 imports:
   Language: Kernel.External.Types
+  Summary: Dashboard.Common
 
 module: Translation
 
@@ -36,6 +37,34 @@ apis:
       migrate:
         capability: system-config.translation.write
 
+  # Keys of the city that contain searchValue, ignoring case: KEY compares the key's name and
+  # legacy name; TEXT compares the key's texts, or only the texts in language when it is
+  # given. Covers every domain of GET /domains.
+  - GET:
+      endpoint: /search
+      auth: ApiAuthV2
+      mandatoryQuery:
+        - searchValue: Text
+        - searchType: TranslationSearchType
+      query:
+        - language: Language
+        - limit: Int
+        - offset: Int
+      response:
+        type: TranslationSearchResp
+      migrate:
+        capability: system-config.translation.read
+
+  # Every domain of GET /domains with its keys and their texts, in that order: the bodies of
+  # GET /{domain}/keys for all of them in one response (a file download of all the texts).
+  - GET:
+      endpoint: /allKeys
+      auth: ApiAuthV2
+      response:
+        type: TranslationAllKeysResp
+      migrate:
+        capability: system-config.translation.read
+
 types:
   TranslationDomainsResp:
     - domains: [TranslationDomainSummary]
@@ -65,6 +94,19 @@ types:
     - fields: "[!Text]"
     - dimensions: [TranslationDimension]
     - entries: [TranslationKeyEntry]
+
+  TranslationAllKeysResp:
+    - domains: [TranslationKeysResp]
+
+  # results: each domain with a matching key, holding only its matching keys and every text of
+  # those keys. summary.totalCount: matching keys; summary.count: keys in this page.
+  TranslationSearchResp:
+    - results: [TranslationKeysResp]
+    - summary: Summary
+
+  TranslationSearchType:
+    - enum: "KEY, TEXT"
+    - derive: "HttpInstance"
 
   TranslationKeyEntry:
     - key: "!Text"

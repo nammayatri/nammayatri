@@ -29,6 +29,11 @@ findAllByMessageKeys keys = findAllWithKV [Se.Is Beam.messageKey $ Se.In keys]
 findAllByMerchantOperatingCityId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.Translations.Translations]
 findAllByMerchantOperatingCityId merchantOperatingCityId = findAllWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Just $ getId merchantOperatingCityId)]
 
+-- | Every row of the city and every shared row, read from the database: the dashboard lists the
+-- stored names no key reads and then reads their rows by name.
+findAllByCityOrShared :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.Translations.Translations]
+findAllByCityOrShared cityId = findAllWithDb [Se.Or [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Just $ getId cityId), Se.Is Beam.merchantOperatingCityId $ Se.Eq Nothing]]
+
 -- | Reads straight from Postgres (findOneWithDb, not findOneWithKV) for all 3
 -- levels. WhatsApp bot rows (see feature-migrations/0047, 0050) are seeded via
 -- raw SQL, not the app's own create path, so they never populate the KV/Redis

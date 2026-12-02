@@ -490,7 +490,7 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
           then (<|> fallback) <$> resolveLabel inputs.inputCityId lang key
           else pure fallback
       mkConfiguredSubItem line = do
-        label <- fmap fillTaxRates <$> resolveConfiguredLabel lang line.key
+        label <- fmap fillTaxRates <$> resolveConfiguredLabel inputs.inputCityId lang line.key
         kids <- mapM mkConfiguredSubItem line.subItems
         let lineType = if line.amount < 0 then Deduction else Earning
         pure FareUISubItem {title = line.key, price = PriceAPIEntity (abs line.amount) cur, uiTranslation = label, _type = lineType, subItems = kids}
@@ -593,8 +593,8 @@ buildFootnotes lang booking ride estimatedFareParams finalFareParams mbFreeWaiti
                   Just (UiTrByKey k _) -> [k]
                   Nothing -> [raw.title]
                   _ -> []
-          preferredRows <- catMaybes <$> mapM (CQTranslations.findByOpsKey (Just ride.merchantOperatingCityId) lang) allKeys
-          fallbackRows <- if lang == KET.ENGLISH then pure [] else catMaybes <$> mapM (CQTranslations.findByOpsKey (Just ride.merchantOperatingCityId) KET.ENGLISH) allKeys
+          preferredRows <- catMaybes <$> mapM (CQTranslations.findByUntypedKey (Just ride.merchantOperatingCityId) lang) allKeys
+          fallbackRows <- if lang == KET.ENGLISH then pure [] else catMaybes <$> mapM (CQTranslations.findByUntypedKey (Just ride.merchantOperatingCityId) KET.ENGLISH) allKeys
           let rows = preferredRows <> fallbackRows
               (preferred, fallbacks) = partition (\t -> t.language == lang) rows
               txMap =
@@ -649,13 +649,14 @@ resolveLabel ::
 resolveLabel merchantOpCityId lang key = CQTranslations.findTextByKey (Just merchantOpCityId) lang (Earnings_Label key)
 
 -- | A configured fare-breakup sub-item key is typed by ops into the transporter config, so its
--- label is read by that text, from the shared rows.
+-- label is read by that text: the city's row, then the shared row.
 resolveConfiguredLabel ::
   (CacheFlow m r, EsqDBFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
   KET.Language ->
   Text ->
   m (Maybe Text)
-resolveConfiguredLabel lang key = fmap (.message) <$> CQTranslations.findByOpsKey Nothing lang key
+resolveConfiguredLabel merchantOpCityId lang key = fmap (.message) <$> CQTranslations.findByUntypedKey (Just merchantOpCityId) lang key
 
 data EarningsLabels = EarningsLabels
   { lblAmountPaid :: Maybe Text,

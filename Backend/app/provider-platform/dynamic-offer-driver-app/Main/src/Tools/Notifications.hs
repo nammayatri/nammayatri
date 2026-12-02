@@ -84,6 +84,8 @@ module Tools.Notifications
     driverStopDetectionAlert,
     mkOverlayReq,
     buildSendSearchRequestNotificationData,
+    findNewRidePush,
+    sendSearchRequestNotificationData,
     sendSearchRequestToDriverNotification,
     notifyStopModification,
     notifyOnRideStarted,
@@ -1595,23 +1597,38 @@ buildSendSearchRequestNotificationData ::
   EmptyDynamicParam ->
   Maybe TripCategory ->
   m (Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam)
-buildSendSearchRequestNotificationData merchantOpCityId timeDiffFromUtc driverId mbDeviceToken mbLanguage entityData dynamicParam tripCategory = do
-  mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Ride_NewAvailable tripCategory Nothing mbLanguage Nothing >>= fromMaybeM (InternalError "MerchantPushNotification not found for NEW_RIDE_AVAILABLE")
-  return $
-    Notification.NotificationReq
-      { category = Notification.NEW_RIDE_AVAILABLE,
-        subCategory = Nothing,
-        showNotification = Notification.SHOW,
-        messagePriority = Just Notification.HIGH,
-        entity = Notification.Entity Notification.SearchRequest entityData.searchRequestId.getId entityData,
-        dynamicParams = dynamicParam,
-        body = buildTemplate params mbMerchantPN.body,
-        title = buildTemplate params mbMerchantPN.title,
-        auth = Notification.Auth driverId.getId ((.getFCMRecipientToken) <$> mbDeviceToken) Nothing,
-        ttl = Just entityData.searchRequestValidTill,
-        sound = Nothing,
-        overlayNotificationData = Nothing
-      }
+buildSendSearchRequestNotificationData merchantOpCityId timeDiffFromUtc driverId mbDeviceToken mbLanguage entityData dynamicParam tripCategory =
+  findNewRidePush merchantOpCityId tripCategory mbLanguage
+    >>= fromMaybeM (InternalError "MerchantPushNotification not found for NEW_RIDE_AVAILABLE")
+    <&> sendSearchRequestNotificationData timeDiffFromUtc driverId mbDeviceToken entityData dynamicParam
+
+-- | The new-ride push row in a driver's language. A batch reads it once per language, not per driver.
+findNewRidePush :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> Maybe TripCategory -> Maybe Language -> m (Maybe DMPN.MerchantPushNotification)
+findNewRidePush merchantOpCityId tripCategory mbLanguage = CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Ride_NewAvailable tripCategory Nothing mbLanguage Nothing
+
+sendSearchRequestNotificationData ::
+  Seconds ->
+  Id Person ->
+  Maybe FCM.FCMRecipientToken ->
+  SearchRequestForDriverAPIEntity ->
+  EmptyDynamicParam ->
+  DMPN.MerchantPushNotification ->
+  Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam
+sendSearchRequestNotificationData timeDiffFromUtc driverId mbDeviceToken entityData dynamicParam merchantPN =
+  Notification.NotificationReq
+    { category = Notification.NEW_RIDE_AVAILABLE,
+      subCategory = Nothing,
+      showNotification = Notification.SHOW,
+      messagePriority = Just Notification.HIGH,
+      entity = Notification.Entity Notification.SearchRequest entityData.searchRequestId.getId entityData,
+      dynamicParams = dynamicParam,
+      body = buildTemplate params merchantPN.body,
+      title = buildTemplate params merchantPN.title,
+      auth = Notification.Auth driverId.getId ((.getFCMRecipientToken) <$> mbDeviceToken) Nothing,
+      ttl = Just entityData.searchRequestValidTill,
+      sound = Nothing,
+      overlayNotificationData = Nothing
+    }
   where
     params =
       [ ("startTime", showLocalTime timeDiffFromUtc entityData.startTime),

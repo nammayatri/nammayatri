@@ -18,12 +18,16 @@ module Domain.Action.Dashboard.Translation
   ( getTranslationDomains,
     getTranslationKeys,
     postTranslationUpsert,
+    getTranslationSearch,
+    getTranslationAllKeys,
   )
 where
 
 import qualified API.Types.RiderPlatform.Management.Translation as Common
+import qualified Dashboard.Common
 import qualified Data.List as List
 import qualified Data.Map.Strict as Map
+import Data.Maybe (listToMaybe)
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Domain.Types.Merchant as DM
@@ -74,15 +78,35 @@ data Row = Row
 -- | A key and the legacy name its rows may still be stored under.
 data KeyRef = KeyRef {refKey :: Text, refLegacy :: Maybe Text}
 
+-- | The table a domain's texts are stored in.
+data Table = TranslationsTable | PushTable | SmsTable
+  deriving (Eq)
+
+-- | A save reads the push and SMS rows from the table it writes them to, not from the cache.
+data ReadFor = ForShow | ForSave
+  deriving (Eq)
+
+-- | The rows one request reads, for every domain it covers.
+data Stored = Stored
+  { storedTranslations :: [DT.Translations],
+    storedPushes :: [DMPN.MerchantPushNotification],
+    storedMessages :: [DMM.MerchantMessage]
+  }
+
 data Domain = Domain
   { domainName :: Text,
     domainFields :: [Text],
     -- | The columns that can narrow one key's text to a variant, with every value the column takes.
     domainDimensions :: [Common.TranslationDimension],
     domainKeys :: DMOC.MerchantOperatingCity -> Flow [KeyRef],
-    readRows :: [KeyRef] -> Id DMOC.MerchantOperatingCity -> Flow [Row],
-    -- | Saves the cells of one key, variant and language: one row where the domain stores them together.
-    writeEntry :: DMOC.MerchantOperatingCity -> [Common.TranslationUpsertEntry] -> Flow ()
+    domainTable :: Table,
+    -- | The texts of these keys among the stored rows.
+    domainRows :: [KeyRef] -> Stored -> [Row],
+    -- | Saves the cells of one key, variant and language against the stored rows: one row where
+    -- the domain stores them together.
+    writeEntry :: Stored -> DMOC.MerchantOperatingCity -> [Common.TranslationUpsertEntry] -> Flow (),
+    -- | Clears the caches readers find the saved cells' rows through, once per request.
+    clearCaches :: DMOC.MerchantOperatingCity -> [Common.TranslationUpsertEntry] -> Flow ()
   }
 
 messageField, titleField, bodyField :: Text
@@ -94,8 +118,9 @@ bodyField = "body"
 domains :: [Domain]
 domains = [translationsDomain "ServiceTier", translationsDomain "Refund", translationsDomain "TripCategory", translationsDomain "LiveActivity", translationsDomain "Frfs", offerDomain, pushDomain, smsDomain]
 
+-- | A domain by name: one of 'domains', or one of the two that hold the keys none of them lists.
 findDomain :: Text -> Flow Domain
-findDomain name = find ((== name) . (.domainName)) domains & fromMaybeM (InvalidRequest $ "Unknown translation domain: " <> name)
+findDomain name = find ((== name) . (.domainName)) (domains <> [untypedTextDomain, untypedPushDomain]) & fromMaybeM (InvalidRequest $ "Unknown translation domain: " <> name)
 
 keyRef :: IsTranslationKey k => k -> KeyRef
 keyRef k = KeyRef {refKey = keyName k, refLegacy = legacyKeyName k}
@@ -127,59 +152,126 @@ variantValue name variant = forM (List.lookup name variant) $ \v -> readMaybe (T
 placeholders :: Text -> [Text]
 placeholders t = List.nub $ List.sort [T.takeWhile (/= '#') p | p <- drop 1 (T.splitOn "{#" t), "#}" `T.isInfixOf` p]
 
+-- | The rows of the tables these domains store their texts in: the city's and the shared
+-- translations rows under every key's own and legacy name, and the city's push and SMS rows (for a
+-- save of a few pushes, their rows only).
+readStored :: ReadFor -> Id DMOC.MerchantOperatingCity -> [(Domain, [KeyRef])] -> Flow Stored
+readStored readFor cityId keyed = do
+  -- The read is by name, so it also answers with other cities' rows of those names.
+  storedTranslations <- filter (maybe True (== cityId) . (.merchantOperatingCityId)) <$> QTE.findAllByMessageKeys (namesIn TranslationsTable)
+  storedPushes <- ifUsed PushTable $ if readFor == ForSave then readPushesForSave else CQMPN.findAllByMerchantOpCityId cityId Nothing
+  storedMessages <- ifUsed SmsTable $ if readFor == ForSave then QMM.findAllByMerchantOpCityId cityId else CQMM.findAllByMerchantOpCityId cityId Nothing
+  pure Stored {storedTranslations, storedPushes, storedMessages}
+  where
+    namesIn table = Set.toList (Set.fromList [name | (domain, refs) <- keyed, domain.domainTable == table, ref <- refs, name <- ref.refKey : maybeToList ref.refLegacy])
+    -- A save from the page holds a few pushes, read by name (a city's push rows run to thousands, and
+    -- decoding them all for one save is the slower read); a file import of many reads the city once.
+    readPushesForSave
+      | length (namesIn PushTable) <= maxPushNamesReadByName = concat <$> mapM (QMPN.findAllByMerchantOpCityIdAndMessageKey cityId) (namesIn PushTable)
+      | otherwise = QMPN.findAllByMerchantOpCityId cityId
+    maxPushNamesReadByName = 10 :: Int
+    ifUsed :: Table -> Flow [a] -> Flow [a]
+    ifUsed table reading = if any ((== table) . (.domainTable) . fst) keyed then reading else pure []
+
 getTranslationDomains :: ShortId DM.Merchant -> Context.City -> Flow Common.TranslationDomainsResp
 getTranslationDomains merchantShortId opCity = do
   merchantOpCity <- findCity merchantShortId opCity
-  summaries <- forM domains $ \domain -> do
-    keyRefs <- domain.domainKeys merchantOpCity
-    rows <- bestRows <$> domain.readRows keyRefs merchantOpCity.id
-    -- A text is one field of one key and variant with a row in some language; the sender reads
-    -- only the variant that matches, so a variant that exists in one language only is a gap in
-    -- the others. Keys with no row in any language are not texts yet.
-    let texts = Set.fromList [(key, variant) | (key, variant, _, _) <- Map.keys rows]
-        counts = Map.fromListWith (+) [(row.rowLanguage, 1) | row <- Map.elems rows]
-    pure
-      Common.TranslationDomainSummary
-        { domain = domain.domainName,
-          fields = domain.domainFields,
-          dimensions = domain.domainDimensions,
-          keyCount = length keyRefs,
-          textCount = Set.size texts * length domain.domainFields,
-          filledTexts = [Common.TranslationLanguageCount {language, count} | (language, count) <- Map.toList counts]
-        }
-  pure Common.TranslationDomainsResp {domains = summaries}
+  (listed, untyped) <- cityKeys merchantOpCity
+  let translated = listed <> [(untypedTextDomain, untyped)]
+  stored <- readStored ForShow merchantOpCity.id translated
+  let keyed = translated <> [(untypedPushDomain, untypedPushKeys stored.storedPushes)]
+      summary (domain, keyRefs) =
+        -- A text is one field of one key and variant with a row in some language; the sender reads
+        -- only the variant that matches, so a variant that exists in one language only is a gap in
+        -- the others. Keys with no row in any language are not texts yet.
+        let rows = bestRows (domain.domainRows keyRefs stored)
+            texts = Set.fromList [(key, variant) | (key, variant, _, _) <- Map.keys rows]
+            counts = Map.fromListWith (+) [(row.rowLanguage, 1) | row <- Map.elems rows]
+         in Common.TranslationDomainSummary
+              { domain = domain.domainName,
+                fields = domain.domainFields,
+                dimensions = domain.domainDimensions,
+                keyCount = length keyRefs,
+                textCount = Set.size texts * length domain.domainFields,
+                filledTexts = [Common.TranslationLanguageCount {language, count} | (language, count) <- Map.toList counts]
+              }
+  pure Common.TranslationDomainsResp {domains = map summary keyed}
 
 getTranslationKeys :: ShortId DM.Merchant -> Context.City -> Text -> Flow Common.TranslationKeysResp
 getTranslationKeys merchantShortId opCity domainName = do
   merchantOpCity <- findCity merchantShortId opCity
   domain <- findDomain domainName
   keyRefs <- domain.domainKeys merchantOpCity
-  rows <- bestRows <$> domain.readRows keyRefs merchantOpCity.id
-  let entry ref =
-        Common.TranslationKeyEntry
-          { key = ref.refKey,
-            legacyKey = ref.refLegacy,
-            texts =
-              [ Common.TranslationText {language = r.rowLanguage, field = r.rowField, variant = r.rowVariant, text = r.rowText, source = r.rowSource}
-                | r <- Map.elems rows,
-                  r.rowKey == ref.refKey
-              ]
-          }
+  keysResp domain keyRefs . bestRows . domain.domainRows keyRefs <$> readStored ForShow merchantOpCity.id [(domain, keyRefs)]
+
+-- | A domain's keys in list order, each with the texts its rows hold.
+keysResp :: Domain -> [KeyRef] -> Map.Map (Text, [(Text, Text)], Language, Text) Row -> Common.TranslationKeysResp
+keysResp domain keyRefs rows =
+  Common.TranslationKeysResp
+    { domain = domain.domainName,
+      fields = domain.domainFields,
+      dimensions = domain.domainDimensions,
+      entries = map entry keyRefs
+    }
+  where
+    textsByKey = Map.fromListWith (flip (<>)) [(r.rowKey, [Common.TranslationText {language = r.rowLanguage, field = r.rowField, variant = r.rowVariant, text = r.rowText, source = r.rowSource}]) | r <- Map.elems rows]
+    entry ref = Common.TranslationKeyEntry {key = ref.refKey, legacyKey = ref.refLegacy, texts = Map.findWithDefault [] ref.refKey textsByKey}
+
+-- | The keys of the city that contain the search value, ignoring case: by key the key's name or
+-- legacy name; by text any of its texts, or only its texts in the given language. Every
+-- listed domain in order, then the untyped keys. A matching key returns all its texts. By key only
+-- the keys whose name matches are read.
+getTranslationSearch :: ShortId DM.Merchant -> Context.City -> Maybe Language -> Maybe Int -> Maybe Int -> Text -> Common.TranslationSearchType -> Flow Common.TranslationSearchResp
+getTranslationSearch merchantShortId opCity mbLanguage mbLimit mbOffset searchValue searchType = do
+  let needle = T.toLower (T.strip searchValue)
+  when (T.length needle < 2) $ throwError $ InvalidRequest "Search text needs at least 2 characters"
+  merchantOpCity <- findCity merchantShortId opCity
+  let contains t = needle `T.isInfixOf` T.toLower t
+      byText = searchType == Common.TEXT
+      nameHit names = not byText && any contains names
+      textHit language text = byText && maybe True (== language) mbLanguage && contains text
+      refHit ref = nameHit (ref.refKey : maybeToList ref.refLegacy)
+  responses <- domainResponses merchantOpCity (if byText then identity else filter refHit)
+  let hit entry = nameHit (entry.key : maybeToList entry.legacyKey) || any (\t -> textHit t.language t.text) entry.texts
+      matched = [(resp, entry) | resp <- responses, entry <- resp.entries, hit entry]
+      page = take (min maxLimit (fromMaybe defaultLimit mbLimit)) (drop (fromMaybe 0 mbOffset) matched)
+      sameDomain a b = (fst a).domain == (fst b).domain
   pure
-    Common.TranslationKeysResp
-      { domain = domain.domainName,
-        fields = domain.domainFields,
-        dimensions = domain.domainDimensions,
-        entries = map entry keyRefs
+    Common.TranslationSearchResp
+      { results = [(resp :: Common.TranslationKeysResp) {Common.entries = map snd grp} | grp@((resp, _) : _) <- List.groupBy sameDomain page],
+        summary = Dashboard.Common.Summary {totalCount = length matched, count = length page}
       }
+  where
+    maxLimit = 200
+    defaultLimit = 50
+
+-- | Every domain of the city with its keys and their texts: what 'getTranslationKeys' answers for
+-- each, read once for all of them.
+getTranslationAllKeys :: ShortId DM.Merchant -> Context.City -> Flow Common.TranslationAllKeysResp
+getTranslationAllKeys merchantShortId opCity = do
+  merchantOpCity <- findCity merchantShortId opCity
+  Common.TranslationAllKeysResp <$> domainResponses merchantOpCity identity
+
+-- | The keys response of every domain of the city, the listed domains in order, then the untyped
+-- keys; 'keep' narrows the keys whose rows are read.
+domainResponses :: DMOC.MerchantOperatingCity -> ([KeyRef] -> [KeyRef]) -> Flow [Common.TranslationKeysResp]
+domainResponses merchantOpCity keep = do
+  (listed, untyped) <- cityKeys merchantOpCity
+  let covered = [(domain, keep refs) | (domain, refs) <- listed <> [(untypedTextDomain, untyped)]]
+  stored <- readStored ForShow merchantOpCity.id covered
+  pure [keysResp domain refs (bestRows (domain.domainRows refs stored)) | (domain, refs) <- covered <> [(untypedPushDomain, untypedPushKeys stored.storedPushes)]]
 
 postTranslationUpsert :: ShortId DM.Merchant -> Context.City -> Text -> Common.TranslationUpsertReq -> Flow Common.TranslationUpsertRes
 postTranslationUpsert merchantShortId opCity domainName req = do
   merchantOpCity <- findCity merchantShortId opCity
   domain <- findDomain domainName
   keyRefs <- domain.domainKeys merchantOpCity
-  stored <- bestRows <$> domain.readRows keyRefs merchantOpCity.id
-  let check entry = do
+  -- Only the rows of the keys in the request are read: no check or write looks at another key's.
+  let savedKeys = Set.fromList (map (.key) req.entries)
+      savedRefs = filter ((`Set.member` savedKeys) . (.refKey)) keyRefs
+  storedRows <- readStored ForSave merchantOpCity.id [(domain, savedRefs)]
+  let stored = bestRows (domain.domainRows savedRefs storedRows)
+      check entry = do
         unless (any ((== entry.key) . (.refKey)) keyRefs) $
           throwError $ InvalidRequest $ "Key " <> entry.key <> " is not in domain " <> domainName
         unless (entry.field `elem` domain.domainFields) $
@@ -220,7 +312,8 @@ postTranslationUpsert merchantShortId opCity domainName req = do
   -- the cells that passed them standing in for the stored rows.
   (checkedCells, failedChecks) <- foldM (attempt (mapM_ check)) ([], []) (byGroup (List.sortOn groupOf req.entries))
   let afterSave = Map.union (Map.fromList [((e.key, entryVariant e, e.language, e.field), Row e.key (entryVariant e) e.language e.field e.text Common.City) | e <- checkedCells]) stored
-  (saved, failedWrites) <- foldM (attempt (\cells -> mapM_ (checkPlaceholders afterSave) cells >> domain.writeEntry merchantOpCity cells)) ([], []) (byGroup checkedCells)
+  (saved, failedWrites) <- foldM (attempt (\cells -> mapM_ (checkPlaceholders afterSave) cells >> domain.writeEntry storedRows merchantOpCity cells)) ([], []) (byGroup checkedCells)
+  unless (null saved) $ domain.clearCaches merchantOpCity saved
   pure Common.TranslationUpsertRes {saved = length saved, failed = failedChecks <> failedWrites}
   where
     failureReason exc
@@ -242,37 +335,44 @@ translationsDomain name =
       domainFields = [messageField],
       domainDimensions = [],
       domainKeys = const (pure refs),
-      readRows = readTranslations,
-      writeEntry = mapM_ . writeTranslation
+      domainTable = TranslationsTable,
+      domainRows = translationTexts,
+      writeEntry = writeTranslation,
+      clearCaches = clearTranslationCaches
     }
   where
     refs = [keyRef k | k <- allKeys @RiderTranslationKey, keyDomain (keyName k) == name]
 
-readTranslations :: [KeyRef] -> Id DMOC.MerchantOperatingCity -> Flow [Row]
-readTranslations refs cityId = do
-  rows <- QTE.findAllByMessageKeys (concatMap (\r -> r.refKey : maybeToList r.refLegacy) refs)
-  pure $ mapMaybe toRow rows
+-- | The listed domains with their keys in the city, and the UntypedText keys: the stored names no
+-- translations domain lists under a key's own or legacy name, in name order. They are the untyped
+-- keys (names a config row holds or builds) and rows no key reads.
+cityKeys :: DMOC.MerchantOperatingCity -> Flow ([(Domain, [KeyRef])], [KeyRef])
+cityKeys city = do
+  listed <- forM domains $ \domain -> (domain,) <$> domain.domainKeys city
+  rows <- QTE.findAllByCityOrShared city.id
+  let listedNames = Set.fromList [name | (domain, refs) <- listed, domain.domainTable == TranslationsTable, ref <- refs, name <- ref.refKey : maybeToList ref.refLegacy]
+  pure (listed, [KeyRef key Nothing | key <- Set.toAscList (Set.fromList (map (.messageKey) rows) `Set.difference` listedNames)])
+
+-- | Not in 'domains': its keys are the stored names those domains leave, so the handlers add it after them.
+untypedTextDomain :: Domain
+untypedTextDomain = (translationsDomain "UntypedText") {domainKeys = fmap snd . cityKeys}
+
+translationTexts :: [KeyRef] -> Stored -> [Row]
+translationTexts refs stored = mapMaybe toRow stored.storedTranslations
   where
     byNew = Map.fromList [(r.refKey, r.refKey) | r <- refs]
     byLegacy = Map.fromList [(legacy, r.refKey) | r <- refs, Just legacy <- [r.refLegacy]]
     toRow t
-      | Just key <- Map.lookup t.messageKey byNew,
-        Just source <- cityScope t =
-        Just (Row key [] t.language messageField t.message source)
-      | Just key <- Map.lookup t.messageKey byLegacy,
-        Just _ <- cityScope t =
-        Just (Row key [] t.language messageField t.message Common.Legacy)
+      | Just key <- Map.lookup t.messageKey byNew = Just (Row key [] t.language messageField t.message (maybe Common.Shared (const Common.City) t.merchantOperatingCityId))
+      | Just key <- Map.lookup t.messageKey byLegacy = Just (Row key [] t.language messageField t.message Common.Legacy)
       | otherwise = Nothing
-    cityScope t = case t.merchantOperatingCityId of
-      Nothing -> Just Common.Shared
-      Just c | c == cityId -> Just Common.City
-      Just _ -> Nothing
 
-writeTranslation :: DMOC.MerchantOperatingCity -> Common.TranslationUpsertEntry -> Flow ()
-writeTranslation merchantOpCity entry = do
-  rows <- QTE.findAllByMessageKey entry.key
+-- | A key's text in one language, saved as the city's row: the stored one, else a new row. Of a
+-- cell sent more than once, the last is saved.
+writeTranslation :: Stored -> DMOC.MerchantOperatingCity -> [Common.TranslationUpsertEntry] -> Flow ()
+writeTranslation stored merchantOpCity cells = whenJust (listToMaybe (reverse cells)) $ \entry -> do
   now <- getCurrentTime
-  case find (\t -> t.merchantOperatingCityId == Just merchantOpCity.id && t.language == entry.language) rows of
+  case find (\t -> t.messageKey == entry.key && t.merchantOperatingCityId == Just merchantOpCity.id && t.language == entry.language) stored.storedTranslations of
     Just t -> QT.updateByPrimaryKey t {DT.message = entry.text}
     Nothing -> do
       id <- generateGUID
@@ -286,23 +386,20 @@ writeTranslation merchantOpCity entry = do
             createdAt = now,
             updatedAt = now
           }
+
+clearTranslationCaches :: DMOC.MerchantOperatingCity -> [Common.TranslationUpsertEntry] -> Flow ()
+clearTranslationCaches merchantOpCity saved = do
   invalidateConfigInMem LYT.TranslationRider
-  CQTranslations.clearCache merchantOpCity.id entry.key entry.language
+  forM_ (List.nub [(e.key, e.language) | e <- saved]) $ \(key, language) -> CQTranslations.clearCache merchantOpCity.id key language
 
 -- | One key per text of each of the city's active offers. The texts are @translations@ rows
 -- like the fixed keys'; only the key list comes from the offer rows.
 offerDomain :: Domain
-offerDomain =
-  Domain
-    { domainName = "Offer",
-      domainFields = [messageField],
-      domainDimensions = [],
-      domainKeys = \city -> do
-        offers <- QOffer.findAllActiveByMerchant city.merchantId.getId city.id.getId True
-        pure [keyRef (key offer.id.getId) | offer <- offers, key <- [Offer_Title, Offer_Description, Offer_Tnc]],
-      readRows = readTranslations,
-      writeEntry = mapM_ . writeTranslation
-    }
+offerDomain = (translationsDomain "Offer") {domainKeys = offerKeys}
+  where
+    offerKeys city = do
+      offers <- QOffer.findAllActiveByMerchant city.merchantId.getId city.id.getId True
+      pure [keyRef (key offer.id.getId) | offer <- offers, key <- [Offer_Title, Offer_Description, Offer_Tnc]]
 
 -- ---------------------------------------------------------------------------
 -- merchant_push_notification: a row per (key, language, trip category, sub-category)
@@ -315,9 +412,42 @@ pushDomain =
       domainFields = [titleField, bodyField],
       domainDimensions = pushDimensions,
       domainKeys = const (pure (map keyRef (allKeys @RiderPushKey))),
-      readRows = const readPushes,
-      writeEntry = writePush
+      domainTable = PushTable,
+      domainRows = const (pushTexts typedPushName),
+      writeEntry = writePush typedPushCode,
+      clearCaches = clearPushCaches
     }
+
+-- | The push rows of the city stored under a name that is no typed key's: keys named in config rows.
+-- Not in 'domains', like 'untypedTextDomain'.
+untypedPushDomain :: Domain
+untypedPushDomain =
+  pushDomain
+    { domainName = "UntypedPush",
+      domainKeys = \city -> untypedPushKeys <$> CQMPN.findAllByMerchantOpCityId city.id Nothing,
+      domainRows = const (pushTexts (\name -> maybe (Just (name, Common.City)) (const Nothing) (typedPushName name))),
+      writeEntry = writePush (const (pure (Nothing, Nothing)))
+    }
+
+untypedPushKeys :: [DMPN.MerchantPushNotification] -> [KeyRef]
+untypedPushKeys pns = [KeyRef name Nothing | name <- Set.toAscList (Set.fromList [pn.key | pn <- pns, isNothing (typedPushName pn.key)])]
+
+-- | A stored push name as a typed key's: the key, and whether the name is its own or its legacy one.
+typedPushName :: Text -> Maybe (Text, Common.TranslationTextSource)
+typedPushName name = ((,Common.City) <$> Map.lookup name pushKeysByName) <|> ((,Common.Legacy) <$> Map.lookup name pushKeysByLegacyName)
+
+-- | Every typed push key by its own name and by its legacy name. Top level, so each is built once
+-- and not for every stored row 'typedPushName' is asked about.
+pushKeysByName, pushKeysByLegacyName :: Map.Map Text Text
+pushKeysByName = Map.fromList [(keyName k, keyName k) | k <- allKeys @RiderPushKey]
+pushKeysByLegacyName = Map.fromList [(legacy, keyName k) | k <- allKeys @RiderPushKey, Just legacy <- [legacyKeyName k]]
+
+-- | What a save needs from a typed push key's code: its legacy name, and the notification type
+-- its sender sets when the key has no row yet.
+typedPushCode :: Text -> Flow (Maybe Text, Maybe Notification.Category)
+typedPushCode name = do
+  key :: RiderPushKey <- parseKey name & fromMaybeM (InvalidRequest $ "Unknown push key: " <> name)
+  pure (legacyKeyName key, pushNotificationType key)
 
 tripCategoryDim, fcmSubCategoryDim :: Text
 tripCategoryDim = "tripCategory"
@@ -339,35 +469,28 @@ pushRows pn key source =
     Row key (pushVariant pn) pn.language bodyField pn.body source
   ]
 
-readPushes :: Id DMOC.MerchantOperatingCity -> Flow [Row]
-readPushes cityId = do
-  pns <- CQMPN.findAllByMerchantOpCityId cityId Nothing
-  pure $ concatMap toRows pns
-  where
-    byNew = Map.fromList [(keyName k, keyName k) | k <- allKeys @RiderPushKey]
-    byLegacy = Map.fromList [(legacy, keyName k) | k <- allKeys @RiderPushKey, Just legacy <- [legacyKeyName k]]
-    toRows pn
-      | Just key <- Map.lookup pn.key byNew = pushRows pn key Common.City
-      | Just key <- Map.lookup pn.key byLegacy = pushRows pn key Common.Legacy
-      | otherwise = []
+-- | The stored push rows that the given naming attributes to a key.
+pushTexts :: (Text -> Maybe (Text, Common.TranslationTextSource)) -> Stored -> [Row]
+pushTexts keyOfName stored = [row | pn <- stored.storedPushes, Just (key, source) <- [keyOfName pn.key], row <- pushRows pn key source]
 
-writePush :: DMOC.MerchantOperatingCity -> [Common.TranslationUpsertEntry] -> Flow ()
-writePush _ [] = pure ()
-writePush merchantOpCity cells@(entry : _) = do
-  key :: RiderPushKey <- parseKey entry.key & fromMaybeM (InvalidRequest $ "Unknown push key: " <> entry.key)
+writePush :: (Text -> Flow (Maybe Text, Maybe Notification.Category)) -> Stored -> DMOC.MerchantOperatingCity -> [Common.TranslationUpsertEntry] -> Flow ()
+writePush _ _ _ [] = pure ()
+writePush keyCode stored merchantOpCity cells@(entry : _) = do
+  (legacyName, codeNotificationType) <- keyCode entry.key
   let variant = entryVariant entry
   tripCategory <- variantValue tripCategoryDim variant
   fcmSubCategory <- variantValue fcmSubCategoryDim variant
-  ownRows <- QMPN.findAllByMerchantOpCityIdAndMessageKey merchantOpCity.id entry.key
-  let rows = filter ((== variant) . pushVariant) ownRows
+  let named name = filter ((== name) . (.key)) stored.storedPushes
+      ownRows = named entry.key
+      rows = filter ((== variant) . pushVariant) ownRows
   now <- getCurrentTime
   let setField pn cell = if cell.field == titleField then pn {DMPN.title = cell.text} else pn {DMPN.body = cell.text}
       setFields pn = List.foldl' setField pn cells
   case find ((== entry.language) . (.language)) rows of
     Just pn -> QMPN.updateByPrimaryKey (setFields pn)
     Nothing -> do
-      legacyRows <- maybe (pure []) (QMPN.findAllByMerchantOpCityIdAndMessageKey merchantOpCity.id) (legacyKeyName key)
-      let allRows = ownRows <> legacyRows
+      let legacyRows = maybe [] named legacyName
+          allRows = ownRows <> legacyRows
       -- A sender whose rows are all per variant reads the variant's row only, so an untagged row
       -- would never be sent. A variant no row has is not created here either: the sender would read
       -- it before the base rows of every other language, which Config Pilot owns.
@@ -389,7 +512,7 @@ writePush merchantOpCity cells@(entry : _) = do
       (fcmNotificationType, notificationCategory, shouldTrigger, title, body) <- case sameLanguage <|> english variant <|> english [] of
         Just pn -> pure (pn.fcmNotificationType, pn.notificationCategory, pn.shouldTrigger, pn.title, pn.body)
         Nothing -> do
-          fcmNotificationType <- pushNotificationType key & fromMaybeM (InvalidRequest $ "The notification type of " <> entry.key <> " is set per row; add its first row with the type")
+          fcmNotificationType <- codeNotificationType & fromMaybeM (InvalidRequest $ "The notification type of " <> entry.key <> " is set per row; add its first row with the type")
           notificationCategory <- Notify.deriveNotificationCategory merchantOpCity.id fcmNotificationType
           pure (fcmNotificationType, notificationCategory, True, "", "")
       id <- generateGUID
@@ -411,7 +534,13 @@ writePush merchantOpCity cells@(entry : _) = do
               createdAt = now,
               updatedAt = now
             }
-  CQMPN.clearCache merchantOpCity.id entry.key tripCategory
+
+-- | Clears the cached rows of each saved key and trip category.
+clearPushCaches :: DMOC.MerchantOperatingCity -> [Common.TranslationUpsertEntry] -> Flow ()
+clearPushCaches merchantOpCity saved =
+  forM_ (List.nub [(e.key, filter ((== tripCategoryDim) . fst) (entryVariant e)) | e <- saved]) $ \(key, variant) -> do
+    tripCategory <- variantValue tripCategoryDim variant
+    CQMPN.clearCache merchantOpCity.id key tripCategory
 
 -- ---------------------------------------------------------------------------
 -- merchant_message: a row per (key, language)
@@ -424,24 +553,29 @@ smsDomain =
       domainFields = [messageField],
       domainDimensions = [],
       domainKeys = const (pure (map keyRef (allKeys @SmsKey))),
-      readRows = const readSms,
-      writeEntry = mapM_ . writeSms
+      domainTable = SmsTable,
+      domainRows = const smsTexts,
+      writeEntry = \stored _ -> writeSms stored,
+      clearCaches = clearSmsCaches
     }
 
-readSms :: Id DMOC.MerchantOperatingCity -> Flow [Row]
-readSms cityId = do
-  rows <- CQMM.findAllByMerchantOpCityId cityId Nothing
-  pure [Row (keyName (Sms_Body mm.messageKey)) [] mm.language messageField mm.message Common.City | mm <- rows]
+smsTexts :: Stored -> [Row]
+smsTexts stored = [Row (keyName (Sms_Body mm.messageKey)) [] mm.language messageField mm.message Common.City | mm <- stored.storedMessages]
 
-writeSms :: DMOC.MerchantOperatingCity -> Common.TranslationUpsertEntry -> Flow ()
-writeSms merchantOpCity entry = do
+-- | Of a cell sent more than once, the last is saved.
+writeSms :: Stored -> [Common.TranslationUpsertEntry] -> Flow ()
+writeSms stored cells = whenJust (listToMaybe (reverse cells)) $ \entry -> do
   Sms_Body messageKey <- parseKey entry.key & fromMaybeM (InvalidRequest $ "Unknown SMS key: " <> entry.key)
   -- The page edits the text of a row that exists. Each language row carries its own provider
   -- template id (registered per text in India), which the page does not have, so a new language
   -- row comes from the merchant message upsert with that id, never as a copy of the English row.
   mm <-
-    QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOpCity.id messageKey entry.language
-      >>= fromMaybeM (InvalidRequest $ "No " <> show entry.language <> " row of " <> entry.key <> " in this city; create it with the merchant message upsert and its template id")
+    find (\m -> m.messageKey == messageKey && m.language == entry.language) stored.storedMessages
+      & fromMaybeM (InvalidRequest $ "No " <> show entry.language <> " row of " <> entry.key <> " in this city; create it with the merchant message upsert and its template id")
   QMM.updateByPrimaryKey mm {DMM.message = entry.text}
-  CQMM.clearCache merchantOpCity.id messageKey
+
+clearSmsCaches :: DMOC.MerchantOperatingCity -> [Common.TranslationUpsertEntry] -> Flow ()
+clearSmsCaches merchantOpCity saved = do
+  forM_ (List.nub [messageKey | e <- saved, Just (Sms_Body messageKey) <- [parseKey e.key]]) $ \messageKey ->
+    CQMM.clearCache merchantOpCity.id messageKey
   CQMM.clearCacheById merchantOpCity.id

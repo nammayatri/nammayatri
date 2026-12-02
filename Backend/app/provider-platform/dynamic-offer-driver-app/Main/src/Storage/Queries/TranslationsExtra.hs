@@ -1,10 +1,12 @@
 module Storage.Queries.TranslationsExtra where
 
+import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Translations
 import Kernel.Beam.Functions
 import qualified Kernel.External.Types
 import Kernel.Prelude
 import qualified Kernel.Storage.InMem as IM
+import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Sequelize as Se
 import qualified Storage.Beam.Translations as BeamEMT
@@ -33,3 +35,8 @@ findAllByMessageKey messageKey = findAllWithKV [Se.Is BeamEMT.messageKey $ Se.Eq
 findAllByMessageKeys :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Text] -> m [Domain.Types.Translations.Translations]
 findAllByMessageKeys [] = pure []
 findAllByMessageKeys keys = findAllWithKV [Se.Is BeamEMT.messageKey $ Se.In keys]
+
+-- | Every row of the city and every shared row, read from the database: the dashboard lists the
+-- stored names no key reads and then reads their rows by name.
+findAllByCityOrShared :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.Translations.Translations]
+findAllByCityOrShared cityId = findAllWithDb [Se.Or [Se.Is BeamEMT.merchantOperatingCityId $ Se.Eq (Just cityId.getId), Se.Is BeamEMT.merchantOperatingCityId $ Se.Eq Nothing]]

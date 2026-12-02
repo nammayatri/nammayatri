@@ -462,8 +462,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
   person <- QP.findById requesterId >>= fromMaybeM (PersonNotFound requesterId.getId)
   riderMobile <- mapM decrypt person.mobileNumber
   let language = fromMaybe Lang.ENGLISH person.language
-  serviceTierName <- traverse (CQTranslations.findTextByKeyOrOpsText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType)) booking.serviceTierName
-  serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrOpsText booking.merchantOperatingCityId language (ServiceTier_ShortDescription booking.vehicleServiceTierType)) booking.serviceTierShortDesc
+  serviceTierName <- traverse (CQTranslations.findTextByKeyOrUntypedKey booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType)) booking.serviceTierName
+  serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrUntypedKey booking.merchantOperatingCityId language (ServiceTier_ShortDescription booking.vehicleServiceTierType)) booking.serviceTierShortDesc
   let riderName =
         let names = catMaybes [person.firstName, person.middleName, person.lastName]
          in if null names then Nothing else Just $ T.intercalate " " names
