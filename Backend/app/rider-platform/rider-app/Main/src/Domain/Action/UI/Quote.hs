@@ -59,6 +59,7 @@ import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Journey as DJ
 import qualified Domain.Types.JourneyLeg as DJL
 import qualified Domain.Types.Location as DL
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as SQuote
 import qualified Domain.Types.RideStatus as DRide
 import Domain.Types.RiderConfig (VehicleServiceTierOrderConfig)
@@ -344,8 +345,8 @@ buildGetQuotesRes timerLabel searchRequest estimateList quoteList mbRiderConfig 
       language = fromMaybe Lang.ENGLISH person.language
   mbPaymentCharge <- Settlement.resolvePaymentChargeDetails searchRequest.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
   (offers, estimates') <- withTimeAPI timerLabel "quotesAndEstimates" $ do
-    offers <- getOffers searchRequest enableRideHailingOffers providerLookup quoteList language mbPaymentCharge
-    estimates' <- getEstimates searchRequest enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge
+    offers <- getOffers searchRequest person enableRideHailingOffers providerLookup quoteList language mbPaymentCharge
+    estimates' <- getEstimates searchRequest person enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge
     pure (offers, estimates')
   let vehicleServiceTierOrderConfig = maybe [] (.userServiceTierOrderConfig) mbRiderConfig
       defaultServiceTierOrderConfig = maybe [] (.defaultServiceTierOrderConfig) mbRiderConfig
@@ -410,7 +411,7 @@ mkSuggestedEstimates shadow estimateList alternatives mbPaymentInstrument = do
           language = fromMaybe Lang.ENGLISH person.language
       providerLookup <- buildProviderLookup estimateList []
       mbPaymentCharge <- Settlement.resolvePaymentChargeDetails shadow.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
-      apiEstimates <- getEstimates shadow enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge
+      apiEstimates <- getEstimates shadow person enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge
       pure . Just $
         SuggestedEstimates
           { searchId = shadow.id,
@@ -483,7 +484,7 @@ mkAlternateSuggestion shadow route isDefault estimateList mbPaymentInstrument =
           language = fromMaybe Lang.ENGLISH person.language
       providerLookup <- buildProviderLookup estimateList []
       mbPaymentCharge <- Settlement.resolvePaymentChargeDetails shadow.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
-      apiEstimates <- getEstimates shadow enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge
+      apiEstimates <- getEstimates shadow person enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge
       pure . Just $
         AlternateSuggestion
           { searchId = shadow.id,
@@ -556,15 +557,15 @@ lookupProvider providerLookup bppId =
     Just v -> pure v
     Nothing -> throwError $ InternalError $ "BPP details not found for providerId:-" <> bppId
 
-getOffers :: SSR.SearchRequest -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [SQuote.Quote] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [OfferRes]
-getOffers searchRequest enableRideHailingOffers providerLookup quoteList0 language mbPaymentCharge = do
+getOffers :: SSR.SearchRequest -> DP.Person -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [SQuote.Quote] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [OfferRes]
+getOffers searchRequest person enableRideHailingOffers providerLookup quoteList0 language mbPaymentCharge = do
   logDebug $ "search Request is : " <> show searchRequest
   let quoteList = case searchRequest.toLocation of
         Just _ -> sortByNearestDriverDistance quoteList0
         Nothing -> sortByEstimatedFare quoteList0
   logDebug $ "quotes are :-" <> show quoteList
   (bppDetailList, isValueAddNPList) <- unzip <$> forM quoteList (\q -> lookupProvider providerLookup q.providerId)
-  quoteEntities <- mkQuoteAPIEntitiesWithOffers searchRequest enableRideHailingOffers quoteList bppDetailList isValueAddNPList language mbPaymentCharge
+  quoteEntities <- mkQuoteAPIEntitiesWithOffers searchRequest person enableRideHailingOffers quoteList bppDetailList isValueAddNPList language mbPaymentCharge
   let quotes = case searchRequest.toLocation of
         Just _ ->
           case searchRequest.riderPreferredOption of
@@ -578,6 +579,7 @@ getOffers searchRequest enableRideHailingOffers providerLookup quoteList0 langua
 
 mkQuoteAPIEntitiesWithOffers ::
   SSR.SearchRequest ->
+  DP.Person ->
   Bool ->
   [SQuote.Quote] ->
   [BppDetails] ->
@@ -585,7 +587,7 @@ mkQuoteAPIEntitiesWithOffers ::
   Lang.Language ->
   Maybe PaymentCharge.PaymentChargeDetails ->
   Flow [QuoteAPIEntity]
-mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList bppDetailList isValueAddNPList language mbPaymentCharge = do
+mkQuoteAPIEntitiesWithOffers searchReq person enableRideHailingOffers quoteList bppDetailList isValueAddNPList language mbPaymentCharge = do
   quotesWithBreakups <- forM quoteList $ \q -> (\fareBreakups -> (q, fareBreakups)) <$> SFareBreakupInfo.getFareBreakupsWithFallback q.id.getId DFareBreakup.QUOTE (pure [])
   let quoteEntitiesWithCtx =
         zip
@@ -604,7 +606,7 @@ mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList bppDeta
       then
         withTryCatch
           "getOffers:offerListWithBasket"
-          (SOffer.offerListWithBasket searchReq.merchantId searchReq.riderId searchReq.merchantOperatingCityId DOrder.RideHailing products [] quoteList Nothing Nothing (Just searchReq))
+          (SOffer.offerListWithBasketForPerson Nothing person searchReq.merchantId searchReq.merchantOperatingCityId DOrder.RideHailing products [] quoteList Nothing Nothing (Just searchReq))
           >>= \case
             Left _ -> pure []
             Right r -> pure r
@@ -647,8 +649,8 @@ offerCreationTime (OnRentalCab QuoteAPIEntity {createdAt}) = createdAt
 offerCreationTime (PublicTransport PublicTransportQuote {createdAt}) = createdAt
 offerCreationTime (OnMeterRide QuoteAPIEntity {createdAt}) = createdAt
 
-getEstimates :: SSR.SearchRequest -> Bool -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [DEstimate.Estimate] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [UEstimate.EstimateAPIEntity]
-getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge = do
+getEstimates :: SSR.SearchRequest -> DP.Person -> Bool -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [DEstimate.Estimate] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [UEstimate.EstimateAPIEntity]
+getEstimates searchRequest person _enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge = do
   let sortedEstimates = sortByEstimatedFare estimateList
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
   estimatesWithCtx <- forM sortedEstimates $ \e -> do
@@ -664,7 +666,7 @@ getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLooku
       then
         withTryCatch
           "getEstimates:offerListWithBasket"
-          (SOffer.offerListWithBasket searchRequest.merchantId searchRequest.riderId searchRequest.merchantOperatingCityId DOrder.RideHailing products sortedEstimates [] Nothing Nothing (Just searchRequest))
+          (SOffer.offerListWithBasketForPerson Nothing person searchRequest.merchantId searchRequest.merchantOperatingCityId DOrder.RideHailing products sortedEstimates [] Nothing Nothing (Just searchRequest))
           >>= \case
             Left _ -> pure []
             Right r -> pure r

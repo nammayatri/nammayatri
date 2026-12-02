@@ -28,6 +28,7 @@ import qualified Domain.Types.SearchRequest as SSR
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.VehicleVariant as DV
 import qualified Domain.Types.Yudhishthira as Y
+import qualified EulerHS.Language as L
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Encryption as Fields
 import qualified Kernel.External.Payment.Interface.Types as Payment
@@ -177,15 +178,7 @@ offerListCache merchantId personId merchantOperatingCityId paymentServiceType pr
       then do
         let domainOfferCall = \_ -> do
               personOfferStats <- QOfferStats.findAllByEntityIdAndEntityType personId.getId DOfferStats.Person
-              staticPersonOfferStats <- do
-                personPhone <- mapM decrypt person.mobileNumber
-                case personPhone of
-                  Just phone -> do
-                    staticId <- SLUtils.getStaticCustomerId person phone
-                    if staticId /= personId.getId
-                      then QOfferStats.findAllByEntityIdAndEntityType staticId DOfferStats.StaticPerson
-                      else pure []
-                  Nothing -> pure []
+              staticPersonOfferStats <- findStaticPersonOfferStats person
               deviceOfferStats <- case person.deviceId of
                 Just did | not (T.null did) -> QOfferStats.findAllByEntityIdAndEntityType did DOfferStats.Device
                 _ -> pure []
@@ -758,40 +751,65 @@ offerListWithBasket' ::
   Maybe SSR.SearchRequest ->
   m [(Text, Payment.OfferListResp)]
 offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paymentServiceType products estimates quotes mbRide mbBooking mbSearchReq = do
+  person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  offerListWithBasketForPerson mbLanguage person merchantId merchantOperatingCityId paymentServiceType products estimates quotes mbRide mbBooking mbSearchReq
+
+-- | 'offerListWithBasket'' for a caller that already holds the person, so the search flow
+--   doesn't read it a second time. Reads that don't depend on each other run at once.
+offerListWithBasketForPerson ::
+  (MonadFlow m, CacheFlow m r, EncFlow m r, ServiceFlow m r, EsqDBReplicaFlow m r, EsqDBFlow m r, BeamFlow m r) =>
+  Maybe Language ->
+  Person.Person ->
+  Id Merchant.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  DOrder.PaymentServiceType ->
+  [(Text, Price)] -> -- [(productId, price)]
+  [DEstimate.Estimate] -> -- matched to products by service tier
+  [DQuote.Quote] -> -- matched to products by service tier
+  Maybe DRide.Ride ->
+  Maybe DRB.Booking ->
+  Maybe SSR.SearchRequest ->
+  m [(Text, Payment.OfferListResp)]
+offerListWithBasketForPerson mbLanguage person merchantId merchantOperatingCityId paymentServiceType products estimates quotes mbRide mbBooking mbSearchReq = do
+  let personId = person.id
   -- Confirm also passes a search request, so a booking marks it as not being the quote flow.
   let isQuoteFlow = isJust mbSearchReq && isNothing mbBooking && isNothing (mbSearchReq >>= (.parentSearchRequestId))
-  (person, personOfferStats, mbPersonStats) <- timeQuoteOfferStep isQuoteFlow "quotesOfferSetupReads" $ do
-    person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
-    personOfferStats <- QOfferStats.findAllByEntityIdAndEntityType personId.getId DOfferStats.Person
-    mbPersonStats <- QPersonStats.findByPersonId personId
-    pure (person, personOfferStats, mbPersonStats)
   let isDriverNumberSameAsCustomer = mkIsDriverNumberSameAsCustomer person mbRide
   useDomainOffers <- TPayment.useDomainOffers merchantId merchantOperatingCityId Nothing paymentServiceType
   autoApplyOfferCodes <- getAutoApplyOfferCodes person.customerNammaTags
   let mbSearchReqData = mkSearchRequestData <$> mbSearchReq
+      readSetupReads =
+        timeQuoteOfferStep isQuoteFlow "quotesOfferSetupReads" $
+          bothAtOnce
+            (QOfferStats.findAllByEntityIdAndEntityType personId.getId DOfferStats.Person)
+            (QPersonStats.findByPersonId personId)
   productOffers <-
     if useDomainOffers
       then do
         let productsWithAmount = map (\(pid, p) -> (pid, p.amount)) products
-        (mbRider, staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats) <- timeQuoteOfferStep isQuoteFlow "quotesOfferDomainReads" $ do
-          mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
-          when (isNothing mbRiderConfig) $ logWarning $ "No rider config for city " <> merchantOperatingCityId.getId <> ": offers with a maxApplyCount are withheld"
-          let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc}
-          staticPersonOfferStats <- do
-            personPhone <- mapM decrypt person.mobileNumber
-            case personPhone of
-              Just phone -> do
-                staticId <- SLUtils.getStaticCustomerId person phone
-                if staticId /= personId.getId
-                  then QOfferStats.findAllByEntityIdAndEntityType staticId DOfferStats.StaticPerson
-                  else pure []
-              Nothing -> pure []
-          deviceOfferStats <- case person.deviceId of
-            Just did | not (T.null did) -> QOfferStats.findAllByEntityIdAndEntityType did DOfferStats.Device
-            _ -> pure []
-          today <- utctDay <$> getCurrentTime
-          mbPersonDailyOfferStats <- QPersonDailyOfferStats.findByPersonIdAndDate personId.getId today
-          pure (mbRider, staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats)
+        let readDomainStats = timeQuoteOfferStep isQuoteFlow "quotesOfferDomainReads" $ do
+              mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
+              when (isNothing mbRiderConfig) $ logWarning $ "No rider config for city " <> merchantOperatingCityId.getId <> ": offers with a maxApplyCount are withheld"
+              let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc}
+              activeOffers <- DPayment.findActiveDomainOffers merchantId.getId merchantOperatingCityId.getId
+              ruleStats <-
+                if DPayment.needsDomainContext activeOffers
+                  then readRuleStats
+                  else pure ([], [], Nothing)
+              pure (mbRider, activeOffers, ruleStats)
+            -- Only offer eligibility rules read these.
+            readRuleStats = do
+              today <- utctDay <$> getCurrentTime
+              let readDeviceOfferStats = case person.deviceId of
+                    Just did | not (T.null did) -> QOfferStats.findAllByEntityIdAndEntityType did DOfferStats.Device
+                    _ -> pure []
+              (staticPersonOfferStats, (deviceOfferStats, mbPersonDailyOfferStats)) <-
+                bothAtOnce
+                  (findStaticPersonOfferStats person)
+                  (bothAtOnce readDeviceOfferStats (QPersonDailyOfferStats.findByPersonIdAndDate personId.getId today))
+              pure (staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats)
+        ((personOfferStats, mbPersonStats), (mbRider, activeOffers, (staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats))) <-
+          bothAtOnce readSetupReads readDomainStats
         -- RideHailing product ids are service tiers (show vehicleServiceTierType), so each
         -- product's eligibility runs with its own serviceTierType for tier-specific offer rules.
         let domainContextFor productId =
@@ -815,7 +833,7 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
                           quote = mkQuoteData <$> mbQuote
                         }
             currency = maybe INR ((.currency) . snd) (listToMaybe products)
-        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRider
+        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket activeOffers productsWithAmount currency domainContextFor mbRider
         let mbRideData = mkRideData <$> mbRide
             mbBookingData = mkBookingData <$> mbBooking
             language = fromMaybe ENGLISH (mbLanguage <|> person.language)
@@ -836,11 +854,38 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
             mbRideData = mkRideData <$> mbRide
             mbBookingData = mkBookingData <$> mbBooking
         fraudLogics <- if null offersByProduct then pure [] else getOffersFraudChecksLogics merchantOperatingCityId
+        -- Only the fraud rules read the person's stats on this path.
+        (personOfferStats, mbPersonStats) <- if null fraudLogics then pure ([], Nothing) else readSetupReads
         isMultipleOrNoDeviceIdExist <- mkIsMultipleOrNoDeviceIdExist fraudLogics person
         forM offersByProduct $ \(productId, offersForProduct) -> do
           filteredOffers <- applyOffersFraudChecksWithLogics fraudLogics offersForProduct mbRide mbBooking mbSearchReq mbRideData mbBookingData mbSearchReqData isMultipleOrNoDeviceIdExist isDriverNumberSameAsCustomer personOfferStats mbPersonStats person.hasTakenValidRide person.totalRidesCount
           pure (productId, filteredOffers)
   pure $ map (\(productId, resp) -> (productId, overrideOfferListRespAutoApply autoApplyOfferCodes resp)) productOffers
+
+-- | Offer stats kept against the person's phone-based static customer ID. The phone is
+--   decrypted only when the person has one; otherwise there are no such stats.
+findStaticPersonOfferStats ::
+  (MonadFlow m, CacheFlow m r, EncFlow m r, ServiceFlow m r, EsqDBReplicaFlow m r) =>
+  Person.Person ->
+  m [DOfferStats.OfferStats]
+findStaticPersonOfferStats person = do
+  isPhoneBased <- SLUtils.hasPhoneBasedStaticCustomerId person
+  mbPhone <- if isPhoneBased then mapM decrypt person.mobileNumber else pure Nothing
+  case mbPhone of
+    Just phone -> QOfferStats.findAllByEntityIdAndEntityType (SLUtils.getPureStaticCustomerId person phone) DOfferStats.StaticPerson
+    Nothing -> pure []
+
+-- | Runs two reads at the same time. Unlike 'mapConcurrently', a read that fails fails the call
+--   instead of silently going missing, so the offer rules never see half the data.
+bothAtOnce :: MonadFlow m => m a -> m b -> m (a, b)
+bothAtOnce readA readB = do
+  forkedA <- awaitableFork "offerReads" readA
+  forkedB <- awaitableFork "offerReads" readB
+  a <- L.await Nothing forkedA >>= either (throwError . forkFailure) pure
+  b <- L.await Nothing forkedB >>= either (throwError . forkFailure) pure
+  pure (a, b)
+  where
+    forkFailure err = InternalError $ "offer read failed: " <> show err
 
 -- | Records a step only for the ride search quote flow, so other offer callers don't skew it.
 --   Calls 'withTime' directly because 'withTimeAPI' would add its flag fields to the constraints
