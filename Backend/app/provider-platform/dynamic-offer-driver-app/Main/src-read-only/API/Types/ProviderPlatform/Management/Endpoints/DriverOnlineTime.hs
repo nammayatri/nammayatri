@@ -6,6 +6,7 @@ module API.Types.ProviderPlatform.Management.Endpoints.DriverOnlineTime where
 import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
+import qualified Data.Time
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Types
 import qualified Kernel.Prelude
@@ -16,6 +17,7 @@ import Servant.Client
 
 data DriverOnlineTimeItem = DriverOnlineTimeItem
   { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
+    date :: Data.Time.Day,
     onlineSeconds :: Kernel.Prelude.Int,
     onlineHours :: Kernel.Prelude.Double,
     onRideSeconds :: Kernel.Prelude.Int,
@@ -27,12 +29,7 @@ data DriverOnlineTimeItem = DriverOnlineTimeItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data DriverOnlineTimeReq = DriverOnlineTimeReq
-  { driverIds :: [Kernel.Types.Id.Id Dashboard.Common.Driver],
-    fromDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
-    toDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
-    maxGapSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int
-  }
+data DriverOnlineTimeReq = DriverOnlineTimeReq {driverIds :: [Kernel.Types.Id.Id Dashboard.Common.Driver], date :: Kernel.Prelude.Maybe Data.Time.Day, maxGapSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -40,12 +37,7 @@ data DriverOnlineTimeResp = DriverOnlineTimeResp {results :: [DriverOnlineTimeIt
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data DriverOnlineTimeSingleReq = DriverOnlineTimeSingleReq
-  { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
-    fromDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
-    toDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
-    maxGapSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int
-  }
+data DriverOnlineTimeSingleReq = DriverOnlineTimeSingleReq {driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver, date :: Kernel.Prelude.Maybe Data.Time.Day, maxGapSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

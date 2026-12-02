@@ -16,25 +16,26 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import qualified SharedLogic.DriverOnlineTime as SDOT
 import Tools.Error
 
--- | Driver-app refresh: recompute THIS driver's real online time (driver id from the
--- auth token, never the body) from the ClickHouse ping stream, write a shadow cache,
--- and return the fresh value. Rate-limited because it reads the analytics store.
+-- | Driver-app refresh: recompute THIS driver's real online time for a (merchant-local) date
+-- (driver id from the auth token, never the body) from the ClickHouse ping stream, write a
+-- shadow cache, and return the fresh value. Rate-limited because it reads the analytics store.
 postDriverOnlineTimeRefresh ::
   (Maybe (Id DP.Person), Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Common.RefreshDriverOnlineTimeReq ->
   Environment.Flow Common.RefreshDriverOnlineTimeResp
-postDriverOnlineTimeRefresh (mbPersonId, _merchantId, _merchantOpCityId) req = do
+postDriverOnlineTimeRefresh (mbPersonId, _merchantId, merchantOpCityId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found in token")
   checkSlidingWindowLimitWithOptions (refreshHitsKey personId) refreshRateLimitOptions
-  (fromDate, toDate, maxGapSeconds) <- SDOT.resolveWindow req.fromDate req.toDate req.maxGapSeconds
+  (day, fromDate, toDate, maxGapSeconds) <- SDOT.resolveDateWindow merchantOpCityId req.date req.maxGapSeconds
   res <- SDOT.computeDriverOnlineTime personId fromDate toDate maxGapSeconds
-  SDOT.cacheRealOnlineResult personId (Time.utctDay toDate) res
-  pure $ toResp res
+  SDOT.cacheRealOnlineResult personId day res
+  pure $ toResp day res
 
-toResp :: SDOT.OnlineTimeResult -> Common.RefreshDriverOnlineTimeResp
-toResp r =
+toResp :: Time.Day -> SDOT.OnlineTimeResult -> Common.RefreshDriverOnlineTimeResp
+toResp day r =
   Common.RefreshDriverOnlineTimeResp
-    { onlineSeconds = r.onlineSeconds,
+    { date = day,
+      onlineSeconds = r.onlineSeconds,
       onlineHours = r.onlineHours,
       onRideSeconds = r.onRideSeconds,
       excludedGapSeconds = r.excludedGapSeconds,

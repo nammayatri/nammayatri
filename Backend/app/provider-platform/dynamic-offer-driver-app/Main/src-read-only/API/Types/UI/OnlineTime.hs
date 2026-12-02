@@ -3,17 +3,19 @@
 module API.Types.UI.OnlineTime where
 
 import Data.OpenApi (ToSchema)
+import qualified Data.Time
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
 import Servant
 import Tools.Auth
 
-data RefreshDriverOnlineTimeReq = RefreshDriverOnlineTimeReq {fromDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime, toDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime, maxGapSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+data RefreshDriverOnlineTimeReq = RefreshDriverOnlineTimeReq {date :: Kernel.Prelude.Maybe Data.Time.Day, maxGapSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data RefreshDriverOnlineTimeResp = RefreshDriverOnlineTimeResp
-  { onlineSeconds :: Kernel.Prelude.Int,
+  { date :: Data.Time.Day,
+    onlineSeconds :: Kernel.Prelude.Int,
     onlineHours :: Kernel.Prelude.Double,
     onRideSeconds :: Kernel.Prelude.Int,
     excludedGapSeconds :: Kernel.Prelude.Int,

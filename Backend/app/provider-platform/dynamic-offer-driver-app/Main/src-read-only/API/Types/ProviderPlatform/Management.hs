@@ -52,8 +52,6 @@ import qualified Data.List
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude
-import qualified Text.Read
-import qualified Text.Show
 
 data ManagementUserActionType
   = ACCOUNT API.Types.ProviderPlatform.Management.Account.AccountUserActionType
@@ -556,4 +554,4 @@ instance Text.Read.Read ManagementUserActionType where
       app_prec = 10
       stripPrefix pref r = bool [] [Data.List.drop (length pref) r] $ Data.List.isPrefixOf pref r
 
-$(Data.Singletons.TH.genSingletons [''ManagementUserActionType])
+$(Data.Singletons.TH.genSingletons [(''ManagementUserActionType)])
