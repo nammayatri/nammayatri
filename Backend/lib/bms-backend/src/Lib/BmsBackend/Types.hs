@@ -87,7 +87,8 @@ data SubmitInspectionReq = SubmitInspectionReq
     checklistItems :: [InspectionChecklistItem],
     overallNote :: Maybe Text,
     reportedByEmployeeToken :: Maybe Text,
-    reportedByName :: Maybe Text
+    reportedByName :: Maybe Text,
+    tripNumber :: Maybe Int
   }
   deriving (Generic, Show)
 
@@ -102,7 +103,8 @@ instance ToJSON SubmitInspectionReq where
         "checklist_items" .= map checklistItemToBmsJson checklistItems,
         "overall_note" .= overallNote,
         "reported_by_employee_token" .= reportedByEmployeeToken,
-        "reported_by_name" .= reportedByName
+        "reported_by_name" .= reportedByName,
+        "trip_number" .= tripNumber
       ]
 
 instance FromJSON SubmitInspectionReq where
@@ -120,6 +122,7 @@ instance FromJSON SubmitInspectionReq where
       <*> o .:? "overall_note"
       <*> o .:? "reported_by_employee_token"
       <*> o .:? "reported_by_name"
+      <*> o .:? "trip_number"
 
 data SubmitInspectionResp = SubmitInspectionResp
   { inspectionId :: Text,
@@ -203,4 +206,26 @@ instance ToJSON MarkAttendanceResp where
     object
       [ "id" .= attendanceId,
         "duty_date" .= attendanceDutyDate
+      ]
+
+data AttendanceRecord = AttendanceRecord
+  { dutyDate :: Text,
+    waybillNo :: Text,
+    markedAt :: UTCTime
+  }
+  deriving (Generic, Show)
+
+instance FromJSON AttendanceRecord where
+  parseJSON = withObject "AttendanceRecord" $ \o ->
+    AttendanceRecord
+      <$> o .: "duty_date"
+      <*> o .: "waybill_no"
+      <*> o .: "marked_at"
+
+instance ToJSON AttendanceRecord where
+  toJSON AttendanceRecord {..} =
+    object
+      [ "duty_date" .= dutyDate,
+        "waybill_no" .= waybillNo,
+        "marked_at" .= markedAt
       ]
