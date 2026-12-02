@@ -71,6 +71,8 @@ data DriverListFilters = DriverListFilters
     dlfOnboardingAs :: Maybe DriverInfo.OnboardingAs,
     dlfFleetOwnerId :: Maybe Text,
     dlfFleetSeeker :: Maybe Bool,
+    -- | Just True: only pending fleet links (unexpired, not yet active); Just False: only active links.
+    dlfConsentPending :: Maybe Bool,
     dlfFrom :: Maybe UTCTime,
     dlfTo :: Maybe UTCTime
   }
@@ -89,6 +91,7 @@ emptyDriverListFilters =
       dlfOnboardingAs = Nothing,
       dlfFleetOwnerId = Nothing,
       dlfFleetSeeker = Nothing,
+      dlfConsentPending = Nothing,
       dlfFrom = Nothing,
       dlfTo = Nothing
     }
@@ -97,6 +100,10 @@ data DrivingTable = DriveVehicle | DrivePerson | DriveDriverInfo | DriveFleetAss
 
 isFleetSeeker :: DriverListFilters -> Bool
 isFleetSeeker f = f.dlfFleetSeeker == Just True
+
+-- | Filters that need the driver's current fleet association.
+hasFleetAssocFilter :: DriverListFilters -> Bool
+hasFleetAssocFilter f = isJust f.dlfFleetOwnerId || isJust f.dlfConsentPending
 
 hasDriverInfoFilter :: DriverListFilters -> Bool
 hasDriverInfoFilter f =
@@ -116,7 +123,7 @@ drivingTable f
   | isJust f.dlfVehicleNumber = DriveVehicle
   | hasPersonFilter f = DrivePerson
   | hasDriverInfoFilter f = DriveDriverInfo
-  | isJust f.dlfFleetOwnerId = DriveFleetAssoc
+  | hasFleetAssocFilter f = DriveFleetAssoc
   | otherwise = DriveDriverInfo
 
 personMatches :: Merchant -> DMOC.MerchantOperatingCity -> DriverListFilters -> BeamP.PersonT (B.QGenExpr B.QValueContext Postgres s) -> B.QGenExpr B.QValueContext Postgres s Bool
@@ -169,6 +176,8 @@ fleetAssocMatches :: UTCTime -> DriverListFilters -> BeamFDA.FleetDriverAssociat
 fleetAssocMatches now f fda =
   fda.associatedTill B.>. B.val_ (Just now)
     B.&&. maybe (B.val_ True) (\fleetOwnerId -> fda.fleetOwnerId B.==. B.val_ fleetOwnerId) f.dlfFleetOwnerId
+    -- Every deactivation also expires the row, so an unexpired inactive link is a pending one.
+    B.&&. maybe (B.val_ True) (\pending -> fda.isActive B.==. B.val_ (not pending)) f.dlfConsentPending
 
 vehicleMatches :: Merchant -> DMOC.MerchantOperatingCity -> DriverListFilters -> BeamV.VehicleT (B.QGenExpr B.QValueContext Postgres s) -> B.QGenExpr B.QValueContext Postgres s Bool
 vehicleMatches merchant opCity f vehicle =
@@ -192,12 +201,12 @@ driverIdsQuery now merchant opCity f = case drivingTable f of
   DriveVehicle -> do
     vehicle <- B.filter_ (vehicleMatches merchant opCity f) $ B.all_ (BeamCommon.vehicle BeamCommon.atlasDB)
     driverInfo <- joinDriverInfo vehicle.driverId
-    whenFilter (isJust f.dlfFleetOwnerId) $ existsFleetAssoc vehicle.driverId
+    whenFilter (hasFleetAssocFilter f) $ existsFleetAssoc vehicle.driverId
     pure (vehicle.driverId, driverInfo.docsVerificationStatusUpdatedAt, vehicle.createdAt)
   DrivePerson -> do
     person <- B.filter_ (personMatches merchant opCity f) $ B.all_ (BeamCommon.person BeamCommon.atlasDB)
     driverInfo <- joinDriverInfo person.id
-    whenFilter (isJust f.dlfFleetOwnerId) $ existsFleetAssoc person.id
+    whenFilter (hasFleetAssocFilter f) $ existsFleetAssoc person.id
     whenFilter (isJust f.dlfVehicleNumber) $ existsVehicle person.id
     pure (person.id, driverInfo.docsVerificationStatusUpdatedAt, person.createdAt)
   DriveDriverInfo -> do
@@ -205,7 +214,7 @@ driverIdsQuery now merchant opCity f = case drivingTable f of
       B.filter_ (\di -> driverInfoScoped merchant opCity di B.&&. driverInfoMatches f di) $
         B.all_ (BeamCommon.driverInformation BeamCommon.atlasDB)
     whenFilter (hasPersonFilter f) $ existsPerson driverInfo.driverId
-    whenFilter (isJust f.dlfFleetOwnerId) $ existsFleetAssoc driverInfo.driverId
+    whenFilter (hasFleetAssocFilter f) $ existsFleetAssoc driverInfo.driverId
     whenFilter (isJust f.dlfVehicleNumber) $ existsVehicle driverInfo.driverId
     whenFilter (isFleetSeeker f) $ B.not_ (existsActiveFleetAssoc driverInfo.driverId)
     pure (driverInfo.driverId, driverInfo.docsVerificationStatusUpdatedAt, driverInfo.createdAt)

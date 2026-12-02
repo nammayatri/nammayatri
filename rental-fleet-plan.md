@@ -4,6 +4,32 @@ _Prepared 2026-12-02. Code refs are relative to `Backend/app/provider-platform/d
 
 ---
 
+## Status as built (2026-12-03)
+
+Branch `rent-a-cab-fleet`, `cabal build all` green. Flows and the full API list: `rental-fleet-api-flow.md`.
+Sections §0–§6 below are the original analysis; where the build differs, this table wins.
+
+| Plan item | Built | Differs from the proposals below |
+|---|---|---|
+| A. Rental fleet type + FINOMAD doc | `RENTAL_FLEET` role in fleet configs (→ FVC role `FLEET_OWNER`); FVC `fleet_type` (single, nullable, outside PK); `BusinessAgreement` doc type with status check and dashboard approve (`BusinessAgreementImg`) / reject; RegistrationV2 skips PAN/Aadhaar for rental | §A proposed `fleetTypes` array → built as a single `fleet_type`. FINOMAD seed row not written (ops) |
+| B1. DVC by fleet type | Runtime scoping (`scopeRentalDriverConfigs`) for rental fleet drivers = `onboardingAs = FLEET_DRIVER` + `DI.fleet_type = RENTAL_FLEET`: individual docs minus vehicle docs; used in status handler, flag refresh, `/onboarding/configs`, legacy enablement (+ consent gate) | §B1 proposed `DriverFleetKind` in `docAppliesToDriver`; built as config scoping instead. Dedicated rental DVC rows need `fleet_type` in DVC's PK: **team decision pending** |
+| B2. DI fields | `fleet_type`, `vehicle_ownership`, `company_ownership`; synced via `syncDriverFleetOwnership`; self-employed = OWN / DRIVER_OWNED | No backfill: NULL = non-rental, so logic is unaffected; backfill only for display/finance later |
+| 3. Fleet owner list | `vehicleOwnership` field + query param (derived from fleet type) | — |
+| 4. Control centre | Ownership on dashboard driver info + driver list; control-center shows it under the onboarding type (list) and as an Ownership row (driver detail) | — |
+| 5. Which API | `POST /driver/linkToFleet` | — |
+| 6/7. Rentacab + drivers | Not done (ops) | Use bulk add; raw SQL must also set onboarding_as + ownership |
+| 8. Approve/reject rental-only | Backend open to all fleets; writes `consent_status`. Control-center: Accept / Reject row actions, shown only to a `RENTAL_FLEET`'s own login on a driver-initiated pending link; Reject takes an optional reason (→ `responseReason`) | Restriction is UI-only (EU fleets use the endpoint) |
+| 9. Dashboard modules | Not done (role capabilities). Control-center hides Add Driver / bulk add for `RENTAL_FLEET` logins on the international fleet dashboard only | Role trim affects Mahila Shakti |
+| 9. Add-driver rules | Rental exception in `driverOnboardingSettableByFleet` | — |
+| 9. Consent Status / Consent By | FDA `initiated_by`, `consent_status`; `consentStatus` + `consentBy` on `/fleet/driverAssociation`. Control-center (international fleet list): "Fleet Status" → **Consent Status** (+ Rejected state), new **Consent By** column, Resend consent only when consent is by the driver | §9 proposed `PENDING\|ACCEPTED\|REJECTED` + new resend endpoint → built as `DRIVER_/FLEET_ACCEPTED/REJECTED` (null = pending); resend = re-call addDrivers |
+| 10. Pending filter | Fleet API: existing `isActive=false` (+ `hasRequestReason=true`). Management `/driver/list` (what control-center calls): new `consentPending` query param. Control-center: Consent filter (All / Consent pending / Active) on the international fleet list | §10 proposed new params on getAllDriver → built as one param on the management list; `isActive=false` rows are pending only (every deactivation also expires the row) |
+| 11. Status page | Driver-app onboarding status API returns the pending or rejected link in `recentFleetInfo`; the onboarding webview hub shows "awaiting fleet approval" for a pending request | §11 proposed a new `fleetConsentStatus` field → reused `recentFleetInfo` |
+| 10. Ownership sync | On onboardingAs change, link, approve/reject, bulk add, change fleet owner | — |
+| 3 (driver side). Rent a cab | Onboarding webview (control-center, driver surface): self-employed driver sees a **Rent a cab** card where the city config offers `RENTAL_FLEET` → rental fleets from `/ui/fleetOwner/list?vehicleOwnership=RENT` → `POST /ui/driver/linkToFleet`. Native RN app: a driver's own pending request no longer opens the fleet-invitation Accept/Decline popup (`hasPendingFleetInvitation`) | Plan said "onboarding > self employed > vehicle > rent"; built as a hub card because Bridge onboarding runs in the webview |
+| Finance | Not done | Out of scope |
+
+---
+
 ## 0. TL;DR
 
 - `RENTAL_FLEET` **already exists**. It is in the enum, the dashboard role `RENTAL_FLEET` (access type `RENTAL_FLEET_OWNER`) and registration. It is **live in NY prod** as 3 Bangalore fleets, one of them active: **Mahila Shakti**, `6b225046-0bca-426c-be6f-b0922d0820aa`, with hundreds of driver associations updated up to Oct 2026. Every rule below that keys off `RENTAL_FLEET` will hit that fleet on deploy. **Decide its fate first** (see §5).

@@ -138,6 +138,7 @@ apis:
         - from: UTCTime
         - to: UTCTime
         - fleetSeeker: Bool
+        - consentPending: Bool
       response:
         type: DriverListRes
   - GET: # DriverActivityAPI
