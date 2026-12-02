@@ -13,6 +13,7 @@ import qualified API.Types.ProviderPlatform.Management.Driver
 import qualified API.Types.ProviderPlatform.Management.DriverAppAttestation
 import qualified API.Types.ProviderPlatform.Management.DriverCoins
 import qualified API.Types.ProviderPlatform.Management.DriverGoHome
+import qualified API.Types.ProviderPlatform.Management.DriverOnlineTime
 import qualified API.Types.ProviderPlatform.Management.DriverReferral
 import qualified API.Types.ProviderPlatform.Management.DriverRegistration
 import qualified API.Types.ProviderPlatform.Management.DriverVehicleQuality
@@ -68,6 +69,7 @@ data ManagementUserActionType
   | DRIVER_APP_ATTESTATION API.Types.ProviderPlatform.Management.DriverAppAttestation.DriverAppAttestationUserActionType
   | DRIVER_COINS API.Types.ProviderPlatform.Management.DriverCoins.DriverCoinsUserActionType
   | DRIVER_GO_HOME API.Types.ProviderPlatform.Management.DriverGoHome.DriverGoHomeUserActionType
+  | DRIVER_ONLINE_TIME API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeUserActionType
   | DRIVER_REFERRAL API.Types.ProviderPlatform.Management.DriverReferral.DriverReferralUserActionType
   | DRIVER_REGISTRATION API.Types.ProviderPlatform.Management.DriverRegistration.DriverRegistrationUserActionType
   | DRIVER_VEHICLE_QUALITY API.Types.ProviderPlatform.Management.DriverVehicleQuality.DriverVehicleQualityUserActionType
@@ -120,6 +122,7 @@ instance Text.Show.Show ManagementUserActionType where
     DRIVER_APP_ATTESTATION e -> "DRIVER_APP_ATTESTATION/" <> show e
     DRIVER_COINS e -> "DRIVER_COINS/" <> show e
     DRIVER_GO_HOME e -> "DRIVER_GO_HOME/" <> show e
+    DRIVER_ONLINE_TIME e -> "DRIVER_ONLINE_TIME/" <> show e
     DRIVER_REFERRAL e -> "DRIVER_REFERRAL/" <> show e
     DRIVER_REGISTRATION e -> "DRIVER_REGISTRATION/" <> show e
     DRIVER_VEHICLE_QUALITY e -> "DRIVER_VEHICLE_QUALITY/" <> show e
@@ -237,6 +240,15 @@ instance Text.Read.Read ManagementUserActionType where
                    r2
                  )
                  | r1 <- stripPrefix "DRIVER_GO_HOME/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
+            ++ [ ( DRIVER_ONLINE_TIME v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "DRIVER_ONLINE_TIME/" r,
                    ( v1,
                      r2
                      ) <-
