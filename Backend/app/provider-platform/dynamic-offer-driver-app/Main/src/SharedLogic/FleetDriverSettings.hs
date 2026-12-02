@@ -6,50 +6,48 @@ module SharedLogic.FleetDriverSettings
   ( autoAssignTagName,
     vehicleAutoAcceptTiers,
     autoAssignedTiers,
+    FleetTrigger (..),
+    FleetDefaults (..),
+    resolveFleetDefaults,
     applyFleetSettings,
     applyFleetSettingsToDriver,
     removeAutoAssign,
     clearAllAutoAssign,
     reconcileAutoAssignAfterMgSync,
     onCampaignMembershipCleared,
-    getDriverFleetAutoAssignConfig,
   )
 where
 
+import Control.Applicative ((<|>))
 import qualified Dashboard.Common as Fields
 import qualified Data.Aeson as A
 import qualified Data.List as DL
 import qualified Data.Vector as V
 import Domain.Types.Common (ServiceTierType)
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.FleetConfig as DFC
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
 import qualified Domain.Types.Vehicle as DV
 import qualified Domain.Types.VehicleServiceTier as DVST
 import Kernel.Prelude
-import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.Common as IJCommon
 import qualified Lib.IncentiveJourney.MgCampaign as Mg
-import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
-import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
+import SharedLogic.DriverPreferencePolicy (autoAssignTagName)
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
-import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVehicle
 import Tools.Error
 import qualified Tools.Fields as Fields
-
-autoAssignTagName :: Text
-autoAssignTagName = "AutoAssign"
 
 -- | The city's auto-accept tiers this vehicle serves.
 vehicleAutoAcceptTiers :: [DVST.VehicleServiceTier] -> DV.Vehicle -> [ServiceTierType]
@@ -67,73 +65,83 @@ autoAssignedTiers tags = case Yudhishthira.accessTagKey (LYT.TagName autoAssignT
   Just (A.Array values) -> [value | A.String value <- V.toList values]
   _ -> []
 
--- | Auto-assign settings: any IJ campaign membership wins (incl. behaviour-only →
--- Nothing, suppressing fleet). Else active fleet. For controlFeatures members,
--- returns snapshot AutoAssign even outside the perk window so reconcile/apply can
--- install tags at opt-in; silent-assign still gates on perksActive at dispatch.
--- Lives in SharedLogic (not query Extra) to avoid PersonExtra ↔ FleetDriverAssociationExtra ↔ MgCampaign cycle.
-getDriverFleetAutoAssignConfig ::
-  (MonadFlow m, BeamFlow m r, EsqDBFlow m r, CacheFlow m r, EsqDBReplicaFlow m r) =>
-  Id Person ->
-  Id MerchantOperatingCity ->
-  m (Maybe DFC.AutoAssignConfig)
-getDriverFleetAutoAssignConfig driverId merchantOpCityId = do
-  mbInfo <- QDI.findById driverId
-  mgSource <- MgCampaign.resolveMgPerkSource merchantOpCityId mbInfo
-  case mgSource of
-    MgCampaign.CampaignMember {snapshot} -> pure $ MgCampaign.mgAutoAssignConfigFromSnapshot snapshot
-    MgCampaign.UseNoCampaign ->
-      QFDA.findByDriverId driverId True >>= maybe (pure Nothing) (\assoc -> QFDA.getFleetAutoAssignConfig assoc.fleetOwnerId merchantOpCityId)
+type SettingsFlow m r = (DPP.ContextFlow m r, DPP.ApplyFlow m r)
 
--- | Applies the driver's fleet settings to the driver and this vehicle, one after another on the same tags: auto-assign
--- on the vehicle's auto-accept tiers when the fleet has it on by default (or 'forceAutoAssign', the fleet's per-driver
--- switch), then area preference off and trip-distance preference off when the fleet ignores them. No-op for a driver
--- whose fleet has no auto-assign settings, unless forced.
-applyFleetSettings ::
-  (MonadFlow m, BeamFlow m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, EsqDBReplicaFlow m r) =>
-  Bool ->
-  [DVST.VehicleServiceTier] ->
-  Person ->
-  DV.Vehicle ->
-  m ()
-applyFleetSettings forceAutoAssign cityTiers driver vehicle = do
-  mbInfo <- QDI.findById driver.id
-  mgSource <- MgCampaign.resolveMgPerkSource driver.merchantOperatingCityId mbInfo
-  mbFleetAutoAssign <- getDriverFleetAutoAssignConfig driver.id driver.merchantOperatingCityId
-  -- Active IJ membership (incl. behaviour-only) owns the perk slot: do not force-install fleet AA.
-  let allowForceFleet = case mgSource of
-        MgCampaign.UseNoCampaign -> True
-        MgCampaign.CampaignMember {} -> False
-  when ((forceAutoAssign && allowForceFleet) || isJust mbFleetAutoAssign) $ do
-    -- Gate force the same way as the when-guard: campaign membership owns AA;
-    -- force must not install tiers when campaign defaultOn is False.
-    let tiers = if (forceAutoAssign && allowForceFleet) || maybe False (.defaultOn) mbFleetAutoAssign then vehicleAutoAcceptTiers cityTiers vehicle else []
-        ignorePreferences = maybe False (.disableDriverAreaAndDistancePreference) mbFleetAutoAssign
-        oldTags = fromMaybe [] driver.driverTag
-        newTags =
-          oldTags
-            & addAutoAssign tiers
-            & disablePreferenceIf ignorePreferences AreaPref.areaPreferenceEnabledTagName
-            & disablePreferenceIf ignorePreferences AreaPref.distancePreferenceEnabledTagName
-    when (newTags /= oldTags) $ QPerson.updateDriverTag (Just newTags) driver.id
-    updateAutoAcceptTiers vehicle (DL.nub (fromMaybe [] vehicle.selectedAutoAcceptTiers <> tiers))
+-- | Only a Join applies DefaultOnJoin values, so a default never overwrites a choice the driver made since.
+-- AutoAssignOn: the fleet's per-driver auto-assign switch. Resync: a campaign membership changed.
+data FleetTrigger = Join | AutoAssignOn | Resync
+  deriving (Eq, Show)
+
+data FleetDefaults = FleetDefaults
+  { installAutoAssign :: Bool,
+    areaPreferenceEnabled :: Maybe Bool,
+    tripDistanceEnabled :: Maybe Bool,
+    rules :: [DDPP.PreferenceRule]
+  }
+  deriving (Eq, Show)
+
+-- | Per preference: the fleet policy's value, else the auto-assign config, else unchanged (Nothing).
+resolveFleetDefaults :: FleetTrigger -> DPP.DriverFleetContext -> FleetDefaults
+resolveFleetDefaults trigger context =
+  FleetDefaults
+    { installAutoAssign = forced || maybe (maybe False (.defaultOn) context.autoAssignConfig) (== DDPP.AutoAssignTiers) (valueOf DDPP.ServiceTier),
+      areaPreferenceEnabled = DPP.toggleValue DDPP.AreaPreference rules <|> configIgnoresPreferences,
+      tripDistanceEnabled = DPP.toggleValue DDPP.TripDistance rules <|> configIgnoresPreferences,
+      rules
+    }
   where
+    rules = [rule | rule <- DPP.rulesInCharge context (maybe [] (.rules) context.fleetPolicy), rule.mode == DDPP.Locked || trigger == Join]
+    valueOf preference = find ((== preference) . (.preference)) rules >>= (.value)
+    -- A campaign member's auto-assign belongs to the campaign, so the fleet's switch doesn't force it.
+    forced = trigger == AutoAssignOn && not context.campaignMember
+    configIgnoresPreferences = if maybe False (.disableDriverAreaAndDistancePreference) context.autoAssignConfig then Just False else Nothing
+
+-- | Applies the driver's fleet settings to the driver and this vehicle: auto-assign on the vehicle's auto-accept tiers
+-- and the area and trip-distance preference tags, then the fleet policy's values. @forceAutoAssign@: the fleet's
+-- per-driver switch.
+applyFleetSettings :: SettingsFlow m r => Bool -> [DVST.VehicleServiceTier] -> Person -> DV.Vehicle -> m ()
+applyFleetSettings forceAutoAssign cityTiers driver vehicle = do
+  context <- DPP.readDriverFleetContext driver.id driver.merchantOperatingCityId
+  installFleetSettings (resolveFleetDefaults (if forceAutoAssign then AutoAssignOn else Join) context) cityTiers driver vehicle
+
+installFleetSettings :: SettingsFlow m r => FleetDefaults -> [DVST.VehicleServiceTier] -> Person -> DV.Vehicle -> m ()
+installFleetSettings defaults cityTiers givenDriver givenVehicle = do
+  when (defaults.installAutoAssign || isJust defaults.areaPreferenceEnabled || isJust defaults.tripDistanceEnabled) $
+    DPP.withDriverLock givenDriver.id $ do
+      driver <- fromMaybe givenDriver <$> QPerson.findById givenDriver.id
+      vehicle <- fromMaybe givenVehicle <$> QVehicle.findById givenDriver.id
+      let tiers = if defaults.installAutoAssign then vehicleAutoAcceptTiers cityTiers vehicle else []
+          oldTags = fromMaybe [] driver.driverTag
+          newTags =
+            oldTags
+              & addAutoAssign tiers
+              & setPreference AreaPref.areaPreferenceEnabledTagName defaults.areaPreferenceEnabled
+              & setPreference AreaPref.distancePreferenceEnabledTagName defaults.tripDistanceEnabled
+      when (newTags /= oldTags) $ QPerson.updateDriverTag (Just newTags) driver.id
+      -- A policy-driven auto-assign gets its tiers from the wallet-gated ServiceTier step below, as in the policy job.
+      unless policyDrivesTiers $
+        updateAutoAcceptTiers vehicle (DL.nub (fromMaybe [] vehicle.selectedAutoAcceptTiers <> tiers))
+  void $ DPP.applyRules (pure True) givenDriver defaults.rules
+  where
+    policyDrivesTiers = any (\rule -> rule.preference == DDPP.ServiceTier && rule.value == Just DDPP.AutoAssignTiers) defaults.rules
     addAutoAssign [] tags = tags
     addAutoAssign tiers tags = setTag autoAssignTagName (LYT.ArrayValue (DL.nub (autoAssignedTiers tags <> map show tiers))) tags
-    disablePreferenceIf ignore name tags =
-      if ignore then setTag name (LYT.TextValue (AreaPref.mkEnabledTagValue False)) tags else tags
+    setPreference name mbEnabled tags = maybe tags (\enabled -> setTag name (LYT.TextValue (AreaPref.mkEnabledTagValue enabled)) tags) mbEnabled
 
--- | For a driver who becomes active in a fleet: applies the fleet's settings to the vehicle they already have, if any.
-applyFleetSettingsToDriver ::
-  (MonadFlow m, BeamFlow m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, EsqDBReplicaFlow m r) =>
-  Id Person ->
-  Id MerchantOperatingCity ->
-  m ()
-applyFleetSettingsToDriver driverId merchantOpCityId =
-  QVehicle.findById driverId >>= mapM_ \vehicle -> do
-    driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-    cityTiers <- CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
-    applyFleetSettings False cityTiers driver vehicle
+-- | For a driver who becomes active in a fleet: the fleet's settings on the vehicle they already have; without one,
+-- only the policy values that need no vehicle (cash ride).
+applyFleetSettingsToDriver :: SettingsFlow m r => Id Person -> Id MerchantOperatingCity -> m ()
+applyFleetSettingsToDriver = applyFleetSettingsOn Join
+
+applyFleetSettingsOn :: SettingsFlow m r => FleetTrigger -> Id Person -> Id MerchantOperatingCity -> m ()
+applyFleetSettingsOn trigger driverId merchantOpCityId = do
+  driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  defaults <- resolveFleetDefaults trigger <$> DPP.readDriverFleetContext driverId merchantOpCityId
+  QVehicle.findById driverId >>= \case
+    Just vehicle -> do
+      cityTiers <- CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
+      installFleetSettings defaults cityTiers driver vehicle
+    Nothing -> void $ DPP.applyRules (pure True) driver defaults.rules
 
 -- | Strip AutoAssign tag + selectedAutoAcceptTiers so leftover fleet/MG tiers cannot silent-assign.
 clearAllAutoAssign ::
@@ -148,15 +156,14 @@ clearAllAutoAssign driverId = do
     _ -> pure ()
 
 -- | After IJCampaign tag sync.
--- Recompute from *all* current memberships (resolveMgPerkSource /
--- getDriverFleetAutoAssignConfig), not the single campaign just synced. A
+-- Recompute from *all* current memberships (the driver's fleet context), not the single campaign just synced. A
 -- behaviour-only opt-in must not wipe AutoAssign that another controls membership
 -- still supplies. rewrite = clear then apply effective config: campaign AA ->
 -- reinstall; behaviour-only / controls without AA -> clear only (fleet suppressed
 -- until unassign). Invite-only keeps driver-owned selections. Silent-assign at
 -- dispatch still requires perksActive via 'mgAutoAssignConfig'.
 reconcileAutoAssignAfterMgSync ::
-  (MonadFlow m, BeamFlow m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, EsqDBReplicaFlow m r) =>
+  SettingsFlow m r =>
   Id IJCommon.Person ->
   Maybe Mg.MgCampaignSnapshot ->
   m ()
@@ -171,37 +178,34 @@ reconcileAutoAssignAfterMgSync personId mbSnap = do
 -- | After one CJM membership is removed from tags: strip leftover AA, then re-apply
 -- fleet (or remaining campaign) settings so fleet perks return after unassign.
 onCampaignMembershipCleared ::
-  (MonadFlow m, BeamFlow m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, EsqDBReplicaFlow m r) =>
+  SettingsFlow m r =>
   Id Person ->
   Id DCJM.CohortJourneyMapping ->
   m ()
 onCampaignMembershipCleared driverId _cjmId = do
   clearAllAutoAssign driverId
-  QPerson.findById driverId >>= mapM_ \driver -> applyFleetSettingsToDriver driver.id driver.merchantOperatingCityId
+  QPerson.findById driverId >>= mapM_ \driver -> applyFleetSettingsOn Resync driver.id driver.merchantOperatingCityId
 
--- | clear + apply current MG/fleet AA from getDriverFleetAutoAssignConfig.
+-- | clear + re-apply the current MG/fleet settings.
 rewriteAutoAssignFromCurrentConfig ::
-  (MonadFlow m, BeamFlow m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, EsqDBReplicaFlow m r) =>
+  SettingsFlow m r =>
   Id Person ->
   m ()
 rewriteAutoAssignFromCurrentConfig driverId = do
   clearAllAutoAssign driverId
-  QPerson.findById driverId >>= mapM_ \driver -> applyFleetSettingsToDriver driver.id driver.merchantOperatingCityId
+  QPerson.findById driverId >>= mapM_ \driver -> applyFleetSettingsOn Resync driver.id driver.merchantOperatingCityId
 
--- | After all IJCampaign tags cleared: restore fleet AA if any; never wipe independent
+-- | After all IJCampaign tags cleared: restore fleet AA (config or policy) if any; never wipe independent
 -- driver self-selections when there is no fleet AutoAssign to reinstall.
 restoreFleetAutoAssignOrKeep ::
-  (MonadFlow m, BeamFlow m r, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, EsqDBReplicaFlow m r) =>
+  SettingsFlow m r =>
   Id Person ->
   m ()
 restoreFleetAutoAssignOrKeep driverId =
   QPerson.findById driverId >>= mapM_ \driver -> do
-    mbFleetAA <-
-      QFDA.findByDriverId driverId True
-        >>= maybe (pure Nothing) (\assoc -> QFDA.getFleetAutoAssignConfig assoc.fleetOwnerId driver.merchantOperatingCityId)
-    case mbFleetAA of
-      Just _ -> rewriteAutoAssignFromCurrentConfig driverId
-      Nothing -> pure ()
+    context <- DPP.readDriverFleetContext driverId driver.merchantOperatingCityId
+    when (isJust context.autoAssignConfig || (resolveFleetDefaults Resync context).installAutoAssign) $
+      rewriteAutoAssignFromCurrentConfig driverId
 
 -- | The fleet's per-driver switch turned off: these tiers come off the AutoAssign tag and the vehicle's auto-accept tiers.
 removeAutoAssign ::
