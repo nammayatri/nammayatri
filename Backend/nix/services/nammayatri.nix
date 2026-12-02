@@ -1979,14 +1979,21 @@ in
 
           redis-cluster."cluster1" = {
             enable = true;
-            nodes = {
-              "n1" = { port = ports.redis-cluster-n1; };
-              "n2" = { port = ports.redis-cluster-n2; };
-              "n3" = { port = ports.redis-cluster-n3; };
-              "n4" = { port = ports.redis-cluster-n4; };
-              "n5" = { port = ports.redis-cluster-n5; };
-              "n6" = { port = ports.redis-cluster-n6; };
-            };
+            # Cluster bus port = client port - 10000 (30001 -> 20001), not Redis's
+            # default + 10000 (40001): 40001+ is inside Linux's ephemeral range
+            # (32768-60999), where any outgoing connection on the host can take it
+            # and the node then fails to start. resolve-ports.nix and the stale-port
+            # cleanup in scripts.nix use the same - 10000.
+            nodes =
+              let node = port: { inherit port; extraConfig = "cluster-port ${toString (port - 10000)}"; };
+              in {
+                "n1" = node ports.redis-cluster-n1;
+                "n2" = node ports.redis-cluster-n2;
+                "n3" = node ports.redis-cluster-n3;
+                "n4" = node ports.redis-cluster-n4;
+                "n5" = node ports.redis-cluster-n5;
+                "n6" = node ports.redis-cluster-n6;
+              };
           };
 
           # TODO remove zookeper after nixpkgs upgrade
