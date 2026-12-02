@@ -11,12 +11,14 @@ import qualified Kernel.Prelude
 import Tools.Beam.UtilsTH
 
 data RCStatsT f = RCStatsT
-  { rcId :: B.C f Kernel.Prelude.Text,
-    totalRides :: B.C f Kernel.Prelude.Int,
-    updatedAt :: B.C f Kernel.Prelude.UTCTime,
-    merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
-    merchantOperatingCityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
-    createdAt :: B.C f Kernel.Prelude.UTCTime
+  { rcId :: (B.C f Kernel.Prelude.Text),
+    riderVehicleRatingCount :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int)),
+    riderVehicleRatingSum :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int)),
+    totalRides :: (B.C f Kernel.Prelude.Int),
+    updatedAt :: (B.C f Kernel.Prelude.UTCTime),
+    merchantId :: (B.C f (Kernel.Prelude.Maybe (Kernel.Prelude.Text))),
+    merchantOperatingCityId :: (B.C f (Kernel.Prelude.Maybe (Kernel.Prelude.Text))),
+    createdAt :: (B.C f Kernel.Prelude.UTCTime)
   }
   deriving (Generic, B.Beamable)
 

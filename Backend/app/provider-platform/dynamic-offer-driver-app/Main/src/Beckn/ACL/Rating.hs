@@ -54,6 +54,7 @@ buildRatingReqV2 subscriber req = do
     DRating.DRatingReq
       { bookingId = Id bookingId,
         ratingValue = ratingValue,
+        vehicleRating = getVehicleRating rating,
         feedbackDetails = tfFeedbackDetails rating,
         shouldFavDriver = mbShouldFavDriver,
         riderPhoneNum = mbRiderPhoneNum,

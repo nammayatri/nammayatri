@@ -453,6 +453,7 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
         rideStartTime = Nothing,
         rideEndTime = Nothing,
         rideRating = Nothing,
+        vehicleRating = Nothing,
         safetyCheckStatus = Nothing,
         isFreeRide = Just isFreeRide,
         endOtp = Nothing,

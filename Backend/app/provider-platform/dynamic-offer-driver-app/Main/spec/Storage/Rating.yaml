@@ -6,6 +6,7 @@ imports:
   UTCTime: Kernel.Prelude
   Text: Data.Text
   MediaFile: IssueManagement.Domain.Types.MediaFile
+  VehicleRegistrationCertificate: Domain.Types.VehicleRegistrationCertificate
 
 Rating:
   tableName: rating
@@ -23,6 +24,8 @@ Rating:
     issueId : Maybe Text
     isFavourite: Maybe Bool
     mediaId: Maybe (Id MediaFile)
+    vehicleRating : Maybe Int # the rider's 1..5 rating of the vehicle; ratingValue stays the driver's
+    rcId : Maybe (Id VehicleRegistrationCertificate) # the RC the ride was done in, set with the first vehicle rating: the rc_stats row its totals went to
 
   constraints:
     id: PrimaryKey
@@ -41,7 +44,7 @@ Rating:
 
     updateRating:
       kvFunction: updateOneWithKV
-      params: [ratingValue, feedbackDetails , updatedAt, isSafe, issueId, wasOfferedAssistance, isFavourite, mediaId]
+      params: [ratingValue, feedbackDetails , updatedAt, isSafe, issueId, wasOfferedAssistance, isFavourite, mediaId, vehicleRating, rcId]
       where:
         and: [id, driverId]
 

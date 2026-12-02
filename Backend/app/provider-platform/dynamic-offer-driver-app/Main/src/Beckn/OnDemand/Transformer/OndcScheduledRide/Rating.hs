@@ -41,6 +41,7 @@ buildRatingReq subscriber req = do
     DRating.DRatingReq
       { bookingId = Id bookingId,
         ratingValue = ratingValue,
+        vehicleRating = getVehicleRating driverRating,
         feedbackDetails = getFeedbackDetails feedbacks driverRating,
         shouldFavDriver = getShouldFavouriteDriver driverRating,
         riderPhoneNum = getRiderPhoneNumber driverRating,

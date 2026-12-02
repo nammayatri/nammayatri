@@ -125,15 +125,16 @@ data RideE e = Ride
     vehicleColor :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     vehicleModel :: Kernel.Prelude.Text,
     vehicleNumber :: Kernel.Prelude.Text,
+    vehicleRating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleServiceTierType :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType,
     vehicleVariant :: Domain.Types.VehicleVariant.VehicleVariant,
     wasRideSafe :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving (Generic)
 
-type Ride = RideE 'AsEncrypted
+type Ride = RideE ('AsEncrypted)
 
-type DecryptedRide = RideE 'AsUnencrypted
+type DecryptedRide = RideE ('AsUnencrypted)
 
 instance EncryptedItem Ride where
   type Unencrypted Ride = (DecryptedRide, HashSalt)
@@ -238,6 +239,7 @@ instance EncryptedItem Ride where
           vehicleColor = vehicleColor entity,
           vehicleModel = vehicleModel entity,
           vehicleNumber = vehicleNumber entity,
+          vehicleRating = vehicleRating entity,
           vehicleServiceTierType = vehicleServiceTierType entity,
           vehicleVariant = vehicleVariant entity,
           wasRideSafe = wasRideSafe entity
@@ -343,6 +345,7 @@ instance EncryptedItem Ride where
             vehicleColor = vehicleColor entity,
             vehicleModel = vehicleModel entity,
             vehicleNumber = vehicleNumber entity,
+            vehicleRating = vehicleRating entity,
             vehicleServiceTierType = vehicleServiceTierType entity,
             vehicleVariant = vehicleVariant entity,
             wasRideSafe = wasRideSafe entity

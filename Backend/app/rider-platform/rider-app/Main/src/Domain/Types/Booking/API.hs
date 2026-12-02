@@ -488,7 +488,7 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
           estimatedFareBreakup = DAFareBreakup.mkFareBreakupAPIEntity <$> FB.withoutHiddenLines (.description) estimatedFareBreakups,
           fareBreakup = DAFareBreakup.mkFareBreakupAPIEntity <$> FB.withoutHiddenLines (.description) fareBreakups,
           collectedFareBreakup = DAFareBreakup.mkFareBreakupAPIEntity <$> FB.withoutHiddenLines (.description) collectedFareBreakups,
-        rideScheduledTime = booking.startTime,
+          rideScheduledTime = booking.startTime,
           returnTime = booking.returnTime,
           bookingDetails,
           rideStartTime = activeRide >>= (.rideStartTime),

@@ -71,6 +71,7 @@ data RideAPIEntity = RideAPIEntity
     rideEndTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     rideOtp :: Kernel.Prelude.Text,
     rideRating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    vehicleRating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     rideStartTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     shortRideId :: Kernel.Types.Id.ShortId Domain.Types.Ride.Ride,
     startOdometerReading :: Kernel.Prelude.Maybe Kernel.Types.Common.Centesimal,

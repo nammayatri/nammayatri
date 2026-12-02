@@ -30,6 +30,7 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderDriverCorrelation as RDCD
 import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
+import qualified Domain.Types.VehicleRegistrationCertificate as DRC
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
@@ -46,6 +47,7 @@ import qualified Lib.DriverCoins.Coins as DC
 import qualified Lib.DriverCoins.Types as DCT
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.BehaviourManagement.LowRating as LowRating
+import qualified SharedLogic.Ride as SRide
 import SharedLogic.VehicleServiceTier (recomputeSelectedServiceTiers)
 import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -55,6 +57,7 @@ import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.DriverStats as SQD
 import Storage.Queries.Person as SQP
+import qualified Storage.Queries.RCStatsExtra as QRCStats
 import qualified Storage.Queries.Rating as QRating
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RiderDriverCorrelation as RDC
@@ -64,6 +67,7 @@ import Tools.Notifications
 data DRatingReq = DRatingReq
   { bookingId :: Id DBooking.Booking,
     ratingValue :: Int,
+    vehicleRating :: Maybe Int, -- the rider's 1..5 rating of the vehicle; the parsers drop anything outside that range
     feedbackDetails :: [Maybe Text],
     shouldFavDriver :: Maybe Bool,
     riderPhoneNum :: Maybe Text,
@@ -149,20 +153,26 @@ handler merchantId req ride = do
   (newRating, shouldIncrementCount, ratingCountForBehaviour) <-
     Redis.withWaitAndLockRedis (ratingRideLockKey ride.id) 10 5000 $ do
       rating <- QRating.findRatingForRide ride.id
-      (netRatingValue, shouldIncrementCount) <- case rating of
+      (netRatingValue, shouldIncrementCount, mbRcId, mbVehicleRatingChange) <- case rating of
         Nothing -> do
           logTagInfo "FeedbackAPI" $
             "Creating a new record for " +|| ride.id ||+ " with rating " +|| ratingValue ||+ "."
-          newRatingRow <- buildRating ride.merchantId (Just ride.merchantOperatingCityId) ride.id driverId ratingValue feedbackDetails issueId isSafe wasOfferedAssistance req.shouldFavDriver mediaId
+          mbRcId <- rcIdForVehicleRating Nothing
+          newRatingRow <- buildRating ride.merchantId (Just ride.merchantOperatingCityId) ride.id driverId ratingValue feedbackDetails issueId isSafe wasOfferedAssistance req.shouldFavDriver mediaId req.vehicleRating mbRcId
           QRating.create newRatingRow
-          pure (ratingValue, True)
+          pure (ratingValue, True, mbRcId, vehicleRatingChange Nothing req.vehicleRating)
         Just rideRating -> do
           logTagInfo "FeedbackAPI" $
             "Updating existing rating for " +|| ride.id ||+ " with new rating " +|| ratingValue ||+ "."
           let oldRatingValue = rideRating.ratingValue
               newRatingValue = ratingValue
-          QRating.updateRating newRatingValue feedbackDetails isSafe issueId wasOfferedAssistance req.shouldFavDriver mediaId rideRating.id driverId
-          pure (newRatingValue - oldRatingValue, False)
+          mbRcId <- rcIdForVehicleRating rideRating.rcId
+          -- a re-rating without a vehicle rating keeps the one already stored
+          QRating.updateRating newRatingValue feedbackDetails isSafe issueId wasOfferedAssistance req.shouldFavDriver mediaId (req.vehicleRating <|> rideRating.vehicleRating) mbRcId rideRating.id driverId
+          -- the stored vehicle rating is in the RC's totals only if the row has the RC it went to
+          pure (newRatingValue - oldRatingValue, False, mbRcId, vehicleRatingChange (rideRating.rcId *> rideRating.vehicleRating) req.vehicleRating)
+      whenJust ((,) <$> mbRcId <*> mbVehicleRatingChange) $ \(rcId, (countDelta, sumDelta)) ->
+        recordRiderVehicleRating ride rcId countDelta sumDelta
       freshDriverStats <- QDriverStats.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
       -- Prefer the locked re-read. Fall back to the values computed before the lock when
       -- this request just backfilled an empty driver_stats row and the re-read is still empty.
@@ -183,6 +193,41 @@ handler merchantId req ride = do
   fork "driver rating behaviour" $ do
     let newRatingCount = ratingCountForBehaviour + (if shouldIncrementCount then 1 else 0)
     LowRating.recordDriverRating transporterConfig driverId ride.merchantOperatingCityId ride.id ratingValue shouldIncrementCount newRating newRatingCount
+  where
+    -- The RC is looked up only for a vehicle rating, and only once per ride: a re-rating goes to the RC already on the row.
+    rcIdForVehicleRating :: Maybe (Id DRC.VehicleRegistrationCertificate) -> Flow (Maybe (Id DRC.VehicleRegistrationCertificate))
+    rcIdForVehicleRating = \case
+      Just rcId -> pure (Just rcId)
+      Nothing
+        | isJust req.vehicleRating ->
+          withTryCatch "getRcIdForRide:vehicleRating" (SRide.getRcIdForRide ride.id) >>= \case
+            Right mbRcId -> pure (Id <$> mbRcId)
+            Left err -> do
+              logError $ "Vehicle rating: RC lookup failed for ride " <> ride.id.getId <> ": " <> show err
+              pure Nothing
+        | otherwise -> pure Nothing
+
+-- | What a vehicle rating adds to its RC's totals, as (count, sum): Nothing when there is nothing to add.
+-- The first argument is the rating already in the totals, if any.
+vehicleRatingChange :: Maybe Int -> Maybe Int -> Maybe (Int, Int)
+vehicleRatingChange mbCounted mbNew = case (mbNew, mbCounted) of
+  (Nothing, _) -> Nothing
+  (Just new, Nothing) -> Just (1, new)
+  (Just new, Just old)
+    | new == old -> Nothing
+    | otherwise -> Just (0, new - old)
+
+-- | Updates the RC's rider-rating totals under a per-RC lock: the per-ride lock does not stop two rides of the
+-- same RC from being rated at the same moment. A failure here is logged and must not fail the driver's rating;
+-- the totals can be rebuilt from rating.vehicleRating and rating.rcId.
+recordRiderVehicleRating :: DRide.Ride -> Id DRC.VehicleRegistrationCertificate -> Int -> Int -> Flow ()
+recordRiderVehicleRating ride rcId countDelta sumDelta =
+  withTryCatch "recordRiderVehicleRating" (Redis.withWaitAndLockRedis (ratingRcLockKey rcId) 10 5000 $ QRCStats.addRiderVehicleRating ride.merchantId (Just ride.merchantOperatingCityId) rcId countDelta sumDelta) >>= \case
+    Right () -> pure ()
+    Left err -> logError $ "Vehicle rating: rc_stats update failed for RC " <> rcId.getId <> ", ride " <> ride.id.getId <> ": " <> show err
+
+ratingRcLockKey :: Id DRC.VehicleRegistrationCertificate -> Text
+ratingRcLockKey rcId = "rating:rc:" <> rcId.getId
 
 syncServiceTiersOnRatingChange ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
@@ -258,8 +303,10 @@ buildRating ::
   Maybe Bool ->
   Maybe Bool ->
   Maybe (Id D.MediaFile) ->
+  Maybe Int ->
+  Maybe (Id DRC.VehicleRegistrationCertificate) ->
   m DRating.Rating
-buildRating merchantId merchantOperatingCityId rideId driverId ratingValue feedbackDetails issueId isSafe wasOfferedAssistance isFavourite mediaId = do
+buildRating merchantId merchantOperatingCityId rideId driverId ratingValue feedbackDetails issueId isSafe wasOfferedAssistance isFavourite mediaId vehicleRating rcId = do
   id <- Id <$> L.generateGUID
   now <- getCurrentTime
   let createdAt = now

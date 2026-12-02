@@ -83,6 +83,7 @@ data FeedbackAnswer = FeedbackAnswer
 data FeedbackReq = FeedbackReq
   { rideId :: Id DRide.Ride,
     rating :: Int,
+    vehicleRating :: Maybe Int, -- the rider's 1..5 rating of the vehicle, separate from `rating` (the driver's)
     feedbackDetails :: Maybe Text,
     wasRideSafe :: Maybe Bool,
     shouldFavDriver :: Maybe Bool,
@@ -95,6 +96,7 @@ data FeedbackReq = FeedbackReq
 data FeedbackRes = FeedbackRes
   { bppBookingId :: Id DBooking.BPPBooking,
     ratingValue :: Int,
+    vehicleRating :: Maybe Int,
     feedbackDetails :: Maybe Text,
     providerId :: Text,
     providerUrl :: BaseUrl,
@@ -126,6 +128,8 @@ feedback :: FeedbackReq -> Id Person.Person -> App.Flow FeedbackRes
 feedback request personId = do
   let ratingValue = request.rating
   unless (ratingValue `elem` [1 .. maxRatingValue]) $ throwError InvalidRatingValue
+  let vehicleRating = request.vehicleRating
+  unless (all (`elem` [1 .. 5]) vehicleRating) $ throwError InvalidRatingValue
   let rideId = request.rideId
       feedbackDetails = request.feedbackDetails
   ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
@@ -151,7 +155,7 @@ feedback request personId = do
       return Nothing
   issueId' <- getIssueIdForRide booking
   _ <- QPFS.updateStatus booking.riderId DPFS.IDLE
-  _ <- QRide.updateRideRating rideId ratingValue request.wasRideSafe
+  _ <- QRide.updateRideRating rideId ratingValue vehicleRating request.wasRideSafe
   let merchantOperatingCityId = booking.merchantOperatingCityId
   city <- CQMOC.findById merchantOperatingCityId >>= fmap (.city) . fromMaybeM (MerchantOperatingCityNotFound merchantOperatingCityId.getId)
   person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)

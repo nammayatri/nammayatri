@@ -7,3 +7,10 @@ ALTER TABLE atlas_driver_offer_bpp.rc_stats ADD COLUMN merchant_id character var
 ALTER TABLE atlas_driver_offer_bpp.rc_stats ADD COLUMN merchant_operating_city_id character varying(36) ;
 ALTER TABLE atlas_driver_offer_bpp.rc_stats ADD COLUMN created_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_driver_offer_bpp.rc_stats ADD PRIMARY KEY ( rc_id);
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.rc_stats ADD COLUMN rider_vehicle_rating_sum integer ;
+ALTER TABLE atlas_driver_offer_bpp.rc_stats ADD COLUMN rider_vehicle_rating_count integer ;

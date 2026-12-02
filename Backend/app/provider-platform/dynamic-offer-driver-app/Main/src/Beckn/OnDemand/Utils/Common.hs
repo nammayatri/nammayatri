@@ -1476,6 +1476,14 @@ getRiderName req = do
       tagValue = Utils.getTag Tags.RIDER_NAME tagGroups
    in tagValue
 
+-- | The rider's rating of the vehicle, 1..5. A value outside that range is dropped, not rejected:
+-- the driver's rating in the same request must still be recorded.
+getVehicleRating :: Spec.Rating -> Maybe Int
+getVehicleRating req = do
+  let tagGroups = req.ratingTag
+      tagValue = Utils.getTag Tags.VEHICLE_RATING tagGroups
+   in mfilter (\v -> v >= 1 && v <= 5) (readMaybe . T.unpack =<< tagValue)
+
 getCancellationReason :: Spec.CancelReq -> Maybe Text
 getCancellationReason req = req.cancelReqMessage.cancelReqMessageDescriptor >>= (.descriptorShortDesc)
 
