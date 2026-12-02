@@ -46,6 +46,7 @@ import qualified Beckn.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified Data.Aeson
+import qualified Data.HashMap.Strict as HM
 import Data.List (sortBy)
 import Data.Maybe ()
 import Data.Ord (comparing)
@@ -137,7 +138,10 @@ data OnSearchResult = OnSearchResult
   { searchRequest :: SearchRequest,
     estimates :: [DEstimate.Estimate],
     quotes :: [DQuote.Quote],
-    riderConfig :: Maybe DRiderConfig.RiderConfig
+    riderConfig :: Maybe DRiderConfig.RiderConfig,
+    -- | Fare breakups of every estimate and quote above, keyed by entity id: the same rows this
+    -- on_search just wrote, so the sync path can build the response without reading them back.
+    fareBreakupsByEntityId :: HM.HashMap Text [DFareBreakup.FareBreakup]
   }
 
 data ProviderInfo = ProviderInfo
@@ -421,7 +425,11 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
           when shouldAutoSelectFinal $ autoSelectEstimate searchRequest.riderId requiredEstimate.id
 
       Metrics.finishSearchMetrics merchant.name transactionId
-      pure $ Just OnSearchResult {searchRequest, estimates, quotes, riderConfig}
+      let fareBreakupsByEntityId =
+            HM.fromList $
+              [(e.id.getId, SFareBreakupInfo.fareBreakupsFromItems e.id.getId DFareBreakup.ESTIMATE info.fareBreakups) | (e, info) <- zip estimates preferredEstimatesInfo]
+                <> [(q.id.getId, SFareBreakupInfo.fareBreakupsFromItems q.id.getId DFareBreakup.QUOTE info.fareBreakups) | (q, info) <- zip quotes preferredQuotesInfo]
+      pure $ Just OnSearchResult {searchRequest, estimates, quotes, riderConfig, fareBreakupsByEntityId}
   where
     isReservedRideSearch :: DSearchReq.SearchRequest -> Bool
     isReservedRideSearch searchReq =
