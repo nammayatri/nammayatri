@@ -57,6 +57,7 @@ apis:
         lon: Double
       query:
         vehicleNumber: Text
+        routeCodes: Text
       response:
         type: "[NearbyStandDemand]"
   - GET:

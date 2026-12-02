@@ -17,6 +17,7 @@ module SharedLogic.SharedCab.Demand
     tallyDemand,
     StandDemand (..),
     nearbyStandDemand,
+    routeStandDemand,
   )
 where
 
@@ -93,6 +94,17 @@ nearbyStandDemand cfg cityId center = do
           | (stand, (_, riders)) <- zip stands searched,
             not (Set.null riders)
         ]
+
+routeStandDemand :: (CacheFlow m r, MonadFlow m) => Text -> [(Text, LatLong)] -> m [StandDemand]
+routeStandDemand cityId stops = do
+  now <- getCurrentTime
+  let uniqueStops = nubBy (\a b -> fst a == fst b) stops
+  searched <- searchedAtStops cityId now (map fst uniqueStops)
+  pure
+    [ StandDemand {stopCode, point, searching = Set.size riders}
+      | ((stopCode, point), (_, riders)) <- zip uniqueStops searched,
+        not (Set.null riders)
+    ]
 
 posixScore :: UTCTime -> Double
 posixScore = realToFrac . utcTimeToPOSIXSeconds

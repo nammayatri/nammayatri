@@ -50,6 +50,7 @@ type NearbyDemandAPI =
         :> QueryParam' '[Required, Strict] "lat" Double
         :> QueryParam' '[Required, Strict] "lon" Double
         :> QueryParam "vehicleNumber" Text
+        :> QueryParam "routeCodes" Text
         :> TokenHeader
         :> Get '[JSON] [NearbyStandDemand]
     )
@@ -87,9 +88,9 @@ prepareRiderClientHttpManager :: HM.HashMap Text Http.ManagerSettings
 prepareRiderClientHttpManager =
   HM.singleton riderClientManagerKey $ Http.tlsManagerSettings {Http.managerResponseTimeout = Http.responseTimeoutMicro (riderClientTimeoutMs * 1000)}
 
-getSharedCabNearbyDemand :: BAPFlow m r => Text -> BaseUrl -> Text -> Double -> Double -> Text -> m [NearbyStandDemand]
-getSharedCabNearbyDemand apiKey internalUrl agencyId latitude longitude vehicleNumber =
-  callRider internalUrl "GetSharedCabNearbyDemand" (client (Proxy @NearbyDemandAPI) agencyId latitude longitude (Just vehicleNumber) (Just apiKey)) (Proxy @NearbyDemandAPI)
+getSharedCabNearbyDemand :: BAPFlow m r => Text -> BaseUrl -> Text -> Double -> Double -> Text -> Maybe Text -> m [NearbyStandDemand]
+getSharedCabNearbyDemand apiKey internalUrl agencyId latitude longitude vehicleNumber mbRouteCodes =
+  callRider internalUrl "GetSharedCabNearbyDemand" (client (Proxy @NearbyDemandAPI) agencyId latitude longitude (Just vehicleNumber) mbRouteCodes (Just apiKey)) (Proxy @NearbyDemandAPI)
 
 -- | No live session arrives as SHARED_CAB_SESSION_NOT_FOUND in the error body (not a bare status); every other error re-throws verbatim.
 getSharedCabSession :: BAPFlow m r => Text -> BaseUrl -> Text -> Text -> Text -> Maybe Text -> m (Maybe SharedCabSession)

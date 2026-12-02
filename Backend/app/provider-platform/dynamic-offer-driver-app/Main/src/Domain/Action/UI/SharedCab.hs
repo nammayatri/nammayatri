@@ -11,6 +11,11 @@ module Domain.Action.UI.SharedCab
   ( getPublicTransportData,
     getSharedCabRoutesSuggested,
     sharedCabFeedVersion,
+    sharedCabRoutePreferenceTag,
+    sharedCabStandPreferenceTag,
+    validateRoutePreference,
+    validateStandPreference,
+    preferenceTagCodes,
   )
 where
 
@@ -35,6 +40,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.GtfsDataServer.Domain.Types.RouteStopMapping as Fields
 import qualified Lib.GtfsDataServer.Types as Fields
+import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.IntegratedBPPConfig (findIntegratedBPPConfig)
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.Queries.Person as QPerson
@@ -81,6 +87,49 @@ sharedCabBPPConfig :: Id MerchantOperatingCity -> Flow DIBC.IntegratedBPPConfig
 sharedCabBPPConfig merchantOpCityId =
   findIntegratedBPPConfig Nothing merchantOpCityId sharedCabVehicleCategory APPLICATION
 
+sharedCabRoutePreferenceTag :: Text
+sharedCabRoutePreferenceTag = "SharedCabRoutePreference"
+
+sharedCabStandPreferenceTag :: Text
+sharedCabStandPreferenceTag = "SharedCabStandPreference"
+
+validateRoutePreference :: Id SP.Person -> Id MerchantOperatingCity -> Text -> Flow [Text]
+validateRoutePreference personId merchantOpCityId value = do
+  _ <- validateSharedCabDriver personId
+  let codes = preferenceCodes value
+  when (null codes) $ throwError (InvalidRequest (sharedCabRoutePreferenceTag <> " needs at least one route code"))
+  feedRoutes <- sharedCabBPPConfig merchantOpCityId >>= OTPRest.getRoutesByFeed
+  let unknown = filter (`notElem` map (.id) feedRoutes) codes
+  unless (null unknown) $ throwError (InvalidRequest ("Unknown shared-cab route codes: " <> T.intercalate ", " unknown))
+  pure codes
+
+validateStandPreference :: Id SP.Person -> Id MerchantOperatingCity -> Text -> Flow [Text]
+validateStandPreference personId merchantOpCityId value = do
+  _ <- validateSharedCabDriver personId
+  let codes = preferenceCodes value
+  when (null codes) $ throwError (InvalidRequest (sharedCabStandPreferenceTag <> " needs at least one stand code"))
+  feedStops <- sharedCabBPPConfig merchantOpCityId >>= OTPRest.getStopsByFeed
+  let unknown = filter (`notElem` map (bareStopCode . (.stopCode)) feedStops) codes
+  unless (null unknown) $ throwError (InvalidRequest ("Unknown shared-cab stand codes: " <> T.intercalate ", " unknown))
+  pure codes
+
+preferenceTagCodes :: Text -> Maybe [LYT.TagNameValueExpiry] -> [Text]
+preferenceTagCodes name mbTags =
+  DL.nub
+    [ code
+      | LYT.TagNameValueExpiry raw <- fromMaybe [] mbTags,
+        tagName : tagValue : _ <- [T.splitOn "#" raw],
+        tagName == name,
+        code <- T.splitOn "&" tagValue,
+        not (T.null code)
+    ]
+
+preferenceCodes :: Text -> [Text]
+preferenceCodes = DL.nub . filter (not . T.null) . map T.strip . T.splitOn ","
+
+bareStopCode :: Text -> Text
+bareStopCode code = fromMaybe code (Kernel.Prelude.listToMaybe (reverse (T.splitOn ":" code)))
+
 routeData :: DriverAuthInfo -> Flow SharedCabRouteDataResp
 routeData (personId, _merchantId, merchantOpCityId) = do
   _ <- validateSharedCabDriver personId
@@ -112,8 +161,7 @@ routeData (personId, _merchantId, merchantOpCityId) = do
             stops = map toSessionStop mappings,
             shapePolyline = feedRoute.encodedPolyline
           }
-      stopCodeOf feedStop = fromMaybe feedStop.stopCode (Kernel.Prelude.listToMaybe (reverse (T.splitOn ":" feedStop.stopCode)))
-      toStop feedStop = SharedCabStop {code = stopCodeOf feedStop, name = feedStop.stopName, lat = feedStop.stopPoint.lat, lon = feedStop.stopPoint.lon, address = Nothing}
+      toStop feedStop = SharedCabStop {code = bareStopCode feedStop.stopCode, name = feedStop.stopName, lat = feedStop.stopPoint.lat, lon = feedStop.stopPoint.lon, address = Nothing}
   pure
     SharedCabRouteDataResp
       { publicTransportVersion,
