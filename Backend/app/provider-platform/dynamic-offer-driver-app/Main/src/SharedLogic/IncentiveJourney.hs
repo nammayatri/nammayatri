@@ -382,6 +382,7 @@ clearDriverCampaignMembership ::
     CacheFlow m r,
     EsqDBFlow m r,
     EsqDBReplicaFlow m r,
+    EncFlow m r,
     Redis.HedisFlow m r,
     HedisLTSFlowEnv r
   ) =>
@@ -401,6 +402,7 @@ unassignDriverCohortMembership ::
     CacheFlow m r,
     EsqDBFlow m r,
     EsqDBReplicaFlow m r,
+    EncFlow m r,
     Redis.HedisFlow m r,
     HedisLTSFlowEnv r,
     IJBeamFlow.BeamFlow m r
@@ -673,6 +675,7 @@ forkEnsureAssignedCampaignTags ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
+    EncFlow m r,
     EsqDBReplicaFlow m r,
     HedisFlow m r,
     HedisLTSFlowEnv r,

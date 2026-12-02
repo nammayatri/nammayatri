@@ -103,6 +103,7 @@ type BulkUploadJobConstraints m r =
     CacheFlow m r,
     EsqDBFlow m r,
     EsqDBReplicaFlow m r,
+    EncFlow m r,
     MonadFlow m,
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r,
@@ -313,6 +314,7 @@ processUnassignRows ::
     CacheFlow m r,
     EsqDBFlow m r,
     EsqDBReplicaFlow m r,
+    EncFlow m r,
     MonadFlow m,
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r
