@@ -115,6 +115,7 @@ getTaxiAllStatuses journeyLeg mbBooking mbRide mbEstimate = do
       DTaxiBooking.CONFIRMED -> JLTypes.InPlan
       DTaxiBooking.AWAITING_REASSIGNMENT -> JLTypes.Assigning
       DTaxiBooking.REALLOCATED -> JLTypes.Cancelled
+      DTaxiBooking.RESCHEDULED -> JLTypes.Cancelled
       DTaxiBooking.COMPLETED -> JLTypes.Completed
       DTaxiBooking.CANCELLED -> JLTypes.Cancelled
       DTaxiBooking.TRIP_ASSIGNED -> JLTypes.Booked

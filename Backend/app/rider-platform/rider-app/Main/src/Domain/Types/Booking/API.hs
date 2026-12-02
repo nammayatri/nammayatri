@@ -120,7 +120,9 @@ import qualified Tools.SharedRedisKeys as SharedRedisKeys
 
 data BookingAPIEntity = BookingAPIEntity
   { id :: Id Booking,
+    -- A rescheduled booking is sent as REALLOCATED (with isRescheduled), which every app version can read.
     status :: BookingStatus,
+    isRescheduled :: Bool,
     agencyName :: Text,
     agencyNumber :: Maybe Text,
     riderMobileNumber :: Maybe Text,
@@ -318,9 +320,17 @@ data BookingStatusAPIEntity = BookingStatusAPIEntity
     -- Set after a better-driver swap: the new Booking to switch polling to.
     supersededByBookingId :: Maybe (Id Booking),
     betterDriverAbortRadiusMeters :: Maybe Int,
-    stopsVersion :: Maybe Int
+    stopsVersion :: Maybe Int,
+    isRescheduled :: Bool
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | The booking status apps are shown. RESCHEDULED is internal: older apps cannot decode it, so it
+-- is sent as REALLOCATED (also a replaced booking) together with isRescheduled.
+apiBookingStatus :: BookingStatus -> BookingStatus
+apiBookingStatus = \case
+  RESCHEDULED -> REALLOCATED
+  status -> status
 
 data FavouriteBookingAPIEntity = FavouriteBookingAPIEntity
   { id :: Id DRide.Ride,
@@ -466,7 +476,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
   return $
     BookingAPIEntity
       { id = booking.id,
-        status = booking.status,
+        status = apiBookingStatus booking.status,
+        isRescheduled = booking.status == RESCHEDULED,
         agencyName = bppDetails.name,
         agencyNumber = Just providerNum,
         riderMobileNumber = riderMobile,
@@ -874,7 +885,7 @@ buildBookingStatusAPIEntity booking = do
       pure mbPending
     _ -> pure Nothing
   mbStopsVersion <- bookingStopsVersion booking
-  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated booking.status rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters mbStopsVersion
+  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated (apiBookingStatus booking.status) rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters mbStopsVersion (booking.status == RESCHEDULED)
 
 favouritebuildBookingAPIEntity :: DRide.Ride -> FavouriteBookingAPIEntity
 favouritebuildBookingAPIEntity ride = makeFavouriteBookingAPIEntity ride

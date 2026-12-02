@@ -29,8 +29,12 @@ data ParentSearchRequestLocationInfo = ParentSearchRequestLocationInfo
 activeBookingStatus :: [BookingStatus]
 activeBookingStatus = [NEW, CONFIRMED, AWAITING_REASSIGNMENT, TRIP_ASSIGNED]
 
+-- | A booking another booking took over: a reallocation, or a rider reschedule to another time.
+replacedBookingStatuses :: [BookingStatus]
+replacedBookingStatuses = [REALLOCATED, RESCHEDULED]
+
 terminalBookingStatus :: [BookingStatus]
-terminalBookingStatus = [COMPLETED, CANCELLED, REALLOCATED]
+terminalBookingStatus = [COMPLETED, CANCELLED] <> replacedBookingStatuses
 
 activeScheduledBookingStatus :: [BookingStatus]
 activeScheduledBookingStatus = [AWAITING_REASSIGNMENT, TRIP_ASSIGNED]

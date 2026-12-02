@@ -18,6 +18,7 @@ import BecknV2.OnDemand.Settlement (EstimateOfferDiscount (EstimateOfferDiscount
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified Data.HashMap.Strict as HM
 import qualified Domain.Action.UI.DriverReferral as DUR
+import qualified Domain.Action.UI.Ride.CancelRide.Internal as CancelRideInternal
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import Domain.Types
 import Domain.Types.Booking as DRB
@@ -123,7 +124,9 @@ data DConfirmResp = DConfirmResp
     paymentId :: Maybe Text,
     paymentMethodInfo :: Maybe DMPM.PaymentMethodInfo,
     isAlreadyFav :: Maybe Bool,
-    favCount :: Maybe Int
+    favCount :: Maybe Int,
+    -- | Rider reschedule: the booking the confirmed one replaces, retired once on_confirm is acked.
+    rescheduledFromBookingId :: Maybe Text
   }
 
 data RideInfo = RideInfo
@@ -222,7 +225,10 @@ handler merchant req validatedQuote = do
 
     handleStaticOfferFlow isNewRider quote booking riderDetails = do
       updateBookingDetails isNewRider booking riderDetails
-      searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+      searchReq0 <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+      -- Rider reschedule: the booking this one replaces is checked and its driver becomes this search's
+      -- dedicated driver. It is retired only once the BAP has acked on_confirm (API.Beckn.Confirm).
+      searchReq <- CancelRideInternal.prepareRescheduledBooking searchReq0
       let mbDriverExtraFeeBounds = ((,) <$> searchReq.estimatedDistance <*> (join $ (.driverExtraFeeBounds) <$> quote.farePolicy)) <&> \(dist, driverExtraFeeBounds) -> DFP.findDriverExtraFeeBoundsByDistance dist driverExtraFeeBounds
           driverPickUpCharge = join $ USRD.extractDriverPickupCharges <$> ((.farePolicyDetails) <$> quote.farePolicy)
           driverParkingCharge = join $ (.parkingCharge) <$> quote.farePolicy
@@ -260,7 +266,8 @@ handler merchant req validatedQuote = do
       -- through that flow's StartRide. SETNX-idempotent on bookingId.
       fork "specialZoneDemandDecrementOnStaticConfirm" $
         SpecialZoneDriverDemand.runDemandDecrementForBooking uBooking.id.getId uBooking.pickupGateId (show $ DV.castServiceTierToVariant uBooking.vehicleServiceTier)
-      mkDConfirmResp Nothing uBooking riderDetails paymentMethodInfo
+      resp <- mkDConfirmResp Nothing uBooking riderDetails paymentMethodInfo
+      pure resp {rescheduledFromBookingId = searchReq.rescheduledFromBookingId}
 
     updateBookingDetails isNewRider booking riderDetails = do
       when isNewRider $ QRD.create riderDetails
@@ -315,7 +322,8 @@ handler merchant req validatedQuote = do
             paymentId = req.paymentId,
             paymentMethodInfo,
             isAlreadyFav = isFav,
-            favCount = mDriverStats <&> (.favRiderCount)
+            favCount = mDriverStats <&> (.favRiderCount),
+            rescheduledFromBookingId = Nothing
           }
 
 validateRequest ::

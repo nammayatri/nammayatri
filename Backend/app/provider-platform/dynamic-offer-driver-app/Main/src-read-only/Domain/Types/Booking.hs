@@ -149,6 +149,7 @@ data BookingStatus
   | COMPLETED
   | CANCELLED
   | REALLOCATED
+  | RESCHEDULED
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data BookingType

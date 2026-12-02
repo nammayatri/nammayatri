@@ -124,7 +124,7 @@ getActiveRideAvailableFromCacheKey personId = do
   return $ (map (Id)) <$> mbBookingIds
 
 bookingTerminalStatuses :: [BookingStatus]
-bookingTerminalStatuses = [DRB.COMPLETED, DRB.CANCELLED, DRB.REALLOCATED]
+bookingTerminalStatuses = [DRB.COMPLETED, DRB.CANCELLED] <> DRB.replacedBookingStatuses
 
 updateStatus :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> BookingStatus -> m ()
 updateStatus personId rbId rbStatus = do

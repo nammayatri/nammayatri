@@ -691,9 +691,7 @@ onUpdate = \case
     void $ QRB.createBooking newBooking
     QRB.addActiveBookingAvailableInCache newBooking.riderId newBooking.id
     void $ QBPL.createMany newBookingParties
-    void $ withTryCatch "reallocation:rekeyBookingDepositHold" $ BookingDeposit.rekeyBookingDepositHold booking newBooking
-    void $ QRB.updateStatus booking.riderId booking.id DRB.REALLOCATED
-    void $ QRide.updateStatus ride.id DRide.CANCELLED
+    BookingDeposit.retireReplacedBooking BookingDeposit.DepositBestEffort DRB.REALLOCATED booking newBooking (Just ride.id)
     void $ QPFS.updateStatus booking.riderId flowStatus
     SharedCancel.releaseCancellationLock booking.transactionId
     -- Same reasoning as the estimate-repetition branch above.

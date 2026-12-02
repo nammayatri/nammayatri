@@ -201,7 +201,7 @@ getScheduledBookingList merchantShortId opCity mbAssignmentStatus mbCustomerPhon
   let statuses = case (isHistory, mbAssignmentStatus) of
         (_, Just Common.ASSIGNED) -> [SRB.TRIP_ASSIGNED]
         (_, Just Common.UNASSIGNED) -> [SRB.NEW]
-        (True, Nothing) -> [SRB.NEW, SRB.TRIP_ASSIGNED, SRB.COMPLETED, SRB.CANCELLED, SRB.REALLOCATED]
+        (True, Nothing) -> [SRB.NEW, SRB.TRIP_ASSIGNED, SRB.COMPLETED, SRB.CANCELLED] <> SLB.replacedBookingStatuses
         (False, Nothing) -> liveStatuses
   -- Both views page by transaction: history includes superseded attempts, and the live booking of a
   -- scheduled transaction may itself be unscheduled (see the live branch).
@@ -222,7 +222,7 @@ getScheduledBookingList merchantShortId opCity mbAssignmentStatus mbCustomerPhon
             then pure []
             else
               filter (\b -> atSpecialLocation b && liveFilters.byTransaction b)
-                <$> QBookingLite.findScheduledBookingsInWindowLite merchantOpCity.id (windowStatuses <> [SRB.CANCELLED, SRB.REALLOCATED]) fromTime toTime
+                <$> QBookingLite.findScheduledBookingsInWindowLite merchantOpCity.id (windowStatuses <> (SRB.CANCELLED : SLB.replacedBookingStatuses)) fromTime toTime
         let scheduledTxnIds = nub $ map (.transactionId) scheduledBookings
         allTxnBookings <- QBookingLite.findAllByTransactionIdsLite scheduledTxnIds
         let latestRows = latestBookingPerTransaction allTxnBookings scheduledTxnIds
@@ -957,6 +957,8 @@ castBookingStatus = \case
   SRB.COMPLETED -> Common.COMPLETED
   SRB.CANCELLED -> Common.CANCELLED
   SRB.REALLOCATED -> Common.REALLOCATED
+  -- Replaced by a booking at another time; the dashboard API has no separate value for it.
+  SRB.RESCHEDULED -> Common.REALLOCATED
 
 -- driver-app keeps its own Domain.Types.Ride.RideStatus; the API contract uses the shared
 -- beckn-spec Domain.Types.RideStatus. Same constructors, so this is a pure boundary cast.

@@ -44,6 +44,7 @@ import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.Confirm as SConfirm
 import SharedLogic.PassengerLuggage (validatePassengerLuggageCounts, validatePassengerLuggageOnTier)
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.Reschedule as SReschedule
 import qualified Storage.CachedQueries.BppDetails as CQBPP
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QRideB
@@ -106,7 +107,13 @@ confirm personId quoteId dashboardAgentId paymentMethodId paymentInstrument isAd
   isLockAcquired <- SConfirm.tryInitTriggerLock quote.requestId
   unless isLockAcquired $ do
     throwError . InvalidRequest $ "Lock on searchRequestId:-" <> quote.requestId.getId <> " to create booking already acquired, can't create booking for quoteId:-" <> quoteId.getId
-  SConfirm.confirm SConfirm.DConfirmReq {mbOneShotDetails = Nothing, mbBetterDriverSwapDetails = Nothing, ..}
+  res <- withTryCatch "confirm" $ SConfirm.confirm SConfirm.DConfirmReq {mbOneShotDetails = Nothing, mbBetterDriverSwapDetails = Nothing, ..}
+  case res of
+    Right confirmRes -> pure confirmRes
+    Left err -> do
+      -- Reschedule: a failed confirm frees the old booking for another attempt (Redis only).
+      SReschedule.releaseRescheduleLock quote.requestId
+      throwM err
 
 -- cancel booking when QUOTE_EXPIRED on bpp side, or other EXTERNAL_API_CALL_ERROR catched
 cancelBooking ::
@@ -127,6 +134,8 @@ cancelBooking ::
   m ()
 cancelBooking booking = do
   logTagInfo ("BookingId-" <> getId booking.id) ("Cancellation reason " <> show DBCR.ByApplication)
+  -- Reschedule: the replacement failed, so the old booking may be rescheduled again right away.
+  SReschedule.releaseRescheduleLock (Id booking.transactionId)
   bookingCancellationReason <- buildBookingCancellationReason
   otherRelatedParties <- Notify.getAllOtherRelatedPartyPersons booking
   bppDetails <- CQBPP.findBySubscriberIdAndDomain booking.providerId Context.MOBILITY >>= fromMaybeM (InternalError $ "BPP details not found for providerId:- " <> booking.providerId <> "and domain:- " <> show Context.MOBILITY)

@@ -114,6 +114,7 @@ instance JT.JourneyLeg TaxiLegRequest m where
                 doMultimodalSearch = Just True,
                 shouldCacheRoute = Nothing,
                 city = Nothing,
+                rescheduledFromBookingId = Nothing,
                 ..
               }
   search _ = throwError (InternalError "Not Supported")
