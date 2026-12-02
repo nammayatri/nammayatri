@@ -624,7 +624,7 @@ mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFa
   forM quoteEntitiesWithCtx $ \(quoteEntity, (productId, mbBreakup, _)) -> do
     mbOffer <- case Map.lookup productId offerMap of
       Nothing -> pure Nothing
-      Just resp -> SOffer.mkCumulativeOfferRespWithLogics cumulativeLogics searchReq.merchantOperatingCityId resp [] mbBreakup Nothing
+      Just resp -> SOffer.mkCumulativeOfferRespWithLogics cumulativeLogics searchReq.merchantOperatingCityId resp [] mbBreakup Nothing Nothing
     serviceTierName <- traverse (CQTranslations.findTextByKeyOrOpsText searchReq.merchantOperatingCityId language (ServiceTier_Name quoteEntity.vehicleVariant)) quoteEntity.serviceTierName
     serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrOpsText searchReq.merchantOperatingCityId language (ServiceTier_ShortDescription quoteEntity.vehicleVariant)) quoteEntity.serviceTierShortDesc
     let grossOffer offer = let gross = Settlement.grossTotalTaxInclusive mbPaymentCharge offer.postOfferAmount in offer {SOffer.postOfferAmount = gross, SOffer.estimatedPostOfferAmount = gross}
@@ -690,7 +690,7 @@ getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLooku
     let mbOfferResp = Map.lookup (show estimate.vehicleServiceTierType) offerMap
     mbOffer <- case mbOfferResp of
       Nothing -> pure Nothing
-      Just resp -> SOffer.mkCumulativeOfferRespWithLogics cumulativeLogics searchRequest.merchantOperatingCityId resp [] mbBreakup Nothing
+      Just resp -> SOffer.mkCumulativeOfferRespWithLogics cumulativeLogics searchRequest.merchantOperatingCityId resp [] mbBreakup Nothing Nothing
     (bppDetails, valueAddNP) <- lookupProvider providerLookup estimate.providerId
     apiEntity <- UEstimate.mkEstimateAPIEntity isReferredRide mbOffer mbPaymentCharge bppDetails valueAddNP estimate
     serviceTierName <- traverse (CQTranslations.findTextByKeyOrOpsText searchRequest.merchantOperatingCityId language (ServiceTier_Name estimate.vehicleServiceTierType)) apiEntity.serviceTierName

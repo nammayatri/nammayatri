@@ -50,6 +50,7 @@ module Lib.Payment.Domain.Action
     offerListService,
     invalidateOfferListCacheService,
     invalidateOfferListCacheServiceForAllServiceTypes,
+    segmentOfferListService,
     listDomainOffers,
     listDomainOffersWithBasket,
     splitOfferRespByProduct,
@@ -1221,11 +1222,52 @@ invalidateOfferListCacheServiceForAllServiceTypes ::
   Text ->
   m ()
 invalidateOfferListCacheServiceForAllServiceTypes customerId version =
-  mapM_ (invalidateOfferListCacheService customerId version) [minBound .. maxBound]
+  forM_ [minBound .. maxBound] $ \serviceType -> do
+    invalidateOfferListCacheService customerId version serviceType
+    Redis.withCrossAppRedis $ Redis.del (makeSegmentOfferListCacheKey version serviceType customerId)
 
 makeOfferListCacheKey :: Text -> DOrder.PaymentServiceType -> Text -> Text
 makeOfferListCacheKey version serviceType customerId =
   "OfferList:CId" <> customerId <> ":V-" <> version <> ":ST-" <> show serviceType
+
+-- Segment-keyed offer list cache ---------------------------------------------
+--
+-- Offers gated on a segment (udf2) are cached per segment, not per fare, in one
+-- hash per (customer, version, service type). The gateway lists only ELIGIBLE
+-- offers at the fare the entry was filled at, so an offer whose min/max order
+-- amount excluded that fare stays out of the entry until it expires or is
+-- invalidated; the display then shows the normal fare and payment still applies
+-- the offer.
+
+makeSegmentOfferListCacheKey :: Text -> DOrder.PaymentServiceType -> Text -> Text
+makeSegmentOfferListCacheKey version serviceType customerId =
+  "OfferListSeg:CId" <> customerId <> ":V-" <> version <> ":ST-" <> show serviceType
+
+segmentCacheField :: Maybe Text -> Text
+segmentCacheField = fromMaybe "NO_SEGMENT"
+
+-- | Cached offer list for (customer, service type, segment). On a miss the
+--   gateway is called once with the given request and the result is cached.
+segmentOfferListService ::
+  (MonadFlow m, CacheFlow m r) =>
+  Text ->
+  Text ->
+  DOrder.PaymentServiceType ->
+  -- | Segment (sent as udf2)
+  Maybe Text ->
+  Int ->
+  (PInterface.OfferListReq -> m PInterface.OfferListResp) ->
+  PInterface.OfferListReq ->
+  m PInterface.OfferListResp
+segmentOfferListService customerId version paymentServiceType mbSegment ttlSeconds apiCall req = do
+  let key = makeSegmentOfferListCacheKey version paymentServiceType customerId
+      field = segmentCacheField mbSegment
+  Redis.withCrossAppRedis (Redis.hGet key field) >>= \case
+    Just (cached :: PInterface.OfferListResp) -> pure cached
+    Nothing -> do
+      offerListResp <- apiCall req
+      Redis.withCrossAppRedis $ Redis.hSetExp key field offerListResp ttlSeconds
+      pure offerListResp
 
 -- domain offer functions --------------------------------------------------
 
@@ -1300,7 +1342,8 @@ buildDomainOfferList orderAmount chargesOutsideAmount eligible =
                     { frequencyType = show <$> offer.frequencyType,
                       appliedCount = mbUses,
                       maxApplyCount = offer.maxApplyCount
-                    }
+                    },
+              offerRule = Nothing
             }
 
     mkUiConfigs offer =

@@ -1213,7 +1213,8 @@ resolvePrepaidPlanFee driverId merchantId merchantOpCityId plan subscriptionConf
             offerListingMetric = if transporterConfig.enableUdfForOffers then Just Payment.IS_VISIBLE else Nothing,
             staticCustomerId = Nothing,
             deviceImei = Nothing,
-            membershipStatus = Just (Payment.MembershipStatus (fromMaybe False isMember))
+            membershipStatus = Just (Payment.MembershipStatus (fromMaybe False isMember)),
+            udf2Override = Nothing
           }
   offerListResp <- SPayment.offerListCache merchantId driverId merchantOpCityId plan.serviceName offerListReq
   let effectiveFee = case offerListResp.offerResp of
@@ -1522,7 +1523,8 @@ convertPlanToPlanEntity driverId applicationDate isCurrentPlanEntity driverPlan 
             offerListingMetric = if transporterConfig.enableUdfForOffers then Just Payment.IS_VISIBLE else Nothing,
             staticCustomerId = Nothing,
             deviceImei = Nothing,
-            membershipStatus = Payment.MembershipStatus <$> isMemberEligibleForOffers
+            membershipStatus = Payment.MembershipStatus <$> isMemberEligibleForOffers,
+            udf2Override = Nothing
           }
     mkPlanFareBreakup currency offers now = do
       let baseAmount = offerBaseAmount
