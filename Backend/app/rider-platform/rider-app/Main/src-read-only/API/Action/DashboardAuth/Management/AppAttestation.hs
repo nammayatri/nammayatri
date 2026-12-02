@@ -25,33 +25,30 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("appAttestation" :> (GetAppAttestationConfig :<|> PostAppAttestationConfig :<|> PostAppAttestationIosKeyRevoke))
+type API = "appAttestation" :> (GetAppAttestationConfig :<|> PostAppAttestationConfig :<|> PostAppAttestationIosKeyRevoke)
 
 type GetAppAttestationConfig =
-  ( DashboardUserAuth
-      ('APP_BACKEND_MANAGEMENT)
-      "RIDER_MANAGEMENT/APP_ATTESTATION/GET_APP_ATTESTATION_CONFIG"
-      :> API.Types.RiderPlatform.Management.AppAttestation.GetAppAttestationConfig
-  )
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_MANAGEMENT/APP_ATTESTATION/GET_APP_ATTESTATION_CONFIG"
+    :> API.Types.RiderPlatform.Management.AppAttestation.GetAppAttestationConfig
 
 type PostAppAttestationConfig =
-  ( DashboardUserAuth
-      ('APP_BACKEND_MANAGEMENT)
-      "RIDER_MANAGEMENT/APP_ATTESTATION/POST_APP_ATTESTATION_CONFIG"
-      :> API.Types.RiderPlatform.Management.AppAttestation.PostAppAttestationConfig
-  )
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_MANAGEMENT/APP_ATTESTATION/POST_APP_ATTESTATION_CONFIG"
+    :> API.Types.RiderPlatform.Management.AppAttestation.PostAppAttestationConfig
 
 type PostAppAttestationIosKeyRevoke =
-  ( DashboardUserAuth
-      ('APP_BACKEND_MANAGEMENT)
-      "RIDER_MANAGEMENT/APP_ATTESTATION/POST_APP_ATTESTATION_IOS_KEY_REVOKE"
-      :> API.Types.RiderPlatform.Management.AppAttestation.PostAppAttestationIosKeyRevoke
-  )
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_MANAGEMENT/APP_ATTESTATION/POST_APP_ATTESTATION_IOS_KEY_REVOKE"
+    :> API.Types.RiderPlatform.Management.AppAttestation.PostAppAttestationIosKeyRevoke
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getAppAttestationConfig merchantId city :<|> postAppAttestationConfig merchantId city :<|> postAppAttestationIosKeyRevoke merchantId city
 
-getAppAttestationConfig :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler AppAttestation.Admin.AttestationConfigRes)
+getAppAttestationConfig :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler AppAttestation.Admin.AttestationConfigRes))
 getAppAttestationConfig a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -59,7 +56,7 @@ getAppAttestationConfig a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.Dashboard.AppAttestation.getAppAttestationConfig a3 a2
     )
 
-postAppAttestationConfig :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> AppAttestation.Admin.AttestationConfigUpdateReq -> Environment.FlowHandler AppAttestation.Admin.AttestationConfigRes)
+postAppAttestationConfig :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (AppAttestation.Admin.AttestationConfigUpdateReq -> Environment.FlowHandler AppAttestation.Admin.AttestationConfigRes)))
 postAppAttestationConfig a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -68,7 +65,7 @@ postAppAttestationConfig a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.AppAttestation.postAppAttestationConfig a4 a3 a1
     )
 
-postAppAttestationIosKeyRevoke :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> AppAttestation.Admin.RevokeIosKeyReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postAppAttestationIosKeyRevoke :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (AppAttestation.Admin.RevokeIosKeyReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
 postAppAttestationIosKeyRevoke a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

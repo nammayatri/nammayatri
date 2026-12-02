@@ -7,14 +7,12 @@ import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data PolicyCreateReq = PolicyCreateReq
   { policyType :: Dashboard.Common.PolicyType,
@@ -69,29 +67,15 @@ data PolicyUpdateReq = PolicyUpdateReq
 instance Kernel.Types.HideSecrets.HideSecrets PolicyUpdateReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("policyDocument" :> (PostPolicyDocumentCreate :<|> PostPolicyDocumentUpdate :<|> GetPolicyDocumentList))
-
-type PostPolicyDocumentCreate = ("create" :> ReqBody '[JSON] PolicyCreateReq :> Post '[JSON] PolicyCreateResp)
+type PostPolicyDocumentCreate = "create" :> ReqBody '[JSON] PolicyCreateReq :> Post '[JSON] PolicyCreateResp
 
 type PostPolicyDocumentUpdate =
-  ( Capture "policyDocId" (Kernel.Types.Id.Id Dashboard.Common.PolicyAndComplianceDocument) :> "update" :> ReqBody '[JSON] PolicyUpdateReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "policyDocId" (Kernel.Types.Id.Id Dashboard.Common.PolicyAndComplianceDocument) :> "update" :> ReqBody '[JSON] PolicyUpdateReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type GetPolicyDocumentList = ("list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] PolicyListMgmtResp)
-
-data PolicyDocumentAPIs = PolicyDocumentAPIs
-  { postPolicyDocumentCreate :: PolicyCreateReq -> EulerHS.Types.EulerClient PolicyCreateResp,
-    postPolicyDocumentUpdate :: Kernel.Types.Id.Id Dashboard.Common.PolicyAndComplianceDocument -> PolicyUpdateReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getPolicyDocumentList :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient PolicyListMgmtResp
-  }
-
-mkPolicyDocumentAPIs :: (Client EulerHS.Types.EulerClient API -> PolicyDocumentAPIs)
-mkPolicyDocumentAPIs policyDocumentClient = (PolicyDocumentAPIs {..})
-  where
-    postPolicyDocumentCreate :<|> postPolicyDocumentUpdate :<|> getPolicyDocumentList = policyDocumentClient
+type GetPolicyDocumentList = "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] PolicyListMgmtResp
 
 data PolicyDocumentUserActionType
   = POST_POLICY_DOCUMENT_CREATE

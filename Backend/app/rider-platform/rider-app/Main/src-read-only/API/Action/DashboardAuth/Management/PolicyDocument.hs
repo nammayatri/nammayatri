@@ -25,33 +25,30 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("policyDocument" :> (PostPolicyDocumentCreate :<|> PostPolicyDocumentUpdate :<|> GetPolicyDocumentList))
+type API = "policyDocument" :> (PostPolicyDocumentCreate :<|> PostPolicyDocumentUpdate :<|> GetPolicyDocumentList)
 
 type PostPolicyDocumentCreate =
-  ( DashboardUserAuth
-      'APP_BACKEND_MANAGEMENT
-      "RIDER_MANAGEMENT/POLICY_DOCUMENT/POST_POLICY_DOCUMENT_CREATE"
-      :> API.Types.RiderPlatform.Management.PolicyDocument.PostPolicyDocumentCreate
-  )
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_MANAGEMENT/POLICY_DOCUMENT/POST_POLICY_DOCUMENT_CREATE"
+    :> API.Types.RiderPlatform.Management.PolicyDocument.PostPolicyDocumentCreate
 
 type PostPolicyDocumentUpdate =
-  ( DashboardUserAuth
-      'APP_BACKEND_MANAGEMENT
-      "RIDER_MANAGEMENT/POLICY_DOCUMENT/POST_POLICY_DOCUMENT_UPDATE"
-      :> API.Types.RiderPlatform.Management.PolicyDocument.PostPolicyDocumentUpdate
-  )
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_MANAGEMENT/POLICY_DOCUMENT/POST_POLICY_DOCUMENT_UPDATE"
+    :> API.Types.RiderPlatform.Management.PolicyDocument.PostPolicyDocumentUpdate
 
 type GetPolicyDocumentList =
-  ( DashboardUserAuth
-      'APP_BACKEND_MANAGEMENT
-      "RIDER_MANAGEMENT/POLICY_DOCUMENT/GET_POLICY_DOCUMENT_LIST"
-      :> API.Types.RiderPlatform.Management.PolicyDocument.GetPolicyDocumentList
-  )
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_MANAGEMENT/POLICY_DOCUMENT/GET_POLICY_DOCUMENT_LIST"
+    :> API.Types.RiderPlatform.Management.PolicyDocument.GetPolicyDocumentList
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = postPolicyDocumentCreate merchantId city :<|> postPolicyDocumentUpdate merchantId city :<|> getPolicyDocumentList merchantId city
 
-postPolicyDocumentCreate :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.RiderPlatform.Management.PolicyDocument.PolicyCreateReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.PolicyDocument.PolicyCreateResp)
+postPolicyDocumentCreate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.RiderPlatform.Management.PolicyDocument.PolicyCreateReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.PolicyDocument.PolicyCreateResp)))
 postPolicyDocumentCreate a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -60,7 +57,7 @@ postPolicyDocumentCreate a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.PolicyDocument.postPolicyDocumentCreate a4 a3 a1
     )
 
-postPolicyDocumentUpdate :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.PolicyAndComplianceDocument -> API.Types.RiderPlatform.Management.PolicyDocument.PolicyUpdateReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postPolicyDocumentUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.PolicyAndComplianceDocument -> (API.Types.RiderPlatform.Management.PolicyDocument.PolicyUpdateReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
 postPolicyDocumentUpdate a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -69,7 +66,7 @@ postPolicyDocumentUpdate a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.PolicyDocument.postPolicyDocumentUpdate a5 a4 a2 a1
     )
 
-getPolicyDocumentList :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.RiderPlatform.Management.PolicyDocument.PolicyListMgmtResp)
+getPolicyDocumentList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.RiderPlatform.Management.PolicyDocument.PolicyListMgmtResp))))
 getPolicyDocumentList a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

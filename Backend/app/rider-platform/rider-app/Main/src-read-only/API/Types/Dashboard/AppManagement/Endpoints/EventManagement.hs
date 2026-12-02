@@ -13,14 +13,12 @@ import qualified Domain.Types.ServicePeopleCategory
 import qualified "this" Domain.Types.TicketPlace
 import qualified "this" Domain.Types.TicketService
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import Servant
-import Servant.Client
 
 data RecommendToggleReq = RecommendToggleReq {placeId :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace, recommend :: Kernel.Prelude.Bool}
   deriving stock (Generic)
@@ -36,210 +34,170 @@ data ReviewStatus
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
-type API = (GetEventManagementTicketdashboardTicketplaceDef :<|> PostEventManagementTicketdashboardTicketplaceCleardraft :<|> PostEventManagementTicketdashboardTicketplaceSubmitDraft :<|> PostEventManagementTicketdashboardTicketplaceCancelSubmitDraft :<|> PostEventManagementTicketdashboardTicketplaceReviewDraft :<|> PostEventManagementTicketdashboardTicketplaceCreate :<|> PostEventManagementTicketdashboardTicketplaceUpdateBasicInfo :<|> PostEventManagementTicketdashboardTicketplaceUpdateService :<|> PostEventManagementTicketdashboardTicketplaceDelService :<|> PostEventManagementTicketdashboardTicketplaceServiceUpdateCategory :<|> PostEventManagementTicketdashboardTicketplaceServiceDelCategory :<|> PostEventManagementTicketdashboardTicketPlaceCategoryUpdatePeople :<|> PostEventManagementTicketdashboardTicketPlaceCategoryDelPeople :<|> GetEventManagementTicketdashboardTicketplaceDrafts :<|> PostEventManagementTicketdashboardTicketplaceRecommend)
-
 type GetEventManagementTicketdashboardTicketplaceDef =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "def"
-      :> Get '[JSON] Domain.Types.EventManagement.TicketPlaceDef
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "def"
+    :> Get '[JSON] Domain.Types.EventManagement.TicketPlaceDef
 
 type PostEventManagementTicketdashboardTicketplaceCleardraft =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "cleardraft"
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "cleardraft"
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostEventManagementTicketdashboardTicketplaceSubmitDraft =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "submitDraft"
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "submitDraft"
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostEventManagementTicketdashboardTicketplaceCancelSubmitDraft =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "cancelSubmitDraft"
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "cancelSubmitDraft"
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostEventManagementTicketdashboardTicketplaceReviewDraft =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "reviewDraft"
-      :> ReqBody '[JSON] ReviewDraftReq
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "reviewDraft"
+    :> ReqBody '[JSON] ReviewDraftReq
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostEventManagementTicketdashboardTicketplaceCreate =
-  ( "ticketdashboard" :> "ticketplace" :> "create" :> ReqBody '[JSON] Domain.Types.EventManagement.BasicInformation
-      :> Post
-           '[JSON]
-           Domain.Types.EventManagement.TicketPlaceDef
-  )
+  "ticketdashboard" :> "ticketplace" :> "create" :> ReqBody '[JSON] Domain.Types.EventManagement.BasicInformation
+    :> Post
+         '[JSON]
+         Domain.Types.EventManagement.TicketPlaceDef
 
 type PostEventManagementTicketdashboardTicketplaceUpdateBasicInfo =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "update"
-      :> "basicInfo"
-      :> ReqBody '[JSON] Domain.Types.EventManagement.BasicInformation
-      :> Post
-           '[JSON]
-           Domain.Types.EventManagement.TicketPlaceDef
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "update"
+    :> "basicInfo"
+    :> ReqBody '[JSON] Domain.Types.EventManagement.BasicInformation
+    :> Post
+         '[JSON]
+         Domain.Types.EventManagement.TicketPlaceDef
 
 type PostEventManagementTicketdashboardTicketplaceUpdateService =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "updateService"
-      :> ReqBody '[JSON] Domain.Types.EventManagement.TicketServiceDef
-      :> Post
-           '[JSON]
-           Domain.Types.EventManagement.TicketPlaceDef
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "updateService"
+    :> ReqBody '[JSON] Domain.Types.EventManagement.TicketServiceDef
+    :> Post
+         '[JSON]
+         Domain.Types.EventManagement.TicketPlaceDef
 
 type PostEventManagementTicketdashboardTicketplaceDelService =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "delService"
-      :> Capture "serviceId" (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
-      :> Post
-           '[JSON]
-           Domain.Types.EventManagement.TicketPlaceDef
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "delService"
+    :> Capture "serviceId" (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
+    :> Post
+         '[JSON]
+         Domain.Types.EventManagement.TicketPlaceDef
 
 type PostEventManagementTicketdashboardTicketplaceServiceUpdateCategory =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "service"
-      :> Capture
-           "serviceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
-      :> "updateCategory"
-      :> ReqBody
-           '[JSON]
-           Domain.Types.EventManagement.ServiceCategoryDef
-      :> Post
-           '[JSON]
-           Domain.Types.EventManagement.TicketPlaceDef
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "service"
+    :> Capture
+         "serviceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
+    :> "updateCategory"
+    :> ReqBody
+         '[JSON]
+         Domain.Types.EventManagement.ServiceCategoryDef
+    :> Post
+         '[JSON]
+         Domain.Types.EventManagement.TicketPlaceDef
 
 type PostEventManagementTicketdashboardTicketplaceServiceDelCategory =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "service"
-      :> Capture
-           "serviceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
-      :> "delCategory"
-      :> Capture
-           "categoryId"
-           (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory)
-      :> Post
-           '[JSON]
-           Domain.Types.EventManagement.TicketPlaceDef
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "service"
+    :> Capture
+         "serviceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
+    :> "delCategory"
+    :> Capture
+         "categoryId"
+         (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory)
+    :> Post
+         '[JSON]
+         Domain.Types.EventManagement.TicketPlaceDef
 
 type PostEventManagementTicketdashboardTicketPlaceCategoryUpdatePeople =
-  ( "ticketdashboard" :> "ticketPlace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "category"
-      :> Capture
-           "categoryId"
-           (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory)
-      :> "updatePeople"
-      :> ReqBody
-           '[JSON]
-           Domain.Types.EventManagement.ServicePeopleCategoryDef
-      :> Post
-           '[JSON]
-           Domain.Types.EventManagement.TicketPlaceDef
-  )
+  "ticketdashboard" :> "ticketPlace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "category"
+    :> Capture
+         "categoryId"
+         (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory)
+    :> "updatePeople"
+    :> ReqBody
+         '[JSON]
+         Domain.Types.EventManagement.ServicePeopleCategoryDef
+    :> Post
+         '[JSON]
+         Domain.Types.EventManagement.TicketPlaceDef
 
 type PostEventManagementTicketdashboardTicketPlaceCategoryDelPeople =
-  ( "ticketdashboard" :> "ticketPlace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "category"
-      :> Capture
-           "categoryId"
-           (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory)
-      :> "delPeople"
-      :> Capture
-           "peopleId"
-           (Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory)
-      :> Post
-           '[JSON]
-           Domain.Types.EventManagement.TicketPlaceDef
-  )
+  "ticketdashboard" :> "ticketPlace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "category"
+    :> Capture
+         "categoryId"
+         (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory)
+    :> "delPeople"
+    :> Capture
+         "peopleId"
+         (Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory)
+    :> Post
+         '[JSON]
+         Domain.Types.EventManagement.TicketPlaceDef
 
 type GetEventManagementTicketdashboardTicketplaceDrafts =
-  ( "ticketdashboard" :> "ticketplace" :> "drafts" :> MandatoryQueryParam "limit" Kernel.Prelude.Int
-      :> MandatoryQueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> MandatoryQueryParam "status" Domain.Types.DraftTicketChange.DraftStatus
-      :> Get
-           '[JSON]
-           [Domain.Types.EventManagement.TicketPlaceDef]
-  )
+  "ticketdashboard" :> "ticketplace" :> "drafts" :> MandatoryQueryParam "limit" Kernel.Prelude.Int
+    :> MandatoryQueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> MandatoryQueryParam "status" Domain.Types.DraftTicketChange.DraftStatus
+    :> Get
+         '[JSON]
+         [Domain.Types.EventManagement.TicketPlaceDef]
 
 type PostEventManagementTicketdashboardTicketplaceRecommend =
-  ( "ticketdashboard" :> "ticketplace" :> "recommend" :> ReqBody '[JSON] [RecommendToggleReq]
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-data EventManagementAPIs = EventManagementAPIs
-  { getEventManagementTicketdashboardTicketplaceDef :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> EulerHS.Types.EulerClient Domain.Types.EventManagement.TicketPlaceDef,
-    postEventManagementTicketdashboardTicketplaceCleardraft :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postEventManagementTicketdashboardTicketplaceSubmitDraft :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postEventManagementTicketdashboardTicketplaceCancelSubmitDraft :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postEventManagementTicketdashboardTicketplaceReviewDraft :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> ReviewDraftReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postEventManagementTicketdashboardTicketplaceCreate :: Domain.Types.EventManagement.BasicInformation -> EulerHS.Types.EulerClient Domain.Types.EventManagement.TicketPlaceDef,
-    postEventManagementTicketdashboardTicketplaceUpdateBasicInfo :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Domain.Types.EventManagement.BasicInformation -> EulerHS.Types.EulerClient Domain.Types.EventManagement.TicketPlaceDef,
-    postEventManagementTicketdashboardTicketplaceUpdateService :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Domain.Types.EventManagement.TicketServiceDef -> EulerHS.Types.EulerClient Domain.Types.EventManagement.TicketPlaceDef,
-    postEventManagementTicketdashboardTicketplaceDelService :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> EulerHS.Types.EulerClient Domain.Types.EventManagement.TicketPlaceDef,
-    postEventManagementTicketdashboardTicketplaceServiceUpdateCategory :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> Domain.Types.EventManagement.ServiceCategoryDef -> EulerHS.Types.EulerClient Domain.Types.EventManagement.TicketPlaceDef,
-    postEventManagementTicketdashboardTicketplaceServiceDelCategory :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> EulerHS.Types.EulerClient Domain.Types.EventManagement.TicketPlaceDef,
-    postEventManagementTicketdashboardTicketPlaceCategoryUpdatePeople :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> Domain.Types.EventManagement.ServicePeopleCategoryDef -> EulerHS.Types.EulerClient Domain.Types.EventManagement.TicketPlaceDef,
-    postEventManagementTicketdashboardTicketPlaceCategoryDelPeople :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory -> EulerHS.Types.EulerClient Domain.Types.EventManagement.TicketPlaceDef,
-    getEventManagementTicketdashboardTicketplaceDrafts :: Kernel.Prelude.Int -> Kernel.Prelude.Int -> Domain.Types.DraftTicketChange.DraftStatus -> EulerHS.Types.EulerClient [Domain.Types.EventManagement.TicketPlaceDef],
-    postEventManagementTicketdashboardTicketplaceRecommend :: [RecommendToggleReq] -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkEventManagementAPIs :: (Client EulerHS.Types.EulerClient API -> EventManagementAPIs)
-mkEventManagementAPIs eventManagementClient = (EventManagementAPIs {..})
-  where
-    getEventManagementTicketdashboardTicketplaceDef :<|> postEventManagementTicketdashboardTicketplaceCleardraft :<|> postEventManagementTicketdashboardTicketplaceSubmitDraft :<|> postEventManagementTicketdashboardTicketplaceCancelSubmitDraft :<|> postEventManagementTicketdashboardTicketplaceReviewDraft :<|> postEventManagementTicketdashboardTicketplaceCreate :<|> postEventManagementTicketdashboardTicketplaceUpdateBasicInfo :<|> postEventManagementTicketdashboardTicketplaceUpdateService :<|> postEventManagementTicketdashboardTicketplaceDelService :<|> postEventManagementTicketdashboardTicketplaceServiceUpdateCategory :<|> postEventManagementTicketdashboardTicketplaceServiceDelCategory :<|> postEventManagementTicketdashboardTicketPlaceCategoryUpdatePeople :<|> postEventManagementTicketdashboardTicketPlaceCategoryDelPeople :<|> getEventManagementTicketdashboardTicketplaceDrafts :<|> postEventManagementTicketdashboardTicketplaceRecommend = eventManagementClient
+  "ticketdashboard" :> "ticketplace" :> "recommend" :> ReqBody '[JSON] [RecommendToggleReq]
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 data EventManagementUserActionType
   = GET_EVENT_MANAGEMENT_TICKETDASHBOARD_TICKETPLACE_DEF

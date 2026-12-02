@@ -8,25 +8,14 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Text
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import Kernel.Types.Common
 import Servant
-import Servant.Client
 
 newtype GetMediaFileResponse = GetMediaFileResponse {content :: Data.Text.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = GetMediaFile
-
-type GetMediaFile = ("file" :> MandatoryQueryParam "filePath" Data.Text.Text :> Get '[JSON] GetMediaFileResponse)
-
-newtype MediaAPIs = MediaAPIs {getMediaFile :: Data.Text.Text -> EulerHS.Types.EulerClient GetMediaFileResponse}
-
-mkMediaAPIs :: (Client EulerHS.Types.EulerClient API -> MediaAPIs)
-mkMediaAPIs mediaClient = (MediaAPIs {..})
-  where
-    getMediaFile = mediaClient
+type GetMediaFile = "file" :> MandatoryQueryParam "filePath" Data.Text.Text :> Get '[JSON] GetMediaFileResponse
 
 data MediaUserActionType
   = GET_MEDIA_FILE

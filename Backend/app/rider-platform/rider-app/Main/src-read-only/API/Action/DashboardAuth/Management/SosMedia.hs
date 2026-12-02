@@ -24,14 +24,14 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("sos-media" :> GetSosMediaSosMedia)
+type API = "sos-media" :> GetSosMediaSosMedia
 
-type GetSosMediaSosMedia = (DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/SOS_MEDIA/GET_SOS_MEDIA_SOS_MEDIA" :> API.Types.RiderPlatform.Management.SosMedia.GetSosMediaSosMedia)
+type GetSosMediaSosMedia = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/SOS_MEDIA/GET_SOS_MEDIA_SOS_MEDIA" :> API.Types.RiderPlatform.Management.SosMedia.GetSosMediaSosMedia
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getSosMediaSosMedia merchantId city
 
-getSosMediaSosMedia :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Customer -> Environment.FlowHandler [API.Types.RiderPlatform.Management.SosMedia.GetSosMediaResponse])
+getSosMediaSosMedia :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Customer -> Environment.FlowHandler [API.Types.RiderPlatform.Management.SosMedia.GetSosMediaResponse])))
 getSosMediaSosMedia a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

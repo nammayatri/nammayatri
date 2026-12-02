@@ -24,26 +24,24 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("FrfsFleetOperator" :> (PostFrfsFleetOperatorCurrentOperation :<|> PostFrfsFleetOperatorTripAction))
+type API = "FrfsFleetOperator" :> (PostFrfsFleetOperatorCurrentOperation :<|> PostFrfsFleetOperatorTripAction)
 
 type PostFrfsFleetOperatorCurrentOperation =
-  ( DashboardUserAuth
-      'APP_BACKEND_MANAGEMENT
-      "RIDER_APP_MANAGEMENT/FRFS_TRIP_OPERATIONS/POST_FRFS_FLEET_OPERATOR_CURRENT_OPERATION"
-      :> API.Types.Dashboard.AppManagement.FrfsTripOperations.PostFrfsFleetOperatorCurrentOperation
-  )
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_APP_MANAGEMENT/FRFS_TRIP_OPERATIONS/POST_FRFS_FLEET_OPERATOR_CURRENT_OPERATION"
+    :> API.Types.Dashboard.AppManagement.FrfsTripOperations.PostFrfsFleetOperatorCurrentOperation
 
 type PostFrfsFleetOperatorTripAction =
-  ( DashboardUserAuth
-      'APP_BACKEND_MANAGEMENT
-      "RIDER_APP_MANAGEMENT/FRFS_TRIP_OPERATIONS/POST_FRFS_FLEET_OPERATOR_TRIP_ACTION"
-      :> API.Types.Dashboard.AppManagement.FrfsTripOperations.PostFrfsFleetOperatorTripAction
-  )
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_APP_MANAGEMENT/FRFS_TRIP_OPERATIONS/POST_FRFS_FLEET_OPERATOR_TRIP_ACTION"
+    :> API.Types.Dashboard.AppManagement.FrfsTripOperations.PostFrfsFleetOperatorTripAction
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = postFrfsFleetOperatorCurrentOperation merchantId city :<|> postFrfsFleetOperatorTripAction merchantId city
 
-postFrfsFleetOperatorCurrentOperation :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.UI.FRFSTicketService.FleetOperatorCurrentOperationReq -> Environment.FlowHandler API.Types.UI.FRFSTicketService.FleetOperatorCurrentOperationResp)
+postFrfsFleetOperatorCurrentOperation :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.UI.FRFSTicketService.FleetOperatorCurrentOperationReq -> Environment.FlowHandler API.Types.UI.FRFSTicketService.FleetOperatorCurrentOperationResp)))
 postFrfsFleetOperatorCurrentOperation a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -52,7 +50,7 @@ postFrfsFleetOperatorCurrentOperation a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.AppManagement.FrfsTripOperations.postFrfsFleetOperatorCurrentOperation a4 a3 a1
     )
 
-postFrfsFleetOperatorTripAction :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.UI.FRFSTicketService.FleetOperatorTripActionReq -> Environment.FlowHandler API.Types.UI.FRFSTicketService.FleetOperatorTripActionResp)
+postFrfsFleetOperatorTripAction :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.UI.FRFSTicketService.FleetOperatorTripActionReq -> Environment.FlowHandler API.Types.UI.FRFSTicketService.FleetOperatorTripActionResp)))
 postFrfsFleetOperatorTripAction a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

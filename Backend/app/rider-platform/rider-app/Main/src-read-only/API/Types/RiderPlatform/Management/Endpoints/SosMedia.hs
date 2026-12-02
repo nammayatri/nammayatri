@@ -9,12 +9,10 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Text
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data GetSosMediaResponse = GetSosMediaResponse
   { content :: Data.Text.Text,
@@ -26,16 +24,7 @@ data GetSosMediaResponse = GetSosMediaResponse
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = GetSosMediaSosMedia
-
-type GetSosMediaSosMedia = ("sos" :> "media" :> Capture "personId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> Get '[JSON] [GetSosMediaResponse])
-
-newtype SosMediaAPIs = SosMediaAPIs {getSosMediaSosMedia :: Kernel.Types.Id.Id Dashboard.Common.Customer -> EulerHS.Types.EulerClient [GetSosMediaResponse]}
-
-mkSosMediaAPIs :: (Client EulerHS.Types.EulerClient API -> SosMediaAPIs)
-mkSosMediaAPIs sosMediaClient = (SosMediaAPIs {..})
-  where
-    getSosMediaSosMedia = sosMediaClient
+type GetSosMediaSosMedia = "sos" :> "media" :> Capture "personId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> Get '[JSON] [GetSosMediaResponse]
 
 data SosMediaUserActionType
   = GET_SOS_MEDIA_SOS_MEDIA

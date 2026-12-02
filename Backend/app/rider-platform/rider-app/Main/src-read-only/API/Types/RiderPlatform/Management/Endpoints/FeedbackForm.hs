@@ -7,7 +7,6 @@ import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified IssueManagement.Common
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
@@ -15,7 +14,6 @@ import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data BadgeDetail = BadgeDetail
   { sendPN :: Kernel.Prelude.Bool,
@@ -83,30 +81,15 @@ data UpdateFeedbackFormReq = UpdateFeedbackFormReq
 instance Kernel.Types.HideSecrets.HideSecrets UpdateFeedbackFormReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("feedbackForm" :> (GetFeedbackFormList :<|> PostFeedbackFormCreate :<|> PutFeedbackFormUpdate :<|> DeleteFeedbackFormDelete :<|> GetFeedbackForm))
+type GetFeedbackFormList = "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] [FeedbackFormRes]
 
-type GetFeedbackFormList = ("list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] [FeedbackFormRes])
+type PostFeedbackFormCreate = "create" :> ReqBody '[JSON] CreateFeedbackFormReq :> Post '[JSON] CreateFeedbackFormRes
 
-type PostFeedbackFormCreate = ("create" :> ReqBody '[JSON] CreateFeedbackFormReq :> Post '[JSON] CreateFeedbackFormRes)
+type PutFeedbackFormUpdate = Capture "feedbackFormId" Kernel.Prelude.Text :> "update" :> ReqBody '[JSON] UpdateFeedbackFormReq :> Put '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PutFeedbackFormUpdate = (Capture "feedbackFormId" Kernel.Prelude.Text :> "update" :> ReqBody '[JSON] UpdateFeedbackFormReq :> Put '[JSON] Kernel.Types.APISuccess.APISuccess)
+type DeleteFeedbackFormDelete = Capture "feedbackFormId" Kernel.Prelude.Text :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type DeleteFeedbackFormDelete = (Capture "feedbackFormId" Kernel.Prelude.Text :> "delete" :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-type GetFeedbackForm = (Capture "feedbackFormId" Kernel.Prelude.Text :> Get '[JSON] FeedbackFormRes)
-
-data FeedbackFormAPIs = FeedbackFormAPIs
-  { getFeedbackFormList :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient [FeedbackFormRes],
-    postFeedbackFormCreate :: CreateFeedbackFormReq -> EulerHS.Types.EulerClient CreateFeedbackFormRes,
-    putFeedbackFormUpdate :: Kernel.Prelude.Text -> UpdateFeedbackFormReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    deleteFeedbackFormDelete :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getFeedbackForm :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient FeedbackFormRes
-  }
-
-mkFeedbackFormAPIs :: (Client EulerHS.Types.EulerClient API -> FeedbackFormAPIs)
-mkFeedbackFormAPIs feedbackFormClient = (FeedbackFormAPIs {..})
-  where
-    getFeedbackFormList :<|> postFeedbackFormCreate :<|> putFeedbackFormUpdate :<|> deleteFeedbackFormDelete :<|> getFeedbackForm = feedbackFormClient
+type GetFeedbackForm = Capture "feedbackFormId" Kernel.Prelude.Text :> Get '[JSON] FeedbackFormRes
 
 data FeedbackFormUserActionType
   = GET_FEEDBACK_FORM_LIST

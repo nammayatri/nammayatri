@@ -29,7 +29,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "payment" :> (GetPaymentRefundRequestList :<|> (GetPaymentRefundRequestInfo :<|> (PostPaymentRefundRequestRespond :<|> (PostPaymentRefundRequestInitiate :<|> (PostPaymentRefundRequestBookingInitiate :<|> GetPaymentFareBreakup)))))
+type API = "payment" :> (GetPaymentRefundRequestList :<|> GetPaymentRefundRequestInfo :<|> PostPaymentRefundRequestRespond :<|> PostPaymentRefundRequestInitiate :<|> PostPaymentRefundRequestBookingInitiate :<|> GetPaymentFareBreakup)
 
 type GetPaymentRefundRequestList =
   DashboardUserAuth

@@ -25,16 +25,16 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("profile" :> (GetProfileDetail :<|> PostProfileUpdate))
+type API = "profile" :> (GetProfileDetail :<|> PostProfileUpdate)
 
-type GetProfileDetail = (DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/PROFILE/GET_PROFILE_DETAIL" :> API.Types.Dashboard.RideBooking.Profile.GetProfileDetail)
+type GetProfileDetail = DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/PROFILE/GET_PROFILE_DETAIL" :> API.Types.Dashboard.RideBooking.Profile.GetProfileDetail
 
-type PostProfileUpdate = (DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/PROFILE/POST_PROFILE_UPDATE" :> API.Types.Dashboard.RideBooking.Profile.PostProfileUpdate)
+type PostProfileUpdate = DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/PROFILE/POST_PROFILE_UPDATE" :> API.Types.Dashboard.RideBooking.Profile.PostProfileUpdate
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getProfileDetail merchantId city :<|> postProfileUpdate merchantId city
 
-getProfileDetail :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Environment.FlowHandler Domain.Action.UI.Profile.ProfileRes)
+getProfileDetail :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> Environment.FlowHandler Domain.Action.UI.Profile.ProfileRes)))
 getProfileDetail a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -42,7 +42,7 @@ getProfileDetail a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.RideBooking.Profile.getProfileDetail a4 a3 a1
     )
 
-postProfileUpdate :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Domain.Action.UI.Profile.UpdateProfileReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postProfileUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Domain.Action.UI.Profile.UpdateProfileReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
 postProfileUpdate a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

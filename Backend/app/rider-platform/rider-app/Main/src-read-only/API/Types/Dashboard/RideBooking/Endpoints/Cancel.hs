@@ -10,30 +10,18 @@ import qualified "this" Domain.Action.UI.Cancel
 import qualified "this" Domain.Types.Booking
 import qualified "this" Domain.Types.Person
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
-
-type API = ("rideBooking" :> PostCancelBooking)
 
 type PostCancelBooking =
-  ( "cancel" :> Capture "rideBookingId" (Kernel.Types.Id.Id Domain.Types.Booking.Booking)
-      :> Capture
-           "customerId"
-           (Kernel.Types.Id.Id Domain.Types.Person.Person)
-      :> ReqBody '[JSON] Domain.Action.UI.Cancel.CancelReq
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
-
-newtype CancelAPIs = CancelAPIs {postCancelBooking :: Kernel.Types.Id.Id Domain.Types.Booking.Booking -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Domain.Action.UI.Cancel.CancelReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess}
-
-mkCancelAPIs :: (Client EulerHS.Types.EulerClient API -> CancelAPIs)
-mkCancelAPIs cancelClient = (CancelAPIs {..})
-  where
-    postCancelBooking = cancelClient
+  "cancel" :> Capture "rideBookingId" (Kernel.Types.Id.Id Domain.Types.Booking.Booking)
+    :> Capture
+         "customerId"
+         (Kernel.Types.Id.Id Domain.Types.Person.Person)
+    :> ReqBody '[JSON] Domain.Action.UI.Cancel.CancelReq
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data CancelUserActionType
   = POST_CANCEL_BOOKING

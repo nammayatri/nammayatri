@@ -16,14 +16,12 @@ import qualified "this" Domain.Types.TicketPlace
 import qualified "this" Domain.Types.TicketService
 import qualified Domain.Types.TicketSubPlace
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data SendVerifyOtpReq = SendVerifyOtpReq {mobileNumber :: Kernel.Prelude.Text, mobileCountryCode :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -80,321 +78,243 @@ data TicketDashboardUserInfo = TicketDashboardUserInfo
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = (PostTicketsVerify :<|> PostTicketsServices :<|> GetTicketsPlaces :<|> PostTicketsUpdate :<|> PostTicketsBookingsCancel :<|> PostTicketsServiceCancel :<|> GetTicketsBookingDetails :<|> PostTicketsTicketdashboardRegister :<|> PostTicketsTicketdashboardLoginAuth :<|> PostTicketsTicketdashboardLoginVerify :<|> GetTicketsTicketdashboardAgreement :<|> GetTicketsTicketdashboardUserInfo :<|> GetTicketsTicketdashboardFile :<|> PostTicketsTicketdashboardSendverifyotp :<|> GetTicketsTicketdashboardTicketplaceInfo :<|> PostTicketsTicketdashboardTicketplaceUpdate :<|> GetTicketsTicketdashboardTicketplaces :<|> GetTicketsTicketdashboardTicketplaceSubPlaces :<|> PostTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> GetTicketFleetVehicles :<|> GetTicketFleetVehiclesV2 :<|> PostTicketBookingsVerifyV2 :<|> PostTicketPlacesBookHelper :<|> GetTicketPlaces :<|> GetTicketPlaceServices :<|> GetTicketBookingDetails :<|> GetTicketsDashboardBookingStatus :<|> GetAllTicketBookings :<|> PostTicketBookingCashCollect :<|> PostTicketPlacesDirectBookHelper :<|> GetTicketPlaceBookings)
-
 type PostTicketsVerify =
-  ( "tickets" :> Capture "personServiceId" (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
-      :> Capture
-           "ticketBookingShortId"
-           (Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService)
-      :> "verify"
-      :> QueryParam
-           "fleetOwnerId"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "vehicleId"
-           Kernel.Prelude.Text
-      :> Post
-           '[JSON]
-           API.Types.UI.TicketService.TicketServiceVerificationResp
-  )
+  "tickets" :> Capture "personServiceId" (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
+    :> Capture
+         "ticketBookingShortId"
+         (Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService)
+    :> "verify"
+    :> QueryParam
+         "fleetOwnerId"
+         Kernel.Prelude.Text
+    :> QueryParam
+         "vehicleId"
+         Kernel.Prelude.Text
+    :> Post
+         '[JSON]
+         API.Types.UI.TicketService.TicketServiceVerificationResp
 
 type PostTicketsServices =
-  ( Capture "ticketPlaceId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "services" :> QueryParam "date" Data.Time.Calendar.Day
-      :> QueryParam
-           "subPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace)
-      :> Post
-           '[JSON]
-           [API.Types.UI.TicketService.TicketServiceResp]
-  )
+  Capture "ticketPlaceId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "services" :> QueryParam "date" Data.Time.Calendar.Day
+    :> QueryParam
+         "subPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace)
+    :> Post
+         '[JSON]
+         [API.Types.UI.TicketService.TicketServiceResp]
 
-type GetTicketsPlaces = ("places" :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace])
+type GetTicketsPlaces = "places" :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace]
 
-type PostTicketsUpdate = ("update" :> ReqBody '[JSON] API.Types.UI.TicketService.TicketBookingUpdateSeatsReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostTicketsUpdate = "update" :> ReqBody '[JSON] API.Types.UI.TicketService.TicketBookingUpdateSeatsReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostTicketsBookingsCancel = ("bookings" :> "cancel" :> ReqBody '[JSON] API.Types.UI.TicketService.TicketBookingCancelReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostTicketsBookingsCancel = "bookings" :> "cancel" :> ReqBody '[JSON] API.Types.UI.TicketService.TicketBookingCancelReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostTicketsServiceCancel = ("service" :> "cancel" :> ReqBody '[JSON] API.Types.UI.TicketService.TicketServiceCancelReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostTicketsServiceCancel = "service" :> "cancel" :> ReqBody '[JSON] API.Types.UI.TicketService.TicketServiceCancelReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type GetTicketsBookingDetails =
-  ( "booking" :> Capture "ticketBookingShortId" (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking) :> "details"
-      :> Get
-           '[JSON]
-           API.Types.UI.TicketService.TicketBookingDetails
-  )
+  "booking" :> Capture "ticketBookingShortId" (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking) :> "details"
+    :> Get
+         '[JSON]
+         API.Types.UI.TicketService.TicketBookingDetails
 
-type PostTicketsTicketdashboardRegister = ("ticketdashboard" :> "register" :> ReqBody '[JSON] TicketDashboardRegisterReq :> Post '[JSON] TicketDashboardRegisterResp)
+type PostTicketsTicketdashboardRegister = "ticketdashboard" :> "register" :> ReqBody '[JSON] TicketDashboardRegisterReq :> Post '[JSON] TicketDashboardRegisterResp
 
-type PostTicketsTicketdashboardLoginAuth = ("ticketdashboard" :> "login" :> "auth" :> ReqBody '[JSON] TicketDashboardLoginReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostTicketsTicketdashboardLoginAuth = "ticketdashboard" :> "login" :> "auth" :> ReqBody '[JSON] TicketDashboardLoginReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostTicketsTicketdashboardLoginVerify = ("ticketdashboard" :> "login" :> "verify" :> ReqBody '[JSON] TicketDashboardLoginReq :> Post '[JSON] TicketDashboardLoginResp)
+type PostTicketsTicketdashboardLoginVerify = "ticketdashboard" :> "login" :> "verify" :> ReqBody '[JSON] TicketDashboardLoginReq :> Post '[JSON] TicketDashboardLoginResp
 
-type GetTicketsTicketdashboardAgreement = ("ticketdashboard" :> "agreement" :> Capture "templateName" Kernel.Prelude.Text :> Get '[JSON] TicketDashboardAgreementTemplateResp)
+type GetTicketsTicketdashboardAgreement = "ticketdashboard" :> "agreement" :> Capture "templateName" Kernel.Prelude.Text :> Get '[JSON] TicketDashboardAgreementTemplateResp
 
 type GetTicketsTicketdashboardUserInfo =
-  ( "ticketdashboard" :> "user" :> "info" :> QueryParam "requestorId" Kernel.Prelude.Text
-      :> QueryParam
-           "userRole"
-           Domain.Types.MerchantOnboarding.RequestorRole
-      :> QueryParam "requestorRole" Domain.Types.MerchantOnboarding.RequestorRole
-      :> Get
-           '[JSON]
-           TicketDashboardUserInfo
-  )
+  "ticketdashboard" :> "user" :> "info" :> QueryParam "requestorId" Kernel.Prelude.Text
+    :> QueryParam
+         "userRole"
+         Domain.Types.MerchantOnboarding.RequestorRole
+    :> QueryParam "requestorRole" Domain.Types.MerchantOnboarding.RequestorRole
+    :> Get
+         '[JSON]
+         TicketDashboardUserInfo
 
 type GetTicketsTicketdashboardFile =
-  ( "ticketdashboard" :> "file" :> Capture "fileId" Kernel.Prelude.Text :> QueryParam "requestorId" Kernel.Prelude.Text
-      :> QueryParam
-           "requestorRole"
-           Domain.Types.MerchantOnboarding.RequestorRole
-      :> Get '[JSON] Domain.Types.MerchantOnboarding.GetFileResponse
-  )
+  "ticketdashboard" :> "file" :> Capture "fileId" Kernel.Prelude.Text :> QueryParam "requestorId" Kernel.Prelude.Text
+    :> QueryParam
+         "requestorRole"
+         Domain.Types.MerchantOnboarding.RequestorRole
+    :> Get '[JSON] Domain.Types.MerchantOnboarding.GetFileResponse
 
-type PostTicketsTicketdashboardSendverifyotp = ("ticketdashboard" :> "sendverifyotp" :> ReqBody '[JSON] SendVerifyOtpReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostTicketsTicketdashboardSendverifyotp = "ticketdashboard" :> "sendverifyotp" :> ReqBody '[JSON] SendVerifyOtpReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type GetTicketsTicketdashboardTicketplaceInfo =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "info"
-      :> QueryParam "requestorId" Kernel.Prelude.Text
-      :> QueryParam
-           "requestorRole"
-           Domain.Types.MerchantOnboarding.RequestorRole
-      :> Get
-           '[JSON]
-           Domain.Types.TicketDashboard.TicketPlaceDashboardDetails
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "info"
+    :> QueryParam "requestorId" Kernel.Prelude.Text
+    :> QueryParam
+         "requestorRole"
+         Domain.Types.MerchantOnboarding.RequestorRole
+    :> Get
+         '[JSON]
+         Domain.Types.TicketDashboard.TicketPlaceDashboardDetails
 
 type PostTicketsTicketdashboardTicketplaceUpdate =
-  ( "ticketdashboard" :> "ticketplace" :> "update" :> QueryParam "requestorId" Kernel.Prelude.Text
-      :> QueryParam
-           "requestorRole"
-           Domain.Types.MerchantOnboarding.RequestorRole
-      :> ReqBody
-           '[JSON]
-           Domain.Types.TicketDashboard.TicketPlaceDashboardDetails
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  "ticketdashboard" :> "ticketplace" :> "update" :> QueryParam "requestorId" Kernel.Prelude.Text
+    :> QueryParam
+         "requestorRole"
+         Domain.Types.MerchantOnboarding.RequestorRole
+    :> ReqBody
+         '[JSON]
+         Domain.Types.TicketDashboard.TicketPlaceDashboardDetails
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 type GetTicketsTicketdashboardTicketplaces =
-  ( "ticketdashboard" :> "ticketplaces" :> QueryParam "status" Kernel.Prelude.Text
-      :> QueryParam
-           "requestorId"
-           Kernel.Prelude.Text
-      :> QueryParam "requestorRole" Domain.Types.MerchantOnboarding.RequestorRole
-      :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace]
-  )
+  "ticketdashboard" :> "ticketplaces" :> QueryParam "status" Kernel.Prelude.Text
+    :> QueryParam
+         "requestorId"
+         Kernel.Prelude.Text
+    :> QueryParam "requestorRole" Domain.Types.MerchantOnboarding.RequestorRole
+    :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace]
 
 type GetTicketsTicketdashboardTicketplaceSubPlaces =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "subPlaces"
-      :> Get '[JSON] [Domain.Types.TicketSubPlace.TicketSubPlace]
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "subPlaces"
+    :> Get '[JSON] [Domain.Types.TicketSubPlace.TicketSubPlace]
 
 type PostTicketsTicketdashboardTicketplaceUpdateSubPlaces =
-  ( "ticketdashboard" :> "ticketplace"
-      :> Capture
-           "ticketPlaceId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "updateSubPlaces"
-      :> ReqBody '[JSON] [Domain.Types.TicketSubPlace.TicketSubPlace]
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  "ticketdashboard" :> "ticketplace"
+    :> Capture
+         "ticketPlaceId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "updateSubPlaces"
+    :> ReqBody '[JSON] [Domain.Types.TicketSubPlace.TicketSubPlace]
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 type GetTicketFleetVehicles =
-  ( "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "fleet" :> "VehicleAssociation" :> "list"
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam "offset" Kernel.Prelude.Int
-      :> QueryParam
-           "searchString"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           [API.Types.UI.TicketService.TicketFleetVehicleResp]
-  )
+  "ticket" :> "places"
+    :> Capture
+         "placeId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "fleet"
+    :> "VehicleAssociation"
+    :> "list"
+    :> QueryParam "limit" Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "searchString"
+         Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         [API.Types.UI.TicketService.TicketFleetVehicleResp]
 
 type GetTicketFleetVehiclesV2 =
-  ( "ticket" :> "places"
-      :> Capture
-           "placeId"
-           (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
-      :> "fleet"
-      :> "VehicleAssociation"
-      :> "list"
-      :> "v2"
-      :> QueryParam "limit" Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "searchString"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           [API.Types.UI.TicketService.TicketFleetVehicleResp]
-  )
+  "ticket" :> "places"
+    :> Capture
+         "placeId"
+         (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace)
+    :> "fleet"
+    :> "VehicleAssociation"
+    :> "list"
+    :> "v2"
+    :> QueryParam "limit" Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "searchString"
+         Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         [API.Types.UI.TicketService.TicketFleetVehicleResp]
 
 type PostTicketBookingsVerifyV2 =
-  ( "tickets" :> Capture "personServiceId" (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
-      :> Capture
-           "ticketServiceShortId"
-           (Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService)
-      :> "verify"
-      :> "v2"
-      :> ReqBody
-           '[JSON]
-           API.Types.UI.TicketService.TicketServiceVerificationReq
-      :> Post
-           '[JSON]
-           API.Types.UI.TicketService.TicketServiceVerificationResp
-  )
+  "tickets" :> Capture "personServiceId" (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService)
+    :> Capture
+         "ticketServiceShortId"
+         (Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService)
+    :> "verify"
+    :> "v2"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.TicketService.TicketServiceVerificationReq
+    :> Post
+         '[JSON]
+         API.Types.UI.TicketService.TicketServiceVerificationResp
 
 type PostTicketPlacesBook =
-  ( "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "book"
-      :> ReqBody
-           '[JSON]
-           API.Types.UI.TicketService.TicketBookingReq
-      :> Post '[JSON] Kernel.External.Payment.Interface.Types.CreateOrderResp
-  )
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "book"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.TicketService.TicketBookingReq
+    :> Post '[JSON] Kernel.External.Payment.Interface.Types.CreateOrderResp
 
-type PostTicketPlacesBookHelper =
-  ( "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "book"
-      :> QueryParam
-           "requestorId"
-           Kernel.Prelude.Text
-      :> ReqBody '[JSON] API.Types.UI.TicketService.TicketBookingReq
-      :> Post
-           '[JSON]
-           Kernel.External.Payment.Interface.Types.CreateOrderResp
-  )
-
-type GetTicketPlaces = ("ticket" :> "places" :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace])
+type GetTicketPlaces = "ticket" :> "places" :> Get '[JSON] [Domain.Types.TicketPlace.TicketPlace]
 
 type GetTicketPlaceServices =
-  ( "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "services"
-      :> QueryParam
-           "date"
-           Data.Time.Calendar.Day
-      :> QueryParam "subPlaceId" (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace)
-      :> Get
-           '[JSON]
-           [API.Types.UI.TicketService.TicketServiceResp]
-  )
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "services"
+    :> QueryParam
+         "date"
+         Data.Time.Calendar.Day
+    :> QueryParam "subPlaceId" (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace)
+    :> Get
+         '[JSON]
+         [API.Types.UI.TicketService.TicketServiceResp]
 
 type GetTicketBookingDetails =
-  ( "ticket" :> "booking" :> Capture "bookingShortId" (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking)
-      :> Get
-           '[JSON]
-           API.Types.UI.TicketService.TicketBookingDetails
-  )
+  "ticket" :> "booking" :> Capture "bookingShortId" (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking)
+    :> Get
+         '[JSON]
+         API.Types.UI.TicketService.TicketBookingDetails
 
 type GetTicketsDashboardBookingStatus =
-  ( "dashboard" :> "booking" :> Capture "userPhoneNumber" Kernel.Prelude.Text
-      :> Capture
-           "bookingShortId"
-           (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking)
-      :> "status"
-      :> Get '[JSON] Domain.Types.TicketBooking.BookingStatus
-  )
+  "dashboard" :> "booking" :> Capture "userPhoneNumber" Kernel.Prelude.Text
+    :> Capture
+         "bookingShortId"
+         (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking)
+    :> "status"
+    :> Get '[JSON] Domain.Types.TicketBooking.BookingStatus
 
 type GetAllTicketBookings =
-  ( "ticket" :> "bookings" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
-      :> QueryParam
-           "status"
-           Domain.Types.TicketBooking.BookingStatus
-      :> Get '[JSON] [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
-  )
+  "ticket" :> "bookings" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
+    :> QueryParam
+         "status"
+         Domain.Types.TicketBooking.BookingStatus
+    :> Get '[JSON] [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
 
 type PostTicketBookingCashCollect =
-  ( "ticket" :> "booking" :> Capture "bookingShortId" (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking) :> "cashCollect"
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  "ticket" :> "booking" :> Capture "bookingShortId" (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking) :> "cashCollect"
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 type PostTicketPlacesDirectBook =
-  ( "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "directBook"
-      :> ReqBody
-           '[JSON]
-           API.Types.UI.TicketService.DirectTicketBookingReq
-      :> Post '[JSON] API.Types.UI.TicketService.DirectTicketBookingResp
-  )
-
-type PostTicketPlacesDirectBookHelper =
-  ( "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "directBook"
-      :> QueryParam
-           "requestorId"
-           Kernel.Prelude.Text
-      :> ReqBody '[JSON] API.Types.UI.TicketService.DirectTicketBookingReq
-      :> Post
-           '[JSON]
-           API.Types.UI.TicketService.DirectTicketBookingResp
-  )
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "directBook"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.TicketService.DirectTicketBookingReq
+    :> Post '[JSON] API.Types.UI.TicketService.DirectTicketBookingResp
 
 type GetTicketPlaceBookings =
-  ( "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "bookings" :> "list"
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam "offset" Kernel.Prelude.Int
-      :> MandatoryQueryParam
-           "status"
-           Domain.Types.TicketBooking.BookingStatus
-      :> Get
-           '[JSON]
-           API.Types.UI.TicketService.TicketPlaceBookingList
-  )
-
-data TicketsAPIs = TicketsAPIs
-  { postTicketsVerify :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient API.Types.UI.TicketService.TicketServiceVerificationResp,
-    postTicketsServices :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Data.Time.Calendar.Day -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace) -> EulerHS.Types.EulerClient [API.Types.UI.TicketService.TicketServiceResp],
-    getTicketsPlaces :: EulerHS.Types.EulerClient [Domain.Types.TicketPlace.TicketPlace],
-    postTicketsUpdate :: API.Types.UI.TicketService.TicketBookingUpdateSeatsReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postTicketsBookingsCancel :: API.Types.UI.TicketService.TicketBookingCancelReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postTicketsServiceCancel :: API.Types.UI.TicketService.TicketServiceCancelReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getTicketsBookingDetails :: Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> EulerHS.Types.EulerClient API.Types.UI.TicketService.TicketBookingDetails,
-    postTicketsTicketdashboardRegister :: TicketDashboardRegisterReq -> EulerHS.Types.EulerClient TicketDashboardRegisterResp,
-    postTicketsTicketdashboardLoginAuth :: TicketDashboardLoginReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postTicketsTicketdashboardLoginVerify :: TicketDashboardLoginReq -> EulerHS.Types.EulerClient TicketDashboardLoginResp,
-    getTicketsTicketdashboardAgreement :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient TicketDashboardAgreementTemplateResp,
-    getTicketsTicketdashboardUserInfo :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Domain.Types.MerchantOnboarding.RequestorRole -> Kernel.Prelude.Maybe Domain.Types.MerchantOnboarding.RequestorRole -> EulerHS.Types.EulerClient TicketDashboardUserInfo,
-    getTicketsTicketdashboardFile :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Domain.Types.MerchantOnboarding.RequestorRole -> EulerHS.Types.EulerClient Domain.Types.MerchantOnboarding.GetFileResponse,
-    postTicketsTicketdashboardSendverifyotp :: SendVerifyOtpReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getTicketsTicketdashboardTicketplaceInfo :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Domain.Types.MerchantOnboarding.RequestorRole -> EulerHS.Types.EulerClient Domain.Types.TicketDashboard.TicketPlaceDashboardDetails,
-    postTicketsTicketdashboardTicketplaceUpdate :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Domain.Types.MerchantOnboarding.RequestorRole -> Domain.Types.TicketDashboard.TicketPlaceDashboardDetails -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getTicketsTicketdashboardTicketplaces :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Domain.Types.MerchantOnboarding.RequestorRole -> EulerHS.Types.EulerClient [Domain.Types.TicketPlace.TicketPlace],
-    getTicketsTicketdashboardTicketplaceSubPlaces :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> EulerHS.Types.EulerClient [Domain.Types.TicketSubPlace.TicketSubPlace],
-    postTicketsTicketdashboardTicketplaceUpdateSubPlaces :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> [Domain.Types.TicketSubPlace.TicketSubPlace] -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getTicketFleetVehicles :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient [API.Types.UI.TicketService.TicketFleetVehicleResp],
-    getTicketFleetVehiclesV2 :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient [API.Types.UI.TicketService.TicketFleetVehicleResp],
-    postTicketBookingsVerifyV2 :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService -> API.Types.UI.TicketService.TicketServiceVerificationReq -> EulerHS.Types.EulerClient API.Types.UI.TicketService.TicketServiceVerificationResp,
-    postTicketPlacesBook :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.TicketService.TicketBookingReq -> EulerHS.Types.EulerClient Kernel.External.Payment.Interface.Types.CreateOrderResp,
-    getTicketPlaces :: EulerHS.Types.EulerClient [Domain.Types.TicketPlace.TicketPlace],
-    getTicketPlaceServices :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Data.Time.Calendar.Day -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace) -> EulerHS.Types.EulerClient [API.Types.UI.TicketService.TicketServiceResp],
-    getTicketBookingDetails :: Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> EulerHS.Types.EulerClient API.Types.UI.TicketService.TicketBookingDetails,
-    getTicketsDashboardBookingStatus :: Kernel.Prelude.Text -> Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> EulerHS.Types.EulerClient Domain.Types.TicketBooking.BookingStatus,
-    getAllTicketBookings :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Domain.Types.TicketBooking.BookingStatus -> EulerHS.Types.EulerClient [API.Types.UI.TicketService.TicketBookingAPIEntityV2],
-    postTicketBookingCashCollect :: Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postTicketPlacesDirectBook :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.TicketService.DirectTicketBookingReq -> EulerHS.Types.EulerClient API.Types.UI.TicketService.DirectTicketBookingResp,
-    getTicketPlaceBookings :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Domain.Types.TicketBooking.BookingStatus -> EulerHS.Types.EulerClient API.Types.UI.TicketService.TicketPlaceBookingList
-  }
-
-mkTicketsAPIs :: (Client EulerHS.Types.EulerClient API -> TicketsAPIs)
-mkTicketsAPIs ticketsClient = (TicketsAPIs {..})
-  where
-    postTicketsVerify :<|> postTicketsServices :<|> getTicketsPlaces :<|> postTicketsUpdate :<|> postTicketsBookingsCancel :<|> postTicketsServiceCancel :<|> getTicketsBookingDetails :<|> postTicketsTicketdashboardRegister :<|> postTicketsTicketdashboardLoginAuth :<|> postTicketsTicketdashboardLoginVerify :<|> getTicketsTicketdashboardAgreement :<|> getTicketsTicketdashboardUserInfo :<|> getTicketsTicketdashboardFile :<|> postTicketsTicketdashboardSendverifyotp :<|> getTicketsTicketdashboardTicketplaceInfo :<|> postTicketsTicketdashboardTicketplaceUpdate :<|> getTicketsTicketdashboardTicketplaces :<|> getTicketsTicketdashboardTicketplaceSubPlaces :<|> postTicketsTicketdashboardTicketplaceUpdateSubPlaces :<|> getTicketFleetVehicles :<|> getTicketFleetVehiclesV2 :<|> postTicketBookingsVerifyV2 :<|> postTicketPlacesBook :<|> getTicketPlaces :<|> getTicketPlaceServices :<|> getTicketBookingDetails :<|> getTicketsDashboardBookingStatus :<|> getAllTicketBookings :<|> postTicketBookingCashCollect :<|> postTicketPlacesDirectBook :<|> getTicketPlaceBookings = ticketsClient
+  "ticket" :> "places" :> Capture "placeId" (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace) :> "bookings" :> "list"
+    :> QueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> QueryParam "offset" Kernel.Prelude.Int
+    :> MandatoryQueryParam
+         "status"
+         Domain.Types.TicketBooking.BookingStatus
+    :> Get
+         '[JSON]
+         API.Types.UI.TicketService.TicketPlaceBookingList
 
 data TicketsUserActionType
   = POST_TICKETS_VERIFY
