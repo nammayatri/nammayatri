@@ -69,39 +69,41 @@ findByMerchantOpCityIdMessageKeyLanguageWithInMemcache moid messageKey language 
   IM.withInMemCache ["Translations", moid.getId, messageKey, show language] 3600 $ do
     findByMerchantOpCityIdMessageKeyLanguage moid messageKey language
 
--- | The text of a code-owned key in the reader's language; when no name has a row in that language,
--- its English text read the same way, so a city's English wins over the shared English.
+-- | The text of a code-owned key in the reader's language, else its English text.
 findTextByKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> RiderTranslationKey -> m (Maybe Text)
-findTextByKey cityId language key =
-  findTextByKeyInLanguage cityId language key
-    |<|>| (if language == Lang.ENGLISH then pure Nothing else findTextByKeyInLanguage cityId Lang.ENGLISH key)
+findTextByKey cityId language key = uncurry (<|>) <$> findKeyedTexts cityId language key
 
--- | The text of a code-owned key in one language only: the key's own name, then its legacy name,
--- each through config pilot as the city's row, then the shared one (see
--- "Storage.ConfigPilot.Config.Translation").
-findTextByKeyInLanguage :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> RiderTranslationKey -> m (Maybe Text)
-findTextByKeyInLanguage cityId language key = go (lookupNames key)
+-- | The texts of a code-owned key: the one in the reader's language, and the English one met on
+-- the way to it. The key's own name, then its legacy name, which is only read when the own name
+-- has no row in the reader's language. Each name is read once through config pilot, as the
+-- city's row, then the shared one (see "Storage.ConfigPilot.Config.Translation"), which answers
+-- with the English row when the language has none.
+findKeyedTexts :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> RiderTranslationKey -> m (Maybe Text, Maybe Text)
+findKeyedTexts cityId language key = go (lookupNames key) Nothing
   where
-    go [] = pure Nothing
-    go (name : rest) = do
-      mbRow <- findByUntypedKey cityId language name
+    go [] english = pure (Nothing, english)
+    go (name : rest) english = do
+      mbRow <- byName name
       case mbRow of
-        Just row | row.language == language -> pure (Just row.message)
-        _ -> go rest
+        Just row | row.language == language -> pure (Just row.message, english)
+        _ -> go rest (english <|> ((.message) <$> mbRow))
+    byName name =
+      getConfig
+        (TranslationDimensions {merchantOperatingCityId = Just cityId.getId, messageKey = name, language = Just language})
+        (Just (inLanguage name |<|>| (if language == Lang.ENGLISH then pure Nothing else inTable name Lang.ENGLISH)))
+    -- Without config pilot the table is read. It answers a missing language with the shared English
+    -- row, which is left to the English read, so that the city's English row comes first there.
+    inLanguage name = (>>= \row -> if row.language == language then Just row else Nothing) <$> inTable name language
+    inTable = findByMerchantOpCityIdMessageKeyLanguageWithInMemcache cityId
 
 -- | A text ops may have translated under the English text itself (tier names): the
 -- keyed row in the reader's language, then the row stored under the text, then the keyed English
 -- row, else the text.
 findTextByKeyOrUntypedKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> RiderTranslationKey -> Text -> m Text
 findTextByKeyOrUntypedKey cityId language key text =
-  findTextByKeyInLanguage cityId language key >>= \case
-    Just keyed -> pure keyed
-    Nothing ->
-      findByUntypedKey cityId language text >>= \case
-        Just row -> pure row.message
-        Nothing
-          | language == Lang.ENGLISH -> pure text
-          | otherwise -> fromMaybe text <$> findTextByKeyInLanguage cityId Lang.ENGLISH key
+  findKeyedTexts cityId language key >>= \case
+    (Just keyed, _) -> pure keyed
+    (Nothing, keyedEnglish) -> maybe (fromMaybe text keyedEnglish) (.message) <$> findByUntypedKey cityId language text
 
 -- | 'findTextByKey' in the reader's language (English when unset), else the code's own English text.
 findTextByKeyWithFallback :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Maybe Lang.Language -> RiderTranslationKey -> Text -> m Text
