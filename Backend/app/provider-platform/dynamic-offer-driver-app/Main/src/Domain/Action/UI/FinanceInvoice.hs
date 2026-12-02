@@ -132,7 +132,7 @@ getSubscriptionInvoices (mbDriverId, _, _) mbFrom mbInvoiceType mbLimit mbOffset
             cgstAmount = (.cgstAmount) <$> mbTaxTxn,
             igstAmount = (.igstAmount) <$> mbTaxTxn,
             totalGstAmount = (.totalGstAmount) <$> mbTaxTxn,
-            paymentMethod = mbPaymentMethod,
+            paymentMethod = mbPaymentMethod <|> invoice.paymentMode,
             issuedToName = invoice.issuedToName,
             issuedToAddress = invoice.issuedToAddress,
             issuedByName = invoice.issuedByName,
