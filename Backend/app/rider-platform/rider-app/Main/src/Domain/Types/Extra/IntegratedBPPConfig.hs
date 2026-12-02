@@ -1,5 +1,4 @@
 {-# LANGUAGE ApplicativeDo #-}
-{-# LANGUAGE DerivingStrategies #-}
 
 module Domain.Types.Extra.IntegratedBPPConfig where
 

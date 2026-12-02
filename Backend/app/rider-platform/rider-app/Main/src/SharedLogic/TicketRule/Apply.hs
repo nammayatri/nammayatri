@@ -1,7 +1,3 @@
-{-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE TypeFamilies #-}
-
 module SharedLogic.TicketRule.Apply where
 
 import qualified API.Types.Dashboard.AppManagement.TicketDashboard as TD

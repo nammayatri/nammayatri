@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module API.Action.UI.TicketKapture
   ( API,
     handler,

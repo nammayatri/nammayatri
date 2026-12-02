@@ -1,5 +1,3 @@
-{-# LANGUAGE TypeApplications #-}
-
 -- | Reads of gps-processor's route hash (`route:{routeCode}`, one field per plate) in the LTS Redis: the only place that knows its layout.
 module SharedLogic.SharedCab.Lts
   ( CabTrack (..),

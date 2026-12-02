@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module SharedLogic.Allocator.Jobs.Subscription.ExpireSubscriptionPurchase
   ( expireSubscriptionPurchase,
   )

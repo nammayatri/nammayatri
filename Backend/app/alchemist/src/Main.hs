@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module Main where
 
 import Data.List (dropWhileEnd, isInfixOf, isSuffixOf, sort)

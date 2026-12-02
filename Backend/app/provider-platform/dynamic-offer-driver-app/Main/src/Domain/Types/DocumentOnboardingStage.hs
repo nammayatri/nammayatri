@@ -1,5 +1,3 @@
-{-# LANGUAGE TemplateHaskell #-}
-
 module Domain.Types.DocumentOnboardingStage where
 
 import Data.Aeson (Value (Null), object, withObject, (.:), (.=))

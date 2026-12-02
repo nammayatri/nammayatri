@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.StclMembershipExtra where
 
 import qualified Domain.Types.StclMembership as Domain

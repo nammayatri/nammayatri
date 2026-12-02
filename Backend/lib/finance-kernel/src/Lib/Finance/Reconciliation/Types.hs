@@ -10,7 +10,6 @@
   (reconciliation_domain, reconciliation_data_source) must stay in lockstep
   with the Domain and DataSource constructors below.
 -}
-{-# LANGUAGE TemplateHaskell #-}
 
 module Lib.Finance.Reconciliation.Types
   ( -- * Recipe identity

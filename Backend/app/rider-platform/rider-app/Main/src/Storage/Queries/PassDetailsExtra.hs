@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.PassDetailsExtra where
 
 import qualified Domain.Types.PassDetails as DPassDetails

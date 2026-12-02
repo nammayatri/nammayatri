@@ -1,5 +1,3 @@
-{-# LANGUAGE DeriveGeneric #-}
-
 module Domain.Types.MerchantOnboarding.Handler where
 
 import Data.Aeson (Value)

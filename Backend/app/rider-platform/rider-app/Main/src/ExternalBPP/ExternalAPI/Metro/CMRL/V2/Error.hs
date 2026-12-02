@@ -1,5 +1,3 @@
-{-# LANGUAGE TemplateHaskell #-}
-
 module ExternalBPP.ExternalAPI.Metro.CMRL.V2.Error where
 
 import Kernel.Prelude

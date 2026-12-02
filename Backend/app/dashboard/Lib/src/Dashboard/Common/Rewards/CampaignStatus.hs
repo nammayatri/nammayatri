@@ -1,5 +1,3 @@
-{-# LANGUAGE DerivingStrategies #-}
-
 module Dashboard.Common.Rewards.CampaignStatus
   ( CampaignStatus (..),
   )

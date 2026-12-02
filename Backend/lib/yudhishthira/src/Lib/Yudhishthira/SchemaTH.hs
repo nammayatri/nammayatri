@@ -1,6 +1,3 @@
-{-# LANGUAGE TemplateHaskell #-}
-{-# LANGUAGE TypeApplications #-}
-
 module Lib.Yudhishthira.SchemaTH (genToSchema) where
 
 import qualified Data.HashMap.Strict as HashMap

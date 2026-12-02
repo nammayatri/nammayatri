@@ -1,6 +1,3 @@
-{-# LANGUAGE DerivingStrategies #-}
-{-# LANGUAGE TemplateHaskell #-}
-
 module Domain.Types.EventManagement where
 
 import Data.Aeson

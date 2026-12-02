@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.OpenMeterRideExtra where
 
 import qualified Domain.Types.MerchantOperatingCity as DMOC

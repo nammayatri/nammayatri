@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.CommunicationDeliveryExtra where
 
 import Data.Time (Day, UTCTime (..), addDays)

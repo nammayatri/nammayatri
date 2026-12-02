@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module API.UI.ParkingBooking
   ( API,
     handler,

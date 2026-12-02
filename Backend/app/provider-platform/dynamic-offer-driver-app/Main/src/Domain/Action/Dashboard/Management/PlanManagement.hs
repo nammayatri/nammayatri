@@ -1,5 +1,3 @@
-{-# LANGUAGE DeriveGeneric #-}
-
 module Domain.Action.Dashboard.Management.PlanManagement
   ( postPlanManagementCreate,
     postPlanManagementDeletePlan,

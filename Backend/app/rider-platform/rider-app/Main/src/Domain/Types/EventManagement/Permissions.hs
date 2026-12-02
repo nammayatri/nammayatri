@@ -1,6 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE RankNTypes #-}
-
 module Domain.Types.EventManagement.Permissions where
 
 import Control.Lens

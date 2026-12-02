@@ -1,5 +1,3 @@
-{-# LANGUAGE DeriveAnyClass #-}
-
 module Domain.Types.Extra.AssetRelease where
 
 import Data.Aeson

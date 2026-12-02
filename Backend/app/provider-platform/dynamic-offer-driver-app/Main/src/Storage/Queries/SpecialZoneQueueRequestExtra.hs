@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.SpecialZoneQueueRequestExtra where
 
 import qualified Domain.Types.Person

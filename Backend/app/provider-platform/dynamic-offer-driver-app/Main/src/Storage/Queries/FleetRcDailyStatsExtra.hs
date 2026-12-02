@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.FleetRcDailyStatsExtra where
 
 import Data.Time.Calendar (Day)

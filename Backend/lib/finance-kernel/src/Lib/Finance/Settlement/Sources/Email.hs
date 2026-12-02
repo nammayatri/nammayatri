@@ -1,5 +1,3 @@
-{-# LANGUAGE PackageImports #-}
-
 module Lib.Finance.Settlement.Sources.Email
   ( fetchSettlementFile,
     fetchSettlementFileWithPlainPassword,

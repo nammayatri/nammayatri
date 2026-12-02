@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.CancellationDuesDetailsExtra where
 
 import qualified Domain.Types.CancellationDuesDetails as DCDD

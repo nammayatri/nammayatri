@@ -1,5 +1,3 @@
-{-# LANGUAGE StandaloneDeriving #-}
-
 module IssueManagement.Storage.Beam.Issue.IGMConfig where
 
 import qualified Database.Beam as B

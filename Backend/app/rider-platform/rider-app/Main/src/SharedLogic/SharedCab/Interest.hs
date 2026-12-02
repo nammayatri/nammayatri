@@ -1,5 +1,3 @@
-{-# LANGUAGE ScopedTypeVariables #-}
-
 -- | Riders who opened the cab view at a stand count as waiting on the routes through it for a while, booked or not. Only the person id and
 -- the time are kept; what leaves the rider app is the count.
 module SharedLogic.SharedCab.Interest

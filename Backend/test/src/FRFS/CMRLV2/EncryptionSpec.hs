@@ -1,6 +1,3 @@
-{-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module FRFS.CMRLV2.EncryptionSpec
   ( testEncryptMockPayload,
     testEncryptGetFarePayload,

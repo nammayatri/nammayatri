@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.BBPSExtra where
 
 import Domain.Types.BBPS

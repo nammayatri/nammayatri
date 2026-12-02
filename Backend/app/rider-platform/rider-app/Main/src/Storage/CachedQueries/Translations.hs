@@ -1,6 +1,3 @@
-{-# OPTIONS_GHC -Wno-dodgy-exports #-}
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.CachedQueries.Translations (findTextByKey, findTextByKeyWithFallback, findTextByKeyOrOpsText, findByOpsKey, findByOpsKeyInTable, findTranslatedText, findOptionalTranslatedText, findTranslatedTextOrOpsText, findTranslatedTextByOpsKey, clearCache) where
 
 import Control.Applicative ((<|>))

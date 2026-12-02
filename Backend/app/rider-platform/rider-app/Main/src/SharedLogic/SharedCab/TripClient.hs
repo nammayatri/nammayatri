@@ -1,5 +1,3 @@
-{-# LANGUAGE TypeApplications #-}
-
 -- | rider-app -> driver-app for a shared cab's run (vehicle_trip), which driver-app owns: the plate's ACTIVE trip, to rebuild a session
 -- lost from Redis, and the end of a run rider-app closes itself.
 module SharedLogic.SharedCab.TripClient

@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE OverloadedStrings #-}
 
 -- | The rider home-screen live reward card (GET /rewards/live), as pure
 -- steps so the selection is unit testable without a DB, like

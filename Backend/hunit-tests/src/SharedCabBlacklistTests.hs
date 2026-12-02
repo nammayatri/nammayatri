@@ -1,5 +1,3 @@
-{-# LANGUAGE PackageImports #-}
-
 module SharedCabBlacklistTests (tests) where
 
 import "beckn-spec" BecknV2.FRFS.Enums (ServiceTierType (..))
