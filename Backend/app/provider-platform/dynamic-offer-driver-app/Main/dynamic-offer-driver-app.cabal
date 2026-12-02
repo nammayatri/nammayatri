@@ -485,6 +485,7 @@ library
       Domain.Action.UI.Ride.CollectPayment
       Domain.Action.UI.Ride.Common
       Domain.Action.UI.Ride.EndRide
+      Domain.Action.UI.Ride.EndRide.DrivenSoFar
       Domain.Action.UI.Ride.EndRide.Internal
       Domain.Action.UI.Ride.EndRide.RecomputeDecision
       Domain.Action.UI.Ride.EndRide.TollDecision

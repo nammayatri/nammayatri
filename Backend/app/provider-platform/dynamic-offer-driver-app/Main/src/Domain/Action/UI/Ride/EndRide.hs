@@ -49,6 +49,7 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import qualified Domain.Action.Internal.ViolationDetection as VID
 import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
 import qualified Domain.Action.UI.Ride.Common as DUIRideCommon
+import qualified Domain.Action.UI.Ride.EndRide.DrivenSoFar as DrivenSoFar
 import qualified Domain.Action.UI.Ride.EndRide.Internal as RideEndInt
 import qualified Domain.Action.UI.Ride.EndRide.RecomputeDecision as RD
 import qualified Domain.Action.UI.Ride.EndRide.TollDecision as TD
@@ -208,7 +209,9 @@ data ServiceHandle m = ServiceHandle
     getRouteAndDistanceBetweenPoints :: Maybe Text -> LatLong -> LatLong -> [LatLong] -> Meters -> m ([LatLong], Meters),
     findPaymentMethodByIdAndMerchantId :: Id DMPM.MerchantPaymentMethod -> Id DMOC.MerchantOperatingCity -> m (Maybe DMPM.MerchantPaymentMethod),
     uiDistanceCalculation :: Id DRide.Ride -> Maybe Int -> Maybe Int -> m (),
-    getCongestionChargeOnEndRide :: Seconds -> Maybe LatLong -> Maybe Text -> Maybe Text -> DVST.ServiceTierType -> Maybe Meters -> Maybe Seconds -> Maybe Double -> Maybe FarePolicy.DropQARConfig -> Maybe Text -> Maybe Int -> Id DMOC.MerchantOperatingCity -> Maybe Seconds -> Maybe Seconds -> Maybe DTC.TripCategory -> Maybe Text -> Maybe SL.Area -> m (Maybe FarePolicy.CongestionChargeDetailsModel)
+    getCongestionChargeOnEndRide :: Seconds -> Maybe LatLong -> Maybe Text -> Maybe Text -> DVST.ServiceTierType -> Maybe Meters -> Maybe Seconds -> Maybe Double -> Maybe FarePolicy.DropQARConfig -> Maybe Text -> Maybe Int -> Id DMOC.MerchantOperatingCity -> Maybe Seconds -> Maybe Seconds -> Maybe DTC.TripCategory -> Maybe Text -> Maybe SL.Area -> m (Maybe FarePolicy.CongestionChargeDetailsModel),
+    -- | A gap between consecutive GPS points this long means points were lost (the snap-to-road rectification threshold).
+    droppedPointsThreshold :: HighPrecMeters
   }
 
 buildEndRideHandle ::
@@ -225,6 +228,7 @@ buildEndRideHandle ::
   m (ServiceHandle m)
 buildEndRideHandle merchantId merchantOpCityId rideId allowSnapshotVehicleFallback = do
   defaultRideInterpolationHandler <- LocUpd.buildRideInterpolationHandler merchantId merchantOpCityId rideId True Nothing
+  droppedPointsThreshold <- asks (.droppedPointsThreshold)
   return $
     ServiceHandle
       { findBookingById = QRB.findById,
@@ -251,7 +255,8 @@ buildEndRideHandle merchantId merchantOpCityId rideId allowSnapshotVehicleFallba
           -- the json-logic rule version for this recompute
           -- trailing Nothing: the engine flag only affects initial pricing;
           -- this recompute path replays the pin or the json-logic version
-          FarePolicy.getCongestionChargeMultiplierFromModel' Nothing mbDropQARConfig timeDiff mbFromLoc mbFromGeohash mbToGeohash svcTier Nothing mbDist mbDur (Just True) mbRadius mbSpecialLoc mbDpVersion mocId mbEstDur mbActDur mbTripCategory mbTxnId mbArea Nothing
+          FarePolicy.getCongestionChargeMultiplierFromModel' Nothing mbDropQARConfig timeDiff mbFromLoc mbFromGeohash mbToGeohash svcTier Nothing mbDist mbDur (Just True) mbRadius mbSpecialLoc mbDpVersion mocId mbEstDur mbActDur mbTripCategory mbTxnId mbArea Nothing,
+        droppedPointsThreshold
       }
 
 -- Helper function to get driver number from Person record
@@ -777,7 +782,7 @@ computeTrackedDistanceFare mode handle@ServiceHandle {..} booking updRide tripEn
   mbDrivenSoFar <-
     if mode == PreviewMode && endRideWouldSnapGps && not distanceCalculationFailedSoFar
       then do
-        drivenSoFar <- estimateDistanceDrivenSoFar booking updRide
+        drivenSoFar <- estimateDistanceDrivenSoFar droppedPointsThreshold booking updRide tripEndPoint
         logInfo $ "Collect payment: distance driven so far " <> show drivenSoFar.distance <> " (snapped " <> show updRide.traveledDistance <> ", gps points " <> show drivenSoFar.hasGpsPoints <> "), ride " <> rideId.getId
         pure (Just drivenSoFar)
       else pure Nothing
@@ -931,28 +936,16 @@ data RideFarePreview = RideFarePreview
     tollPendingConfirmation :: Bool
   }
 
--- | Collect-payment preview: distance driven so far, as end ride would measure it when it snaps
--- the GPS points, without calling snap-to-road. Batches already snapped mid-ride (deviated rides)
--- are in ride.traveledDistance; the points still buffered for the next batch are added as a path
--- from the last snapped point (or the trip start when nothing has been snapped). The points arrive
--- every few seconds, so the straight-line path stays close to the road distance.
-data DrivenSoFar = DrivenSoFar
-  { distance :: HighPrecMeters,
-    -- | False when no GPS point has arrived since the trip start: end ride's final snap would fail.
-    hasGpsPoints :: Bool
-  }
-
-estimateDistanceDrivenSoFar :: (CacheFlow m r) => SRB.Booking -> DRide.Ride -> m DrivenSoFar
-estimateDistanceDrivenSoFar booking ride = do
+-- | Collect-payment preview: distance driven so far, up to the driver's current location (see
+-- 'DrivenSoFar.drivenSoFarFromPoints'). Reads the buffered points and the last snapped point.
+estimateDistanceDrivenSoFar :: (CacheFlow m r) => HighPrecMeters -> SRB.Booking -> DRide.Ride -> LatLong -> m DrivenSoFar.DrivenSoFar
+estimateDistanceDrivenSoFar droppedPointsThreshold booking ride currentPoint = do
   bufferedPoints <- LocUpdInternal.getAllWaypointsImplementation ride.driverId
   mbSnapState :: Maybe LocUpdInternal.SnapToRoadState <- Redis.safeGet (LocUpdInternal.onRideSnapToRoadStateKey ride.driverId)
   let lastSnappedPoint = mbSnapState >>= (.distanceCalcReferencePoint)
       tripStart = ride.tripStartPos <|> Just (getCoordinates booking.fromLocation)
       startPoint = lastSnappedPoint <|> (if ride.traveledDistance > 0 then Nothing else tripStart)
-      path = maybeToList startPoint <> bufferedPoints
-      bufferedPathLength = sum (zipWith distanceBetweenInMeters path (drop 1 path))
-  -- Two points make the shortest path end ride can snap; anything less fails there.
-  pure DrivenSoFar {distance = ride.traveledDistance + bufferedPathLength, hasGpsPoints = ride.traveledDistance > 0 || length bufferedPoints >= 2}
+  pure $ DrivenSoFar.drivenSoFarFromPoints droppedPointsThreshold ride.traveledDistance startPoint bufferedPoints currentPoint
 
 -- | Collect-payment preview: runs the end-ride fare computation on the ride as it stands, in
 -- 'PreviewMode'. Read-only: it does not end the ride on the location tracking service, does not
