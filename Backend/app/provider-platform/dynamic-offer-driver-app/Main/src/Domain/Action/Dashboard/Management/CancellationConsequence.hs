@@ -140,8 +140,6 @@ buildRow merchantId merchantOpCityId rowId apiRow = do
     fromMaybeM (InvalidRequest $ "Invalid tripCategory: " <> tc) (readMaybe (Text.unpack tc) :: Maybe DTC.TripCategory)
   scheduledAcceptanceMode <- forM apiRow.scheduledAcceptanceMode $ \sam ->
     fromMaybeM (InvalidRequest $ "Invalid scheduledAcceptanceMode: " <> sam) (readMaybe (Text.unpack sam) :: Maybe DRide.ScheduledAcceptanceMode)
-  vehicleServiceTier <- forM apiRow.vehicleServiceTier $ \st ->
-    fromMaybeM (InvalidRequest $ "Invalid vehicleServiceTier: " <> st) (readMaybe (Text.unpack st) :: Maybe DTC.ServiceTierType)
   area <- forM apiRow.area $ \a ->
     fromMaybeM (InvalidRequest $ "Invalid area: " <> a) (readMaybe (Text.unpack a) :: Maybe SL.Area)
   collectionMode <- forM apiRow.collectionMode $ \cm ->
@@ -184,7 +182,8 @@ buildRow merchantId merchantOpCityId rowId apiRow = do
         tripCategory = tripCategory,
         scheduledAcceptanceMode = scheduledAcceptanceMode,
         isAutoAccepted = apiRow.isAutoAccepted,
-        vehicleServiceTier = vehicleServiceTier,
+        vehicleServiceTier = apiRow.vehicleServiceTier,
+        cohortJourneyMappingId = ID.cast <$> apiRow.cohortJourneyMappingId,
         area = area,
         paymentInstrument = paymentInstrument,
         minDriverRating = apiRow.minDriverRating,
@@ -232,6 +231,7 @@ validateRow merchantOpCityId mbSelfId row =
         && a.scheduledAcceptanceMode == b.scheduledAcceptanceMode
         && a.isAutoAccepted == b.isAutoAccepted
         && a.vehicleServiceTier == b.vehicleServiceTier
+        && a.cohortJourneyMappingId == b.cohortJourneyMappingId
         && a.area == b.area
         && a.paymentInstrument == b.paymentInstrument
     ambiguousTimeBounds a b =
@@ -342,7 +342,8 @@ toListItem row =
             tripCategory = show <$> row.tripCategory,
             scheduledAcceptanceMode = show <$> row.scheduledAcceptanceMode,
             isAutoAccepted = row.isAutoAccepted,
-            vehicleServiceTier = show <$> row.vehicleServiceTier,
+            vehicleServiceTier = row.vehicleServiceTier,
+            cohortJourneyMappingId = ID.cast <$> row.cohortJourneyMappingId,
             area = show <$> row.area,
             paymentInstrument = show <$> row.paymentInstrument,
             minDriverRating = row.minDriverRating,

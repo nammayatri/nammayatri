@@ -46,6 +46,7 @@ import qualified Kernel.Types.SystemConfigs as KTSC
 import qualified Kernel.Types.TimeBound as TB
 import Kernel.Utils.Common
 import qualified Lib.DriverCoins.Types as DCT2
+import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Sequelize as Se
 import qualified SharedLogic.CancellationFault as CancellationFault
@@ -63,6 +64,7 @@ data ConsequenceInput = ConsequenceInput
     scheduledAcceptanceMode :: Maybe DRide.ScheduledAcceptanceMode,
     isAutoAccepted :: Maybe Bool,
     vehicleServiceTier :: DTC.ServiceTierType,
+    driverCohortJourneyMappingIds :: [Id DCJM.CohortJourneyMapping],
     area :: Maybe SL.Area,
     paymentInstrument :: Maybe DMPM.PaymentInstrument,
     isDashboardBooking :: Bool,
@@ -75,9 +77,11 @@ data ConsequenceInput = ConsequenceInput
   }
   deriving (Generic, Show)
 
-resolveConsequence :: (CacheFlow m r, EsqDBFlow m r) => ConsequenceInput -> m (Maybe DCCM.CancellationConsequenceMatrix)
-resolveConsequence input = do
-  rows <- CQCCM.findAllByMerchantOpCityId input.merchantOperatingCityId
+-- | Resolve against an already-loaded matrix row set. The cancel path fetches the city's
+-- rows once (one cached read) and reuses that same list for both the cohort-gate check
+-- (cityRowsHaveCohort) and resolution, instead of fetching twice.
+resolveConsequenceFromRows :: (CacheFlow m r, EsqDBFlow m r) => [DCCM.CancellationConsequenceMatrix] -> ConsequenceInput -> m (Maybe DCCM.CancellationConsequenceMatrix)
+resolveConsequenceFromRows rows input = do
   let eventVerdict = input.faultVerdict <&> \v -> show v.atFault
       eventRule = (.rule) <$> input.faultVerdict
       matches row =
@@ -89,6 +93,7 @@ resolveConsequence input = do
           && dimMatches row.scheduledAcceptanceMode input.scheduledAcceptanceMode
           && dimMatches row.isAutoAccepted input.isAutoAccepted
           && dimMatches row.vehicleServiceTier (Just input.vehicleServiceTier)
+          && cohortMatches row.cohortJourneyMappingId input.driverCohortJourneyMappingIds
           && dimMatches row.area input.area
           && dimMatches row.paymentInstrument input.paymentInstrument
           && ratingBandMatches row input.driverRating
@@ -112,6 +117,10 @@ dimMatches Nothing _ = True
 dimMatches (Just rowVal) (Just eventVal) = rowVal == eventVal
 dimMatches (Just _) Nothing = False
 
+cohortMatches :: Maybe (Id DCJM.CohortJourneyMapping) -> [Id DCJM.CohortJourneyMapping] -> Bool
+cohortMatches Nothing _ = True
+cohortMatches (Just cjmId) driverCjmIds = cjmId `elem` driverCjmIds
+
 -- No band (both bounds null) = wildcard. min is INCLUSIVE, max is EXCLUSIVE, so
 -- adjacent bands ("< 4.5" / ">= 4.5") tile the rating scale without overlap. An
 -- unrated driver does NOT match a row with a band (absent event value vs set dimension).
@@ -130,13 +139,14 @@ timeBoundMatches :: DCCM.CancellationConsequenceMatrix -> UTCTime -> Bool
 timeBoundMatches row localTime =
   row.timeBounds == TB.Unbounded || not (null (TB.findBoundedDomain [row] localTime))
 
--- fixed precedence: faultRule > faultVerdict > cancelledBy > tripCategory
--- > scheduledAcceptanceMode > isAutoAccepted > vehicleServiceTier > area/paymentInstrument
--- > driverRating band > timeBounds. Rating band and time are least significant: they override an
+-- fixed precedence: cohortJourneyMappingId > faultRule > faultVerdict > cancelledBy
+-- > tripCategory > scheduledAcceptanceMode > isAutoAccepted > vehicleServiceTier
+-- > area/paymentInstrument > driverRating band > timeBounds. Rating band and time are least significant: they override an
 -- otherwise-identical row, never trump a more specific dimension match.
-specificity :: DCCM.CancellationConsequenceMatrix -> (Bool, Bool, Bool, Bool, Bool, Bool, Bool, Int, Bool, Bool)
+specificity :: DCCM.CancellationConsequenceMatrix -> (Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Int, Bool, Bool)
 specificity row =
-  ( isJust row.faultRule,
+  ( isJust row.cohortJourneyMappingId,
+    isJust row.faultRule,
     isJust row.faultVerdict,
     isJust row.cancelledBy,
     isJust row.tripCategory,
@@ -155,8 +165,8 @@ specificity row =
 -- scheduledRideOpenToAllThresholdMinutes also feeds effectiveAcceptanceMode. driverId is
 -- the ride's assigned driver — their DriverStats.rating feeds the rating-band dimension
 -- (missing stats/rating just means band rows don't match; never an error).
-buildConsequenceInputFromBooking :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => SRB.Booking -> DRide.Ride -> Maybe CancellationFault.FaultVerdict -> DCT2.CancellationType -> DTransporterConfig.TransporterConfig -> Id DP.Person -> m ConsequenceInput
-buildConsequenceInputFromBooking booking ride mbFaultVerdict cancelledBy transporterConfig driverId = do
+buildConsequenceInputFromBooking :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => SRB.Booking -> DRide.Ride -> Maybe CancellationFault.FaultVerdict -> DCT2.CancellationType -> DTransporterConfig.TransporterConfig -> Id DP.Person -> [Id DCJM.CohortJourneyMapping] -> m ConsequenceInput
+buildConsequenceInputFromBooking booking ride mbFaultVerdict cancelledBy transporterConfig driverId driverCohortJourneyMappingIds = do
   mbPaymentMethod <- forM booking.paymentMethodId $ \pmId ->
     CQMPM.findByIdAndMerchantOpCityId pmId booking.merchantOperatingCityId
       >>= fromMaybeM (MerchantPaymentMethodNotFound pmId.getId)
@@ -173,6 +183,7 @@ buildConsequenceInputFromBooking booking ride mbFaultVerdict cancelledBy transpo
         scheduledAcceptanceMode = CancellationSignals.effectiveAcceptanceMode booking ride transporterConfig,
         isAutoAccepted = booking.isAutoAccepted,
         vehicleServiceTier = booking.vehicleServiceTier,
+        driverCohortJourneyMappingIds = driverCohortJourneyMappingIds,
         area = booking.area,
         paymentInstrument = Just bookingPaymentInstrument,
         isDashboardBooking = booking.isDashboardRequest,
@@ -282,6 +293,17 @@ cityHasDriverCancelMoneyPenalty :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.Mer
 cityHasDriverCancelMoneyPenalty merchantOpCityId fareBasis = do
   rows <- CQCCM.findAllByMerchantOpCityId merchantOpCityId
   pure $ any (\r -> r.active && dimMatches r.cancelledBy (Just DCT2.CancellationByDriver) && maybe False (> 0) (driverMoneyDeduction r fareBasis)) rows
+
+-- | Does this city have ANY active matrix row keyed on a cohort? Used to short-circuit the
+-- per-driver incentive-journey assignment lookup on the cancel hot path: unless a
+-- cohort-targeted row exists, the driver's cohort ids can never change the resolution, so
+-- we skip the lookup entirely (the common case for merchants not using cohort rows). Reads
+-- the same Redis-cached row set resolveConsequence uses, so it adds no extra DB hit.
+-- | True when the city has any active cohort-targeted matrix row — the gate for doing the
+-- per-driver cohort lookup. Pure over an already-loaded row set so the cancel hot path can
+-- fetch the city's matrix rows once and reuse them (see resolveConsequenceFromRows).
+cityRowsHaveCohort :: [DCCM.CancellationConsequenceMatrix] -> Bool
+cityRowsHaveCohort = any (\r -> r.active && isJust r.cohortJourneyMappingId)
 
 -- | Driver money from the row (Nothing when the driver consequence is coins or absent).
 -- The matrix stores POSITIVE amounts with the direction in the constructor; downstream
