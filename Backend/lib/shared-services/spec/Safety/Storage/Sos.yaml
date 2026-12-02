@@ -90,6 +90,10 @@ Sos:
       kvFunction: updateOneWithKV
       params: [requesterId]
       where: id
+    updateTicketId:
+      kvFunction: updateOneWithKV
+      params: [ticketId]
+      where: id
     findByPersonId:
       kvFunction: findAllWithKV
       where: personId

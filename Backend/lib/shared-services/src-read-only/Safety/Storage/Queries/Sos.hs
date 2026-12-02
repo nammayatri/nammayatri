@@ -18,15 +18,16 @@ import qualified Safety.Storage.Beam.Sos as Beam
 import qualified Safety.Storage.BeamFlow
 import qualified Sequelize as Se
 
-create :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Safety.Domain.Types.Sos.Sos -> m ())
+create :: (Safety.Storage.BeamFlow.BeamFlow m r) => Safety.Domain.Types.Sos.Sos -> m ()
 create = createWithKV
 
-createMany :: (Safety.Storage.BeamFlow.BeamFlow m r) => ([Safety.Domain.Types.Sos.Sos] -> m ())
+createMany :: (Safety.Storage.BeamFlow.BeamFlow m r) => [Safety.Domain.Types.Sos.Sos] -> m ()
 createMany = traverse_ create
 
 findActiveByPersonId ::
   (Safety.Storage.BeamFlow.BeamFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Safety.Domain.Types.Common.Person -> [Safety.Domain.Types.Sos.SosStatus] -> m [Safety.Domain.Types.Sos.Sos])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Safety.Domain.Types.Common.Person -> ([Safety.Domain.Types.Sos.SosStatus] -> m [Safety.Domain.Types.Sos.Sos])))
 findActiveByPersonId limit offset personId status = do
   findAllWithOptionsKV
     [ Se.And
@@ -38,32 +39,34 @@ findActiveByPersonId limit offset personId status = do
     limit
     offset
 
-findAllByIds :: (Safety.Storage.BeamFlow.BeamFlow m r) => ([Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos] -> m [Safety.Domain.Types.Sos.Sos])
+findAllByIds :: (Safety.Storage.BeamFlow.BeamFlow m r) => [Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos] -> m [Safety.Domain.Types.Sos.Sos]
 findAllByIds id = do findAllWithKV [Se.Is Beam.id $ Se.In (Kernel.Types.Id.getId <$> id)]
 
-findByExternalReferenceId :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Safety.Domain.Types.Sos.Sos))
+findByExternalReferenceId :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Safety.Domain.Types.Sos.Sos)
 findByExternalReferenceId externalReferenceId = do findOneWithKV [Se.Is Beam.externalReferenceId $ Se.Eq externalReferenceId]
 
-findById :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m (Maybe Safety.Domain.Types.Sos.Sos))
+findById :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m (Maybe Safety.Domain.Types.Sos.Sos)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPersonId :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Safety.Domain.Types.Common.Person -> m [Safety.Domain.Types.Sos.Sos])
+findByPersonId :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Safety.Domain.Types.Common.Person -> m [Safety.Domain.Types.Sos.Sos]
 findByPersonId personId = do findAllWithKV [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]
 
 findByPersonIdAndStatus ::
   (Safety.Storage.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Safety.Domain.Types.Common.Person -> Safety.Domain.Types.Sos.SosStatus -> m (Maybe Safety.Domain.Types.Sos.Sos))
+  Kernel.Types.Id.Id Safety.Domain.Types.Common.Person ->
+  (Safety.Domain.Types.Sos.SosStatus -> m (Maybe Safety.Domain.Types.Sos.Sos))
 findByPersonIdAndStatus personId status = do findOneWithKV [Se.And [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId), Se.Is Beam.status $ Se.Eq status]]
 
-findByRideId :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Safety.Domain.Types.Common.Ride) -> m (Maybe Safety.Domain.Types.Sos.Sos))
+findByRideId :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe (Kernel.Types.Id.Id Safety.Domain.Types.Common.Ride) -> m (Maybe Safety.Domain.Types.Sos.Sos)
 findByRideId rideId = do findOneWithKV [Se.Is Beam.rideId $ Se.Eq (Kernel.Types.Id.getId <$> rideId)]
 
-findByTicketId :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Safety.Domain.Types.Sos.Sos))
+findByTicketId :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Safety.Domain.Types.Sos.Sos)
 findByTicketId ticketId = do findOneWithKV [Se.Is Beam.ticketId $ Se.Eq ticketId]
 
 findPendingNonRideSosByPersonId ::
   (Safety.Storage.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Safety.Domain.Types.Common.Person -> Safety.Domain.Types.Sos.SosStatus -> Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosEntityType -> m (Maybe Safety.Domain.Types.Sos.Sos))
+  Kernel.Types.Id.Id Safety.Domain.Types.Common.Person ->
+  (Safety.Domain.Types.Sos.SosStatus -> (Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosEntityType -> m (Maybe Safety.Domain.Types.Sos.Sos)))
 findPendingNonRideSosByPersonId personId status entityType = do
   findOneWithKV
     [ Se.And
@@ -73,17 +76,18 @@ findPendingNonRideSosByPersonId personId status entityType = do
         ]
     ]
 
-updateEntityType :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosEntityType -> Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
+updateEntityType :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosEntityType -> (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
 updateEntityType entityType id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.entityType entityType, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateExternalReferenceId :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
+updateExternalReferenceId :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
 updateExternalReferenceId externalReferenceId id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.externalReferenceId externalReferenceId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateExternalReferenceStatus ::
   (Safety.Storage.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ()))
 updateExternalReferenceStatus externalReferenceStatus externalStatusHistory id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -93,29 +97,32 @@ updateExternalReferenceStatus externalReferenceStatus externalStatusHistory id =
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateMediaFiles :: (Safety.Storage.BeamFlow.BeamFlow m r) => ([Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile] -> Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
+updateMediaFiles :: (Safety.Storage.BeamFlow.BeamFlow m r) => [Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile] -> (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
 updateMediaFiles mediaFiles id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.mediaFiles (Kernel.Prelude.Just (Kernel.Types.Id.getId <$> mediaFiles)), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateRequesterId :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
+updateRequesterId :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
 updateRequesterId requesterId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.requesterId requesterId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateState :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosState -> Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
+updateState :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosState -> (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
 updateState sosState id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.sosState sosState, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStatus :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Safety.Domain.Types.Sos.SosStatus -> Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
+updateStatus :: (Safety.Storage.BeamFlow.BeamFlow m r) => Safety.Domain.Types.Sos.SosStatus -> (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
 updateStatus status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateTrackingExpiresAt :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
+updateTicketId :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
+updateTicketId ticketId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.ticketId ticketId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
+updateTrackingExpiresAt :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m ())
 updateTrackingExpiresAt trackingExpiresAt id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.trackingExpiresAt trackingExpiresAt, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m (Maybe Safety.Domain.Types.Sos.Sos))
+findByPrimaryKey :: (Safety.Storage.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos -> m (Maybe Safety.Domain.Types.Sos.Sos)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Safety.Storage.BeamFlow.BeamFlow m r) => (Safety.Domain.Types.Sos.Sos -> m ())
+updateByPrimaryKey :: (Safety.Storage.BeamFlow.BeamFlow m r) => Safety.Domain.Types.Sos.Sos -> m ()
 updateByPrimaryKey (Safety.Domain.Types.Sos.Sos {..}) = do
   _now <- getCurrentTime
   updateWithKV

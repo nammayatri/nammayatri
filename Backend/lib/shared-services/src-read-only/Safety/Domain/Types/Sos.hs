@@ -36,13 +36,25 @@ data Sos = Sos
 
 data EmergencyContactId = EmergencyContactId Kernel.Prelude.Text deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data SosEntityType = Ride | NonRide deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data SosEntityType
+  = Ride
+  | NonRide
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data SosMockDrill = SosMockDrill {personId :: Kernel.Types.Id.Id Safety.Domain.Types.Common.Person, status :: Safety.Domain.Types.Sos.SosStatus} deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data SosState = LiveTracking | SosActive deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data SosState
+  = LiveTracking
+  | SosActive
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data SosStatus = Resolved | NotResolved | Pending | MockPending | MockResolved deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data SosStatus
+  = Resolved
+  | NotResolved
+  | Pending
+  | MockPending
+  | MockResolved
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data SosType
   = Police

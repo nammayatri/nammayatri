@@ -39,6 +39,7 @@ import Kernel.Utils.Dhall (FromDhall)
 import qualified Lib.Payment.Payout.StatusCheck as PSC
 import Lib.Scheduler
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified Safety.Domain.Types.Sos as SafetyDSos
 
 data RiderJobType
   = CheckPNAndSendSMS
@@ -48,6 +49,7 @@ data RiderJobType
   | CallPoliceApi
   | CheckExotelCallStatusAndNotifyBPP
   | SafetyCSAlert
+  | SosTicketRetry
   | ExecutePaymentIntent
   | ExecuteCashRideCashbackPayout
   | OtherJobTypes
@@ -101,6 +103,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SSafetyIVR jobData = AnyJobInfo <$> restoreJobInfo SSafetyIVR jobData
   restoreAnyJobInfo SCallPoliceApi jobData = AnyJobInfo <$> restoreJobInfo SCallPoliceApi jobData
   restoreAnyJobInfo SSafetyCSAlert jobData = AnyJobInfo <$> restoreJobInfo SSafetyCSAlert jobData
+  restoreAnyJobInfo SSosTicketRetry jobData = AnyJobInfo <$> restoreJobInfo SSosTicketRetry jobData
   restoreAnyJobInfo SCheckExotelCallStatusAndNotifyBPP jobData = AnyJobInfo <$> restoreJobInfo SCheckExotelCallStatusAndNotifyBPP jobData
   restoreAnyJobInfo SOtherJobTypes jobData = AnyJobInfo <$> restoreJobInfo SOtherJobTypes jobData
   restoreAnyJobInfo SMetroIncentivePayout jobData = AnyJobInfo <$> restoreJobInfo SMetroIncentivePayout jobData
@@ -308,6 +311,17 @@ data SafetyCSAlertJobData = SafetyCSAlertJobData
 instance JobInfoProcessor 'SafetyCSAlert
 
 type instance JobContent 'SafetyCSAlert = SafetyCSAlertJobData
+
+data SosTicketRetryJobData = SosTicketRetryJobData
+  { sosId :: Id SafetyDSos.Sos,
+    personId :: Id Person,
+    attempt :: Int
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'SosTicketRetry
+
+type instance JobContent 'SosTicketRetry = SosTicketRetryJobData
 
 data MetroIncentivePayoutJobData = MetroIncentivePayoutJobData
   { merchantId :: Id DM.Merchant,

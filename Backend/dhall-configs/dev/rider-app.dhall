@@ -299,6 +299,7 @@ let RiderJobType =
       | SafetyIVR
       | CallPoliceApi
       | SafetyCSAlert
+      | SosTicketRetry
       | CheckExotelCallStatusAndNotifyBPP
       | ExecutePaymentIntent
       | OtherJobTypes
@@ -358,6 +359,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.ExecutePaymentIntent, mapValue = True }
       , { mapKey = RiderJobType.CallPoliceApi, mapValue = False }
       , { mapKey = RiderJobType.SafetyCSAlert, mapValue = False }
+      , { mapKey = RiderJobType.SosTicketRetry, mapValue = True }
       , { mapKey = RiderJobType.CheckExotelCallStatusAndNotifyBPP
         , mapValue = False
         }

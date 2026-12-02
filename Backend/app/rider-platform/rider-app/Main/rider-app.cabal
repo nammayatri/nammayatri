@@ -714,6 +714,7 @@ library
       SharedLogic.Scheduler.Jobs.SharedCabDegradedSweep
       SharedLogic.Scheduler.Jobs.SharedCabSessionExpiry
       SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
+      SharedLogic.Scheduler.Jobs.SosTicketRetry
       SharedLogic.Scheduler.Jobs.UnblockCustomer
       SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
       SharedLogic.Scheduler.Jobs.UpdateCrisUtsData
@@ -769,6 +770,7 @@ library
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
       SharedLogic.SosLocationTracking
+      SharedLogic.SosTicket
       SharedLogic.SyncSearchDispatch
       SharedLogic.TicketRule.Apply
       SharedLogic.TicketRule.Core

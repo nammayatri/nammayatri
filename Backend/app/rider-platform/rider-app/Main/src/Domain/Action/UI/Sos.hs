@@ -79,7 +79,9 @@ import SharedLogic.PersonDefaultEmergencyNumber as SPDEN
 import qualified SharedLogic.Ride as SRide
 import SharedLogic.Scheduler.Jobs.CallPoliceApi
 import SharedLogic.Scheduler.Jobs.SafetyCSAlert as SIVR
+import SharedLogic.Scheduler.Jobs.SosTicketRetry
 import SharedLogic.SosLocationTracking as SOSLocation
+import SharedLogic.SosTicket
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.SchedulerJob ()
 import Storage.Beam.Sos ()
@@ -214,6 +216,28 @@ postSosCreate (mbPersonId, _merchantId) req = do
     Nothing -> pure Nothing
 
   (mbExternalReferenceId, mbTrigTicketId, mbSosId, mbSosServiceConfig, externalApiCalledStatus) <- dispatchSosTriggers req.triggerApiList existingExternalRef person riderConfig req personId mbRideFlowConfig
+  let notifyContactsAsync link rideEndTime newSosId =
+        fork "postSosCreate:notifyEmergencyContacts" $ do
+          buildSmsReq <-
+            MessageBuilder.buildSOSAlertMessage person.merchantOperatingCityId $
+              MessageBuilder.BuildSOSAlertMessageReq
+                { userName = SLP.getName person,
+                  rideLink = link,
+                  rideEndTime = T.pack . formatTime defaultTimeLocale "%e-%-m-%Y %-I:%M%P" <$> rideEndTime,
+                  isRideEnded = fromMaybe False req.isRideEnded
+                }
+          case req.rideId of
+            Just _ -> do
+              when (triggerShareRideAndNotifyContacts safetySettings) $ do
+                emergencyContacts <- DP.getDefaultEmergencyNumbers (personId, person.merchantId)
+                when (req.isRideEnded /= Just True) $ do
+                  void $ QPDEN.updateShareRideForAll (cast personId) True
+                  enableFollowRideInSos emergencyContacts.defaultEmergencyNumbers
+                let sosType = if req.isRideEnded == Just True then Notification.POST_RIDE_SOS_ALERT else Notification.SOS_TRIGGERED
+                when shouldNotifyContacts $ SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert sosType [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers Nothing
+            Nothing -> do
+              emergencyContacts <- DP.getDefaultEmergencyNumbers (personId, person.merchantId)
+              SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers (Just newSosId)
   (sosId, mbFinalTicketId, trackLink, mbRideEndTime) <- case (mbRideFlowConfig, mbSosId) of
     (Just (ride, riderConfig'), Just sId) -> do
       let trackLink' = buildSosTrackUrl riderConfig (Just ride.id.getId) sId
@@ -234,6 +258,9 @@ postSosCreate (mbPersonId, _merchantId) req = do
 
       whenJust req.customerLocation $ \location -> do
         SOSLocation.updateSosRiderLocation sosDetails.id location Nothing (Just trackingExpiresAt)
+      let finalTrackLink = buildSosTrackUrl riderConfig Nothing sosDetails.id
+      -- Alert the contacts now, so a slow or failing ticket call cannot delay them
+      notifyContactsAsync finalTrackLink Nothing sosDetails.id
       mbNonRideTicketId <-
         if riderConfig.enableSupportForSafety
           && ( case req.triggerApiList of
@@ -246,7 +273,6 @@ postSosCreate (mbPersonId, _merchantId) req = do
           else pure Nothing
       let finalTicketId = mbTrigTicketId <|> mbNonRideTicketId <|> sosDetails.ticketId
       whenJust finalTicketId $ \tId -> void $ SafetySos.updateSosTicketId sosDetails (Just tId)
-      let finalTrackLink = buildSosTrackUrl riderConfig Nothing sosDetails.id
       return (sosDetails.id, finalTicketId, finalTrackLink, Nothing)
   -- Register SOS entity with LTS, optionally bundling ERSS broadcaster config.
   do
@@ -285,27 +311,8 @@ postSosCreate (mbPersonId, _merchantId) req = do
       _ -> pure Nothing
     fork "ltsSosEntityUpsert" $
       LTS.entityUpsertForSos sosId.getId personId.getId person.merchantId.getId mbBroadcasterConfig
-  fork "postSosCreate:notifyEmergencyContacts" $ do
-    buildSmsReq <-
-      MessageBuilder.buildSOSAlertMessage person.merchantOperatingCityId $
-        MessageBuilder.BuildSOSAlertMessageReq
-          { userName = SLP.getName person,
-            rideLink = trackLink,
-            rideEndTime = T.pack . formatTime defaultTimeLocale "%e-%-m-%Y %-I:%M%P" <$> mbRideEndTime,
-            isRideEnded = fromMaybe False req.isRideEnded
-          }
-    case req.rideId of
-      Just _ -> do
-        when (triggerShareRideAndNotifyContacts safetySettings) $ do
-          emergencyContacts <- DP.getDefaultEmergencyNumbers (personId, person.merchantId)
-          when (req.isRideEnded /= Just True) $ do
-            void $ QPDEN.updateShareRideForAll (cast personId) True
-            enableFollowRideInSos emergencyContacts.defaultEmergencyNumbers
-          let sosType = if req.isRideEnded == Just True then Notification.POST_RIDE_SOS_ALERT else Notification.SOS_TRIGGERED
-          when shouldNotifyContacts $ SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert sosType [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers Nothing
-      Nothing -> do
-        emergencyContacts <- DP.getDefaultEmergencyNumbers (personId, person.merchantId)
-        SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers (Just sosId)
+  -- the non-ride branch above already alerted the contacts, before its ticket attempt
+  when (isJust mbRideFlowConfig && isJust mbSosId) $ notifyContactsAsync trackLink mbRideEndTime sosId
   return $
     SosRes
       { sosId = sosId,
@@ -403,32 +410,12 @@ createTicketForNewSos person ride riderConfig merchantId merchantOperatingCityId
               return (cast result.sosId, Just ticketResponse'.ticketId)
             Left _ -> return (cast result.sosId, Nothing)
 
+-- | One attempt to create the ticket; when it fails, schedule the retry job.
 createNonRideSupportTicket :: Text -> SafetyDSos.SosType -> Person.Person -> Id SafetyDSos.Sos -> DRC.RiderConfig -> Flow (Maybe Text)
 createNonRideSupportTicket logTag flow person sosId' riderConfig = do
-  logInfo $ logTag <> ": creating non-ride ticket for sosId=" <> sosId'.getId <> " personId=" <> person.id.getId
-  phoneNumber <- mapM decrypt person.mobileNumber
-  (merchantShortId, cityCode) <- fetchDashboardLinkContext person.merchantId person.merchantOperatingCityId
-  let dashboardSosUrl =
-        buildDashboardMediaUrls
-          riderConfig.dashboardMediaFileUrlPattern
-          Nothing
-          (Just sosId'.getId)
-          merchantShortId
-          cityCode
-      kaptureQueue = fromMaybe riderConfig.kaptureConfig.queue riderConfig.kaptureConfig.sosQueue
-  ticketResponse <-
-    withTryCatch logTag $
-      Ticket.createSosTicket person.merchantId person.merchantOperatingCityId sosId'.getId $
-        SIVR.mkTicket person phoneNumber dashboardSosUrl Nothing flow riderConfig.kaptureConfig.disposition kaptureQueue
-  case ticketResponse of
-    Right resp -> do
-      logInfo $ logTag <> ": ticket created successfully ticketId=" <> resp.ticketId
-      whenJust resp.requesterId $ \rid ->
-        SafetyQSos.updateRequesterId (Just rid) sosId'
-      pure $ Just resp.ticketId
-    Left err -> do
-      logError $ logTag <> ": ticket creation failed err=" <> show err
-      pure Nothing
+  mbTicketId <- tryCreateNonRideSupportTicket logTag flow person sosId' riderConfig
+  when (isNothing mbTicketId) $ scheduleSosTicketRetry person sosId' 1
+  pure mbTicketId
 
 postSosStatus :: (Maybe (Id Person.Person), Id Merchant.Merchant) -> Id SafetyDSos.Sos -> SosUpdateReq -> Flow APISuccess.APISuccess
 postSosStatus (mbPersonId, _) sosId req = do
@@ -1010,6 +997,18 @@ postSosUpdateState (mbPersonId, _) sosId UpdateStateReq {..} = do
       -- Call shared-services function (handles validation, state transition, and expiry calculation)
       updatedSos <- case (sosDetails.sosState, sosState) of
         (Just SafetyDSos.LiveTracking, SafetyDSos.SosActive) -> do
+          -- Alert the contacts first, so a slow or failing ticket call cannot delay them
+          fork "postSosUpdateState:notifyEmergencyContacts" $ do
+            buildSmsReq <-
+              MessageBuilder.buildSOSAlertMessage person.merchantOperatingCityId $
+                MessageBuilder.BuildSOSAlertMessageReq
+                  { userName = SLP.getName person,
+                    rideLink = trackLink,
+                    rideEndTime = Nothing,
+                    isRideEnded = False
+                  }
+            SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers (Just sosId)
+
           -- Create Kapture ticket if not already present and support for safety is enabled
           mbNewTicketId <-
             if riderConfig.enableSupportForSafety && isNothing sosDetails.ticketId
@@ -1027,17 +1026,6 @@ postSosUpdateState (mbPersonId, _) sosId UpdateStateReq {..} = do
             let location = Maps.LatLong {lat = locationData.lat, lon = locationData.lon}
             whenJust newExpiryTime $ \expiry ->
               SOSLocation.updateSosRiderLocation sosId location locationData.accuracy (Just expiry)
-
-          fork "postSosUpdateState:notifyEmergencyContacts" $ do
-            buildSmsReq <-
-              MessageBuilder.buildSOSAlertMessage person.merchantOperatingCityId $
-                MessageBuilder.BuildSOSAlertMessageReq
-                  { userName = SLP.getName person,
-                    rideLink = trackLink,
-                    rideEndTime = Nothing,
-                    isRideEnded = False
-                  }
-            SPDEN.notifyEmergencyContactsWithKey person RiderPush_Safety_SosAlert Notification.SOS_TRIGGERED [("userName", SLP.getName person)] (Just buildSmsReq) True emergencyContacts.defaultEmergencyNumbers (Just sosId)
           return result
         (Just SafetyDSos.SosActive, SafetyDSos.LiveTracking) -> do
           result <- SafetySos.updateSosStateWithAutoExpiry safetyPersonId sosDetails sosState Nothing
@@ -1241,54 +1229,6 @@ resolveLocation mbCustomerLoc person mbRide =
         case mbDriverLoc of
           Just (dLat, dLon) -> pure (dLat, dLon)
           Nothing -> pure $ maybe (0.0, 0.0) (\ride -> (ride.fromLocation.lat, ride.fromLocation.lon)) mbRide
-
-buildDashboardMediaUrls :: Maybe Text -> Maybe Text -> Maybe Text -> Text -> Text -> [Text]
-buildDashboardMediaUrls mbPattern mbRideId mbSosId merchantShortId cityCode =
-  case (mbPattern, mbRideId, mbSosId) of
-    (Just patternS, Just rideId, _) ->
-      maybeToList $
-        mkValidatedDashboardMediaUrl $
-          patternS
-            & T.replace "<RIDES_OR_SOS>" "rides"
-            & T.replace "<ID>" rideId
-            & T.replace "<RIDE_ID>" rideId
-            & T.replace "<MERCHANT_SHORT_ID>" merchantShortId
-            & T.replace "<CITY_CODE>" cityCode
-    (Just patternS, Nothing, Just sosId) ->
-      maybeToList $
-        mkValidatedDashboardMediaUrl $
-          patternS
-            & T.replace "<RIDES_OR_SOS>" "sos"
-            & T.replace "<ID>" sosId
-            & T.replace "<RIDE_ID>" sosId
-            & T.replace "<MERCHANT_SHORT_ID>" merchantShortId
-            & T.replace "<CITY_CODE>" cityCode
-    _ -> []
-
-mkValidatedDashboardMediaUrl :: Text -> Maybe Text
-mkValidatedDashboardMediaUrl url
-  | T.null (T.strip url) = Nothing
-  | List.any (`T.isInfixOf` url) unresolvedPlaceholders = Nothing
-  | otherwise = Just url
-  where
-    unresolvedPlaceholders =
-      [ "<FILE_PATH>",
-        "<RIDES_OR_SOS>",
-        "<ID>",
-        "<RIDE_ID>",
-        "<MERCHANT_SHORT_ID>",
-        "<CITY_CODE>"
-      ]
-
-fetchDashboardLinkContext :: Id Merchant.Merchant -> Id DMOC.MerchantOperatingCity -> Flow (Text, Text)
-fetchDashboardLinkContext merchantId merchantOperatingCityId = do
-  merchantConfig <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-  merchantOperatingCity <- CQMOC.findById merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOperatingCityId.getId)
-  let cityCode =
-        case A.toJSON merchantOperatingCity.city of
-          A.String code -> code
-          _ -> show merchantOperatingCity.city
-  pure (merchantConfig.shortId.getShortId, cityCode)
 
 extractStateCode :: SOSInterface.SOSServiceConfig -> Maybe Text
 extractStateCode (SOSInterface.ERSSConfig cfg) = cfg.stateCode
