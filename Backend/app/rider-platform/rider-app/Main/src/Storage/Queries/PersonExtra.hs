@@ -47,12 +47,13 @@ updateCommsConsent (Id personId) commsConsent = do
 findByPId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.Person.Person))
 findByPId (Kernel.Types.Id.Id id) = do findOneWithKV [Se.Is BeamP.id $ Se.Eq id]
 
--- | At most two rows: enough to tell whether a device is shared, without loading everyone on it.
+-- | At most two rows, in no particular order: enough to tell whether a device is shared.
+-- Unordered on purpose: shared device ids (e.g. phone model names) match thousands of rows,
+-- and an ORDER BY would make the database read all of them just to return two.
 findUpToTwoByDeviceIdAndMerchantId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Text -> Id Merchant -> m [Person]
 findUpToTwoByDeviceIdAndMerchantId deviceId (Id merchantId) =
-  findAllWithOptionsKV
+  findAllWithOptionsKV'
     [Se.And [Se.Is BeamP.deviceId $ Se.Eq (Just deviceId), Se.Is BeamP.merchantId $ Se.Eq merchantId]]
-    (Se.Desc BeamP.createdAt)
     (Just 2)
     Nothing
 
