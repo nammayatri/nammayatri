@@ -638,23 +638,23 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
   logDebug $ "createOperatingCity: newMerchantId: " <> newMerchantId.getId
 
   -- merchant
-  mbNewMerchant <-
+  (targetMerchant, mbNewMerchant) <-
     case req.merchantData of
       Just merchantData -> do
         existingMerchant <- QM.findById newMerchantId
         logDebug $ "createOperatingCity: existing Merchant for newMerchantId: " <> show existingMerchant
         case existingMerchant of
+          Just merchant -> return (merchant, Nothing)
           Nothing -> do
             merchant <- QM.findById baseMerchantId >>= fromMaybeM (InvalidRequest "Base Merchant not found")
             logDebug $ "createOperatingCity: base Merchant: " <> show merchant
             let newMerchant = buildMerchant newMerchantId merchantData now merchant
-            return $ Just newMerchant
-          _ -> return Nothing
-      _ -> return Nothing
+            return (newMerchant, Just newMerchant)
+      Nothing -> return (baseMerchant, Nothing)
 
   -- hot spot config (only for a new merchant, copied from base merchant; keyed by merchant id)
   mbHotSpotConfig <-
-    case mbNewMerchant of
+    case req.merchantData of
       Just _ -> do
         existingHotSpotConfig <- QHSC.findConfigByMerchantId (Id newMerchantId.getId)
         logDebug $ "createOperatingCity: existing HotSpotConfig for new merchant: " <> show existingHotSpotConfig
@@ -674,7 +674,7 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
       Nothing -> generateGUID
   logDebug $ "createOperatingCity: newMerchantOperatingCityId: " <> newMerchantOperatingCityId.getId
 
-  let newMerchantShortId = maybe merchantShortId (.shortId) mbNewMerchant
+  let newMerchantShortId = targetMerchant.shortId
   -- city
   mbNewOperatingCity <-
     case cityAlreadyCreated of
@@ -822,20 +822,27 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
       _ -> return Nothing
 
   nyRegistryBaseUrl <- asks (.nyRegistryUrl)
-  let uniqueKeyId = baseMerchant.bapUniqueKeyId
-      subscriberId = baseMerchant.bapId
+  let uniqueKeyId = targetMerchant.bapUniqueKeyId
+      subscriberId = targetMerchant.bapId
       subType = BecknSub.BAP
       domain = Context.MOBILITY
-      lookupReq = SimpleLookupRequest {unique_key_id = uniqueKeyId, subscriber_id = subscriberId, merchant_id = baseMerchant.id.getId, subscriber_type = subType, ..}
-  oldSubscriber <- Registry.registryLookup nyRegistryBaseUrl lookupReq subscriberId
-  logDebug $ "createOperatingCity: registry lookup subscriber: " <> show oldSubscriber
+      baseLookupReq = SimpleLookupRequest {unique_key_id = baseMerchant.bapUniqueKeyId, subscriber_id = baseMerchant.bapId, merchant_id = baseMerchant.id.getId, subscriber_type = subType, ..}
+      lookupReq = SimpleLookupRequest {unique_key_id = uniqueKeyId, subscriber_id = subscriberId, merchant_id = targetMerchant.id.getId, subscriber_type = subType, ..}
+  oldSubscriber <- Registry.registryLookup nyRegistryBaseUrl baseLookupReq baseMerchant.bapId
+  logDebug $ "createOperatingCity: registry lookup base subscriber: " <> show oldSubscriber
+  targetSubscriber <-
+    if targetMerchant.id == baseMerchant.id
+      then return oldSubscriber
+      else Registry.registryLookup nyRegistryBaseUrl lookupReq baseMerchant.bapId
+  logDebug $ "createOperatingCity: registry lookup target subscriber: " <> show targetSubscriber
+  let createTargetSubscriber = isJust req.merchantData && isNothing targetSubscriber
   case oldSubscriber of
     Just sub -> do
-      whenJust mbNewMerchant $ \newMerchant -> do
+      when createTargetSubscriber $ do
         let subscriberUrl_ = showBaseUrl sub.subscriber_url
-            newSubscriberUrlText = T.replace baseMerchant.id.getId newMerchant.id.getId subscriberUrl_
-            ukId = newMerchant.bapUniqueKeyId
-            subId = newMerchant.bapId
+            newSubscriberUrlText = T.replace baseMerchant.id.getId targetMerchant.id.getId subscriberUrl_
+            ukId = targetMerchant.bapUniqueKeyId
+            subId = targetMerchant.bapId
             subscriberType = BecknSub.BAP
             subDomain = Context.MOBILITY
             newCities = req.city
@@ -845,7 +852,7 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
         newSubscriberUrl <- parseBaseUrl newSubscriberUrlText
         void $ RegistryIF.createSubscriber nyRegistryBaseUrl (RegistryT.createNewSubscriberReq ukId subId newSubscriberUrl subscriberType subDomain newCities country signingPublicKey createdAt)
     Nothing ->
-      logInfo $ "No existing MOBILITY subscriber found for " <> subscriberId <> " skipping subscriber creation"
+      logInfo $ "No existing MOBILITY subscriber found for " <> baseMerchant.bapId <> " skipping subscriber creation"
 
   -- support for adding FRFS subscriber
   let buildFRFSSubscriber_ = fromMaybe False req.buildFRFSSubscriber
@@ -854,12 +861,12 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
     (Just bcknCfg, True) -> do
       case oldSubscriber of
         Just sub -> do
-          case mbNewMerchant of
-            Just newMerchant -> do
+          if createTargetSubscriber
+            then do
               let frfsSubUrl = showBaseUrl bcknCfg.subscriberUrl
-                  newFrfsSubUrl = T.replace baseMerchant.id.getId newMerchant.id.getId frfsSubUrl
+                  newFrfsSubUrl = T.replace baseMerchant.id.getId targetMerchant.id.getId frfsSubUrl
                   frfsUkId_ = frfsUkId
-                  frfsSubId_ = T.replace baseMerchant.id.getId newMerchant.id.getId sub.subscriber_id
+                  frfsSubId_ = T.replace baseMerchant.id.getId targetMerchant.id.getId sub.subscriber_id
                   subscriberType = BecknSub.BAP
                   frfsDomain = Context.PUBLIC_TRANSPORT
                   newCities = req.city
@@ -879,17 +886,17 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
                     country
                     signingPublicKey
                     createdAt
-            Nothing -> logInfo "Subscriber creation aborted for old Merchant"
+            else logInfo "Subscriber creation aborted for old Merchant"
         Nothing ->
           logInfo $ "No Subscriber found for baseMerchant: " <> baseMerchant.id.getId <> "building new FRFS subscriber" <> show True
     (_, _) ->
       logInfo $ "FRFS beckn Config not found for baseMerchant :" <> baseMerchant.id.getId
 
   mbAddCityReq <-
-    case mbNewMerchant of
-      Just _ -> return Nothing
-      Nothing -> do
-        case oldSubscriber of
+    if createTargetSubscriber
+      then return Nothing
+      else do
+        case targetSubscriber of
           Nothing -> do
             logError $ "No entry found for subscriberId: " <> subscriberId <> ", uniqueKeyId: " <> uniqueKeyId <> " in NY registry"
             return Nothing
@@ -943,10 +950,9 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
         whenJust mbCancellationReasonsRollouts $ \rollouts -> do
           logDebug $ "createOperatingCity: inserting AppDynamicLogicRollouts: " <> show rollouts
           CADLR.createMany rollouts
-        whenJust mbMerchantPushNotification $ \newMerchantPushNotifications ->
-          forM_ newMerchantPushNotifications $ \merchantPushNotification -> do
-            logDebug $ "createOperatingCity: inserting MerchantPushNotification: " <> show merchantPushNotification
-            CQMPN.create merchantPushNotification
+        whenJust mbMerchantPushNotification $ \newMerchantPushNotifications -> do
+          logDebug $ "createOperatingCity: inserting " <> show (length newMerchantPushNotifications) <> " MerchantPushNotifications"
+          CQMPN.createMany newMerchantPushNotifications
         whenJust mbExophone $ \exophones -> do
           whenJust (find (\ex -> ex.callService == Exotel) exophones) $ \exophone -> do
             exophone' <- buildNewExophone newMerchantId newMerchantOperatingCityId now exophone
@@ -957,14 +963,14 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
           CQIssueConfig.create issueConfig
 
         when (req.enableForMerchant) $ do
-          let origin = maybe baseMerchant.geofencingConfig.origin (.geofencingConfig.origin) mbNewMerchant
-              destination = maybe baseMerchant.geofencingConfig.destination (.geofencingConfig.destination) mbNewMerchant
+          let origin = targetMerchant.geofencingConfig.origin
+              destination = targetMerchant.geofencingConfig.destination
               newOrigin = updateGeoRestriction origin
               newDestination = updateGeoRestriction destination
 
           when (checkGeofencingConfig origin && checkGeofencingConfig destination) $ do
             CQM.updateGeofencingConfig newMerchantId newOrigin newDestination
-            CQM.clearCache $ fromMaybe baseMerchant mbNewMerchant
+            CQM.clearCache targetMerchant
 
         logDebug $ "createOperatingCity: syncing MerchantState mesh for state " <> show req.state
         syncMerchantStateMesh newMerchantId req.state now

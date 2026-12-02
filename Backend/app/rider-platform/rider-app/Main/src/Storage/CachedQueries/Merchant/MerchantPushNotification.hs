@@ -15,6 +15,7 @@
 
 module Storage.CachedQueries.Merchant.MerchantPushNotification
   ( create,
+    createMany,
     findAllByMerchantOpCityId,
     findMatchingMerchantPN,
     findMatchingMerchantPNInRideFlow,
@@ -28,6 +29,7 @@ module Storage.CachedQueries.Merchant.MerchantPushNotification
 where
 
 import Control.Applicative ((<|>))
+import Data.List (nub)
 import Domain.Types.MerchantOperatingCity
 import Domain.Types.MerchantPushNotification
 import Domain.Types.TranslationKey (lookupNames)
@@ -50,6 +52,15 @@ create :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => MerchantPushNotificatio
 create val = do
   Queries.create val
   clearCache val.merchantOperatingCityId val.key val.tripCategory
+
+createMany :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [MerchantPushNotification] -> m ()
+createMany vals = do
+  Queries.createMany vals
+  forM_ (nub $ map (\val -> (val.merchantOperatingCityId, val.key, val.tripCategory)) vals) $ \(merchantOpCityId, messageKey, tripCategory) ->
+    Hedis.runInMultiCloudRedisWrite $ Hedis.del (makeMerchantOpCityIdAndMessageKeyAndTripCategory merchantOpCityId messageKey tripCategory)
+  forM_ (nub $ map (.merchantOperatingCityId) vals) $ \merchantOpCityId ->
+    Hedis.runInMultiCloudRedisWrite $ Hedis.del (makeMerchantOpCityIdAllKey merchantOpCityId)
+  unless (null vals) $ invalidateConfigInMem LYT.MerchantPushNotificationRider
 
 findAllByMerchantOpCityId :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> Maybe [LYT.ConfigVersionMap] -> m [MerchantPushNotification]
 findAllByMerchantOpCityId id _mbConfigVersionMap =
