@@ -623,6 +623,7 @@ in  { esqDBCfg
     , loginRateLimitOptions = dashboardLoginRateLimitOptions
     , merchantUserAccountNumber = +100
     , enforceStrongPasswordPolicy = False
+    , is2faMandatory = True
     , twoFaOtpTTLInSecs = Some +900
     , twoFaMaxOtpVerifyAttempts = Some +5
     , totpStepSize = Some +30
