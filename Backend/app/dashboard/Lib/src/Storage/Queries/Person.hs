@@ -603,7 +603,7 @@ updatePersonTwoFaMode :: BeamFlow m r => Id Person -> Role.TwoFaMode -> m ()
 updatePersonTwoFaMode personId twoFaMode = do
   now <- getCurrentTime
   updateWithKV
-    [ Se.Set BeamP.twoFaMode twoFaMode,
+    [ Se.Set BeamP.twoFaMode (Just twoFaMode),
       Se.Set BeamP.updatedAt now
     ]
     [Se.Is BeamP.id $ Se.Eq $ getId personId]
@@ -732,6 +732,7 @@ instance FromTType' BeamP.Person Person.Person where
             rejectedBy = rejectedBy <&> Id,
             merchantId = merchantId <&> Id,
             language = language,
+            twoFaMode = fromMaybe Role.AUTHENTICATOR_APP twoFaMode,
             ..
           }
 
@@ -753,6 +754,7 @@ instance ToTType' BeamP.Person Person.Person where
         rejectedBy = rejectedBy <&> getId,
         merchantId = merchantId <&> getId,
         language = language,
+        twoFaMode = Just twoFaMode,
         ..
       }
 

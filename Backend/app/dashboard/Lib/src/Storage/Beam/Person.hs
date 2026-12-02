@@ -49,7 +49,7 @@ data PersonT f = PersonT
     rejectedBy :: B.C f (Maybe Text),
     language :: B.C f (Maybe KET.Language),
     secretKey :: B.C f (Maybe Text),
-    twoFaMode :: B.C f DRole.TwoFaMode,
+    twoFaMode :: B.C f (Maybe DRole.TwoFaMode),
     tokenNoEncrypted :: B.C f (Maybe Text),
     tokenNoHash :: B.C f (Maybe DbHash),
     vpaEncrypted :: B.C f (Maybe Text),

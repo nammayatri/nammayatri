@@ -86,6 +86,7 @@ data AppCfg = AppCfg
     inMemConfig :: InMemConfig,
     metricsPort :: Int,
     incomingAPIResponseTimeout :: Int,
+    is2faMandatory :: Bool, -- Master switch: when False, login skips the second factor entirely.
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
@@ -145,6 +146,7 @@ data AppEnv = AppEnv
     enforceStrongPasswordPolicy :: Bool,
     inMemEnv :: InMemEnv,
     url :: Maybe Text,
+    is2faMandatory :: Bool,
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,

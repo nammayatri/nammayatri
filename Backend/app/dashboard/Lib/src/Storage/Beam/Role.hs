@@ -28,7 +28,7 @@ data RoleT f = RoleT
     accessibleRoles :: B.C f [Text],
     isBppSyncNeeded :: B.C f (Maybe Bool),
     isDisabled :: B.C f (Maybe Bool),
-    twoFaMode :: B.C f Domain.TwoFaMode,
+    twoFaMode :: B.C f (Maybe Domain.TwoFaMode),
     createdAt :: B.C f Time.UTCTime,
     updatedAt :: B.C f Time.UTCTime
   }
