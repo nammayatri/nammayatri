@@ -191,6 +191,7 @@ login ::
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
     HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
+    HasFlowEnv m r '["is2faMandatory" ::: Bool],
     EncFlow m r
   ) =>
   LoginReq ->
@@ -311,6 +312,7 @@ generateLoginRes ::
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
     HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
+    HasFlowEnv m r '["is2faMandatory" ::: Bool],
     EncFlow m r
   ) =>
   DP.Person ->
@@ -321,7 +323,13 @@ generateLoginRes ::
 generateLoginRes person merchant otp city = do
   _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM AccessDenied
   mode <- resolve2FAMode person
-  (outcome, msg) <- check2FA person mode otp merchant city
+  -- Master switch: when 2FA is not mandatory, skip the second factor and mint the token
+  -- straight away. The resolved mode is still reported for client display.
+  is2faMandatory <- asks (.is2faMandatory)
+  (outcome, msg) <-
+    if is2faMandatory
+      then check2FA person mode otp merchant city
+      else pure (Authorized, "Logged in successfully")
   token <-
     if outcome == Authorized
       then generateToken False person.id
@@ -453,8 +461,8 @@ check2FA person mode otp merchant city =
           sendMobileLoginOtp person merchant city
           pure (OtpChallengeSent, "An OTP has been sent to your registered mobile number.")
         Just userOtp -> do
-          ok <- verifyMobileLoginOtp person userOtp
-          pure $ if ok then (Authorized, "Logged in successfully") else (TwoFaRejected, "Invalid or expired OTP")
+          (ok, msg) <- verifyMobileLoginOtp person userOtp
+          pure (if ok then Authorized else TwoFaRejected, msg)
 
 -- Redis keys for the MOBILE_OTP login challenge.
 make2FALoginOtpKey :: Id DP.Person -> Text
@@ -530,29 +538,38 @@ verifyMobileLoginOtp ::
   ) =>
   DP.Person ->
   Text ->
-  m Bool
+  m (Bool, Text)
 verifyMobileLoginOtp person userOtp = do
   maxAttempts <- fromMaybe 5 <$> asks (.twoFaMaxOtpVerifyAttempts)
-  -- Atomic increment so concurrent attempts can't under-count against the cap; set the expiry on
-  -- the first increment so the counter still lapses with the OTP.
-  attempts <- Redis.incr (make2FALoginOtpAttemptsKey person.id)
-  when (attempts == 1) $ do
-    otpTTL <- fromMaybe 900 <$> asks (.twoFaOtpTTLInSecs)
-    Redis.expire (make2FALoginOtpAttemptsKey person.id) otpTTL
-  if attempts > fromIntegral maxAttempts
-    then do
-      Redis.del (make2FALoginOtpKey person.id)
-      pure False
+  locked <- twoFaVerifyLocked person.id
+  if locked
+    then pure (False, twoFaLockoutMessage)
     else do
-      mbStored <- Redis.get @Text (make2FALoginOtpKey person.id)
-      case mbStored of
-        Nothing -> pure False
-        Just stored
-          | stored == T.strip userOtp -> do
-            Redis.del (make2FALoginOtpKey person.id)
-            Redis.del (make2FALoginOtpAttemptsKey person.id)
-            pure True
-          | otherwise -> pure False
+      -- Atomic increment so concurrent attempts can't under-count against the per-OTP cap; set the
+      -- expiry on the first increment so the counter still lapses with the OTP.
+      attempts <- Redis.incr (make2FALoginOtpAttemptsKey person.id)
+      when (attempts == 1) $ do
+        otpTTL <- fromMaybe 900 <$> asks (.twoFaOtpTTLInSecs)
+        Redis.expire (make2FALoginOtpAttemptsKey person.id) otpTTL
+      if attempts > fromIntegral maxAttempts
+        then do
+          Redis.del (make2FALoginOtpKey person.id)
+          recordTwoFaVerifyFailure person.id
+          pure (False, "Invalid or expired OTP")
+        else do
+          mbStored <- Redis.get @Text (make2FALoginOtpKey person.id)
+          case mbStored of
+            Nothing -> pure (False, "Invalid or expired OTP")
+            Just stored
+              | stored == T.strip userOtp -> do
+                Redis.del (make2FALoginOtpKey person.id)
+                Redis.del (make2FALoginOtpAttemptsKey person.id)
+                clearTwoFaVerifyFailures person.id
+                pure (True, "Logged in successfully")
+              | otherwise -> do
+                recordTwoFaVerifyFailure person.id
+                nowLocked <- twoFaVerifyLocked person.id
+                pure (False, if nowLocked then twoFaLockoutMessage else "Invalid or expired OTP")
 
 -- 2FA verify rate limit: 5 failed attempts in 5 min, then locked out for 15 min.
 twoFaVerifyMaxFailures :: Int
@@ -570,6 +587,25 @@ make2FAVerifyFailKey personId = "Dashboard:2FA:Verify:Fail:" <> personId.getId
 make2FAVerifyLockKey :: Id DP.Person -> Text
 make2FAVerifyLockKey personId = "Dashboard:2FA:Verify:Lock:" <> personId.getId
 
+twoFaLockoutMessage :: Text
+twoFaLockoutMessage = "Too many failed attempts. Try again in a few minutes."
+
+twoFaVerifyLocked :: Redis.HedisFlow m r => Id DP.Person -> m Bool
+twoFaVerifyLocked personId = (== Just True) <$> Redis.get @Bool (make2FAVerifyLockKey personId)
+
+recordTwoFaVerifyFailure :: Redis.HedisFlow m r => Id DP.Person -> m ()
+recordTwoFaVerifyFailure personId = do
+  failCount <- fromMaybe 0 <$> Redis.get @Int (make2FAVerifyFailKey personId)
+  let newCount = failCount + 1
+  if newCount >= twoFaVerifyMaxFailures
+    then do
+      Redis.setExp (make2FAVerifyLockKey personId) True twoFaVerifyLockoutSecs
+      Redis.del (make2FAVerifyFailKey personId)
+    else Redis.setExp (make2FAVerifyFailKey personId) newCount twoFaVerifyFailureWindowSecs
+
+clearTwoFaVerifyFailures :: Redis.HedisFlow m r => Id DP.Person -> m ()
+clearTwoFaVerifyFailures personId = Redis.del (make2FAVerifyFailKey personId)
+
 handle2FA ::
   ( EncFlow m r,
     Redis.HedisFlow m r,
@@ -585,27 +621,20 @@ handle2FA personId secretKey otp = do
   stepSize <- asks (.totpStepSize)
   clockSkew <- asks (.totpClockSkew)
   -- Check lockout first
-  locked <- Redis.get @Bool (make2FAVerifyLockKey personId)
-  case locked of
-    Just True -> pure (False, "Too many failed attempts. Try again in a few minutes.")
-    _ -> case (secretKey, otp) of
+  locked <- twoFaVerifyLocked personId
+  if locked
+    then pure (False, twoFaLockoutMessage)
+    else case (secretKey, otp) of
       (Just key, Just userOtp) -> do
         isValid <- Utils.verifyTOTP stepSize clockSkew key userOtp
         if isValid
           then do
-            Redis.del (make2FAVerifyFailKey personId)
+            clearTwoFaVerifyFailures personId
             pure (True, "Logged in successfully")
           else do
-            failCount <- fromMaybe 0 <$> Redis.get @Int (make2FAVerifyFailKey personId)
-            let newCount = failCount + 1
-            if newCount >= twoFaVerifyMaxFailures
-              then do
-                Redis.setExp (make2FAVerifyLockKey personId) True twoFaVerifyLockoutSecs
-                Redis.del (make2FAVerifyFailKey personId)
-                pure (False, "Too many failed attempts. Try again in a few minutes.")
-              else do
-                Redis.setExp (make2FAVerifyFailKey personId) newCount twoFaVerifyFailureWindowSecs
-                pure (False, "Authenticator OTP does not match")
+            recordTwoFaVerifyFailure personId
+            nowLocked <- twoFaVerifyLocked personId
+            pure (False, if nowLocked then twoFaLockoutMessage else "Authenticator OTP does not match")
       (_, Nothing) -> pure (False, "Authenticator OTP is required")
       (Nothing, _) -> pure (False, "Secret key not found for 2FA")
 
