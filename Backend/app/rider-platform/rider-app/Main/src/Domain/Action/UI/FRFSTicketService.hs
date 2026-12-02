@@ -919,25 +919,25 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
                in compare (maybe 0 (.amount) mbAdultPrice1) (maybe 0 (.amount) mbAdultPrice2)
           )
           routeFilteredQuotesWithCategories
-  let mbReprQuoteWithCategories = listToMaybe sortedQuotesWithCategories
-      mbReprAdultPrice = mbReprQuoteWithCategories >>= \(_, qcs) -> find (\c -> c.category == ADULT) qcs <&> (.price)
-      mbReprServiceTier = mbReprQuoteWithCategories >>= \(quote, qcs) -> JourneyUtils.getServiceTierFromQuote qcs quote
-  mbOffer <-
-    if isJust mbJourneyLeg
-      then pure Nothing
-      else case mbReprAdultPrice of
-        Nothing -> pure Nothing
-        Just reprPrice -> do
-          standaloneLeg <- JMTypes.mkStandaloneFrfsMinimalLegInfo search (Just reprPrice) mbReprServiceTier
-          withTryCatch
-            "getFrfsSearchQuote:cumulativeOffer"
-            ( SOffer.offerListCache merchantId_ personId search.merchantOperatingCityId (FRFSUtils.getPaymentType False search.vehicleType) reprPrice Nothing
-                >>= \offersResp ->
-                  SOffer.mkCumulativeOfferResp search.merchantOperatingCityId offersResp [standaloneLeg] Nothing (mbReprQuoteWithCategories >>= \(quote, _) -> quote.offerSegment)
-            )
-            >>= \case
-              Left _ -> pure Nothing
-              Right mbResp -> pure mbResp
+  let adultPriceOf quoteCategories = find (\c -> c.category == ADULT) quoteCategories <&> (.price)
+      -- Amount of the quote's order as it is shown (all selected tickets).
+      orderAmountOf quoteCategories = (FRFSUtils.mkFareParameters (FRFSUtils.mkCategoryPriceItemFromQuoteCategories quoteCategories)).totalPrice.amount
+      -- One offer-list and policy call per search, made with the first quote
+      -- that has an adult fare, in that quote's offer segment.
+      mbReprQuoteWithCategories = listToMaybe [(quote, quoteCategories, adultPrice) | (quote, quoteCategories) <- sortedQuotesWithCategories, Just adultPrice <- [adultPriceOf quoteCategories]]
+  mbOfferWithPricer <- case (mbJourneyLeg, mbReprQuoteWithCategories) of
+    (Nothing, Just (reprQuote, reprCategories, adultPrice)) -> do
+      standaloneLeg <- JMTypes.mkStandaloneFrfsMinimalLegInfo search (Just adultPrice) (JourneyUtils.getServiceTierFromQuote reprCategories reprQuote)
+      withTryCatch
+        "getFrfsSearchQuote:cumulativeOffer"
+        ( do
+            logics <- SOffer.getCumulativeOfferLogics search.merchantOperatingCityId
+            SOffer.cumulativeOfferForDisplayWithPricer logics merchantId_ personId search.merchantOperatingCityId (FRFSUtils.getPaymentType (integratedBppConfig.platformType == DIBC.MULTIMODAL) search.vehicleType) adultPrice (Just (orderAmountOf reprCategories)) reprQuote.offerSegment Nothing [standaloneLeg] Nothing
+        )
+        >>= \case
+          Left _ -> pure Nothing
+          Right mbResp -> pure (fmap (reprQuote.offerSegment,) mbResp)
+    _ -> pure Nothing
   applicablePassesForSearch <- enrichQuotesWithPassOverride integratedBppConfig personId search mbHasPasses mbTripTime
   (mbPassLegStops, stopMatchedPasses) <- FRFSUtils.passLegStops integratedBppConfig applicablePassesForSearch search.fromStationCode search.toStationCode
   quotesRes <-
@@ -968,13 +968,21 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
               categories = map mkCategoryInfoResponse quoteCategories
           singleAdultTicketPrice <- (find (\category -> category.categoryType == ADULT) fareParameters.priceItems <&> (.unitPrice)) & fromMaybeM (InternalError "Adult Ticket Unit Price not found.")
           adultQuantity <- (find (\category -> category.categoryType == ADULT) fareParameters.priceItems <&> (.quantity)) & fromMaybeM (InternalError "Adult Ticket Quantity not found.")
+          let passOptions = FRFSPassOverride.passOptionsForQuote integratedBppConfig mbPassLegStops stopMatchedPasses serviceTierType (maybe singleAdultTicketPrice (.price) (find (\category -> category.category == ADULT) quoteCategories)) singleAdultTicketPrice (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems)
+              -- Offers are restricted by segment (udf2 at payment), so only quotes in
+              -- the segment the offers were fetched for get an offered price: the
+              -- policy's first offer that discounts the quote's own total. Other
+              -- quotes keep the offer card only (the payment page shows whether it applies).
+              quoteOffer = case mbOfferWithPricer of
+                Just (offerSegment, (offer, priceFor))
+                  | null passOptions && quote.offerSegment == offerSegment -> Just (SOffer.withSelectedOffer (priceFor (orderAmountOf quoteCategories)) offer)
+                  | otherwise -> Just (SOffer.withSelectedOffer Nothing offer)
+                Nothing -> Nothing
           return $
             FRFSTicketService.FRFSQuoteAPIRes
               { quoteId = quote.id,
                 _type = quote._type,
-                applicablePasses =
-                  map FRFSPassOverride.mkPassOptionAPIEntity $
-                    FRFSPassOverride.passOptionsForQuote integratedBppConfig mbPassLegStops stopMatchedPasses serviceTierType (maybe singleAdultTicketPrice (.price) (find (\category -> category.category == ADULT) quoteCategories)) singleAdultTicketPrice (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems),
+                applicablePasses = map FRFSPassOverride.mkPassOptionAPIEntity passOptions,
                 price = singleAdultTicketPrice.amount,
                 priceWithCurrency = mkPriceAPIEntity singleAdultTicketPrice,
                 quantity = adultQuantity,
@@ -989,7 +997,7 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
                 integratedBppConfigId = quote.integratedBppConfigId,
                 stations = fromMaybe [] stations,
                 observingFailures = Just observingFailures,
-                offer = mbOffer,
+                offer = quoteOffer,
                 providerRouteId = quote.fareDetails <&> (.providerRouteId),
                 ticketTypeCode = quote.fareDetails <&> (.ticketTypeCode),
                 routeGroupKey = quote.routeGroupKey,
