@@ -1,5 +1,6 @@
 imports:
   Regime: BecknV2.OnDemand.FareBreakup.Tax
+  AppAttestationConfig: AppAttestation.Domain.Types.AppAttestationConfig
   City: Kernel.Types.Beckn.Context
   IndianState: Kernel.Types.Beckn.Context
   Country: Kernel.Types.Beckn.Context
@@ -53,6 +54,7 @@ imports:
   TdsConfig: Domain.Types.Extra.TransporterConfig
   RecomputePolicy: Domain.Types.Extra.TransporterConfig
   FareBreakupNode: Domain.Types.Extra.TransporterConfig
+  WalletItemGroupNode: Domain.Types.Extra.TransporterConfig
   Expand: Kernel.External.Payout.Interface.Types
   IssueBreachConfig: SharedLogic.BehaviourManagement.IssueBreach
   LLMChatCompletionService: ChatCompletion.Types
@@ -223,7 +225,7 @@ MerchantMessage:
   derives: Generic,Show,'UsageSafety,Eq
   types:
     MessageKey:
-      enum: SEND_OTP,WELCOME_TO_PLATFORM,ALTERNATE_NUMBER_OTP,ONBOARD_SUPPORT_SMS_TEMPLATE,END_RIDE_MESSAGE,ONBOARDING_YATRI_MESSAGE,BOOKING_MESSAGE,CASH_COLLECTED_MESSAGE,SEND_PAYMENT_LINK,WHATSAPP_CLEAR_DUES_CALL_MISSED_MESSAGE,WHATSAPP_CLEAR_DUES_MESSAGE,WHATSAPP_CLEAR_DUES_MESSAGE_TO_BLOCKED_DRIVERS,WHATSAPP_SETUP_AUTOPAY_MESSAGE,WHATSAPP_SWITCH_PLAN_MESSAGE,WHATSAPP_HOW_IT_WORKS_MESSAGE,SMS_CLEAR_DUES_CALL_MISSED_MESSAGE,SMS_CLEAR_DUES_MESSAGE,SMS_CLEAR_DUES_MESSAGE_TO_BLOCKED_DRIVERS,SMS_SETUP_AUTOPAY_MESSAGE,SMS_SWITCH_PLAN_MESSAGE,SMS_HOW_IT_WORKS_MESSAGE,WHATSAPP_SETUP_MANDATE_MESSAGE,WHATSAPP_VEHICLE_UNLINKED_MESSAGE,WHATSAPP_VEHICLE_LINKED_MESSAGE,YATRI_RENTAL_PAUSE,YATRI_RENTAL_RESUME,WHATSAPP_SEND_MANUAL_PAYMENT_LINK,SMS_TO_GO_ONLINE_IN_SCHEDULED_RIDE,FLEET_JOINING_MESSAGE,FLEET_JOIN_AND_DOWNLOAD_APP_MESSAGE,WHATSAPP_SEND_ONE_TIME_SECURITY_PAYMENT_LINK,WHATSAPP_MANUAL_PAYMENT_LINK,FLEET_CONSENT_DEEPLINK_MESSAGE,SEND_FARE_RECEIPT_MESSAGE,WAIVE_OFF_ENABLED_FOR_SUBSCRIPTION,OPERATOR_CONSENT_DEEPLINK_MESSAGE,OPERATOR_JOINING_MESSAGE,OPERATOR_JOIN_AND_DOWNLOAD_APP_MESSAGE,FLEET_LINK_SUCCESS_MESSAGE,FLEET_UNLINK_SUCCESS_MESSAGE,DOCUMENT_INVALID,DRIVER_PAYOUT,SEND_SOS_ALERT,POST_RIDE_SOS,DOCUMENT_EXPIRY_REMINDER_SMS,VEHICLE_INSPECTION_SMS,DRIVER_INSPECTION_SMS,TRAINING_VIDEO_SMS,FLEET_COMMUNICATION_SMS,FLEET_COMMUNICATION_WHATSAPP,SEND_TOTP,DOCUMENT_VALID,DRIVER_ONBOARDING_DEEPLINK_MESSAGE,FLEET_CONSENT_AND_ONBOARDING_DEEPLINK_MESSAGE,ONBOARDING_APPROVED,VEHICLE_APPROVED,SEND_WHATSAPP_OTP,DASHBOARD_WELCOME_EMAIL
+      enum: SEND_OTP,WELCOME_TO_PLATFORM,ALTERNATE_NUMBER_OTP,ONBOARD_SUPPORT_SMS_TEMPLATE,END_RIDE_MESSAGE,ONBOARDING_YATRI_MESSAGE,BOOKING_MESSAGE,CASH_COLLECTED_MESSAGE,SEND_PAYMENT_LINK,WHATSAPP_CLEAR_DUES_CALL_MISSED_MESSAGE,WHATSAPP_CLEAR_DUES_MESSAGE,WHATSAPP_CLEAR_DUES_MESSAGE_TO_BLOCKED_DRIVERS,WHATSAPP_SETUP_AUTOPAY_MESSAGE,WHATSAPP_SWITCH_PLAN_MESSAGE,WHATSAPP_HOW_IT_WORKS_MESSAGE,SMS_CLEAR_DUES_CALL_MISSED_MESSAGE,SMS_CLEAR_DUES_MESSAGE,SMS_CLEAR_DUES_MESSAGE_TO_BLOCKED_DRIVERS,SMS_SETUP_AUTOPAY_MESSAGE,SMS_SWITCH_PLAN_MESSAGE,SMS_HOW_IT_WORKS_MESSAGE,WHATSAPP_SETUP_MANDATE_MESSAGE,WHATSAPP_VEHICLE_UNLINKED_MESSAGE,WHATSAPP_VEHICLE_LINKED_MESSAGE,YATRI_RENTAL_PAUSE,YATRI_RENTAL_RESUME,WHATSAPP_SEND_MANUAL_PAYMENT_LINK,SMS_TO_GO_ONLINE_IN_SCHEDULED_RIDE,FLEET_JOINING_MESSAGE,FLEET_JOIN_AND_DOWNLOAD_APP_MESSAGE,WHATSAPP_SEND_ONE_TIME_SECURITY_PAYMENT_LINK,WHATSAPP_MANUAL_PAYMENT_LINK,FLEET_CONSENT_DEEPLINK_MESSAGE,SEND_FARE_RECEIPT_MESSAGE,WAIVE_OFF_ENABLED_FOR_SUBSCRIPTION,OPERATOR_CONSENT_DEEPLINK_MESSAGE,OPERATOR_JOINING_MESSAGE,OPERATOR_JOIN_AND_DOWNLOAD_APP_MESSAGE,FLEET_LINK_SUCCESS_MESSAGE,FLEET_UNLINK_SUCCESS_MESSAGE,DOCUMENT_INVALID,DRIVER_PAYOUT,SEND_SOS_ALERT,POST_RIDE_SOS,DOCUMENT_EXPIRY_REMINDER_SMS,VEHICLE_INSPECTION_SMS,DRIVER_INSPECTION_SMS,TRAINING_VIDEO_SMS,FLEET_COMMUNICATION_SMS,FLEET_COMMUNICATION_WHATSAPP,SEND_TOTP,DOCUMENT_VALID,DRIVER_ONBOARDING_DEEPLINK_MESSAGE,FLEET_CONSENT_AND_ONBOARDING_DEEPLINK_MESSAGE,ONBOARDING_APPROVED,VEHICLE_APPROVED,SEND_WHATSAPP_OTP,DASHBOARD_WELCOME_EMAIL,TDS_CERTIFICATE_EMAIL
       derive: "Bounded, Enum"
 
     MediaChannel:
@@ -238,6 +240,7 @@ MerchantMessage:
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     messageKey: MessageKey
+    language: Language
     message: Text
     templateId: Text
     messageType: Maybe Text
@@ -267,17 +270,21 @@ MerchantMessage:
     senderEmail: character varying(255)
   default:
     containsUrlButton: "false"
+    language: "'ENGLISH'"
   beamType:
     templateId: Maybe Text
     messageType: Maybe Text
     jsonData: Maybe Data.Aeson.Value
+    language: Maybe Language
 
   toTType:
     templateId: Just templateId|E
     jsonData: Just $ Data.Aeson.toJSON jsonData|E
+    language: Just language|E
 
   fromTType:
     templateId: fromMaybe "" templateId|E
+    language: fromMaybe Kernel.External.Types.ENGLISH language|E
     jsonData: fromMaybe Data.Default.Class.def
       (Storage.Queries.Transformers.MerchantMessage.valueToJsonData =<<
       jsonData)|E
@@ -285,11 +292,12 @@ MerchantMessage:
   constraints:
     merchantOperatingCityId: PrimaryKey
     messageKey: PrimaryKey
+    language: PrimaryKey
 
   extraIndexes:
-    - columns: [merchantOperatingCityId, domain, channel]
+    - columns: [merchantOperatingCityId, domain, channel, language]
       unique: true
-    - columns: [merchantOperatingCityId, messageKey, vehicleCategory]
+    - columns: [merchantOperatingCityId, messageKey, language, vehicleCategory]
       unique: true
 
   excludedDefaultQueries:
@@ -298,14 +306,18 @@ MerchantMessage:
     findAllByMerchantOpCityId:
       kvFunction: findAllWithKV
       where: merchantOperatingCityId
-    findByMerchantOpCityIdAndMessageKeyVehicleCategory:
+    findByMerchantOpCityIdMessageKeyLanguageVehicleCategory:
       kvFunction: findOneWithKV
+      where:
+        and: [merchantOperatingCityId, messageKey, language, vehicleCategory]
+    findAllByMerchantOpCityIdAndMessageKeyAndVehicleCategory:
+      kvFunction: findAllWithKV
       where:
         and: [merchantOperatingCityId, messageKey, vehicleCategory]
-    findByMerchantOpCityIdDomainAndChannel:
+    findByMerchantOpCityIdDomainChannelAndLanguage:
       kvFunction: findOneWithKV
       where:
-        and: [merchantOperatingCityId, domain, channel]
+        and: [merchantOperatingCityId, domain, channel, language]
     deleteByMerchantOpCityIdAndMessageKeyVehicleCategory:
       kvFunction: deleteWithKV
       where:
@@ -1075,6 +1087,12 @@ TransporterConfig:
       maxOnlineDurationDays: Int
       useDbForEarningAndMetrics: Bool
       onlineDurationCalculateFrom: Maybe UTCTime # set null to switch off calculation, current UTC timestamp to switch on
+      # Merchant-local day from which CH daily_stats.online_duration is trusted for operator KPIs.
+      # null / absent → always Postgres. Windows with fromDate >= this day → ClickHouse; else Postgres.
+      onlineDurationClickhouseFrom: Maybe Day
+      # Operator dashboard KPI thresholds (absent in DB JSON → parseAnalyticsConfig def / default below)
+      lowSubscriptionBalanceThreshold: HighPrecMoney
+      inactiveAvgLoginHoursPerDayThreshold: Double
       derive': Generic, Show, ToJSON, FromJSON, Read, Eq
     ScheduledRideVisibilityRules:
       requiresWalletBalance: Maybe Bool
@@ -1226,6 +1244,7 @@ TransporterConfig:
       enableB2CUnsignedQR: Maybe Bool # Nothing/False = no self-generated B2C QR (default); True = persist + render it on customer invoices. Keep off until payee UPI/bank details are sourced — the QR is not payable without them
       walletInvoiceSupplierName: Maybe Text # Supplier name on driver wallet invoices (wallet top-up, airport cash recharge)
       walletInvoiceSupplierAddress: Maybe Text # Supplier address on driver wallet invoices (wallet top-up, airport cash recharge)
+      enablePostpaidFeeInvoice: Maybe Bool
       derive': Generic, Show, ToJSON, FromJSON, Eq
     FeedbackNotificationConfig:
       enableFeedbackNotification: Bool
@@ -1355,6 +1374,9 @@ TransporterConfig:
     searchRepeatLimit: Int
     scheduledRideSearchRepeatLimit: Int
     customerPayableFareBreakupSubItemsConfig: "Maybe [FareBreakupNode]"
+    customerPayableFareBreakupSubItemsDashboardConfig: "Maybe [FareBreakupNode]"
+    walletItemGroupsConfig: "Maybe [WalletItemGroupNode]"
+    walletItemGroupsDashboardConfig: "Maybe [WalletItemGroupNode]"
     fareRecomputePolicy: Maybe RecomputePolicy # THE recompute config: unified nested policy; absent fields fall back to code defaults (RecomputeDecision.mkRecomputeConfig). Legacy scattered columns are no longer read -- backfill before deploy (dev/sql-seed/fare-recompute-policy-backfill.sql)
     minLocationAccuracy: Double
     driverPaymentCycleBuffer: NominalDiffTime
@@ -1670,11 +1692,11 @@ TransporterConfig:
     driverImagePresignedUrlExpiry: Maybe Seconds # Expiry of the pre-signed S3 URL of the driver image shared with non value-add BAPs. Nothing = 3600 seconds
     requireRcTakeoverPhoto: Maybe Bool # When True, a driver taking over an RC active on another driver's account must first pass the vehicle photo check (/driver/rc/takeover/verifyPhoto). Nothing = off. Set the city's Grid_Grid merchant_service_config and takeoverScoring first: without them verify always fails with RC_TAKEOVER_CHECK_UNAVAILABLE and no driver-app takeover can succeed
     takeoverScoring: Maybe TakeoverScoring # Scoring of the RC takeover photo check. Must be set before requireRcTakeoverPhoto; Nothing = verify fails with RC_TAKEOVER_CHECK_UNAVAILABLE
+    appAttestationConfig: Maybe AppAttestationConfig
     peerBapMerchantShortId: Maybe Text # BAP merchant whose FRFS bookings anna-checker ticket-verify validates against; no default since proxying to the wrong BAP would check another operator's tickets
-    sharedCabDailyTripTarget: Maybe Int
-    sharedCabTripEarningsTarget: Maybe HighPrecMoney
     enableManualArrival: Maybe Bool # When True, the driver marks arrival in the app: LTS never auto-marks the driver as reached, scheduled-ride activation doesn't auto-arrive, and arrivedAtPickup skips the arrivedPickupThreshold distance check
     rentalNextStopLockThreshold: Maybe HighPrecMeters
+    useKaptureAsSourceForOngoingIssues: Maybe Bool
 
   beamType:
     currency: Maybe Currency
@@ -1728,6 +1750,9 @@ TransporterConfig:
     minDistanceForStopFcm: Maybe HighPrecMeters
     fareRecomputePolicy: Maybe Value
     customerPayableFareBreakupSubItemsConfig: Maybe Value
+    customerPayableFareBreakupSubItemsDashboardConfig: Maybe Value
+    walletItemGroupsConfig: Maybe Value
+    walletItemGroupsDashboardConfig: Maybe Value
     allowedReferralEntities: "Maybe [Text]"
     enableOverchargingBlocker: Maybe Bool
     normalRideBulkLocUpdateBatchSize: Maybe Integer
@@ -1756,6 +1781,7 @@ TransporterConfig:
     tripConfig: Maybe Value
     stclConfig: Maybe Value
     takeoverScoring: Maybe Value
+    appAttestationConfig: Maybe Value
 
   beamFields:
     fcmConfig:
@@ -1846,6 +1872,9 @@ TransporterConfig:
     minDistanceForStopFcm: Just minDistanceForStopFcm|E
     fareRecomputePolicy: Kernel.Prelude.toJSON <$> fareRecomputePolicy|E
     customerPayableFareBreakupSubItemsConfig: Kernel.Prelude.toJSON <$> customerPayableFareBreakupSubItemsConfig|E
+    customerPayableFareBreakupSubItemsDashboardConfig: Kernel.Prelude.toJSON <$> customerPayableFareBreakupSubItemsDashboardConfig|E
+    walletItemGroupsConfig: Kernel.Prelude.toJSON <$> walletItemGroupsConfig|E
+    walletItemGroupsDashboardConfig: Kernel.Prelude.toJSON <$> walletItemGroupsDashboardConfig|E
     allowedReferralEntities: Just (Data.Text.pack . Kernel.Prelude.show <$> allowedReferralEntities)|E
     bulkWaiveOffLimit: Just bulkWaiveOffLimit|E
     preProcessDocumentIdentifiers: Just preProcessDocumentIdentifiers|E
@@ -1875,6 +1904,7 @@ TransporterConfig:
     tripConfig: Data.Aeson.toJSON <$> tripConfig|E
     stclConfig: Data.Aeson.toJSON <$> stclConfig|E
     takeoverScoring: Data.Aeson.toJSON <$> takeoverScoring|E
+    appAttestationConfig: Data.Aeson.toJSON <$> appAttestationConfig|E
 
   intermediateTransformers:
     fromTType:
@@ -1977,6 +2007,12 @@ TransporterConfig:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< fareRecomputePolicy|E
     customerPayableFareBreakupSubItemsConfig: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< customerPayableFareBreakupSubItemsConfig|E
+    customerPayableFareBreakupSubItemsDashboardConfig: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< customerPayableFareBreakupSubItemsDashboardConfig|E
+    walletItemGroupsConfig: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< walletItemGroupsConfig|E
+    walletItemGroupsDashboardConfig: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< walletItemGroupsDashboardConfig|E
     allowedReferralEntities: maybe [] (mapMaybe (readMaybe . Data.Text.unpack))
       allowedReferralEntities|E
     bulkWaiveOffLimit: fromMaybe 200 bulkWaiveOffLimit|E
@@ -2026,6 +2062,8 @@ TransporterConfig:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< stclConfig|E
     takeoverScoring: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< takeoverScoring|E
+    appAttestationConfig: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< appAttestationConfig|E
 
   constraints:
     merchantOperatingCityId: PrimaryKey
@@ -2093,6 +2131,9 @@ TransporterConfig:
     sharedRunConfig: json
     rideEvidenceConfig: json
     customerPayableFareBreakupSubItemsConfig: json
+    customerPayableFareBreakupSubItemsDashboardConfig: json
+    walletItemGroupsConfig: json
+    walletItemGroupsDashboardConfig: json
     issueBreachConfig: json
     gpsTollBehaviorWindowDays: int
     enableGpsTollBehavior: boolean
@@ -2120,6 +2161,7 @@ TransporterConfig:
     smsOtpAllowedCountryCodes: "text[]"
     stclConfig: json
     takeoverScoring: json
+    appAttestationConfig: jsonb
     defaultOnboardingAs: character varying(255)
     metricsDistanceBucketsKm: "integer[]"
     enableOndcScheduledRideSupport: boolean
@@ -2280,7 +2322,10 @@ TransporterConfig:
       "allowCacheDriverFlowStatus": false,
       "enableFleetOperatorDashboardAnalytics": false,
       "maxOnlineDurationDays": 10, "onlineDurationCalculateFrom": null,
-      "useDbForEarningAndMetrics": false, "financialYearStartMonth": 4}'' :: json'
+      "onlineDurationClickhouseFrom": null,
+      "useDbForEarningAndMetrics": false, "financialYearStartMonth": 4,
+      "lowSubscriptionBalanceThreshold": 400,
+      "inactiveAvgLoginHoursPerDayThreshold": 6.0}'' :: json'
     subscriptionConfig: '''{"prepaidSubscriptionThreshold":
       null,"fleetPrepaidSubscriptionThreshold": null}'' :: json'
     enableMobileNumberValidation: "false"
@@ -2383,6 +2428,14 @@ TransporterConfig:
     updateCustomerPayableFareBreakupSubItemsConfig:
       kvFunction: updateOneWithKV
       params: [customerPayableFareBreakupSubItemsConfig]
+      where: merchantOperatingCityId
+    updateWalletItemGroupsConfig:
+      kvFunction: updateOneWithKV
+      params: [walletItemGroupsConfig, walletItemGroupsDashboardConfig]
+      where: merchantOperatingCityId
+    updateAppAttestationConfig:
+      kvFunction: updateOneWithKV
+      params: [appAttestationConfig]
       where: merchantOperatingCityId
     findExotelAppletMappingByMOCID:
       kvFunction: findOneWithKV

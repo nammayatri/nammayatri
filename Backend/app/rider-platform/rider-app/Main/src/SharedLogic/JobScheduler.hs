@@ -87,6 +87,7 @@ data RiderJobType
   | SharedCabAllocationTick
   | SharedCabSessionExpiry
   | SharedCabDegradedSweep
+  | SharedCabDemandNudge
   | SendRideInvoiceEmail
   | IssueSharedCabPassTickets
   | FinaliseShuttleSessions
@@ -145,6 +146,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SSharedCabDegradedSweep jobData = AnyJobInfo <$> restoreJobInfo SSharedCabDegradedSweep jobData
   restoreAnyJobInfo SIssueSharedCabPassTickets jobData = AnyJobInfo <$> restoreJobInfo SIssueSharedCabPassTickets jobData
   restoreAnyJobInfo SFinaliseShuttleSessions jobData = AnyJobInfo <$> restoreJobInfo SFinaliseShuttleSessions jobData
+  restoreAnyJobInfo SSharedCabDemandNudge jobData = AnyJobInfo <$> restoreJobInfo SSharedCabDemandNudge jobData
   restoreAnyJobInfo SSendRideInvoiceEmail jobData = AnyJobInfo <$> restoreJobInfo SSendRideInvoiceEmail jobData
 
 instance JobInfoProcessor 'Daily
@@ -568,6 +570,17 @@ type instance JobContent 'SharedCabSessionExpiry = SharedCabSessionExpiryJobData
 instance JobInfoProcessor 'SharedCabDegradedSweep
 
 type instance JobContent 'SharedCabDegradedSweep = SharedCabDegradedSweepJobData
+
+data SharedCabDemandNudgeJobData = SharedCabDemandNudgeJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    chainId :: Maybe Text
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'SharedCabDemandNudge
+
+type instance JobContent 'SharedCabDemandNudge = SharedCabDemandNudgeJobData
 
 data SendRideInvoiceEmailJobData = SendRideInvoiceEmailJobData
   { rideId :: Id DRide.Ride,

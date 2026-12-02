@@ -1,11 +1,8 @@
 imports:
   APISuccess: Kernel.Types.APISuccess
-  SharedCabAllocationEntityData: Tools.Notifications
   UTCTime: Kernel.Prelude
   Merchant: Domain.Types.Merchant
-  HighPrecMoney: Kernel.Types.Common
-  City: Kernel.Types.Beckn.Context
-  Day: Data.Time
+  LatLong: Kernel.External.Maps.Types
 
 module: SharedCabInternal
 
@@ -16,21 +13,40 @@ types:
     routeCode: Text
     derive: "Show"
 
-  SharedCabDriverCallNumberResp:
-    driverNumber: Text
+  SharedCabNudgeStop:
+    code: "!Text"
+    name: "!Text"
+    point: LatLong
     derive: "Show"
 
-  # What rider-app needs to rebuild a session lost from Redis; agencyId (integrated_bpp_config.agency_key) is the city config both
-  # databases share.
-  SharedCabTrip:
-    id: Text
-    driverId: Text
-    vehicleNumber: Text
-    agencyId: Text
-    routeCode: Text
-    capacity: Maybe Int
-    walkupCount: Int
-    startedAt: UTCTime
+  SharedCabOnRouteCab:
+    vehicleNumber: "!Text"
+    nextIdx: Int
+    derive: "Show"
+
+  SharedCabNudgeRoute:
+    routeCode: "!Text"
+    routeName: "!Text"
+    stops: "[SharedCabNudgeStop]"
+    ahead: "[Int]"
+    onRoute: "[SharedCabOnRouteCab]"
+    derive: "Show"
+
+  SharedCabNudgeTunables:
+    minRiders: Int
+    maxLookups: Int
+    idleRadiusM: Int
+    mergeRadiusM: Int
+    maxOptions: Int
+    maxIdlePerRoute: Int
+    expiresAt: UTCTime
+    derive: "Show"
+
+  SharedCabDemandNudgeReq:
+    routes: "[SharedCabNudgeRoute]"
+    onRoutePlates: "[!Text]"
+    tunables: SharedCabNudgeTunables
+    derive: "Show"
 
   # The plate of the vehicle assigned to a materialised shared run, so rider-app can show the rider their bus before boarding.
   SharedRunVehicle:
@@ -38,12 +54,14 @@ types:
 
 apis:
   - POST:
-      endpoint: /sharedCabAllocationFCM
+      endpoint: /sharedCab/{merchantId}/demandNudge
       auth: NoAuth
+      params:
+        merchantId: Id Merchant
       headers:
         token: Text
       request:
-        type: SharedCabAllocationEntityData
+        type: SharedCabDemandNudgeReq
       response:
         type: APISuccess
   - POST:
@@ -55,50 +73,3 @@ apis:
         type: SharedCabCheckInReq
       response:
         type: APISuccess
-  - GET:
-      endpoint: /sharedCab/driver/{driverId}/callNumber
-      auth: NoAuth
-      params:
-        driverId: Text
-      headers:
-        token: Text
-      response:
-        type: SharedCabDriverCallNumberResp
-  - GET:
-      endpoint: /sharedCab/{merchantId}/trip/active
-      auth: NoAuth
-      params:
-        merchantId: Id Merchant
-      mandatoryQuery:
-        vehicleNumber: Text
-      headers:
-        token: Text
-      response:
-        type: "(Kernel.Prelude.Maybe API.Types.UI.SharedCabInternal.SharedCabTrip)"
-  - POST:
-      endpoint: /sharedCab/{merchantId}/trip/{tripId}/expire
-      auth: NoAuth
-      params:
-        merchantId: Id Merchant
-        tripId: Text
-      query:
-        - earnings: HighPrecMoney
-      headers:
-        token: Text
-      response:
-        type: APISuccess
-  # The run is keyed as the materialiser keys it: the city's config of the feed, the GTFS trip and the service day.
-  - GET:
-      endpoint: /sharedCab/{merchantId}/run/vehicle
-      auth: NoAuth
-      params:
-        merchantId: Id Merchant
-      mandatoryQuery:
-        city: City
-        feedKey: Text
-        tripId: Text
-        serviceDate: Day
-      headers:
-        token: Text
-      response:
-        type: "(Kernel.Prelude.Maybe API.Types.UI.SharedCabInternal.SharedRunVehicle)"

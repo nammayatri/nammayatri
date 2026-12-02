@@ -15,6 +15,7 @@ import Kernel.Types.Id (getId, getShortId)
 import qualified Lib.Payment.Domain.Types.Common as DCommon
 import Lib.Payment.Domain.Types.PayoutOrder (PayoutOrder, PayoutOrderE (..))
 import Lib.Payment.Domain.Types.PayoutRequest (PayoutRequest (..), PayoutRequestStatus (..), PayoutType)
+import Lib.Payment.Domain.Types.SupportReferences (SupportReferences, payoutSupportReferences)
 import Lib.Payment.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Payment.Storage.Queries.PayoutOrderExtra as QPayoutOrderExtra
 import qualified Lib.Payment.Storage.Queries.PayoutRequestExtra as QPR
@@ -36,7 +37,10 @@ data PayoutItem = PayoutItem
     bankReference :: Maybe Text,
     bankReferenceType :: Maybe Text,
     statusUpdatedAt :: UTCTime,
-    merchantTopUpAmount :: Maybe Common.HighPrecMoney
+    transferAmount :: Maybe Common.HighPrecMoney,
+    ledgerTransferAmount :: Maybe Common.HighPrecMoney,
+    merchantTopUpAmount :: Maybe Common.HighPrecMoney,
+    supportReferences :: Maybe SupportReferences
   }
   deriving (Generic, Show)
 
@@ -90,7 +94,10 @@ toPayoutItem pr mbOrder =
       bankReferenceType = mbReferenceType,
       -- The request's last update; for a final payout, when it finished.
       statusUpdatedAt = pr.updatedAt,
-      merchantTopUpAmount = mbOrder >>= (.merchantTopUpAmount)
+      transferAmount = mbOrder >>= (.transferAmount),
+      ledgerTransferAmount = mbOrder >>= (.ledgerTransferAmount),
+      merchantTopUpAmount = mbOrder >>= (.merchantTopUpAmount),
+      supportReferences = payoutSupportReferences <$> mbOrder
     }
   where
     -- Short id, else the order id.

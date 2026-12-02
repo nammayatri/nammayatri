@@ -506,7 +506,8 @@ alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType]
 --   Used to compute the correct transferAmount for payout orders.
 walletTransferFromMerchantRefs :: [Text]
 walletTransferFromMerchantRefs =
-  [ walletReferenceDiscounts
+  [ walletReferenceDiscounts,
+    walletReferenceDiscountsRefund
   ]
 
 -- | Split a VAT-inclusive gross into (base, vat); the rate is inclusive ("25.5" ⇒ vat = gross × 25.5/125.5).
@@ -1055,10 +1056,9 @@ eligibilityFromBreakdown accountId breakdown =
       redeemableEntryIds = map (.id) breakdown.redeemableEntries,
       merchantTransferAmount =
         sum
-          [ e.amount
+          [ entryNetForAccount accountId e
             | e <- breakdown.redeemableEntries,
-              e.toAccountId == accountId,
-              e.referenceType `elem` walletTransferFromMerchantRefs
+              e.isOnline /= Just True || e.referenceType `elem` walletTransferFromMerchantRefs
           ],
       cutoffAt = breakdown.cutoffAt
     }

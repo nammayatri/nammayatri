@@ -465,6 +465,13 @@ _:
             ${lib.optionalString pkgs.stdenv.isLinux ''
               export LOCALE_ARCHIVE="${localeArchive}"
             ''}
+            # Every Haskell service here starts only after cabal-build has built
+            # this checkout, so it runs that built binary instead of `cabal run`,
+            # which can decide the configuration changed and recompile the whole
+            # package at start until the liveness probe kills it (run-cabal-target
+            # in services/nammayatri.nix). After editing code, restart cabal-build
+            # before restarting a service, or the service runs the old binary.
+            export DEVBOX_PREBUILT=1
 
             REGISTRY="/tmp/devbox-registry.json"
             DEVBOX_KEY=""

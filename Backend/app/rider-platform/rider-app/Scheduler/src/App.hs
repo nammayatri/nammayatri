@@ -15,9 +15,7 @@
 
 module App where
 
-import qualified Client.Main as CM
 import qualified Control.Concurrent.MVar as MVar
-import qualified Data.Bool as B
 import Data.Singletons (SingI)
 import qualified Data.Text as T
 import qualified "rider-app" Domain.Types.BecknConfig as Fields
@@ -85,6 +83,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
 import "rider-app" SharedLogic.Scheduler.Jobs.SettlementReportIngestion
 import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabAllocationTick
 import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDegradedSweep
+import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
 import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabSessionExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.UnblockCustomer
@@ -190,6 +189,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env sharedCabDegradedSweep
           & putAppJobHandlerInListWrapper flowRt appEnv issueSharedCabPassTickets
           & putAppJobHandlerInListWrapper flowRt appEnv finaliseShuttleSessions
+          & putJobHandlerInListWrapper flowRt env sharedCabDemandNudge
     }
 
 runRiderAppScheduler ::
@@ -231,7 +231,6 @@ runRiderAppScheduler configModifier = do
           try QMerchant.loadAllBaps
             >>= handleLeft @SomeException exitLoadAllProvidersFailure "Exception thrown: "
         let allSubscriberIds = map ((.bapId) &&& (.bapUniqueKeyId)) allBaps
-        _ <- liftIO $ createCAC handlerCfg.appCfg
         -- Load FRFS BAPs
         frfsBap <-
           try QBecknConfig.findAll

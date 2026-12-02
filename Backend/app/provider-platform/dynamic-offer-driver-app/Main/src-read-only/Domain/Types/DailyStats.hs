@@ -38,9 +38,6 @@ data DailyStats = DailyStats
     payoutStatus :: Domain.Types.DailyStats.PayoutStatus,
     referralCounts :: Kernel.Prelude.Int,
     referralEarnings :: Kernel.Types.Common.HighPrecMoney,
-    sharedCabEarnings :: Kernel.Types.Common.HighPrecMoney,
-    sharedCabRideTime :: Kernel.Types.Common.Seconds,
-    sharedCabTrips :: Kernel.Prelude.Int,
     tipAmount :: Kernel.Types.Common.HighPrecMoney,
     tollCharges :: Kernel.Types.Common.HighPrecMoney,
     totalDistance :: Kernel.Types.Common.Meters,
@@ -51,6 +48,14 @@ data DailyStats = DailyStats
   }
   deriving (Generic, Show, ToJSON, FromJSON)
 
-data PayoutStatus = Verifying | Processing | Success | Failed | ManualReview | PendingForVpa | Initialized deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PayoutStatus
+  = Verifying
+  | Processing
+  | Success
+  | Failed
+  | ManualReview
+  | PendingForVpa
+  | Initialized
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PayoutStatus)

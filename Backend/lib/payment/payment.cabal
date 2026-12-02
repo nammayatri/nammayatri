@@ -33,6 +33,7 @@ library
       Lib.Payment.Domain.Types.Common
       Lib.Payment.Domain.Types.PaymentOrder
       Lib.Payment.Domain.Types.PaymentTransaction
+      Lib.Payment.Domain.Types.SupportReferences
       Lib.Payment.Offer.Counters
       Lib.Payment.Offer.Frequency
       Lib.Payment.Payment.History

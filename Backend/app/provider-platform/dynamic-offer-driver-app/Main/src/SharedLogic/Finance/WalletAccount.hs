@@ -373,7 +373,7 @@ buildDriverChargeCtx counterpartyType ownerId merchantId merchantOperatingCityId
     { merchantId = merchantId,
       merchantOpCityId = merchantOperatingCityId,
       currency = currency,
-      isOnline = True,
+      isOnline = False,
       counterpartyType = counterpartyType,
       counterpartyId = ownerId,
       concernedIndividualId = if counterpartyType == DRIVER then Just ownerId else Nothing,

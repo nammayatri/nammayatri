@@ -231,7 +231,7 @@ postAuthEmailV2 mbXForwardedFor req = do
   SSL.findAccountByTrustedEmail merchant.id (Just req.email) >>= \case
     Just person -> do
       storedEmail <- maybe (pure req.email) decrypt person.email
-      authRes <- PR.auth (emailAuthReq req storedEmail) Nothing Nothing Nothing Nothing Nothing mbXForwardedFor Nothing Nothing
+      authRes <- PR.auth (emailAuthReq req storedEmail) Nothing Nothing Nothing Nothing Nothing mbXForwardedFor Nothing Nothing Nothing
       pure SL.EmailAuthV2Res {authId = authRes.authId.getId, attempts = authRes.attempts}
     Nothing -> do
       mbClientIP <- PR.extractClientIP mbXForwardedFor
@@ -257,7 +257,7 @@ postAuthEmailV2 mbXForwardedFor req = do
       otpHash <- getDbHash otp
       Redis.setExp (pendingEmailAuthKey authId) PendingEmailAuth {pendingMerchantId = merchant.id, pendingEmail = req.email, pendingOtpHash = otpHash, pendingMaxAttempts = sessionCfg.attempts} (sessionCfg.authExpiry * 60)
       when (isNothing mbFakeOtp) $
-        SOTP.sendOTP SOTP.EMAIL otp (Id authId) merchant.id merchantOpCity.id Nothing Nothing (Just req.email) riderConfig.emailOtpConfig riderConfig.smsOtpAllowedCountryCodes Nothing
+        SOTP.sendOTP SOTP.EMAIL otp (Id authId) merchant.id merchantOpCity.id Nothing Nothing Nothing (Just req.email) riderConfig.emailOtpConfig riderConfig.smsOtpAllowedCountryCodes Nothing
       pure SL.EmailAuthV2Res {authId, attempts = sessionCfg.attempts}
 
 emailAuthReq :: SL.EmailAuthV2Req -> Text -> PR.AuthReq

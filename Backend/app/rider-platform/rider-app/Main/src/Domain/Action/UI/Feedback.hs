@@ -119,10 +119,13 @@ data DriverProfileResponse = DriverProfileResponse
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
 
+maxRatingValue :: Int
+maxRatingValue = 5
+
 feedback :: FeedbackReq -> Id Person.Person -> App.Flow FeedbackRes
 feedback request personId = do
   let ratingValue = request.rating
-  unless (ratingValue `elem` [1 .. 5]) $ throwError InvalidRatingValue
+  unless (ratingValue `elem` [1 .. maxRatingValue]) $ throwError InvalidRatingValue
   let rideId = request.rideId
       feedbackDetails = request.feedbackDetails
   ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
@@ -154,6 +157,13 @@ feedback request personId = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
   unencryptedMobileNumber <- mapM decrypt person.mobileNumber
+  -- A 5 star rating auto-favourites the driver when the city has it enabled, so the
+  -- rider does not have to tap the heart explicitly. An explicit flag from the rider
+  -- always wins, including an explicit False, so opting out is still respected.
+  let autoFavDriver = riderConfig.autoFavouriteDriverOnFiveStarRating && ratingValue == maxRatingValue
+      shouldFavDriver = case request.shouldFavDriver of
+        Just riderChoice -> Just riderChoice
+        Nothing -> if autoFavDriver then Just True else Nothing
   let isLOFeedback = ratingValue <= riderConfig.feedbackAlertRatingThreshold && IC.checkForLOFeedback riderConfig.sensitiveWords riderConfig.sensitiveWordsForExactMatch feedbackDetails
   when isLOFeedback $
     fork "Creating ticket and notifying on slack" $ do
@@ -178,7 +188,7 @@ feedback request personId = do
         issueId = issueId',
         vehicleVariant = DVeh.castServiceTierToVariant booking.vehicleServiceTierType,
         vehicleServiceTierType = booking.vehicleServiceTierType,
-        shouldFavDriver = request.shouldFavDriver,
+        shouldFavDriver = shouldFavDriver,
         riderPhoneNum = unencryptedMobileNumber,
         riderName = fromMaybe "User" person.firstName,
         badgeMetadata = badgeMetadata,
@@ -281,22 +291,24 @@ feedback request personId = do
           <> feedbackMsg
           <> "\n"
 
-knowYourDriver :: Id DRide.Ride -> Maybe Bool -> App.Flow DriverProfileResponse
-knowYourDriver rideId withImages = do
+knowYourDriver :: Id Person.Person -> Id DRide.Ride -> Maybe Bool -> App.Flow DriverProfileResponse
+knowYourDriver personId rideId withImages = do
   ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
   merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
   if isValueAddNP
     then do
-      res <- CallBPPInternal.getknowYourDriverDetails merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId withImages
+      person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+      res <- CallBPPInternal.getknowYourDriverDetails merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId withImages person.language
       pure $ DriverProfileResponse {response = Just res}
     else pure $ DriverProfileResponse {response = Nothing}
 
-knowYourFavDriver :: Text -> Id DM.Merchant -> Maybe Bool -> App.Flow DriverProfileResponse
-knowYourFavDriver driverId merchantId withImages = do
+knowYourFavDriver :: Id Person.Person -> Text -> Id DM.Merchant -> Maybe Bool -> App.Flow DriverProfileResponse
+knowYourFavDriver personId driverId merchantId withImages = do
+  person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-  res <- CallBPPInternal.getKnowYourFavDriverDetails merchant.driverOfferApiKey merchant.driverOfferBaseUrl driverId withImages
+  res <- CallBPPInternal.getKnowYourFavDriverDetails merchant.driverOfferApiKey merchant.driverOfferBaseUrl driverId withImages person.language
   pure $ DriverProfileResponse {response = Just res}
 
 audioFeedbackUpload ::

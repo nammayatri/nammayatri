@@ -22,6 +22,7 @@ data BookingCancellationReason = BookingCancellationReason
     distanceUnit :: Kernel.Types.Common.DistanceUnit,
     driverCancellationLocation :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
     driverDistToPickup :: Kernel.Prelude.Maybe Kernel.Types.Common.Distance,
+    faultParty :: Kernel.Prelude.Maybe Domain.Types.BookingCancellationReason.FaultParty,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),
     reasonCode :: Kernel.Prelude.Maybe Domain.Types.CancellationReason.CancellationReasonCode,
     reasonStage :: Kernel.Prelude.Maybe Domain.Types.CancellationReason.CancellationStage,
@@ -40,4 +41,13 @@ data CancellationSource
   | ByApplication
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
+data FaultParty
+  = DriverAtFault
+  | CustomerAtFault
+  | SharedFault
+  | NoFault
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''CancellationSource)
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''FaultParty)

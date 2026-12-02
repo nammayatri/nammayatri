@@ -187,7 +187,7 @@ accumulateCancellationPenalty isWalletEnabled booking ride mbPenaltyAmount trans
         then withOwnerLock walletOwnerId $ do
           mbPanCard <- QPanCard.findByDriverId ride.driverId
           mbDriverInfo <- QDI.findById (cast ride.driverId)
-          ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig True Nothing
+          ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig False Nothing
           creditResult <- runFinance ctx {entityReferenceId = rideEntity} $ void $ transfer OwnerExpense OwnerLiability (abs signedAmount) walletReferenceDriverCancellationCharges Nothing
           case creditResult of
             Left err -> logError $ "Failed to credit driver cancellation compensation: " <> show err <> " bookingId: " <> booking.id.getId
@@ -200,7 +200,7 @@ accumulateCancellationPenalty isWalletEnabled booking ride mbPenaltyAmount trans
           mbPanCard <- QPanCard.findByDriverId ride.driverId
           mbDriverInfo <- QDI.findById (cast ride.driverId)
           (partyName, partyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
-          ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig True Nothing
+          ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig False Nothing
           result <- runFinance ctx {entityReferenceId = rideEntity} $ do
             _ <- transfer OwnerLiability OwnerExpense penaltyAmount walletReferenceDriverCancellationCharges Nothing
             invoice
@@ -210,6 +210,7 @@ accumulateCancellationPenalty isWalletEnabled booking ride mbPenaltyAmount trans
                   issuedToId = maybe ride.driverId.getId (.getId) ride.fleetOwnerId,
                   issuedToName = partyName,
                   issuedToAddress = partyAddress,
+                  issuedById = Nothing,
                   referenceId = Just booking.id.getId,
                   gstBreakdown = Nothing,
                   lineItems =

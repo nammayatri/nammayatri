@@ -153,6 +153,7 @@ data InvoiceConfig = InvoiceConfig
     issuedToId :: Text,
     issuedToName :: Maybe Text,
     issuedToAddress :: Maybe Text,
+    issuedById :: Maybe Text,
     referenceId :: Maybe Text,
     lineItems :: [InvoiceLineItem],
     gstBreakdown :: Maybe GstAmountBreakdown,
@@ -652,7 +653,8 @@ transferWithEntryType entryType mbSettlementStatus fromRole toRole amount refTyp
                 metadata = mbMetadata,
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
-                settlementStatus = mbSettlementStatus <|> ctx.initialSettlementStatus
+                settlementStatus = mbSettlementStatus <|> ctx.initialSettlementStatus,
+                isOnline = Just ctx.isOnline
               }
       result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
       collectAffectedAccount fromAcc
@@ -690,7 +692,8 @@ transferWithoutAttribution fromRole toRole amount refType = do
                 metadata = Nothing,
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
-                settlementStatus = ctx.initialSettlementStatus
+                settlementStatus = ctx.initialSettlementStatus,
+                isOnline = Just ctx.isOnline
               }
       result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
       collectAffectedAccount fromAcc
@@ -729,7 +732,8 @@ transfer_ fromRole toRole amount refType = do
               metadata = Nothing,
               merchantId = ctx.merchantId,
               merchantOperatingCityId = ctx.merchantOpCityId,
-              settlementStatus = ctx.initialSettlementStatus
+              settlementStatus = ctx.initialSettlementStatus,
+              isOnline = Just ctx.isOnline
             }
     _result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
     collectAffectedAccount fromAcc
@@ -782,7 +786,8 @@ transferPendingWithEntryType entryType metadata fromRole toRole amount refType =
                 metadata = metadata,
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
-                settlementStatus = ctx.initialSettlementStatus
+                settlementStatus = ctx.initialSettlementStatus,
+                isOnline = Just ctx.isOnline
               }
       result <- liftFinanceM (createEntry entryInput)
       collectEntryId result.id
@@ -820,7 +825,8 @@ transferAllowZero fromRole toRole amount refType = do
                 metadata = Nothing,
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
-                settlementStatus = ctx.initialSettlementStatus
+                settlementStatus = ctx.initialSettlementStatus,
+                isOnline = Just ctx.isOnline
               }
       result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
       collectAffectedAccount fromAcc
@@ -877,7 +883,7 @@ invoiceInner ctx config = do
             issuedToName = config.issuedToName,
             issuedToAddress = config.issuedToAddress,
             issuedByType = "BUYER",
-            issuedById = ctx.merchantId,
+            issuedById = fromMaybe ctx.merchantId config.issuedById,
             issuedByName = ctx.merchantName,
             issuedByAddress = ctx.issuedByAddress,
             supplierName = ctx.supplierName,

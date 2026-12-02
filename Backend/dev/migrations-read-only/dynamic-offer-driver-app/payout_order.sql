@@ -93,3 +93,13 @@ ALTER TABLE atlas_driver_offer_bpp.payout_order ADD COLUMN batch_id character va
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.payout_order ADD COLUMN ledger_transfer_amount double precision ;
+
+
+------- SQL updates -------
+

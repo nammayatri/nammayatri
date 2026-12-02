@@ -490,27 +490,6 @@ let LocationTrackingeServiceConfig =
 
 let VocaliticsConfig = { url = "http://0.0.0.0:8000/", token = "secret-key" }
 
-let cacConfig =
-      { host = "http://localhost:${mockServerPort}"
-      , interval = 10
-      , tenant = "test"
-      , retryConnection = False
-      , cacExpTime = +86400
-      , enablePolling = True
-      , enableCac = False
-      }
-
-let cacTenants = [ "dev", "test" ]
-
-let superPositionConfig =
-      { host = "http://localhost:${mockServerPort}"
-      , interval = 10
-      , tenants = [ "dev", "test" ]
-      , retryConnection = False
-      , enablePolling = True
-      , enableSuperPosition = False
-      }
-
 let maxMessages
     : Text
     = "5000"
@@ -651,6 +630,7 @@ in  { esqDBCfg
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
     , internalAuthAPIKey = "ae288466-2add-11ee-be56-0242ac120002"
+    , internalAuthAPIOldKeys = [] : List Text
     , exotelToken = sec.exotelToken
     , kafkaClickhouseCfg
     , driverClickhouseCfg
@@ -744,6 +724,7 @@ in  { esqDBCfg
     , eventStreamMap = eventStreamMappings
     , kvConfigUpdateFrequency
     , locationTrackingServiceKey = sec.locationTrackingServiceKey
+    , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
     , schedulerSetName = "Scheduled_Jobs"
     , schedulerType = common.schedulerType.RedisBased
@@ -752,10 +733,7 @@ in  { esqDBCfg
     , incomingAPIResponseTimeout = +15
     , internalEndPointMap = common.internalEndPointMap
     , _version = "2.1.0"
-    , cacConfig
     , tsServiceConfig
-    , cacTenants
-    , superPositionConfig
     , maxStraightLineRectificationThreshold = +800
     , singleBatchProcessingTempDelay = +2
     , ondcTokenMap = sec.ondcTokenMap
@@ -789,7 +767,7 @@ in  { esqDBCfg
     , bulkRcPlaceholderImagePath =
         "driver-onboarding/bulk-upload/rc-placeholder.jpg"
     , masterCloudProxyConfig =
-      { masterUrl = None Text, masterSecret = Some "123" }
+      { masterUrl = None Text, masterSecret = None Text }
     , enableLtsPoolDataForPooling = True
     , rideEventsPublisherCfg
     , ijBehaviorTickPublisherCfg

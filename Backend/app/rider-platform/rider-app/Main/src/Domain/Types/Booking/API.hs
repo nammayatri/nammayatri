@@ -53,6 +53,7 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.StopInformation as DSI
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as Trip
 import Domain.Types.VehicleVariant (VehicleVariant (..))
 import Environment (Flow)
@@ -62,6 +63,7 @@ import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.FleetEngine.Config as Fields
 import qualified Kernel.External.Payment.Interface as Payment
 import Kernel.External.Types (ServiceFlow)
+import qualified Kernel.External.Types as Lang
 import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -95,6 +97,7 @@ import qualified Storage.CachedQueries.Exophone as CQExophone
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as QOMSC
 import qualified Storage.CachedQueries.Sos as CQSos
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -142,6 +145,9 @@ data BookingAPIEntity = BookingAPIEntity
     tripTerms :: [Text],
     estimatedFareBreakup :: [FareBreakupAPIEntity],
     fareBreakup :: [FareBreakupAPIEntity],
+    -- | Collect payment: breakup of the fare the driver asked for mid-ride (rideList's collectedFare).
+    -- Only while the ride is in progress; [] otherwise, fareBreakup has the final breakup after ride end.
+    collectedFareBreakup :: [FareBreakupAPIEntity],
     bookingDetails :: BookingAPIDetails,
     tripCategory :: Maybe TripCategory,
     vehicleCategory :: Maybe VehicleCategory.VehicleCategory,
@@ -257,7 +263,8 @@ data BookingCancellationReasonAPIEntity = BookingCancellationReasonAPIEntity
   { additionalInfo :: Maybe Text,
     reasonCode :: Maybe CancellationReasonCode,
     reasonStage :: Maybe CancellationStage,
-    source :: CancellationSource
+    source :: CancellationSource,
+    faultParty :: Maybe FaultParty
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -425,6 +432,7 @@ makeBookingAPIEntity ::
   [DRide.Ride] ->
   [FareBreakup] ->
   [FareBreakup] ->
+  [FareBreakup] ->
   Maybe DExophone.Exophone ->
   Maybe Payment.PaymentMethodId ->
   Bool ->
@@ -436,13 +444,16 @@ makeBookingAPIEntity ::
   [RideRefundInfo] ->
   Maybe RideCardInfo ->
   m BookingAPIEntity
-makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreakups fareBreakups mbExophone paymentMethodId hasNightIssue mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon mbCancellationReason refunds cardInfo = do
+makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreakups fareBreakups collectedFareBreakups mbExophone paymentMethodId hasNightIssue mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon mbCancellationReason refunds cardInfo = do
   bookingDetails <- mkBookingAPIDetails booking requesterId
   merchant <- CQM.findById booking.merchantId
   let isOnlinePayment = maybe False (.onlinePayment) merchant
   rides <- mapM (buildRideAPIEntity (requesterId, booking, isOnlinePayment)) allRides
   person <- QP.findById requesterId >>= fromMaybeM (PersonNotFound requesterId.getId)
   riderMobile <- mapM decrypt person.mobileNumber
+  let language = fromMaybe Lang.ENGLISH person.language
+  serviceTierName <- traverse (CQTranslations.findTextByKeyOrOpsText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType)) booking.serviceTierName
+  serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrOpsText booking.merchantOperatingCityId language (ServiceTier_ShortDescription booking.vehicleServiceTierType)) booking.serviceTierShortDesc
   let riderName =
         let names = catMaybes [person.firstName, person.middleName, person.lastName]
          in if null names then Nothing else Just $ T.intercalate " " names
@@ -473,6 +484,7 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
         tripTerms = [],
         estimatedFareBreakup = DAFareBreakup.mkFareBreakupAPIEntity <$> FB.withoutHiddenLines (.description) estimatedFareBreakups,
         fareBreakup = DAFareBreakup.mkFareBreakupAPIEntity <$> FB.withoutHiddenLines (.description) fareBreakups,
+        collectedFareBreakup = DAFareBreakup.mkFareBreakupAPIEntity <$> FB.withoutHiddenLines (.description) collectedFareBreakups,
         rideScheduledTime = booking.startTime,
         returnTime = booking.returnTime,
         bookingDetails,
@@ -510,8 +522,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
         vehicleServiceTierAirConditioned = booking.vehicleServiceTierAirConditioned,
         isAirConditioned = booking.isAirConditioned,
         driverCancellationNotAllowed = booking.driverCancellationNotAllowed,
-        serviceTierName = booking.serviceTierName,
-        serviceTierShortDesc = booking.serviceTierShortDesc,
+        serviceTierName,
+        serviceTierShortDesc,
         driversPreviousRideDropLocLat = if showPrevDropLocationLatLon then fmap (.lat) (activeRide >>= (.driversPreviousRideDropLoc)) else Nothing,
         driversPreviousRideDropLocLon = if showPrevDropLocationLatLon then fmap (.lon) (activeRide >>= (.driversPreviousRideDropLoc)) else Nothing,
         isScheduled = booking.isScheduled,
@@ -773,6 +785,7 @@ buildBookingAPIEntity booking personId dontNeedFareBreakup = do
   let mbActiveRide = (\r -> if r.status == DRide.CANCELLED then Nothing else Just r) =<< mbRide
   -- nightIssue <- runInReplica $ QIssue.findNightIssueByBookingId booking.id
   (fareBreakups, estimatedFareBreakups) <- if dontNeedFareBreakup then pure ([], []) else (\breakdown -> (breakdown.finalRows, breakdown.estimateRows)) <$> SFareBreakdown.buildFareBreakdown booking mbRide
+  collectedFareBreakups <- if dontNeedFareBreakup then pure [] else SFareBreakdown.getCollectedFareRows mbRide
   mbExoPhone <- getOneConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
   bppDetails <- CQBPP.findBySubscriberIdAndDomain booking.providerId Context.MOBILITY >>= fromMaybeM (InternalError $ "BppDetails not found for providerId:-" <> booking.providerId <> "and domain:-" <> show Context.MOBILITY)
   mbSosStatus <- getActiveSos mbActiveRide personId
@@ -796,7 +809,7 @@ buildBookingAPIEntity booking personId dontNeedFareBreakup = do
         refunds' <- if refundsEnabled then getOrderRefunds mbOrder else pure []
         cardInfo' <- getOrderCardInfo mbOrder
         pure (refunds', cardInfo')
-  makeBookingAPIEntity personId booking mbActiveRide (maybeToList mbRide) estimatedFareBreakups fareBreakups mbExoPhone booking.paymentMethodId False mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon (makeCancellationReasonAPIEntity <$> mbCancellationReason) refunds cardInfo
+  makeBookingAPIEntity personId booking mbActiveRide (maybeToList mbRide) estimatedFareBreakups fareBreakups collectedFareBreakups mbExoPhone booking.paymentMethodId False mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon (makeCancellationReasonAPIEntity <$> mbCancellationReason) refunds cardInfo
 
 makeRideRefundInfo :: DRefunds.Refunds -> RideRefundInfo
 makeRideRefundInfo DRefunds.Refunds {..} = RideRefundInfo {amount = refundAmount, reference = arn, ..}
@@ -962,6 +975,7 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
         talkedWithDriver = fromMaybe False talkedWithDriver,
         isInsured = Just isInsured,
         tipAmount = mkPriceAPIEntity <$> tipAmount,
+        collectedFare = mkPriceAPIEntity <$> collectedFare,
         ..
       }
 

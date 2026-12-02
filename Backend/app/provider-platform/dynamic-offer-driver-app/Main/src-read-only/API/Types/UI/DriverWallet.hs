@@ -8,6 +8,7 @@ import qualified Data.Time
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.Person
 import qualified Domain.Types.Ride
+import qualified Domain.Types.TranslationKey
 import qualified Domain.Types.WalletTransaction
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
@@ -18,6 +19,7 @@ import qualified Lib.Finance.Domain.Types.LedgerEntry
 import qualified Lib.Payment.Domain.Types.Common
 import qualified Lib.Payment.Domain.Types.PaymentOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest
+import qualified Lib.Payment.Domain.Types.SupportReferences
 import Servant
 import Tools.Auth
 
@@ -39,6 +41,7 @@ data PayoutHistoryItem = PayoutHistoryItem
     bankReference :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     bankReferenceType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     entityName :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Common.EntityName,
+    ledgerTransferAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     merchantTopUpAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     payoutFee :: Kernel.Types.Common.HighPrecMoney,
     payoutMethod :: Kernel.Prelude.Text,
@@ -46,8 +49,10 @@ data PayoutHistoryItem = PayoutHistoryItem
     payoutVpa :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     status :: Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus,
     statusUpdatedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
+    supportReferences :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.SupportReferences.SupportReferences,
     timestamp :: Data.Time.UTCTime,
-    transactionId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    transactionId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    transferAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -99,7 +104,7 @@ data WalletBalanceResponse = WalletBalanceResponse
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data WalletItem = WalletItem
-  { itemName :: Kernel.Prelude.Text,
+  { itemName :: Domain.Types.TranslationKey.TranslatedText,
     itemReference :: Kernel.Prelude.Text,
     itemValue :: Kernel.Types.Common.HighPrecMoney,
     nonRedeemableBalance :: Kernel.Types.Common.HighPrecMoney,
@@ -142,14 +147,15 @@ data WalletLedgerEntryGroupType
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data WalletLedgerEntryItem = WalletLedgerEntryItem
-  { date :: Data.Time.UTCTime,
+  { account :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    date :: Data.Time.UTCTime,
     entityReferenceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     entityReferenceType :: Kernel.Prelude.Maybe Lib.Finance.Domain.Types.LedgerEntry.EntityReferenceType,
     entryId :: Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry,
     isCredit :: Kernel.Prelude.Bool,
     isDisplayOnly :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isReversal :: Kernel.Prelude.Bool,
-    itemName :: Kernel.Prelude.Text,
+    itemName :: Domain.Types.TranslationKey.TranslatedText,
     itemReference :: Kernel.Prelude.Text,
     itemValue :: Kernel.Types.Common.HighPrecMoney,
     reversalOf :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry),
@@ -247,7 +253,7 @@ data WalletSummaryResponse = WalletSummaryResponse
 data WalletTransactionHistoryItem = WalletTransactionHistoryItem
   { date :: Data.Time.UTCTime,
     isCredit :: Kernel.Prelude.Bool,
-    itemName :: Kernel.Prelude.Text,
+    itemName :: Domain.Types.TranslationKey.TranslatedText,
     itemReference :: Kernel.Prelude.Text,
     itemValue :: Kernel.Types.Common.HighPrecMoney,
     payment :: Kernel.Prelude.Maybe WalletPaymentInfo,
@@ -262,4 +268,4 @@ data WalletTransactionHistoryResponse = WalletTransactionHistoryResponse {items 
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum (''AggregationLevel))
+$(mkHttpInstancesForEnum ''AggregationLevel)

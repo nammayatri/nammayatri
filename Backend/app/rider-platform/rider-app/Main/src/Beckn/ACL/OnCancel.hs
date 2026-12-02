@@ -80,6 +80,7 @@ bookingCancelledEvent order = do
       -- Cancellation-consequence handoff from the BPP consequence matrix (absent on old BPPs)
       mbCollectionMode = BecknV2Utils.getTag Tag.CANCELLATION_COLLECTION_MODE order.orderTags
       mbCustomerNotificationKey = BecknV2Utils.getTag Tag.CUSTOMER_CANCELLATION_NOTIFICATION_KEY order.orderTags
+      mbCancellationFaultParty = BecknV2Utils.getTag Tag.CANCELLATION_FAULT_PARTY order.orderTags
       orderSettlement = Settlement.settlementFromTags order.orderTags
       paymentSettlement = Settlement.settlementFromTags (order.orderPayments >>= listToMaybe >>= (.paymentTags))
       cancellationSettlement =
@@ -100,5 +101,6 @@ bookingCancelledEvent order = do
         fareBreakups = fareBreakups,
         collectionMode = mbCollectionMode,
         customerCancellationNotificationKey = mbCustomerNotificationKey,
+        cancellationFaultParty = mbCancellationFaultParty,
         cancellationSettlement
       }

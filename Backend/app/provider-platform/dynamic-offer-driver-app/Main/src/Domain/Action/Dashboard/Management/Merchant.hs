@@ -24,6 +24,8 @@ module Domain.Action.Dashboard.Management.Merchant
     postMerchantCloudCityUpdate,
     getMerchantConfigFareBreakup,
     postMerchantConfigFareBreakupUpdate,
+    getMerchantConfigWalletItemGroups,
+    postMerchantConfigWalletItemGroupsUpdate,
     postMerchantConfigDriverWalletAccountClassUpdate,
     getMerchantServiceUsageConfig,
     postMerchantServiceConfigSmsUpdate,
@@ -101,6 +103,10 @@ where
 
 import qualified API.Types.ProviderPlatform.Fleet.Endpoints.Onboarding
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as Common
+-- Aliased HMS, not HM: this module already binds HM to Data.Aeson.KeyMap (line above the
+-- ByteString imports), and cassava's NamedRecord is a Data.HashMap.Strict map.
+
+import qualified BecknV2.OnDemand.FareBreakup.SubItems as SubItems
 import Control.Applicative
 import qualified "lib-dashboard" Dashboard.Common.Merchant as DCM
 import qualified Data.Aeson as A
@@ -110,8 +116,6 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Csv
 import Data.Default.Class (def)
--- Aliased HMS, not HM: this module already binds HM to Data.Aeson.KeyMap (line above the
--- ByteString imports), and cassava's NamedRecord is a Data.HashMap.Strict map.
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.List as DL
 import qualified Data.List.NonEmpty as NE
@@ -245,26 +249,26 @@ import qualified SharedLogic.VehicleServiceTierAreaRestriction as VSTAR
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.MerchantDocument ()
 import Storage.Beam.SpecialZone ()
-import qualified Storage.Cac.DriverIntelligentPoolConfig as CDIPC
-import qualified Storage.Cac.DriverIntelligentPoolConfig as CQDIPC
-import qualified Storage.Cac.DriverPoolConfig as CQDPC
-import qualified Storage.Cac.FarePolicy as CQFP
-import qualified Storage.Cac.GoHomeConfig as CGHC
-import qualified Storage.Cac.MerchantServiceUsageConfig as CQMSUC
-import qualified Storage.Cac.TransporterConfig as CQTC
 import qualified Storage.CachedQueries.DocumentVerificationConfig as CQDVC
 import qualified Storage.CachedQueries.Exophone as CQExophone
+import qualified Storage.CachedQueries.FarePolicy as CQFP
 import qualified Storage.CachedQueries.FareProduct as CQFProduct
+import qualified Storage.CachedQueries.GoHomeConfig as CGHC
 import qualified Storage.CachedQueries.Merchant as CQM
+import qualified Storage.CachedQueries.Merchant.DriverIntelligentPoolConfig as CDIPC
+import qualified Storage.CachedQueries.Merchant.DriverIntelligentPoolConfig as CQDIPC
+import qualified Storage.CachedQueries.Merchant.DriverPoolConfig as CQDPC
 import qualified Storage.CachedQueries.Merchant.LeaderBoardConfig as CQLBC
 import qualified Storage.CachedQueries.Merchant.MerchantMessage as CQMM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CQMPN
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
+import qualified Storage.CachedQueries.Merchant.MerchantServiceUsageConfig as CQMSUC
 import qualified Storage.CachedQueries.Merchant.MerchantState as CQMerchantState
 import qualified Storage.CachedQueries.Merchant.Overlay as CQMO
 import qualified Storage.CachedQueries.Merchant.PayoutConfig as CPC
+import qualified Storage.CachedQueries.Merchant.TransporterConfig as CQTC
 import qualified Storage.CachedQueries.Plan as CQPlan
 import qualified Storage.CachedQueries.PlanTranslation as SCQPT
 import qualified Storage.CachedQueries.SubscriptionConfig as CQSC
@@ -1175,7 +1179,7 @@ getMerchantConfigDriverIntelligentPool :: ShortId DM.Merchant -> Context.City ->
 getMerchantConfigDriverIntelligentPool merchantShortId opCity = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  config <- CDIPC.findByMerchantOpCityId merchantOpCityId Nothing >>= fromMaybeM (DriverIntelligentPoolConfigNotFound merchantOpCityId.getId)
+  config <- CDIPC.getDriverIntelligentPoolConfigFromDB merchantOpCityId >>= fromMaybeM (DriverIntelligentPoolConfigNotFound merchantOpCityId.getId)
   pure $ mkDriverIntelligentPoolConfigRes config
 
 mkDriverIntelligentPoolConfigRes :: DDIPC.DriverIntelligentPoolConfig -> Common.DriverIntelligentPoolConfigRes
@@ -1191,7 +1195,7 @@ postMerchantConfigDriverIntelligentPoolUpdate merchantShortId opCity req = do
   runRequestValidation Common.validateDriverIntelligentPoolConfigUpdateReq req
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  config <- CDIPC.findByMerchantOpCityId merchantOpCityId Nothing >>= fromMaybeM (DriverIntelligentPoolConfigNotFound merchantOpCityId.getId)
+  config <- CDIPC.getDriverIntelligentPoolConfigFromDB merchantOpCityId >>= fromMaybeM (DriverIntelligentPoolConfigNotFound merchantOpCityId.getId)
   let updConfig =
         config{DDIPC.availabilityTimeWeightage = maybe config.availabilityTimeWeightage (.value) req.availabilityTimeWeightage,
                DDIPC.availabilityTimeWindowOption = fromMaybe config.availabilityTimeWindowOption req.availabilityTimeWindowOption,
@@ -1484,7 +1488,8 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
   now <- getCurrentTime
   pure
     DVC.DocumentVerificationConfig
-      { merchantId = merchantId,
+      { aiImageVerificationEnabled = Nothing,
+        merchantId = merchantId,
         merchantOperatingCityId = merchantOpCityId,
         vehicleClassCheckType = castVehicleClassCheckType vehicleClassCheckType,
         supportedVehicleClasses = castSupportedVehicleClasses supportedVehicleClasses,
@@ -1742,7 +1747,7 @@ getAllBaseFaresFromFarePolicy fp = case fp.farePolicyDetails of
 postMerchantConfigFarePolicyUpdate :: ShortId DM.Merchant -> Context.City -> Id Common.FarePolicy -> Common.UpdateFarePolicyReq -> Flow APISuccess
 postMerchantConfigFarePolicyUpdate _ _ reqFarePolicyId req = do
   let farePolicyId = cast reqFarePolicyId
-  farePolicy <- CQFP.findById Nothing farePolicyId >>= fromMaybeM (InvalidRequest "Fare Policy with given id not found")
+  farePolicy <- CQFP.findFarePolicyFromDB farePolicyId >>= fromMaybeM (InvalidRequest "Fare Policy with given id not found")
   SMerchant.checkCurrencies farePolicy.currency $
     [ req.serviceChargeWithCurrency,
       req.perMinuteRideExtraTimeChargeWithCurrency,
@@ -2298,7 +2303,7 @@ ambulanceSlabsCreateLockKey cityId = "Driver:FarePolicy:AmbulanceSlabs:CreateLoc
 getMerchantConfigFarePolicyDetails :: ShortId DM.Merchant -> Context.City -> Id Common.FarePolicy -> Flow Common.FarePolicyDetailsResp
 getMerchantConfigFarePolicyDetails _ _ reqFarePolicyId = do
   let farePolicyId = cast reqFarePolicyId
-  farePolicy <- CQFP.findById Nothing farePolicyId >>= fromMaybeM (InvalidRequest "Fare Policy with given id not found")
+  farePolicy <- CQFP.findFarePolicyFromDB farePolicyId >>= fromMaybeM (InvalidRequest "Fare Policy with given id not found")
   let curr = farePolicy.currency
   let (farePolicyType, mbBaseFare, mbBaseDistance, mbDeadKmFare, mbWaitingChargeInfo, mbNightShiftCharge, mbPerMinRateSections, mbPerMinRateDurationBasis) = case farePolicy.farePolicyDetails of
         FarePolicy.ProgressiveDetails d ->
@@ -2481,7 +2486,7 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
   -- Deduplicate and batch-fetch fare policies (avoids N+1 queries)
   let uniqueFpIds = DL.nub $ map (.farePolicyId) fareProducts
   logTagInfo "FarePolicyExport" $ "Found " <> show (length fareProducts) <> " fare products with " <> show (length uniqueFpIds) <> " unique fare policies"
-  farePolicies <- catMaybes <$> mapM (CQFP.findById Nothing) uniqueFpIds
+  farePolicies <- catMaybes <$> mapM CQFP.findFarePolicyFromDB uniqueFpIds
   let farePolicyMap = Map.fromList $ map (\fp -> (fp.id, fp)) farePolicies
 
   -- Deduplicate and batch-fetch cancellation policies
@@ -3659,7 +3664,7 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
         -- entirely) must not silently wipe an existing cap config out. A
         -- present-but-empty config here is also how capping gets turned off,
         -- since the config's presence IS the on/off switch.
-        Nothing -> (>>= (.fareRecomputeCapConfig)) <$> CQFP.findById Nothing (Id idText)
+        Nothing -> (>>= (.fareRecomputeCapConfig)) <$> CQFP.findFarePolicyFromDB (Id idText)
         Just text -> case A.eitherDecode (LBS.fromStrict $ TEnc.encodeUtf8 text) of
           Left err -> throwError $ InvalidRequest ("Fare Recompute Cap Config parsing failed :: " <> T.pack err)
           Right config -> case FarePolicy.validateFareRecomputeCapConfig config of
@@ -4566,7 +4571,7 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
     -- alongside the product) or Nothing if the source policy is missing.
     buildFareProduct mId newCityId currentTime DFareProduct.FareProduct {..} = do
       newId <- generateGUID
-      mbSourcePolicy <- CQFP.findById Nothing farePolicyId
+      mbSourcePolicy <- CQFP.findFarePolicyFromDB farePolicyId
       (mbClonedPolicy, newFarePolicyId) <- case mbSourcePolicy of
         Nothing -> do
           logError $ "buildFareProduct: source FarePolicy " <> farePolicyId.getId <> " not found; new FareProduct will reference the original id"
@@ -5745,19 +5750,27 @@ postMerchantMerchantMessageUpsert merchantShortId opCity req = do
   messageKey <- readMaybe (T.unpack req.messageKey) & fromMaybeM (InvalidRequest $ "Invalid messageKey: " <> req.messageKey)
   channel <- traverse (\c -> readMaybe (T.unpack c) & fromMaybeM (InvalidRequest $ "Invalid channel: " <> c)) req.channel
   domain <- traverse (\d -> readMaybe (T.unpack d) & fromMaybeM (InvalidRequest $ "Invalid domain: " <> d)) req.domain
-  mbExisting <- QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCity.id messageKey req.vehicleCategory
+  let language = fromMaybe ENGLISH req.language
+  mbExisting <- QMM.findByMerchantOpCityIdMessageKeyLanguageVehicleCategory merchantOpCity.id messageKey language req.vehicleCategory
   now <- getCurrentTime
   case mbExisting of
     Nothing -> do
+      -- A new language row carries the link template and media of the key's English row unless the
+      -- request sets them; the builders read them from the row of the recipient's language.
+      mbEnglish <-
+        if language == ENGLISH || (isJust req.jsonData && isJust req.mediaUrl)
+          then pure Nothing
+          else QMM.findByMerchantOpCityIdMessageKeyLanguageVehicleCategory merchantOpCity.id messageKey ENGLISH req.vehicleCategory
       parsedJsonData <-
         case req.jsonData of
-          Nothing -> pure def
+          Nothing -> pure $ maybe def (.jsonData) mbEnglish
           Just v -> DAT.parseMaybe A.parseJSON v & fromMaybeM (InvalidRequest "Invalid jsonData payload")
       let merchantMessage =
             DMM.MerchantMessage
               { merchantId = merchant.id,
                 merchantOperatingCityId = merchantOpCity.id,
                 messageKey = messageKey,
+                language = language,
                 message = req.message,
                 templateId = req.templateId,
                 containsUrlButton = req.containsUrlButton,
@@ -5768,7 +5781,7 @@ postMerchantMerchantMessageUpsert merchantShortId opCity req = do
                 senderHeader = req.senderHeader,
                 templateName = req.templateName,
                 vehicleCategory = req.vehicleCategory,
-                mediaUrl = req.mediaUrl,
+                mediaUrl = req.mediaUrl <|> (mbEnglish >>= (.mediaUrl)),
                 senderEmail = Nothing,
                 title = Nothing,
                 createdAt = now,
@@ -5776,6 +5789,7 @@ postMerchantMerchantMessageUpsert merchantShortId opCity req = do
               }
       QMM.create merchantMessage
       CQMM.clearCache merchantOpCity.id messageKey req.vehicleCategory
+      CQMM.clearCacheById merchantOpCity.id
     Just existing -> do
       parsedJsonData <-
         case req.jsonData of
@@ -5799,6 +5813,7 @@ postMerchantMerchantMessageUpsert merchantShortId opCity req = do
       CQMM.clearCache merchantOpCity.id messageKey existing.vehicleCategory
       when (req.vehicleCategory /= existing.vehicleCategory) $
         CQMM.clearCache merchantOpCity.id messageKey req.vehicleCategory
+      CQMM.clearCacheById merchantOpCity.id
   pure Success
 
 deleteMerchantMerchantMessage ::
@@ -5811,9 +5826,13 @@ deleteMerchantMerchantMessage merchantShortId opCity messageKeyText mbVehicleCat
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   messageKey <- readMaybe (T.unpack messageKeyText) & fromMaybeM (InvalidRequest $ "Invalid messageKey: " <> messageKeyText)
-  _ <- CQMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCity.id messageKey mbVehicleCategory Nothing >>= fromMaybeM (InvalidRequest $ "MerchantMessage not found for messageKey: " <> show messageKey)
+  -- A row in any language, of the vehicle category or else the general one: the delete removes the
+  -- key in every language.
+  rows <- concat <$> mapM (QMM.findAllByMerchantOpCityIdAndMessageKeyAndVehicleCategory merchantOpCity.id messageKey) (mbVehicleCategory : [Nothing | isJust mbVehicleCategory])
+  when (null rows) $ throwError (InvalidRequest $ "MerchantMessage not found for messageKey: " <> show messageKey)
   QMM.deleteByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCity.id messageKey mbVehicleCategory
   CQMM.clearCache merchantOpCity.id messageKey mbVehicleCategory
+  CQMM.clearCacheById merchantOpCity.id
   pure Success
 
 getMerchantCityList ::
@@ -6036,3 +6055,40 @@ decodeFareBreakupSubItemsConfig :: A.Value -> Either Text [DTCExtra.FareBreakupN
 decodeFareBreakupSubItemsConfig val = case DAT.ifromJSON val of
   DAT.IError path err -> Left ("config does not match the fare breakup shape: " <> T.pack (DAT.formatError path err))
   DAT.ISuccess subItems -> Right subItems
+
+getMerchantConfigWalletItemGroups :: ShortId DM.Merchant -> Context.City -> Flow Common.WalletItemGroupsConfigRes
+getMerchantConfigWalletItemGroups merchantShortId opCity = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  config <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  pure
+    Common.WalletItemGroupsConfigRes
+      { config = A.toJSON <$> config.walletItemGroupsConfig,
+        dashboardConfig = A.toJSON <$> config.walletItemGroupsDashboardConfig
+      }
+
+postMerchantConfigWalletItemGroupsUpdate :: ShortId DM.Merchant -> Context.City -> Common.WalletItemGroupsConfigUpdateReq -> Flow APISuccess
+postMerchantConfigWalletItemGroupsUpdate merchantShortId opCity req = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  let decodeOrThrow = traverse (either (throwError . InvalidRequest) pure . decodeWalletItemGroupsConfig)
+  mbConfig <- decodeOrThrow req.config
+  mbDashboardConfig <- decodeOrThrow req.dashboardConfig
+  QTC.updateWalletItemGroupsConfig mbConfig mbDashboardConfig merchantOpCityId
+  CQTC.clearCache merchantOpCityId
+  invalidateConfigInMem LYT.TransporterConfig
+  logTagInfo "dashboard -> postMerchantConfigWalletItemGroupsUpdate : " (show merchantOpCityId)
+  pure Success
+
+decodeWalletItemGroupsConfig :: A.Value -> Either Text [DTCExtra.WalletItemGroupNode]
+decodeWalletItemGroupsConfig val = case DAT.ifromJSON val of
+  DAT.IError path err -> Left ("config does not match the wallet item groups shape: " <> T.pack (DAT.formatError path err))
+  DAT.ISuccess groups
+    | any (T.null . T.strip . (.key)) groups -> Left "every wallet item group needs a key"
+    | not (null nested) -> Left ("wallet item groups take reference types only, not sub items: " <> T.intercalate ", " nested)
+    | not (null repeated) -> Left ("reference types listed under more than one group: " <> T.intercalate ", " repeated)
+    | otherwise -> Right groups
+    where
+      nested = [key | SubItems.FareBreakupNode key (SubItems.SubItems _) <- groups]
+      refs = concat [tags | SubItems.FareBreakupNode _ (SubItems.FareTags tags) <- groups]
+      repeated = DL.nub (refs DL.\\ DL.nub refs)

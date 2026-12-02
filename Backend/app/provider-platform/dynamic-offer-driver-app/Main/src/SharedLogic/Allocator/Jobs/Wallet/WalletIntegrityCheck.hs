@@ -64,6 +64,7 @@ walletIntegrityCheck ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
+    EncFlow m r,
     BeamFlow m r,
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
@@ -93,7 +94,7 @@ walletIntegrityCheck Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
               Right () -> pure ()
           when (length fees == integrityPageSize) $ checkFees ((.id) <$> lastMay fees)
         repairFeeDebit fee = do
-          incomplete <- WalletSubscription.walletDebitIncomplete fee
+          incomplete <- WalletSubscription.walletDebitIncomplete transporterConfig fee
           when incomplete $ do
             logError $ "WalletIntegrity: fee " <> fee.id.getId <> " is collected from the wallet but its debit is missing or partial; posting what is missing"
             WalletSubscription.debitDriverFeeFromWallet transporterConfig WalletSubscription.DailySubscription fee
@@ -131,6 +132,7 @@ retryFailedNightlyDebits ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
+    EncFlow m r,
     BeamFlow m r,
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,

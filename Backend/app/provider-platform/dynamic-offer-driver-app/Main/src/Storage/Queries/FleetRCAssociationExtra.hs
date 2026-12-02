@@ -46,6 +46,21 @@ findAllActiveByRcIds rcIds = do
     Nothing
     Nothing
 
+-- | Active fleet–RC links (associatedTill still in the future). fleet_owner_id on the RC is not this link.
+findAllActiveByFleetOwnerIds ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  [Id Person] ->
+  m [FleetRCAssociation]
+findAllActiveByFleetOwnerIds [] = pure []
+findAllActiveByFleetOwnerIds fleetOwnerIds = do
+  now <- getCurrentTime
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.fleetOwnerId $ Se.In (getId <$> fleetOwnerIds),
+          Se.Is Beam.associatedTill $ Se.GreaterThan $ Just now
+        ]
+    ]
+
 findActiveAssociationByFleetOwnerId ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Id Person ->

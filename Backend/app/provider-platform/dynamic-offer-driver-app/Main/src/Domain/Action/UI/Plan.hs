@@ -81,7 +81,7 @@ import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
 import qualified SharedLogic.Merchant as SMerchant
 import SharedLogic.Payment
 import qualified SharedLogic.Payment as SPayment
-import qualified Storage.Cac.FarePolicy as CQFP
+import qualified Storage.CachedQueries.FarePolicy as CQFP
 import qualified Storage.CachedQueries.FareProduct as CQFareProduct
 import qualified Storage.CachedQueries.Plan as QPD
 import qualified Storage.CachedQueries.PlanExtra as QPDE
@@ -830,6 +830,7 @@ planSubscribeGeneric ::
   Flow PlanSubscribeRes
 planSubscribeGeneric serviceName planId (isDashboard, channel) (driverId, merchantId, merchantOpCityId) subscriptionServiceRelatedData = do
   (subscriptionConfig, plan, mbDeepLinkData) <- prepareSubscriptionData merchantOpCityId serviceName planId isDashboard
+  void $ QPD.findByIdAndPaymentModeWithServiceName planId AUTOPAY serviceName >>= fromMaybeM (InvalidRequest "Autopay is not available for this plan")
   driver <- B.runInReplica $ QP.findById driverId >>= fromMaybeM (PersonDoesNotExist driverId.getId)
   (autoPayStatus, driverPlan) <- getSubcriptionStatusWithPlan serviceName driverId
   paymentServiceName <- Payment.decidePaymentService subscriptionConfig.paymentServiceName driver.clientSdkVersion driver.merchantOperatingCityId
@@ -920,16 +921,21 @@ mkSyntheticDriverPlanFromPurchase purchase =
       waiveOffValidTill = purchase.waiveOffValidTill
     }
 
--- This API is to switch between plans of current Payment Method Preference.
+-- This API is to switch between plans of current Payment Method Preference, or to join a first plan without
+-- setting up Autopay (subscribe is the way to join with Autopay).
 planSwitchGeneric :: ServiceNames -> Id Plan -> (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Flow APISuccess
-planSwitchGeneric serviceName planId (driverId, _, merchantOpCityId) = do
-  void $ B.runInReplica $ QDPlan.findByDriverIdWithServiceName driverId serviceName >>= fromMaybeM (NoCurrentPlanForDriver driverId.getId)
+planSwitchGeneric serviceName planId (driverId, merchantId, merchantOpCityId) = do
+  mbDriverPlan <- B.runInReplica $ QDPlan.findByDriverIdWithServiceName driverId serviceName
   (autoPayStatus, _) <- getSubcriptionStatusWithPlan serviceName driverId
   plan <- QPD.findByIdAndPaymentModeWithServiceName planId (getDriverPaymentMode autoPayStatus) serviceName >>= fromMaybeM (PlanNotFound planId.getId)
   subscriptionConfig <-
     CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId Nothing serviceName
   let isSubscriptionEnabledAtCategoryLevel = fromMaybe False (subscriptionConfig <&> (.enableCityBasedFeeSwitch))
-  QDPlan.updatePlanIdByDriverIdAndServiceName driverId planId serviceName (Just plan.vehicleCategory) plan.merchantOpCityId
+  case mbDriverPlan of
+    Nothing -> do
+      subscriptionConfig' <- fromMaybeM (NoSubscriptionConfigForService merchantOpCityId.getId $ show serviceName) subscriptionConfig
+      createDriverPlan serviceName (driverId, merchantId, merchantOpCityId) plan NoData subscriptionConfig'
+    Just _ -> QDPlan.updatePlanIdByDriverIdAndServiceName driverId planId serviceName (Just plan.vehicleCategory) plan.merchantOpCityId
   when (serviceName == YATRI_SUBSCRIPTION) $ do
     driverManualDuesFees <- QDF.findAllByStatusAndDriverIdWithServiceName driverId [DF.PAYMENT_OVERDUE] Nothing serviceName
     let currentDues = calculateDues driverManualDuesFees
@@ -1936,7 +1942,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
       case mbCategory of
         Nothing -> pure Nothing
         Just categoryName -> do
-          mbFarePolicy <- CQFP.findById Nothing fareProduct.farePolicyId
+          mbFarePolicy <- CQFP.findFarePolicyFromDB fareProduct.farePolicyId
           case mbFarePolicy of
             Nothing -> pure Nothing
             Just farePolicy -> case waivedFor farePolicy.platformFeeChargesBy plan of
@@ -2014,7 +2020,7 @@ fareCategories planId mbPlanName (driverId, _merchantId, merchantOpCityId) = do
       case find isBaseOneWayProduct relevantProducts of
         Nothing -> pure []
         Just baseProduct -> do
-          mbBaseFarePolicy <- CQFP.findById Nothing baseProduct.farePolicyId
+          mbBaseFarePolicy <- CQFP.findFarePolicyFromDB baseProduct.farePolicyId
           case mbBaseFarePolicy of
             Nothing -> pure []
             Just baseFarePolicy -> do

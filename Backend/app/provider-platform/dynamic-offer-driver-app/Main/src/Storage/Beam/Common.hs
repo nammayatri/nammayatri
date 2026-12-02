@@ -28,6 +28,7 @@ import Storage.Beam.CallStatus
 import Storage.Beam.CommonDriverOnboardingDocuments
 import Storage.Beam.Communication
 import Storage.Beam.CommunicationDelivery
+import Storage.Beam.DailyStats (DailyStatsT, dailyStatsTable)
 import Storage.Beam.DepotManager (DepotManagerT, depotManagerTable)
 import Storage.Beam.DriverFee
 import Storage.Beam.DriverFyEarnings
@@ -37,6 +38,7 @@ import Storage.Beam.DriverLicense
 import Storage.Beam.DriverOperatorAssociation
 import Storage.Beam.DriverRCAssociation
 import Storage.Beam.DriverReferral
+import Storage.Beam.DriverStats (DriverStatsT, driverStatsTable)
 import Storage.Beam.Exophone
 import Storage.Beam.Finance ()
 import Storage.Beam.FleetBadge
@@ -107,11 +109,13 @@ atlasDB =
         messageTranslation = messageTranslationTable,
         driverGoHomeRequest = driverGoHomeRequestTable,
         driverReferral = driverReferralTable,
+        driverStats = driverStatsTable,
         fleetDriverAssociation = fleetDriverAssociationTable,
         fleetOperatorAssociation = fleetOperatorAssociationTable,
         fleetOperatorDailyStats = fleetOperatorDailyStatsTable,
         driverFyEarnings = driverFyEarningsTable,
         driverOperatorAssociation = driverOperatorAssociationTable,
+        dailyStats = dailyStatsTable,
         route = routeTable,
         operationHub = operationHubTable,
         operationHubRequests = operationHubRequestsTable,
@@ -164,6 +168,7 @@ data AtlasDB f = AtlasDB
     messageTranslation :: f (B.TableEntity MessageTranslationT),
     driverGoHomeRequest :: f (B.TableEntity DriverGoHomeRequestT),
     driverReferral :: f (B.TableEntity DriverReferralT),
+    driverStats :: f (B.TableEntity DriverStatsT),
     driverFee :: f (B.TableEntity DriverFeeT),
     notification :: f (B.TableEntity NotificationT),
     invoice :: f (B.TableEntity InvoiceT),
@@ -172,6 +177,7 @@ data AtlasDB f = AtlasDB
     fleetOperatorDailyStats :: f (B.TableEntity FleetOperatorDailyStatsT),
     driverFyEarnings :: f (B.TableEntity DriverFyEarningsT),
     driverOperatorAssociation :: f (B.TableEntity DriverOperatorAssociationT),
+    dailyStats :: f (B.TableEntity DailyStatsT),
     route :: f (B.TableEntity RouteT),
     operationHub :: f (B.TableEntity OperationHubT),
     operationHubRequests :: f (B.TableEntity OperationHubRequestsT),

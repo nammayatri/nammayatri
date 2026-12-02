@@ -10,6 +10,7 @@ import qualified API.Types.ProviderPlatform.Management.CoinsConfig
 import qualified API.Types.ProviderPlatform.Management.Communication
 import qualified API.Types.ProviderPlatform.Management.DomainDiscountConfig
 import qualified API.Types.ProviderPlatform.Management.Driver
+import qualified API.Types.ProviderPlatform.Management.DriverAppAttestation
 import qualified API.Types.ProviderPlatform.Management.DriverCoins
 import qualified API.Types.ProviderPlatform.Management.DriverGoHome
 import qualified API.Types.ProviderPlatform.Management.DriverReferral
@@ -43,6 +44,7 @@ import qualified API.Types.ProviderPlatform.Management.SearchTry
 import qualified API.Types.ProviderPlatform.Management.SosMedia
 import qualified API.Types.ProviderPlatform.Management.SpecialZoneQueue
 import qualified API.Types.ProviderPlatform.Management.TdsDistribution
+import qualified API.Types.ProviderPlatform.Management.Translation
 import qualified API.Types.ProviderPlatform.Management.Vehicle
 import qualified API.Types.ProviderPlatform.Management.VehicleDetails
 import qualified API.Types.ProviderPlatform.Management.VehicleInfo
@@ -62,6 +64,7 @@ data ManagementUserActionType
   | COMMUNICATION API.Types.ProviderPlatform.Management.Communication.CommunicationUserActionType
   | DOMAIN_DISCOUNT_CONFIG API.Types.ProviderPlatform.Management.DomainDiscountConfig.DomainDiscountConfigUserActionType
   | DRIVER API.Types.ProviderPlatform.Management.Driver.DriverUserActionType
+  | DRIVER_APP_ATTESTATION API.Types.ProviderPlatform.Management.DriverAppAttestation.DriverAppAttestationUserActionType
   | DRIVER_COINS API.Types.ProviderPlatform.Management.DriverCoins.DriverCoinsUserActionType
   | DRIVER_GO_HOME API.Types.ProviderPlatform.Management.DriverGoHome.DriverGoHomeUserActionType
   | DRIVER_REFERRAL API.Types.ProviderPlatform.Management.DriverReferral.DriverReferralUserActionType
@@ -95,6 +98,7 @@ data ManagementUserActionType
   | SOS_MEDIA API.Types.ProviderPlatform.Management.SosMedia.SosMediaUserActionType
   | SPECIAL_ZONE_QUEUE API.Types.ProviderPlatform.Management.SpecialZoneQueue.SpecialZoneQueueUserActionType
   | TDS_DISTRIBUTION API.Types.ProviderPlatform.Management.TdsDistribution.TdsDistributionUserActionType
+  | TRANSLATION API.Types.ProviderPlatform.Management.Translation.TranslationUserActionType
   | VEHICLE API.Types.ProviderPlatform.Management.Vehicle.VehicleUserActionType
   | VEHICLE_DETAILS API.Types.ProviderPlatform.Management.VehicleDetails.VehicleDetailsUserActionType
   | VEHICLE_INFO API.Types.ProviderPlatform.Management.VehicleInfo.VehicleInfoUserActionType
@@ -111,6 +115,7 @@ instance Text.Show.Show ManagementUserActionType where
     COMMUNICATION e -> "COMMUNICATION/" <> show e
     DOMAIN_DISCOUNT_CONFIG e -> "DOMAIN_DISCOUNT_CONFIG/" <> show e
     DRIVER e -> "DRIVER/" <> show e
+    DRIVER_APP_ATTESTATION e -> "DRIVER_APP_ATTESTATION/" <> show e
     DRIVER_COINS e -> "DRIVER_COINS/" <> show e
     DRIVER_GO_HOME e -> "DRIVER_GO_HOME/" <> show e
     DRIVER_REFERRAL e -> "DRIVER_REFERRAL/" <> show e
@@ -144,6 +149,7 @@ instance Text.Show.Show ManagementUserActionType where
     SOS_MEDIA e -> "SOS_MEDIA/" <> show e
     SPECIAL_ZONE_QUEUE e -> "SPECIAL_ZONE_QUEUE/" <> show e
     TDS_DISTRIBUTION e -> "TDS_DISTRIBUTION/" <> show e
+    TRANSLATION e -> "TRANSLATION/" <> show e
     VEHICLE e -> "VEHICLE/" <> show e
     VEHICLE_DETAILS e -> "VEHICLE_DETAILS/" <> show e
     VEHICLE_INFO e -> "VEHICLE_INFO/" <> show e
@@ -201,6 +207,15 @@ instance Text.Read.Read ManagementUserActionType where
                    r2
                  )
                  | r1 <- stripPrefix "DRIVER/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
+            ++ [ ( DRIVER_APP_ATTESTATION v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "DRIVER_APP_ATTESTATION/" r,
                    ( v1,
                      r2
                      ) <-
@@ -498,6 +513,15 @@ instance Text.Read.Read ManagementUserActionType where
                    r2
                  )
                  | r1 <- stripPrefix "TDS_DISTRIBUTION/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
+            ++ [ ( TRANSLATION v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "TRANSLATION/" r,
                    ( v1,
                      r2
                      ) <-

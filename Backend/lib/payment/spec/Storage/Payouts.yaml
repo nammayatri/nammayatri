@@ -18,17 +18,18 @@ PayoutOrder:
   derives: "Generic"
   fields:
     id : Id PayoutOrder
-    shortId : Maybe (ShortId PayoutOrder)
+    shortId : Maybe (ShortId PayoutOrder) # support referenceId: our payout reference, quoted to our support
     customerId : Text
     orderId : Text
     merchantId : Text
     merchantOperatingCityId : Maybe Text
     city : Text
     amount : Price
-    idAssignedByServiceProvider : Maybe Text
+    idAssignedByServiceProvider : Maybe Text # support gatewayReferenceId: payout id at the payout gateway, quoted to the gateway
     status : PayoutOrderStatus
     transferId : Maybe Text
     transferAmount : Maybe HighPrecMoney
+    ledgerTransferAmount : Maybe HighPrecMoney
     transferStatus : Maybe TransferStatus
     accountDetailsType : Maybe AccountDetailsType
     entityName : Maybe EntityName
@@ -46,7 +47,7 @@ PayoutOrder:
     pgGst : Maybe HighPrecMoney
     merchantTopUpAmount : Maybe HighPrecMoney
     batchId : Maybe (Id PayoutBatch)
-    settlementRef : Maybe Text
+    settlementRef : Maybe Text # support bankReferenceId: bank-side trace of the credit (UTR, RRN, trace id), quoted to the bank
     settlementRefType : Maybe SettlementRefType
   beamFields:
     amount:

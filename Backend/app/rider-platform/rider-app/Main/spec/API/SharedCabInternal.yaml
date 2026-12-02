@@ -1,8 +1,5 @@
 imports:
   ServiceTierType: BecknV2.FRFS.Enums
-  SelectRouteMode: SharedLogic.SharedCab.SessionState
-  SharedCabRouteDataResp: SharedLogic.SharedCab.SessionView
-  SharedCabDemandResp: SharedLogic.SharedCab.SessionView
   SharedCabSession: SharedLogic.SharedCab.SessionView
   FRFSTicketBooking: Domain.Types.FRFSTicketBooking
   APISuccess: Kernel.Types.APISuccess
@@ -12,52 +9,20 @@ module: SharedCabInternal
 
 # SharedCabSession lives in SharedLogic.SharedCab.SessionView because its `route` field clashes with Servant.route.
 types:
-  SharedCabDemandReq:
-    agencyId: Text
-    routeCodes: "[Text]"
+  NearbyStandDemand:
+    stopCode: "!Text"
+    lat: Double
+    lon: Double
+    searching: Int
 
-  AffectedRider:
-    bookingId: Text
-    firstName: Text
-    dropStop: Text
-
-  SelectRouteResp:
-    session: Maybe SharedCabSession
-    affectedRiders: Maybe [AffectedRider]
-    endedTripEarnings: Maybe HighPrecMoney
-
-  SharedCabRouteOperation:
-    enum: "SELECT_ROUTE,RETURN_TRIP,CHANGE_ROUTE,END_ROUTE"
-
-  # agencyId is the shared-cab provider's business key across the two DBs: the GTFS agency gtfsId of the feed
-  # (integrated_bpp_config.agency_key). The caller's own row id never leaves its database.
-  SharedCabRouteOperationReq:
-    operation: SharedCabRouteOperation
-    driverId: Text
-    vehicleNumber: Text
-    agencyId: Maybe Text
-    capacity: Maybe Int
-    routeCode: Maybe Text
-    walkupCount: Maybe Int
-    mode: Maybe SelectRouteMode
-    driverName: Maybe Text
-    vehicleModel: Maybe Text
-    atLastStop: Maybe Bool
-    forceEnd: Maybe Bool
-    # driver-app's id for the run a SELECT_ROUTE or RETURN_TRIP opens
-    vehicleTripId: Maybe Text
-
-  SharedCabSessionOperation:
-    enum: "SET_SEATS,RESUME,CAB_FULL,STILL_ON_ROUTE"
-
-  SharedCabSessionOperationReq:
-    operation: SharedCabSessionOperation
-    driverId: Text
-    vehicleNumber: Text
-    version: Maybe Int
-    walkupCount: Maybe Int
-    # the open check-in a STILL_ON_ROUTE answers
-    checkInId: Maybe Text
+  SharedRunPassenger:
+    ticketBookingId: "!Text"
+    firstName: "!Text"
+    seats: Int
+    boardStopCode: "!Text"
+    dropStopCode: "!Text"
+    boarded: Bool
+    fare: HighPrecMoney
 
   # The driver's verbs on one passenger of their run, shared by every product on the shared-route spine.
   # BOARDED_WITH_OTP carries the rider's per-booking code in `otp` and is accepted only where the feed's
@@ -73,7 +38,7 @@ types:
     otp: Maybe Text
 
   RiderCallNumberResp:
-    riderNumber: Text
+    riderNumber: "!Text"
 
   SharedCabMessageReq:
     driverId: Text
@@ -82,32 +47,27 @@ types:
 
 apis:
   - GET:
-      endpoint: /sharedCab/routes/data
+      endpoint: /sharedCab/nearbyDemand
       auth: NoAuth
       headers:
         token: Text
       mandatoryQuery:
         agencyId: Text
+        lat: Double
+        lon: Double
+      query:
+        vehicleNumber: Text
       response:
-        type: SharedCabRouteDataResp
-  - POST:
-      endpoint: /sharedCab/routes/demand
+        type: "[NearbyStandDemand]"
+  - GET:
+      endpoint: /sharedCab/ride/{rideId}/passengers
       auth: NoAuth
       headers:
         token: Text
-      request:
-        type: SharedCabDemandReq
+      params:
+        rideId: Text
       response:
-        type: SharedCabDemandResp
-  - POST:
-      endpoint: /sharedCab/route/operations
-      auth: NoAuth
-      headers:
-        token: Text
-      request:
-        type: SharedCabRouteOperationReq
-      response:
-        type: SelectRouteResp
+        type: "[SharedRunPassenger]"
   - GET:
       endpoint: /sharedCab/session
       auth: NoAuth
@@ -120,15 +80,6 @@ apis:
       # a shared-route run: the driver platform's ride id; its passengers are the bookings placed on it, not a Redis session
       query:
         rideId: Text
-      response:
-        type: SharedCabSession
-  - POST:
-      endpoint: /sharedCab/session/operations
-      auth: NoAuth
-      headers:
-        token: Text
-      request:
-        type: SharedCabSessionOperationReq
       response:
         type: SharedCabSession
   - POST:

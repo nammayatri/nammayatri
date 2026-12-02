@@ -232,6 +232,7 @@ createEntry input = do
             toStartingBalance = Nothing,
             toEndingBalance = Nothing,
             settlementStatus = input.settlementStatus,
+            isOnline = input.isOnline,
             settlementId = Nothing,
             settlementTimestamp = Nothing,
             timestamp = now,
@@ -384,6 +385,7 @@ createEntryWithBalances actorInfo input entryId now fromStartBal fromEndBal toSt
             toStartingBalance = Just toStartBal,
             toEndingBalance = Just toEndBal,
             settlementStatus = input.settlementStatus,
+            isOnline = input.isOnline,
             settlementId = Nothing,
             settlementTimestamp = Nothing,
             timestamp = now,
@@ -525,6 +527,7 @@ createReversal originalId reason = do
                 entityReferenceId = original.entityReferenceId,
                 entityReferenceType = original.entityReferenceType,
                 reversalOf = Just originalId,
+                isOnline = original.isOnline,
                 reversedBy = Nothing,
                 voidReason = Nothing,
                 settledAt = Just now,
@@ -1276,7 +1279,7 @@ payoutEligibility ::
 payoutEligibility withEntries alwaysRedeemableRefs accountId walletBalance cutoff now = do
   unsettledAbove <- findUnsettledByAccountAfterTime accountId cutoff now
   redeemableBelow <- if withEntries then findUnsettledByAccountBeforeTime accountId cutoff else pure []
-  let (redeemableAbove, heldAbove) = partition (\e -> e.referenceType `elem` alwaysRedeemableRefs) unsettledAbove
+  let (redeemableAbove, heldAbove) = partition (\e -> e.referenceType `elem` alwaysRedeemableRefs || (entryNetForAccount accountId e < 0 && e.settlementStatus /= Just EXTERNAL_PENDING)) unsettledAbove
       netAbove = sum (map (entryNetForAccount accountId) heldAbove)
       nonRedeemableBalance = max 0 (min walletBalance netAbove)
   pure

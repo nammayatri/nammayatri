@@ -308,6 +308,23 @@ in
           CI_GHC=$(cat dist-newstyle/.ci-ghc-path)
           [ -x "$CI_GHC" ] && GHC_FLAG="-w $CI_GHC"
         fi
+        # A dev box's Build stage has already built this exact commit. There
+        # `cabal run` can still decide the configuration changed and recompile
+        # the whole package at start, and the liveness probe kills it before it
+        # finishes, so the release never starts. Run the built binary instead.
+        # Target "<package>:exe:<exe>" is built at
+        # dist-newstyle/build/<arch>/<ghc>/<package>-<version>/x/<exe>/build/<exe>/<exe>.
+        if [ "''${DEVBOX_PREBUILT:-}" = "1" ]; then
+          PKG="''${1%%:*}"
+          EXE="''${1##*:}"
+          for BIN in dist-newstyle/build/*/*/"$PKG"-[0-9]*/x/"$EXE"/build/"$EXE"/"$EXE"; do
+            if [ -x "$BIN" ]; then
+              echo "run-cabal-target: DEVBOX_PREBUILT=1, running $BIN"
+              exec "$BIN"
+            fi
+          done
+          echo "run-cabal-target: DEVBOX_PREBUILT=1 but no built $EXE found, falling back to cabal run"
+        fi
         # shellcheck disable=SC2086
         exec cabal run $GHC_FLAG "$1"
       '';

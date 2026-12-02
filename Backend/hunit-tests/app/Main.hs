@@ -14,6 +14,7 @@
 
 module Main where
 
+import qualified CollectPaymentTollTests
 import qualified CsvSanitizationTests
 import qualified Dashboard (dashboardUnitTests)
 import qualified FareRecomputeDecisionTests
@@ -23,6 +24,7 @@ import qualified RewardsCouponTemplatedTests
 import qualified RewardsEvaluatorTests
 import qualified SharedCabBlacklistTests
 import Test.Tasty (defaultMain, testGroup)
+import qualified TollBatchOverlapTests
 import qualified TollDecisionTests
 import qualified WelcomeEmailTemplateTests
 import Prelude
@@ -59,7 +61,9 @@ main = do
         testGroup
           "End Ride Fare Recompute"
           [ FareRecomputeDecisionTests.tests,
-            TollDecisionTests.tests
+            TollDecisionTests.tests,
+            CollectPaymentTollTests.tests,
+            TollBatchOverlapTests.tests
           ],
         testGroup
           "SharedCab Unit Tests"

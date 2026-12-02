@@ -34,6 +34,7 @@ data LedgerEntryInput = LedgerEntryInput
     metadata :: Maybe LedgerEntryMetadata,
     merchantId :: Text,
     merchantOperatingCityId :: Text,
-    settlementStatus :: Maybe SettlementStatus
+    settlementStatus :: Maybe SettlementStatus,
+    isOnline :: Maybe Bool
   }
   deriving (Eq, Show, Generic)

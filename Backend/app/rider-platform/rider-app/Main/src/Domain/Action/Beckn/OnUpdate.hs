@@ -42,6 +42,7 @@ module Domain.Action.Beckn.OnUpdate
     PhoneCallCompletedEventReq (..),
     DestinationReachedReq (..),
     DriverNearPickupReq (..),
+    RideFareUpdatedReq (..),
     ReturnTripStartedReq (..),
     EstimatedEndTimeRangeReq (..),
     ParcelImageFileUploadReq (..),
@@ -61,6 +62,7 @@ module Domain.Action.Beckn.OnUpdate
     ValidatedTollCrossedEventReq (..),
     ValidatedDestinationReachedReq (..),
     ValidatedDriverNearPickupReq (..),
+    ValidatedRideFareUpdatedReq (..),
     ValidatedEditDestErrorReq (..),
     ValidatedReturnTripStartedReq (..),
     ValidatedEstimatedEndTimeRangeReq (..),
@@ -86,6 +88,7 @@ import qualified Domain.Types.BookingUpdateRequest as DBUR
 import qualified Domain.Types.Estimate as DEstimate
 import qualified Domain.Types.EstimateStatus as DEstimate
 import qualified Domain.Types.FareBreakup as DFareBreakup
+import qualified Domain.Types.FareBreakupInfo as DFareBreakupInfo
 import qualified Domain.Types.Location as DL
 import Domain.Types.LocationAddress (LocationAddress)
 import qualified Domain.Types.LocationMapping as DLM
@@ -98,6 +101,7 @@ import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.ServiceTierType
 import qualified Domain.Types.StopInformation as DSI
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import Domain.Types.VehicleVariant
 import Environment
 import EulerHS.Prelude (whenNothingM_)
@@ -176,6 +180,7 @@ data OnUpdateReq
   | OUEditDestError EditDestErrorReq
   | OUDestinationReachedReq DestinationReachedReq
   | OUDriverNearPickupReq DriverNearPickupReq
+  | OURideFareUpdatedReq RideFareUpdatedReq
   | OUReturnTripStartedReq ReturnTripStartedReq
   | OUEstimatedEndTimeRangeReq EstimatedEndTimeRangeReq
   | OUParcelImageFileUploadReq ParcelImageFileUploadReq
@@ -205,6 +210,7 @@ data ValidatedOnUpdateReq
   | OUValidatedEditDestError ValidatedEditDestErrorReq
   | OUValidatedDestinationReachedReq ValidatedDestinationReachedReq
   | OUValidatedDriverNearPickupReq ValidatedDriverNearPickupReq
+  | OUValidatedRideFareUpdatedReq ValidatedRideFareUpdatedReq
   | OUValidatedReturnTripStartedReq ValidatedReturnTripStartedReq
   | OUValidatedEstimatedEndTimeRangeReq ValidatedEstimatedEndTimeRangeReq
   | OUValidatedParcelImageFileUploadReq ValidatedParcelImageFileUploadReq
@@ -461,6 +467,26 @@ newtype DriverNearPickupReq = DriverNearPickupReq
 data ValidatedDriverNearPickupReq = ValidatedDriverNearPickupReq
   { booking :: DRB.Booking,
     ride :: DRide.Ride
+  }
+
+-- | Collect payment: fare the rider would pay if the ride ended at 'computedAt' (from the BPP's RIDE_FARE_UPDATED).
+data RideFareUpdatedReq = RideFareUpdatedReq
+  { bppRideId :: Id DRide.BPPRide,
+    fare :: Price,
+    computedAt :: UTCTime,
+    -- | The toll in 'fare' still awaits the rider's confirmation and may change at ride end.
+    tollPendingConfirmation :: Bool,
+    -- | The lines that add up to 'fare', as the driver sees them.
+    fareBreakups :: [Common.DFareBreakup]
+  }
+
+data ValidatedRideFareUpdatedReq = ValidatedRideFareUpdatedReq
+  { booking :: DRB.Booking,
+    ride :: DRide.Ride,
+    fare :: Price,
+    computedAt :: UTCTime,
+    tollPendingConfirmation :: Bool,
+    fareBreakups :: [Common.DFareBreakup]
   }
 
 data ReturnTripStartedReq = ReturnTripStartedReq
@@ -727,12 +753,12 @@ onUpdate = \case
         JM.updateJourneyChangeLogCounter journeyId
     Notify.notifyOnTripUpdate booking ride Nothing
   OUValidatedTollCrossedEventReq ValidatedTollCrossedEventReq {..} -> do
-    mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlow booking.merchantOperatingCityId "TOLL_CROSSED" Nothing Nothing person.language booking.configInExperimentVersions
+    mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlowByKey booking.merchantOperatingCityId RiderPush_Ride_TollCrossed Nothing Nothing person.language booking.configInExperimentVersions
     whenJust mbMerchantPN $ \merchantPN -> do
       let entityData = TN.NotifReq {title = merchantPN.title, message = merchantPN.body}
       TN.notifyPersonOnEvents person entityData merchantPN.fcmNotificationType (Just merchantPN.notificationCategory)
   OUValidatedPhoneCallRequestEventReq ValidatedPhoneCallRequestEventReq {..} -> do
-    mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlow booking.merchantOperatingCityId "FCM_CHAT_MESSAGE" Nothing Nothing person.language booking.configInExperimentVersions
+    mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlowByKey booking.merchantOperatingCityId RiderPush_Ride_MissedCall Nothing Nothing person.language booking.configInExperimentVersions
     whenJust mbMerchantPN $ \merchantPN -> do
       let entityData = TN.NotifReq {title = merchantPN.title, message = merchantPN.body}
       TN.notifyPersonOnEvents person entityData merchantPN.fcmNotificationType (Just merchantPN.notificationCategory)
@@ -741,7 +767,10 @@ onUpdate = \case
     whenJust mbRide $ \ride -> QRide.updateTalkedWithDriver (Just True) ride.id
   OUValidatedEditDestError ValidatedEditDestErrorReq {..} -> do
     if bookingUpdateReqDetails.status == DBUR.SOFT
-      then QBUR.updateErrorObjById (Just DBUR.ErrorObj {..}) bookingUpdateReqId
+      then do
+        mbPerson <- runInReplica $ QPerson.findById booking.riderId
+        (title, body) <- maybe (pure (errorCode, errorMessage)) (\person -> Notify.editDestErrorContent person errorCode errorMessage) mbPerson
+        QBUR.updateErrorObjById (Just DBUR.ErrorObj {errorCode = title, errorMessage = body}) bookingUpdateReqId
       else Notify.notifyOnTripUpdate booking ride (Just (errorCode, errorMessage))
   OUValidatedDestinationReachedReq ValidatedDestinationReachedReq {..} -> do
     QRide.updateDestinationReachedAt (Just destinationReachedTime) ride.id
@@ -750,19 +779,44 @@ onUpdate = \case
     let allBookingPartyIds = map (.partyId) allBookingParty
     allParty <- catMaybes <$> mapM QPerson.findById (nub $ booking.riderId : allBookingPartyIds)
     mapM_ QPFS.clearCache (nub $ booking.riderId : allBookingPartyIds)
-    Notify.notifyToAllBookingParties allParty booking.tripCategory "DRIVER_HAS_REACHED_DESTINATION"
+    Notify.notifyToAllBookingParties allParty booking.tripCategory RiderPush_Driver_ReachedDestination
   OUValidatedDriverNearPickupReq ValidatedDriverNearPickupReq {..} ->
     -- Near pickup only tells the rider; driverArrivalTime (and waiting charges) wait for the arrival event.
     -- The arrival status only moves forward, so the later arrival does not send this push again.
     unless (isJust ride.driverArrivalTime) $ do
       QPFS.clearCache booking.riderId
       Common.updateAndNotifyDriverArrivalStatus booking ride DRide.DRIVER_REACHED
+  OUValidatedRideFareUpdatedReq ValidatedRideFareUpdatedReq {..} ->
+    -- Two guards keep the final fare authoritative and the snapshot monotonic:
+    --   * only an in-progress ride: a RIDE_FARE_UPDATED that arrives after RIDE_ENDED must not show a
+    --     mid-ride fare on a completed ride (the update query is also conditional on INPROGRESS);
+    --   * only a newer snapshot: on_update calls can arrive out of order.
+    if ride.status /= DRide.INPROGRESS
+      then logInfo $ "Ignoring RIDE_FARE_UPDATED for ride not in progress: " <> ride.id.getId <> ", status: " <> show ride.status
+      else
+        if maybe False (>= computedAt) ride.collectedFareAt
+          then logInfo $ "Ignoring stale RIDE_FARE_UPDATED for ride: " <> ride.id.getId
+          else do
+            QRide.updateCollectedFare (Just fare) (Just computedAt) (Just tollPendingConfirmation) ride.id DRide.INPROGRESS
+            -- One fare_breakup_info row per ride: the upsert replaces the previous snapshot's lines, so only
+            -- the latest breakup is kept. It is served as the booking's collectedFareBreakup while the ride
+            -- is in progress; after ride end the RIDE breakup takes over and this row is left for disputes.
+            SFareBreakupInfo.upsertFareBreakupInfo
+              ride.id.getId
+              DFareBreakup.COLLECTED_FARE
+              (map (\fb -> DFareBreakupInfo.FareBreakupInfoItem {description = fb.description, amount = fb.amount.amount, currency = fb.amount.currency}) fareBreakups)
+              (Just booking.merchantId)
+              (Just booking.merchantOperatingCityId)
+            QPFS.clearCache booking.riderId
+            -- Push is config driven (merchant PN "RIDE_FARE_UPDATED" with a {#fare#} placeholder); no config
+            -- means no push, the app still shows the new fare on its next booking refresh.
+            TN.notifyOnRideFareUpdated booking ride fare
   OUValidatedReturnTripStartedReq ValidatedReturnTripStartedReq {..} -> do
     QRide.updateReturnStartedAt returnStartedAt ride.id
     allBookingParty <- QBPL.findAllActiveByBookingId booking.id
     let allBookingPartyIds = map (.partyId) allBookingParty
     allParty <- catMaybes <$> mapM QPerson.findById (nub $ booking.riderId : allBookingPartyIds)
-    Notify.notifyToAllBookingParties allParty booking.tripCategory "DRIVER_STARTED_RETURN_TRIP"
+    Notify.notifyToAllBookingParties allParty booking.tripCategory RiderPush_Driver_StartedReturnTrip
   OUValidatedEstimatedEndTimeRangeReq ValidatedEstimatedEndTimeRangeReq {..} -> do
     QRide.updateEstimatedEndTimeRange (Just estimatedEndTimeRange) ride.id
   OUValidatedParcelImageFileUploadReq ValidatedParcelImageFileUploadReq {..} ->
@@ -770,7 +824,7 @@ onUpdate = \case
       allBookingParty <- QBPL.findAllActiveByBookingId booking.id
       let allBookingPartyIds = map (.partyId) allBookingParty
       allParty <- catMaybes <$> mapM QPerson.findById (nub $ booking.riderId : allBookingPartyIds)
-      Notify.notifyToAllBookingParties allParty booking.tripCategory "PARCEL_IMAGE_UPLOADED"
+      Notify.notifyToAllBookingParties allParty booking.tripCategory RiderPush_Parcel_ImageUploaded
   OUValidatedChangeServiceTierReq ValidatedChangeServiceTierReq {..} -> do
     logInfo $ "Change service tier confirmed for booking: " <> booking.id.getId <> " to tier: " <> show newVehicleServiceTier
     -- Find the BAP quote matching the new tier from the same search request
@@ -792,8 +846,7 @@ onUpdate = \case
     unless (null fareBreakups) $ do
       newBreakups <- traverse (Common.buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) fareBreakups
       SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) newBreakups
-    let newServiceTierName = fromMaybe (show newVehicleServiceTier) mbServiceTierName
-    Notify.notifyOnServiceTierChange booking newServiceTierName
+    Notify.notifyOnServiceTierChange booking newVehicleServiceTier mbServiceTierName
   OUValidatedAddBaggageReq ValidatedAddBaggageReq {..} -> do
     logInfo $ "Add baggage confirmed for booking: " <> booking.id.getId <> " to count: " <> show numberOfLuggages <> ", newFare: " <> show newEstimatedFare
     whenJust newEstimatedFare $ \fare ->
@@ -918,6 +971,12 @@ validateRequest = \case
     unless (ride.status == DRide.NEW) $ throwError $ RideInvalidStatus "This ride has already started"
     booking <- runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> ride.bookingId.getId)
     return $ OUValidatedDriverNearPickupReq ValidatedDriverNearPickupReq {..}
+  OURideFareUpdatedReq RideFareUpdatedReq {..} -> do
+    -- Status is checked in the handler, not here: a late update for a completed ride is an expected
+    -- race (collect payment and end ride back to back), so it is ignored rather than failed.
+    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
+    booking <- runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> ride.bookingId.getId)
+    return $ OUValidatedRideFareUpdatedReq ValidatedRideFareUpdatedReq {..}
   OUReturnTripStartedReq ReturnTripStartedReq {..} -> do
     ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
     unless (ride.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus "This ride is not in progress"
@@ -960,6 +1019,7 @@ mkBookingCancellationReason booking mbRideId cancellationSource = do
         reasonStage = Nothing,
         additionalInfo = Nothing,
         driverCancellationLocation = Nothing,
+        faultParty = Nothing,
         driverDistToPickup = Nothing,
         riderId = Just booking.riderId,
         createdAt = now,

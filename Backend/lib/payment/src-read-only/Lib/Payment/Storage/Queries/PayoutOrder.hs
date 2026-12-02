@@ -100,6 +100,7 @@ updateByPrimaryKey (Lib.Payment.Domain.Types.PayoutOrder.PayoutOrder {..}) = do
       Se.Set Beam.entityName entityName,
       Se.Set Beam.idAssignedByServiceProvider idAssignedByServiceProvider,
       Se.Set Beam.lastStatusCheckedAt lastStatusCheckedAt,
+      Se.Set Beam.ledgerTransferAmount ledgerTransferAmount,
       Se.Set Beam.merchantId merchantId,
       Se.Set Beam.merchantOperatingCityId merchantOperatingCityId,
       Se.Set Beam.merchantTopUpAmount merchantTopUpAmount,

@@ -20,10 +20,10 @@ module SharedLogic.Finance.WalletSubscription
   ( WalletDebitKind (..),
     walletCollectedBy,
     walletReferenceSubscriptionFee,
-    walletReferenceSubscriptionGST,
+    walletReferenceSubscriptionTax,
     walletReferenceSubscriptionPenalty,
     walletReferenceMigratedDues,
-    walletReferenceMigratedDuesGST,
+    walletReferenceMigratedDuesTax,
     walletReferenceMigratedDuesPenalty,
     walletReferenceAutopayRecharge,
     walletReferenceLatePaymentCredit,
@@ -36,9 +36,11 @@ module SharedLogic.Finance.WalletSubscription
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified Domain.Types.DriverFee as DDF
 import qualified Domain.Types.Invoice as INV
 import qualified Domain.Types.Person as DP
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Kernel.External.Notification.FCM.Types as FCM
 import Kernel.Prelude
@@ -49,11 +51,13 @@ import Kernel.Utils.Common
 import Lib.Finance hiding (runFinance)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
+import qualified SharedLogic.Finance.PostpaidFeeInvoice as PostpaidFeeInvoice
 import SharedLogic.Finance.Wallet (buildDriverChargeCtx)
 import SharedLogic.Finance.WalletAccount (resolveWalletOwner)
 import qualified Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.Invoice as QINV
-import Tools.Notifications (sendNotificationToDriver)
+import qualified Storage.Queries.Person as QPerson
+import Tools.Notifications (buildMerchantPNContentWithFallback, sendNotificationToDriver)
 
 data WalletDebitKind = DailySubscription | MigratedDues
   deriving (Show, Eq)
@@ -62,15 +66,23 @@ data WalletDebitKind = DailySubscription | MigratedDues
 walletCollectedBy :: Text
 walletCollectedBy = "WALLET"
 
-walletReferenceSubscriptionFee, walletReferenceSubscriptionGST, walletReferenceSubscriptionPenalty :: Text
+walletReferenceSubscriptionFee, walletReferenceSubscriptionPenalty :: Text
 walletReferenceSubscriptionFee = "WalletSubscriptionFee"
-walletReferenceSubscriptionGST = "WalletSubscriptionGST"
 walletReferenceSubscriptionPenalty = "WalletSubscriptionPenalty"
 
-walletReferenceMigratedDues, walletReferenceMigratedDuesGST, walletReferenceMigratedDuesPenalty :: Text
+walletReferenceSubscriptionTax :: Tax.Regime -> Text
+walletReferenceSubscriptionTax taxRegime = case taxRegime of
+  Tax.VAT -> "WalletSubscriptionVAT"
+  Tax.GST -> "WalletSubscriptionGST"
+
+walletReferenceMigratedDues, walletReferenceMigratedDuesPenalty :: Text
 walletReferenceMigratedDues = "WalletMigratedDues"
-walletReferenceMigratedDuesGST = "WalletMigratedDuesGST"
 walletReferenceMigratedDuesPenalty = "WalletMigratedDuesPenalty"
+
+walletReferenceMigratedDuesTax :: Tax.Regime -> Text
+walletReferenceMigratedDuesTax taxRegime = case taxRegime of
+  Tax.VAT -> "WalletMigratedDuesVAT"
+  Tax.GST -> "WalletMigratedDuesGST"
 
 walletReferenceAutopayRecharge, walletReferenceLatePaymentCredit :: Text
 walletReferenceAutopayRecharge = "WalletAutopayRecharge"
@@ -80,10 +92,10 @@ walletReferenceLatePaymentCredit = "WalletLatePaymentCredit"
 walletReferenceBehaviourPenalty :: Text
 walletReferenceBehaviourPenalty = "WalletBehaviourPenalty"
 
-referenceTypes :: WalletDebitKind -> (Text, Text, Text)
-referenceTypes = \case
-  DailySubscription -> (walletReferenceSubscriptionFee, walletReferenceSubscriptionGST, walletReferenceSubscriptionPenalty)
-  MigratedDues -> (walletReferenceMigratedDues, walletReferenceMigratedDuesGST, walletReferenceMigratedDuesPenalty)
+referenceTypes :: Tax.Regime -> WalletDebitKind -> (Text, Text, Text)
+referenceTypes taxRegime = \case
+  DailySubscription -> (walletReferenceSubscriptionFee, walletReferenceSubscriptionTax taxRegime, walletReferenceSubscriptionPenalty)
+  MigratedDues -> (walletReferenceMigratedDues, walletReferenceMigratedDuesTax taxRegime, walletReferenceMigratedDuesPenalty)
 
 -- | The three amounts a fee is debited as: its platform fee, the GST on it (cgst + sgst + govt charges)
 --   and any cancellation penalty folded onto it, in paise. The nightly run debits the fee before it is
@@ -108,16 +120,17 @@ feeDebitAmounts fee =
 --   component is judged on its own reference type, all from one read of the fee's entries.
 missingDebitComponents ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, BeamFlow m r) =>
+  Tax.Regime ->
   DDF.DriverFee ->
   m (Bool, Bool, Bool)
-missingDebitComponents fee = do
-  let (dailyFee, dailyGst, dailyPenalty) = referenceTypes DailySubscription
-      (migratedFee, migratedGst, migratedPenalty) = referenceTypes MigratedDues
+missingDebitComponents taxRegime fee = do
+  let (dailyFee, dailyTax, dailyPenalty) = referenceTypes taxRegime DailySubscription
+      (migratedFee, migratedTax, migratedPenalty) = referenceTypes taxRegime MigratedDues
   posted <- getEntriesByReferenceId fee.id.getId
   let isPosted refTypes = any (\entry -> entry.referenceType `elem` refTypes) posted
   pure
     ( not (isPosted [dailyFee, migratedFee]),
-      not (isPosted [dailyGst, migratedGst]),
+      not (isPosted [dailyTax, migratedTax]),
       not (isPosted [dailyPenalty, migratedPenalty])
     )
 
@@ -125,21 +138,25 @@ missingDebitComponents fee = do
 --   yet, or only part of it.
 walletDebitIncomplete ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, BeamFlow m r) =>
+  DTC.TransporterConfig ->
   DDF.DriverFee ->
   m Bool
-walletDebitIncomplete fee = do
-  (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents fee
+walletDebitIncomplete transporterConfig fee = do
+  let taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
+  (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents taxRegime fee
   let (feeAmount, gstAmount, penaltyAmount) = feeDebitAmounts fee
   pure $ (feeAmount > 0 && feeMissing) || (gstAmount > 0 && gstMissing) || (penaltyAmount > 0 && penaltyMissing)
 
 -- | Debit one fee (platform fee → SellerRevenue, GST → GovtIndirect, any folded penalty →
---   OwnerExpense), then mark it CLEARED (collected_by = WALLET). No invoice is written: the
---   ledger entries (reference = driver fee id) are the record of the payment. Migrated dues also
---   have their old invoices deactivated, which kills any open payment link.
+--   OwnerExpense), then mark it CLEARED (collected_by = WALLET). The ledger entries (reference =
+--   driver fee id) are the record of the payment; the postpaid tax invoice (SubscriptionFee, mode
+--   WALLET) is issued after, when the city has invoiceConfig.enablePostpaidFeeInvoice on. Migrated
+--   dues also have their old invoices deactivated, which kills any open payment link.
 debitDriverFeeFromWallet ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
+    EncFlow m r,
     BeamFlow m r,
     HasActorInfo m r,
     Redis.HedisFlow m r,
@@ -152,20 +169,21 @@ debitDriverFeeFromWallet ::
   m ()
 debitDriverFeeFromWallet transporterConfig kind fee = do
   (counterpartyType, ownerId) <- resolveWalletOwner (cast fee.driverId)
-  let (feeRef, gstRef, penaltyRef) = referenceTypes kind
+  let taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
+      (feeRef, taxRef, penaltyRef) = referenceTypes taxRegime kind
       (feeAmount, gstAmount, penaltyAmount) = feeDebitAmounts fee
       ctx = buildDriverChargeCtx counterpartyType ownerId fee.merchantId.getId fee.merchantOperatingCityId.getId fee.currency fee.id.getId (fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck)
   withOwnerLock ownerId $ do
     -- Each component is posted only if it is not already in the ledger (under either kind), so a retry after
     -- a crash between the three transfers posts exactly what is missing and never debits twice.
-    (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents fee
+    (feeMissing, gstMissing, penaltyMissing) <- missingDebitComponents taxRegime fee
     let postFee = feeMissing && feeAmount > 0
         postGst = gstMissing && gstAmount > 0
         postPenalty = penaltyMissing && penaltyAmount > 0
     when (postFee || postGst || postPenalty) $ do
       result <- runFinance ctx $ do
         when postFee $ void $ transfer OwnerLiability SellerRevenue feeAmount feeRef Nothing
-        when postGst $ void $ transfer OwnerLiability GovtIndirect gstAmount gstRef Nothing
+        when postGst $ void $ transfer OwnerLiability GovtIndirect gstAmount taxRef Nothing
         when postPenalty $ void $ transfer OwnerLiability OwnerExpense penaltyAmount penaltyRef Nothing
       case result of
         Left err -> throwError $ InternalError ("Wallet debit failed for driver fee " <> fee.id.getId <> ": " <> show err)
@@ -177,6 +195,15 @@ debitDriverFeeFromWallet transporterConfig kind fee = do
     -- A migrated due's old invoices are deactivated, which kills any open payment link for it.
     when (kind == MigratedDues) $
       QINV.updateInvoiceStatusByDriverFeeIdsAndMbPaymentMode INV.INACTIVE [fee.id] Nothing
+  -- The debit is done by here: an error in the invoice step must not report the debit as failed.
+  when (fromMaybe False (transporterConfig.invoiceConfig >>= (.enablePostpaidFeeInvoice))) $ do
+    invoiceRes <- withTryCatch "debitDriverFeeFromWallet:postpaidFeeInvoice" $ do
+      mbWalletOwner <- QPerson.findById (Id ownerId)
+      whenJust mbWalletOwner $ \walletOwner ->
+        PostpaidFeeInvoice.createPostpaidFeeInvoice transporterConfig walletOwner fee.id.getId Nothing PostpaidFeeInvoice.PostpaidWallet [fee]
+    case invoiceRes of
+      Left err -> logError $ "debitDriverFeeFromWallet: postpaid fee invoice failed for fee " <> fee.id.getId <> ": " <> show err
+      Right () -> pure ()
 
 debitBehaviourPenaltyFromWallet ::
   ( MonadFlow m,
@@ -243,11 +270,10 @@ creditWalletForPaidDriverFees transporterConfig driver paymentOrderId feesBefore
     -- The credit exists now (posted by this delivery or an earlier one). The push goes out once per recharge,
     -- marked separately from the credit: a delivery that stopped after crediting still notifies on the retry.
     firstNotification <- Redis.setNxExpire ("WalletAutopayRechargeNotified:" <> fee.id.getId) (7 * 24 * 3600) True
-    when firstNotification $ do
-      let title = "Wallet recharged"
-          message = "Rs." <> show (feeAmount fee) <> " has been added to your wallet by Autopay."
-      fork "wallet autopay recharge notification" $
-        sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_NOTIFY title message driver driver.deviceToken
+    when firstNotification $
+      fork "wallet autopay recharge notification" $ do
+        content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Wallet_AutopayRecharged [("amount", show (feeAmount fee))] ("Wallet recharged", "Rs." <> show (feeAmount fee) <> " has been added to your wallet by Autopay.")
+        sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_NOTIFY content driver driver.deviceToken
   forM_ latePaidWalletFees $ \fee -> do
     owner <- resolveWalletOwner (cast fee.driverId)
     void $ creditWallet owner walletReferenceLatePaymentCredit (paymentOrderId <> ":" <> fee.id.getId) fee

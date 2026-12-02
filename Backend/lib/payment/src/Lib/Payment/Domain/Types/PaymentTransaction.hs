@@ -63,7 +63,7 @@ data PaymentTransaction = PaymentTransaction
     taxAmount :: Maybe HighPrecMoney,
     netAmount :: Maybe HighPrecMoney,
     epgTxnId :: Maybe Text,
-    rrn :: Maybe Text,
+    rrn :: Maybe Text, -- support bankReferenceId: card network or bank reference of the payment, quoted to the bank
     authorizationDateTime :: Maybe UTCTime,
     captureDateTime :: Maybe UTCTime,
     createdAt :: UTCTime,

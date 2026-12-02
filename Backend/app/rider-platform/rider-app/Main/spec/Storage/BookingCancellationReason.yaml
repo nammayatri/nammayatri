@@ -14,6 +14,8 @@ BookingCancellationReason:
   types:
     CancellationSource:
       enum: "ByUser, ByDriver, ByMerchant, ByAllocator, ByApplication"
+    FaultParty:
+      enum: "DriverAtFault, CustomerAtFault, SharedFault, NoFault"
 
 
   fields:
@@ -21,6 +23,7 @@ BookingCancellationReason:
     rideId : Maybe (Id Ride)
     merchantId : Maybe (Id Merchant)
     source : CancellationSource
+    faultParty : Maybe FaultParty
     reasonCode : Maybe CancellationReasonCode
     reasonStage : Maybe CancellationStage
     additionalInfo : Maybe Text
@@ -67,6 +70,7 @@ BookingCancellationReason:
 
   sqlType:
     source: character varying(255)
+    faultParty: character varying(255)
     reasonCode: character varying(255)
     addtionalInfo: character varying(255)
     reasonStage: character varying(255)

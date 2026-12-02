@@ -38,6 +38,7 @@ data IssueConfig = IssueConfig
     -- reaching any endpoint not listed here is rejected. Nothing or empty
     -- means no lookups are allowed in this city.
     allowedLookupEndpoints :: Maybe [Text],
+    shouldSyncStatusWithTicketService :: Bool,
     createdAt :: UTCTime,
     updatedAt :: UTCTime
   }
