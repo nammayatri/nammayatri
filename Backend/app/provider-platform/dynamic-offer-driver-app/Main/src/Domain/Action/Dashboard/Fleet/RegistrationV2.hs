@@ -38,6 +38,7 @@ import qualified Domain.Types.DriverLicense as Fields
 import qualified Domain.Types.DriverPanCard as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as Fields
 import Domain.Types.FleetOwnerInformation as FOI
+import Domain.Types.FleetOwnership as FOI
 import qualified Domain.Types.InitiatedBy as DIB
 import qualified "beckn-spec" Domain.Types.Invoice as BeckInvoice
 import qualified Domain.Types.Merchant as DMerchant
@@ -142,8 +143,10 @@ fleetOwnerRegister merchantShortId opCity mbRequestorId req = do
   unless (person.merchantId == merchant.id && person.merchantOperatingCityId == merchantOpCityId) $
     throwError (InvalidRequest "Fleet owner does not belong to this merchant and city")
   fleetOwnerInfo <- QFOI.findByPrimaryKey fleetOwnerId >>= fromMaybeM (PersonDoesNotExist fleetOwnerId.getId)
+  -- A rental fleet onboards with its details and the business agreement only: no PAN / Aadhaar check here.
+  let isRentalFleet = maybe (fleetOwnerInfo.fleetType == FOI.RENTAL_FLEET) (== Common.RENTAL_FLEET) req.fleetType
   -- TODO: Refactor later --
-  case fleetOwnerInfo.panImageId of
+  unless isRentalFleet $ case fleetOwnerInfo.panImageId of
     Nothing -> throwError $ InvalidRequest "PAN not uploaded"
     Just imageId -> do
       panCard <- QPanCard.findByImageId (Id imageId) >>= fromMaybeM (InvalidRequest ("PAN not uploaded " <> imageId))
@@ -154,12 +157,12 @@ fleetOwnerRegister merchantShortId opCity mbRequestorId req = do
       Just imageId -> do
         gstIn <- QGST.findByImageId (Id imageId) >>= fromMaybeM (InvalidRequest ("GST not uploaded " <> imageId))
         unless (gstIn.verificationStatus == Documents.VALID) $ throwError $ InvalidRequest "GST not validated"
-  case fleetOwnerInfo.aadhaarFrontImageId of
+  unless isRentalFleet $ case fleetOwnerInfo.aadhaarFrontImageId of
     Nothing -> throwError $ InvalidRequest "Aadhaar front image not uploaded"
     Just imageId -> do
       aadhaarCard <- QAadhaarCard.findByFrontImageId (Just $ Id imageId) >>= fromMaybeM (InvalidRequest ("Aadhaar front image not uploaded " <> imageId))
       unless (aadhaarCard.verificationStatus == Documents.VALID) $ throwError $ InvalidRequest "Aadhaar front image not validated"
-  case fleetOwnerInfo.aadhaarBackImageId of
+  unless isRentalFleet $ case fleetOwnerInfo.aadhaarBackImageId of
     Nothing -> throwError $ InvalidRequest "Aadhaar back image not uploaded"
     Just imageId -> do
       aadhaarCard <- QAadhaarCard.findByBackImageId (Just $ Id imageId) >>= fromMaybeM (InvalidRequest ("Aadhaar back image not uploaded " <> imageId))

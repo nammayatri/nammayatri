@@ -7,6 +7,14 @@ imports:
 FleetDriverAssociation:
   tableName: fleet_driver_association
 
+  types:
+    AssociationInitiator:
+      enum: "DRIVER_INITIATED,FLEET_INITIATED"
+      derive: "HttpInstance"
+    ConsentStatus:
+      enum: "DRIVER_ACCEPTED,DRIVER_REJECTED,FLEET_ACCEPTED,FLEET_REJECTED"
+      derive: "HttpInstance"
+
   fields:
     id: Id FleetDriverAssociation
     driverId: Id Person
@@ -17,6 +25,8 @@ FleetDriverAssociation:
     onboardingVehicleCategory: Maybe VehicleCategory
     onboardedOperatorId: Maybe (Id Person)
     requestReason: Maybe Text
+    consentStatus: Maybe ConsentStatus # display only: set when the driver accepts/declines a fleet invite or the fleet accepts/rejects a driver request; Nothing + not active = pending
+    initiatedBy: Maybe AssociationInitiator # who started the link: DRIVER_INITIATED (fleet must consent) / FLEET_INITIATED (driver must consent); Nothing on legacy rows -> derive from requestReason
     enableCashRide: Maybe Bool
     responseReason: Maybe Text
     docsVerificationStatusUpdatedAt: Maybe UTCTime # Copy of driver_information's, kept in step by its flag writers; a fleet's driver list without other filters sorts by it.
@@ -31,6 +41,10 @@ FleetDriverAssociation:
     fleetOwnerId: "!SecondaryKey"
 
   queries:
+    updateConsentStatus:
+      kvFunction: updateOneWithKV
+      params: [consentStatus]
+      where: id
     deleteByDriverId:
       kvFunction: deleteWithKV
       where: driverId

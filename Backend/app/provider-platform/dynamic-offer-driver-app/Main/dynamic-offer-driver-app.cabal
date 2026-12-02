@@ -578,6 +578,7 @@ library
       Domain.Types.FinancialYear
       Domain.Types.FleetOperatorIncidentType
       Domain.Types.FleetOperatorTripAction
+      Domain.Types.FleetOwnership
       Domain.Types.FleetPoolingPriority
       Domain.Types.Geometry
       Domain.Types.InterCityTravelCities

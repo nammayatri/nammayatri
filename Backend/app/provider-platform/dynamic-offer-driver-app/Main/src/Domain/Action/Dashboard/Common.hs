@@ -10,14 +10,21 @@ module Domain.Action.Dashboard.Common
     checkFleetOwnerVerification,
     checkFleetOwnerRole,
     castDashboardVehicleVariantToDomain,
+    castFleetDriverInitiatedBy,
+    castFleetDriverConsentStatus,
+    castDriverVehicleOwnership,
+    castDriverCompanyOwnership,
   )
 where
 
 import qualified "this" API.Types.ProviderPlatform.Fleet.Driver as Common
+import qualified "lib-dashboard" Dashboard.Common.Driver as CD
 import qualified Data.Text as T
 import Data.Time hiding (getCurrentTime, secondsToNominalDiffTime)
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import Domain.Types.DriverFee as DDF
+import qualified Domain.Types.FleetDriverAssociation as DFDA
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantMessage (MediaChannel (..), MessageKey (..))
 import qualified Domain.Types.MerchantMessage as Fields
@@ -241,3 +248,25 @@ castDashboardVehicleVariantToDomain = \case
   Common.EV_SEDAN -> DV.EV_SEDAN
   Common.EV_SUV -> DV.EV_SUV
   Common.SHARED_CAB -> DV.SHARED_CAB
+
+castFleetDriverInitiatedBy :: DFDA.AssociationInitiator -> CD.FleetDriverInitiatedBy
+castFleetDriverInitiatedBy = \case
+  DFDA.DRIVER_INITIATED -> CD.DRIVER_INITIATED
+  DFDA.FLEET_INITIATED -> CD.FLEET_INITIATED
+
+castFleetDriverConsentStatus :: DFDA.ConsentStatus -> CD.FleetDriverConsentStatus
+castFleetDriverConsentStatus = \case
+  DFDA.DRIVER_ACCEPTED -> CD.DRIVER_ACCEPTED
+  DFDA.DRIVER_REJECTED -> CD.DRIVER_REJECTED
+  DFDA.FLEET_ACCEPTED -> CD.FLEET_ACCEPTED
+  DFDA.FLEET_REJECTED -> CD.FLEET_REJECTED
+
+castDriverVehicleOwnership :: DFO.VehicleOwnership -> CD.DriverVehicleOwnership
+castDriverVehicleOwnership = \case
+  DFO.OWN -> CD.OWN
+  DFO.RENT -> CD.RENT
+
+castDriverCompanyOwnership :: DFO.CompanyOwnership -> CD.DriverCompanyOwnership
+castDriverCompanyOwnership = \case
+  DFO.DRIVER_OWNED -> CD.DRIVER_OWNED
+  DFO.FLEET_OWNED -> CD.FLEET_OWNED

@@ -52,6 +52,11 @@ import Storage.Queries.OrphanInstances.Person ()
 driverFleetLockKey :: Text -> Text -> Text
 driverFleetLockKey dId fId = "fleet_driver_association:driver:" <> dId <> ":fleet_owner:" <> fId
 
+-- | Who started this link. Rows from before initiatedBy existed fall back to requestReason,
+--   which is set only when the driver asked to join.
+fleetLinkInitiatedBy :: FleetDriverAssociation -> AssociationInitiator
+fleetLinkInitiatedBy fda = fromMaybe (if isJust fda.requestReason then DRIVER_INITIATED else FLEET_INITIATED) fda.initiatedBy
+
 isActiveFleetAssociation :: UTCTime -> FleetDriverAssociation -> Bool
 isActiveFleetAssociation now fda = fda.isActive && maybe False (> now) fda.associatedTill
 
@@ -110,6 +115,8 @@ createFleetDriverAssociationIfNotExists driverId fleetOwnerId onboardedOperatorI
                   createdAt = now,
                   updatedAt = now,
                   responseReason = Nothing,
+                  consentStatus = Nothing, -- pending until the driver or fleet responds
+                  initiatedBy = Just (if isJust requestReason then DRIVER_INITIATED else FLEET_INITIATED), -- a request reason means the driver asked
                   ..
                 }
         createWithKV newAssociation
@@ -149,6 +156,8 @@ createFleetDriverAssociationWithLTSSync driverId fleetOwnerId onboardedOperatorI
               onboardedOperatorId,
               requestReason = Nothing,
               responseReason = Nothing,
+              consentStatus = Nothing, -- linked directly as active (joining OTP / admin): no request to accept or reject
+              initiatedBy = Just FLEET_INITIATED, -- the fleet links the driver directly (joining OTP / admin)
               enableCashRide = Nothing,
               docsVerificationStatusUpdatedAt = mbDriverInfo >>= (.docsVerificationStatusUpdatedAt),
               merchantId,
@@ -277,6 +286,11 @@ findByDriverId ::
 findByDriverId driverId isActive = do
   now <- getCurrentTime
   findAllWithOptionsKV [Se.And [Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.isActive $ Se.Eq isActive, Se.Is BeamFDVA.associatedTill (Se.GreaterThan $ Just now)]] (Se.Desc BeamFDVA.createdAt) (Just 1) Nothing <&> listToMaybe
+
+-- | The driver's most recent fleet link, active, pending or ended.
+findLatestByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id Person -> m (Maybe FleetDriverAssociation)
+findLatestByDriverId driverId =
+  findAllWithOptionsKV [Se.Is BeamFDVA.driverId $ Se.Eq driverId.getId] (Se.Desc BeamFDVA.createdAt) (Just 1) Nothing <&> listToMaybe
 
 findAllByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>

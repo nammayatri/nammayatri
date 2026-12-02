@@ -18,6 +18,8 @@ module Domain.Types.TranslationKeys
   ( TranslationKey (..),
     EarningsLabel (..),
     AcUsageMessage (..),
+    DummyRideSkipReason (..),
+    dummyRideSkipReasonText,
     PushWord (..),
     RcRuleFailure (..),
     DocumentRejectReason (..),
@@ -66,6 +68,7 @@ data TranslationKey
   | DocumentDecision_Body DMM.MessageKey
   | Earnings_Label EarningsLabel
   | AcUsage_Message AcUsageMessage
+  | DummyRide_SkipReason DummyRideSkipReason
   | RcRule_Failure RcRuleFailure
   | DocumentReason_Text DocumentRejectReason
   | Coins_MetroMessage DCoins.MetroRideType
@@ -109,6 +112,7 @@ instance Show TranslationKey where
     DocumentDecision_Body k -> dotted ["DocumentDecision", "Body", keyName k]
     Earnings_Label l -> dotted ["Earnings", "Label", keyName l]
     AcUsage_Message m -> dotted ["AcUsage", "Message", keyName m]
+    DummyRide_SkipReason r -> dotted ["DummyRide", "SkipReason", keyName r]
     RcRule_Failure f -> dotted ["RcRule", "Failure", keyName f]
     DocumentReason_Text r -> dotted ["DocumentReason", "Text", keyName r]
     Coins_MetroMessage m -> dotted ["Coins", "MetroMessage", keyName m]
@@ -147,6 +151,7 @@ instance IsTranslationKey TranslationKey where
         map DocumentDecision_Body documentDecisions,
         map Earnings_Label [minBound .. maxBound],
         map AcUsage_Message [minBound .. maxBound],
+        map DummyRide_SkipReason [minBound .. maxBound],
         map RcRule_Failure [minBound .. maxBound],
         map DocumentReason_Text [minBound .. maxBound],
         map Coins_MetroMessage [minBound .. maxBound],
@@ -184,6 +189,7 @@ instance IsTranslationKey TranslationKey where
     Earnings_Label l -> Just (earningsLabelText l)
     AcUsage_Message Restricted -> Just "AC_RESTRICTION_MESSAGE"
     AcUsage_Message Working -> Just "AC_WORKING_MESSAGE"
+    DummyRide_SkipReason _ -> Nothing
     RcRule_Failure f -> Just (keyName f)
     DocumentReason_Text _ -> Nothing
     Coins_MetroMessage m -> Just (keyName m)
@@ -284,6 +290,20 @@ earningsLabelText = \case
 -- | The AC-usage note on the driver's vehicle details.
 data AcUsageMessage = Restricted | Working
   deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | Why a test ride request was not sent to the driver.
+data DummyRideSkipReason = DriverBlocked | DriverNotSubscribed | DriverOffline | DriverAlreadyOnRide | GpsIssue | UnknownReason
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The English text of a skip reason: the fallback when no translation row exists.
+dummyRideSkipReasonText :: DummyRideSkipReason -> Text
+dummyRideSkipReasonText = \case
+  DriverBlocked -> "Driver blocked"
+  DriverNotSubscribed -> "Driver not subscribed"
+  DriverOffline -> "Driver offline"
+  DriverAlreadyOnRide -> "Driver on ride"
+  GpsIssue -> "GPS issue"
+  UnknownReason -> "Unknown error"
 
 -- | The praise word in the ride-started push.
 data PushWord = OfferAdjective

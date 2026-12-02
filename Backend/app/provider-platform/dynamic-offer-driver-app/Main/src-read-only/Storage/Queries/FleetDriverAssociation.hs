@@ -32,6 +32,14 @@ deleteByFleetOwnerId fleetOwnerId = do deleteWithKV [Se.Is Beam.fleetOwnerId $ S
 deleteById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.FleetDriverAssociation.FleetDriverAssociation -> m ())
 deleteById id = do deleteWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+updateConsentStatus ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Domain.Types.FleetDriverAssociation.ConsentStatus ->
+  (Kernel.Types.Id.Id Domain.Types.FleetDriverAssociation.FleetDriverAssociation -> m ())
+updateConsentStatus consentStatus id = do
+  _now <- getCurrentTime
+  updateOneWithKV [Se.Set Beam.consentStatus consentStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   (Kernel.Types.Id.Id Domain.Types.FleetDriverAssociation.FleetDriverAssociation -> m (Maybe Domain.Types.FleetDriverAssociation.FleetDriverAssociation))
@@ -43,10 +51,12 @@ updateByPrimaryKey (Domain.Types.FleetDriverAssociation.FleetDriverAssociation {
   updateWithKV
     [ Se.Set Beam.associatedOn associatedOn,
       Se.Set Beam.associatedTill associatedTill,
+      Se.Set Beam.consentStatus consentStatus,
       Se.Set Beam.docsVerificationStatusUpdatedAt docsVerificationStatusUpdatedAt,
       Se.Set Beam.driverId (Kernel.Types.Id.getId driverId),
       Se.Set Beam.enableCashRide enableCashRide,
       Se.Set Beam.fleetOwnerId fleetOwnerId,
+      Se.Set Beam.initiatedBy initiatedBy,
       Se.Set Beam.isActive isActive,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId),
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId <$> merchantOperatingCityId),

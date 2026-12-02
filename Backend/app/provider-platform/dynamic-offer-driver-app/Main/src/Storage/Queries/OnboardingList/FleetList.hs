@@ -8,6 +8,7 @@ module Storage.Queries.OnboardingList.FleetList (findFleetOwners) where
 import Data.Text (toLower)
 import qualified Database.Beam as B
 import qualified Domain.Types.FleetOwnerInformation
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified EulerHS.Language as L
@@ -25,7 +26,7 @@ import Storage.Queries.OrphanInstances.Person ()
 findFleetOwners ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r, EncFlow m r) =>
   Id DMOC.MerchantOperatingCity ->
-  Maybe Domain.Types.FleetOwnerInformation.FleetType ->
+  Maybe [Domain.Types.FleetOwnership.FleetType] ->
   Maybe UTCTime ->
   Maybe Text ->
   Maybe Bool ->
@@ -36,7 +37,7 @@ findFleetOwners ::
   Maybe (Maybe Bool) ->
   Maybe Bool ->
   m [(Domain.Types.FleetOwnerInformation.FleetOwnerInformation, DP.Person)]
-findFleetOwners merchantOperatingCityId mbFleetType mbFromDate mbSearchString mbBlocked mbToDate mbLimit mbOffset mbVerified mbApprovalFilter mbEnabled = do
+findFleetOwners merchantOperatingCityId mbFleetTypes mbFromDate mbSearchString mbBlocked mbToDate mbLimit mbOffset mbVerified mbApprovalFilter mbEnabled = do
   searchHash <- mapM getDbHash mbSearchString
   dbConf <- getReplicaBeamConfig
   res <-
@@ -49,7 +50,7 @@ findFleetOwners merchantOperatingCityId mbFleetType mbFromDate mbSearchString mb
                 B.filter_'
                   ( \(fleetOwnerInfo, person) ->
                       fleetOwnerInfo.merchantOperatingCityId B.==?. B.val_ (Just $ getId merchantOperatingCityId)
-                        B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\fleetType -> fleetOwnerInfo.fleetType B.==?. B.val_ fleetType) mbFleetType
+                        B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\fleetTypes -> if null fleetTypes then B.sqlBool_ (B.val_ False) else B.sqlBool_ (fleetOwnerInfo.fleetType `B.in_` (B.val_ <$> fleetTypes))) mbFleetTypes
                         B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\enabled -> fleetOwnerInfo.enabled B.==?. B.val_ enabled) mbEnabled
                         B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\blocked -> fleetOwnerInfo.blocked B.==?. B.val_ blocked) mbBlocked
                         B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\verified -> fleetOwnerInfo.verified B.==?. B.val_ verified) mbVerified

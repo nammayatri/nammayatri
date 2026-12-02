@@ -140,6 +140,7 @@ import qualified Domain.Types.Person as DP
 import Domain.Types.Plan
 import qualified Domain.Types.RegistrationToken as Fields
 import qualified Domain.Types.Ride as SRide
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.Vehicle as DVehicle (Vehicle (..))
@@ -152,6 +153,7 @@ import Kernel.Beam.Functions as B
 import Kernel.External.Encryption
 import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.External.Payment.Interface.Types as PaymentTypes
+import Kernel.External.Types (Language (ENGLISH))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.APISuccess (APISuccess (Success))
@@ -193,6 +195,7 @@ import Storage.Beam.Yudhishthira ()
 import Storage.CachedQueries.DriverBlockReason as DBR
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.PlanExtra as CQP
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Clickhouse.DriverPlan as CHDriverPlan
 import qualified Storage.Clickhouse.SearchRequestForDriver as CHSearchRequestForDriver
@@ -474,7 +477,10 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
                 isActive = fda.isActive,
                 isAssociated = maybe False (> now) fda.associatedTill,
                 associatedTill = fda.associatedTill,
-                requestReason = fda.requestReason
+                requestReason = fda.requestReason,
+                responseReason = fda.responseReason,
+                initiatedBy = Just (DCommon.castFleetDriverInitiatedBy (QFDA.fleetLinkInitiatedBy fda)),
+                consentStatus = DCommon.castFleetDriverConsentStatus <$> fda.consentStatus
               }
   pure $
     Common.DriverListItem
@@ -497,6 +503,8 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
         docsVerificationStatusUpdatedAt = fromMaybe driverInformation.createdAt driverInformation.docsVerificationStatusUpdatedAt,
         approved = driverInformation.approved,
         onboardingAs = castOnboardingAs <$> driverInformation.onboardingAs,
+        vehicleOwnership = DCommon.castDriverVehicleOwnership <$> driverInformation.vehicleOwnership,
+        companyOwnership = DCommon.castDriverCompanyOwnership <$> driverInformation.companyOwnership,
         recentFleetInfo = mbRecentFleetInfo,
         hasActiveRc = HS.member person.id driversWithActiveRc,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInformation.disabledReasonFlag,
@@ -698,18 +706,19 @@ postDriverBlock merchantShortId opCity reqDriverId = do
 ---------------------------------------------------------------------
 getDriverBlockReasonList :: ShortId DM.Merchant -> Context.City -> Flow [Common.BlockReason]
 getDriverBlockReasonList _ _ = do
-  convertToBlockReasonList <$> DBR.findAll
+  DBR.findAll >>= mapM convertToCommon
 
-convertToBlockReasonList :: [DBR.DriverBlockReason] -> [Common.BlockReason]
-convertToBlockReasonList = map convertToCommon
-
-convertToCommon :: DBR.DriverBlockReason -> Common.BlockReason
-convertToCommon res =
-  Common.BlockReason
-    { reasonCode = cast res.reasonCode,
-      blockReason = res.blockReason,
-      blockTimeInHours = res.blockTimeInHours
-    }
+-- | Block reasons are ops-configured rows: their text is looked up by the row's reasonCode
+--   as the ops key, with the stored text as the fallback.
+convertToCommon :: DBR.DriverBlockReason -> Flow Common.BlockReason
+convertToCommon res = do
+  blockReason <- traverse (CQTranslations.findTranslatedTextByOpsKey Nothing ENGLISH res.reasonCode.getId) res.blockReason
+  pure
+    Common.BlockReason
+      { reasonCode = cast res.reasonCode,
+        blockReason,
+        blockTimeInHours = res.blockTimeInHours
+      }
 
 ---------------------------------------------------------------------
 postDriverUnblock :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Text -> Maybe UTCTime -> Maybe UTCTime -> Maybe Bool -> Flow APISuccess
@@ -1582,6 +1591,7 @@ getDriverPanAadharSelfieDetailsList merchantShortId _opCity docType' driverID = 
         Common.PanAadharSelfieDetailsListResp
           { transactionId = txnId,
             verificationStatus = convertToVerificationStatus <$> status,
+            failureReason = textAsReceived <$> failureReason,
             imageId1 = image1 <&> getId . (.id),
             imageId2 = image2 <&> getId . (.id),
             ..
@@ -2060,7 +2070,7 @@ getDriverAirportPreference merchantShortId _opCity mbPhoneNumber mbVehicleNumber
     toHistoryItem :: DTDBT.DriverBlockTransactions -> Common.AirportBlockHistoryItem
     toHistoryItem h =
       Common.AirportBlockHistoryItem
-        { blockReason = h.blockReason,
+        { blockReason = textAsReceived <$> h.blockReason,
           blockLiftTime = h.blockLiftTime,
           blockedBy = h.requestorId,
           actionType = show <$> h.actionType,

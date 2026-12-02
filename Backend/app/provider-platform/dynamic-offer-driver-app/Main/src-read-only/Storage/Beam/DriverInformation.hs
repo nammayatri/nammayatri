@@ -10,6 +10,7 @@ import qualified Domain.Types.Common
 import qualified Domain.Types.DriverFlowStatus
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.Extra.Plan
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.InitiatedBy
 import qualified Domain.Types.ServiceTierType
 import qualified Domain.Types.VehicleCategory
@@ -48,6 +49,7 @@ data DriverInformationT f = DriverInformationT
     canSwitchToIntraCity :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     canSwitchToRental :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     compAadhaarImagePath :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    companyOwnership :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.CompanyOwnership),
     dailyCancellationRateBlockingCooldown :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     dailyExtraKms :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters),
     disabledReasonFlag :: B.C f (Kernel.Prelude.Maybe Domain.Types.DriverInformation.DisabledReasonFlag),
@@ -68,6 +70,7 @@ data DriverInformationT f = DriverInformationT
     enabledReasonFlag :: B.C f (Kernel.Prelude.Maybe Domain.Types.DriverInformation.EnabledReasonFlag),
     extraFareMitigationFlag :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     firstVerifiedAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
+    fleetType :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.FleetType),
     forwardBatchingEnabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     hasAdvanceBooking :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     hasRideStarted :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
@@ -131,6 +134,7 @@ data DriverInformationT f = DriverInformationT
     tripDistanceMaxThreshold :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),
     tripDistanceMinThreshold :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),
     unhygienicVehicleViolationCount :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    vehicleOwnership :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleOwnership),
     vehicleUnsafeViolationCount :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     verified :: B.C f Kernel.Prelude.Bool,
     weeklyCancellationRateBlockingCooldown :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),

@@ -33,6 +33,7 @@ import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverPanCard as DPan
 import qualified Domain.Types.DriverReferral as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.Person
 import Domain.Types.TranslationKeys (TranslationKey (..))
@@ -50,6 +51,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified SharedLogic.DriverOnboarding as SDO
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.VehicleDocs as SVehicleDocs
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VehicleDocs
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -80,14 +82,19 @@ getOnboardingDocumentConfigs merchantShortId opCity mbDashboardLanguage fleetOwn
   mbPerson <- runInReplica $ PersonQuery.findById (Id fleetOwnerId)
   let personLanguage = fromMaybe ENGLISH (mbDashboardLanguage <|> (mbPerson >>= language))
 
+  -- Same rule as the fleet status/flags: a rental fleet gets its own rows (business agreement) once
+  -- configured, the existing rows until then; other fleets keep the existing rows.
+  let fleetConfigsFor personRole fleetType =
+        SVehicleDocs.fleetConfigsForFleetType fleetType
+          <$> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Just [personRole]}) Nothing
   fleetConfigsRaw <- case role of
-    Just CommonOnboarding.NORMAL_FLEET -> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Just [FLEET_OWNER]}) Nothing
-    Just CommonOnboarding.BUSINESS_FLEET -> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Just [FLEET_BUSINESS]}) Nothing
-    _ -> pure []
-
+    Just CommonOnboarding.NORMAL_FLEET -> fleetConfigsFor FLEET_OWNER DFO.NORMAL_FLEET
+    Just CommonOnboarding.BUSINESS_FLEET -> fleetConfigsFor FLEET_BUSINESS DFO.BUSINESS_FLEET
+    Just CommonOnboarding.RENTAL_FLEET -> fleetConfigsFor FLEET_OWNER DFO.RENTAL_FLEET
+    Nothing -> pure []
   let requestorRole = (castFleetRoleToPersonRole <$> role) <|> ((.role) <$> mbPerson)
 
-  (Onboarding.DocumentVerificationConfigList {..}, onboardingStages) <- DOnboarding.getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle requestorRole
+  (Onboarding.DocumentVerificationConfigList {..}, onboardingStages) <- DOnboarding.getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle requestorRole False
   let fleetStages = map castOnboardingStageAPIEntity onboardingStages
   fleetConfigs <- filterByStage documentOnboardingStage . SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkFleetOwnerDocumentVerificationConfigAPIEntity personLanguage fleetStages) fleetConfigsRaw
   let castConfigs = fmap castDocumentVerificationConfigAPIEntity
@@ -108,6 +115,7 @@ castFleetRoleToPersonRole :: CommonOnboarding.Role -> Role
 castFleetRoleToPersonRole = \case
   CommonOnboarding.NORMAL_FLEET -> FLEET_OWNER
   CommonOnboarding.BUSINESS_FLEET -> FLEET_BUSINESS
+  CommonOnboarding.RENTAL_FLEET -> FLEET_OWNER
 
 filterByStage ::
   Maybe OnboardingExtra.DocumentOnboardingStage ->
@@ -351,7 +359,10 @@ castFleetInfoToAssociationInfo f =
       isActive = f.isActive,
       isAssociated = f.isAssociated,
       associatedTill = f.associatedTill,
-      requestReason = f.requestReason
+      requestReason = f.requestReason,
+      responseReason = f.responseReason,
+      initiatedBy = DCommon.castFleetDriverInitiatedBy <$> f.initiatedBy,
+      consentStatus = DCommon.castFleetDriverConsentStatus <$> f.consentStatus
     }
 
 castDocumentStatusItem :: SStatus.DocumentStatusItem -> CommonOnboarding.DocumentStatusItem

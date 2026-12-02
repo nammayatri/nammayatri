@@ -199,5 +199,8 @@ mkAssociationInfo (Just person) mbFoi associatedTill isActive = do
           isActive,
           isAssociated = maybe False (> now) associatedTill,
           associatedTill,
-          requestReason = Nothing
+          requestReason = Nothing,
+          responseReason = Nothing, -- vehicle association: no driver link row here
+          initiatedBy = Nothing,
+          consentStatus = Nothing
         }

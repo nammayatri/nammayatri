@@ -282,6 +282,7 @@ data ResponseStatus
 data Role
   = NORMAL_FLEET
   | BUSINESS_FLEET
+  | RENTAL_FLEET
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 

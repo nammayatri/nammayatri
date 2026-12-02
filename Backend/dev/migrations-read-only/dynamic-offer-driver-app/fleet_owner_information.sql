@@ -246,3 +246,13 @@ ALTER TABLE atlas_driver_offer_bpp.fleet_owner_information ADD COLUMN docs_verif
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+
+
+
+
+------- SQL updates -------
+

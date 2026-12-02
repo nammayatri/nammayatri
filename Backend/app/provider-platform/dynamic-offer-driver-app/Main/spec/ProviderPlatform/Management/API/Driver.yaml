@@ -43,6 +43,8 @@ imports:
   OnboardingAs: Dashboard.Common.Driver
   DisabledReasonFlag: Dashboard.Common.Driver
   DriverAssociationInfo: Dashboard.Common.Driver
+  DriverVehicleOwnership: Dashboard.Common.Driver
+  DriverCompanyOwnership: Dashboard.Common.Driver
   ApprovalStatusFilter: Dashboard.Common.Driver
   Plan: Dashboard.Common
   Address: API.Types.UI.StclMembership
@@ -744,10 +746,10 @@ apis:
 types:
   DriverIdentityInfoRes:
     - driverId: Id Driver
-    - nomineeName: Maybe Text
-    - nomineeRelationship: Maybe Text
+    - nomineeName: "Maybe !Text"
+    - nomineeRelationship: "Maybe !Text"
     - nomineeDob: Maybe Day
-    - address: Maybe Text
+    - address: "Maybe !Text"
     - addressDocumentType: Maybe AddressDocumentType
     - addressState: Maybe IndianState
     - derive: "'HideSecrets"
@@ -765,22 +767,22 @@ types:
     - drivers: [DriverListItem]
   DriverLoginOtpRes:
     - driverId: Id Driver
-    - otp: Text
+    - otp: "!Text"
     - attemptsLeft: Int
     - generatedAt: UTCTime
     - authExpiryMinutes: Int
     - derive: "'HideSecrets"
   DummyRideRequestRes:
-    - result: Text
-    - reason: Maybe Text
+    - result: "!Text"
+    - reason: Maybe TranslatedText
   DriverListItem:
     - driverId: Id Driver
-    - firstName: Text
-    - middleName: Maybe Text
-    - lastName: Maybe Text
-    - vehicleNo: Maybe Text
-    - phoneNo: Maybe Text
-    - mobileCountryCode: Maybe Text
+    - firstName: "!Text"
+    - middleName: "Maybe !Text"
+    - lastName: "Maybe !Text"
+    - vehicleNo: "Maybe !Text"
+    - phoneNo: "Maybe !Text"
+    - mobileCountryCode: "Maybe !Text"
     - enabled: Bool
     - blocked: Bool
     - subscribed: Bool
@@ -793,18 +795,20 @@ types:
     - docsVerificationStatusUpdatedAt: UTCTime
     - approved: Maybe Bool
     - onboardingAs: Maybe OnboardingAs
+    - vehicleOwnership: Maybe DriverVehicleOwnership
+    - companyOwnership: Maybe DriverCompanyOwnership
     - recentFleetInfo: Maybe DriverAssociationInfo
     - hasActiveRc: Bool
     - disabledReasonFlag: Maybe DisabledReasonFlag
     - enableCashRide: Maybe Bool
     - linkedVehicleInfo: [LinkedVehicleInfo]
   LinkedVehicleInfo:
-    - rcId: Text
-    - vehicleNumber: Maybe Text
-    - vehicleMake: Maybe Text
-    - vehicleModel: Maybe Text
-    - vehicleColor: Maybe Text
-    - vehicleClass: Maybe Text
+    - rcId: "!Text"
+    - vehicleNumber: "Maybe !Text"
+    - vehicleMake: "Maybe !Text"
+    - vehicleModel: "Maybe !Text"
+    - vehicleColor: "Maybe !Text"
+    - vehicleClass: "Maybe !Text"
     - verified: Maybe Bool
     - approved: Maybe Bool
     - isActive: Bool
@@ -820,10 +824,10 @@ types:
     - failedRules: [Text]
     - verificationStatus: Maybe VerificationStatus
   DriverAadhaarInfoRes:
-    - driverName: Text
-    - driverGender: Text
-    - driverDob: Text
-    - driverImage: Maybe Text
+    - driverName: "!Text"
+    - driverGender: "!Text"
+    - driverDob: "!Text"
+    - driverImage: "Maybe !Text"
   DriverAadhaarInfoByPhoneReq:
     - recordType: Type
     - type: DriverAadhaarInfoRes
@@ -838,7 +842,7 @@ types:
     - blockTimeInHours: Maybe Int
   BlockReason:
     - reasonCode: Id BlockReason
-    - blockReason: Maybe Text
+    - blockReason: Maybe TranslatedText
     - blockTimeInHours: Maybe Int
   BulkBlockReq:
     - driverIds: [Id Driver]
@@ -852,17 +856,17 @@ types:
     - failedItems: [BulkBlockFailedItem]
   BulkBlockFailedItem:
     - driverId: Id Driver
-    - errorMessage: Text
+    - errorMessage: "!Text"
   DriverLocationRes:
     - driverLocationsNotFound: Maybe (NonEmpty (Id Driver))
     - driverLocations: [DriverLocationItem]
   DriverLocationItem:
     - driverId: Id Driver
-    - firstName: Text
-    - middleName: Maybe Text
-    - lastName: Maybe Text
-    - vehicleNo: Text
-    - phoneNo: Text
+    - firstName: "!Text"
+    - middleName: "Maybe !Text"
+    - lastName: "Maybe !Text"
+    - vehicleNo: "!Text"
+    - phoneNo: "!Text"
     - active: Bool
     - onRide: Bool
     - location: LatLong
@@ -877,7 +881,7 @@ types:
     - derive: "'HideSecrets"
   DriverDecDataResp:
     - driverIdResp: Id Driver
-    - driverDataResp: Maybe Text
+    - driverDataResp: "Maybe !Text"
     - derive: "'HideSecrets"
   UpdatePhoneNumberReq:
     - newPhoneNumber: Text
@@ -928,13 +932,13 @@ types:
   LinkedRcDriversRes:
     - rcs: [LinkedRcItem]
   LinkedRcItem:
-    - rcNumber: Text
+    - rcNumber: "!Text"
     - isBlocked: Bool
     - hasMoreDrivers: Bool
     - drivers: [LinkedRcDriver]
   LinkedRcDriver:
     - driverId: Id Driver
-    - name: Maybe Text
+    - name: "Maybe !Text"
     - isRcActive: Bool
     - associatedOn: UTCTime
     - associatedTill: Maybe UTCTime
@@ -958,8 +962,8 @@ types:
     - vehicleVariant: Maybe VehicleVariant
     - markReviewed: Maybe Bool
   ReviewRCVariantRes:
-    - rcId: Text
-    - status: Text
+    - rcId: "!Text"
+    - status: "!Text"
   UpdateDriverTagReq:
     - driverTag: TagNameValue
     - isAddingTag: Bool
@@ -981,23 +985,23 @@ types:
     - enum: "PAYOUT_REGISTRATION, ONE_TIME_SECURITY_DEPOSIT"
     - derive: "Read, Kernel.Prelude.ToParamSchema"
   PanAadharSelfieDetailsResp:
-    - personName: Text
-    - personId: Text
+    - personName: "!Text"
+    - personId: "!Text"
     - selfieDetails: Maybe SelfieDetails
     - aadhaarDetails: Maybe AadhaarDetails
     - panDetails: Maybe PanDetails
   SelfieDetails:
-    - latestStatus: Maybe Text
+    - latestStatus: "Maybe !Text"
     - latestStatusTime: UTCTime
-    - latestTransactionId: Maybe Text
+    - latestTransactionId: "Maybe !Text"
   AadhaarDetails:
-    - aadhaarStatus: Maybe Text
+    - aadhaarStatus: "Maybe !Text"
     - aadhaarStatusTime: UTCTime
-    - aadhaarTransactionId: Maybe Text
+    - aadhaarTransactionId: "Maybe !Text"
   PanDetails:
-    - panStatus: Maybe Text
+    - panStatus: "Maybe !Text"
     - panStatusTime: UTCTime
-    - panTransactionId: Maybe Text
+    - panTransactionId: "Maybe !Text"
   SyncDocType:
     - enum: "Aadhaar, Pan"
   AadharPanSyncReq:
@@ -1008,7 +1012,7 @@ types:
   SecurityDepositDfStatusRes:
     - securityDepositStatus: DriverFeeStatus
     - securityDepositAmountWithCurrency: Maybe PriceAPIEntity
-    - driverFeeId: Text
+    - driverFeeId: "!Text"
     - refundedAmount: Maybe HighPrecMoney
     - createdAt: UTCTime
   RefundByPayoutReq:
@@ -1019,13 +1023,13 @@ types:
     - refundAmountSegregation: Maybe Text
     - derive: "'HideSecrets"
   PanAadharSelfieDetailsListResp:
-    - transactionId: Text
-    - verificationStatus: Maybe Text
-    - failureReason: Maybe Text
+    - transactionId: "!Text"
+    - verificationStatus: "Maybe !Text"
+    - failureReason: Maybe TranslatedText
     - createdAt: UTCTime
     - updatedAt: UTCTime
-    - imageId1: Maybe Text
-    - imageId2: Maybe Text
+    - imageId1: "Maybe !Text"
+    - imageId2: "Maybe !Text"
   BulkServiceUpdateReq:
     - driverIds : [Text]
     - serviceNames : [ServiceNames]
@@ -1046,7 +1050,7 @@ types:
     - derive: "'HideSecrets"
   MigratePlanFailure:
     - driverId : Id Driver
-    - reason : Text
+    - reason : "!Text"
     - derive: "'HideSecrets"
   DriverStatsRes:
     - numDriversOnboarded: Int
@@ -1096,15 +1100,15 @@ types:
     - enum: "ENABLED, DISABLED, BLOCKED"
   AirportPreferenceRes:
     - driverId: Id Driver
-    - driverName: Text
+    - driverName: "!Text"
     - enableForAirport: AirportRestrictionType
     - blockExpiryTime: Maybe UTCTime
     - blockHistory: Maybe [AirportBlockHistoryItem]
   AirportBlockHistoryItem:
-    - blockReason: Maybe Text
+    - blockReason: Maybe TranslatedText
     - blockLiftTime: Maybe UTCTime
-    - blockedBy: Maybe Text
-    - actionType: Maybe Text
+    - blockedBy: "Maybe !Text"
+    - actionType: "Maybe !Text"
     - reportedAt: UTCTime
   AirportPreferenceReq:
     - enableForAirport: AirportRestrictionType

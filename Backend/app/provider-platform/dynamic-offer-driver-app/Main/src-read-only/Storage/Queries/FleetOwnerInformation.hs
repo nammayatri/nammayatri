@@ -6,6 +6,7 @@ module Storage.Queries.FleetOwnerInformation (module Storage.Queries.FleetOwnerI
 
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.FleetOwnerInformation
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Person
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
@@ -41,7 +42,7 @@ updateFleetOwnerVerifiedStatus verified fleetOwnerPersonId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.verified verified, Se.Set Beam.updatedAt _now] [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]
 
-updateFleetType :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.FleetOwnerInformation.FleetType -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateFleetType :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetOwnership.FleetType -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updateFleetType fleetType fleetOwnerPersonId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.fleetType fleetType, Se.Set Beam.updatedAt _now] [Se.Is Beam.fleetOwnerPersonId $ Se.Eq (Kernel.Types.Id.getId fleetOwnerPersonId)]

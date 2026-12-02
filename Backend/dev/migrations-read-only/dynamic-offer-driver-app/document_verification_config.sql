@@ -231,3 +231,13 @@ ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD COLUMN ai_im
 
 
 ------- SQL updates -------
+
+
+
+------- SQL updates -------
+
+
+
+
+------- SQL updates -------
+
