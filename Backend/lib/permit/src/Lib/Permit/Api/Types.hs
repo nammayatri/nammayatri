@@ -130,7 +130,10 @@ data PicnicPassInfo = PicnicPassInfo
     driverLicenceNo :: Text,
     leaderFirstName :: Text,
     leaderLastName :: Maybe Text,
-    passengers :: [PicnicPerson],
+    leaderAge :: Maybe Int,
+    leaderGender :: Maybe PicnicGender,
+    adults :: Int,
+    children :: Int,
     handyman :: Maybe PicnicPerson,
     travelDate :: Day,
     -- | The last day of the trip; the pass is valid on every day from 'travelDate' to this.

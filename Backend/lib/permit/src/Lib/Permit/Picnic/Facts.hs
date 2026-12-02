@@ -89,7 +89,7 @@ tripPairs appliedAt now details =
     tripDays = fromIntegral (diffDays (lastDay details) details.travelDate) + 1 :: Int
     departureAt = addUTCTime (negate (fromIntegral istOffset)) (UTCTime details.travelDate (timeOfDayToTime (TimeOfDay (departure `div` 60) (departure `mod` 60) 0)))
     minutesToDeparture = ceiling (diffUTCTime departureAt now / 60) :: Int
-    passengers = length details.passengers
+    passengers = details.adults + details.children
     crew = 1 + maybe 0 (const 1) details.handyman
     licenceClass = T.unwords (T.words details.driver.licenceClass)
 
