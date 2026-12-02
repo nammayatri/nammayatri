@@ -15,6 +15,7 @@
 module Domain.Action.UI.PartnerOrganizationFRFS
   ( upsertPersonAndGetToken,
     getFareV2,
+    getFareV2Quotes,
     getConfigByStationIds,
     getRoutesByCity,
     getStationsByRouteCode,
@@ -23,6 +24,7 @@ module Domain.Action.UI.PartnerOrganizationFRFS
     upsertPersonAndQuoteConfirm,
     partnerOrgAuthVerify,
     partnerOrgAuth,
+    partnerOrgAuthByMobile,
     GetFareReq (..),
     GetFareResp (..),
     GetConfigResp (..),
@@ -35,6 +37,7 @@ module Domain.Action.UI.PartnerOrganizationFRFS
     UpsertPersonAndQuoteConfirmResBody (..),
     QuoteConfirmStatus (..),
     PartnerOrgAuthRes (..),
+    PartnerOrgAuthReq (..),
     PartnerOrgAuthVerifyRes (..),
     PartnerOrgAuthVerifyReq (..),
   )
@@ -239,6 +242,12 @@ validateAuthVerifyReq' PartnerOrgAuthVerifyReq {..} =
 newtype PartnerOrgAuthVerifyRes = PartnerOrgAuthVerifyRes
   {token :: RegToken}
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
+
+data PartnerOrgAuthReq = PartnerOrgAuthReq
+  { mobileNumber :: Text,
+    mobileCountryCode :: Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
 data PartnerOrgAuthRes = PartnerOrgAuthRes
   { authId :: Id SR.RegistrationToken,
@@ -599,6 +608,18 @@ getFareV2 merchantOperatingCity partnerOrg fromStation toStation partnerOrgTrans
             ..
           }
 
+getFareV2Quotes :: Id DFRFSSearch.FRFSSearch -> Flow GetFareRespV2
+getFareV2Quotes searchId = do
+  search <- QSearch.findById searchId >>= fromMaybeM (FRFSSearchNotFound searchId.getId)
+  if search.isOnSearchReceived /= Just True
+    then return GetFareRespV2 {searchId = search.id, quotes = Nothing}
+    else do
+      quotes <- QQuote.findAllBySearchId search.id
+      quoteRes <- forM quotes $ \quote -> do
+        quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId quote.id
+        mkQuoteRes (quote, quoteCategories)
+      return GetFareRespV2 {searchId = search.id, quotes = Just quoteRes}
+
 mkLatLong :: Maybe Double -> Maybe Double -> Maybe Maps.LatLong
 mkLatLong mbLat mbLon = case (mbLat, mbLon) of
   (Just lat, Just lon) -> Just $ Maps.LatLong {..}
@@ -640,9 +661,10 @@ mkQuoteRes (quote, quoteCategories) = do
         ..
       }
 
-upsertPersonAndQuoteConfirm :: PartnerOrganization -> UpsertPersonAndQuoteConfirmReq -> Flow UpsertPersonAndQuoteConfirmRes
-upsertPersonAndQuoteConfirm partnerOrg req = do
+upsertPersonAndQuoteConfirm :: PartnerOrganization -> (Id SP.Person, RegToken) -> UpsertPersonAndQuoteConfirmReq -> Flow UpsertPersonAndQuoteConfirmRes
+upsertPersonAndQuoteConfirm partnerOrg person@(personId, _) req = do
   search <- QSearch.findById req.searchId >>= fromMaybeM (FRFSSearchNotFound req.searchId.getId)
+  unless (search.riderId `elem` [Utils.partnerOrgRiderId, personId]) $ throwError AccessDenied
   if isNothing search.isOnSearchReceived
     then do
       return
@@ -651,12 +673,10 @@ upsertPersonAndQuoteConfirm partnerOrg req = do
             body = Nothing
           }
     else do
-      pOrgCfg <- B.runInReplica $ CQPOC.findByIdAndCfgType partnerOrg.orgId DPOC.REGISTRATION >>= fromMaybeM (PartnerOrgConfigNotFound partnerOrg.orgId.getId $ show DPOC.REGISTRATION)
-      regPOCfg <- DPOC.getRegistrationConfig pOrgCfg.config
       mbBooking <- QFTB.findByQuoteId req.quoteId
       case mbBooking of
-        Just booking -> cretateBookingResIfBookingAlreadyCreated partnerOrg booking regPOCfg
-        Nothing -> createNewBookingAndTriggerInit partnerOrg req regPOCfg
+        Just booking -> cretateBookingResIfBookingAlreadyCreated person booking
+        Nothing -> createNewBookingAndTriggerInit partnerOrg person req
 
 mkQuoteFromCache :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Station -> Station -> FRFSConfig -> PartnerOrganization -> Maybe (Id PartnerOrgTransaction) -> Id DFRFSSearch.FRFSSearch -> m (Maybe [(DFRFSQuote.FRFSQuote, [FRFSQuoteCategory.FRFSQuoteCategory])])
 mkQuoteFromCache fromStation toStation frfsConfig partnerOrg partnerOrgTransactionId searchId = do
@@ -756,8 +776,9 @@ mkQuoteFromCache fromStation toStation frfsConfig partnerOrg partnerOrgTransacti
             ]
       return $ Just (quote, quoteCategories)
 
-cretateBookingResIfBookingAlreadyCreated :: PartnerOrganization -> DFTB.FRFSTicketBooking -> DPOC.RegistrationConfig -> Flow UpsertPersonAndQuoteConfirmRes
-cretateBookingResIfBookingAlreadyCreated partnerOrg booking regPOCfg = do
+cretateBookingResIfBookingAlreadyCreated :: (Id SP.Person, RegToken) -> DFTB.FRFSTicketBooking -> Flow UpsertPersonAndQuoteConfirmRes
+cretateBookingResIfBookingAlreadyCreated (personId, token) booking = do
+  unless (booking.riderId == personId) $ throwError AccessDenied
   merchantOperatingCity <- CQMOC.findById booking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantOperatingCityId- " <> show booking.merchantOperatingCityId)
   stations <- decodeFromText booking.stationsJson & fromMaybeM (InvalidStationJson (show booking.stationsJson))
   quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId booking.quoteId
@@ -798,8 +819,7 @@ cretateBookingResIfBookingAlreadyCreated partnerOrg booking regPOCfg = do
             selectedQuoteCategories = [],
             isSpotBooking = booking.isSpotBooking
           }
-  (regToken, _) <- getRegToken booking.riderId partnerOrg.orgId regPOCfg booking.merchantId True
-  let body = UpsertPersonAndQuoteConfirmResBody {bookingInfo = bookingRes, token = regToken.token}
+  let body = UpsertPersonAndQuoteConfirmResBody {bookingInfo = bookingRes, token}
   return
     UpsertPersonAndQuoteConfirmRes
       { body = Just body,
@@ -812,8 +832,8 @@ cretateBookingResIfBookingAlreadyCreated partnerOrg booking regPOCfg = do
       where
         mkCategoryMetadataAPIEntity FRFSQuoteCategory.QuoteCategoryMetadata {..} = FRFSTypes.FRFSTicketCategoryMetadataAPIEntity {..}
 
-createNewBookingAndTriggerInit :: PartnerOrganization -> UpsertPersonAndQuoteConfirmReq -> DPOC.RegistrationConfig -> Flow UpsertPersonAndQuoteConfirmRes
-createNewBookingAndTriggerInit partnerOrg req regPOCfg = do
+createNewBookingAndTriggerInit :: PartnerOrganization -> (Id SP.Person, RegToken) -> UpsertPersonAndQuoteConfirmReq -> Flow UpsertPersonAndQuoteConfirmRes
+createNewBookingAndTriggerInit partnerOrg (personId, token) req = do
   quote <- QQuote.findById req.quoteId >>= fromMaybeM (FRFSQuoteNotFound req.quoteId.getId)
   quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId req.quoteId
   let selections =
@@ -837,27 +857,12 @@ createNewBookingAndTriggerInit partnerOrg req regPOCfg = do
       quoteCategories
   integratedBPPConfig <- SIBC.findIntegratedBPPConfigFromEntity quote
   fromStation <- OTPRest.getStationByGtfsIdAndStopCode quote.fromStationCode integratedBPPConfig >>= fromMaybeM (StationNotFound $ "Station not found for fromStationCode:" +|| quote.fromStationCode ||+ "")
-  toStation <- OTPRest.getStationByGtfsIdAndStopCode quote.toStationCode integratedBPPConfig >>= fromMaybeM (StationNotFound $ "Station not found for toStationCode:" +|| quote.toStationCode ||+ "")
+  void $ OTPRest.getStationByGtfsIdAndStopCode quote.toStationCode integratedBPPConfig >>= fromMaybeM (StationNotFound $ "Station not found for toStationCode:" +|| quote.toStationCode ||+ "")
   frfsConfig <- getConfig (FRFSConfigDimensions {merchantOperatingCityId = fromStation.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (FRFSConfigNotFound fromStation.merchantOperatingCityId.getId)
   redisLockSearchId <- Redis.tryLockRedis lockKey 10
   if not redisLockSearchId
     then throwError $ RedisLockStillProcessing lockKey
     else do
-      let getFareReq =
-            GetFareReq
-              { fromStationCode = fromStation.code,
-                toStationCode = toStation.code,
-                routeCode = Nothing,
-                numberOfPassengers = req.numberOfPassengers,
-                mobileCountryCode = req.mobileCountryCode,
-                mobileNumber = req.mobileNumber,
-                identifierType = req.identifierType,
-                partnerOrgTransactionId = Nothing,
-                cityId = fromStation.merchantOperatingCityId,
-                vehicleType = Just fromStation.vehicleType
-              }
-      let mbRegCoordinates = mkLatLong fromStation.lat fromStation.lon
-      (personId, token) <- upsertPersonAndGetToken partnerOrg.orgId regPOCfg fromStation.merchantOperatingCityId fromStation.merchantId mbRegCoordinates getFareReq
       QSearch.updateRiderIdById personId req.searchId
       let isEventOngoing = fromMaybe False frfsConfig.isEventOngoing
       stats <- B.runInMasterDbAndRedis $ QPStats.findByPersonId personId >>= fromMaybeM (PersonStatsNotFound personId.getId)
@@ -873,7 +878,7 @@ createNewBookingAndTriggerInit partnerOrg req regPOCfg = do
               ( \quoteCategory -> FRFSTypes.FRFSCategorySelectionReq {quoteCategoryId = quoteCategory.id, quantity = quoteCategory.selectedQuantity, seatIds = Nothing}
               )
               updatedQuoteCategories
-      bookingRes <- postFrfsQuoteV2ConfirmUtil (Just personId, fromStation.merchantId) quote selectedQuoteCategories Nothing Nothing Nothing (Just False) integratedBPPConfig Nothing Nothing Nothing Nothing Nothing False
+      bookingRes <- postFrfsQuoteV2ConfirmUtil (Just personId, fromStation.merchantId) (quote {DFRFSQuote.riderId = personId}) selectedQuoteCategories Nothing Nothing Nothing (Just False) integratedBPPConfig Nothing Nothing Nothing Nothing Nothing False
       let body = UpsertPersonAndQuoteConfirmResBody {bookingInfo = bookingRes, token}
       Redis.unlockRedis lockKey
       return
@@ -921,8 +926,43 @@ partnerOrgAuth ticketBookingId = do
                   }
 
             Sms.sendSMS ticketBooking'.merchantId mocId (buildSmsReq phoneNumber) >>= Sms.checkSmsResult
-        maskMobileNumber :: Text -> Text
-        maskMobileNumber text = if (T.length text) > 4 then T.take 2 text <> "XXXXXX" <> T.takeEnd 2 text else "XXXXXX"
+
+partnerOrgAuthByMobile :: PartnerOrganization -> PartnerOrgAuthReq -> Flow PartnerOrgAuthRes
+partnerOrgAuthByMobile partnerOrg req = do
+  merchant <- CQM.findById partnerOrg.merchantId >>= fromMaybeM (MerchantNotFound partnerOrg.merchantId.getId)
+  authRes <- DReg.auth (authReq merchant.shortId) Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+  return $ PartnerOrgAuthRes authRes.authId (maskMobileNumber req.mobileNumber)
+  where
+    authReq merchantShortId =
+      DReg.AuthReq
+        { mobileNumber = Just req.mobileNumber,
+          mobileCountryCode = Just req.mobileCountryCode,
+          identifierType = Just SP.MOBILENUMBER,
+          merchantId = merchantShortId,
+          deviceToken = Nothing,
+          notificationToken = Nothing,
+          whatsappNotificationEnroll = Nothing,
+          firstName = Nothing,
+          middleName = Nothing,
+          lastName = Nothing,
+          email = Nothing,
+          businessEmail = Nothing,
+          language = Nothing,
+          gender = Nothing,
+          otpChannel = Nothing,
+          registrationLat = Nothing,
+          registrationLon = Nothing,
+          enableOtpLessRide = Nothing,
+          allowBlockedUserLogin = Nothing,
+          isOperatorReq = Nothing,
+          reuseToken = Nothing,
+          operatorBadgeToken = Nothing,
+          deviceSerialNumber = Nothing,
+          vehicleType = Nothing
+        }
+
+maskMobileNumber :: Text -> Text
+maskMobileNumber text = if T.length text > 4 then T.take 2 text <> "XXXXXX" <> T.takeEnd 2 text else "XXXXXX"
 
 -- | Keyed on the rider and the partner org, not the token: partnerOrgAuth replaces a token that is not yet verified,
 -- so a counter on the token id would start again with every new OTP.
@@ -948,9 +988,11 @@ partnerOrgAuthVerify req = do
   attemptsUsed <- Redis.incr attemptsKey
   Redis.expire attemptsKey (authExpiry * 60)
   when (attemptsUsed > maxPartnerOrgAuthVerifyAttempts) $ throwError (AuthBlocked "Too many incorrect OTP attempts. Please try again later.")
-  unless (regToken.authValueHash == req.otp && isJust regToken.createdViaPartnerOrgId) $ throwError InvalidAuthData
+  unless (regToken.authValueHash == req.otp) $ throwError InvalidAuthData
   Redis.del attemptsKey
   void $ RegistrationToken.setDirectAuth regToken.id SR.SMS
+  DReg.cleanCachedTokens (Id regToken.entityId)
+  RegistrationToken.deleteByPersonIdExceptNew (Id regToken.entityId) regToken.id
   return $ PartnerOrgAuthVerifyRes regToken.token
   where
     checkForExpiry authExpiry updatedAt =
