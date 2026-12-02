@@ -1,0 +1,56 @@
+imports:
+  Driver: Dashboard.Common
+
+module: DriverOnlineTime
+
+apis:
+  # Compute each driver's REAL online time over a window from the raw location-ping
+  # stream (atlas_kafka.driver_eda_kafka), instead of trusting the online/offline
+  # toggle. Online time = sum of gaps between consecutive pings, where a gap counts
+  # only if it is short (<= maxGapSeconds) or the driver was on a ride across it;
+  # long idle gaps (airplane mode / uninstall / dead zone) are excluded.
+  # Read-only reporting endpoint for ops/payout (CSV of driverIds + date window).
+  - POST:
+      endpoint: /driver/onlineTime
+      auditRequestBody: false
+      auth: ApiAuthV2
+      request:
+        type: DriverOnlineTimeReq
+      response:
+        type: DriverOnlineTimeResp
+      migrate:
+        capability: campaign.driver_online_time.read
+  # Single-driver convenience lookup (no CSV needed).
+  - POST:
+      endpoint: /driver/onlineTime/single
+      auditRequestBody: false
+      auth: ApiAuthV2
+      request:
+        type: DriverOnlineTimeSingleReq
+      response:
+        type: DriverOnlineTimeItem
+      migrate:
+        capability: campaign.driver_online_time.read
+
+types:
+  DriverOnlineTimeReq:
+    - driverIds: [Id Driver]
+    - fromDate: Maybe UTCTime
+    - toDate: Maybe UTCTime
+    - maxGapSeconds: Maybe Int
+  DriverOnlineTimeSingleReq:
+    - driverId: Id Driver
+    - fromDate: Maybe UTCTime
+    - toDate: Maybe UTCTime
+    - maxGapSeconds: Maybe Int
+  DriverOnlineTimeResp:
+    - results: [DriverOnlineTimeItem]
+  DriverOnlineTimeItem:
+    - driverId: Id Driver
+    - onlineSeconds: Int
+    - onlineHours: Double
+    - onRideSeconds: Int
+    - excludedGapSeconds: Int
+    - pingCount: Int
+    - firstPingAt: Maybe UTCTime
+    - lastPingAt: Maybe UTCTime
