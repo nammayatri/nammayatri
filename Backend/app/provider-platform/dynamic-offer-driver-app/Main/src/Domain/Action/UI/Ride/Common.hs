@@ -593,8 +593,8 @@ buildFootnotes lang booking ride estimatedFareParams finalFareParams mbFreeWaiti
                   Just (UiTrByKey k _) -> [k]
                   Nothing -> [raw.title]
                   _ -> []
-          preferredRows <- catMaybes <$> mapM (CQTranslations.findByOpsKey (Just ride.merchantOperatingCityId) lang) allKeys
-          fallbackRows <- if lang == KET.ENGLISH then pure [] else catMaybes <$> mapM (CQTranslations.findByOpsKey (Just ride.merchantOperatingCityId) KET.ENGLISH) allKeys
+          preferredRows <- catMaybes <$> mapM (CQTranslations.findByUntypedKey (Just ride.merchantOperatingCityId) lang) allKeys
+          fallbackRows <- if lang == KET.ENGLISH then pure [] else catMaybes <$> mapM (CQTranslations.findByUntypedKey (Just ride.merchantOperatingCityId) KET.ENGLISH) allKeys
           let rows = preferredRows <> fallbackRows
               (preferred, fallbacks) = partition (\t -> t.language == lang) rows
               txMap =
@@ -655,7 +655,7 @@ resolveConfiguredLabel ::
   KET.Language ->
   Text ->
   m (Maybe Text)
-resolveConfiguredLabel lang key = fmap (.message) <$> CQTranslations.findByOpsKey Nothing lang key
+resolveConfiguredLabel lang key = fmap (.message) <$> CQTranslations.findByUntypedKey Nothing lang key
 
 data EarningsLabels = EarningsLabels
   { lblAmountPaid :: Maybe Text,

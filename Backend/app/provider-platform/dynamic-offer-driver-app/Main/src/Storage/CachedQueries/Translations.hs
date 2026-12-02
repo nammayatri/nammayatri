@@ -12,7 +12,7 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Storage.CachedQueries.Translations (findTextByKey, findAllRowsByKeys, findByOpsKey, findTranslatedText, findOptionalTranslatedText, findTranslatedTexts, findTranslatedTextsCached, findTranslatedTextByOpsKey) where
+module Storage.CachedQueries.Translations (findTextByKey, findAllRowsByKeys, findByUntypedKey, findTranslatedText, findOptionalTranslatedText, findTranslatedTexts, findTranslatedTextsCached, findTranslatedTextByUntypedKey) where
 
 import Control.Applicative ((<|>))
 import qualified Crypto.Hash as Hash
@@ -48,7 +48,7 @@ findTextByKey mbCityId language key = go (lookupNames key) Nothing
       case mbRow of
         Just row | row.language == language -> pure (Just row.message)
         _ -> go rest (english <|> ((.message) <$> mbRow))
-    byName = findByOpsKey mbCityId language
+    byName = findByUntypedKey mbCityId language
 
 -- | 'findTextByKey' as the translatable text of an API field; the given text when the key has no row.
 findTranslatedText :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> TranslationKey -> Text -> m TranslatedText
@@ -65,9 +65,9 @@ findTranslatedTexts mbCityId language keys = do
   texts <- foldM (\seen key -> if any ((== keyName key) . fst) seen then pure seen else (\mbText -> (keyName key, mbText) : seen) <$> findTextByKey mbCityId language key) [] keys
   pure $ \key fallback -> textReadByKey (fromMaybe fallback (join (lookup (keyName key) texts)))
 
--- | 'findByOpsKey' as the translatable text of an API field; the given text when the key has no row.
-findTranslatedTextByOpsKey :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> Text -> Text -> m TranslatedText
-findTranslatedTextByOpsKey mbCityId language key fallback = textReadByKey . maybe fallback (.message) <$> findByOpsKey mbCityId language key
+-- | 'findByUntypedKey' as the translatable text of an API field; the given text when the key has no row.
+findTranslatedTextByUntypedKey :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> Text -> Text -> m TranslatedText
+findTranslatedTextByUntypedKey mbCityId language key fallback = textReadByKey . maybe fallback (.message) <$> findByUntypedKey mbCityId language key
 
 -- | Many keys of one owner (a document type, a stage) as the translatable text of API fields:
 -- the first function for a field that always has text, the second for an optional one. Each key
@@ -92,11 +92,11 @@ findTranslatedTextsCached owner merchantOpCityId language keys = do
 findAllRowsByKeys :: (CacheFlow m r, EsqDBFlow m r) => [TranslationKey] -> m [DTranslations.Translations]
 findAllRowsByKeys = QTE.findAllByMessageKeys . map keyName
 
--- | The row of a key that ops typed into a config row (cancellation reasons, call-feedback options,
--- fare sub-items, coin events): the city's row through config pilot, else the shared row in the
+-- | The row of an untyped key, a name a config row holds or builds (cancellation reasons,
+-- call-feedback options, fare sub-items, coin events): the city's row through config pilot, else the shared row in the
 -- language, else the shared English row. Text the code owns has a 'TranslationKey' instead.
-findByOpsKey :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> Text -> m (Maybe DTranslations.Translations)
-findByOpsKey mbCityId language key =
+findByUntypedKey :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> Text -> m (Maybe DTranslations.Translations)
+findByUntypedKey mbCityId language key =
   getConfig
     (TranslationDimensions {merchantOperatingCityId = getId <$> mbCityId, messageKey = key, language = Just language})
     (Just (QTE.findByErrorAndLanguage key language))

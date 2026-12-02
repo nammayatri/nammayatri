@@ -622,8 +622,8 @@ mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFa
     mbOffer <- case Map.lookup productId offerMap of
       Nothing -> pure Nothing
       Just resp -> SOffer.mkCumulativeOfferRespWithLogics cumulativeLogics searchReq.merchantOperatingCityId resp [] mbBreakup Nothing
-    serviceTierName <- traverse (CQTranslations.findTextByKeyOrOpsText searchReq.merchantOperatingCityId language (ServiceTier_Name quoteEntity.vehicleVariant)) quoteEntity.serviceTierName
-    serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrOpsText searchReq.merchantOperatingCityId language (ServiceTier_ShortDescription quoteEntity.vehicleVariant)) quoteEntity.serviceTierShortDesc
+    serviceTierName <- traverse (CQTranslations.findTextByKeyOrUntypedKey searchReq.merchantOperatingCityId language (ServiceTier_Name quoteEntity.vehicleVariant)) quoteEntity.serviceTierName
+    serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrUntypedKey searchReq.merchantOperatingCityId language (ServiceTier_ShortDescription quoteEntity.vehicleVariant)) quoteEntity.serviceTierShortDesc
     let grossOffer offer = let gross = Settlement.grossTotalTaxInclusive mbPaymentCharge offer.postOfferAmount in offer {SOffer.postOfferAmount = gross, SOffer.estimatedPostOfferAmount = gross}
         displayedOffers = case DTrip.tripCategoryToPricingPolicy <$> quoteEntity.tripCategory of
           Just DTrip.EstimateBased {} -> mbOffer
@@ -690,8 +690,8 @@ getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLooku
       Just resp -> SOffer.mkCumulativeOfferRespWithLogics cumulativeLogics searchRequest.merchantOperatingCityId resp [] mbBreakup Nothing
     (bppDetails, valueAddNP) <- lookupProvider providerLookup estimate.providerId
     apiEntity <- UEstimate.mkEstimateAPIEntity isReferredRide mbOffer mbPaymentCharge bppDetails valueAddNP estimate
-    serviceTierName <- traverse (CQTranslations.findTextByKeyOrOpsText searchRequest.merchantOperatingCityId language (ServiceTier_Name estimate.vehicleServiceTierType)) apiEntity.serviceTierName
-    serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrOpsText searchRequest.merchantOperatingCityId language (ServiceTier_ShortDescription estimate.vehicleServiceTierType)) apiEntity.serviceTierShortDesc
+    serviceTierName <- traverse (CQTranslations.findTextByKeyOrUntypedKey searchRequest.merchantOperatingCityId language (ServiceTier_Name estimate.vehicleServiceTierType)) apiEntity.serviceTierName
+    serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrUntypedKey searchRequest.merchantOperatingCityId language (ServiceTier_ShortDescription estimate.vehicleServiceTierType)) apiEntity.serviceTierShortDesc
     pure apiEntity {UEstimate.serviceTierName = serviceTierName, UEstimate.serviceTierShortDesc = serviceTierShortDesc}
   return . sortBy (compare `on` (.createdAt)) $ estimates
 

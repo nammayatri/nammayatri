@@ -2,7 +2,7 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
-module Storage.CachedQueries.Translations (findTextByKey, findTextByKeyWithFallback, findTextByKeyOrOpsText, findByOpsKey, findByOpsKeyInTable, findTranslatedText, findOptionalTranslatedText, findTranslatedTextOrOpsText, findTranslatedTextByOpsKey, clearCache) where
+module Storage.CachedQueries.Translations (findTextByKey, findTextByKeyWithFallback, findTextByKeyOrUntypedKey, findByUntypedKey, findByUntypedKeyInTable, findTranslatedText, findOptionalTranslatedText, findTranslatedTextByKeyOrUntypedKey, findTranslatedTextByUntypedKey, clearCache) where
 
 import Control.Applicative ((<|>))
 import qualified Data.Text
@@ -84,7 +84,7 @@ findTextByKeyInLanguage cityId language key = go (lookupNames key)
   where
     go [] = pure Nothing
     go (name : rest) = do
-      mbRow <- findByOpsKey cityId language name
+      mbRow <- findByUntypedKey cityId language name
       case mbRow of
         Just row | row.language == language -> pure (Just row.message)
         _ -> go rest
@@ -92,12 +92,12 @@ findTextByKeyInLanguage cityId language key = go (lookupNames key)
 -- | A text ops may have translated under the English text itself (tier names): the
 -- keyed row in the reader's language, then the row stored under the text, then the keyed English
 -- row, else the text.
-findTextByKeyOrOpsText :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> RiderTranslationKey -> Text -> m Text
-findTextByKeyOrOpsText cityId language key text =
+findTextByKeyOrUntypedKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> RiderTranslationKey -> Text -> m Text
+findTextByKeyOrUntypedKey cityId language key text =
   findTextByKeyInLanguage cityId language key >>= \case
     Just keyed -> pure keyed
     Nothing ->
-      findByOpsKey cityId language text >>= \case
+      findByUntypedKey cityId language text >>= \case
         Just row -> pure row.message
         Nothing
           | language == Lang.ENGLISH -> pure text
@@ -115,24 +115,24 @@ findTranslatedText cityId mbLanguage key fallback = textReadByKey <$> findTextBy
 findOptionalTranslatedText :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Maybe Lang.Language -> RiderTranslationKey -> Maybe Text -> m (Maybe TranslatedText)
 findOptionalTranslatedText cityId mbLanguage key fallback = fmap textReadByKey . (<|> fallback) <$> findTextByKey cityId (fromMaybe Lang.ENGLISH mbLanguage) key
 
--- | 'findTextByKeyOrOpsText' as the translatable text of an API field.
-findTranslatedTextOrOpsText :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> RiderTranslationKey -> Text -> m TranslatedText
-findTranslatedTextOrOpsText cityId language key text = textReadByKey <$> findTextByKeyOrOpsText cityId language key text
+-- | 'findTextByKeyOrUntypedKey' as the translatable text of an API field.
+findTranslatedTextByKeyOrUntypedKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> RiderTranslationKey -> Text -> m TranslatedText
+findTranslatedTextByKeyOrUntypedKey cityId language key text = textReadByKey <$> findTextByKeyOrUntypedKey cityId language key text
 
--- | 'findByOpsKey' as the translatable text of an API field; the given text when the key has no row.
-findTranslatedTextByOpsKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> Text -> Text -> m TranslatedText
-findTranslatedTextByOpsKey cityId language key fallback = textReadByKey . maybe fallback (.message) <$> findByOpsKey cityId language key
+-- | 'findByUntypedKey' as the translatable text of an API field; the given text when the key has no row.
+findTranslatedTextByUntypedKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> Text -> Text -> m TranslatedText
+findTranslatedTextByUntypedKey cityId language key fallback = textReadByKey . maybe fallback (.message) <$> findByUntypedKey cityId language key
 
--- | The row of a key that ops typed into a config row (cancellation reasons, pass texts, tier
--- names stored as text): config pilot first, else the table. Text the code owns has a
+-- | The row of an untyped key, a name a config row holds or builds (cancellation reasons, pass
+-- texts, tier names stored as text): config pilot first, else the table. Text the code owns has a
 -- 'RiderTranslationKey' instead.
-findByOpsKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> Text -> m (Maybe Domain.Types.Translations.Translations)
-findByOpsKey cityId language key =
+findByUntypedKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> Text -> m (Maybe Domain.Types.Translations.Translations)
+findByUntypedKey cityId language key =
   getConfig
     (TranslationDimensions {merchantOperatingCityId = Just cityId.getId, messageKey = key, language = Just language})
     (Just (findByMerchantOpCityIdMessageKeyLanguageWithInMemcache cityId key language))
 
--- | 'findByOpsKey' without config pilot: the table only, for rows seeded by SQL that config pilot
+-- | 'findByUntypedKey' without config pilot: the table only, for rows seeded by SQL that config pilot
 -- never sees (the WhatsApp bot, see "Storage.Queries.TranslationsExtra").
-findByOpsKeyInTable :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> Text -> m (Maybe Domain.Types.Translations.Translations)
-findByOpsKeyInTable cityId language key = findByMerchantOpCityIdMessageKeyLanguageWithInMemcache cityId key language
+findByUntypedKeyInTable :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> Lang.Language -> Text -> m (Maybe Domain.Types.Translations.Translations)
+findByUntypedKeyInTable cityId language key = findByMerchantOpCityIdMessageKeyLanguageWithInMemcache cityId key language

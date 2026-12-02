@@ -315,7 +315,7 @@ walletItemGrouper :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.Merch
 walletItemGrouper mocId language mbGroups = do
   let groups = [(key, refs) | SubItems.FareBreakupNode key (SubItems.FareTags refs) <- fromMaybe [] mbGroups]
       groupKeyOfRef = Map.fromListWith (\_ firstKey -> firstKey) [(ref, key) | (key, refs) <- groups, ref <- refs]
-  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) <$> CQTranslations.findTranslatedTextByOpsKey (Just mocId) language key key)
+  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) <$> CQTranslations.findTranslatedTextByUntypedKey (Just mocId) language key key)
   pure $ \ref -> do
     key <- Map.lookup ref groupKeyOfRef <|> Map.lookup (Map.findWithDefault ref ref legacyReferenceTypes) groupKeyOfRef
     (key,) <$> Map.lookup key names

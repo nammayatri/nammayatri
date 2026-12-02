@@ -62,7 +62,7 @@ getRideGetCancellationReasons (mbDriverId, _merchantId, _merchantOpCityId) rideI
 
   -- For each message key, look up the translation in driver's language (falls back to ENGLISH)
   forM visibleEntries $ \entry -> do
-    reasonMessage <- CQTranslations.findTranslatedTextByOpsKey (Just merchantOpCityId) driverLanguage entry.messageKey entry.messageKey
+    reasonMessage <- CQTranslations.findTranslatedTextByUntypedKey (Just merchantOpCityId) driverLanguage entry.messageKey entry.messageKey
     pure $
       API.Types.UI.CancellationReasonLookup.CancellationReasonResp
         { reasonCode = entry.messageKey,

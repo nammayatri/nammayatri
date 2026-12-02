@@ -1043,9 +1043,9 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let moid = person.merchantOperatingCityId
-  nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "benefitDescription")
-  descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "description")
+  nameTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey pass.id "name")
+  benefitTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey pass.id "benefitDescription")
+  descriptionTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey pass.id "description")
   let name = maybe pass.name (Just . (.message)) nameTranslation
   let benefitDescription = maybe pass.benefitDescription (.message) benefitTranslation
   let description = maybe pass.description (Just . (.message)) descriptionTranslation
@@ -1125,9 +1125,9 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let passId = Id.cast purchasedPass.id :: Id.Id DPass.Pass
   let moid = purchasedPass.merchantOperatingCityId
-  nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "benefitDescription")
-  descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "description")
+  nameTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey passId "name")
+  benefitTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey passId "benefitDescription")
+  descriptionTranslation <- QT.findByUntypedKey moid language (mkPassMessageKey passId "description")
 
   let name = maybe purchasedPass.passName (Just . (.message)) nameTranslation
   let benefitDescription = maybe purchasedPass.benefitDescription (.message) benefitTranslation
