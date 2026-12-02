@@ -1,5 +1,6 @@
 module Domain.Action.UI.ShuttleInterest
   ( postShuttleInterest,
+    getShuttleInterest,
     getShuttleEligibility,
     postShuttleTripCancel,
     getShuttleTrip,
@@ -92,6 +93,36 @@ postShuttleInterest (mbPersonId, _) req = do
     Just _ -> QShuttleInterest.updateByPrimaryKey interest
     Nothing -> QShuttleInterest.create interest
   pure Success
+
+-- | The caller's saved interest form, so the app can show it with an edit option (POST /shuttle/interest saves the
+-- edit, replacing it). None for a new user, who gets the empty form.
+getShuttleInterest :: (Maybe (Id DP.Person), Id DM.Merchant) -> Environment.Flow API.ShuttleInterestResp
+getShuttleInterest (mbPersonId, _) = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  mbInterest <- QShuttleInterest.findByPrimaryKey personId
+  pure API.ShuttleInterestResp {API.interest = mkInterestDetails <$> mbInterest}
+
+mkInterestDetails :: DShuttleInterest.ShuttleInterest -> API.ShuttleInterestDetails
+mkInterestDetails i =
+  API.ShuttleInterestDetails
+    { API.companyDomain = i.companyDomain,
+      API.pickupLat = i.pickupLat,
+      API.pickupLon = i.pickupLon,
+      API.pickupAddress = i.pickupAddress,
+      API.pickupLocationSource = i.pickupLocationSource,
+      API.pickupAccuracyMeters = i.pickupAccuracyMeters,
+      API.dropLat = i.dropLat,
+      API.dropLon = i.dropLon,
+      API.dropAddress = i.dropAddress,
+      API.dropLocationSource = i.dropLocationSource,
+      API.dropAccuracyMeters = i.dropAccuracyMeters,
+      API.tripType = i.tripType,
+      API.pickupTime = i.pickupTime,
+      API.dropTime = i.dropTime,
+      API.daysOfWeek = i.daysOfWeek,
+      API.submittedAt = i.createdAt,
+      API.updatedAt = i.updatedAt
+    }
 
 -- | Between the work-email OTP and the form: whether the caller can fill it, and for which company. The company's
 -- address prefills the form's drop.

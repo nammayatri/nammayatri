@@ -320,8 +320,7 @@ data DriverRideRes = DriverRideRes
     sharedRunPassengers :: Maybe [CallBAPInternal.SharedRunPassenger],
     invoiceId ::
       Maybe Text, -- finance invoice id (booking.financeInvoiceId); the client fetches the PDF on demand via /finance/invoice/pdf (kept out of the hot list path — no per-row presign)
-    tripId :: Maybe Text,
-    routeCode :: Maybe Text
+    tripId :: Maybe Text
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -1024,9 +1023,10 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         customerRating = mbRiderDetails >>= (.customerRating),
         showRoutePerRequest,
         enableManualArrival,
-        routeCode = ride.routeCode,
+        routeCode = ride.routeCode <|> booking.routeCode,
         sharedRunPassengers = Nothing,
-        invoiceId = mbInvoiceId
+        invoiceId = mbInvoiceId,
+        tripId = ride.tripId <|> booking.tripId
       }
 
 getWaitingChargeInfo :: Maybe Meters -> Maybe Months -> FarePolicyD.FullFarePolicy -> Maybe DFPC.WaitingChargeInfo
