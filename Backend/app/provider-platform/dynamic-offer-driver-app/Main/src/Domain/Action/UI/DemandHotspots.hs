@@ -136,33 +136,53 @@ getDriverDemandHotspots ::
     ) ->
     Maybe Double ->
     Maybe Double ->
+    Maybe Text ->
     Maybe Bool ->
     Flow GetDemandHotspotsResp
   )
-getDriverDemandHotspots (mbPersonId, _, merchantOpCityId) mbLat mbLon mbSharedDemand = do
-  mbSharedFork <- case (mbSharedDemand, mbPersonId, LatLong <$> mbLat <*> mbLon) of
-    (Just True, Just personId, Just point) -> Just <$> awaitableFork "demandHotspots->sharedRun" (sharedRunHotspots personId merchantOpCityId point)
-    _ -> pure Nothing
-  cityResp <- cityDemandHotspots merchantOpCityId
-  sharedHotspots <- maybe (pure []) awaitSharedRun mbSharedFork
-  pure $
-    if null sharedHotspots
-      then cityResp
-      else
+getDriverDemandHotspots (mbPersonId, _, merchantOpCityId) mbLat mbLon mbRouteCodes mbSharedDemand
+  | null routeCodes = cityAndSharedRunHotspots
+  | otherwise = routeHotspots
+  where
+    routeCodes = maybe [] (filter (not . T.null) . map T.strip . T.splitOn ",") mbRouteCodes
+
+    routeHotspots = do
+      personId <- fromMaybeM (PersonNotFound "No person found") mbPersonId
+      point <- fromMaybeM (InvalidRequest "lat and lon are required with routeCodes") (LatLong <$> mbLat <*> mbLon)
+      now <- getCurrentTime
+      hotspots <- sharedRunHotspots personId merchantOpCityId point (Just (T.intercalate "," routeCodes))
+      pure
         GetDemandHotspotsResp
-          { createdAt = cityResp.createdAt,
-            expiryAt = cityResp.expiryAt,
-            hotspotsDetails = cityResp.hotspotsDetails <> sharedHotspots,
+          { createdAt = now,
+            expiryAt = T.addUTCTime 60 now,
+            hotspotsDetails = hotspots,
             enableDemandHotspots = True
           }
-  where
+
+    cityAndSharedRunHotspots = do
+      mbSharedFork <- case (mbSharedDemand, mbPersonId, LatLong <$> mbLat <*> mbLon) of
+        (Just True, Just personId, Just point) -> Just <$> awaitableFork "demandHotspots->sharedRun" (sharedRunHotspots personId merchantOpCityId point Nothing)
+        _ -> pure Nothing
+      cityResp <- cityDemandHotspots merchantOpCityId
+      sharedHotspots <- maybe (pure []) awaitSharedRun mbSharedFork
+      pure $
+        if null sharedHotspots
+          then cityResp
+          else
+            GetDemandHotspotsResp
+              { createdAt = cityResp.createdAt,
+                expiryAt = cityResp.expiryAt,
+                hotspotsDetails = cityResp.hotspotsDetails <> sharedHotspots,
+                enableDemandHotspots = True
+              }
+
     awaitSharedRun sharedFork =
       L.await Nothing sharedFork >>= \case
         Right hotspots -> pure hotspots
         Left err -> logError ("shared-run hotspots failed: " <> show err) >> pure []
 
-sharedRunHotspots :: Id Domain.Types.Person.Person -> Id MerchantOperatingCity -> LatLong -> Flow [HotspotsDetails]
-sharedRunHotspots personId merchantOpCityId point = do
+sharedRunHotspots :: Id Domain.Types.Person.Person -> Id MerchantOperatingCity -> LatLong -> Maybe Text -> Flow [HotspotsDetails]
+sharedRunHotspots personId merchantOpCityId point mbRouteCodes = do
   mbVehicle <- QVehicle.findById personId
   case mfilter (elem DCommon.SHARED_CAB . (.selectedServiceTiers)) mbVehicle of
     Just vehicle -> do
@@ -170,8 +190,8 @@ sharedRunHotspots personId merchantOpCityId point = do
       bap <- asks (.appBackendBapInternal)
       let cell = maybe "" T.pack (Geohash.encode 6 (point.lat, point.lon))
       stands <-
-        IM.withInMemCache ["SharedRunHotspots", merchantOpCityId.getId, cell, vehicle.registrationNo] 5 $
-          RiderClient.getSharedCabNearbyDemand bap.apiKey bap.url integratedBPPConfig.agencyKey point.lat point.lon vehicle.registrationNo
+        IM.withInMemCache ["SharedRunHotspots", merchantOpCityId.getId, cell, vehicle.registrationNo, fromMaybe "" mbRouteCodes] 5 $
+          RiderClient.getSharedCabNearbyDemand bap.apiKey bap.url integratedBPPConfig.agencyKey point.lat point.lon vehicle.registrationNo mbRouteCodes
       pure (map toHotspot stands)
     Nothing -> pure []
   where
@@ -180,7 +200,8 @@ sharedRunHotspots personId merchantOpCityId point = do
       HotspotsDetails
         { location = LatLong stand.lat stand.lon,
           frequency = stand.searching,
-          categories = [HotspotCategoryCount {tripOption = "SharedRun", isScheduled = False, frequency = stand.searching}]
+          categories = [HotspotCategoryCount {tripOption = "SharedRun", isScheduled = False, frequency = stand.searching}],
+          stopCode = Just stand.stopCode
         }
 
 cityDemandHotspots :: Id MerchantOperatingCity -> Flow GetDemandHotspotsResp
@@ -250,7 +271,8 @@ cityDemandHotspots merchantOpCityId = do
         HotspotsDetails
           { frequency = freq,
             location = avgLatLong,
-            categories = hotspotCategories members
+            categories = hotspotCategories members,
+            stopCode = Nothing
           }
 
     hotspotCategories members =

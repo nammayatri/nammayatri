@@ -142,6 +142,7 @@ import qualified Domain.Action.UI.Plan as DAPlan
 import qualified Domain.Action.UI.PolicyDocument as PolicyDoc
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
+import qualified Domain.Action.UI.SharedCab as SharedCab
 import qualified Domain.Action.UI.StclMembership as DStclMembershipAction
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
@@ -426,6 +427,12 @@ instance ToJSON ActiveRideType where
 instance FromJSON ActiveRideType where
   parseJSON = DA.genericParseJSON DA.defaultOptions {DA.tagSingleConstructors = True}
 
+data SharedCabPreference = SharedCabPreference
+  { routeCodes :: [Text],
+    standCodes :: [Text]
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
 data DriverInformationRes = DriverInformationRes
   { id :: Id Person,
     firstName :: Text,
@@ -524,6 +531,7 @@ data DriverInformationRes = DriverInformationRes
     activeRideType :: Maybe ActiveRideType,
     -- | The feed version the app checks its cached shared-cab routes against.
     publicTransportVersion :: Maybe Text,
+    sharedCabPreference :: Maybe SharedCabPreference,
     onboardingVehicleCategory :: Maybe VehicleCategory,
     subscriptionDown :: Maybe Bool,
     qrUrl :: Maybe Text,
@@ -2008,8 +2016,17 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           -- module-qualified: VehicleVariant's SHARED_CAB is also in scope
           activeRideType = if maybe False ((DVST.SHARED_CAB `elem`) . (.selectedServiceTiers)) mbVehicle then Just Domain.Action.UI.Driver.SHARED_CAB else Nothing,
           publicTransportVersion = Nothing,
+          sharedCabPreference = mkSharedCabPreference personTags,
           ..
         }
+
+mkSharedCabPreference :: Maybe [LYT.TagNameValueExpiry] -> Maybe SharedCabPreference
+mkSharedCabPreference personTags
+  | null routeCodes && null standCodes = Nothing
+  | otherwise = Just SharedCabPreference {routeCodes, standCodes}
+  where
+    routeCodes = SharedCab.preferenceTagCodes SharedCab.sharedCabRoutePreferenceTag personTags
+    standCodes = SharedCab.preferenceTagCodes SharedCab.sharedCabStandPreferenceTag personTags
 
 getNearbySearchRequests ::
   ( EsqDBFlow m r,

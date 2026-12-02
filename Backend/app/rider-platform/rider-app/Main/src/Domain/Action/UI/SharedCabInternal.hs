@@ -82,14 +82,18 @@ routeStops integratedBppConfig code = sortOn (.sequenceNum) <$> OTPRest.getRoute
 routeDirection :: [DRSM.RouteStopMapping] -> Text
 routeDirection = maybe "" (.stopName) . listToMaybe . reverse
 
-getSharedCabNearbyDemand :: Maybe Text -> Text -> Double -> Double -> Maybe Text -> Environment.Flow [API.NearbyStandDemand]
-getSharedCabNearbyDemand mbVehicleNumber agencyId latitude longitude mbToken = do
+getSharedCabNearbyDemand :: Maybe Text -> Maybe Text -> Text -> Double -> Double -> Maybe Text -> Environment.Flow [API.NearbyStandDemand]
+getSharedCabNearbyDemand mbRouteCodes mbVehicleNumber agencyId latitude longitude mbToken = do
   checkToken mbToken
   integratedBppConfig <- getIntegratedBppConfigByAgency agencyId
   let cityId = integratedBppConfig.merchantOperatingCityId
   cfg <- Config.getTunables cityId
   whenJust mbVehicleNumber $ fork "sharedCabSessionSeen" . Demand.markSessionSeen cfg cityId.getId
-  stands <- Demand.nearbyStandDemand cfg cityId.getId (LatLong latitude longitude)
+  stands <- case filter (not . T.null) . map T.strip . T.splitOn "," <$> mbRouteCodes of
+    Just routeCodes@(_ : _) -> do
+      stops <- concat <$> mapM (routeStops integratedBppConfig) routeCodes
+      Demand.routeStandDemand cityId.getId [(stop.stopCode, stop.stopPoint) | stop <- stops]
+    _ -> Demand.nearbyStandDemand cfg cityId.getId (LatLong latitude longitude)
   pure [API.NearbyStandDemand {stopCode = s.stopCode, lat = s.point.lat, lon = s.point.lon, searching = s.searching} | s <- stands]
 
 getSharedCabRidePassengers :: Text -> Maybe Text -> Environment.Flow [API.SharedRunPassenger]
