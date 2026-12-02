@@ -1,8 +1,9 @@
-{-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
+{-# LANGUAGE StandaloneKindSignatures #-}
 module API.Types.ProviderPlatform.Management where
-
+import EulerHS.Prelude
+import Data.OpenApi (ToSchema)
 import qualified API.Types.ProviderPlatform.Management.Account
 import qualified API.Types.ProviderPlatform.Management.Booking
 import qualified API.Types.ProviderPlatform.Management.CancellationConsequence
@@ -50,13 +51,10 @@ import qualified API.Types.ProviderPlatform.Management.Vehicle
 import qualified API.Types.ProviderPlatform.Management.VehicleDetails
 import qualified API.Types.ProviderPlatform.Management.VehicleInfo
 import qualified API.Types.ProviderPlatform.Management.Volunteer
-import qualified API.Types.ProviderPlatform.Management.ZoneLiveBookings
 import qualified Data.List
-import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
-import EulerHS.Prelude
-import qualified Text.Read
-import qualified Text.Show
+
+
 
 data ManagementUserActionType
   = ACCOUNT API.Types.ProviderPlatform.Management.Account.AccountUserActionType
@@ -106,7 +104,6 @@ data ManagementUserActionType
   | VEHICLE_DETAILS API.Types.ProviderPlatform.Management.VehicleDetails.VehicleDetailsUserActionType
   | VEHICLE_INFO API.Types.ProviderPlatform.Management.VehicleInfo.VehicleInfoUserActionType
   | VOLUNTEER API.Types.ProviderPlatform.Management.Volunteer.VolunteerUserActionType
-  | ZONE_LIVE_BOOKINGS API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneLiveBookingsUserActionType
   deriving stock (Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -159,7 +156,6 @@ instance Text.Show.Show ManagementUserActionType where
     VEHICLE_DETAILS e -> "VEHICLE_DETAILS/" <> show e
     VEHICLE_INFO e -> "VEHICLE_INFO/" <> show e
     VOLUNTEER e -> "VOLUNTEER/" <> show e
-    ZONE_LIVE_BOOKINGS e -> "ZONE_LIVE_BOOKINGS/" <> show e
 
 instance Text.Read.Read ManagementUserActionType where
   readsPrec d' =
@@ -578,17 +574,8 @@ instance Text.Read.Read ManagementUserActionType where
                      ) <-
                      Text.Read.readsPrec (app_prec + 1) r1
                ]
-            ++ [ ( ZONE_LIVE_BOOKINGS v1,
-                   r2
-                 )
-                 | r1 <- stripPrefix "ZONE_LIVE_BOOKINGS/" r,
-                   ( v1,
-                     r2
-                     ) <-
-                     Text.Read.readsPrec (app_prec + 1) r1
-               ]
       )
     where
       app_prec = 10; stripPrefix pref r = bool [] [Data.List.drop (length pref) r] $ Data.List.isPrefixOf pref r
 
-$(Data.Singletons.TH.genSingletons [''ManagementUserActionType])
+$(Data.Singletons.TH.genSingletons [(''ManagementUserActionType)])
