@@ -30,6 +30,28 @@ data ShuttleEligibilityResp = ShuttleEligibilityResp
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleInterestDetails = ShuttleInterestDetails
+  { companyDomain :: Kernel.Prelude.Text,
+    daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
+    dropAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    dropAddress :: Kernel.Prelude.Text,
+    dropLat :: Kernel.Prelude.Double,
+    dropLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
+    dropLon :: Kernel.Prelude.Double,
+    dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    pickupAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    pickupAddress :: Kernel.Prelude.Text,
+    pickupLat :: Kernel.Prelude.Double,
+    pickupLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
+    pickupLon :: Kernel.Prelude.Double,
+    pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    submittedAt :: Kernel.Prelude.UTCTime,
+    tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
+    updatedAt :: Kernel.Prelude.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleInterestReq = ShuttleInterestReq
   { daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
     dropAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -46,6 +68,10 @@ data ShuttleInterestReq = ShuttleInterestReq
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType
   }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleInterestResp = ShuttleInterestResp {interest :: Kernel.Prelude.Maybe ShuttleInterestDetails}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

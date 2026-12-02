@@ -7,6 +7,7 @@ imports:
   ShuttleSession: Domain.Types.ShuttleTrip
   ShuttleTripStatus: Domain.Types.ShuttleTrip
   Day: Data.Time
+  UTCTime: Kernel.Prelude
   HighPrecMoney: Kernel.Types.Common
 
 module: ShuttleInterest
@@ -15,16 +16,16 @@ types:
   # The company's shuttle stops as GIMS serves them (the routes fixed and loaded there): the pickup stops, nearest to the
   # employee's home first, and the office stop every trip ends (morning) or starts (evening) at.
   ShuttleStopItem:
-    stopCode: Text
-    name: Text
+    stopCode: "!Text"
+    name: "!Text"
     lat: Double
     lon: Double
     distanceMeters: Maybe Int # from the employee's home (their interest form)
 
   ShuttleStopsResp:
-    companyName: Maybe Text
-    officeStopCode: Maybe Text
-    officeName: Maybe Text
+    companyName: "Maybe !Text"
+    officeStopCode: "Maybe !Text"
+    officeName: "Maybe !Text"
     stops: "[ShuttleStopItem]"
 
   # Cancel (or take back the cancellation of) one trip: a service date and session, before its cancellation window closes.
@@ -39,27 +40,50 @@ types:
     session: ShuttleSession
     status: Maybe ShuttleTripStatus # none: not cancelled, not planned yet
     finalised: Bool
-    stopCode: Maybe Text
-    routeId: Maybe Text
-    tripId: Maybe Text
-    ticketId: Maybe Text
+    stopCode: "Maybe !Text"
+    routeId: "Maybe !Text"
+    tripId: "Maybe !Text"
+    ticketId: "Maybe !Text"
 
   # Corporate shuttle interest form. The person and the company come from the auth token and the verified work email.
   ShuttleInterestReq:
     pickupLat: Double
     pickupLon: Double
-    pickupAddress: Maybe Text # the formatted address; resolved from the coordinates when not given
+    pickupAddress: "Maybe !Text" # the formatted address; resolved from the coordinates when not given
     pickupLocationSource: Maybe ShuttleLocationSource # GPS (the phone's position) or MANUAL (an address searched for)
     pickupAccuracyMeters: Maybe Double # GPS accuracy; a GPS pickup must come with it and be accurate enough
     dropLat: Double
     dropLon: Double
-    dropAddress: Maybe Text
+    dropAddress: "Maybe !Text"
     dropLocationSource: Maybe ShuttleLocationSource
     dropAccuracyMeters: Maybe Double
     tripType: ShuttleTripType
     pickupTime: Maybe TimeOfDay # required for TO_OFFICE and ROUND_TRIP
     dropTime: Maybe TimeOfDay # required for TO_HOME and ROUND_TRIP
     daysOfWeek: "[DayOfWeek]"
+
+  # The caller's saved interest form, to prefill the form when they come back to edit it.
+  ShuttleInterestDetails:
+    companyDomain: "!Text"
+    pickupLat: Double
+    pickupLon: Double
+    pickupAddress: "!Text"
+    pickupLocationSource: Maybe ShuttleLocationSource
+    pickupAccuracyMeters: Maybe Double
+    dropLat: Double
+    dropLon: Double
+    dropAddress: "!Text"
+    dropLocationSource: Maybe ShuttleLocationSource
+    dropAccuracyMeters: Maybe Double
+    tripType: ShuttleTripType
+    pickupTime: Maybe TimeOfDay
+    dropTime: Maybe TimeOfDay
+    daysOfWeek: "[DayOfWeek]"
+    submittedAt: UTCTime
+    updatedAt: UTCTime
+
+  ShuttleInterestResp:
+    interest: Maybe ShuttleInterestDetails # none: a new user, who fills the empty form; else the saved form, to edit
 
   # The subscription page's commute choices: the days the employee rides and which way (both ways, to office or to home).
   # Saved on their interest form, so each session's riders follow them.
@@ -69,17 +93,17 @@ types:
 
   # Subscribe for a month (mock payment, local demo): the pickup stop (one of /shuttle/stops), the days and the direction.
   ShuttleSubscribeReq:
-    stopCode: Text
+    stopCode: "!Text"
     daysOfWeek: "[DayOfWeek]"
     tripType: ShuttleTripType
 
   ShuttleSubscription:
-    passCode: Text
-    stopCode: Maybe Text
+    passCode: "!Text"
+    stopCode: "Maybe !Text"
     amount: HighPrecMoney
     startDate: Day
     endDate: Day
-    status: Text
+    status: "!Text"
 
   ShuttleSubscriptionResp:
     subscription: Maybe ShuttleSubscription # the active term covering today, if any
@@ -88,8 +112,8 @@ types:
   ShuttleEligibilityResp:
     workEmailVerified: Bool # the business email OTP is done
     eligible: Bool # verified, and the email's domain belongs to a company
-    companyName: Maybe Text
-    officeAddress: Maybe Text # the company's address, to prefill the form's drop
+    companyName: "Maybe !Text"
+    officeAddress: "Maybe !Text" # the company's address, to prefill the form's drop
     officeLat: Maybe Double # the office's location: the form's drop
     officeLon: Maybe Double
     hasSubmittedInterest: Bool
@@ -103,6 +127,13 @@ apis:
         type: ShuttleInterestReq
       response:
         type: APISuccess
+
+  # GET /shuttle/interest  (the caller's saved form, to prefill it for editing; none for a new user)
+  - GET:
+      endpoint: /shuttle/interest
+      auth: TokenAuth
+      response:
+        type: ShuttleInterestResp
 
   # GET /shuttle/eligibility  (after the work-email OTP: which company the caller belongs to, before showing the form)
   - GET:
