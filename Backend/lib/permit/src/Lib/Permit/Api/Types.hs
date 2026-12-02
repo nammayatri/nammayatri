@@ -22,7 +22,9 @@ data PicnicSummary = PicnicSummary
   { leaderFirstName :: Text,
     leaderLastName :: Maybe Text,
     vehicleRegistrationNo :: Text,
-    spot :: Text
+    spot :: Text,
+    -- | The last day of the trip.
+    endDate :: Day
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -131,14 +133,16 @@ data PicnicPassInfo = PicnicPassInfo
     passengers :: [PicnicPerson],
     handyman :: Maybe PicnicPerson,
     travelDate :: Day,
+    -- | The last day of the trip; the pass is valid on every day from 'travelDate' to this.
+    endDate :: Day,
     departureTime :: Text,
     returnTime :: Text,
     returnDeadline :: Text,
     startPoint :: Text,
     spot :: Text,
     destinationDistrict :: Text,
-    routeOut :: Text,
-    routeBack :: Text,
+    routeOut :: Maybe Text,
+    routeBack :: Maybe Text,
     emergencyContact :: Maybe PicnicEmergencyContact
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)

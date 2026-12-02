@@ -204,6 +204,7 @@ test-suite permit-test
     , beam-core
     , beam-mysql
     , beam-postgres
+    , bytestring
     , containers
     , euler-hs
     , extra

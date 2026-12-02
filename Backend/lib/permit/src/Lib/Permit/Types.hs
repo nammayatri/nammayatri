@@ -3,6 +3,7 @@ module Lib.Permit.Types where
 
 import Data.Aeson (eitherDecode, encode)
 import qualified Data.Aeson as A
+import qualified Data.ByteString as BS
 import qualified Data.Char as Char
 import Data.OpenApi (ToSchema (..), fromAesonOptions, genericDeclareNamedSchema)
 import qualified Data.Text as T
@@ -66,6 +67,15 @@ codeFinding code clause message = RuleFinding {code, outcome = BLOCK, clause = J
 
 data ScanResult = GREEN | AMBER | RED
   deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | A document's media type and file extension, read from the file's own first bytes and
+-- never from what the caller claims: a JPG or PNG photo, or a PDF.
+documentFileType :: BS.ByteString -> Maybe (Text, Text)
+documentFileType bytes
+  | BS.pack [0xFF, 0xD8, 0xFF] `BS.isPrefixOf` bytes = Just ("image/jpeg", "jpg")
+  | BS.pack [0x89, 0x50, 0x4E, 0x47] `BS.isPrefixOf` bytes = Just ("image/png", "png")
+  | BS.pack [0x25, 0x50, 0x44, 0x46, 0x2D] `BS.isPrefixOf` bytes = Just ("application/pdf", "pdf")
+  | otherwise = Nothing
 
 isMobileNumber :: Text -> Bool
 isMobileNumber mobile = T.length mobile == 10 && T.all Char.isDigit mobile && T.take 1 mobile `elem` ["6", "7", "8", "9"]

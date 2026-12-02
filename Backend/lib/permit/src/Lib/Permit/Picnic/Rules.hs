@@ -65,7 +65,7 @@ departureInstant :: PicnicDetails -> Maybe UTCTime
 departureInstant details = istInstant details.travelDate <$> parseClock details.departureTime
 
 returnInstant :: PicnicDetails -> Maybe UTCTime
-returnInstant details = istInstant details.travelDate <$> parseClock details.returnTime
+returnInstant details = istInstant (lastDay details) <$> parseClock details.returnTime
 
 -- | Photos that no longer describe the trip once the vehicle or the driver is replaced.
 documentsInvalidatedBy :: Bool -> Bool -> [PermitDocumentType]
@@ -146,8 +146,11 @@ checkForm now details =
       place "Starting point" details.startPoint,
       textField "Destination district" 80 (madeOf 3 districtChar) "Enter the district name, like Kamrup Metropolitan." details.destinationDistrict,
       place "Picnic spot" details.spot,
-      route "Route to the spot" details.routeOut,
-      route "Return route" details.routeBack,
+      optionalRoute "Route to the spot" details.routeOut,
+      optionalRoute "Return route" details.routeBack,
+      case details.endDate of
+        Nothing -> required "End date"
+        Just end -> [invalid "The end date cannot be before the travel date." | end < details.travelDate],
       identifier "Vehicle registration number" registrationProblem details.vehicle.registrationNo,
       ownerName (withLetter 1 ownerChar) details.vehicle.ownerFirstName,
       maybe (required "Vehicle owner last name") (ownerName (madeOf 1 ownerChar)) (cleanOptional details.vehicle.ownerLastName),
@@ -220,7 +223,9 @@ checkForm now details =
           [invalid (label <> ": Choose the gender.") | isNothing person.gender]
         ]
     place label = textField label 200 (withLetter 3 (const True)) (label <> ": Enter the place name, like Ganeshguri, Guwahati.")
-    route label = textField label 600 (withLetter 5 (const True)) (label <> ": Describe the route, like Guwahati - Boko - Chandubi.")
+    -- A route can be left out; one that is given must make sense.
+    optionalRoute label =
+      maybe [] (\given -> [invalid (label <> ": Describe the route, like Guwahati - Boko - Chandubi.") | T.length given > 600 || not (withLetter 5 (const True) given)]) . cleanOptional
     registrationProblem value
       | isRegistrationNo value = Nothing
       | otherwise = Just "Enter the registration number as on the RC, like AS01BC1234."
@@ -237,11 +242,14 @@ checkForm now details =
       | otherwise = []
       where
         chosen = cleanText details.driver.licenceClass
-    unpaidAmount
-      | outside 0 1000000 details.challans.unpaidAmount = [invalid "Enter the amount in whole rupees, with no commas."]
-      | details.challans.unpaid == 0 && details.challans.unpaidAmount /= 0 = [invalid "The unpaid amount must be 0 when there are no unpaid challans."]
-      | details.challans.unpaid > 0 && details.challans.unpaidAmount == 0 = [invalid "Enter the total amount of the unpaid challans."]
-      | otherwise = []
+    -- Optional; an amount that is given must agree with the unpaid challans.
+    unpaidAmount = case details.challans.unpaidAmount of
+      Nothing -> []
+      Just amount
+        | outside 0 1000000 amount -> [invalid "Enter the amount in whole rupees, with no commas."]
+        | details.challans.unpaid == 0 && amount /= 0 -> [invalid "The unpaid amount must be 0 when there are no unpaid challans."]
+        | details.challans.unpaid > 0 && amount == 0 -> [invalid "Enter the total amount of the unpaid challans, or leave it empty."]
+        | otherwise -> []
     mobile label value = [invalid (label <> ": Enter a 10-digit mobile number starting with 6, 7, 8 or 9.") | not (isMobileNumber value)]
     emergencyContact = case details.emergencyContact of
       Nothing -> required "Emergency contact"
@@ -261,8 +269,8 @@ normaliseDetails PicnicDetails {..} =
       startPoint = cleanText startPoint,
       destinationDistrict = cleanText destinationDistrict,
       spot = cleanText spot,
-      routeOut = cleanText routeOut,
-      routeBack = cleanText routeBack,
+      routeOut = cleanOptional routeOut,
+      routeBack = cleanOptional routeBack,
       vehicle = normaliseVehicle vehicle,
       driver = normaliseDriver driver,
       handyman = mfilter isFilledIn (normalisePerson <$> handyman),
@@ -296,7 +304,7 @@ requiredDocuments settings now details = Config.requiredDocuments settings (verd
 
 findingsAt :: PermitRuleStage -> PermitSettings -> UTCTime -> UTCTime -> PicnicDetails -> [DocumentFact] -> [RuleFinding]
 findingsAt stage settings appliedAt now details facts =
-  verdict.blocks <> Config.checkDocuments settings (Config.requiredDocuments settings verdict.extraDocuments) details.travelDate facts
+  verdict.blocks <> Config.checkDocuments settings (Config.requiredDocuments settings verdict.extraDocuments) (lastDay details) facts
   where
     verdict = verdictAt stage settings appliedAt now details
 
@@ -385,6 +393,7 @@ picnicLimits settings now mbTravelDate =
       maxAdvanceMonths,
       returnByTime = homeByTime settings,
       maxPassengers = fromMaybe maxListedPassengers (highest settings BLOCK "group.passengers"),
+      maxTripDays = highest settings BLOCK "trip.days",
       requireZeroUnpaidChallans = isJust (highest settings BLOCK "challans.unpaid"),
       licenceClasses = knownLicenceClasses,
       licenceClassesByCategory = Map.fromList (mapMaybe licenceClassesFor (filter active settings.rules)),
