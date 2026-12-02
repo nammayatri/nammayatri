@@ -15,6 +15,7 @@
 module Main where
 
 import qualified CollectPaymentDrivenDistanceTests
+import qualified CollectPaymentFareChangeReasonTests
 import qualified CollectPaymentTollTests
 import qualified CsvSanitizationTests
 import qualified Dashboard (dashboardUnitTests)
@@ -65,7 +66,8 @@ main = do
             TollDecisionTests.tests,
             CollectPaymentTollTests.tests,
             TollBatchOverlapTests.tests,
-            CollectPaymentDrivenDistanceTests.tests
+            CollectPaymentDrivenDistanceTests.tests,
+            CollectPaymentFareChangeReasonTests.tests
           ],
         testGroup
           "SharedCab Unit Tests"
