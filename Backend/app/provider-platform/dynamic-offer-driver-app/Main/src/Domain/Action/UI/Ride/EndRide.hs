@@ -50,6 +50,7 @@ import qualified Domain.Action.Internal.ViolationDetection as VID
 import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
 import qualified Domain.Action.UI.Ride.Common as DUIRideCommon
 import qualified Domain.Action.UI.Ride.EndRide.DrivenSoFar as DrivenSoFar
+import qualified Domain.Action.UI.Ride.EndRide.FareChangeReason as FareChangeReason
 import qualified Domain.Action.UI.Ride.EndRide.Internal as RideEndInt
 import qualified Domain.Action.UI.Ride.EndRide.RecomputeDecision as RD
 import qualified Domain.Action.UI.Ride.EndRide.TollDecision as TD
@@ -933,7 +934,9 @@ data RideFarePreview = RideFarePreview
     tollCharges :: Maybe HighPrecMoney,
     -- | Manual toll declaration is required for this ride but not yet confirmed by the rider,
     -- so the toll in 'fare' is the automatic one and may change at end ride.
-    tollPendingConfirmation :: Bool
+    tollPendingConfirmation :: Bool,
+    -- | Why end ride may bill a different fare (empty: it bills this one).
+    fareChangeReasons :: [FareChangeReason.FareChangeReason]
   }
 
 -- | Collect-payment preview: distance driven so far, up to the driver's current location (see
@@ -988,6 +991,16 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
             pickupDropOutsideOfThreshold
             (ManualTollCharge.resolveManualTollChargeForPreview thresholdConfig ride booking.tripCategory booking.vehicleServiceTier)
   FinalisedRideFare {chargeRes} <- finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy
+  let rcfg = RD.mkRecomputeConfig thresholdConfig
+      fareChangeReasons =
+        FareChangeReason.fareChangeReasons
+          FareChangeReason.FareChangeFacts
+            { tollPendingConfirmation,
+              recomputeCongestionOnEndRide = rcfg.cfgRecomputeCongestionOnEndRide,
+              fareRecomputed = isJust mbUpdatedFareParams,
+              chargeableDistance,
+              pricedByFareAdjustment = maybe False ("FareAdjustment" `Text.isPrefixOf`) (mbRecalcFarePolicy >>= (.dpVersion))
+            }
   pure
     RideFarePreview
       { fare = chargeRes.adjustedFare,
@@ -995,7 +1008,8 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
         chargeableDistance,
         -- Same as end ride's ride.tollCharges: the toll that actually went into the fare.
         tollCharges = mbUpdatedFareParams >>= (.tollCharges),
-        tollPendingConfirmation
+        tollPendingConfirmation,
+        fareChangeReasons
       }
 
 -- | Shadow-mode evaluation of the pure recompute decision core. Read-only:
