@@ -24,7 +24,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "translation" :> (GetTranslationDomains :<|> GetTranslationKeys :<|> PostTranslationUpsert :<|> GetTranslationSearch)
+type API = "translation" :> (GetTranslationDomains :<|> GetTranslationKeys :<|> PostTranslationUpsert :<|> GetTranslationSearch :<|> GetTranslationAllKeys)
 
 type GetTranslationDomains = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_DOMAINS" :> API.Types.RiderPlatform.Management.Translation.GetTranslationDomains
 
@@ -34,8 +34,10 @@ type PostTranslationUpsert = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MA
 
 type GetTranslationSearch = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_SEARCH" :> API.Types.RiderPlatform.Management.Translation.GetTranslationSearch
 
+type GetTranslationAllKeys = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_ALL_KEYS" :> API.Types.RiderPlatform.Management.Translation.GetTranslationAllKeys
+
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
-handler merchantId city = getTranslationDomains merchantId city :<|> getTranslationKeys merchantId city :<|> postTranslationUpsert merchantId city :<|> getTranslationSearch merchantId city
+handler merchantId city = getTranslationDomains merchantId city :<|> getTranslationKeys merchantId city :<|> postTranslationUpsert merchantId city :<|> getTranslationSearch merchantId city :<|> getTranslationAllKeys merchantId city
 
 getTranslationDomains :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.RiderPlatform.Management.Translation.TranslationDomainsResp
 getTranslationDomains merchantShortId opCity dashboardUser =
@@ -68,4 +70,12 @@ getTranslationSearch merchantShortId opCity dashboardUser language limit offset 
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Translation.getTranslationSearch merchantShortId opCity language limit offset searchValue searchType
+    )
+
+getTranslationAllKeys :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.RiderPlatform.Management.Translation.TranslationAllKeysResp
+getTranslationAllKeys merchantShortId opCity dashboardUser =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Translation.getTranslationAllKeys merchantShortId opCity
     )

@@ -1,6 +1,6 @@
 -- Capability rows for the translation dashboard APIs
 -- ({PROVIDER,RIDER}_MANAGEMENT/TRANSLATION/{GET_TRANSLATION_DOMAINS, GET_TRANSLATION_KEYS,
---  POST_TRANSLATION_UPSERT, GET_TRANSLATION_SEARCH}).
+--  POST_TRANSLATION_UPSERT, GET_TRANSLATION_SEARCH, GET_TRANSLATION_ALL_KEYS}).
 --
 -- The generator emits the capability_endpoint and role_capability links from the
 -- `migrate: capability:` lines in Translation.yaml, but not the capability rows
@@ -24,6 +24,7 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
     ('system-config.translation.read', 'DASHBOARD', 'PROVIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_DOMAINS'),
     ('system-config.translation.read', 'DASHBOARD', 'PROVIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_KEYS'),
     ('system-config.translation.read', 'DASHBOARD', 'PROVIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_SEARCH'),
+    ('system-config.translation.read', 'DASHBOARD', 'PROVIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_ALL_KEYS'),
     ('system-config.translation.write', 'DASHBOARD', 'PROVIDER_MANAGEMENT/TRANSLATION/POST_TRANSLATION_UPSERT')
 ON CONFLICT DO NOTHING;
 

@@ -15,6 +15,10 @@ import qualified Kernel.Types.HideSecrets
 import Kernel.Utils.TH
 import Servant
 
+data TranslationAllKeysResp = TranslationAllKeysResp {domains :: [TranslationKeysResp]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data TranslationDimension = TranslationDimension {name :: Kernel.Prelude.Text, values :: [Kernel.Prelude.Text]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -123,11 +127,14 @@ type GetTranslationSearch =
          '[JSON]
          TranslationSearchResp
 
+type GetTranslationAllKeys = "allKeys" :> Get '[JSON] TranslationAllKeysResp
+
 data TranslationUserActionType
   = GET_TRANSLATION_DOMAINS
   | GET_TRANSLATION_KEYS
   | POST_TRANSLATION_UPSERT
   | GET_TRANSLATION_SEARCH
+  | GET_TRANSLATION_ALL_KEYS
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
