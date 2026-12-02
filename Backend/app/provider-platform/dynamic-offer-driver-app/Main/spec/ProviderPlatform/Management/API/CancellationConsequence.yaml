@@ -1,5 +1,7 @@
 imports:
   CancellationConsequenceMatrix: Dashboard.Common
+  CohortJourneyMapping: Dashboard.Common
+  ServiceTierType: Dashboard.Common
   HighPrecMoney: Kernel.Types.Common
   TimeBound: Kernel.Types.TimeBound
   Centesimal: Kernel.Types.Common
@@ -84,23 +86,26 @@ types:
     - commission: Maybe ChargeRateAPI
     - amountsInclusiveOfTax: Maybe Bool
     - commissionTax: Maybe TaxConfig
+  # Dimension values travel as data (enum constructor names, ids, keys) — marked !Text so
+  # the generator allows plain Text on this response-reachable type (it is returned by /list).
   CancellationConsequenceRowAPI:
-    - faultVerdict: Maybe Text
-    - faultRule: Maybe Text
-    - cancelledBy: Maybe Text
-    - tripCategory: Maybe Text
-    - scheduledAcceptanceMode: Maybe Text # constructor name of Domain.Types.Ride.ScheduledAcceptanceMode; matches SharedLogic.CancellationSignals.effectiveAcceptanceMode, not booking.isScheduled directly
+    - faultVerdict: "Maybe !Text"
+    - faultRule: "Maybe !Text"
+    - cancelledBy: "Maybe !Text"
+    - tripCategory: "Maybe !Text"
+    - scheduledAcceptanceMode: "Maybe !Text" # constructor name of Domain.Types.Ride.ScheduledAcceptanceMode; matches SharedLogic.CancellationSignals.effectiveAcceptanceMode, not booking.isScheduled directly
     - isAutoAccepted: Maybe Bool
-    - vehicleServiceTier: Maybe Text
-    - area: Maybe Text
-    - paymentInstrument: Maybe Text
+    - vehicleServiceTier: Maybe ServiceTierType
+    - cohortJourneyMappingId: Maybe (Id CohortJourneyMapping)
+    - area: "Maybe !Text"
+    - paymentInstrument: "Maybe !Text"
     - minDriverRating: Maybe Centesimal
     - maxDriverRating: Maybe Centesimal
     - timeBounds: Maybe TimeBound
     - customerDeduction: Maybe DeductionAPIEntity
     - customerCommissionAndTax: Maybe CommissionAndTaxAPI
     - driverDeduction: Maybe DeductionAPIEntity
-    - collectionMode: Maybe Text
+    - collectionMode: "Maybe !Text"
     - waiveOffAllowed: Bool
     - maxWaiveOffsPerPeriod: Maybe Int
     - waiveOffPeriodDays: Maybe Int
@@ -108,8 +113,8 @@ types:
     - countsTowardDriverCancellationRate: Bool
     - countsTowardCustomerCancellationStats: Bool
     - exemptDashboardBookings: Bool
-    - driverNotificationKey: Maybe Text
-    - customerNotificationKey: Maybe Text
+    - driverNotificationKey: "Maybe !Text"
+    - customerNotificationKey: "Maybe !Text"
     - active: Bool
   CreateCancellationConsequenceReq:
     - row: CancellationConsequenceRowAPI
@@ -131,6 +136,6 @@ types:
   FaultRuleRegistryListRes:
     - entries: [FaultRuleRegistryEntryAPI]
   FaultRuleRegistryEntryAPI:
-    - name: Text
-    - description: Text
+    - name: "!Text"
+    - description: "!Text"
     - active: Bool
