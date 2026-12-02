@@ -17,6 +17,7 @@ data BookingStatus
   | CONFIRMED
   | AWAITING_REASSIGNMENT
   | REALLOCATED
+  | RESCHEDULED -- replaced by a booking at another pickup time; shown to apps as REALLOCATED
   | COMPLETED
   | CANCELLED
   | TRIP_ASSIGNED

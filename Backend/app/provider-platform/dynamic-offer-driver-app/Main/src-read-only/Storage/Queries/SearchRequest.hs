@@ -35,6 +35,12 @@ findByTransactionIdAndMerchantId ::
   (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> m (Maybe Domain.Types.SearchRequest.SearchRequest))
 findByTransactionIdAndMerchantId transactionId providerId = do findOneWithKV [Se.And [Se.Is Beam.transactionId $ Se.Eq transactionId, Se.Is Beam.providerId $ Se.Eq (Kernel.Types.Id.getId providerId)]]
 
+updateCustomerNammaTags ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe [Lib.Yudhishthira.Types.TagNameValue] ->
+  (Kernel.Types.Id.Id Domain.Types.SearchRequest.SearchRequest -> m ())
+updateCustomerNammaTags customerNammaTags id = do updateWithKV [Se.Set Beam.customerNammaTags (Lib.Yudhishthira.Tools.Utils.tagsNameValueToTType customerNammaTags)] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateIsAdvancedBookingEnabled :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.SearchRequest.SearchRequest -> m ())
 updateIsAdvancedBookingEnabled isAdvanceBookingEnabled id = do updateWithKV [Se.Set Beam.isAdvanceBookingEnabled (Just isAdvanceBookingEnabled)] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
@@ -75,7 +81,7 @@ updateByPrimaryKey (Domain.Types.SearchRequest.SearchRequest {..}) = do
       Se.Set Beam.disabilityTag disabilityTag,
       Se.Set Beam.distanceUnit (Kernel.Prelude.Just distanceUnit),
       Se.Set Beam.driverDefaultExtraFee (roundToIntegral <$> driverDefaultExtraFee),
-      Se.Set Beam.driverDefaultExtraFeeAmount driverDefaultExtraFee,
+      Se.Set Beam.driverDefaultExtraFeeAmount (driverDefaultExtraFee),
       Se.Set Beam.driverIdForSearch (Kernel.Types.Id.getId <$> driverIdForSearch),
       Se.Set Beam.dropArea dropArea,
       Se.Set Beam.dynamicPricingLogicVersion dynamicPricingLogicVersion,
@@ -110,6 +116,7 @@ updateByPrimaryKey (Domain.Types.SearchRequest.SearchRequest {..}) = do
       Se.Set Beam.poolingLogicVersion poolingLogicVersion,
       Se.Set Beam.preferSafetyPlus (Kernel.Prelude.Just preferSafetyPlus),
       Se.Set Beam.providerId (Kernel.Types.Id.getId providerId),
+      Se.Set Beam.rescheduledFromBookingId rescheduledFromBookingId,
       Se.Set Beam.returnTime returnTime,
       Se.Set Beam.riderId (Kernel.Types.Id.getId <$> riderId),
       Se.Set Beam.riderName riderName,

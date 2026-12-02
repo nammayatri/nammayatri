@@ -34,7 +34,7 @@ Booking:
   derives: "Generic,Show,FromJSON,ToJSON"
   types:
     BookingStatus:
-      enum: "NEW,TRIP_ASSIGNED,COMPLETED,CANCELLED,REALLOCATED"
+      enum: "NEW,TRIP_ASSIGNED,COMPLETED,CANCELLED,REALLOCATED,RESCHEDULED"
       derive: "HttpInstance"
     BookingType:
       enum: "SpecialZoneBooking,NormalBooking"

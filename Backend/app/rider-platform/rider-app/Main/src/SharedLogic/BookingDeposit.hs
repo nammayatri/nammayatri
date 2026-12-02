@@ -32,6 +32,8 @@ module SharedLogic.BookingDeposit
     isFailedDepositAttempt,
     reserveBookingDeposit,
     rekeyBookingDepositHold,
+    DepositCarry (..),
+    retireReplacedBooking,
     decideAndSecureBookingDeposit,
     creditAndSecureBookingDeposit,
     CreditOutcome (..),
@@ -62,6 +64,8 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RefundRequest as DRefundRequest
+import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.RideStatus as DRide
 import qualified Kernel.External.Notification as Notification
 import qualified Kernel.External.Payment.Interface as Payment
 import Kernel.External.Types (SchedulerFlow, SchedulerType, ServiceFlow)
@@ -198,6 +202,25 @@ rekeyBookingDepositHold oldBooking newBooking =
         now <- getCurrentTime
         QBookingPayment.updateByPrimaryKey row{DBP.bookingId = newBooking.id, DBP.updatedAt = now}
         QPaymentOrder.updateDomainEntityId row.paymentOrderId newBooking.id.getId
+
+-- | How strictly the old booking's deposit must follow it to the new booking.
+data DepositCarry
+  = -- | A failed move is logged and the booking is retired anyway (reallocation).
+    DepositBestEffort
+  | -- | A failed move fails the retirement, which the caller retries (reschedule: never a second deposit).
+    DepositMustMove
+  deriving (Eq, Show)
+
+-- | A booking another booking took over (a reallocation, or a rider reschedule): its booking deposit
+-- (hold and payments) moves to the new booking, it ends in the given status, and its ride, if any,
+-- is cancelled.
+retireReplacedBooking :: DepositHoldFlow m r => DepositCarry -> DRB.BookingStatus -> DRB.Booking -> DRB.Booking -> Maybe (Id DRide.Ride) -> m ()
+retireReplacedBooking depositCarry status oldBooking newBooking mbRideId = do
+  case depositCarry of
+    DepositMustMove -> rekeyBookingDepositHold oldBooking newBooking
+    DepositBestEffort -> void $ withTryCatch "reallocation:rekeyBookingDepositHold" $ rekeyBookingDepositHold oldBooking newBooking
+  void $ QRB.updateStatus oldBooking.riderId oldBooking.id status
+  whenJust mbRideId $ \rideId -> void $ QRide.updateStatus rideId DRide.CANCELLED
 
 -- | Whether the fee ended up reserved against this booking.
 data ReserveResult = Reserved | Insufficient

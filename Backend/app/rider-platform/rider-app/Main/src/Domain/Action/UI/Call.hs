@@ -206,10 +206,12 @@ initiateCallToSupport bookingId personId = do
   unless (requested.riderId == personId) $ throwError AccessDenied
   -- Reallocation retires the booking and mints a new id under the same transactionId, so a
   -- client still holding the pre-reallocation id has to resolve forward to the live one.
+  -- A reschedule's replacement has its own search, so it is found through supersededByBookingId.
   booking <-
-    if requested.status == DBookingStatus.REALLOCATED
-      then QB.findByTransactionId requested.transactionId >>= fromMaybeM (BookingNotFound bookingId.getId)
-      else pure requested
+    case requested.status of
+      DBookingStatus.REALLOCATED -> QB.findByTransactionId requested.transactionId >>= fromMaybeM (BookingNotFound bookingId.getId)
+      DBookingStatus.RESCHEDULED | Just newBookingId <- requested.supersededByBookingId -> QB.findById (Id newBookingId) >>= fromMaybeM (BookingNotFound newBookingId)
+      _ -> pure requested
   mbRide <- QRide.findActiveByRBId booking.id
   -- Keyed on the booking, not the ride: a scheduled rental sits CONFIRMED with no ride row
   -- for hours, which is exactly when the customer wants a human.

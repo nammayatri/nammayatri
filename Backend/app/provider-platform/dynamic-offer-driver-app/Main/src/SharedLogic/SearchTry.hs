@@ -80,6 +80,12 @@ import qualified Tools.Metrics as Metrics
 import qualified Tools.SharedRedisKeys as SharedRedisKeys
 import TransactionLogs.Types
 
+-- | Earliest a scheduled search is first dispatched, in seconds. A rider reschedule waits longer: its old
+-- driver, the search's dedicated driver, is freed only once the BAP has acked on_confirm and must be
+-- free when the first round runs.
+firstScheduledDispatchIn :: DSR.SearchRequest -> NominalDiffTime
+firstScheduledDispatchIn searchReq = if isJust searchReq.rescheduledFromBookingId then 5 else 2
+
 getNextScheduleTime ::
   ( MonadFlow m,
     Metrics.CoreMetrics m,
@@ -110,8 +116,8 @@ getNextScheduleTime driverPoolConfig searchRequest now = do
             [] -> do
               void $ Redis.withCrossAppRedis $ Redis.del scheduleSearchKey
               return Nothing
-            (next : _) -> return $ Just $ max 2 (searchRequest.startTime `diffUTCTime` (next `addUTCTime` now))
-        else return $ Just $ max 2 (searchRequest.startTime `diffUTCTime` (scheduleTryTime `addUTCTime` now))
+            (next : _) -> return $ Just $ max (firstScheduledDispatchIn searchRequest) (searchRequest.startTime `diffUTCTime` (next `addUTCTime` now))
+        else return $ Just $ max (firstScheduledDispatchIn searchRequest) (searchRequest.startTime `diffUTCTime` (scheduleTryTime `addUTCTime` now))
   where
     scheduleSearchKey = "ScheduleSearch-" <> searchRequest.id.getId
     setKey scheduleTryTimes = Redis.withCrossAppRedis $ Redis.setExp scheduleSearchKey scheduleTryTimes 432000
@@ -251,7 +257,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
         mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = searchReq.merchantOperatingCityId.getId}) Nothing
         whenJust mbTransporterConfig $ \transporterConfig ->
           whenJust (topDriversLeadTime transporterConfig driverPoolConfig.scheduleTryTimes) $ \leadTime -> do
-            let firstRunIn = 2
+            let firstRunIn = firstScheduledDispatchIn searchReq
                 secondRunIn = diffUTCTime searchReq.startTime now - leadTime
                 pickupFarEnoughForSecondRun = diffUTCTime searchReq.startTime now > 3600
                 jobData =
