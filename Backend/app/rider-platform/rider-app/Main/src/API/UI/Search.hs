@@ -588,8 +588,8 @@ trySyncSearch dSearchRes becknTaxiReqV2 mbDpPublishKey = do
       eProc <- withTryCatch "processOnSearchInline" $ withTimeAPI "rideSearch" "processOnSearchInline" $ BeckOnSearch.processOnSearchInline onSearchReq
       case eProc of
         Right (Just onSearchResult) -> do
-          let DOnSearch.OnSearchResult {searchRequest, estimates, quotes, riderConfig} = onSearchResult
-          eQuotes <- withTryCatch "getQuotesInline" $ withTimeAPI "rideSearch" "getQuotesFromInMemory" $ DQuote.getQuotesFromInMemory searchRequest estimates quotes riderConfig
+          let DOnSearch.OnSearchResult {searchRequest, estimates, quotes, riderConfig, fareBreakupsByEntityId} = onSearchResult
+          eQuotes <- withTryCatch "getQuotesInline" $ withTimeAPI "rideSearch" "getQuotesFromInMemory" $ DQuote.getQuotesFromInMemory searchRequest estimates quotes riderConfig fareBreakupsByEntityId
           case eQuotes of
             Right quotesRes -> pure (Just quotesRes)
             Left e -> do
