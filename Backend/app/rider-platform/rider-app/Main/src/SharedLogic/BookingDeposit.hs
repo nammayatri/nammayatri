@@ -145,14 +145,15 @@ depositOrderExpiryMinutesFor bookingCreatedAt now =
 --   only such entries on a rider wallet), floored at zero.
 getAvailableBalance ::
   (CacheFlow m r, EsqDBFlow m r) =>
+  Id DMOC.MerchantOperatingCity -> -- the booking's city: its rider class config applies
   Id DP.Person ->
   m HighPrecMoney
-getAvailableBalance riderId = do
+getAvailableBalance merchantOperatingCityId riderId = do
   mbAcc <- RidePayment.getWalletAccountByOwner RIDER riderId.getId
   case mbAcc of
     Nothing -> pure 0
     Just acc -> do
-      breakdown <- FinanceBalance.getBalanceAmountsWith [] acc []
+      breakdown <- FinanceBalance.getBalanceAmountsWith [] merchantOperatingCityId.getId acc []
       pure breakdown.available
 
 hasCreditForOrder :: (CacheFlow m r, EsqDBFlow m r) => Text -> m Bool
@@ -222,7 +223,7 @@ decideAndSecure_ ::
   m (FeeDecision, HighPrecMoney)
 decideAndSecure_ booking fee = do
   existingHolds <- findHolds booking.id
-  available <- getAvailableBalance booking.riderId
+  available <- getAvailableBalance booking.merchantOperatingCityId booking.riderId
   let shortfall = fee - available
   if not (null existingHolds)
     then pure (FeeSecured, available)
@@ -468,7 +469,7 @@ prepareDepositRefundLedger booking
               -- Only money that entered the wallet may leave through it. An order refunded straight
               -- to source was never credited; refunding it here would spend another order's credit.
               credited <- hasCreditForOrder order.id.getId
-              available <- getAvailableBalance booking.riderId
+              available <- getAvailableBalance booking.merchantOperatingCityId booking.riderId
               if not credited
                 then Nothing <$ logDebug ("Booking deposit order " <> order.id.getId <> " was never credited; nothing to refund from the wallet")
                 else

@@ -220,7 +220,7 @@ findWalletPayoutAmount ctx params = do
   -- The per-day payout cap is enforced by the kernel (finance_account_config
   -- maxTransferOutPerDay, instant transfers only) inside initiateTransferOut; the
   -- cutoff and minimum come from the same class config via the breakdown.
-  pb <- computePayoutableBalance counterparty ctx.driverId.getId
+  pb <- computePayoutableBalance counterparty ctx.mocId.getId ctx.driverId.getId
   let eligibility = pb.eligibility
       payoutableBalance = pb.payoutableBalance
       minimumPayoutAmount = fromMaybe pb.classConfig.minTransferOutAmount params.mbMinimumPayoutOverride

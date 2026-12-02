@@ -322,10 +322,9 @@ getOrCreatePrepaidAccount ::
   Text -> -- Owner ID
   Currency ->
   Text -> -- Merchant ID
-  Text -> -- Merchant operating city ID
   Maybe DVC.VehicleCategory -> -- Sub-ledger scope (Nothing = pooled)
   m (Either FinanceError Account)
-getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId merchantOperatingCityId mbVehicleCategory = do
+getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId mbVehicleCategory = do
   let input =
         AccountInput
           { accountType = RideCredit,
@@ -333,8 +332,7 @@ getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId merchantO
             counterpartyId = Just ownerId,
             subLedger = prepaidSubLedger mbVehicleCategory,
             currency = currency,
-            merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId
+            merchantId = merchantId
           }
   getOrCreateAccount input
 
@@ -342,9 +340,8 @@ getOrCreateSellerAssetAccount ::
   (BeamFlow m r) =>
   Currency ->
   Text ->
-  Text ->
   m (Either FinanceError Account)
-getOrCreateSellerAssetAccount currency merchantId merchantOperatingCityId = do
+getOrCreateSellerAssetAccount currency merchantId = do
   let input =
         AccountInput
           { accountType = Asset,
@@ -352,8 +349,7 @@ getOrCreateSellerAssetAccount currency merchantId merchantOperatingCityId = do
             counterpartyId = Just merchantId,
             subLedger = Nothing,
             currency = currency,
-            merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId
+            merchantId = merchantId
           }
   getOrCreateAccount input
 
@@ -361,9 +357,8 @@ getOrCreateSellerLiabilityAccount ::
   (BeamFlow m r) =>
   Currency ->
   Text ->
-  Text ->
   m (Either FinanceError Account)
-getOrCreateSellerLiabilityAccount currency merchantId merchantOperatingCityId = do
+getOrCreateSellerLiabilityAccount currency merchantId = do
   let input =
         AccountInput
           { accountType = Liability,
@@ -371,8 +366,7 @@ getOrCreateSellerLiabilityAccount currency merchantId merchantOperatingCityId = 
             counterpartyId = Just merchantId,
             subLedger = Nothing,
             currency = currency,
-            merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId
+            merchantId = merchantId
           }
   getOrCreateAccount input
 
@@ -380,9 +374,8 @@ getOrCreateGovernmentLiabilityAccount ::
   (BeamFlow m r) =>
   Currency ->
   Text ->
-  Text ->
   m (Either FinanceError Account)
-getOrCreateGovernmentLiabilityAccount currency merchantId merchantOperatingCityId = do
+getOrCreateGovernmentLiabilityAccount currency merchantId = do
   let input =
         AccountInput
           { accountType = Liability,
@@ -390,8 +383,7 @@ getOrCreateGovernmentLiabilityAccount currency merchantId merchantOperatingCityI
             counterpartyId = Just merchantId,
             subLedger = Nothing,
             currency = currency,
-            merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId
+            merchantId = merchantId
           }
   getOrCreateAccount input
 
@@ -399,9 +391,8 @@ getOrCreateGovtDirectAssetAccount ::
   (BeamFlow m r) =>
   Currency ->
   Text ->
-  Text ->
   m (Either FinanceError Account)
-getOrCreateGovtDirectAssetAccount currency merchantId merchantOperatingCityId = do
+getOrCreateGovtDirectAssetAccount currency merchantId = do
   let input =
         AccountInput
           { accountType = Asset,
@@ -409,8 +400,7 @@ getOrCreateGovtDirectAssetAccount currency merchantId merchantOperatingCityId = 
             counterpartyId = Just merchantId,
             subLedger = Nothing,
             currency = currency,
-            merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId
+            merchantId = merchantId
           }
   getOrCreateAccount input
 
@@ -418,9 +408,8 @@ getOrCreateGovtDirectExpenseAccount ::
   (BeamFlow m r) =>
   Currency ->
   Text ->
-  Text ->
   m (Either FinanceError Account)
-getOrCreateGovtDirectExpenseAccount currency merchantId merchantOperatingCityId = do
+getOrCreateGovtDirectExpenseAccount currency merchantId = do
   let input =
         AccountInput
           { accountType = Expense,
@@ -428,8 +417,7 @@ getOrCreateGovtDirectExpenseAccount currency merchantId merchantOperatingCityId 
             counterpartyId = Just merchantId,
             subLedger = Nothing,
             currency = currency,
-            merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId
+            merchantId = merchantId
           }
   getOrCreateAccount input
 
@@ -437,9 +425,8 @@ getOrCreateSellerRideCreditAccount ::
   (BeamFlow m r) =>
   Currency ->
   Text ->
-  Text ->
   m (Either FinanceError Account)
-getOrCreateSellerRideCreditAccount currency merchantId merchantOperatingCityId = do
+getOrCreateSellerRideCreditAccount currency merchantId = do
   let input =
         AccountInput
           { accountType = RideCredit,
@@ -447,8 +434,7 @@ getOrCreateSellerRideCreditAccount currency merchantId merchantOperatingCityId =
             counterpartyId = Just merchantId,
             subLedger = Nothing,
             currency = currency,
-            merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId
+            merchantId = merchantId
           }
   getOrCreateAccount input
 
@@ -456,9 +442,8 @@ getOrCreateSellerRevenueAccount ::
   (BeamFlow m r) =>
   Currency ->
   Text ->
-  Text ->
   m (Either FinanceError Account)
-getOrCreateSellerRevenueAccount currency merchantId merchantOperatingCityId = do
+getOrCreateSellerRevenueAccount currency merchantId = do
   let input =
         AccountInput
           { accountType = Revenue,
@@ -466,8 +451,7 @@ getOrCreateSellerRevenueAccount currency merchantId merchantOperatingCityId = do
             counterpartyId = Just merchantId,
             subLedger = Nothing,
             currency = currency,
-            merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId
+            merchantId = merchantId
           }
   getOrCreateAccount input
 
@@ -509,8 +493,8 @@ createPrepaidHold ::
   Maybe DVC.VehicleCategory -> -- Sub-ledger scope (Nothing = pooled)
   m (Either FinanceError ())
 createPrepaidHold counterpartyType ownerId amount currency merchantId merchantOperatingCityId referenceId metadata mbVehicleCategory = do
-  mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId merchantOperatingCityId mbVehicleCategory
-  mbSellerRideCredit <- getOrCreateSellerRideCreditAccount currency merchantId merchantOperatingCityId
+  mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId mbVehicleCategory
+  mbSellerRideCredit <- getOrCreateSellerRideCreditAccount currency merchantId
   case (mbOwnerAccount, mbSellerRideCredit) of
     (Right ownerAccount, Right sellerRideCredit) -> do
       mbExistingHold <- findPendingPrepaidHoldByReference ownerAccount.id prepaidRideDebitReferenceType referenceId
@@ -678,13 +662,13 @@ creditPrepaidBalance counterpartyType ownerId creditAmount paidAmount mbTdsRate 
         Just breakdown -> fromMaybe 0 breakdown.cgstAmount + fromMaybe 0 breakdown.sgstAmount + fromMaybe 0 breakdown.igstAmount
         Nothing -> 0
   eInvoiceEnabled <- if isJust mbInvoiceParams then SharedLogic.Finance.EInvoice.isEInvoiceEnabledForCity merchantOperatingCityId else pure False
-  mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId merchantOperatingCityId mbVehicleCategory
-  mbSellerAsset <- getOrCreateSellerAssetAccount currency merchantId merchantOperatingCityId
-  mbSellerLiability <- getOrCreateSellerLiabilityAccount currency merchantId merchantOperatingCityId
-  mbGovernmentLiability <- getOrCreateGovernmentLiabilityAccount currency merchantId merchantOperatingCityId
-  mbSellerRideCredit <- getOrCreateSellerRideCreditAccount currency merchantId merchantOperatingCityId
-  mbGovtDirectAsset <- getOrCreateGovtDirectAssetAccount currency merchantId merchantOperatingCityId
-  mbGovtDirectExpense <- getOrCreateGovtDirectExpenseAccount currency merchantId merchantOperatingCityId
+  mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId mbVehicleCategory
+  mbSellerAsset <- getOrCreateSellerAssetAccount currency merchantId
+  mbSellerLiability <- getOrCreateSellerLiabilityAccount currency merchantId
+  mbGovernmentLiability <- getOrCreateGovernmentLiabilityAccount currency merchantId
+  mbSellerRideCredit <- getOrCreateSellerRideCreditAccount currency merchantId
+  mbGovtDirectAsset <- getOrCreateGovtDirectAssetAccount currency merchantId
+  mbGovtDirectExpense <- getOrCreateGovtDirectExpenseAccount currency merchantId
   case (mbOwnerAccount, mbSellerAsset, mbSellerLiability, mbGovernmentLiability, mbSellerRideCredit, mbGovtDirectAsset, mbGovtDirectExpense) of
     (Right ownerAccount, Right sellerAsset, Right sellerLiability, Right governmentLiability, Right sellerRideCredit, Right govtDirectAsset, Right govtDirectExpense) -> do
       existingPurchaseEntries <- getEntriesByReference subscriptionPurchaseReferenceType referenceId
@@ -906,9 +890,9 @@ debitPrepaidBalance ::
   Maybe DVC.VehicleCategory -> -- Sub-ledger scope (Nothing = pooled)
   m (Either FinanceError HighPrecMoney)
 debitPrepaidBalance counterpartyType ownerId finalFare revenueAmount currency merchantId merchantOperatingCityId referenceId mbMetadata mbVehicleCategory = do
-  mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId merchantOperatingCityId mbVehicleCategory
-  mbSellerLiability <- getOrCreateSellerLiabilityAccount currency merchantId merchantOperatingCityId
-  mbSellerRevenue <- getOrCreateSellerRevenueAccount currency merchantId merchantOperatingCityId
+  mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId mbVehicleCategory
+  mbSellerLiability <- getOrCreateSellerLiabilityAccount currency merchantId
+  mbSellerRevenue <- getOrCreateSellerRevenueAccount currency merchantId
   case (mbOwnerAccount, mbSellerLiability, mbSellerRevenue) of
     (Right ownerAccount, Right _sellerLiability, Right _sellerRevenue) -> do
       holdRes <- settlePrepaidHoldByReference counterpartyType ownerId referenceId finalFare mbVehicleCategory mbMetadata
@@ -945,10 +929,10 @@ debitPrepaidBalanceDirect ::
   Maybe DVC.VehicleCategory -> -- Sub-ledger scope (Nothing = pooled)
   m (Either FinanceError HighPrecMoney)
 debitPrepaidBalanceDirect counterpartyType ownerId debitAmount revenueAmount currency merchantId merchantOperatingCityId referenceId mbMetadata mbVehicleCategory = do
-  mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId merchantOperatingCityId mbVehicleCategory
-  mbSellerRideCredit <- getOrCreateSellerRideCreditAccount currency merchantId merchantOperatingCityId
-  mbSellerLiability <- getOrCreateSellerLiabilityAccount currency merchantId merchantOperatingCityId
-  mbSellerRevenue <- getOrCreateSellerRevenueAccount currency merchantId merchantOperatingCityId
+  mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId mbVehicleCategory
+  mbSellerRideCredit <- getOrCreateSellerRideCreditAccount currency merchantId
+  mbSellerLiability <- getOrCreateSellerLiabilityAccount currency merchantId
+  mbSellerRevenue <- getOrCreateSellerRevenueAccount currency merchantId
   case (mbOwnerAccount, mbSellerRideCredit, mbSellerLiability, mbSellerRevenue) of
     (Right ownerAccount, Right sellerRideCredit, Right _sellerLiability, Right _sellerRevenue) -> do
       existing <- getEntriesByReference prepaidCancellationDebitReferenceType referenceId
@@ -1208,10 +1192,10 @@ handleSubscriptionExpiry stalePurchase = do
               then (expiredCredits / totalPlanCredit) * purchase.planFee
               else 0
 
-      mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId merchantOperatingCityId prepaidScope
-      mbSellerLiability <- getOrCreateSellerLiabilityAccount currency merchantId merchantOperatingCityId
-      mbSellerRevenue <- getOrCreateSellerRevenueAccount currency merchantId merchantOperatingCityId
-      mbSellerRideCredit <- getOrCreateSellerRideCreditAccount currency merchantId merchantOperatingCityId
+      mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId prepaidScope
+      mbSellerLiability <- getOrCreateSellerLiabilityAccount currency merchantId
+      mbSellerRevenue <- getOrCreateSellerRevenueAccount currency merchantId
+      mbSellerRideCredit <- getOrCreateSellerRideCreditAccount currency merchantId
 
       case (mbOwnerAccount, mbSellerLiability, mbSellerRevenue, mbSellerRideCredit) of
         (Right ownerAccount, Right _sellerLiability, Right _sellerRevenue, Right sellerRideCredit) -> do
