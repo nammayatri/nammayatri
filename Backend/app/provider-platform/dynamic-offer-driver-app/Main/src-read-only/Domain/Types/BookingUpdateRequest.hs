@@ -18,6 +18,7 @@ import qualified Tools.Beam.UtilsTH
 data BookingUpdateRequest = BookingUpdateRequest
   { bapBookingUpdateRequestId :: Kernel.Prelude.Text,
     bookingId :: Kernel.Types.Id.Id Domain.Types.Booking.Booking,
+    changeType :: Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestChangeType,
     createdAt :: Kernel.Prelude.UTCTime,
     currentPointLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     currentPointLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -48,7 +49,21 @@ data BookingUpdateRequest = BookingUpdateRequest
   }
   deriving (Generic, Show)
 
-data BookingUpdateRequestStatus = SOFT | DRIVER_ACCEPTED | DRIVER_REJECTED | USER_CONFIRMED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data BookingUpdateRequestChangeType
+  = DESTINATION
+  | STOPS
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+data BookingUpdateRequestStatus
+  = SOFT
+  | DRIVER_ACCEPTED
+  | DRIVER_REJECTED
+  | USER_CONFIRMED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''BookingUpdateRequestChangeType)
+
+$(mkHttpInstancesForEnum ''BookingUpdateRequestChangeType)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''BookingUpdateRequestStatus)
 

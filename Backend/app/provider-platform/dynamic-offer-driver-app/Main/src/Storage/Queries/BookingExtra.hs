@@ -209,6 +209,17 @@ updateStopArrival bookingId = do
     ]
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
+-- | Stops are read only when hasStops is set (Transformers.Booking.getStops), so a stop change on a booking
+-- made without stops sets it.
+updateHasStops :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Maybe Bool -> m ()
+updateHasStops bookingId hasStops = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.hasStops hasStops,
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
 updateRentalStops :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Maybe Text -> m ()
 updateRentalStops bookingId nextStopLocationId = do
   now <- getCurrentTime

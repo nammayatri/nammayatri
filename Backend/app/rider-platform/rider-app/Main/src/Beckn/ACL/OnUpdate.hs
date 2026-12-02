@@ -19,6 +19,7 @@ where
 
 import qualified Beckn.ACL.Common as Common
 import qualified Beckn.OnDemand.Utils.Common as Utils
+import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.Tags as Tag
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
@@ -29,6 +30,7 @@ import qualified Data.Text as T
 import qualified Domain.Action.Beckn.OnUpdate as DOnUpdate
 import Domain.Types.LocationAddress (LocationAddress (..))
 import EulerHS.Prelude hiding (state)
+import qualified Kernel.External.Maps as Maps
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Beckn.DecimalValue as DecimalValue
 import Kernel.Types.Id
@@ -245,23 +247,24 @@ parseStopsUpdatedEvent order = do
           stopsVersion,
           stops
         }
-  where
-    mkOneLineAddress location =
-      LocationAddress
-        { street = Nothing,
-          door = Nothing,
-          city = location.locationCity >>= (.cityName),
-          state = location.locationState >>= (.stateName),
-          country = location.locationCountry >>= (.countryName),
-          building = Nothing,
-          areaCode = location.locationAreaCode,
-          area = location.locationAddress,
-          ward = Nothing,
-          placeId = Nothing,
-          instructions = Nothing,
-          title = Nothing,
-          extras = Nothing
-        }
+
+mkOneLineAddress :: Spec.Location -> LocationAddress
+mkOneLineAddress location =
+  LocationAddress
+    { street = Nothing,
+      door = Nothing,
+      city = location.locationCity >>= (.cityName),
+      state = location.locationState >>= (.stateName),
+      country = location.locationCountry >>= (.countryName),
+      building = Nothing,
+      areaCode = location.locationAreaCode,
+      area = location.locationAddress,
+      ward = Nothing,
+      placeId = Nothing,
+      instructions = Nothing,
+      title = Nothing,
+      extras = Nothing
+    }
 
 parseEditDestinationSoftUpdate :: (MonadFlow m, CacheFlow m r) => Text -> Spec.Order -> Text -> m DOnUpdate.OnUpdateReq
 parseEditDestinationSoftUpdate transactionId order messageId = do
@@ -274,6 +277,9 @@ parseEditDestinationSoftUpdate transactionId order messageId = do
   fare :: DecimalValue.DecimalValue <- order.orderQuote >>= (.quotationPrice) >>= (.priceValue) >>= DecimalValue.valueFromString & fromMaybeM (InvalidRequest "quote.price.value is not present in Soft Update Event.")
   currency :: Currency <- order.orderQuote >>= (.quotationPrice) >>= (.priceCurrency) >>= (readMaybe . T.unpack) & fromMaybeM (InvalidRequest "quote.price.currency is not present in Soft Update Event.")
   let fareBreakups = mapMaybe Common.mkDFareBreakup fareBreakups'
+  now <- getCurrentTime
+  -- The BPP's deadline for confirming and answering this request; older BPPs leave quote.ttl out.
+  let validTill = Utils.addDurationToUTCTime now <$> (order.orderQuote >>= (.quotationTtl) >>= Utils.parseISO8601Duration)
   return $
     DOnUpdate.OUEditDestSoftUpdateReq $
       DOnUpdate.EditDestSoftUpdateReq
@@ -288,11 +294,25 @@ parseEditDestinationSoftUpdate transactionId order messageId = do
 parseEditDestinationConfirmUpdate :: (MonadFlow m, CacheFlow m r) => Text -> Spec.Order -> Text -> m DOnUpdate.OnUpdateReq
 parseEditDestinationConfirmUpdate transactionId order messageId = do
   bppBookingId <- Id <$> (order.orderId & fromMaybeM (InvalidRequest "order_id is not present in Confirm Update Event."))
+  -- The booking's stops after the change, as the BPP applied them. Only a stop change reads them, and it fails
+  -- on a stop it can't read (the domain handler); a destination edit never does, so its callback can't fail here.
+  let fulfillmentStops = fromMaybe [] (order.orderFulfillments >>= listToMaybe >>= (.fulfillmentStops))
+      isIntermediate stop = stop.stopType == Just (show Enums.INTERMEDIATE_STOP)
+      stopOrder stop = stop.stopId >>= readMaybe :: Maybe Int
+      confirmedStops = forM (zip (sortOn stopOrder (filter isIntermediate fulfillmentStops)) [1 ..]) $ \(stop, order') -> do
+        location <- maybeToRight "stop location is not present in Confirm Update Event." stop.stopLocation
+        gpsText <- maybeToRight "stop gps is not present in Confirm Update Event." location.locationGps
+        gps <- maybeToRight ("Unable to parse stop gps: " <> gpsText) (readLatLong gpsText)
+        pure DOnUpdate.UpdatedStop {order = order', gps, address = mkOneLineAddress location, reachedAt = Nothing}
+      readLatLong gpsText = case T.splitOn "," gpsText of
+        [latText, lonText] -> Maps.LatLong <$> readMaybe (T.unpack (T.strip latText)) <*> readMaybe (T.unpack (T.strip lonText))
+        _ -> Nothing
   return $
     DOnUpdate.OUEditDestConfirmUpdateReq $
       DOnUpdate.EditDestConfirmUpdateReq
         { bppBookingId,
           bookingUpdateRequestId = Id messageId,
+          confirmedStops,
           transactionId,
           ..
         }

@@ -50,3 +50,8 @@ ALTER TABLE atlas_driver_offer_bpp.booking_update_request ADD COLUMN discount_am
 
 ALTER TABLE atlas_driver_offer_bpp.booking_update_request ADD COLUMN estimated_static_duration integer ;
 ALTER TABLE atlas_driver_offer_bpp.booking_update_request ADD COLUMN estimated_duration integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.booking_update_request ADD COLUMN change_type text ;

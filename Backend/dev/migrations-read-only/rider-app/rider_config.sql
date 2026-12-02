@@ -1031,3 +1031,5 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN flow_status_cancellation_info_wind
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN parking_config json ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN max_stops_on_one_way_ride integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN enable_one_way_stop_edits boolean ;

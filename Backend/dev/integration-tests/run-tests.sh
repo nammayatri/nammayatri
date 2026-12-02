@@ -91,6 +91,22 @@ CAB_CITIES=("NY_Bangalore" "YS_Kolkata" "NY_Chennai" "BT_Delhi")
 
 # ── Utilities ──
 
+# Local FCM: the synced service accounts can't mint a Google token, so pushes never left the apps and
+# never reached the mock FCM (mock-server /fcm). The FCM client reads a cached token from Redis before it
+# touches the service account, so cache a long-lived mock token under every configured fcmTokenKeyPrefix
+# (driver: transporter_config, rider: merchant_service_config). Pushes then go to fcmUrl, i.e. the mock.
+seed_mock_fcm_tokens() {
+    local token='{"access_token":"mock-google-oauth-token","expires_in":4102444800,"token_type":"Bearer"}'
+    local q="psql -h $DB_HOST -p $DB_PORT -U $DB_USER_SUPER -d $DB_NAME -At -c"
+    local pre
+    for pre in $($q "select distinct fcm_token_key_prefix from atlas_driver_offer_bpp.transporter_config where fcm_token_key_prefix is not null" 2>/dev/null); do
+        redis-cli -c -p 30001 SET "dynamic-offer-driver-app:${pre}:mobility:fcm_token" "$token" > /dev/null 2>&1 || true
+    done
+    for pre in $($q "select distinct config_json::jsonb->>'fcmTokenKeyPrefix' from atlas_app.merchant_service_config where service_name ilike '%fcm%'" 2>/dev/null); do
+        redis-cli -c -p 30001 SET "app-backend:${pre}:mobility:fcm_token" "$token" > /dev/null 2>&1 || true
+    done
+}
+
 flush_redis() {
     redis-cli -p 6379 FLUSHALL > /dev/null 2>&1 || true
     for port in 30001 30002 30003 30004 30005 30006; do
@@ -102,6 +118,7 @@ flush_redis() {
     redis-cli -p 30001 -c XGROUP CREATE Available_Jobs_Rider myGroup_Rider 0 MKSTREAM > /dev/null 2>&1 || true
     redis-cli -p 30001 -c XGROUP CREATE Available_Chakras myGroup_Chakras 0 MKSTREAM > /dev/null 2>&1 || true
     redis-cli -p 30001 -c XGROUP CREATE "ab:n_c:Available_Jobs_Rider" myGroup_Rider 0 MKSTREAM > /dev/null 2>&1 || true
+    seed_mock_fcm_tokens
 }
 
 check_stuck_entities() {
@@ -455,6 +472,7 @@ run_rides() {
         echo "No ride collections found at $ride_dir"
         exit 1
     fi
+    seed_mock_fcm_tokens
 
     check_stuck_entities
 

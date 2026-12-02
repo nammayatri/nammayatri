@@ -2,12 +2,14 @@ imports:
   Text: Data.Text
   Maybe: Data.Maybe
   BookingUpdateRequest: Domain.Types.BookingUpdateRequest
+  LocationAPIEntity: Domain.Types.Location
 
 
 module: EditLocation
 types:
   EditLocationResultAPIResp:
     bookingUpdateRequestDetails : BookingUpdateRequest
+    stops : Maybe [LocationAPIEntity]
 
 apis:
   - GET:

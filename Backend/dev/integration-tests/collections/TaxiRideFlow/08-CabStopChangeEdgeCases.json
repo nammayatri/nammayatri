@@ -1,0 +1,4762 @@
+{
+  "info": {
+    "name": "NY Taxi Stop Change Edge Cases (One-Way)",
+    "description": "End-to-end taxi/sedan ride: search -> assign -> start -> end",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_id": "8a3c2e71-17992-4e0b-a1d4-3c5f0e9b7d21"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "exec": [
+          "// Auto-skip mock-server requests when envType is not Local.",
+          "// Set envType=Local in Local env files; omit / set to 'Master' otherwise.",
+          "(function () {",
+          "  var envType = pm.environment.get('envType') || 'Local';",
+          "  if (envType === 'Local') return;",
+          "  var raw = (pm.request && pm.request.url && pm.request.url.toString()) || '';",
+          "  if (raw.indexOf('mockServerUrl') !== -1 || raw.indexOf('mock_fcm_url') !== -1) {",
+          "    console.log('[skip] mock-only request on envType=' + envType + ': ' + (pm.info && pm.info.requestName));",
+          "    if (pm.execution && typeof pm.execution.skipRequest === 'function') {",
+          "      pm.execution.skipRequest();",
+          "    }",
+          "  }",
+          "})();",
+          "",
+          "// Generate random values ONCE per collection run",
+          "if (!pm.collectionVariables.get(\"_test_driver_number\")) {",
+          "    var dNum = \"9\" + Math.floor(100000000 + Math.random() * 899999999);",
+          "    var rNum = \"8\" + Math.floor(100000000 + Math.random() * 899999999);",
+          "    var regNo = \"KA\" + String(Math.floor(10 + Math.random() * 89)) + String.fromCharCode(65 + Math.floor(Math.random() * 26)) + String.fromCharCode(65 + Math.floor(Math.random() * 26)) + String(Math.floor(1000 + Math.random() * 8999));",
+          "    pm.collectionVariables.set(\"_test_driver_number\", dNum);",
+          "    pm.collectionVariables.set(\"_test_rider_number\", rNum);",
+          "    pm.collectionVariables.set(\"_test_reg_no\", regNo);",
+          "    pm.collectionVariables.set(\"_test_driver_device_token\", \"stop-edge-\" + dNum);",
+          "    console.log(\"Test driver:\", dNum, \"rider:\", rNum, \"reg:\", regNo);",
+          "}"
+        ],
+        "type": "text/javascript"
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "_test_driver_number",
+      "value": ""
+    },
+    {
+      "key": "_test_rider_number",
+      "value": ""
+    },
+    {
+      "key": "_test_reg_no",
+      "value": ""
+    },
+    {
+      "key": "_test_driver_device_token",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Driver Auth",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('driver_authId', d.authId);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"mobileNumber\": \"{{_test_driver_number}}\",\n    \"mobileCountryCode\": \"+91\",\n    \"merchantId\": \"{{driver_merchant_id}}\",\n    \"merchantOperatingCity\": \"{{city}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "auth"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('driver_token', d.token);",
+              "pm.environment.set('driver_id', d.person.id);",
+              "console.log('Driver ID:', d.person.id);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"otp\": \"{{login_otp}}\",\n    \"deviceToken\": \"{{_test_driver_device_token}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth/{{driver_authId}}/verify",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "auth",
+            "{{driver_authId}}",
+            "verify"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Add Vehicle (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Vehicle added', function () { pm.response.to.have.status(200); });",
+              "console.log('AddVehicle:', pm.response.text());"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"registrationNo\": \"{{_test_reg_no}}\", \"vehicleClass\": \"{{vehicle_class}}\", \"colour\": \"White\", \"model\": \"{{vehicle_model}}\", \"make\": \"{{vehicle_make}}\", \"vehicleCategory\": \"{{vehicle_category}}\", \"variant\": \"{{vehicle_variant}}\", \"category\": \"{{vehicle_category}}\"}"
+        },
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/addVehicle",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "driver",
+            "{{driver_id}}",
+            "addVehicle"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Enable Driver (Dashboard)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Driver enabled', function () { pm.response.to.have.status(200); });",
+              "console.log('Enable:', pm.response.text());"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": ""
+        },
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/enable",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "driver",
+            "{{driver_id}}",
+            "enable"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Subscribe Plan",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Plan subscribed', function () { pm.expect(pm.response.code).to.be.oneOf([200, 500]); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": ""
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/plan/{{car_plan_id}}/subscribe?serviceName=%22YATRI_SUBSCRIPTION%22",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "plan",
+            "{{car_plan_id}}",
+            "subscribe"
+          ],
+          "query": [
+            {
+              "key": "serviceName",
+              "value": "%22YATRI_SUBSCRIPTION%22"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Set Location",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.globals.set('current_time', new Date().toISOString().replace(/\\.\\d{3}/, ''));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          },
+          {
+            "key": "vt",
+            "value": "SEDAN"
+          },
+          {
+            "key": "dm",
+            "value": "ONLINE"
+          },
+          {
+            "key": "mId",
+            "value": "{{driver_merchant_id}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "[\n    {\n        \"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}},\n        \"ts\": \"{{current_time}}\"\n    }\n]"
+        },
+        "url": {
+          "raw": "{{baseUrl_lts}}/driver/location",
+          "host": [
+            "{{baseUrl_lts}}"
+          ],
+          "path": [
+            "driver",
+            "location"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Set Online",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": ""
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/setActivity?active=true&mode=%22ONLINE%22",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "setActivity"
+          ],
+          "query": [
+            {
+              "key": "active",
+              "value": "true"
+            },
+            {
+              "key": "mode",
+              "value": "%22ONLINE%22"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Rider Auth",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('rider_authId', d.authId);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"mobileNumber\": \"{{_test_rider_number}}\",\n    \"mobileCountryCode\": \"+91\",\n    \"merchantId\": \"NAMMA_YATRI\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl_app}}/auth",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "auth"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Rider OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('rider_token', d.token);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"otp\": \"{{login_otp}}\",\n    \"deviceToken\": \"test-rider\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl_app}}/auth/{{rider_authId}}/verify",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "auth",
+            "{{rider_authId}}",
+            "verify"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Location Update",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.globals.set('current_time', new Date().toISOString().replace(/\\.\\d{3}/, ''));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          },
+          {
+            "key": "vt",
+            "value": "SEDAN"
+          },
+          {
+            "key": "dm",
+            "value": "ONLINE"
+          },
+          {
+            "key": "mId",
+            "value": "{{driver_merchant_id}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "[\n    {\n        \"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}},\n        \"ts\": \"{{current_time}}\"\n    }\n]"
+        },
+        "url": {
+          "raw": "{{baseUrl_lts}}/driver/location",
+          "host": [
+            "{{baseUrl_lts}}"
+          ],
+          "path": [
+            "driver",
+            "location"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Ride Search",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "setTimeout(function(){}, 2000);"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "pm.environment.set('searchId', d.searchId);",
+              "console.log('Search ID:', d.searchId);",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "// Wait for async beckn search processing across services\nconst _delay = 5000; const _start = Date.now(); while (Date.now() - _start < _delay) {}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fareProductType\": \"ONE_WAY\", \"contents\": {\"origin\": {\"address\": {\"area\": \"Test Origin\", \"areaCode\": \"000000\", \"city\": \"{{city}}\", \"country\": \"India\", \"state\": \"{{state}}\"}, \"gps\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}}, \"destination\": {\"address\": {\"area\": \"Test Destination\", \"areaCode\": \"000000\", \"city\": \"{{city}}\", \"country\": \"India\", \"state\": \"{{state}}\"}, \"gps\": {\"lat\": {{dest_lat}}, \"lon\": {{dest_lon}}}}}}"
+        },
+        "url": {
+          "raw": "{{baseUrl_app}}/rideSearch",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideSearch"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Search Results",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "setTimeout(function(){}, 5000);"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "if (d.estimates && d.estimates.length > 0) {",
+              "    var est = d.estimates.find(e => e.vehicleServiceTierType === 'TAXI')",
+              "           || d.estimates.find(e => e.vehicleServiceTierType === 'ECO')",
+              "           || d.estimates.find(e => e.vehicleServiceTierType === 'COMFY')",
+              "           || d.estimates[0];",
+              "    pm.environment.set('estimateId', est.id);",
+              "    console.log('Estimate:', est.id, est.vehicleServiceTierType, est.estimatedFare);",
+              "}",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Has estimates', function () { pm.expect(d, 'response body').to.be.an('object'); pm.expect(d.estimates, 'estimates field').to.be.an('array'); pm.expect(d.estimates.length, 'estimate count').to.be.above(0); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideSearch/{{searchId}}/results",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideSearch",
+            "{{searchId}}",
+            "results"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Select Estimate (Auto Assign)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "// Wait for async select processing before next step\nconst _sel_delay = 8000; const _sel_start = Date.now(); while (Date.now() - _sel_start < _sel_delay) {}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"autoAssignEnabled\": true, \"autoAssignEnabledV2\": true}"
+        },
+        "url": {
+          "raw": "{{baseUrl_app}}/estimate/{{estimateId}}/select2",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "estimate",
+            "{{estimateId}}",
+            "select2"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Nearby Ride Requests (Driver)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "// Wait briefly before checking nearby requests",
+              "const start = Date.now();",
+              "while (Date.now() - start < 1000) { /* busy wait */ }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "if (d.searchRequestsForDriver && d.searchRequestsForDriver.length > 0) {",
+              "    // Pick the newest search (latest startTime): a request from an earlier, cancelled test can still be listed first.",
+              "    var req = d.searchRequestsForDriver.reduce(function (a, b) { return new Date(b.startTime) > new Date(a.startTime) ? b : a; });",
+              "    pm.environment.set('searchTryId', req.searchTryId);",
+              "    console.log('Got search request, searchTryId:', req.searchTryId, 'baseFare:', req.baseFare, 'variant:', req.requestedVehicleVariant);",
+              "} else {",
+              "    console.log('WARNING: No nearby ride requests found for driver. Response:', JSON.stringify(d));",
+              "}",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Has search requests', function () {",
+              "    pm.expect(d.searchRequestsForDriver).to.be.an('array').that.is.not.empty;",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/nearbyRideRequest",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "nearbyRideRequest"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Accept Ride",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "console.log('Driver accepted ride!');"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"searchTryId\": \"{{searchTryId}}\", \"offeredFare\": null, \"response\": \"Accept\"}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/searchRequest/quote/respond",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "searchRequest",
+            "quote",
+            "respond"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Booking (Rider)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "// Wait for booking to be created after driver acceptance",
+              "const delay = pm.environment.get('booking_wait_ms') || 5000;",
+              "const start = Date.now();",
+              "while (Date.now() - start < delay) { /* busy wait */ }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "if (d.list && d.list.length > 0) {",
+              "    var booking = d.list[0];",
+              "    pm.environment.set('customer_bookingId', booking.id);",
+              "    var otp = booking.rideOtp;",
+              "    if (!otp && booking.rideList && booking.rideList.length > 0) {",
+              "        otp = booking.rideList[0].rideOtp;",
+              "    }",
+              "    pm.environment.set('ride_otp', otp);",
+              "    console.log('Booking:', booking.id, 'OTP:', otp, 'Status:', booking.status);",
+              "}",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Ride (Driver)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var d = pm.response.json();",
+              "if (d.list && d.list.length > 0) {",
+              "    pm.environment.set('driver_ride_id', d.list[0].id);",
+              "    console.log('Ride:', d.list[0].id, 'Status:', d.list[0].status);",
+              "}",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/ride/list?limit=1&isActive=true",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "ride",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "isActive",
+              "value": "true"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Edit Stop With No Stops (Rejected)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Points along origin -> destination, plus one outside the city and a second destination.",
+              "var oLat = Number(pm.environment.get('origin_lat')), oLon = Number(pm.environment.get('origin_lon'));",
+              "var dLat = Number(pm.environment.get('dest_lat')), dLon = Number(pm.environment.get('dest_lon'));",
+              "function at(f, k) { pm.environment.set('_' + k + '_lat', (oLat + (dLat - oLat) * f).toFixed(6)); pm.environment.set('_' + k + '_lon', (oLon + (dLon - oLon) * f).toFixed(6)); }",
+              "at(0.4, 'stop1'); at(0.7, 'stop2'); at(0.85, 'stop3');",
+              "pm.environment.set('_dest2_lat', (dLat + 0.005).toFixed(6)); pm.environment.set('_dest2_lon', dLon.toFixed(6));",
+              "pm.environment.set('_far_lat', '13.0827'); pm.environment.set('_far_lon', '80.2707'); // Chennai",
+              "pm.environment.set('_seen_driver_bur_ids', '[]');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Edit Stop With No Stops (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Message mentions: no stop left to change', function () { pm.expect(String(d.errorMessage || '')).to.include(\"no stop left to change\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/editStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "editStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop1_lat}},\n    \"lon\": {{_stop1_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 1\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Update Stops With An Empty Item (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Update Stops With An Empty Item (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Message mentions: needs a locationId', function () { pm.expect(String(d.errorMessage || '')).to.include(\"needs a locationId\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/updateStops",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "updateStops"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"stopsVersion\": null,\n  \"stops\": [\n    {}\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "Add Stop Outside The City (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Add Stop Outside The City (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Message mentions: Outside city', function () { pm.expect(String(d.errorMessage || '')).to.include(\"Outside city\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/addStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "addStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_far_lat}},\n    \"lon\": {{_far_lon}}\n  },\n  \"address\": {\n    \"area\": \"Far Stop\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Add Stop 1 (Will Be Ignored)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Response keeps result Success', function () { pm.expect(d.result).to.eql('Success'); });",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_ignored', d.bookingUpdateRequestId);",
+              "console.log('Add Stop 1 (Will Be Ignored): bookingUpdateRequestId', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/addStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "addStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop1_lat}},\n    \"lon\": {{_stop1_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 1\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview (Ignored Change)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_p1') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.estimatedFare != null || d.bookingUpdateRequestDetails.errorObj)) && n < 15) {",
+              "  pm.collectionVariables.set('_p1', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_p1', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('Preview:', JSON.stringify({fare: bur.estimatedFare, old: bur.oldEstimatedFare, dist: bur.estimatedDistance, validTill: bur.validTill, err: bur.errorObj, stops: (d.stops || []).length}));",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('BPP priced the change (no error)', function () { pm.expect(bur.errorObj, JSON.stringify(bur.errorObj)).to.not.be.ok; pm.expect(bur.estimatedFare).to.be.a('number'); });",
+              "pm.test('Request is a stop change', function () { pm.expect(bur.changeType).to.eql('STOPS'); });",
+              "pm.test('validTill came from quote.ttl', function () { pm.expect(bur.validTill).to.be.a('string'); });",
+              "pm.test('Preview lists 1 stop(s)', function () { pm.expect((d.stops || []).length).to.eql(1); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_ignored}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_ignored}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Confirm (Ignored Change)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/result/{{bur_ignored}}/confirm",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{bur_ignored}}",
+            "confirm"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Read Overlay (Ignored Change)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_o1') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : [];",
+              "var found = (function () { var seen = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); var all = Array.isArray(d) ? d : []; for (var i = all.length - 1; i >= 0; i--) { var s = JSON.stringify(all[i]); if (s.indexOf('STOPS') === -1) continue; var m = s.match(/bookingUpdateRequestId\\\\*\"\\s*:\\s*\\\\*\"([0-9a-f-]{36})/); if (m && seen.indexOf(m[1]) === -1) { pm.environment.set('_overlay_raw', s); return m[1]; } } return null; })();",
+              "if (!found && n < 15) { pm.collectionVariables.set('_o1', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_o1', 0);",
+              "pm.test('Driver got the stop-change overlay (mock FCM)', function () { pm.expect(found, 'no DRIVER_NOTIFY_LOCATION_UPDATE with changeType STOPS for this driver').to.be.a('string'); });",
+              "pm.environment.set('driver_bur_id', found);",
+              "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
+              "var raw = pm.environment.get('_overlay_raw') || '';",
+              "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "console.log('Driver bookingUpdateRequestId:', found);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{mockServerUrl}}/fcm/read/{{_test_driver_device_token}}",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "fcm",
+            "read",
+            "{{_test_driver_device_token}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Add Stop While Waiting For Driver (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Add Stop While Waiting For Driver (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Message mentions: waiting for the driver', function () { pm.expect(String(d.errorMessage || '')).to.include(\"waiting for the driver\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/addStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "addStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop2_lat}},\n    \"lon\": {{_stop2_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 2\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Ignores Stop Change",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/edit/result/{{driver_bur_id}}",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{driver_bur_id}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"IGNORED\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Verify Driver Answer Saved (Unanswered)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_s1') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && d.bookingUpdateRequestDetails.bppStatus) && n < 15) {",
+              "  pm.collectionVariables.set('_s1', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_s1', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "var expected = 'DRIVER_UNANSWERED';",
+              "console.log('bppStatus:', bur.bppStatus, 'expected:', expected, 'errorObj:', JSON.stringify(bur.errorObj));",
+              "pm.test('bppStatus saved on the request (no push needed)', function () { pm.expect(bur.bppStatus).to.eql(expected); });",
+              "if (expected !== 'DRIVER_ACCEPTED') { pm.test('Rejection message saved on the request', function () { pm.expect(bur.errorObj).to.be.ok; }); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_ignored}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_ignored}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify No Stops After Ignore",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var d = pm.response.json();",
+              "var b = (d.list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "var stops = details.stops || [];",
+              "var areas = stops.map(function (s) { return (s.area || (s.address && s.address.area) || ''); });",
+              "var n = Number(pm.collectionVariables.get('_b1') || 0);",
+              "if (JSON.stringify(areas) !== JSON.stringify([]) && n < 10) { pm.collectionVariables.set('_b1', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_b1', 0);",
+              "console.log('Booking stops:', JSON.stringify(areas), 'toLocation:', JSON.stringify(details.toLocation && {lat: details.toLocation.lat, lon: details.toLocation.lon}));",
+              "pm.test('Booking stops are ' + JSON.stringify([]), function () { pm.expect(areas).to.eql([]); });",
+              "pm.test('Drop is unchanged', function () { pm.expect(details.toLocation.lat).to.be.closeTo(Number(pm.environment.get('dest_lat')), 1e-6); pm.expect(details.toLocation.lon).to.be.closeTo(Number(pm.environment.get('dest_lon')), 1e-6); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Add Stop 1 (Will Expire)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Response keeps result Success', function () { pm.expect(d.result).to.eql('Success'); });",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_expired', d.bookingUpdateRequestId);",
+              "console.log('Add Stop 1 (Will Expire): bookingUpdateRequestId', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/addStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "addStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop1_lat}},\n    \"lon\": {{_stop1_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 1\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview (Expiring Change)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_p2') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.estimatedFare != null || d.bookingUpdateRequestDetails.errorObj)) && n < 15) {",
+              "  pm.collectionVariables.set('_p2', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_p2', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('Preview:', JSON.stringify({fare: bur.estimatedFare, old: bur.oldEstimatedFare, dist: bur.estimatedDistance, validTill: bur.validTill, err: bur.errorObj, stops: (d.stops || []).length}));",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('BPP priced the change (no error)', function () { pm.expect(bur.errorObj, JSON.stringify(bur.errorObj)).to.not.be.ok; pm.expect(bur.estimatedFare).to.be.a('number'); });",
+              "pm.test('Request is a stop change', function () { pm.expect(bur.changeType).to.eql('STOPS'); });",
+              "pm.test('validTill came from quote.ttl', function () { pm.expect(bur.validTill).to.be.a('string'); });",
+              "pm.test('Preview lists 1 stop(s)', function () { pm.expect((d.stops || []).length).to.eql(1); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_expired}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_expired}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Wait Past validTill",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "// Waits out the request's validTill (editLocTimeThreshold, 120s in Bangalore) before the rider confirms.",
+              "busyWait(Number(pm.environment.get('stop_change_expiry_wait_ms') || 125000));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var bur = pm.response.json().bookingUpdateRequestDetails || {};",
+              "pm.test('validTill has passed', function () { pm.expect(new Date(bur.validTill).getTime()).to.be.below(Date.now()); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_expired}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_expired}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Confirm After validTill",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/result/{{bur_expired}}/confirm",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{bur_expired}}",
+            "confirm"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify Expired Change Not Applied",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "busyWait(5000); // give the BPP time to (not) answer"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var bur = pm.response.json().bookingUpdateRequestDetails || {};",
+              "console.log('after late confirm:', JSON.stringify({status: bur.status, bppStatus: bur.bppStatus, validTill: bur.validTill}));",
+              "pm.test('Rider confirmed it', function () { pm.expect(bur.status).to.eql('CONFIRM'); });",
+              "pm.test('BPP never answered (expired)', function () { pm.expect(bur.bppStatus == null).to.eql(true); });",
+              "pm.test('App can tell it expired from validTill', function () { pm.expect(new Date(bur.validTill).getTime()).to.be.below(Date.now()); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_expired}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_expired}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify No Stops After Expiry",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var d = pm.response.json();",
+              "var b = (d.list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "var stops = details.stops || [];",
+              "var areas = stops.map(function (s) { return (s.area || (s.address && s.address.area) || ''); });",
+              "var n = Number(pm.collectionVariables.get('_b2') || 0);",
+              "if (JSON.stringify(areas) !== JSON.stringify([]) && n < 10) { pm.collectionVariables.set('_b2', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_b2', 0);",
+              "console.log('Booking stops:', JSON.stringify(areas), 'toLocation:', JSON.stringify(details.toLocation && {lat: details.toLocation.lat, lon: details.toLocation.lon}));",
+              "pm.test('Booking stops are ' + JSON.stringify([]), function () { pm.expect(areas).to.eql([]); });",
+              "pm.test('Drop is unchanged', function () { pm.expect(details.toLocation.lat).to.be.closeTo(Number(pm.environment.get('dest_lat')), 1e-6); pm.expect(details.toLocation.lon).to.be.closeTo(Number(pm.environment.get('dest_lon')), 1e-6); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Add Stop 1",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Response keeps result Success', function () { pm.expect(d.result).to.eql('Success'); });",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_s1', d.bookingUpdateRequestId);",
+              "console.log('Add Stop 1: bookingUpdateRequestId', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/addStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "addStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop1_lat}},\n    \"lon\": {{_stop1_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 1\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview (Stop 1)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_p3') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.estimatedFare != null || d.bookingUpdateRequestDetails.errorObj)) && n < 15) {",
+              "  pm.collectionVariables.set('_p3', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_p3', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('Preview:', JSON.stringify({fare: bur.estimatedFare, old: bur.oldEstimatedFare, dist: bur.estimatedDistance, validTill: bur.validTill, err: bur.errorObj, stops: (d.stops || []).length}));",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('BPP priced the change (no error)', function () { pm.expect(bur.errorObj, JSON.stringify(bur.errorObj)).to.not.be.ok; pm.expect(bur.estimatedFare).to.be.a('number'); });",
+              "pm.test('Request is a stop change', function () { pm.expect(bur.changeType).to.eql('STOPS'); });",
+              "pm.test('validTill came from quote.ttl', function () { pm.expect(bur.validTill).to.be.a('string'); });",
+              "pm.test('Preview lists 1 stop(s)', function () { pm.expect((d.stops || []).length).to.eql(1); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_s1}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_s1}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Confirm (Stop 1)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/result/{{bur_s1}}/confirm",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{bur_s1}}",
+            "confirm"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Read Overlay (Stop 1)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_o3') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : [];",
+              "var found = (function () { var seen = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); var all = Array.isArray(d) ? d : []; for (var i = all.length - 1; i >= 0; i--) { var s = JSON.stringify(all[i]); if (s.indexOf('STOPS') === -1) continue; var m = s.match(/bookingUpdateRequestId\\\\*\"\\s*:\\s*\\\\*\"([0-9a-f-]{36})/); if (m && seen.indexOf(m[1]) === -1) { pm.environment.set('_overlay_raw', s); return m[1]; } } return null; })();",
+              "if (!found && n < 15) { pm.collectionVariables.set('_o3', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_o3', 0);",
+              "pm.test('Driver got the stop-change overlay (mock FCM)', function () { pm.expect(found, 'no DRIVER_NOTIFY_LOCATION_UPDATE with changeType STOPS for this driver').to.be.a('string'); });",
+              "pm.environment.set('driver_bur_id', found);",
+              "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
+              "var raw = pm.environment.get('_overlay_raw') || '';",
+              "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "console.log('Driver bookingUpdateRequestId:', found);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{mockServerUrl}}/fcm/read/{{_test_driver_device_token}}",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "fcm",
+            "read",
+            "{{_test_driver_device_token}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Accepts (Stop 1)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/edit/result/{{driver_bur_id}}",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{driver_bur_id}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"ACCEPT\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Verify Accepted (Stop 1)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_s3') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && d.bookingUpdateRequestDetails.bppStatus) && n < 15) {",
+              "  pm.collectionVariables.set('_s3', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_s3', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "var expected = 'DRIVER_ACCEPTED';",
+              "console.log('bppStatus:', bur.bppStatus, 'expected:', expected, 'errorObj:', JSON.stringify(bur.errorObj));",
+              "pm.test('bppStatus saved on the request (no push needed)', function () { pm.expect(bur.bppStatus).to.eql(expected); });",
+              "if (expected !== 'DRIVER_ACCEPTED') { pm.test('Rejection message saved on the request', function () { pm.expect(bur.errorObj).to.be.ok; }); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_s1}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_s1}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify Stops [1]",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var d = pm.response.json();",
+              "var b = (d.list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "var stops = details.stops || [];",
+              "var areas = stops.map(function (s) { return (s.area || (s.address && s.address.area) || ''); });",
+              "var n = Number(pm.collectionVariables.get('_b3') || 0);",
+              "if (JSON.stringify(areas) !== JSON.stringify([\"Test Stop 1\"]) && n < 10) { pm.collectionVariables.set('_b3', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_b3', 0);",
+              "console.log('Booking stops:', JSON.stringify(areas), 'toLocation:', JSON.stringify(details.toLocation && {lat: details.toLocation.lat, lon: details.toLocation.lon}));",
+              "pm.test('Booking stops are ' + JSON.stringify([\"Test Stop 1\"]), function () { pm.expect(areas).to.eql([\"Test Stop 1\"]); });",
+              "pm.test('Drop is unchanged', function () { pm.expect(details.toLocation.lat).to.be.closeTo(Number(pm.environment.get('dest_lat')), 1e-6); pm.expect(details.toLocation.lon).to.be.closeTo(Number(pm.environment.get('dest_lon')), 1e-6); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Add Stop 2",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Response keeps result Success', function () { pm.expect(d.result).to.eql('Success'); });",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_s2', d.bookingUpdateRequestId);",
+              "console.log('Add Stop 2: bookingUpdateRequestId', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/addStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "addStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop2_lat}},\n    \"lon\": {{_stop2_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 2\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview (Stop 2)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_p4') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.estimatedFare != null || d.bookingUpdateRequestDetails.errorObj)) && n < 15) {",
+              "  pm.collectionVariables.set('_p4', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_p4', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('Preview:', JSON.stringify({fare: bur.estimatedFare, old: bur.oldEstimatedFare, dist: bur.estimatedDistance, validTill: bur.validTill, err: bur.errorObj, stops: (d.stops || []).length}));",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('BPP priced the change (no error)', function () { pm.expect(bur.errorObj, JSON.stringify(bur.errorObj)).to.not.be.ok; pm.expect(bur.estimatedFare).to.be.a('number'); });",
+              "pm.test('Request is a stop change', function () { pm.expect(bur.changeType).to.eql('STOPS'); });",
+              "pm.test('validTill came from quote.ttl', function () { pm.expect(bur.validTill).to.be.a('string'); });",
+              "pm.test('Preview lists 2 stop(s)', function () { pm.expect((d.stops || []).length).to.eql(2); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_s2}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_s2}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Confirm (Stop 2)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/result/{{bur_s2}}/confirm",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{bur_s2}}",
+            "confirm"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Read Overlay (Stop 2)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_o4') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : [];",
+              "var found = (function () { var seen = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); var all = Array.isArray(d) ? d : []; for (var i = all.length - 1; i >= 0; i--) { var s = JSON.stringify(all[i]); if (s.indexOf('STOPS') === -1) continue; var m = s.match(/bookingUpdateRequestId\\\\*\"\\s*:\\s*\\\\*\"([0-9a-f-]{36})/); if (m && seen.indexOf(m[1]) === -1) { pm.environment.set('_overlay_raw', s); return m[1]; } } return null; })();",
+              "if (!found && n < 15) { pm.collectionVariables.set('_o4', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_o4', 0);",
+              "pm.test('Driver got the stop-change overlay (mock FCM)', function () { pm.expect(found, 'no DRIVER_NOTIFY_LOCATION_UPDATE with changeType STOPS for this driver').to.be.a('string'); });",
+              "pm.environment.set('driver_bur_id', found);",
+              "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
+              "var raw = pm.environment.get('_overlay_raw') || '';",
+              "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "console.log('Driver bookingUpdateRequestId:', found);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{mockServerUrl}}/fcm/read/{{_test_driver_device_token}}",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "fcm",
+            "read",
+            "{{_test_driver_device_token}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Accepts (Stop 2)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/edit/result/{{driver_bur_id}}",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{driver_bur_id}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"ACCEPT\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Verify Accepted (Stop 2)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_s4') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && d.bookingUpdateRequestDetails.bppStatus) && n < 15) {",
+              "  pm.collectionVariables.set('_s4', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_s4', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "var expected = 'DRIVER_ACCEPTED';",
+              "console.log('bppStatus:', bur.bppStatus, 'expected:', expected, 'errorObj:', JSON.stringify(bur.errorObj));",
+              "pm.test('bppStatus saved on the request (no push needed)', function () { pm.expect(bur.bppStatus).to.eql(expected); });",
+              "if (expected !== 'DRIVER_ACCEPTED') { pm.test('Rejection message saved on the request', function () { pm.expect(bur.errorObj).to.be.ok; }); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_s2}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_s2}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify Stops [1, 2]",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var d = pm.response.json();",
+              "var b = (d.list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "var stops = details.stops || [];",
+              "var areas = stops.map(function (s) { return (s.area || (s.address && s.address.area) || ''); });",
+              "var n = Number(pm.collectionVariables.get('_b4') || 0);",
+              "if (JSON.stringify(areas) !== JSON.stringify([\"Test Stop 1\", \"Test Stop 2\"]) && n < 10) { pm.collectionVariables.set('_b4', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_b4', 0);",
+              "console.log('Booking stops:', JSON.stringify(areas), 'toLocation:', JSON.stringify(details.toLocation && {lat: details.toLocation.lat, lon: details.toLocation.lon}));",
+              "pm.test('Booking stops are ' + JSON.stringify([\"Test Stop 1\", \"Test Stop 2\"]), function () { pm.expect(areas).to.eql([\"Test Stop 1\", \"Test Stop 2\"]); });",
+              "pm.test('Drop is unchanged', function () { pm.expect(details.toLocation.lat).to.be.closeTo(Number(pm.environment.get('dest_lat')), 1e-6); pm.expect(details.toLocation.lon).to.be.closeTo(Number(pm.environment.get('dest_lon')), 1e-6); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Add A Third Stop (Over The Cap)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Add A Third Stop (Over The Cap):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Message mentions: at most 2 stops', function () { pm.expect(String(d.errorMessage || '')).to.include(\"at most 2 stops\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/addStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "addStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop3_lat}},\n    \"lon\": {{_stop3_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 3\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Get Rider Stop Ids",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var b = (pm.response.json().list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "(details.stops || []).forEach(function (s) { var area = s.area || (s.address && s.address.area) || ''; pm.environment.set('_rider_stop_id_' + area.replace(/\\W+/g, '_'), s.id); console.log('rider stop', area, s.id); });",
+              "pm.test('Has two stops to reorder', function () { pm.expect((details.stops || []).length).to.eql(2); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Reorder Stops (updateStops)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Response keeps result Success', function () { pm.expect(d.result).to.eql('Success'); });",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_reorder', d.bookingUpdateRequestId);",
+              "console.log('Reorder Stops (updateStops): bookingUpdateRequestId', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/updateStops",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "updateStops"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"stopsVersion\": null,\n  \"stops\": [\n    {\n      \"locationId\": \"{{_rider_stop_id_Test_Stop_2}}\"\n    },\n    {\n      \"locationId\": \"{{_rider_stop_id_Test_Stop_1}}\"\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview (Reorder)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_p5') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.estimatedFare != null || d.bookingUpdateRequestDetails.errorObj)) && n < 15) {",
+              "  pm.collectionVariables.set('_p5', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_p5', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('Preview:', JSON.stringify({fare: bur.estimatedFare, old: bur.oldEstimatedFare, dist: bur.estimatedDistance, validTill: bur.validTill, err: bur.errorObj, stops: (d.stops || []).length}));",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('BPP priced the change (no error)', function () { pm.expect(bur.errorObj, JSON.stringify(bur.errorObj)).to.not.be.ok; pm.expect(bur.estimatedFare).to.be.a('number'); });",
+              "pm.test('Request is a stop change', function () { pm.expect(bur.changeType).to.eql('STOPS'); });",
+              "pm.test('validTill came from quote.ttl', function () { pm.expect(bur.validTill).to.be.a('string'); });",
+              "pm.test('Preview lists 2 stop(s)', function () { pm.expect((d.stops || []).length).to.eql(2); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_reorder}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_reorder}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Confirm (Reorder)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/result/{{bur_reorder}}/confirm",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{bur_reorder}}",
+            "confirm"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Read Overlay (Reorder)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_o5') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : [];",
+              "var found = (function () { var seen = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); var all = Array.isArray(d) ? d : []; for (var i = all.length - 1; i >= 0; i--) { var s = JSON.stringify(all[i]); if (s.indexOf('STOPS') === -1) continue; var m = s.match(/bookingUpdateRequestId\\\\*\"\\s*:\\s*\\\\*\"([0-9a-f-]{36})/); if (m && seen.indexOf(m[1]) === -1) { pm.environment.set('_overlay_raw', s); return m[1]; } } return null; })();",
+              "if (!found && n < 15) { pm.collectionVariables.set('_o5', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_o5', 0);",
+              "pm.test('Driver got the stop-change overlay (mock FCM)', function () { pm.expect(found, 'no DRIVER_NOTIFY_LOCATION_UPDATE with changeType STOPS for this driver').to.be.a('string'); });",
+              "pm.environment.set('driver_bur_id', found);",
+              "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
+              "var raw = pm.environment.get('_overlay_raw') || '';",
+              "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "console.log('Driver bookingUpdateRequestId:', found);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{mockServerUrl}}/fcm/read/{{_test_driver_device_token}}",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "fcm",
+            "read",
+            "{{_test_driver_device_token}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Accepts (Reorder)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/edit/result/{{driver_bur_id}}",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{driver_bur_id}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"ACCEPT\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Verify Accepted (Reorder)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_s5') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && d.bookingUpdateRequestDetails.bppStatus) && n < 15) {",
+              "  pm.collectionVariables.set('_s5', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_s5', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "var expected = 'DRIVER_ACCEPTED';",
+              "console.log('bppStatus:', bur.bppStatus, 'expected:', expected, 'errorObj:', JSON.stringify(bur.errorObj));",
+              "pm.test('bppStatus saved on the request (no push needed)', function () { pm.expect(bur.bppStatus).to.eql(expected); });",
+              "if (expected !== 'DRIVER_ACCEPTED') { pm.test('Rejection message saved on the request', function () { pm.expect(bur.errorObj).to.be.ok; }); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_reorder}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_reorder}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify Stops Reordered [2, 1]",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var d = pm.response.json();",
+              "var b = (d.list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "var stops = details.stops || [];",
+              "var areas = stops.map(function (s) { return (s.area || (s.address && s.address.area) || ''); });",
+              "var n = Number(pm.collectionVariables.get('_b5') || 0);",
+              "if (JSON.stringify(areas) !== JSON.stringify([\"Test Stop 2\", \"Test Stop 1\"]) && n < 10) { pm.collectionVariables.set('_b5', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_b5', 0);",
+              "console.log('Booking stops:', JSON.stringify(areas), 'toLocation:', JSON.stringify(details.toLocation && {lat: details.toLocation.lat, lon: details.toLocation.lon}));",
+              "pm.test('Booking stops are ' + JSON.stringify([\"Test Stop 2\", \"Test Stop 1\"]), function () { pm.expect(areas).to.eql([\"Test Stop 2\", \"Test Stop 1\"]); });",
+              "pm.test('Drop is unchanged', function () { pm.expect(details.toLocation.lat).to.be.closeTo(Number(pm.environment.get('dest_lat')), 1e-6); pm.expect(details.toLocation.lon).to.be.closeTo(Number(pm.environment.get('dest_lon')), 1e-6); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Rider Stop Ids (After Reorder)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var b = (pm.response.json().list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "(details.stops || []).forEach(function (s) { var area = s.area || (s.address && s.address.area) || ''; pm.environment.set('_rider_stop_id_' + area.replace(/\\W+/g, '_'), s.id); console.log('rider stop', area, s.id); });",
+              "pm.test('Has two stops to reorder', function () { pm.expect((details.stops || []).length).to.eql(2); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Update Stops With An Unknown Stop (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Update Stops With An Unknown Stop (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Message mentions: is not a stop left to reach', function () { pm.expect(String(d.errorMessage || '')).to.include(\"is not a stop left to reach\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/updateStops",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "updateStops"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"stopsVersion\": null,\n  \"stops\": [\n    {\n      \"locationId\": \"00000000-0000-0000-0000-000000000000\"\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "Update Stops With A Duplicate (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Update Stops With A Duplicate (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Message mentions: appears twice', function () { pm.expect(String(d.errorMessage || '')).to.include(\"appears twice\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/updateStops",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "updateStops"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"stopsVersion\": null,\n  \"stops\": [\n    {\n      \"locationId\": \"{{_rider_stop_id_Test_Stop_2}}\"\n    },\n    {\n      \"locationId\": \"{{_rider_stop_id_Test_Stop_2}}\"\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "Start Ride",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); }); console.log('Ride started!');"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"rideOtp\": \"{{ride_otp}}\", \"point\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/start",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "ride",
+            "{{driver_ride_id}}",
+            "start"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver At Stop 2",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.globals.set('current_time', new Date().toISOString().replace(/\\.\\d{3}/, ''));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "busyWait(3000); // let LTS store the point before the next check reads it"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          },
+          {
+            "key": "vt",
+            "value": "SEDAN"
+          },
+          {
+            "key": "dm",
+            "value": "ONLINE"
+          },
+          {
+            "key": "mId",
+            "value": "{{driver_merchant_id}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "[\n  {\n    \"pt\": {\"lat\": {{_stop2_lat}}, \"lon\": {{_stop2_lon}}},\n    \"ts\": \"{{current_time}}\"\n  }\n]"
+        },
+        "url": {
+          "raw": "{{baseUrl_lts}}/driver/location",
+          "host": [
+            "{{baseUrl_lts}}"
+          ],
+          "path": [
+            "driver",
+            "location"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Edit Next Stop While Driver Is There",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Response keeps result Success', function () { pm.expect(d.result).to.eql('Success'); });",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_near', d.bookingUpdateRequestId);",
+              "console.log('Edit Next Stop While Driver Is There: bookingUpdateRequestId', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/editStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "editStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop3_lat}},\n    \"lon\": {{_stop3_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 3\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview Refused (Driver Near Stop)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_p6') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.errorObj || d.bookingUpdateRequestDetails.estimatedFare != null)) && n < 15) {",
+              "  pm.collectionVariables.set('_p6', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_p6', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('preview error:', JSON.stringify(bur.errorObj), 'fare:', bur.estimatedFare);",
+              "pm.test('BPP refused the change at preview', function () { pm.expect(bur.errorObj).to.be.ok; pm.expect(bur.estimatedFare == null).to.eql(true); });",
+              "pm.test('No driver answer recorded', function () { pm.expect(bur.bppStatus == null).to.eql(true); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_near}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_near}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify Stops Unchanged (Driver Near)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var d = pm.response.json();",
+              "var b = (d.list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "var stops = details.stops || [];",
+              "var areas = stops.map(function (s) { return (s.area || (s.address && s.address.area) || ''); });",
+              "var n = Number(pm.collectionVariables.get('_b6') || 0);",
+              "if (JSON.stringify(areas) !== JSON.stringify([\"Test Stop 2\", \"Test Stop 1\"]) && n < 10) { pm.collectionVariables.set('_b6', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_b6', 0);",
+              "console.log('Booking stops:', JSON.stringify(areas), 'toLocation:', JSON.stringify(details.toLocation && {lat: details.toLocation.lat, lon: details.toLocation.lon}));",
+              "pm.test('Booking stops are ' + JSON.stringify([\"Test Stop 2\", \"Test Stop 1\"]), function () { pm.expect(areas).to.eql([\"Test Stop 2\", \"Test Stop 1\"]); });",
+              "pm.test('Drop is unchanged', function () { pm.expect(details.toLocation.lat).to.be.closeTo(Number(pm.environment.get('dest_lat')), 1e-6); pm.expect(details.toLocation.lon).to.be.closeTo(Number(pm.environment.get('dest_lon')), 1e-6); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Driver Stop Id (Stop 2)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var lat = Number(pm.environment.get('_stop2_lat')), lon = Number(pm.environment.get('_stop2_lon'));",
+              "var found = null;",
+              "(function walk(o) { if (found || !o || typeof o !== 'object') return; if (o.id && typeof o.lat === 'number' && Math.abs(o.lat - lat) < 1e-5 && Math.abs(o.lon - lon) < 1e-5) { found = o.id; return; } Object.keys(o).forEach(function (k) { walk(o[k]); }); })(pm.response.json());",
+              "pm.environment.set('_driver_stop2_id', found);",
+              "console.log('driver stop id', found);",
+              "pm.test('Driver ride lists the stop', function () { pm.expect(found).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/ride/list?limit=1&isActive=true",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "ride",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "isActive",
+              "value": "true"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Arrives At Stop 2",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/arrived/{{_driver_stop2_id}}/stop",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "ride",
+            "{{driver_ride_id}}",
+            "arrived",
+            "{{_driver_stop2_id}}",
+            "stop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lat\": {{_stop2_lat}},\n  \"lon\": {{_stop2_lon}}\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Departs Stop 2",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/departed/{{_driver_stop2_id}}/stop",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "ride",
+            "{{driver_ride_id}}",
+            "departed",
+            "{{_driver_stop2_id}}",
+            "stop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lat\": {{_stop2_lat}},\n  \"lon\": {{_stop2_lon}}\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Moves Back Toward Origin",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.globals.set('current_time', new Date().toISOString().replace(/\\.\\d{3}/, ''));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "busyWait(3000); // let LTS store the point before the next check reads it"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          },
+          {
+            "key": "vt",
+            "value": "SEDAN"
+          },
+          {
+            "key": "dm",
+            "value": "ONLINE"
+          },
+          {
+            "key": "mId",
+            "value": "{{driver_merchant_id}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "[\n  {\n    \"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}},\n    \"ts\": \"{{current_time}}\"\n  }\n]"
+        },
+        "url": {
+          "raw": "{{baseUrl_lts}}/driver/location",
+          "host": [
+            "{{baseUrl_lts}}"
+          ],
+          "path": [
+            "driver",
+            "location"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Edit Next Stop After Reaching Stop 2",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Response keeps result Success', function () { pm.expect(d.result).to.eql('Success'); });",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_after_reach', d.bookingUpdateRequestId);",
+              "console.log('Edit Next Stop After Reaching Stop 2: bookingUpdateRequestId', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/editStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "editStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop3_lat}},\n    \"lon\": {{_stop3_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 3\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview (Reached Stop Kept)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_p7') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.estimatedFare != null || d.bookingUpdateRequestDetails.errorObj)) && n < 15) {",
+              "  pm.collectionVariables.set('_p7', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_p7', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('Preview:', JSON.stringify({fare: bur.estimatedFare, old: bur.oldEstimatedFare, dist: bur.estimatedDistance, validTill: bur.validTill, err: bur.errorObj, stops: (d.stops || []).length}));",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('BPP priced the change (no error)', function () { pm.expect(bur.errorObj, JSON.stringify(bur.errorObj)).to.not.be.ok; pm.expect(bur.estimatedFare).to.be.a('number'); });",
+              "pm.test('Request is a stop change', function () { pm.expect(bur.changeType).to.eql('STOPS'); });",
+              "pm.test('validTill came from quote.ttl', function () { pm.expect(bur.validTill).to.be.a('string'); });",
+              "pm.test('Preview lists 2 stop(s)', function () { pm.expect((d.stops || []).length).to.eql(2); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_after_reach}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_after_reach}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Confirm (After Reach)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/result/{{bur_after_reach}}/confirm",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{bur_after_reach}}",
+            "confirm"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Read Overlay (After Reach)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_o7') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : [];",
+              "var found = (function () { var seen = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); var all = Array.isArray(d) ? d : []; for (var i = all.length - 1; i >= 0; i--) { var s = JSON.stringify(all[i]); if (s.indexOf('STOPS') === -1) continue; var m = s.match(/bookingUpdateRequestId\\\\*\"\\s*:\\s*\\\\*\"([0-9a-f-]{36})/); if (m && seen.indexOf(m[1]) === -1) { pm.environment.set('_overlay_raw', s); return m[1]; } } return null; })();",
+              "if (!found && n < 15) { pm.collectionVariables.set('_o7', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_o7', 0);",
+              "pm.test('Driver got the stop-change overlay (mock FCM)', function () { pm.expect(found, 'no DRIVER_NOTIFY_LOCATION_UPDATE with changeType STOPS for this driver').to.be.a('string'); });",
+              "pm.environment.set('driver_bur_id', found);",
+              "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
+              "var raw = pm.environment.get('_overlay_raw') || '';",
+              "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "console.log('Driver bookingUpdateRequestId:', found);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{mockServerUrl}}/fcm/read/{{_test_driver_device_token}}",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "fcm",
+            "read",
+            "{{_test_driver_device_token}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Accepts (After Reach)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/edit/result/{{driver_bur_id}}",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{driver_bur_id}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"ACCEPT\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Verify Accepted (After Reach)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_s7') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && d.bookingUpdateRequestDetails.bppStatus) && n < 15) {",
+              "  pm.collectionVariables.set('_s7', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_s7', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "var expected = 'DRIVER_ACCEPTED';",
+              "console.log('bppStatus:', bur.bppStatus, 'expected:', expected, 'errorObj:', JSON.stringify(bur.errorObj));",
+              "pm.test('bppStatus saved on the request (no push needed)', function () { pm.expect(bur.bppStatus).to.eql(expected); });",
+              "if (expected !== 'DRIVER_ACCEPTED') { pm.test('Rejection message saved on the request', function () { pm.expect(bur.errorObj).to.be.ok; }); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_after_reach}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_after_reach}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify Reached Stop Kept First [2, 3]",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var d = pm.response.json();",
+              "var b = (d.list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "var stops = details.stops || [];",
+              "var areas = stops.map(function (s) { return (s.area || (s.address && s.address.area) || ''); });",
+              "var n = Number(pm.collectionVariables.get('_b7') || 0);",
+              "if (JSON.stringify(areas) !== JSON.stringify([\"Test Stop 2\", \"Test Stop 3\"]) && n < 10) { pm.collectionVariables.set('_b7', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_b7', 0);",
+              "console.log('Booking stops:', JSON.stringify(areas), 'toLocation:', JSON.stringify(details.toLocation && {lat: details.toLocation.lat, lon: details.toLocation.lon}));",
+              "pm.test('Booking stops are ' + JSON.stringify([\"Test Stop 2\", \"Test Stop 3\"]), function () { pm.expect(areas).to.eql([\"Test Stop 2\", \"Test Stop 3\"]); });",
+              "pm.test('Drop is unchanged', function () { pm.expect(details.toLocation.lat).to.be.closeTo(Number(pm.environment.get('dest_lat')), 1e-6); pm.expect(details.toLocation.lon).to.be.closeTo(Number(pm.environment.get('dest_lon')), 1e-6); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Remove Stop 3 (Driver Reaches It While Answering)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Response keeps result Success', function () { pm.expect(d.result).to.eql('Success'); });",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_rm3', d.bookingUpdateRequestId);",
+              "console.log('Remove Stop 3: bookingUpdateRequestId', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/updateStops",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "updateStops"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"stopsVersion\": null,\n  \"stops\": []\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview (Stop 3 Removed)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_p5_rm3') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.estimatedFare != null || d.bookingUpdateRequestDetails.errorObj)) && n < 15) {",
+              "  pm.collectionVariables.set('_p5_rm3', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_p5_rm3', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('Preview:', JSON.stringify({fare: bur.estimatedFare, old: bur.oldEstimatedFare, dist: bur.estimatedDistance, validTill: bur.validTill, err: bur.errorObj, stops: (d.stops || []).length}));",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('BPP priced the change (no error)', function () { pm.expect(bur.errorObj, JSON.stringify(bur.errorObj)).to.not.be.ok; pm.expect(bur.estimatedFare).to.be.a('number'); });",
+              "pm.test('Request is a stop change', function () { pm.expect(bur.changeType).to.eql('STOPS'); });",
+              "pm.test('validTill came from quote.ttl', function () { pm.expect(bur.validTill).to.be.a('string'); });",
+              "pm.test('Preview lists 1 stop(s)', function () { pm.expect((d.stops || []).length).to.eql(1); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_rm3}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_rm3}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Confirm (Stop 3 Removed)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/result/{{bur_rm3}}/confirm",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{bur_rm3}}",
+            "confirm"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Read Overlay (Stop 3 Removed)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_o5_rm3') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : [];",
+              "var found = (function () { var seen = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); var all = Array.isArray(d) ? d : []; for (var i = all.length - 1; i >= 0; i--) { var s = JSON.stringify(all[i]); if (s.indexOf('STOPS') === -1) continue; var m = s.match(/bookingUpdateRequestId\\\\*\"\\s*:\\s*\\\\*\"([0-9a-f-]{36})/); if (m && seen.indexOf(m[1]) === -1) { pm.environment.set('_overlay_raw', s); return m[1]; } } return null; })();",
+              "if (!found && n < 15) { pm.collectionVariables.set('_o5_rm3', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_o5_rm3', 0);",
+              "pm.test('Driver got the stop-change overlay (mock FCM)', function () { pm.expect(found, 'no DRIVER_NOTIFY_LOCATION_UPDATE with changeType STOPS for this driver').to.be.a('string'); });",
+              "pm.environment.set('driver_bur_id', found);",
+              "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
+              "var raw = pm.environment.get('_overlay_raw') || '';",
+              "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "console.log('Driver bookingUpdateRequestId:', found);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{mockServerUrl}}/fcm/read/{{_test_driver_device_token}}",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "fcm",
+            "read",
+            "{{_test_driver_device_token}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver At Stop 3 (While Answering)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.globals.set('current_time', new Date().toISOString().replace(/\\.\\d{3}/, ''));"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "busyWait(3000); // let LTS store the point before the next check reads it"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          },
+          {
+            "key": "vt",
+            "value": "SEDAN"
+          },
+          {
+            "key": "dm",
+            "value": "ONLINE"
+          },
+          {
+            "key": "mId",
+            "value": "{{driver_merchant_id}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "[\n  {\n    \"pt\": {\"lat\": {{_stop3_lat}}, \"lon\": {{_stop3_lon}}},\n    \"ts\": \"{{current_time}}\"\n  }\n]"
+        },
+        "url": {
+          "raw": "{{baseUrl_lts}}/driver/location",
+          "host": [
+            "{{baseUrl_lts}}"
+          ],
+          "path": [
+            "driver",
+            "location"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Driver Stop Id (Stop 3)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var lat = Number(pm.environment.get('_stop3_lat')), lon = Number(pm.environment.get('_stop3_lon'));",
+              "var found = null;",
+              "(function walk(o) { if (found || !o || typeof o !== 'object') return; if (o.id && typeof o.lat === 'number' && Math.abs(o.lat - lat) < 1e-5 && Math.abs(o.lon - lon) < 1e-5) { found = o.id; return; } Object.keys(o).forEach(function (k) { walk(o[k]); }); })(pm.response.json());",
+              "pm.environment.set('_driver_stop3_id', found);",
+              "console.log('driver stop id', found);",
+              "pm.test('Driver ride lists the stop', function () { pm.expect(found).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/ride/list?limit=1&isActive=true",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "ride",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "isActive",
+              "value": "true"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Arrives At Stop 3 (While Answering)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/arrived/{{_driver_stop3_id}}/stop",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "ride",
+            "{{driver_ride_id}}",
+            "arrived",
+            "{{_driver_stop3_id}}",
+            "stop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lat\": {{_stop3_lat}},\n  \"lon\": {{_stop3_lon}}\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Departs Stop 3 (While Answering)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/departed/{{_driver_stop3_id}}/stop",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "ride",
+            "{{driver_ride_id}}",
+            "departed",
+            "{{_driver_stop3_id}}",
+            "stop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lat\": {{_stop3_lat}},\n  \"lon\": {{_stop3_lon}}\n}"
+        }
+      }
+    },
+    {
+      "name": "Driver Accepts (Stop 3 Removed, After Reaching It)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/edit/result/{{driver_bur_id}}",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{driver_bur_id}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"ACCEPT\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Verify Accepted (Stop 3 Removed)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_s5_rm3') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && d.bookingUpdateRequestDetails.bppStatus) && n < 15) {",
+              "  pm.collectionVariables.set('_s5_rm3', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_s5_rm3', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "var expected = 'DRIVER_ACCEPTED';",
+              "console.log('bppStatus:', bur.bppStatus, 'expected:', expected, 'errorObj:', JSON.stringify(bur.errorObj));",
+              "pm.test('bppStatus saved on the request (no push needed)', function () { pm.expect(bur.bppStatus).to.eql(expected); });",
+              "if (expected !== 'DRIVER_ACCEPTED') { pm.test('Rejection message saved on the request', function () { pm.expect(bur.errorObj).to.be.ok; }); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_rm3}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_rm3}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify Stop Reached While Answering Kept [2, 3]",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var d = pm.response.json();",
+              "var b = (d.list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "var stops = details.stops || [];",
+              "var areas = stops.map(function (s) { return (s.area || (s.address && s.address.area) || ''); });",
+              "var n = Number(pm.collectionVariables.get('_b7_rm3') || 0);",
+              "if (JSON.stringify(areas) !== JSON.stringify([\"Test Stop 2\", \"Test Stop 3\"]) && n < 10) { pm.collectionVariables.set('_b7_rm3', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_b7_rm3', 0);",
+              "console.log('Booking stops:', JSON.stringify(areas), 'toLocation:', JSON.stringify(details.toLocation && {lat: details.toLocation.lat, lon: details.toLocation.lon}));",
+              "pm.test('Booking stops are ' + JSON.stringify([\"Test Stop 2\", \"Test Stop 3\"]), function () { pm.expect(areas).to.eql([\"Test Stop 2\", \"Test Stop 3\"]); });",
+              "pm.test('Drop is unchanged', function () { pm.expect(details.toLocation.lat).to.be.closeTo(Number(pm.environment.get('dest_lat')), 1e-6); pm.expect(details.toLocation.lon).to.be.closeTo(Number(pm.environment.get('dest_lon')), 1e-6); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Edit Destination (Regression)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json(); pm.environment.set('bur_dest', d.bookingUpdateRequestId);",
+              "pm.test('Destination edit returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/edit/location",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "edit",
+            "location"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"destination\": {\n    \"gps\": {\n      \"lat\": {{_dest2_lat}},\n      \"lon\": {{_dest2_lon}}\n    },\n    \"address\": {\n      \"area\": \"Test Destination 2\",\n      \"areaCode\": \"000000\",\n      \"city\": \"{{city}}\",\n      \"country\": \"India\",\n      \"state\": \"{{state}}\"\n    }\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview (Destination Edit)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_p8') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.estimatedFare != null || d.bookingUpdateRequestDetails.errorObj)) && n < 15) {",
+              "  pm.collectionVariables.set('_p8', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_p8', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "pm.test('BPP priced the destination edit', function () { pm.expect(bur.errorObj, JSON.stringify(bur.errorObj)).to.not.be.ok; pm.expect(bur.estimatedFare).to.be.a('number'); });",
+              "pm.test('Not a stop change', function () { pm.expect(bur.changeType == null).to.eql(true); pm.expect(d.stops == null).to.eql(true); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_dest}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_dest}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Confirm (Destination Edit)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/result/{{bur_dest}}/confirm",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{bur_dest}}",
+            "confirm"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Read Overlay (Destination Edit)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_o8') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : [];",
+              "var found = (function () { var seen = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); var all = Array.isArray(d) ? d : []; for (var i = all.length - 1; i >= 0; i--) { var s = JSON.stringify(all[i]); if (s.indexOf('DRIVER_NOTIFY_LOCATION_UPDATE') === -1) continue; var m = s.match(/bookingUpdateRequestId\\\\*\"\\s*:\\s*\\\\*\"([0-9a-f-]{36})/); if (m && seen.indexOf(m[1]) === -1) { pm.environment.set('_overlay_raw', s); return m[1]; } } return null; })();",
+              "if (!found && n < 15) { pm.collectionVariables.set('_o8', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_o8', 0);",
+              "pm.test('Driver got the edit overlay (mock FCM)', function () { pm.expect(found, 'no DRIVER_NOTIFY_LOCATION_UPDATE for this driver').to.be.a('string'); });",
+              "pm.environment.set('driver_bur_id', found);",
+              "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
+              "var raw = pm.environment.get('_overlay_raw') || '';",
+              "console.log('Driver bookingUpdateRequestId:', found);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{mockServerUrl}}/fcm/read/{{_test_driver_device_token}}",
+          "host": [
+            "{{mockServerUrl}}"
+          ],
+          "path": [
+            "fcm",
+            "read",
+            "{{_test_driver_device_token}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver Accepts (Destination Edit)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Local pushes never reach the mock FCM, so the BPP auto-accepts there (see local-testing-data/one-way-stop-edits.sql).",
+              "if (pm.environment.get('stop_change_auto_accept') === 'true') { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/edit/result/{{driver_bur_id}}",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "edit",
+            "result",
+            "{{driver_bur_id}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"ACCEPT\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Verify Accepted (Destination Edit)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_s8') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && d.bookingUpdateRequestDetails.bppStatus) && n < 15) {",
+              "  pm.collectionVariables.set('_s8', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_s8', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "var expected = 'DRIVER_ACCEPTED';",
+              "console.log('bppStatus:', bur.bppStatus, 'expected:', expected, 'errorObj:', JSON.stringify(bur.errorObj));",
+              "pm.test('bppStatus saved on the request (no push needed)', function () { pm.expect(bur.bppStatus).to.eql(expected); });",
+              "if (expected !== 'DRIVER_ACCEPTED') { pm.test('Rejection message saved on the request', function () { pm.expect(bur.errorObj).to.be.ok; }); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_dest}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_dest}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify New Drop And Stops Kept",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_poll_dest') || 0);",
+              "var b = (pm.response.json().list || [])[0] || {};",
+              "var details = (b.bookingDetails && (b.bookingDetails.contents || b.bookingDetails)) || {};",
+              "var to = details.toLocation || {};",
+              "var moved = Math.abs((to.lat || 0) - Number(pm.environment.get('_dest2_lat'))) < 1e-6;",
+              "if (!moved && n < 10) { pm.collectionVariables.set('_poll_dest', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_poll_dest', 0);",
+              "var areas = (details.stops || []).map(function (s) { return s.area || (s.address && s.address.area) || ''; });",
+              "console.log('after destination edit:', JSON.stringify({to: {lat: to.lat, lon: to.lon}, stops: areas}));",
+              "pm.test('Drop moved to the new destination', function () { pm.expect(moved).to.eql(true); });",
+              "pm.test('Stops kept by the destination edit', function () { pm.expect(areas).to.eql(['Test Stop 2', 'Test Stop 3']); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=true&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "true"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "End Ride",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "// Small delay before ending ride",
+              "const start = Date.now();",
+              "while (Date.now() - start < 1000) { /* busy wait */ }"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); }); console.log('Ride ended!');"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"point\": {\"lat\": {{dest_lat}}, \"lon\": {{dest_lon}}}}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/ride/{{driver_ride_id}}/end",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "ride",
+            "{{driver_ride_id}}",
+            "end"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify Booking Completed",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_poll_done') || 0);",
+              "var b = (pm.response.json().list || [])[0] || {};",
+              "if (b.status !== 'COMPLETED' && n < 10) { pm.collectionVariables.set('_poll_done', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_poll_done', 0);",
+              "console.log('final booking:', JSON.stringify({status: b.status, estimatedFare: b.estimatedFare, fare: b.fareBreakup && b.fareBreakup.length}));",
+              "pm.test('Booking completed', function () { pm.expect(b.status).to.eql('COMPLETED'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/list?limit=1&onlyActive=false&offset=0",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "1"
+            },
+            {
+              "key": "onlyActive",
+              "value": "false"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

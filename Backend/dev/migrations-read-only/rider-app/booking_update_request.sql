@@ -33,3 +33,14 @@ ALTER TABLE atlas_app.booking_update_request ADD COLUMN error_obj text ;
 ALTER TABLE atlas_app.booking_update_request ADD COLUMN error_message text ;
 ALTER TABLE atlas_app.booking_update_request ADD COLUMN error_code text ;
 ALTER TABLE atlas_app.booking_update_request DROP COLUMN error_obj;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.booking_update_request ADD COLUMN valid_till timestamp with time zone ;
+ALTER TABLE atlas_app.booking_update_request ADD COLUMN bpp_status text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.booking_update_request ADD COLUMN change_type text ;

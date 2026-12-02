@@ -383,6 +383,9 @@ data EditDestinationError
   | UNANSWERED_BY_DRIVER
   | NOT_POSSIBLE_NOW
   | TOLL_NOT_ALLOWED
+  | STOP_CHANGE_NOT_ALLOWED
+  | DRIVER_NEAR_STOP
+  | DRIVER_APP_OUTDATED
   deriving (Show, Read, Eq, Ord, Generic, Bounded, Enum)
 
 data TLMethod

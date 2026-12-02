@@ -1697,6 +1697,8 @@ TransporterConfig:
     enableManualArrival: Maybe Bool # When True, the driver marks arrival in the app: LTS never auto-marks the driver as reached, scheduled-ride activation doesn't auto-arrive, and arrivedAtPickup skips the arrivedPickupThreshold distance check
     rentalNextStopLockThreshold: Maybe HighPrecMeters
     useKaptureAsSourceForOngoingIssues: Maybe Bool
+    minDriverAppVersionForStopEdits: Maybe Text # Stop changes on one-way rides go only to drivers whose app bundle is at least this version; Nothing = no check
+    maxStopsOnOneWayRide: Maybe Int # Most stops (reached + unreached) a one-way ride can have after a stop change; Nothing = 2. Keep equal to riderConfig.maxStopsOnOneWayRide on the rider app: if the rider value is higher, the driver app refuses the change only after the rider has a fare preview request
 
   beamType:
     currency: Maybe Currency

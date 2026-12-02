@@ -20,6 +20,8 @@ import qualified Beckn.ACL.Cancel as CancelACL
 import qualified Beckn.ACL.Common as Common
 import qualified Beckn.ACL.Update as ACL
 import BecknV2.Utils
+import qualified Data.Aeson as A
+import qualified Data.List as List
 import Data.Maybe
 import Data.OpenApi (ToSchema (..))
 import qualified Data.Sequence as Seq
@@ -50,6 +52,7 @@ import qualified Domain.Types.Person as Person
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.Ride as DTR
 import qualified Domain.Types.RideStatus as SRide
+import qualified Domain.Types.StopInformation as DSI
 import qualified Domain.Types.Trip as DTC
 import Environment
 import qualified EulerHS.Language as L
@@ -96,6 +99,7 @@ import qualified Storage.Queries.PassTypeExtra as QPassType
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PurchasedPassExtra as QPurchasedPass
 import qualified Storage.Queries.Ride as QR
+import qualified Storage.Queries.StopInformation as QSI
 import Tools.Error
 import qualified Tools.Fields as Fields
 
@@ -117,6 +121,26 @@ data UpdateStopsReqStop = UpdateStopsReqStop
     address :: Maybe LocationAddress
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
+
+-- | Response of addStop / editStop / updateStops. Rentals get exactly {"result":"Success"} as before; a stop
+-- change on a one-way ride also returns the booking update request to poll with GET /edit/{id}/result.
+data StopChangeResp = StopChangeResp
+  { result :: Text,
+    bookingUpdateRequestId :: Maybe (Id Fields.BookingUpdateRequest)
+  }
+  deriving (Generic, FromJSON, Show, ToSchema)
+
+instance ToJSON StopChangeResp where
+  toJSON = A.genericToJSON A.defaultOptions {A.omitNothingFields = True}
+
+stopChangeSuccess :: StopChangeResp
+stopChangeSuccess = StopChangeResp {result = "Success", bookingUpdateRequestId = Nothing}
+
+-- | What the rider asked for, before it becomes the list of stops still to be reached.
+data OneWayStopChange
+  = AddOneWayStop StopReq
+  | EditOneWayStop StopReq
+  | ReplaceOneWayStops [UpdateStopsReqStop]
 
 newtype DriverNo = DriverNo
   { driverNumber :: Text
@@ -600,18 +624,127 @@ favouriteBookingList (personId, _) mbLimit mbOffset mbOnlyActive mbBookingStatus
   rides <- runInReplica $ QR.findAllByRiderIdAndDriverNumber personId mbLimit mbOffset mbOnlyActive mbBookingStatus mbClientId mobileNumberHash
   pure $ FavouriteBookingListRes $ SRB.favouritebuildBookingAPIEntity <$> rides
 
-addStop :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> StopReq -> Flow APISuccess
-addStop (_, merchantId) bookingId req = do
-  processStop bookingId req merchantId False
-  pure Success
+addStop :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> StopReq -> Flow StopChangeResp
+addStop (personId, merchantId) bookingId req =
+  withOneWayStopChange personId merchantId bookingId (AddOneWayStop req) $ do
+    processStop bookingId req merchantId False
+    pure stopChangeSuccess
 
-editStop :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> StopReq -> Flow APISuccess
-editStop (_, merchantId) bookingId req = do
-  processStop bookingId req merchantId True
-  pure Success
+-- | On a one-way ride this replaces the next stop still to reach: 'StopReq' has no index, so another stop is
+-- changed through 'updateStops' with the whole list.
+editStop :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> StopReq -> Flow StopChangeResp
+editStop (personId, merchantId) bookingId req =
+  withOneWayStopChange personId merchantId bookingId (EditOneWayStop req) $ do
+    processStop bookingId req merchantId True
+    pure stopChangeSuccess
 
-updateStops :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> UpdateStopsReq -> Flow APISuccess
-updateStops (personId, merchantId) bookingId req = do
+updateStops :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> UpdateStopsReq -> Flow StopChangeResp
+updateStops (personId, merchantId) bookingId req =
+  withOneWayStopChange personId merchantId bookingId (ReplaceOneWayStops req.stops) $
+    updateRentalStopsList (personId, merchantId) bookingId req >> pure stopChangeSuccess
+
+-- | A dynamic one-way booking in a city with enableOneWayStopEdits goes through the stop-change flow; every
+-- other booking keeps exactly today's behaviour.
+withOneWayStopChange :: Id Person.Person -> Id Merchant -> Id SRB.Booking -> OneWayStopChange -> Flow StopChangeResp -> Flow StopChangeResp
+withOneWayStopChange personId merchantId bookingId change currentFlow = do
+  booking <- QRB.findById bookingId >>= fromMaybeM (BookingNotFound bookingId.getId)
+  case booking.bookingDetails of
+    SRB.DriverOfferDetails details | booking.tripCategory == Just (DTC.OneWay DTC.OneWayOnDemandDynamicOffer) -> do
+      riderConfig <-
+        getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+          >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
+      if fromMaybe False riderConfig.enableOneWayStopEdits
+        then requestOneWayStopChange personId merchantId booking details (fromMaybe 2 riderConfig.maxStopsOnOneWayRide) change
+        else currentFlow
+    _ -> currentFlow
+
+-- | Prices a stop change on a one-way ride through the edit-destination flow: the BPP answers with the new fare
+-- (SOFT_UPDATE), the rider confirms it, then the driver accepts or rejects. The request carries only the stops
+-- still to be reached; stops the driver already reached stay as they are.
+requestOneWayStopChange :: Id Person.Person -> Id Merchant -> SRB.Booking -> SRB.OneWayBookingDetails -> Int -> OneWayStopChange -> Flow StopChangeResp
+requestOneWayStopChange personId merchantId booking details maxStops change = do
+  unless (booking.riderId == personId) $ throwError (InvalidRequest "Booking does not belong to this rider")
+  merchant <- CQMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+  isValueAddNP <- CQVAN.isValueAddNP booking.providerId
+  unless isValueAddNP $ throwError (InvalidRequest "Changing stops is not supported for non value add NP")
+  unless (booking.status `elem` SRB.activeBookingStatus) $ throwError (RideInvalidStatus $ "Stops can't be changed for booking " <> booking.id.getId)
+  ride <- QR.findActiveByRBId booking.id >>= fromMaybeM (InvalidRequest "Stops can be changed after a driver is assigned")
+  unless (ride.status `elem` [SRide.NEW, SRide.INPROGRESS]) $
+    throwError (RideInvalidStatus "Stops can be changed only before the ride ends")
+  reachedStopIds <- map (.stopId) <$> QSI.findAllByRideIdFromKVAndDB ride.id
+  let (reachedStops, pendingStops) = List.partition (\stop -> stop.id `elem` reachedStopIds) details.stops
+  (requestedStops, newLocations) <- case change of
+    AddOneWayStop stopReq -> do
+      location <- buildCheckedStop merchant stopReq
+      pure (pendingStops <> [location], [location])
+    EditOneWayStop stopReq -> case pendingStops of
+      [] -> throwError (InvalidRequest "There is no stop left to change")
+      _ : laterStops -> do
+        location <- buildCheckedStop merchant stopReq
+        pure (location : laterStops, [location])
+    ReplaceOneWayStops stops -> do
+      resolved <- forM stops $ \stop -> case (stop.locationId, stop.gps, stop.address) of
+        (Just locationId, _, _) -> do
+          kept <- find (\pending -> pending.id == locationId) pendingStops & fromMaybeM (InvalidRequest $ "Stop " <> locationId.getId <> " is not a stop left to reach")
+          pure (kept, Nothing)
+        (Nothing, Just gps, Just address) -> do
+          location <- buildCheckedStop merchant StopReq {gps, address}
+          pure (location, Just location)
+        _ -> throwError (InvalidRequest "A stop needs a locationId, or gps and address")
+      let keptIds = [location.id | (location, Nothing) <- resolved]
+      when (length (ordNub keptIds) /= length keptIds) $ throwError (InvalidRequest "The same stop appears twice")
+      pure (map fst resolved, mapMaybe snd resolved)
+  let finalStops = reachedStops <> requestedStops
+  when (length finalStops > maxStops) $
+    throwError (InvalidRequest $ "A ride can have at most " <> show maxStops <> " stops")
+  now <- getCurrentTime
+  bookingUpdateRequests <- QBUR.findAllByBookingId booking.id
+  let isWaitingForDriver bur = bur.status == Fields.CONFIRM && isNothing bur.bppStatus && maybe False (> now) bur.validTill
+  when (any isWaitingForDriver bookingUpdateRequests) $
+    throwError (InvalidRequest "A change to this ride is waiting for the driver's answer")
+  EditLocationThrottle.gateEditLocAttempts booking.id merchant.numOfAllowedEditLocationAttemptsThreshold
+  EditLocationThrottle.decEditLocSoftAttempts booking.id
+  mapM_ QL.create newLocations
+  bookingUpdateReq <- DRide.buildbookingUpdateRequest booking <&> \bur -> bur {Fields.changeType = Just Fields.STOPS}
+  QBUR.create bookingUpdateReq
+  -- The whole list on the request, for the preview and for confirm: pickup at 0, stops at 1..n, drop at n+1.
+  startLocMapping <- QLM.getLatestStartByEntityId booking.id.getId >>= fromMaybeM (InternalError $ "Latest start location mapping not found for bookingId: " <> booking.id.getId)
+  startLocMap <- SLM.buildPickUpLocationMapping startLocMapping.locationId bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just merchantId) (Just booking.merchantOperatingCityId)
+  QLM.create startLocMap
+  stopLocMaps <- SLM.buildStopsLocationMapping finalStops bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just merchantId) (Just booking.merchantOperatingCityId)
+  mapM_ QLM.create stopLocMaps
+  dropLocMap <- SLM.buildLocationMapping' details.toLocation.id bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just merchantId) (Just booking.merchantOperatingCityId) (length finalStops + 1)
+  QLM.create dropLocMap
+  bppBookingId <- booking.bppBookingId & fromMaybeM (BookingFieldNotPresent "bppBookingId")
+  becknUpdateReq <-
+    ACL.buildUpdateReq
+      ACL.UpdateBuildReq
+        { bppBookingId,
+          merchant,
+          bppId = booking.providerId,
+          bppUrl = booking.providerUrl,
+          transactionId = booking.transactionId,
+          messageId = bookingUpdateReq.id.getId,
+          city = merchant.defaultCity,
+          details =
+            ACL.UEditLocationBuildReqDetails $
+              ACL.EditLocationBuildReqDetails
+                { bppRideId = Just ride.bppRideId,
+                  origin = Nothing,
+                  status = ACL.SOFT_UPDATE,
+                  destination = Just details.toLocation,
+                  stops = Just requestedStops
+                }
+        }
+  void . withShortRetry $ CallBPP.updateV2 booking.merchantId booking.providerUrl becknUpdateReq
+  pure StopChangeResp {result = "Success", bookingUpdateRequestId = Just bookingUpdateReq.id}
+  where
+    buildCheckedStop merchant stopReq = do
+      validateStopCity booking stopReq merchant
+      buildLocation merchantId booking.merchantOperatingCityId stopReq
+
+updateRentalStopsList :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> UpdateStopsReq -> Flow APISuccess
+updateRentalStopsList (personId, merchantId) bookingId req = do
   booking <- QRB.findById bookingId >>= fromMaybeM (BookingNotFound bookingId.getId)
   unless (booking.riderId == personId) $ throwError (InvalidRequest "Booking does not belong to this rider")
   merchant <- CQMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
