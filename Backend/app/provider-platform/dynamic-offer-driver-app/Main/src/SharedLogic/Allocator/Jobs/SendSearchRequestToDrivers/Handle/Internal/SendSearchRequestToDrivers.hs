@@ -32,6 +32,7 @@ import qualified Data.Aeson.Key as AK
 import qualified Data.Aeson.KeyMap as AKM
 import qualified Data.HashMap.Strict as HM
 import qualified Data.HashMap.Strict as HashMap
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import qualified Data.List as DL
 import qualified Data.List as List
 import qualified Data.Map as M
@@ -303,28 +304,36 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
 
   -- Count one "request sent" per driver in this batch for the SRDStats sliding-window counters
   -- and reset each driver's idle clock, both surfaced in the POOLING dynamic-logic data.
-  forM_ dispatchPool $ \dPoolRes -> do
-    let personId = cast dPoolRes.driverPoolResult.driverId
-        -- Reuse pool driverTags (same source as MG perk resolution) — no Person KV/DB per dispatch.
-        ijMemberships = MgCampaign.extractIjCampaignMemberships dPoolRes.driverPoolResult.driverTags
-    SDP.incrementSrdSentCount personId
-    DriverIdleTime.resetIdleOnRequestSent personId
-    -- Each batch send counts as rrReceived (same searchTry in a later batch → +1 again).
-    -- Attribution: Lib.BehaviorTracker.CampaignQuote.quoteReceiveBump
-    let recvBump = BTQuote.quoteReceiveBump
-    SLJourney.bumpCampaignBehaviorMetricFromMemberships
-      personId
-      searchReq.providerId
-      searchReq.merchantOperatingCityId
-      transporterConfig.timeDiffFromUtc
-      recvBump.metric
-      1
-      recvBump.actionType
-      ijMemberships
+  -- Forked because it takes several Redis calls per driver and nothing later in this dispatch
+  -- reads the result: it must not delay (or fail) the notifications below.
+  fork "dispatchDriverCounters" $
+    forM_ dispatchPool $ \dPoolRes -> do
+      let personId = cast dPoolRes.driverPoolResult.driverId
+          -- Reuse pool driverTags (same source as MG perk resolution) — no Person KV/DB per dispatch.
+          ijMemberships = MgCampaign.extractIjCampaignMemberships dPoolRes.driverPoolResult.driverTags
+      SDP.incrementSrdSentCount personId
+      DriverIdleTime.resetIdleOnRequestSent personId
+      -- Each batch send counts as rrReceived (same searchTry in a later batch → +1 again).
+      -- Attribution: Lib.BehaviorTracker.CampaignQuote.quoteReceiveBump
+      let recvBump = BTQuote.quoteReceiveBump
+      SLJourney.bumpCampaignBehaviorMetricFromMemberships
+        personId
+        searchReq.providerId
+        searchReq.merchantOperatingCityId
+        transporterConfig.timeDiffFromUtc
+        recvBump.metric
+        1
+        recvBump.actionType
+        ijMemberships
 
   isValueAddNP <- CQVAN.isValueAddNP searchReq.bapId
   let isPrepaidEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
   flagNow <- getCurrentTime
+  -- Lookups whose answer is shared between drivers of this batch. Each is made for the first
+  -- driver that needs it and reused for the others.
+  farePolicyByTier <- liftIO $ newIORef M.empty
+  walletFloorByTier <- liftIO $ newIORef M.empty
+  pushTemplateByLanguage <- liftIO $ newIORef M.empty
   forM_ driverPoolZipSearchRequests $ \(dPoolRes, sReqFD) -> do
     let language = fromMaybe Maps.ENGLISH dPoolRes.driverPoolResult.language
     let needTranslation = language `elem` transporterConfig.languagesToBeTranslated
@@ -337,14 +346,22 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
     let holdOwnerId = fromMaybe dPoolRes.driverPoolResult.driverId.getId dPoolRes.driverPoolResult.fleetOwnerId
     addOfferHoldsForSearchTry transporterConfig isPrepaidEnabled holdOwnerId searchTry.id.getId searchTry.paymentInstrument searchTry.baseFare tripQuoteDetail.govtCharges tripQuoteDetail.tollCharges tripQuoteDetail.driverParkingCharge tripQuoteDetail.bufferedFare validTill
     let safetyCharges = maybe 0 DCC.charge $ find (\ac -> DCC.SAFETY_PLUS_CHARGES == ac.chargeCategory) tripQuoteDetail.conditionalCharges
-    farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory tripQuoteDetail.vehicleServiceTier searchReq.area tripQuoteDetail.estimateOrQuoteId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
+    farePolicy <-
+      lookupOncePerKey farePolicyByTier tripQuoteDetail.vehicleServiceTier $
+        getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory tripQuoteDetail.vehicleServiceTier searchReq.area tripQuoteDetail.estimateOrQuoteId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
     -- Scheduled rides: when this driver is short of the minimum balance, send that minimum so the app can guide them to recharge.
-    mbScheduledRideMinWalletBalance <- getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime flagNow (getScheduledRideMinWalletFloorFromSnapshot tripQuoteDetail.estimateOrQuoteId) dPoolRes.driverPoolResult.driverId.getId
+    let getWalletFloor =
+          lookupOncePerKey walletFloorByTier tripQuoteDetail.vehicleServiceTier $
+            getScheduledRideMinWalletFloorFromSnapshot tripQuoteDetail.estimateOrQuoteId
+    mbScheduledRideMinWalletBalance <- getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime flagNow getWalletFloor dPoolRes.driverPoolResult.driverId.getId
     mbTierName <- USRD.translatedTierName language searchReq sReqFD
     let entityData = (USRD.makeSearchRequestForDriverAPIEntity sReqFD translatedSearchReq searchTry bapMetadata dPoolRes.intelligentScores.rideRequestPopupDelayDuration dPoolRes.specialZoneExtraTip dPoolRes.keepHiddenForSeconds tripQuoteDetail.vehicleServiceTier needTranslation isValueAddNP useSilentFCMForForwardBatch tripQuoteDetail.driverPickUpCharge tripQuoteDetail.driverParkingCharge safetyCharges tripQuoteDetail.congestionCharges tripQuoteDetail.petCharges tripQuoteDetail.priorityCharges tripQuoteDetail.tollCharges tripQuoteDetail.govtCharges (Just farePolicy) transporterConfig.taxConfig.taxRegime mbRiderDetails transporterConfig.showRoutePerRequest tripQuoteDetail.luggageCharges) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
     Notify.cachePayloadForIOS sReqFD.clientDevice (USRD.mkSentEntityKey sReqFD.id) entityData entityData.searchRequestValidTill
     -- Notify.notifyOnNewSearchRequestAvailable searchReq.merchantOperatingCityId sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData
-    notificationData <- Notify.buildSendSearchRequestNotificationData searchTry.merchantOperatingCityId transporterConfig.timeDiffFromUtc sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken dPoolRes.driverPoolResult.language entityData EmptyDynamicParam (Just searchTry.tripCategory)
+    pushTemplate <-
+      lookupOncePerKey pushTemplateByLanguage dPoolRes.driverPoolResult.language $
+        Notify.findSearchRequestPushTemplate searchTry.merchantOperatingCityId (Just searchTry.tripCategory) dPoolRes.driverPoolResult.language
+    let notificationData = Notify.buildSendSearchRequestNotificationData pushTemplate transporterConfig.timeDiffFromUtc sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData EmptyDynamicParam
     let otherMerchantIds = [Just (Id "840327a8-f17c-4d7c-8199-a583cfaadc5f"), Just (Id "7e6a2982-f8b5-4c67-b8af-bf41f1b4a2c9"), Just (Id "8c91f173-a0e3-4c5b-b3a1-2a58d00f29b2")] :: [Maybe (Id DM.Merchant)] -- Array Contents are : [Dev/Master , UAT , Prod]
     let fallBackCity =
           bool
@@ -371,6 +388,18 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
       case customerNammaTags of
         Just tags -> any (\tag -> tag == TagNameValue "CustomerTier#Gold") tags
         Nothing -> False
+
+-- | Returns the answer saved for the key, running the lookup only when there is none yet.
+-- A failed lookup saves nothing. Not safe to share between threads.
+lookupOncePerKey :: (MonadIO m, Ord k) => IORef (M.Map k v) -> k -> m v -> m v
+lookupOncePerKey answersRef wantedKey runLookup = do
+  answers <- liftIO $ readIORef answersRef
+  case M.lookup wantedKey answers of
+    Just savedAnswer -> pure savedAnswer
+    Nothing -> do
+      newAnswer <- runLookup
+      liftIO $ modifyIORef' answersRef (M.insert wantedKey newAnswer)
+      pure newAnswer
 
 -- Driver-facing dist+eta only (Doesn't affect pooling, only ui change for now.)
 fetchDynamicPickupMetrics ::
