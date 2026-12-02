@@ -9,7 +9,7 @@ Namma Yatri aims to empower service providers with a high-tech, cost-effective a
 
 1. **Zero Commission**: Ensuring no commission fees for drivers, promoting fair earnings and economic empowerment for service providers.
 2. **Open**: Utilizing open data platforms, open code, and open networks to foster transparency, innovation, and collaboration within the community.
-3. **Optimize**: Achieve population scale growth with utility-like pricing by continuously optimizing maps, cloud, and development costs, all while maintaining high reliability and rich user experience.
+3. **Optimize**: Achieving population-scale growth with utility-like pricing by continuously optimizing maps, cloud, and development costs, all while maintaining high reliability and rich user experience.
 4. **Multimodal**: Supporting various modes of transport to provide comprehensive, integrated mobility solutions for a seamless user experience.
 5. **Shared Transport**: Promoting shared mobility options to reduce traffic congestion, lower costs, and minimize carbon emissions, contributing to a sustainable future.
 
@@ -112,7 +112,7 @@ Public transport is BAP-only: rider-app sells the ticket, but the operator (CMRL
 
 Backend internals (services, ports, packages) are documented in [`docs/backend/01-architecture-overview.md`](docs/backend/01-architecture-overview.md).
 
-## 🎯 Milestone and Growth
+## 🎯 Milestones and Growth
 With an ever-increasing number of rides facilitated, our platform is demonstrating its effectiveness and scalability. You can explore the real-time data and see the traction [here](https://nammayatri.in/open/?rides=All&tl=at).
 
 Here are some snapshots of our dashboard:
@@ -121,7 +121,7 @@ Here are some snapshots of our dashboard:
 *Comprehensive overview of the total rides completed, registered users, searches, and drivers' earnings.*
 
 ![Alt text](docs/images/open-data-2.png)
-*Daily trends of searches, completed trips, drivers' earnings, registered users, and enabled drivers, showing detailed metrics over time.**
+*Daily trends of searches, completed trips, drivers' earnings, registered users, and enabled drivers, showing detailed metrics over time.*
 
 ## 🤝 Get Involved
 Explore the code, provide feedback, and contribute to the project. Together, we can create a scalable, efficient, safe, and sustainable transportation network for our city.
@@ -135,7 +135,7 @@ Instructions to build and run the project can be found in the sub-project direct
 ### Contributing Guidelines
 We believe in the power of open-source. This repository aims to foster an open development platform for the mobility stack, where anyone can inspect and contribute. We welcome contributions in the form of bug reports, code patches, documentation updates, feature requests, and notifications of breaking changes in dependencies. Please read our [contributing guidelines](https://github.com/nammayatri/nammayatri/blob/main/docs/CONTRIBUTING.md) before you start.
 
-Happy Contributing
+Happy contributing!
 
 ## ✨ Thanks to all contributors
 
