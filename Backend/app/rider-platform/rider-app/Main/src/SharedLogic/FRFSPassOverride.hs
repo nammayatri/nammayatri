@@ -63,6 +63,7 @@ module SharedLogic.FRFSPassOverride
     breakoffTripCountFor,
     settleableAmountFor,
     netTripAdjustment,
+    tripCapacity,
     tryWithTripCountLock,
     BookedTripWindow (..),
     checkOverlappingBookingLimit,
@@ -861,7 +862,7 @@ refundTrip payment benefit quantity = unless (isUnlimitedBenefit benefit) . with
       -- count, so using it here would clamp every refund straight back to the pre-refund value.
       -- The release guards are per-search, so without a ceiling a second release for a different
       -- search on the same pass leaves the rider holding more trips than the pass ever granted.
-      mbCapacity <- forM benefit.maximumTripCount $ \soldCapacity -> max 0 . (soldCapacity +) <$> netTripAdjustment payment
+      mbCapacity <- tripCapacity payment benefit 0
       void $ seededRemainingTrips live (allowanceFor live benefit)
       credited <- Redis.incrby key (fromIntegral (max 1 quantity))
       remaining <- case mbCapacity of
@@ -944,6 +945,12 @@ netTripAdjustment payment =
     isAppliedTripAdjust logEntry =
       logEntry.operationType == DEntityValueLog.TripCountAdjust
         && logEntry.status == DEntityValueLog.APPLIED
+
+tripCapacity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> OverrideBenefit -> Int -> m (Maybe Int)
+tripCapacity payment benefit pendingDelta =
+  forM benefit.maximumTripCount $ \soldCapacity -> do
+    net <- netTripAdjustment payment
+    pure . max 0 . min soldCapacity $ soldCapacity + net + pendingDelta
 
 tripCountLockKey :: Id DPPP.PurchasedPassPayment -> Text
 tripCountLockKey paymentId = "FRFSPassOverride:TripCountLock-" <> paymentId.getId

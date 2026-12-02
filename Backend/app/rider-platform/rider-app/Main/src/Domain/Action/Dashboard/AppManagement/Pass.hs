@@ -275,7 +275,6 @@ getPurchasedPassPaymentTrips merchantShortId opCity purchasedPassPaymentId = do
 adjustPurchasedPassPaymentTrips :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> API.Types.Dashboard.AppManagement.Pass.PurchasedPassPaymentTripsAdjustReq -> Environment.Flow API.Types.Dashboard.AppManagement.Pass.PurchasedPassPaymentTripsResp)
 adjustPurchasedPassPaymentTrips merchantShortId opCity purchasedPassPaymentId req = do
   when (req.delta == 0) $ throwError (InvalidRequest "delta must not be 0")
-  when (abs req.delta > 10000) $ throwError (InvalidRequest "delta must be between -10000 and 10000")
   when (T.null (T.strip req.reason)) $ throwError (InvalidRequest "reason is required")
   let operationId = T.strip req.operationId
   when (T.null operationId) $ throwError (InvalidRequest "operationId is required")
@@ -298,10 +297,15 @@ adjustPurchasedPassPaymentTrips merchantShortId opCity purchasedPassPaymentId re
             unless (payment.status `elem` [Domain.Types.PurchasedPass.Active, Domain.Types.PurchasedPass.PreBooked]) $
               throwError (InvalidRequest $ "Trips can only be adjusted on an active or pre-booked pass, this one is " <> show payment.status)
             entry <- paymentEntry payment >>= fromMaybeM (InvalidRequest "This pass has no trip-based benefit")
-            FRFSPassOverride.remainingTrips payment (DPassOverrideConfig.entryBenefit entry) >>= \case
+            let benefit = DPassOverrideConfig.entryBenefit entry
+            mbCapacity <- FRFSPassOverride.tripCapacity payment benefit req.delta
+            FRFSPassOverride.remainingTrips payment benefit >>= \case
               Nothing -> pure (Left "This pass has unlimited trips")
               Just before
                 | before + req.delta < 0 -> pure . Left $ "Only " <> show before <> " trips left, cannot remove " <> show (negate req.delta)
+                | Just capacity <- mbCapacity,
+                  before + req.delta > capacity ->
+                  pure . Left $ show before <> " trips left and the pass allows at most " <> show capacity <> ", cannot add " <> show req.delta
                 | otherwise -> do
                   logEntry <- logTripAdjustment payment operationId req before
                   let markFailed = void . withTryCatch "adjustPurchasedPassPaymentTrips:markFailed" $ QEntityValueLog.updateByPrimaryKey logEntry {DEntityValueLog.status = DEntityValueLog.FAILED, DEntityValueLog.valueAfter = Just (show before)}
@@ -571,8 +575,7 @@ buildTripsResp :: Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> Kern
 buildTripsResp payment mbEntry = do
   let mbBenefit = DPassOverrideConfig.entryBenefit <$> mbEntry
   remainingTripCount <- maybe (pure Nothing) (FRFSPassOverride.remainingTrips payment) mbBenefit
-  effectiveMaximumTripCount <- forM (mbBenefit >>= (.maximumTripCount)) $ \soldCapacity ->
-    max 0 . (soldCapacity +) <$> FRFSPassOverride.netTripAdjustment payment
+  effectiveMaximumTripCount <- maybe (pure Nothing) (\benefit -> FRFSPassOverride.tripCapacity payment benefit 0) mbBenefit
   pure
     API.Types.Dashboard.AppManagement.Pass.PurchasedPassPaymentTripsResp
       { purchasedPassPaymentId = payment.id,
