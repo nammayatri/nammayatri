@@ -43,6 +43,8 @@ import Domain.Types.DriverSSN
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
 import Domain.Types.FarePolicy
 import qualified Domain.Types.FleetConfig as Fields
+import qualified Domain.Types.FleetDriverAssociation as DFDA
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.FleetRCAssociation as Fields
 import qualified Domain.Types.HyperVergeSdkLogs as DomainHVSdkLogs
 import qualified Domain.Types.HyperVergeVerification as Fields
@@ -283,8 +285,8 @@ getOnboardingConfigs (mbPersonId, _, merchantOpCityId) makeSelfieAadhaarPanManda
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let personLanguage = fromMaybe ENGLISH person.language
-  -- A fleet driver of a rental fleet sees the self-employed documents without the vehicle section.
-  isRentalDriver <- maybe False SVehicleDocs.isRentalFleetDriver <$> QDI.findById (cast personId)
+  -- A driver who rents the vehicle (recent fleet link to a RENTAL_FLEET) sees the self-employed documents without the vehicle section.
+  isRentalDriver <- (== Just DFO.RENTAL_FLEET) <$> (maybe (pure Nothing) FDA.findDriverFleetType =<< QDI.findById (cast personId))
   fst <$> getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle (Just person.role) isRentalDriver
 
 stagesDocumentCategoryFor ::
@@ -1673,9 +1675,8 @@ postDriverLinkToFleet (mbDriverId, merchantId, merchantOperatingCityId) req = do
           let requestReason = fromMaybe "Driver requested to join fleet" req.requestReason
           driver <- PersonQuery.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
           SOnboardingComms.setOnboardingAs transporterConfig SGuard.None driver DI.FLEET_DRIVER
-          SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver req.fleetOwnerId driverId) SGuard.LinkToFleet (SGuard.TargetDriver driverId) $ do
-            FDA.createFleetDriverAssociationIfNotExists driverId req.fleetOwnerId Nothing (fromMaybe DVC.CAR req.onboardingVehicleCategory) False (Just requestReason) (Just merchantId) (Just merchantOperatingCityId) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
-            SOnboardingComms.syncDriverFleetOwnership driverId -- the request row exists only now
+          SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver req.fleetOwnerId driverId) SGuard.LinkToFleet (SGuard.TargetDriver driverId) $
+            FDA.createFleetDriverAssociationIfNotExists driverId req.fleetOwnerId Nothing (fromMaybe DVC.CAR req.onboardingVehicleCategory) False DFDA.Driver (Just requestReason) (Just merchantId) (Just merchantOperatingCityId) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
   return Success
 
 postDriverOnboardingShareLink ::

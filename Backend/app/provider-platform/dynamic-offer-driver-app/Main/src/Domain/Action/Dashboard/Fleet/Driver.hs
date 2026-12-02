@@ -169,6 +169,7 @@ import Domain.Types.FleetBookingInformation ()
 import qualified Domain.Types.FleetBookingInformation as Fields
 import qualified Domain.Types.FleetConfig as DFC
 import Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetMemberAssociation as Fields
 import qualified Domain.Types.FleetOperatorAssociation as Fields
 import qualified Domain.Types.FleetOperatorStats as Fields
@@ -1926,9 +1927,7 @@ getDriverFleetDriverAssociation merchantShortId opCity mbIsActive mbLimit mbOffs
                   responseReason = responseReason,
                   driverDob = driverDob,
                   failedRules = failedRules,
-                  enableCashRide = Just (fromMaybe True fda.enableCashRide),
-                  consentStatus = DCommon.castFleetDriverConsentStatus <$> fda.consentStatus,
-                  consentBy = Just (fleetDriverConsentBy fda)
+                  enableCashRide = Just (fromMaybe True fda.enableCashRide)
                 }
         pure ls
     getVehicleDetails ::
@@ -2158,9 +2157,7 @@ getDriverFleetVehicleAssociation merchantShortId opCity mbLimit mbOffset mbVehic
                   driverEmail = driverEmailValue,
                   driverDob = Nothing,
                   failedRules = Just vrc.failedRules,
-                  enableCashRide = Nothing,
-                  consentStatus = Nothing, -- vehicle list: no driver link row here
-                  consentBy = Nothing
+                  enableCashRide = Nothing
                 }
         pure ls
 
@@ -3019,7 +3016,6 @@ linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorA
     when (merchant.overwriteAssociation == Just True) $
       DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
     QFDV.createFleetDriverAssociationWithLTSSync person.id (Id fleetOwnerId) Nothing (Just person.merchantId) (Just person.merchantOperatingCityId)
-    SOnboardingComms.syncDriverFleetOwnership person.id
     fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver person.id merchantOpCityId
     when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById person.id
     Analytics.handleDriverAnalyticsAndFlowStatus
@@ -3805,8 +3801,7 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
               when (merchant.overwriteAssociation == Just True) $
                 DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
             let onboardedOperatorId = if isNew then mbOperatorId else Nothing
-            FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
-            SOnboardingComms.syncDriverFleetOwnership person.id
+            FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False DFDA.Fleet Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
             whenJust req_.badgeType $ createOrUpdateFleetBadge merchant moc person req_ fleetOwner
             fork "Sending onboarding link SMS to Driver" $
               SOnbCommon.sendOnboardingLinkSms moc transporterConfig person (Just fleetOwner)
@@ -3926,7 +3921,7 @@ getDriverFleetOwnerList merchantShortId opCity mbApprovalStatus mbBlocked mbEnab
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   let mbFleetType = DRegV2.castFleetType <$> mbFleetTypeReg
-  fleetOwnerListItems <- FleetOwnerList.getFleetOwnerList (Nothing, merchant.id, merchantOpCity.id) mbApprovalStatus mbBlocked mbEnabled mbFleetType mbFromDate mbLimit mbSearchString mbOffset mbOnlyEnabled mbToDate Nothing mbVerified -- dashboard list has no vehicleOwnership filter
+  fleetOwnerListItems <- FleetOwnerList.getFleetOwnerList (Nothing, merchant.id, merchantOpCity.id) mbApprovalStatus mbBlocked mbEnabled mbFleetType mbFromDate mbLimit mbSearchString mbOffset mbOnlyEnabled mbToDate mbVerified
   pure $ map fleetOwnerListItemToCommon fleetOwnerListItems
   where
     fleetOwnerListItemToCommon :: FleetOwnerListAPI.FleetOwnerListItem -> Common.FleetOwnerListItem
@@ -4546,7 +4541,7 @@ postDriverFleetApproveDriver merchantShortId opCity fleetOwnerId req = do
   driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
 
   fleetDriverAssociation <- QFDV.findByDriverIdAndFleetOwnerId driverId fleetOwnerId False >>= fromMaybeM (InvalidRequest "No pending fleet association found")
-  when (isNothing fleetDriverAssociation.requestReason) $ throwError $ InvalidRequest "Cannot approve or reject fleet-initiated request. Driver must consent first."
+  when (QFDV.fleetLinkRequestedBy fleetDriverAssociation == DFDA.Fleet) $ throwError $ InvalidRequest "Cannot approve or reject fleet-initiated request. Driver must consent first."
 
   (pnType, messageBuilder) <- case req.approve of
     Just True -> do
@@ -4554,7 +4549,6 @@ postDriverFleetApproveDriver merchantShortId opCity fleetOwnerId req = do
         void $ QFDV.findPendingById fleetDriverAssociation.id >>= fromMaybeM (InvalidRequest "No pending fleet association found")
         SA.endDriverAssociationsKeepingInviteFrom merchantOpCityId transporterConfig driver (Just (Id fleetOwnerId))
         QFDV.approveFleetDriverAssociation driverId (Id fleetOwnerId) req.reason
-        QFDV.updateConsentStatus (Just FLEET_ACCEPTED) fleetDriverAssociation.id
         SOnboardingComms.setOnboardingAsWithoutLock transporterConfig driver DI.FLEET_DRIVER
         when (merchant.overwriteAssociation == Just True) $ do
           DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig driverId
@@ -4573,11 +4567,9 @@ postDriverFleetApproveDriver merchantShortId opCity fleetOwnerId req = do
           )
       pure (DriverPush_Driver_FleetRequestApproved, \pn -> pn.body)
     _ -> do
-      SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) driverId) SGuard.UnlinkFromFleet (SGuard.TargetDriver driverId) $ do
+      SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetOwnerId) driverId) SGuard.UnlinkFromFleet (SGuard.TargetDriver driverId) $
         QFDV.rejectFleetDriverAssociation driverId (Id fleetOwnerId) req.reason
-        QFDV.updateConsentStatus (Just FLEET_REJECTED) fleetDriverAssociation.id
       SOnboardingComms.resetOnboardingAsIfNoFleet transporterConfig driverId
-      SOnboardingComms.syncDriverFleetOwnership driverId -- onboardingAs may stay FLEET_DRIVER (looking for a fleet)
       pure
         ( DriverPush_Driver_FleetRequestRejected,
           \pn -> pn.body <> maybe "" (" " <>) req.reason
@@ -4614,10 +4606,9 @@ postDriverFleetDriverChangeFleetOwner merchantShortId opCity driverId req = do
     -- system total drifts down on every reassignment. Guarded on linkAsActive because an
     -- inactive row is not part of ACTIVE_DRIVER_COUNT, and hung off onCreated so a pre-existing
     -- link cannot double-count.
-    FDV.createFleetDriverAssociationIfNotExists personId newFleetOwner.id Nothing (fromMaybe DVC.CAR driverInfo.onboardingVehicleCategory) linkAsActive req.reason (Just merchant.id) (Just moc.id) $
+    FDV.createFleetDriverAssociationIfNotExists personId newFleetOwner.id Nothing (fromMaybe DVC.CAR driverInfo.onboardingVehicleCategory) linkAsActive (maybe DFDA.Fleet (const DFDA.Driver) req.reason) req.reason (Just merchant.id) (Just moc.id) $
       when (linkAsActive && transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics) $
         Analytics.incrementFleetOwnerAnalyticsActiveDriverCount transporterConfig (Just newFleetOwner.id.getId) personId
-    SOnboardingComms.syncDriverFleetOwnership personId -- the new fleet may be of another type
     when linkAsActive $ fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver personId moc.id
   fork "Fleet owner change notification" $
     SOnboardingComms.notifyOnFleetOwnerChange moc.id person newFleetOwner mbOldFleetOwner
@@ -5508,11 +5499,3 @@ postDriverFleetDriverAutoAssign merchantShortId opCity requestorId driverId mbFl
         FDS.applyFleetSettings True cityTiers driver vehicle
       else FDS.removeAutoAssign tiers driver vehicle
   pure Success
-
--- | Who has to consent to this link: the fleet for a driver's request, the driver for a fleet's invite.
---   Rows from before initiatedBy existed fall back to requestReason (set only on driver requests).
-fleetDriverConsentBy :: FleetDriverAssociation -> Common.ConsentBy
-fleetDriverConsentBy fda = case fda.initiatedBy of
-  Just DRIVER_INITIATED -> Common.BY_FLEET
-  Just FLEET_INITIATED -> Common.BY_DRIVER
-  Nothing -> if isJust fda.requestReason then Common.BY_FLEET else Common.BY_DRIVER

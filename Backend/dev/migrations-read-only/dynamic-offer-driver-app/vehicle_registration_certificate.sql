@@ -179,13 +179,3 @@ ALTER TABLE atlas_driver_offer_bpp.vehicle_registration_certificate ADD COLUMN i
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.vehicle_registration_certificate ADD COLUMN reject_reason_key text ;
-
-
-
-------- SQL updates -------
-
-
-
-
-------- SQL updates -------
-

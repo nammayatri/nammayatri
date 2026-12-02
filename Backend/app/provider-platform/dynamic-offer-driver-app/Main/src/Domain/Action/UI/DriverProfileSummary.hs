@@ -17,6 +17,7 @@ import qualified Domain.Action.UI.Person as SP
 import qualified Domain.Types.DriverInformation as DriverInfo
 import qualified Domain.Types.DriverStats as Fields
 import Domain.Types.FeedbackBadge (FeedbackBadge (..))
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
@@ -86,6 +87,7 @@ getDriverProfileSummary :: (CacheFlow m r, Esq.EsqDBReplicaFlow m r, EncFlow m r
 getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
   person <- B.runInReplica $ QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   vehicleMB <- B.runInReplica $ QVehicle.findById person.id
+  vehicleOwnership <- maybe (pure DFO.Owned) SD.getVehicleOwnership vehicleMB
   (fleetOwnerMobileNumber, fleetOwnerName) <- case fleetInfo of
     Just True -> do
       mbFda <- FDV.findByDriverId driverId True
@@ -156,7 +158,7 @@ getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
         totalRidesAssigned = fromMaybe 0 driverStats.totalRidesAssigned,
         mobileNumber = decMobNum,
         rating = SP.roundToOneDecimal <$> driverStats.rating,
-        linkedVehicle = SD.makeVehicleAPIEntity mbDefaultServiceTier <$> vehicleMB,
+        linkedVehicle = SD.makeVehicleAPIEntity mbDefaultServiceTier vehicleOwnership <$> vehicleMB,
         totalDistanceTravelled = driverStats.totalDistance,
         totalDistanceTravelledWithUnit = convertMetersToDistance driverStats.distanceUnit driverStats.totalDistance,
         language = person.language,

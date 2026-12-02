@@ -18,7 +18,6 @@ module SharedLogic.DriverOnboarding.Status
     fetchVehicleDocStatusesForRC,
     fetchDriverDocStatusesForPerson,
     invalidDependencyDocs,
-    getRejectedFleetRequestInfo,
     getFleetDocVerificationConfig,
     findFleetDocVerificationConfig,
     hasActiveFleetAssociation,
@@ -79,7 +78,6 @@ import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.DriverSSN as Fields
 import qualified Domain.Types.DriverUdyam as DUdyam
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
-import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as FODVC
 import qualified Domain.Types.FleetOwnerInformation as DFOI
 import qualified Domain.Types.FleetOwnership as DFO
@@ -164,7 +162,7 @@ data VehicleDocsContext = VehicleDocsContext
   { allDocVerificationConfigs :: DocVerificationConfigs,
     driverDocConfigs :: [DVC.DocumentVerificationConfig],
     vehicleDocumentsUnverified :: [VehicleDocumentItem],
-    isRentalDriver :: Bool -- fleet driver of a RENTAL_FLEET (driver_information.onboarding_as + fleet_type)
+    isRentalDriver :: Bool -- most recent fleet link is to a RENTAL_FLEET
   }
 
 -- PENDING means "pending verification"
@@ -563,7 +561,7 @@ buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipM
   let baseDriverDocConfigs = fromRight [] baseConfigs :: [DVC.DocumentVerificationConfig]
   -- Rental-fleet scoping (no change for anyone else):
   --  * a fleet owner gets the document rows for its fleet type;
-  --  * a fleet driver of a rental fleet (onboardingAs = FLEET_DRIVER, fleet_type = RENTAL_FLEET) gets the
+  --  * a fleet driver whose most recent fleet link is to a RENTAL_FLEET gets the
   --    self-employed document set without vehicle documents. Only the driver's own configs are scoped;
   --    vehicle checks below keep the full list.
   (allDocVerificationConfigs, isRentalDriver) <- case baseConfigs of
@@ -571,7 +569,7 @@ buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipM
       fleetType <- maybe DFO.NORMAL_FLEET (.fleetType) <$> QFOI.findByPrimaryKey person.id
       pure (Left (fleetConfigsForFleetType fleetType fleetConfigs), False)
     Right driverConfigs -> do
-      isRental <- maybe False isRentalFleetDriver <$> DIQuery.findById (cast person.id)
+      isRental <- (== Just DFO.RENTAL_FLEET) <$> (maybe (pure Nothing) QFDA.findDriverFleetType =<< DIQuery.findById (cast person.id))
       pure (Right (if isRental then scopeRentalDriverConfigs driverConfigs else driverConfigs), isRental)
   (driverDocConfigs, vehicleDocumentsUnverified) <-
     case (SDO.isFleetRole person.role, mbReqRegistrationNo) of
@@ -1718,45 +1716,33 @@ getDigilockerResponseCode driverId = do
 getRecentFleetDriverAssociationInfo :: OnboardingFlow m r => Id DP.Person -> m (Maybe DOVT.FleetInfo)
 getRecentFleetDriverAssociationInfo driverId = do
   fdas <- QFDA.findAllByDriverIdWithStatus driverId
-  maybe (pure Nothing) fleetInfoFromAssociation (listToMaybe (sortOn (Down . (.createdAt)) fdas))
-
--- | The driver's latest fleet link when it was rejected (by the fleet or by the driver), for the
---   driver app's onboarding status page. Links recorded before consent_status existed have none, so
---   nothing changes for them. Not used by the dashboard status endpoints.
-getRejectedFleetRequestInfo :: OnboardingFlow m r => Id DP.Person -> m (Maybe DOVT.FleetInfo)
-getRejectedFleetRequestInfo driverId = do
-  mbLatest <- QFDA.findLatestByDriverId driverId
-  case mbLatest of
-    Just fda | fda.consentStatus `elem` [Just DFDA.FLEET_REJECTED, Just DFDA.DRIVER_REJECTED] -> fleetInfoFromAssociation fda
-    _ -> pure Nothing
-
-fleetInfoFromAssociation :: OnboardingFlow m r => DFDA.FleetDriverAssociation -> m (Maybe DOVT.FleetInfo)
-fleetInfoFromAssociation fda = do
-  mbFleetPerson <- QPerson.findById (Id fda.fleetOwnerId)
-  case mbFleetPerson of
+  case listToMaybe (sortOn (Down . (.createdAt)) fdas) of
     Nothing -> pure Nothing
-    Just fleetPerson -> do
-      fleetPhoneNumber <- decrypt `mapM` fleetPerson.mobileNumber
-      fleetOwnerInfo <- QFOI.findByPrimaryKey (Id fda.fleetOwnerId)
-      now <- getCurrentTime
-      pure $
-        Just
-          DOVT.FleetInfo
-            { id = fda.fleetOwnerId,
-              ownerName = fleetPerson.firstName <> maybe "" (" " <>) fleetPerson.lastName,
-              fleetName = fleetOwnerInfo >>= (.fleetName),
-              phoneNumber = fleetPhoneNumber,
-              address = fleetOwnerInfo >>= (.stripeAddress),
-              requestReason = fda.requestReason,
-              responseReason = fda.responseReason,
-              chargesEnabled = Nothing,
-              createdAt = fda.createdAt,
-              isActive = fda.isActive,
-              isAssociated = maybe False (> now) fda.associatedTill,
-              associatedTill = fda.associatedTill,
-              consentStatus = fda.consentStatus,
-              initiatedBy = Just (QFDA.fleetLinkInitiatedBy fda)
-            }
+    Just fda -> do
+      mbFleetPerson <- QPerson.findById (Id fda.fleetOwnerId)
+      case mbFleetPerson of
+        Nothing -> pure Nothing
+        Just fleetPerson -> do
+          fleetPhoneNumber <- decrypt `mapM` fleetPerson.mobileNumber
+          fleetOwnerInfo <- QFOI.findByPrimaryKey (Id fda.fleetOwnerId)
+          now <- getCurrentTime
+          pure $
+            Just
+              DOVT.FleetInfo
+                { id = fda.fleetOwnerId,
+                  ownerName = fleetPerson.firstName <> maybe "" (" " <>) fleetPerson.lastName,
+                  fleetName = fleetOwnerInfo >>= (.fleetName),
+                  phoneNumber = fleetPhoneNumber,
+                  address = fleetOwnerInfo >>= (.stripeAddress),
+                  requestReason = fda.requestReason,
+                  responseReason = fda.responseReason,
+                  chargesEnabled = Nothing,
+                  createdAt = fda.createdAt,
+                  isActive = fda.isActive,
+                  isAssociated = maybe False (> now) fda.associatedTill,
+                  associatedTill = fda.associatedTill,
+                  requestedBy = Just (QFDA.fleetLinkRequestedBy fda)
+                }
 
 getDigilockerDocStatusMap :: OnboardingFlow m r => Id DP.Person -> m DocStatus.DocStatusMap
 getDigilockerDocStatusMap driverId = do

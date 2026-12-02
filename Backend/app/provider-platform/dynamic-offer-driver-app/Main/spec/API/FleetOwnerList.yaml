@@ -3,7 +3,6 @@ imports:
   Merchant: Domain.Types.Merchant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   FleetType: Domain.Types.FleetOwnership
-  VehicleOwnership: Domain.Types.FleetOwnership
   Address: Kernel.External.Payment.Stripe.Types
   ApprovalStatusFilter: Dashboard.Common.Driver
   DisabledReasonFlag: Domain.Types.DriverInformation
@@ -16,7 +15,6 @@ types:
     - merchantId: Id Merchant
     - merchantOperatingCityId: Id MerchantOperatingCity
     - fleetType: FleetType
-    - vehicleOwnership: Maybe VehicleOwnership
     - enabled: Bool
     - verified: Bool
     - approved: Maybe Bool
@@ -47,6 +45,5 @@ apis:
         verified: Bool
         approvalStatus: ApprovalStatusFilter
         enabled: Bool
-        vehicleOwnership: VehicleOwnership
       response:
         type: "[FleetOwnerListItem]"

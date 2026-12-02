@@ -2,6 +2,7 @@ imports:
   Person: Domain.Types.Person
   Role: Domain.Types.Person
   FleetType: Domain.Types.FleetOwnership
+  VehicleOwnership: Domain.Types.FleetOwnership
   Merchant: Domain.Types.Merchant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   UTCTime: Kernel.Prelude
@@ -1154,6 +1155,7 @@ FleetRCAssociation:
     rcId: Id VehicleRegistrationCertificate
     associatedOn: UTCTime
     associatedTill: Maybe UTCTime
+    vehicleOwnership: Maybe VehicleOwnership
   constraints:
     id: PrimaryKey
     rcId: "!SecondaryKey" # forcing to be a secondary key

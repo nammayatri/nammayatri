@@ -6,7 +6,6 @@ module Storage.Queries.DriverInformation (module Storage.Queries.DriverInformati
 
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.Extra.Plan
-import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Person
 import qualified Domain.Types.UpgradedTier
 import Kernel.Beam.Functions
@@ -144,20 +143,6 @@ updateExtraFareMitigation :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kern
 updateExtraFareMitigation extraFareMitigationFlag driverId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.extraFareMitigationFlag extraFareMitigationFlag, Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
-
-updateFleetOwnershipDetails ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Maybe Domain.Types.FleetOwnership.FleetType ->
-  (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleOwnership -> (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.CompanyOwnership -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())))
-updateFleetOwnershipDetails fleetType vehicleOwnership companyOwnership driverId = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.fleetType fleetType,
-      Se.Set Beam.vehicleOwnership vehicleOwnership,
-      Se.Set Beam.companyOwnership companyOwnership,
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 updateIsInteroperable :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updateIsInteroperable isInteroperable driverId = do
@@ -298,7 +283,6 @@ updateByPrimaryKey (Domain.Types.DriverInformation.DriverInformation {..}) = do
       Se.Set Beam.canSwitchToIntraCity (Kernel.Prelude.Just canSwitchToIntraCity),
       Se.Set Beam.canSwitchToRental (Kernel.Prelude.Just canSwitchToRental),
       Se.Set Beam.compAadhaarImagePath compAadhaarImagePath,
-      Se.Set Beam.companyOwnership companyOwnership,
       Se.Set Beam.dailyCancellationRateBlockingCooldown dailyCancellationRateBlockingCooldown,
       Se.Set Beam.dailyExtraKms dailyExtraKms,
       Se.Set Beam.disabledReasonFlag disabledReasonFlag,
@@ -318,7 +302,6 @@ updateByPrimaryKey (Domain.Types.DriverInformation.DriverInformation {..}) = do
       Se.Set Beam.enabledReasonFlag enabledReasonFlag,
       Se.Set Beam.extraFareMitigationFlag extraFareMitigationFlag,
       Se.Set Beam.firstVerifiedAt firstVerifiedAt,
-      Se.Set Beam.fleetType fleetType,
       Se.Set Beam.forwardBatchingEnabled (Kernel.Prelude.Just forwardBatchingEnabled),
       Se.Set Beam.hasAdvanceBooking (Kernel.Prelude.Just hasAdvanceBooking),
       Se.Set Beam.hasRideStarted hasRideStarted,
@@ -382,7 +365,6 @@ updateByPrimaryKey (Domain.Types.DriverInformation.DriverInformation {..}) = do
       Se.Set Beam.tripDistanceMaxThreshold tripDistanceMaxThreshold,
       Se.Set Beam.tripDistanceMinThreshold tripDistanceMinThreshold,
       Se.Set Beam.unhygienicVehicleViolationCount unhygienicVehicleViolationCount,
-      Se.Set Beam.vehicleOwnership vehicleOwnership,
       Se.Set Beam.vehicleUnsafeViolationCount vehicleUnsafeViolationCount,
       Se.Set Beam.verified verified,
       Se.Set Beam.weeklyCancellationRateBlockingCooldown weeklyCancellationRateBlockingCooldown,

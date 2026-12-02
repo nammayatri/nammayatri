@@ -10,8 +10,7 @@ module Domain.Action.Dashboard.Common
     checkFleetOwnerVerification,
     checkFleetOwnerRole,
     castDashboardVehicleVariantToDomain,
-    castFleetDriverInitiatedBy,
-    castFleetDriverConsentStatus,
+    castRequestedBy,
     castDriverVehicleOwnership,
     castDriverCompanyOwnership,
   )
@@ -249,24 +248,17 @@ castDashboardVehicleVariantToDomain = \case
   Common.EV_SUV -> DV.EV_SUV
   Common.SHARED_CAB -> DV.SHARED_CAB
 
-castFleetDriverInitiatedBy :: DFDA.AssociationInitiator -> CD.FleetDriverInitiatedBy
-castFleetDriverInitiatedBy = \case
-  DFDA.DRIVER_INITIATED -> CD.DRIVER_INITIATED
-  DFDA.FLEET_INITIATED -> CD.FLEET_INITIATED
-
-castFleetDriverConsentStatus :: DFDA.ConsentStatus -> CD.FleetDriverConsentStatus
-castFleetDriverConsentStatus = \case
-  DFDA.DRIVER_ACCEPTED -> CD.DRIVER_ACCEPTED
-  DFDA.DRIVER_REJECTED -> CD.DRIVER_REJECTED
-  DFDA.FLEET_ACCEPTED -> CD.FLEET_ACCEPTED
-  DFDA.FLEET_REJECTED -> CD.FLEET_REJECTED
+castRequestedBy :: DFDA.RequestedBy -> CD.RequestedBy
+castRequestedBy = \case
+  DFDA.Driver -> CD.Driver
+  DFDA.Fleet -> CD.Fleet
 
 castDriverVehicleOwnership :: DFO.VehicleOwnership -> CD.DriverVehicleOwnership
 castDriverVehicleOwnership = \case
-  DFO.OWN -> CD.OWN
-  DFO.RENT -> CD.RENT
+  DFO.Owned -> CD.Owned
+  DFO.Rented -> CD.Rented
 
 castDriverCompanyOwnership :: DFO.CompanyOwnership -> CD.DriverCompanyOwnership
 castDriverCompanyOwnership = \case
-  DFO.DRIVER_OWNED -> CD.DRIVER_OWNED
-  DFO.FLEET_OWNED -> CD.FLEET_OWNED
+  DFO.SelfEmployed -> CD.SelfEmployed
+  DFO.UnderCompany -> CD.UnderCompany

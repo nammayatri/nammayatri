@@ -2,8 +2,7 @@ imports:
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   DocumentVerificationConfig: Domain.Types.DocumentVerificationConfig
   DocumentType: Domain.Types.DocumentVerificationConfig
-  ConsentStatus: Domain.Types.FleetDriverAssociation
-  AssociationInitiator: Domain.Types.FleetDriverAssociation
+  RequestedBy: Domain.Types.FleetDriverAssociation
   DocumentCategory: Domain.Types.DocumentVerificationConfig
   DocumentApplicableType: Domain.Types.DocumentVerificationConfig
   DocumentFlowGrouping: Domain.Types.DocumentVerificationConfig
@@ -282,8 +281,7 @@ types:
     isActive: Bool
     isAssociated: Bool
     associatedTill: Maybe UTCTime
-    consentStatus: Maybe ConsentStatus
-    initiatedBy: Maybe AssociationInitiator
+    requestedBy: Maybe RequestedBy
   HVSdkCallLogReq:
     txnId: Text
     hvFlowId: Maybe Text

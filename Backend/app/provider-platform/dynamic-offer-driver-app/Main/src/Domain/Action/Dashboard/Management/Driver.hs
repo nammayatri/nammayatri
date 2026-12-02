@@ -479,8 +479,7 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
                 associatedTill = fda.associatedTill,
                 requestReason = fda.requestReason,
                 responseReason = fda.responseReason,
-                initiatedBy = Just (DCommon.castFleetDriverInitiatedBy (QFDA.fleetLinkInitiatedBy fda)),
-                consentStatus = DCommon.castFleetDriverConsentStatus <$> fda.consentStatus
+                requestedBy = Just (DCommon.castRequestedBy (QFDA.fleetLinkRequestedBy fda))
               }
   pure $
     Common.DriverListItem
@@ -503,8 +502,7 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
         docsVerificationStatusUpdatedAt = fromMaybe driverInformation.createdAt driverInformation.docsVerificationStatusUpdatedAt,
         approved = driverInformation.approved,
         onboardingAs = castOnboardingAs <$> driverInformation.onboardingAs,
-        vehicleOwnership = DCommon.castDriverVehicleOwnership <$> driverInformation.vehicleOwnership,
-        companyOwnership = DCommon.castDriverCompanyOwnership <$> driverInformation.companyOwnership,
+        companyOwnership = Just (DCommon.castDriverCompanyOwnership (QFDA.driverCompanyOwnership (mfilter (QFDA.isActiveFleetAssociation now) mbFda))),
         recentFleetInfo = mbRecentFleetInfo,
         hasActiveRc = HS.member person.id driversWithActiveRc,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInformation.disabledReasonFlag,
