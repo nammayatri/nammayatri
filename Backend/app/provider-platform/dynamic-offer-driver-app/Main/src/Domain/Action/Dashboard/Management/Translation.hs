@@ -19,6 +19,7 @@ module Domain.Action.Dashboard.Management.Translation
     getTranslationKeys,
     postTranslationUpsert,
     getTranslationSearch,
+    getTranslationAllKeys,
   )
 where
 
@@ -233,17 +234,13 @@ getTranslationSearch merchantShortId opCity mbLanguage mbLimit mbOffset searchVa
   let needle = T.toLower (T.strip searchValue)
   when (T.length needle < 2) $ throwError $ InvalidRequest "Search text needs at least 2 characters"
   merchantOpCity <- findCity merchantShortId opCity
-  (listed, untyped) <- cityKeys merchantOpCity.id
-  let translated = listed <> [(untypedTextDomain, untyped)]
   let contains t = needle `T.isInfixOf` T.toLower t
       byText = searchType == Common.TEXT
       nameHit names = not byText && any contains names
       textHit language text = byText && maybe True (== language) mbLanguage && contains text
       refHit ref = nameHit (ref.refKey : maybeToList ref.refLegacy)
-      searched = [(domain, if byText then refs else filter refHit refs) | (domain, refs) <- translated]
-  stored <- readStored ForShow merchantOpCity.id searched
-  let responses = [keysResp domain refs (bestRows (domain.domainRows refs stored)) | (domain, refs) <- searched <> [(untypedPushDomain, untypedPushKeys stored.storedPushes)]]
-      hit entry = nameHit (entry.key : maybeToList entry.legacyKey) || any (\t -> textHit t.language t.text) entry.texts
+  responses <- domainResponses merchantOpCity (if byText then identity else filter refHit)
+  let hit entry = nameHit (entry.key : maybeToList entry.legacyKey) || any (\t -> textHit t.language t.text) entry.texts
       matched = [(resp, entry) | resp <- responses, entry <- resp.entries, hit entry]
       page = take (min maxLimit (fromMaybe defaultLimit mbLimit)) (drop (fromMaybe 0 mbOffset) matched)
       sameDomain a b = (fst a).domain == (fst b).domain
@@ -255,6 +252,22 @@ getTranslationSearch merchantShortId opCity mbLanguage mbLimit mbOffset searchVa
   where
     maxLimit = 200
     defaultLimit = 50
+
+-- | Every domain of the city with its keys and their texts: what 'getTranslationKeys' answers for
+-- each, read once for all of them.
+getTranslationAllKeys :: ShortId DM.Merchant -> Context.City -> Flow Common.TranslationAllKeysResp
+getTranslationAllKeys merchantShortId opCity = do
+  merchantOpCity <- findCity merchantShortId opCity
+  Common.TranslationAllKeysResp <$> domainResponses merchantOpCity identity
+
+-- | The keys response of every domain of the city, the listed domains in order, then the untyped
+-- keys; 'keep' narrows the keys whose rows are read.
+domainResponses :: DMOC.MerchantOperatingCity -> ([KeyRef] -> [KeyRef]) -> Flow [Common.TranslationKeysResp]
+domainResponses merchantOpCity keep = do
+  (listed, untyped) <- cityKeys merchantOpCity.id
+  let covered = [(domain, keep refs) | (domain, refs) <- listed <> [(untypedTextDomain, untyped)]]
+  stored <- readStored ForShow merchantOpCity.id covered
+  pure [keysResp domain refs (bestRows (domain.domainRows refs stored)) | (domain, refs) <- covered <> [(untypedPushDomain, untypedPushKeys stored.storedPushes)]]
 
 postTranslationUpsert :: ShortId DM.Merchant -> Context.City -> Text -> Common.TranslationUpsertReq -> Flow Common.TranslationUpsertRes
 postTranslationUpsert merchantShortId opCity domainName req = do

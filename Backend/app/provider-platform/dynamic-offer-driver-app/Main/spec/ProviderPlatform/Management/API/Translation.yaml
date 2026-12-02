@@ -55,6 +55,16 @@ apis:
       migrate:
         capability: system-config.translation.read
 
+  # Every domain of GET /domains with its keys and their texts, in that order: the bodies of
+  # GET /{domain}/keys for all of them in one response (a file download of all the texts).
+  - GET:
+      endpoint: /allKeys
+      auth: ApiAuthV2
+      response:
+        type: TranslationAllKeysResp
+      migrate:
+        capability: system-config.translation.read
+
 types:
   TranslationDomainsResp:
     - domains: [TranslationDomainSummary]
@@ -84,6 +94,9 @@ types:
     - fields: "[!Text]"
     - dimensions: [TranslationDimension]
     - entries: [TranslationKeyEntry]
+
+  TranslationAllKeysResp:
+    - domains: [TranslationKeysResp]
 
   # results: each domain with a matching key, holding only its matching keys and every text of
   # those keys. summary.totalCount: matching keys; summary.count: keys in this page.

@@ -17,6 +17,10 @@ import Kernel.Utils.TH
 import Servant
 import Servant.Client
 
+data TranslationAllKeysResp = TranslationAllKeysResp {domains :: [TranslationKeysResp]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data TranslationDimension = TranslationDimension {name :: Kernel.Prelude.Text, values :: [Kernel.Prelude.Text]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -106,7 +110,7 @@ data TranslationUpsertRes = TranslationUpsertRes {saved :: Kernel.Prelude.Int, f
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = "translation" :> (GetTranslationDomains :<|> (GetTranslationKeys :<|> (PostTranslationUpsert :<|> GetTranslationSearch)))
+type API = "translation" :> (GetTranslationDomains :<|> (GetTranslationKeys :<|> (PostTranslationUpsert :<|> (GetTranslationSearch :<|> GetTranslationAllKeys))))
 
 type GetTranslationDomains = "domains" :> Get '[JSON] TranslationDomainsResp
 
@@ -134,23 +138,27 @@ type GetTranslationSearch =
               )
        )
 
+type GetTranslationAllKeys = "allKeys" :> Get '[JSON] TranslationAllKeysResp
+
 data TranslationAPIs = TranslationAPIs
   { getTranslationDomains :: EulerHS.Types.EulerClient TranslationDomainsResp,
     getTranslationKeys :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient TranslationKeysResp,
     postTranslationUpsert :: Kernel.Prelude.Text -> (TranslationUpsertReq -> EulerHS.Types.EulerClient TranslationUpsertRes),
-    getTranslationSearch :: Kernel.Prelude.Maybe Kernel.External.Types.Language -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Text -> (TranslationSearchType -> EulerHS.Types.EulerClient TranslationSearchResp))))
+    getTranslationSearch :: Kernel.Prelude.Maybe Kernel.External.Types.Language -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Text -> (TranslationSearchType -> EulerHS.Types.EulerClient TranslationSearchResp)))),
+    getTranslationAllKeys :: EulerHS.Types.EulerClient TranslationAllKeysResp
   }
 
 mkTranslationAPIs :: Client EulerHS.Types.EulerClient API -> TranslationAPIs
 mkTranslationAPIs translationClient = (TranslationAPIs {..})
   where
-    getTranslationDomains :<|> getTranslationKeys :<|> postTranslationUpsert :<|> getTranslationSearch = translationClient
+    getTranslationDomains :<|> getTranslationKeys :<|> postTranslationUpsert :<|> getTranslationSearch :<|> getTranslationAllKeys = translationClient
 
 data TranslationUserActionType
   = GET_TRANSLATION_DOMAINS
   | GET_TRANSLATION_KEYS
   | POST_TRANSLATION_UPSERT
   | GET_TRANSLATION_SEARCH
+  | GET_TRANSLATION_ALL_KEYS
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

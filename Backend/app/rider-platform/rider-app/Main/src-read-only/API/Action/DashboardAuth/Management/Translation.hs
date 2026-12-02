@@ -24,7 +24,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "translation" :> (GetTranslationDomains :<|> (GetTranslationKeys :<|> (PostTranslationUpsert :<|> GetTranslationSearch)))
+type API = "translation" :> (GetTranslationDomains :<|> (GetTranslationKeys :<|> (PostTranslationUpsert :<|> (GetTranslationSearch :<|> GetTranslationAllKeys))))
 
 type GetTranslationDomains = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_DOMAINS" :> API.Types.RiderPlatform.Management.Translation.GetTranslationDomains
 
@@ -34,8 +34,10 @@ type PostTranslationUpsert = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MA
 
 type GetTranslationSearch = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_SEARCH" :> API.Types.RiderPlatform.Management.Translation.GetTranslationSearch
 
+type GetTranslationAllKeys = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_ALL_KEYS" :> API.Types.RiderPlatform.Management.Translation.GetTranslationAllKeys
+
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
-handler merchantId city = getTranslationDomains merchantId city :<|> getTranslationKeys merchantId city :<|> postTranslationUpsert merchantId city :<|> getTranslationSearch merchantId city
+handler merchantId city = getTranslationDomains merchantId city :<|> getTranslationKeys merchantId city :<|> postTranslationUpsert merchantId city :<|> getTranslationSearch merchantId city :<|> getTranslationAllKeys merchantId city
 
 getTranslationDomains :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler API.Types.RiderPlatform.Management.Translation.TranslationDomainsResp))
 getTranslationDomains a3 a2 a1 =
@@ -68,4 +70,12 @@ getTranslationSearch a8 a7 a6 a5 a4 a3 a2 a1 =
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a6 a8 a7
         Tools.ActorInfo.withDashboardUserActorInfo a6 $ Domain.Action.Dashboard.Translation.getTranslationSearch a8 a7 a5 a4 a3 a2 a1
+    )
+
+getTranslationAllKeys :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler API.Types.RiderPlatform.Management.Translation.TranslationAllKeysResp))
+getTranslationAllKeys a3 a2 a1 =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a1 a3 a2
+        Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.Dashboard.Translation.getTranslationAllKeys a3 a2
     )
