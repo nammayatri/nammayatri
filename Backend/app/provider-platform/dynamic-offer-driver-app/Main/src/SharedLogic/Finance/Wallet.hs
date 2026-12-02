@@ -1072,11 +1072,12 @@ eligibilityFromBreakdown accountId breakdown =
 --   entries it covers, goes through 'computePayoutableBalance' instead.
 getPayoutEligibilityData ::
   (BeamFlow m r) =>
+  Text -> -- merchant operating city id (whose class config applies)
   Text -> -- owner id (for the legacy offer-hold key)
   Account ->
   m WalletPayoutEligibility
-getPayoutEligibilityData ownerId walletAccount = do
-  breakdown <- FinanceBalance.getBalanceAmountsWith alwaysRedeemableWalletRefs walletAccount [makeWalletOfferHoldsKey ownerId]
+getPayoutEligibilityData merchantOperatingCityId ownerId walletAccount = do
+  breakdown <- FinanceBalance.getBalanceAmountsWith alwaysRedeemableWalletRefs merchantOperatingCityId walletAccount [makeWalletOfferHoldsKey ownerId]
   pure $ eligibilityFromBreakdown walletAccount.id breakdown
 
 -- | What a wallet payout may pay right now, and how it was arrived at.
@@ -1095,16 +1096,17 @@ data PayoutableBalance = PayoutableBalance
 
 -- | Payable amount shared by instant, adhoc and bulk payouts so they cannot drift.
 --   The breakdown (redeemable cutoff, holds, minimum retained) comes from
---   'FinanceBalance.getBalanceBreakdown' under the account's finance_account_config.
+--   'FinanceBalance.getBalanceBreakdown' under the given city's finance_account_config.
 --   A class with no redeemableCutoff row reports everything redeemable, which is safe:
 --   payout INITIATION in such a city is already blocked by transferOutEnabled = False
 --   (the kernel's default), so this value only ever reaches displays there.
 computePayoutableBalance ::
   (BeamFlow m r, CacheFlow m r) =>
   CounterpartyType ->
+  Text -> -- merchant operating city id (whose class config applies)
   Text -> -- owner id
   m PayoutableBalance
-computePayoutableBalance counterparty ownerId = do
+computePayoutableBalance counterparty merchantOperatingCityId ownerId = do
   mbAccount <- getWalletAccountByOwner counterparty ownerId
   case mbAccount of
     Nothing ->
@@ -1120,7 +1122,7 @@ computePayoutableBalance counterparty ownerId = do
             resolvedCutoff = Nothing
           }
     Just walletAccount -> do
-      breakdown <- FinanceBalance.getBalanceBreakdownWith alwaysRedeemableWalletRefs walletAccount [makeWalletOfferHoldsKey ownerId]
+      breakdown <- FinanceBalance.getBalanceBreakdownWith alwaysRedeemableWalletRefs merchantOperatingCityId walletAccount [makeWalletOfferHoldsKey ownerId]
       when (isNothing breakdown.config.redeemableCutoff) $
         logWarning $ "finance_account_config has no redeemableCutoff for wallet account " <> walletAccount.id.getId <> " (owner " <> ownerId <> "); payouts stay gated by transferOutEnabled"
       pure

@@ -239,7 +239,7 @@ getWithdrawableBalance person counterparty = do
   classCfg <- walletClassConfig person.merchantId.getId person.merchantOperatingCityId.getId counterparty
   canWithdraw <- instantPayoutAllowedFor person.merchantId person.merchantOperatingCityId person.role
   if classCfg.transferOutEnabled && canWithdraw
-    then Just . (.payoutableBalance) <$> computePayoutableBalance counterparty person.id.getId
+    then Just . (.payoutableBalance) <$> computePayoutableBalance counterparty person.merchantOperatingCityId.getId person.id.getId
     else pure Nothing
 
 --------------------------------------------------------------------------------
@@ -384,7 +384,7 @@ walletTransactionsFor itemGroupsOf language canWithdraw classCfg counterparty ow
             else fetchWalletRowsFromLedger accountIds mbConcernedIndividualId fromDate toDate
       eligibility <- case mbWalletAcc of
         Nothing -> pure emptyWalletPayoutEligibility
-        Just walletAcc -> getPayoutEligibilityData ownerId walletAcc
+        Just walletAcc -> getPayoutEligibilityData transporterConfig.merchantOperatingCityId.getId ownerId walletAcc
       dbHoldBalance <- getWalletHoldBalanceByOwner counterparty ownerId
       offerHoldBalance <- getWalletOfferHoldTotal ownerId
       nameOf <- walletItemNamer transporterConfig.merchantOperatingCityId language (map (.walletReferenceType) rows)
@@ -1115,7 +1115,7 @@ buildWalletLedgerResponse ::
   Environment.Flow DriverWallet.WalletLedgerEntriesResponse
 buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId limit offset entries = do
   now <- getCurrentTime
-  accountConfig <- FinanceAccountConfig.getAccountConfigForAccount walletAcc
+  accountConfig <- FinanceAccountConfig.getAccountConfigForAccount transporterConfig.merchantOperatingCityId.getId walletAcc
   let accountIds = walletAcc.id : maybeToList mbControlAccId
       groups = groupEntriesByReference entries
       pageOfGroups = take limit (drop offset groups)
@@ -1506,8 +1506,7 @@ postWalletTopup (mbPersonId, merchantId, mocId) = doWalletTopup mbPersonId merch
                   counterpartyId = Just driverId.getId,
                   subLedger = Nothing,
                   currency = transporterConfig.currency,
-                  merchantId = mId.getId,
-                  merchantOperatingCityId = mocId0.getId
+                  merchantId = mId.getId
                 }
               >>= fromEitherM (\e -> InternalError ("Failed to resolve wallet account for topup: " <> show e))
           -- The whole recharge process (reuse/supersede of open intents, order creation,
@@ -1523,8 +1522,8 @@ postWalletTopup (mbPersonId, merchantId, mocId) = doWalletTopup mbPersonId merch
                   referenceType = walletReferenceTopup,
                   accountId = walletAccount.id,
                   metadata = DTransfer.emptyTransferMetadata,
-                  -- the wallet keeps the city it was opened in; top-up follows the city the app is used in
-                  gateCityId = Just mocId0.getId
+                  -- one wallet serves every city: top-up follows the city the app is used in
+                  merchantOperatingCityId = mocId0.getId
                 }
               >>= either
                 ( \case

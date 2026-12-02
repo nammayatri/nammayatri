@@ -73,7 +73,7 @@ statusFromRows booking fee mbRow = do
   (captured, holds) <- BookingDeposit.depositHoldState booking.id
   if captured || booking.status `elem` DRB.terminalBookingStatus || isRefundState mbRow
     then do
-      available <- BookingDeposit.getAvailableBalance booking.riderId
+      available <- BookingDeposit.getAvailableBalance booking.merchantOperatingCityId booking.riderId
       let st
             | captured = API.Types.UI.BookingDeposit.FORFEITED
             | Just row <- mbRow, row.status == DBP.REFUNDED = API.Types.UI.BookingDeposit.REFUNDED
@@ -100,7 +100,7 @@ liveStatus ::
   Maybe DBP.BookingPayment ->
   Environment.Flow API.Types.UI.BookingDeposit.BookingDepositStatusResp
 liveStatus booking fee holds mbRow = do
-  available <- BookingDeposit.getAvailableBalance booking.riderId
+  available <- BookingDeposit.getAvailableBalance booking.merchantOperatingCityId booking.riderId
   case holds of
     (_ : _) -> do
       resumeIfWithheld booking

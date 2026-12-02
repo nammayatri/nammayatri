@@ -62,7 +62,6 @@ createAccount input = do
             balance = 0, -- Accounts always start at 0
             status = Active,
             merchantId = input.merchantId,
-            merchantOperatingCityId = input.merchantOperatingCityId,
             description = Nothing,
             createdAt = now,
             updatedAt = now

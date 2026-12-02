@@ -1743,7 +1743,7 @@ getFinanceManagementFinanceWalletLedgerImpl ::
   Flow API.WalletLedgerRes
 getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo ledgerAccountType = do
   merchant <- SMerchant.findMerchantByShortId merchantShortId
-  void $ CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
 
   let limit = mkPageLimit mbLimit
       offset = mkPageOffset mbOffset
@@ -1785,7 +1785,7 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
           -- cutoff and eligibility all resolve inside the kernel — this handler only
           -- asks for the number (TDS reimbursements count as redeemable straight away).
           mbLockedBalance <- case ledgerAccountType of
-            LiabilityLedger -> Just . (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs account []
+            LiabilityLedger -> Just . (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs merchantOpCityId.getId account []
             ControlLedger -> pure Nothing
 
           -- Get last wallet update time from latest ledger entry

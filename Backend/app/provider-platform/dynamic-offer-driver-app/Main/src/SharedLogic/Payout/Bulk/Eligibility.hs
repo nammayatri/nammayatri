@@ -60,14 +60,14 @@ readPayoutSnapshot ::
   DTConf.TransporterConfig ->
   DP.Person ->
   m PayoutSnapshot
-readPayoutSnapshot _transporterConfig person = do
+readPayoutSnapshot transporterConfig person = do
   let personId = person.id
       counterparty = counterpartyFromRole person.role
   mbBankAccount <- QDBA.findByPrimaryKey personId
   -- Same amount instant payout uses. Held money has already left the wallet, so a second sweep cannot
   -- pay it again; a payout still in flight does not block money earned since. The redeemable cutoff
   -- comes from the kernel class config via the breakdown.
-  pb <- computePayoutableBalance counterparty personId.getId
+  pb <- computePayoutableBalance counterparty transporterConfig.merchantOperatingCityId.getId personId.getId
   let eligibility = pb.eligibility
   pure
     PayoutSnapshot

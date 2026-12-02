@@ -175,18 +175,19 @@ data AffectedAccount = AffectedAccount
     accountType :: AccountType,
     counterpartyType :: Maybe CounterpartyType,
     counterpartyId :: Maybe Text,
+    -- | the city of the operation that moved it (FinanceCtx), as the account has no city of its own
     merchantOperatingCityId :: Text
   }
   deriving (Eq, Show, Generic)
 
-toAffectedAccount :: Account -> AffectedAccount
-toAffectedAccount acc =
+toAffectedAccount :: Text -> Account -> AffectedAccount
+toAffectedAccount merchantOperatingCityId acc =
   AffectedAccount
     { id = acc.id,
       accountType = acc.accountType,
       counterpartyType = acc.counterpartyType,
       counterpartyId = acc.counterpartyId,
-      merchantOperatingCityId = acc.merchantOperatingCityId
+      merchantOperatingCityId
     }
 
 -- | Accumulated state within a FinanceM computation: entry IDs and touched accounts, both
@@ -317,8 +318,7 @@ roleToInput ctx = \case
         counterpartyId = Just (fromMaybe ctx.merchantId ctx.buyerCounterpartyId),
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   BuyerExternal ->
     AccountInput
@@ -327,8 +327,7 @@ roleToInput ctx = \case
         counterpartyId = Just (fromMaybe ctx.merchantId ctx.buyerCounterpartyId),
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   BuyerExpense ->
     AccountInput
@@ -337,8 +336,7 @@ roleToInput ctx = \case
         counterpartyId = Just (fromMaybe ctx.merchantId ctx.buyerCounterpartyId),
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   BuyerControl ->
     AccountInput
@@ -347,8 +345,7 @@ roleToInput ctx = \case
         counterpartyId = Just (fromMaybe ctx.merchantId ctx.buyerCounterpartyId),
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   OwnerLiability ->
     AccountInput
@@ -357,8 +354,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   OwnerControl ->
     AccountInput
@@ -367,8 +363,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   OwnerExpense ->
     AccountInput
@@ -377,8 +372,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   GovtIndirect ->
     AccountInput
@@ -387,8 +381,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   GovtDirect ->
     AccountInput
@@ -397,8 +390,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   GovtExpense ->
     AccountInput
@@ -407,8 +399,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   PlatformAsset ->
     AccountInput
@@ -417,8 +408,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   PrepaidOwner ->
     AccountInput
@@ -427,8 +417,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   SellerAsset ->
     AccountInput
@@ -437,8 +426,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   SellerLiability ->
     AccountInput
@@ -447,8 +435,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   OwnerPayoutLiability ->
     AccountInput
@@ -457,8 +444,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.counterpartyId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   SellerRideCredit ->
     AccountInput
@@ -467,8 +453,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   SellerRevenue ->
     AccountInput
@@ -477,8 +462,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   SellerExpense ->
     AccountInput
@@ -487,8 +471,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   GovtDirectAsset ->
     AccountInput
@@ -497,8 +480,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   GovtDirectExpense ->
     AccountInput
@@ -507,8 +489,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   ParkingFeeRecipient ->
     AccountInput
@@ -517,8 +498,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantOpCityId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   PGPaymentExpense ->
     AccountInput
@@ -527,8 +507,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   PGPaymentLiability ->
     AccountInput
@@ -537,8 +516,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   PGPayoutExpense ->
     AccountInput
@@ -547,8 +525,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   PGPayoutLiability ->
     AccountInput
@@ -557,8 +534,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
   PGGstAsset ->
     AccountInput
@@ -567,8 +543,7 @@ roleToInput ctx = \case
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
         currency = ctx.currency,
-        merchantId = ctx.merchantId,
-        merchantOperatingCityId = ctx.merchantOpCityId
+        merchantId = ctx.merchantId
       }
 
 -- | Internal helper: append an entry ID to the collected list.
@@ -578,8 +553,9 @@ collectEntryId entryId =
 
 -- | Internal helper: append an account whose balance was actually moved.
 collectAffectedAccount :: (Monad m) => Account -> FinanceM m ()
-collectAffectedAccount acc =
-  modify' (\st -> st {affectedAccounts = st.affectedAccounts <> [toAffectedAccount acc]})
+collectAffectedAccount acc = do
+  ctx <- ask
+  modify' (\st -> st {affectedAccounts = st.affectedAccounts <> [toAffectedAccount ctx.merchantOpCityId acc]})
 
 -- | Transfer money between two account roles.
 --   Skips if amount <= 0.  Automatically collects the entry ID.

@@ -53,7 +53,7 @@ transferInternal runFinance spec
     QT.findByReference spec.referenceType spec.referenceId >>= \case
       Just existing -> pure (Right existing)
       Nothing -> do
-        breakdown <- getBalanceAmountsWith [] spec.fromAccount spec.legacyOfferHoldKeys
+        breakdown <- getBalanceAmountsWith [] spec.ctx.merchantOpCityId spec.fromAccount spec.legacyOfferHoldKeys
         let resolvedE = case spec.amount of
               AllAvailable -> Right breakdown.available
               Exact amt
@@ -97,7 +97,7 @@ transferInternal runFinance spec
                             attemptCount = 0,
                             lastError = Nothing,
                             merchantId = spec.fromAccount.merchantId,
-                            merchantOperatingCityId = spec.fromAccount.merchantOperatingCityId,
+                            merchantOperatingCityId = spec.ctx.merchantOpCityId,
                             createdAt = now,
                             updatedAt = now
                           }

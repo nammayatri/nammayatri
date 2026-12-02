@@ -183,6 +183,7 @@ import qualified Domain.Types.EmailTemplate as DET
 import qualified Domain.Types.FareBreakup as DFareBreakup
 import Domain.Types.Invoice (InvoiceType (Ride, RideCancellation))
 import qualified Domain.Types.Invoice as DInvType
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person
 import qualified "this" Domain.Types.RefundRequest as DRefundRequest
 import Kernel.External.Types (SchedulerFlow)
@@ -866,9 +867,10 @@ getWalletBalanceByOwner counterpartyType ownerId = do
 getPayoutEligibilityData ::
   (BeamFlow.BeamFlow m r, MonadFlow m) =>
   CounterpartyType ->
+  Id DMOC.MerchantOperatingCity -> -- the city the payout is made for: its class config applies
   Id Domain.Types.Person.Person ->
   m (HighPrecMoney, [(LE.LedgerEntry, HighPrecMoney)])
-getPayoutEligibilityData counterparty personId = do
+getPayoutEligibilityData counterparty merchantOperatingCityId personId = do
   mbAccount <- getWalletAccountByOwner counterparty personId.getId
   case mbAccount of
     Nothing -> pure (0, [])
@@ -876,7 +878,7 @@ getPayoutEligibilityData counterparty personId = do
       -- The kernel breakdown resolves cutoff policy internally (rider classes have
       -- none, so everything unsettled up to now is redeemable) — this wrapper only
       -- adds the per-entry net view cashback needs.
-      breakdown <- FinanceBalance.getBalanceBreakdown walletAccount []
+      breakdown <- FinanceBalance.getBalanceBreakdown merchantOperatingCityId.getId walletAccount []
       let unsettledEntries = breakdown.redeemableEntries
           entriesWithNet = map (\e -> (e, Lib.Finance.Ledger.Service.entryNetForAccount walletAccount.id e)) unsettledEntries
           totalNet = sum (map snd entriesWithNet)

@@ -172,7 +172,7 @@ lookupPayoutEligibility merchantShortId opCity mbPersonId mbMobileNumber mbMobil
   let counterparty = counterpartyFromRole rp.person.role
   -- Same amount the initiate path pays. Money held for in-flight payouts is already
   -- excluded; the redeemable cutoff comes from the kernel class config via the breakdown.
-  pb <- computePayoutableBalance counterparty personId.getId
+  pb <- computePayoutableBalance counterparty rp.merchantOpCity.id.getId personId.getId
   let eligibility = pb.eligibility
       walletBalance = pb.walletBalance
       payoutableBalance = pb.payoutableBalance
