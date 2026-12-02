@@ -16,6 +16,7 @@ module Tools.Ticket
   ( createTicket,
     updateSosTicket,
     createSosTicket,
+    getRideEndFeedbackChannelId,
     updateTicket,
     updateTicketOnService,
     updateTicketStatus,
@@ -176,6 +177,24 @@ resolveXyneSosTarget merchantId mocId = do
       pure $ case mbXyneServiceConfig <&> (.serviceConfig) of
         Just (DMSC.IssueTicketServiceConfig xyneConfig@(Ticket.XyneSpacesConfig cfg)) -> cfg.sosChannelId <&> (xyneConfig,)
         _ -> Nothing
+
+-- | The Xyne channel the city keeps for ride-end feedback tickets, if it has
+-- one. 'Nothing' (no Xyne config, no such channel, or a failed lookup) leaves
+-- the ticket in the city's usual channel, so this never fails the caller.
+getRideEndFeedbackChannelId :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> m (Maybe Text)
+getRideEndFeedbackChannelId merchantId mocId = do
+  result <-
+    withTryCatch "getRideEndFeedbackChannelId" $
+      getOneConfig
+        (MerchantServiceConfigDimensions {merchantOperatingCityId = mocId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.IssueTicketService TicketTypes.XyneSpaces)})
+        Nothing
+  case result of
+    Right mbXyneServiceConfig -> pure $ case mbXyneServiceConfig <&> (.serviceConfig) of
+      Just (DMSC.IssueTicketServiceConfig (Ticket.XyneSpacesConfig cfg)) -> cfg.rideEndFeedbackChannelId
+      _ -> Nothing
+    Left err -> do
+      logError $ "getRideEndFeedbackChannelId failed mocId=" <> mocId.getId <> " err=" <> show err
+      pure Nothing
 
 -- | Update a ticket on a specific configured provider, bypassing the
 -- primary/secondary dispatch. Used by the shared chat-forwarding path to
