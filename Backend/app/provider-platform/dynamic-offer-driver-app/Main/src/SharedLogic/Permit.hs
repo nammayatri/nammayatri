@@ -37,7 +37,7 @@ mkPermitHost merchantId cityId = do
   pure
     PermitHost
       { sendOtpSms = \countryCode mobile code ->
-          SOTP.sendOTP SOTP.SMS code (Id "permit-applicant") merchantId cityId transporterConfig Nothing (Just countryCode) (Just mobile) Nothing Nothing,
+          SOTP.sendOTP SOTP.SMS code (Id "permit-applicant") merchantId cityId transporterConfig (Just countryCode) (Just mobile) Nothing Nothing,
         -- The platform's existing test setting: when set, no SMS is sent.
         fakeOtp = show <$> smsCfg.useFakeSms
       }
