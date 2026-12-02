@@ -553,8 +553,7 @@ data DriverInformationRes = DriverInformationRes
     hasActiveRc :: Bool,
     onboardingAs :: Maybe DriverInfo.OnboardingAs,
     fleetType :: Maybe DFO.FleetType, -- type of the fleet the driver is linked to (active or pending)
-    vehicleOwnership :: Maybe DFO.VehicleOwnership, -- RENT => rental-fleet driver: no vehicle onboarding
-    companyOwnership :: Maybe DFO.CompanyOwnership, -- finance owner of the driver's rides
+    companyOwnership :: DFO.CompanyOwnership,
     vehicleImageUploadedAt :: Maybe UTCTime,
     subscriptionCreditBalance :: Maybe HighPrecMoney,
     operatorInfo :: Maybe OperatorInfo,
@@ -1464,6 +1463,7 @@ buildDriverEntityRes ::
 buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identityInfo) merchant serviceName = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
   vehicleMB <- QVehicle.findById person.id
+  vehicleOwnership <- maybe (pure DFO.Owned) getVehicleOwnership vehicleMB
   DriverSpecificSubscriptionData {mbDriverPlan = driverPlan, ..} <- getDriverSpecificSubscriptionDataWithSubsConfig (person.id, transporterConfig.merchantId, merchantOpCityId) transporterConfig driverInfo vehicleMB serviceName
   now <- getCurrentTime
   decMobNum <- mapM decrypt person.mobileNumber
@@ -1554,7 +1554,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         mobileNumber = decMobNum,
         mobileCountryCode = person.mobileCountryCode,
         email = person.email,
-        linkedVehicle = makeVehicleAPIEntity mbDefaultServiceTier <$> vehicleMB,
+        linkedVehicle = makeVehicleAPIEntity mbDefaultServiceTier vehicleOwnership <$> vehicleMB,
         active = driverInfo.active,
         onRide = onRideFlag,
         enabled = driverInfo.enabled,
@@ -1899,8 +1899,7 @@ buildFleetInfo person fda = do
         isActive = fda.isActive,
         isAssociated = maybe False (> now) fda.associatedTill,
         associatedTill = fda.associatedTill,
-        consentStatus = fda.consentStatus,
-        initiatedBy = Just (QFDA.fleetLinkInitiatedBy fda)
+        requestedBy = Just (QFDA.fleetLinkRequestedBy fda)
       }
 
 buildOperatorInfo :: (EncFlow m r, CacheFlow m r) => SP.Person -> m OperatorInfo
@@ -1960,6 +1959,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
   mbPayoutConfig <- getOneConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Just vehicleCategory, isPayoutEnabled = Nothing}) Nothing
   cancellationRateData <- SCR.getCancellationRateData merchantOpCityId id
   mbActiveFleetOwnerInfo <- maybe (pure Nothing) (\fda -> QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) mbActiveFda
+  fleetType <- QFDA.findDriverFleetType driverInfo
   now <- getCurrentTime
   merchantConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   (membershipId, membershipFeeInfo) <-
@@ -2061,9 +2061,8 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           onboardingAs = case activeFleet of
             Just _ -> Just DriverInfo.FLEET_DRIVER
             Nothing -> driverInfo.onboardingAs <|> merchantConfig.defaultOnboardingAs,
-          fleetType = driverInfo.fleetType,
-          vehicleOwnership = driverInfo.vehicleOwnership,
-          companyOwnership = driverInfo.companyOwnership,
+          fleetType,
+          companyOwnership = QFDA.driverCompanyOwnership mbActiveFda,
           subscriptionCreditBalance = subsCreditBalance,
           operatorInfo = operatorInfo,
           pan = panDec,

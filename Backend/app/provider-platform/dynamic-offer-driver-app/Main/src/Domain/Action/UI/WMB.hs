@@ -36,6 +36,7 @@ import qualified Domain.Types.FleetBadge as Fields
 import qualified Domain.Types.FleetBadgeType as DFBT
 import Domain.Types.FleetConfig
 import Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetDriverAssociation as DFleetDriverAssociation (FleetDriverAssociation (..))
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
@@ -216,7 +217,7 @@ postWmbQrStart (mbDriverId, merchantId, merchantOperatingCityId) req = do
   -- The link is created ACTIVE, so the fleet owner's ACTIVE_DRIVER_COUNT must go up with it.
   -- Hung off onCreated rather than done unconditionally here: a driver starting their second
   -- trip under the same fleet already has the association, and incrementing again would inflate.
-  FDV.createFleetDriverAssociationIfNotExists driverId vehicleRouteMapping.fleetOwnerId Nothing DVehCategory.BUS True Nothing (Just merchantId) (Just merchantOperatingCityId) $
+  FDV.createFleetDriverAssociationIfNotExists driverId vehicleRouteMapping.fleetOwnerId Nothing DVehCategory.BUS True DFDA.Driver Nothing (Just merchantId) (Just merchantOperatingCityId) $
     when wmbTransporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $
       Analytics.incrementFleetOwnerAnalyticsActiveDriverCount wmbTransporterConfig (Just vehicleRouteMapping.fleetOwnerId.getId) driverId
   let qrStartTransporterConfig = wmbTransporterConfig
@@ -501,11 +502,10 @@ postFleetConsentDecline ::
 postFleetConsentDecline (mbDriverId, _merchantId, merchantOperatingCityId) = do
   driverId <- fromMaybeM (DriverNotFoundWithId) mbDriverId
   fleetDriverAssociation <- FDV.findByDriverId driverId False >>= fromMaybeM (InactiveFleetDriverAssociationNotFound driverId.getId)
-  when (isJust fleetDriverAssociation.requestReason) $ throwError $ InvalidRequest "Cannot decline a driver-initiated request"
+  when (FDV.fleetLinkRequestedBy fleetDriverAssociation == DFDA.Driver) $ throwError $ InvalidRequest "Cannot decline a driver-initiated request"
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
   SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetDriverAssociation.fleetOwnerId) (cast driverId)) SGuard.DeactivateFromFleet (SGuard.TargetDriver (cast driverId)) $
     FDV.endFleetDriverAssociation fleetDriverAssociation.fleetOwnerId driverId
-  FDV.updateConsentStatus (Just DRIVER_REJECTED) fleetDriverAssociation.id
   SOnboardingComms.resetOnboardingAsIfNoFleet transporterConfig driverId
   fork "Driver fleet unlink notification" $ do
     driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
@@ -526,7 +526,7 @@ postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
   whenJust mbActiveAssociation $ \_ -> throwError (FleetConsentAlreadyGiven driverId.getId)
   fleetDriverAssociation <- FDV.findByDriverId driverId False >>= fromMaybeM (InactiveFleetDriverAssociationNotFound driverId.getId)
 
-  when (isJust fleetDriverAssociation.requestReason) $ throwError $ InvalidRequest "Cannot consent to driver-initiated request. Fleet owner must approve first"
+  when (FDV.fleetLinkRequestedBy fleetDriverAssociation == DFDA.Driver) $ throwError $ InvalidRequest "Cannot consent to driver-initiated request. Fleet owner must approve first"
   onboardingVehicleCategory <- fleetDriverAssociation.onboardingVehicleCategory & fromMaybeM DriverOnboardingVehicleCategoryNotFound
   fleetOwner <- QPerson.findById (Id fleetDriverAssociation.fleetOwnerId) >>= fromMaybeM (FleetOwnerNotFound fleetDriverAssociation.fleetOwnerId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
@@ -539,7 +539,7 @@ postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
     -- A fleet driver drives the fleet's vehicle when the city blocks own RCs for fleet drivers.
     when (transporterConfig.blockDriverOwnRCForFleetDrivers == Just True) $
       DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig driverId
-    FDV.updateByPrimaryKey (pendingInvite {DFleetDriverAssociation.isActive = True, consentStatus = Just DRIVER_ACCEPTED})
+    FDV.updateByPrimaryKey (pendingInvite {DFleetDriverAssociation.isActive = True})
     SOnboardingComms.setOnboardingAsWithoutLock transporterConfig driver DDI.FLEET_DRIVER
     fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver driverId merchantOperatingCityId
     when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById driverId

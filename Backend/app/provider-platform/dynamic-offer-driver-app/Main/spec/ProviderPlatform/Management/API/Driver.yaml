@@ -43,7 +43,6 @@ imports:
   OnboardingAs: Dashboard.Common.Driver
   DisabledReasonFlag: Dashboard.Common.Driver
   DriverAssociationInfo: Dashboard.Common.Driver
-  DriverVehicleOwnership: Dashboard.Common.Driver
   DriverCompanyOwnership: Dashboard.Common.Driver
   ApprovalStatusFilter: Dashboard.Common.Driver
   Plan: Dashboard.Common
@@ -796,7 +795,6 @@ types:
     - docsVerificationStatusUpdatedAt: UTCTime
     - approved: Maybe Bool
     - onboardingAs: Maybe OnboardingAs
-    - vehicleOwnership: Maybe DriverVehicleOwnership
     - companyOwnership: Maybe DriverCompanyOwnership
     - recentFleetInfo: Maybe DriverAssociationInfo
     - hasActiveRc: Bool

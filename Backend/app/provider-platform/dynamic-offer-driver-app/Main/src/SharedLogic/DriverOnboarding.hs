@@ -46,6 +46,7 @@ import Domain.Types.DriverRCAssociation
 import Domain.Types.Extra.IdfyVerification (docTypeToText, faceCompareDocTag, inProgressIdfyStatuses, parseDocType)
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.FleetRCAssociation as FRCA
 import qualified Domain.Types.HyperVergeVerification as DHV
 import qualified Domain.Types.IdfyVerification as DIdfy
@@ -354,13 +355,14 @@ createFleetRCAssociationIfPossible ::
 createFleetRCAssociationIfPossible transporterConfig fleetOwnerId rc = do
   if canCreateRCAssociation transporterConfig rc
     then do
-      fleetRCAssoc <- makeFleetRCAssociation transporterConfig.merchantId transporterConfig.merchantOperatingCityId rc.id defaultAssociationEnd
+      vehicleOwnership <- maybe DFO.Owned (DFO.vehicleOwnershipOf . (.fleetType)) <$> FOI.findByPrimaryKey fleetOwnerId
+      fleetRCAssoc <- makeFleetRCAssociation transporterConfig.merchantId transporterConfig.merchantOperatingCityId rc.id defaultAssociationEnd vehicleOwnership
       FRCAssoc.create fleetRCAssoc
     else do
       logWarning $ "Unable to create fleet rc association: " <> "; fleetOwnerId: " <> fleetOwnerId.getId <> "; rcId: " <> rc.id.getId <> "; verification status: " <> show rc.verificationStatus
   where
-    makeFleetRCAssociation :: (MonadFlow m) => Id DTM.Merchant -> Id DMOC.MerchantOperatingCity -> Id VehicleRegistrationCertificate -> Maybe UTCTime -> m FRCA.FleetRCAssociation
-    makeFleetRCAssociation merchantId merchantOperatingCityId rcId end = do
+    makeFleetRCAssociation :: (MonadFlow m) => Id DTM.Merchant -> Id DMOC.MerchantOperatingCity -> Id VehicleRegistrationCertificate -> Maybe UTCTime -> DFO.VehicleOwnership -> m FRCA.FleetRCAssociation
+    makeFleetRCAssociation merchantId merchantOperatingCityId rcId end vehicleOwnership = do
       id <- generateGUID
       now <- getCurrentTime
       return $
@@ -370,6 +372,7 @@ createFleetRCAssociationIfPossible transporterConfig fleetOwnerId rc = do
             fleetOwnerId,
             associatedOn = now,
             associatedTill = end,
+            vehicleOwnership = Just vehicleOwnership,
             merchantId = Just merchantId,
             merchantOperatingCityId = Just merchantOperatingCityId,
             createdAt = now,
@@ -461,8 +464,14 @@ makeVehicleFromRC driverId merchantId certificateNumber rc merchantOpCityId now 
       vehicleImageId = rc.vehicleImageId
     }
 
-makeVehicleAPIEntity :: Maybe DVST.ServiceTierType -> Vehicle -> VehicleAPIEntity
-makeVehicleAPIEntity serviceTierType Vehicle {..} = VehicleAPIEntity {..}
+makeVehicleAPIEntity :: Maybe DVST.ServiceTierType -> DFO.VehicleOwnership -> Vehicle -> VehicleAPIEntity
+makeVehicleAPIEntity serviceTierType ownership Vehicle {..} = VehicleAPIEntity {vehicleOwnership = Just ownership, ..}
+
+rcVehicleOwnership :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id VehicleRegistrationCertificate -> m DFO.VehicleOwnership
+rcVehicleOwnership rcId = fromMaybe DFO.Owned . (\fras -> listToMaybe fras >>= (.vehicleOwnership)) <$> FRCAssoc.findAllActiveAssociationByRCId rcId
+
+getVehicleOwnership :: (MonadFlow m, EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Vehicle -> m DFO.VehicleOwnership
+getVehicleOwnership vehicle = VRCExtra.findLastVehicleRCWrapper vehicle.registrationNo >>= maybe (pure DFO.Owned) (rcVehicleOwnership . (.id))
 
 data CreateRCInput = CreateRCInput
   { registrationNumber :: Maybe Text,

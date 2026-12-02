@@ -248,7 +248,6 @@ data DriverListItem = DriverListItem
     docsVerificationStatusUpdatedAt :: Kernel.Prelude.UTCTime,
     approved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     onboardingAs :: Kernel.Prelude.Maybe Dashboard.Common.Driver.OnboardingAs,
-    vehicleOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverVehicleOwnership,
     companyOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverCompanyOwnership,
     recentFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     hasActiveRc :: Kernel.Prelude.Bool,

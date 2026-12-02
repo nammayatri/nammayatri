@@ -94,9 +94,6 @@ statusHandler (personId, _merchantId, merchantOpCityId) makeSelfieAadhaarPanMand
   let shouldActivateRc = True
       skipMessages = False -- Need translations for API response
   SStatus.StatusRes' {..} <- SStatus.statusHandler' Nothing person entityImagesInfo makeSelfieAadhaarPanMandatory prefillData onboardingVehicleCategory mDL useHVSdkForDL shouldActivateRc onlyMandatoryDocs skipMessages mbRcNo
-  -- Driver app only: with no live fleet link, show a rejected request so the onboarding status page can
-  -- say so (consentStatus FLEET_REJECTED / DRIVER_REJECTED). Dashboards keep the existing behaviour.
-  recentFleetInfoWithRejection <- maybe (SStatus.getRejectedFleetRequestInfo personId) (pure . Just) recentFleetInfo
 
   -- Re-pull the latest provider status for any doc whose verification webhook was dropped, at the point
   -- its status is rendered. Shared with the dashboard status endpoint via 'pullPendingDocStatuses'.
@@ -122,7 +119,6 @@ statusHandler (personId, _merchantId, merchantOpCityId) makeSelfieAadhaarPanMand
         digilockerStatus = digilockerStatus,
         digilockerResponseCode = digilockerResponseCode,
         digilockerAuthorizationUrl = digilockerAuthorizationUrl,
-        recentFleetInfo = recentFleetInfoWithRejection,
         ..
       }
 

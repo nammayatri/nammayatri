@@ -6,6 +6,7 @@ module Storage.Beam.FleetDriverAssociation where
 import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.VehicleCategory
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -15,20 +16,20 @@ import Tools.Beam.UtilsTH
 data FleetDriverAssociationT f = FleetDriverAssociationT
   { associatedOn :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     associatedTill :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
-    consentStatus :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetDriverAssociation.ConsentStatus),
+    companyOwnership :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.CompanyOwnership),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     docsVerificationStatusUpdatedAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     driverId :: B.C f Kernel.Prelude.Text,
     enableCashRide :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     fleetOwnerId :: B.C f Kernel.Prelude.Text,
     id :: B.C f Kernel.Prelude.Text,
-    initiatedBy :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetDriverAssociation.AssociationInitiator),
     isActive :: B.C f Kernel.Prelude.Bool,
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantOperatingCityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     onboardedOperatorId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     onboardingVehicleCategory :: B.C f (Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory),
     requestReason :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    requestedBy :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetDriverAssociation.RequestedBy),
     responseReason :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     updatedAt :: B.C f Kernel.Prelude.UTCTime
   }

@@ -16,11 +16,11 @@ data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 -- | Whether the driver drives a vehicle they (or their fleet) own, or one rented from a rental fleet.
-data VehicleOwnership = OWN | RENT
+data VehicleOwnership = Owned | Rented
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 -- | Who the driver's business belongs to for finance: the driver themself or the fleet.
-data CompanyOwnership = DRIVER_OWNED | FLEET_OWNED
+data CompanyOwnership = SelfEmployed | UnderCompany
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 instance CH.ClickhouseValue FleetType
@@ -46,16 +46,11 @@ $(mkBeamInstancesForEnumAndList ''CompanyOwnership)
 -- vehicle to the driver, who runs their own business.
 fleetTypeOwnership :: FleetType -> (VehicleOwnership, CompanyOwnership)
 fleetTypeOwnership = \case
-  NORMAL_FLEET -> (OWN, FLEET_OWNED)
-  BUSINESS_FLEET -> (OWN, FLEET_OWNED)
-  RENTAL_FLEET -> (RENT, DRIVER_OWNED)
+  RENTAL_FLEET -> (Rented, SelfEmployed)
+  _ -> (Owned, UnderCompany)
 
 vehicleOwnershipOf :: FleetType -> VehicleOwnership
 vehicleOwnershipOf = fst . fleetTypeOwnership
 
 companyOwnershipOf :: FleetType -> CompanyOwnership
 companyOwnershipOf = snd . fleetTypeOwnership
-
--- | Fleet types whose vehicle ownership matches, for filtering fleet lists by ownership.
-fleetTypesWithVehicleOwnership :: VehicleOwnership -> [FleetType]
-fleetTypesWithVehicleOwnership ownership = filter ((== ownership) . vehicleOwnershipOf) [minBound .. maxBound]

@@ -32,22 +32,16 @@ getFleetOwnerList ::
     Kernel.Prelude.Maybe Kernel.Prelude.Int ->
     Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
     Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
-    Kernel.Prelude.Maybe FOI.VehicleOwnership ->
     Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
     Environment.Flow [API.FleetOwnerListItem]
   )
-getFleetOwnerList (_mbPersonId, _, defaultOpCityId) mbApprovalStatus mbBlocked mbEnabled mbFleetType mbFromDate mbLimit mbSearchString mbOffset mbOnlyEnabled mbToDate mbVehicleOwnership mbVerified = do
+getFleetOwnerList (_mbPersonId, _, defaultOpCityId) mbApprovalStatus mbBlocked mbEnabled mbFleetType mbFromDate mbLimit mbSearchString mbOffset mbOnlyEnabled mbToDate mbVerified = do
   let normalizedLimit = Just $ clampLimit $ fromMaybe 10 mbLimit
       normalizedOffset = Just $ max 0 $ fromMaybe 0 mbOffset
       targetOpCity = defaultOpCityId
       mbApprovalFilter = approvalStatusToFilter <$> mbApprovalStatus
       mbEnabledEffective = maybe mbOnlyEnabled Just mbEnabled
-      -- fleetType and vehicleOwnership narrow the same column: keep the fleet types matching both.
-      mbFleetTypes =
-        if isNothing mbFleetType && isNothing mbVehicleOwnership
-          then Nothing -- no fleet-type filter
-          else Just [ft | ft <- [minBound .. maxBound], maybe True (== ft) mbFleetType, maybe True (== FOI.vehicleOwnershipOf ft) mbVehicleOwnership]
-  fleetOwnersWithPersons <- QFleetList.findFleetOwners targetOpCity mbFleetTypes mbFromDate mbSearchString mbBlocked mbToDate normalizedLimit normalizedOffset mbVerified mbApprovalFilter mbEnabledEffective
+  fleetOwnersWithPersons <- QFleetList.findFleetOwners targetOpCity mbFleetType mbFromDate mbSearchString mbBlocked mbToDate normalizedLimit normalizedOffset mbVerified mbApprovalFilter mbEnabledEffective
   let personMap = HM.fromList $ (\(_, p) -> (p.id, p)) <$> fleetOwnersWithPersons
   mapMaybeM (toApiItem personMap targetOpCity) (fst <$> fleetOwnersWithPersons)
   where
@@ -67,7 +61,6 @@ getFleetOwnerList (_mbPersonId, _, defaultOpCityId) mbApprovalStatus mbBlocked m
                   merchantId = fleetOwnerInfo.merchantId,
                   merchantOperatingCityId = merchantOpCityId,
                   fleetType = fleetOwnerInfo.fleetType,
-                  vehicleOwnership = Just (FOI.vehicleOwnershipOf fleetOwnerInfo.fleetType),
                   enabled = fleetOwnerInfo.enabled,
                   verified = fleetOwnerInfo.verified,
                   approved = fleetOwnerInfo.approved,

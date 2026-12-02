@@ -15,8 +15,6 @@ module SharedLogic.DriverOnboarding.OnboardingComms
   ( setOnboardingAs,
     setOnboardingAsWithoutLock,
     resetOnboardingAsIfNoFleet,
-    syncDriverFleetOwnership,
-    driverFleetOwnership,
     notifyOnFleetOwnerChange,
     UnlinkInitiator (..),
     notifyOnDriverFleetUnlink,
@@ -26,7 +24,6 @@ module SharedLogic.DriverOnboarding.OnboardingComms
 where
 
 import qualified Domain.Types.DriverInformation as DI
-import qualified Domain.Types.FleetOwnership as FT
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import Domain.Types.TranslationKeys (DriverPushKey (..), TranslationKey (..))
@@ -42,10 +39,8 @@ import qualified SharedLogic.DashboardAlert as SDA
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types
 import qualified Storage.CachedQueries.Translations as CQTranslations
-import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverInformationExtra as QDIExtra
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
-import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QPerson
 import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as TN
@@ -105,8 +100,6 @@ setOnboardingAsHelper transporterConfig actor driver onboardingAs locked = do
   endFleetAssociationsOnLeavingFleetDriver mbCurrent
   guarded actor SGuard.SetOnboardingAs $
     unless onboardingAsUnchanged $ QDIExtra.updateOnboardingAs (Just onboardingAs) (cast driver.id)
-  -- Fleet type and ownership follow onboardingAs and the fleet the driver is linked to.
-  syncDriverFleetOwnership driver.id
   unless onboardingAsUnchanged $
     fork "Onboarding as changed notification" $ do
       notifyOnOnboardingAsChange driver onboardingAs
@@ -128,38 +121,6 @@ setOnboardingAsHelper transporterConfig actor driver onboardingAs locked = do
                 Analytics.decrementFleetOwnerAnalyticsActiveDriverCount transporterConfig (Just association.fleetOwnerId) association.driverId
               fork "Driver fleet unlink notification" $
                 notifyOnDriverFleetUnlink driver.merchantOperatingCityId driver association.fleetOwnerId ByDriver
-
--- | Write the driver's fleet type, vehicle ownership and company ownership from onboardingAs and
---   their current fleet link (the active one, else the latest pending one):
---   NORMAL / BUSINESS fleet -> OWN, FLEET_OWNED; RENTAL fleet -> RENT, DRIVER_OWNED.
---   Self-employed drivers get OWN, DRIVER_OWNED; fleet drivers with no link get none of the three.
---   Call it after any write that creates, activates or ends a fleet link: on some paths
---   setOnboardingAs runs before the link row exists, so it cannot see the new fleet itself.
-syncDriverFleetOwnership :: OnboardingFlow m r => Id DP.Person -> m ()
-syncDriverFleetOwnership driverId = do
-  mbDriverInfo <- QDIExtra.findById (cast driverId)
-  whenJust mbDriverInfo $ \driverInfo -> do
-    mbLinkedFleetType <- case driverInfo.onboardingAs of
-      Just DI.FLEET_DRIVER -> do
-        associations <- QFDA.findAllByDriverIdWithStatus driverId -- unexpired, newest first
-        case maybe (listToMaybe associations) Just (find (.isActive) associations) of
-          Nothing -> pure Nothing
-          Just association -> fmap (.fleetType) <$> QFOI.findByPrimaryKey (Id association.fleetOwnerId)
-      _ -> pure Nothing
-    let (fleetType, vehicleOwnership, companyOwnership) = driverFleetOwnership driverInfo.onboardingAs mbLinkedFleetType
-    unless (driverInfo.fleetType == fleetType && driverInfo.vehicleOwnership == vehicleOwnership && driverInfo.companyOwnership == companyOwnership) $
-      QDI.updateFleetOwnershipDetails fleetType vehicleOwnership companyOwnership driverId
-
--- | Fleet type and ownership for a driver, from their onboarding type and linked fleet's type:
---   * self-employed: no fleet, owns the vehicle and the business (OWN, DRIVER_OWNED);
---   * fleet driver: from the fleet type (NORMAL / BUSINESS -> OWN, FLEET_OWNED; RENTAL -> RENT, DRIVER_OWNED),
---     nothing while not linked to a fleet;
---   * onboarding type not chosen yet: nothing.
-driverFleetOwnership :: Maybe DI.OnboardingAs -> Maybe FT.FleetType -> (Maybe FT.FleetType, Maybe FT.VehicleOwnership, Maybe FT.CompanyOwnership)
-driverFleetOwnership mbOnboardingAs mbLinkedFleetType = case mbOnboardingAs of
-  Just DI.INDIVIDUAL -> (Nothing, Just FT.OWN, Just FT.DRIVER_OWNED)
-  Just DI.FLEET_DRIVER -> (mbLinkedFleetType, FT.vehicleOwnershipOf <$> mbLinkedFleetType, FT.companyOwnershipOf <$> mbLinkedFleetType)
-  Nothing -> (Nothing, Nothing, Nothing)
 
 -- | Once a driver has no fleet link left, they stay a fleet driver where the city lets fleet
 -- drivers look for a fleet, and become self-employed everywhere else.

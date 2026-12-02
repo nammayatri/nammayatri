@@ -39,6 +39,7 @@ import qualified Data.Map as M
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Action.Dashboard.Fleet.Driver as Driver
+import qualified Domain.Action.Dashboard.Fleet.RegistrationV2 as DRegV2
 import qualified Domain.Action.Internal.DriverMode as DDriverMode
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import Domain.Types.AadhaarCard
@@ -59,7 +60,6 @@ import qualified Domain.Types.DriverStats as Fields
 import qualified Domain.Types.Feedback as DFeedback
 import qualified Domain.Types.FleetDriverAssociation as FDA
 import qualified Domain.Types.FleetOwnerInformation as DFOI
-import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.Image (Image)
 import qualified Domain.Types.Invoice as INV
 import qualified Domain.Types.Merchant as DM
@@ -540,6 +540,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   mbActiveFda <- B.runInReplica $ QFleetDriver.findByDriverId person.id True
   now <- getCurrentTime
   mbActiveFleetOwnerInfo <- maybe (pure Nothing) (\fda -> B.runInReplica $ QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) mbActiveFda
+  driverFleetType <- QFleetDriver.findDriverFleetType info
   activeFleetInfo <- case mbActiveFda of
     Nothing -> pure Nothing
     Just fda -> do
@@ -647,9 +648,8 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         lastOfflineTime = info.lastOfflineTime,
         drunkAndDriveViolationCount,
         onboardingAs = castOnboardingAs <$> info.onboardingAs,
-        fleetType = castFleetType <$> info.fleetType,
-        vehicleOwnership = DCommon.castDriverVehicleOwnership <$> info.vehicleOwnership,
-        companyOwnership = DCommon.castDriverCompanyOwnership <$> info.companyOwnership,
+        fleetType = DRegV2.castFleetTypeToDomain <$> driverFleetType,
+        companyOwnership = Just (DCommon.castDriverCompanyOwnership (QFleetDriver.driverCompanyOwnership mbActiveFda)),
         activeFleetInfo,
         recentFleetInfo,
         operatorInfo,
@@ -690,20 +690,13 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
             associatedTill = mbFda >>= (.associatedTill),
             requestReason = mbFda >>= (.requestReason),
             responseReason = mbFda >>= (.responseReason),
-            initiatedBy = DCommon.castFleetDriverInitiatedBy . QFleetDriver.fleetLinkInitiatedBy <$> mbFda,
-            consentStatus = DCommon.castFleetDriverConsentStatus <$> (mbFda >>= (.consentStatus))
+            requestedBy = DCommon.castRequestedBy . QFleetDriver.fleetLinkRequestedBy <$> mbFda
           }
 
     castOnboardingAs :: DI.OnboardingAs -> Common.OnboardingAs
     castOnboardingAs = \case
       DI.FLEET_DRIVER -> Common.FLEET_DRIVER
       DI.INDIVIDUAL -> Common.INDIVIDUAL
-
-    castFleetType :: DFO.FleetType -> Common.DriverFleetType
-    castFleetType = \case
-      DFO.RENTAL_FLEET -> Common.RENTAL_FLEET
-      DFO.NORMAL_FLEET -> Common.NORMAL_FLEET
-      DFO.BUSINESS_FLEET -> Common.BUSINESS_FLEET
 
     castDisabledReasonFlag :: DI.DisabledReasonFlag -> Common.DisabledReasonFlag
     castDisabledReasonFlag = \case
@@ -815,16 +808,17 @@ toCommonActionType = \case
   DTDBT.UNBLOCK -> Common.UNBLOCK
 
 buildRCAssociationAPIEntity ::
-  EncFlow m r =>
+  (EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
   (DriverRCAssociation, VehicleRegistrationCertificate) ->
   m Common.DriverRCAssociationAPIEntity
 buildRCAssociationAPIEntity (DriverRCAssociation {..}, vehicleRC) = do
   details <- buildVehicleRCAPIEntity vehicleRC
   pure Common.DriverRCAssociationAPIEntity {..}
 
-buildVehicleRCAPIEntity :: EncFlow m r => VehicleRegistrationCertificate -> m Common.VehicleRegistrationCertificateAPIEntity
+buildVehicleRCAPIEntity :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => VehicleRegistrationCertificate -> m Common.VehicleRegistrationCertificateAPIEntity
 buildVehicleRCAPIEntity VehicleRegistrationCertificate {..} = do
   certificateNumber' <- decrypt certificateNumber
+  vehicleOwnership <- rcVehicleOwnership id
   pure
     Common.VehicleRegistrationCertificateAPIEntity
       { registrationCertificateId = cast @VehicleRegistrationCertificate @Common.VehicleRegistrationCertificate id,
@@ -832,6 +826,7 @@ buildVehicleRCAPIEntity VehicleRegistrationCertificate {..} = do
         certificateNumber = certificateNumber',
         verificationStatus = castVerificationStatus verificationStatus,
         vehicleVariant = DCommon.castVehicleVariantDashboard vehicleVariant,
+        vehicleOwnership = Just (DCommon.castDriverVehicleOwnership vehicleOwnership),
         ..
       }
 

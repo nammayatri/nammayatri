@@ -7,7 +7,6 @@ import Data.Aeson
 import qualified Domain.Types.Common
 import qualified Domain.Types.DriverFlowStatus
 import qualified Domain.Types.Extra.Plan
-import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.InitiatedBy
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -52,7 +51,6 @@ data DriverInformationE e = DriverInformation
     canSwitchToIntraCity :: Kernel.Prelude.Bool,
     canSwitchToRental :: Kernel.Prelude.Bool,
     compAadhaarImagePath :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    companyOwnership :: Kernel.Prelude.Maybe Domain.Types.FleetOwnership.CompanyOwnership,
     dailyCancellationRateBlockingCooldown :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     dailyExtraKms :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters,
     disabledReasonFlag :: Kernel.Prelude.Maybe Domain.Types.DriverInformation.DisabledReasonFlag,
@@ -71,7 +69,6 @@ data DriverInformationE e = DriverInformation
     enabledReasonFlag :: Kernel.Prelude.Maybe Domain.Types.DriverInformation.EnabledReasonFlag,
     extraFareMitigationFlag :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     firstVerifiedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
-    fleetType :: Kernel.Prelude.Maybe Domain.Types.FleetOwnership.FleetType,
     forwardBatchingEnabled :: Kernel.Prelude.Bool,
     hasAdvanceBooking :: Kernel.Prelude.Bool,
     hasRideStarted :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -133,7 +130,6 @@ data DriverInformationE e = DriverInformation
     tripDistanceMaxThreshold :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
     tripDistanceMinThreshold :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
     unhygienicVehicleViolationCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    vehicleOwnership :: Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleOwnership,
     vehicleUnsafeViolationCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     verified :: Kernel.Prelude.Bool,
     weeklyCancellationRateBlockingCooldown :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
@@ -182,7 +178,6 @@ instance EncryptedItem DriverInformation where
           canSwitchToIntraCity = canSwitchToIntraCity entity,
           canSwitchToRental = canSwitchToRental entity,
           compAadhaarImagePath = compAadhaarImagePath entity,
-          companyOwnership = companyOwnership entity,
           dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown entity,
           dailyExtraKms = dailyExtraKms entity,
           disabledReasonFlag = disabledReasonFlag entity,
@@ -201,7 +196,6 @@ instance EncryptedItem DriverInformation where
           enabledReasonFlag = enabledReasonFlag entity,
           extraFareMitigationFlag = extraFareMitigationFlag entity,
           firstVerifiedAt = firstVerifiedAt entity,
-          fleetType = fleetType entity,
           forwardBatchingEnabled = forwardBatchingEnabled entity,
           hasAdvanceBooking = hasAdvanceBooking entity,
           hasRideStarted = hasRideStarted entity,
@@ -263,7 +257,6 @@ instance EncryptedItem DriverInformation where
           tripDistanceMaxThreshold = tripDistanceMaxThreshold entity,
           tripDistanceMinThreshold = tripDistanceMinThreshold entity,
           unhygienicVehicleViolationCount = unhygienicVehicleViolationCount entity,
-          vehicleOwnership = vehicleOwnership entity,
           vehicleUnsafeViolationCount = vehicleUnsafeViolationCount entity,
           verified = verified entity,
           weeklyCancellationRateBlockingCooldown = weeklyCancellationRateBlockingCooldown entity,
@@ -304,7 +297,6 @@ instance EncryptedItem DriverInformation where
             canSwitchToIntraCity = canSwitchToIntraCity entity,
             canSwitchToRental = canSwitchToRental entity,
             compAadhaarImagePath = compAadhaarImagePath entity,
-            companyOwnership = companyOwnership entity,
             dailyCancellationRateBlockingCooldown = dailyCancellationRateBlockingCooldown entity,
             dailyExtraKms = dailyExtraKms entity,
             disabledReasonFlag = disabledReasonFlag entity,
@@ -323,7 +315,6 @@ instance EncryptedItem DriverInformation where
             enabledReasonFlag = enabledReasonFlag entity,
             extraFareMitigationFlag = extraFareMitigationFlag entity,
             firstVerifiedAt = firstVerifiedAt entity,
-            fleetType = fleetType entity,
             forwardBatchingEnabled = forwardBatchingEnabled entity,
             hasAdvanceBooking = hasAdvanceBooking entity,
             hasRideStarted = hasRideStarted entity,
@@ -385,7 +376,6 @@ instance EncryptedItem DriverInformation where
             tripDistanceMaxThreshold = tripDistanceMaxThreshold entity,
             tripDistanceMinThreshold = tripDistanceMinThreshold entity,
             unhygienicVehicleViolationCount = unhygienicVehicleViolationCount entity,
-            vehicleOwnership = vehicleOwnership entity,
             vehicleUnsafeViolationCount = vehicleUnsafeViolationCount entity,
             verified = verified entity,
             weeklyCancellationRateBlockingCooldown = weeklyCancellationRateBlockingCooldown entity,

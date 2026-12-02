@@ -21,9 +21,6 @@ imports:
   Meters: Kernel.Types.Common
   UpgradedTier: Domain.Types.UpgradedTier
   InitiatedBy: Domain.Types.InitiatedBy
-  FleetType: Domain.Types.FleetOwnership
-  VehicleOwnership: Domain.Types.FleetOwnership
-  CompanyOwnership: Domain.Types.FleetOwnership
 DriverInformation:
   tableName: driver_information
   types:
@@ -174,9 +171,6 @@ DriverInformation:
     dailyExtraKms: Maybe HighPrecMeters
     weeklyExtraKms: Maybe HighPrecMeters
     onboardingAs: Maybe OnboardingAs
-    fleetType: Maybe FleetType # type of the fleet the driver is attached to (active or pending); Nothing for self-employed drivers
-    vehicleOwnership: Maybe VehicleOwnership # OWN for self-employed / normal & business fleets, RENT for rental fleets
-    companyOwnership: Maybe CompanyOwnership # finance: whose business the driver's rides are (DRIVER_OWNED / FLEET_OWNED)
     approved: Maybe Bool
     isNew: Maybe Bool
     preferredMapProvider: Maybe MapProvider
@@ -315,10 +309,6 @@ DriverInformation:
     updateIsNew:
       kvFunction: updateOneWithKV
       params: [isNew]
-      where: driverId
-    updateFleetOwnershipDetails:
-      kvFunction: updateOneWithKV
-      params: [fleetType, vehicleOwnership, companyOwnership]
       where: driverId
     updateAadhaarVerifiedState:
       kvFunction: updateOneWithKV

@@ -322,7 +322,7 @@ isRentalFleetDriver driverInfo = driverInfo.onboardingAs == Just DI.FLEET_DRIVER
 -- | The documents a rental-fleet driver must provide: the same rows as a self-employed driver,
 --   minus the vehicle documents (the rented vehicle is verified on the fleet side). The kept rows
 --   are marked FLEET_AND_INDIVIDUAL so the fleet-driver applicability split keeps them too.
---   Only used for drivers that 'isRentalFleetDriver' accepts.
+--   Only used for fleet drivers whose most recent fleet link is to a RENTAL_FLEET.
 scopeRentalDriverConfigs :: [DVC.DocumentVerificationConfig] -> [DVC.DocumentVerificationConfig]
 scopeRentalDriverConfigs =
   map (\config -> config {DVC.applicableTo = DVC.FLEET_AND_INDIVIDUAL})

@@ -1329,8 +1329,7 @@ castMgmtFleetInfoToAssociationInfo f =
       associatedTill = f.associatedTill,
       requestReason = f.requestReason,
       responseReason = f.responseReason,
-      initiatedBy = DCommon.castFleetDriverInitiatedBy <$> f.initiatedBy,
-      consentStatus = DCommon.castFleetDriverConsentStatus <$> f.consentStatus
+      requestedBy = DCommon.castRequestedBy <$> f.requestedBy
     }
 
 castDocStatusItem :: SStatus.DocumentStatusItem -> Common.DocumentStatusItem

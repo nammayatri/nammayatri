@@ -54,15 +54,11 @@ type API =
                                                                                         "toDate"
                                                                                         Kernel.Prelude.UTCTime
                                                                                         :> ( QueryParam
-                                                                                               "vehicleOwnership"
-                                                                                               Domain.Types.FleetOwnership.VehicleOwnership
-                                                                                               :> ( QueryParam
-                                                                                                      "verified"
-                                                                                                      Kernel.Prelude.Bool
-                                                                                                      :> Get
-                                                                                                           '[JSON]
-                                                                                                           [API.Types.UI.FleetOwnerList.FleetOwnerListItem]
-                                                                                                  )
+                                                                                               "verified"
+                                                                                               Kernel.Prelude.Bool
+                                                                                               :> Get
+                                                                                                    '[JSON]
+                                                                                                    [API.Types.UI.FleetOwnerList.FleetOwnerListItem]
                                                                                            )
                                                                                     )
                                                                              )
@@ -85,5 +81,5 @@ getFleetOwnerList ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
-  (Kernel.Prelude.Maybe Dashboard.Common.Driver.ApprovalStatusFilter -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.FleetType -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleOwnership -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler [API.Types.UI.FleetOwnerList.FleetOwnerListItem]))))))))))))
-getFleetOwnerList a13 a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a13) $ Domain.Action.UI.FleetOwnerList.getFleetOwnerList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a13) a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1
+  (Kernel.Prelude.Maybe Dashboard.Common.Driver.ApprovalStatusFilter -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.FleetType -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler [API.Types.UI.FleetOwnerList.FleetOwnerListItem])))))))))))
+getFleetOwnerList a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a12) $ Domain.Action.UI.FleetOwnerList.getFleetOwnerList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a12) a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1

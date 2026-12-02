@@ -177,12 +177,6 @@ data ChangeFleetOwnerReq = ChangeFleetOwnerReq {newFleetOwnerId :: Kernel.Prelud
 instance Kernel.Types.HideSecrets.HideSecrets ChangeFleetOwnerReq where
   hideSecrets = Kernel.Prelude.identity
 
-data ConsentBy
-  = BY_DRIVER
-  | BY_FLEET
-  deriving stock (Show, Eq, Ord, Read, Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
-
 data CreateDriverBusRouteMappingReq = CreateDriverBusRouteMappingReq {file :: Kernel.Prelude.FilePath, fleetOwnerId :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -270,9 +264,7 @@ data DriveVehicleAssociationListItemT = DriveVehicleAssociationListItemT
     selectedServiceTiers :: [Kernel.Prelude.Text],
     driverDob :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     failedRules :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
-    enableCashRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    consentStatus :: Kernel.Prelude.Maybe Dashboard.Common.Driver.FleetDriverConsentStatus,
-    consentBy :: Kernel.Prelude.Maybe ConsentBy
+    enableCashRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

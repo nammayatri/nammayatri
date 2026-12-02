@@ -4,6 +4,7 @@
 module API.Types.Dashboard.RideBooking.Endpoints.Driver where
 
 import qualified API.Types.ProviderPlatform.Fleet.Driver
+import qualified API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2
 import qualified Dashboard.Common
 import qualified Dashboard.Common.Driver
 import Data.OpenApi (ToSchema)
@@ -75,13 +76,6 @@ data DriverFeedbackAPIEntity = DriverFeedbackAPIEntity
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data DriverFleetType
-  = RENTAL_FLEET
-  | NORMAL_FLEET
-  | BUSINESS_FLEET
-  deriving stock (Show, Eq, Ord, Read, Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
 data DriverInfoRes = DriverInfoRes
   { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
     firstName :: Kernel.Prelude.Text,
@@ -145,8 +139,7 @@ data DriverInfoRes = DriverInfoRes
     driverMode :: Kernel.Prelude.Maybe Domain.Types.Common.DriverMode,
     lastOfflineTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     onboardingAs :: Kernel.Prelude.Maybe Dashboard.Common.Driver.OnboardingAs,
-    fleetType :: Kernel.Prelude.Maybe DriverFleetType,
-    vehicleOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverVehicleOwnership,
+    fleetType :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2.FleetType,
     companyOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverCompanyOwnership,
     activeFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     recentFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
@@ -279,7 +272,8 @@ data VehicleRegistrationCertificateAPIEntity = VehicleRegistrationCertificateAPI
     manufacturerModel :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     verificationStatus :: Dashboard.Common.VerificationStatus,
     fleetOwnerId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    vehicleVariant :: Kernel.Prelude.Maybe Dashboard.Common.VehicleVariant
+    vehicleVariant :: Kernel.Prelude.Maybe Dashboard.Common.VehicleVariant,
+    vehicleOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverVehicleOwnership
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

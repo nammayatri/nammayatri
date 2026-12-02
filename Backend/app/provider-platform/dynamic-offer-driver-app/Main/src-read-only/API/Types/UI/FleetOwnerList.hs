@@ -21,7 +21,6 @@ data FleetOwnerListItem = FleetOwnerListItem
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
     fleetType :: Domain.Types.FleetOwnership.FleetType,
-    vehicleOwnership :: Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleOwnership,
     enabled :: Kernel.Prelude.Bool,
     verified :: Kernel.Prelude.Bool,
     approved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
