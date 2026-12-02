@@ -12,6 +12,10 @@ RCStats:
   fields:
     rcId : Id VehicleRegistrationCertificate
     totalRides : Int
+    # Riders' ratings of the vehicle (rating.vehicleRating), not the ops score in vehicle.vehicleRating.
+    # Average = sum / count; not set = no rating yet.
+    riderVehicleRatingCount : Maybe Int
+    riderVehicleRatingSum : Maybe Int
     updatedAt : UTCTime
 
   constraints:

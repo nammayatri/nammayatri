@@ -323,6 +323,7 @@ buildNewRide mbMerchant booking DCommon.BookingDetails {..} = do
       rideStartTime = Nothing
       rideEndTime = Nothing
       rideRating = Nothing
+      vehicleRating = Nothing
       isFreeRide = Nothing
       safetyCheckStatus = Nothing
       endOtp = Nothing

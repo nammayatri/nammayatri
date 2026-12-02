@@ -98,14 +98,17 @@ updateTrackingUrl rideId url = do
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
-updateRideRating :: (MonadFlow m, EsqDBFlow m r) => Id Ride -> Int -> Maybe Bool -> m ()
-updateRideRating rideId rideRating wasRideSafe = do
+-- | A re-submitted feedback without a vehicle rating keeps the one already stored.
+updateRideRating :: (MonadFlow m, EsqDBFlow m r) => Id Ride -> Int -> Maybe Int -> Maybe Bool -> m ()
+updateRideRating rideId rideRating mbVehicleRating wasRideSafe = do
   now <- getCurrentTime
   updateOneWithKV
-    [ Se.Set BeamR.rideRating (Just rideRating),
-      Se.Set BeamR.wasRideSafe wasRideSafe,
-      Se.Set BeamR.updatedAt now
-    ]
+    ( [ Se.Set BeamR.rideRating (Just rideRating),
+        Se.Set BeamR.wasRideSafe wasRideSafe,
+        Se.Set BeamR.updatedAt now
+      ]
+        <> [Se.Set BeamR.vehicleRating mbVehicleRating | isJust mbVehicleRating]
+    )
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
 updateMultiple :: (MonadFlow m, EsqDBFlow m r) => Id Ride -> Ride -> m ()

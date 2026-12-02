@@ -103,6 +103,7 @@ Ride:
     rideStartTime: Maybe UTCTime
     rideEndTime: Maybe UTCTime
     rideRating: Maybe Int
+    vehicleRating: Maybe Int
     feedbackSkipped: Bool
     allowedEditLocationAttempts: Maybe Int
     allowedEditPickupLocationAttempts: Maybe Int

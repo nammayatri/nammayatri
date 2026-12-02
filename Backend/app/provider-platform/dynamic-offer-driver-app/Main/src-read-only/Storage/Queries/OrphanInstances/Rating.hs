@@ -26,8 +26,10 @@ instance FromTType' Beam.Rating Domain.Types.Rating.Rating where
             issueId = issueId,
             mediaId = Kernel.Types.Id.Id <$> mediaId,
             ratingValue = ratingValue,
+            rcId = Kernel.Types.Id.Id <$> rcId,
             rideId = Kernel.Types.Id.Id rideId,
             updatedAt = updatedAt,
+            vehicleRating = vehicleRating,
             wasOfferedAssistance = wasOfferedAssistance,
             merchantId = Kernel.Types.Id.Id <$> merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id <$> merchantOperatingCityId
@@ -45,8 +47,10 @@ instance ToTType' Beam.Rating Domain.Types.Rating.Rating where
         Beam.issueId = issueId,
         Beam.mediaId = Kernel.Types.Id.getId <$> mediaId,
         Beam.ratingValue = ratingValue,
+        Beam.rcId = Kernel.Types.Id.getId <$> rcId,
         Beam.rideId = Kernel.Types.Id.getId rideId,
         Beam.updatedAt = updatedAt,
+        Beam.vehicleRating = vehicleRating,
         Beam.wasOfferedAssistance = wasOfferedAssistance,
         Beam.merchantId = Kernel.Types.Id.getId <$> merchantId,
         Beam.merchantOperatingCityId = Kernel.Types.Id.getId <$> merchantOperatingCityId

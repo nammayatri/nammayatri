@@ -13,6 +13,8 @@ import qualified Tools.Beam.UtilsTH
 
 data RCStats = RCStats
   { rcId :: Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate,
+    riderVehicleRatingCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    riderVehicleRatingSum :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     totalRides :: Kernel.Prelude.Int,
     updatedAt :: Kernel.Prelude.UTCTime,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),

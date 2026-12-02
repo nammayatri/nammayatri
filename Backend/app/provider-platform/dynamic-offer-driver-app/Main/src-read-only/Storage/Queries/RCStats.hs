@@ -15,25 +15,28 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.RCStats as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.RCStats.RCStats -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.RCStats.RCStats -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.RCStats.RCStats] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.RCStats.RCStats] -> m ()
 createMany = traverse_ create
 
-findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> m (Maybe Domain.Types.RCStats.RCStats))
+findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> m (Maybe Domain.Types.RCStats.RCStats)
 findById rcId = do findOneWithKV [Se.Is Beam.rcId $ Se.Eq (Kernel.Types.Id.getId rcId)]
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> m (Maybe Domain.Types.RCStats.RCStats))
+  Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate ->
+  m (Maybe Domain.Types.RCStats.RCStats)
 findByPrimaryKey rcId = do findOneWithKV [Se.And [Se.Is Beam.rcId $ Se.Eq (Kernel.Types.Id.getId rcId)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.RCStats.RCStats -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.RCStats.RCStats -> m ()
 updateByPrimaryKey (Domain.Types.RCStats.RCStats {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.totalRides totalRides,
+    [ Se.Set Beam.riderVehicleRatingCount riderVehicleRatingCount,
+      Se.Set Beam.riderVehicleRatingSum riderVehicleRatingSum,
+      Se.Set Beam.totalRides totalRides,
       Se.Set Beam.updatedAt _now,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId),
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId <$> merchantOperatingCityId)
@@ -46,6 +49,8 @@ instance FromTType' Beam.RCStats Domain.Types.RCStats.RCStats where
       Just
         Domain.Types.RCStats.RCStats
           { rcId = Kernel.Types.Id.Id rcId,
+            riderVehicleRatingCount = riderVehicleRatingCount,
+            riderVehicleRatingSum = riderVehicleRatingSum,
             totalRides = totalRides,
             updatedAt = updatedAt,
             merchantId = Kernel.Types.Id.Id <$> merchantId,
@@ -57,6 +62,8 @@ instance ToTType' Beam.RCStats Domain.Types.RCStats.RCStats where
   toTType' (Domain.Types.RCStats.RCStats {..}) = do
     Beam.RCStatsT
       { Beam.rcId = Kernel.Types.Id.getId rcId,
+        Beam.riderVehicleRatingCount = riderVehicleRatingCount,
+        Beam.riderVehicleRatingSum = riderVehicleRatingSum,
         Beam.totalRides = totalRides,
         Beam.updatedAt = updatedAt,
         Beam.merchantId = Kernel.Types.Id.getId <$> merchantId,
