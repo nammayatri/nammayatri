@@ -286,13 +286,6 @@ getMine session applicationId = do
         checkpointRejection = (\event -> PermitRejection {reason = fromMaybe "" event.reason, rejectedAt = event.createdAt}) <$> History.checkpointRejection events
       }
 
--- | The type comes from the file's own first bytes, never from what the caller claims.
-imageExtension :: BS.ByteString -> Maybe (Text, Text)
-imageExtension bytes
-  | BS.pack [0xFF, 0xD8, 0xFF] `BS.isPrefixOf` bytes = Just ("image/jpeg", "jpg")
-  | BS.pack [0x89, 0x50, 0x4E, 0x47] `BS.isPrefixOf` bytes = Just ("image/png", "png")
-  | otherwise = Nothing
-
 uploadDocument ::
   (BeamFlow m r, MonadMask m, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
   PermitSession ->
@@ -303,12 +296,12 @@ uploadDocument session applicationId req = do
   limitHits ("upload:" <> session.applicantId.getId) 60 600
   -- Four base64 characters carry three bytes, so oversize input is refused before decoding.
   when (T.length req.imageBase64 > (maxDocumentBytes `div` 3 + 1) * 4) $
-    throwError $ InvalidRequest "Photo is larger than 5 MB."
+    throwError $ InvalidRequest "The file is larger than 5 MB."
   bytes <-
     (convertFromBase Base64 (TE.encodeUtf8 req.imageBase64) :: Either String BS.ByteString)
-      & either (const $ throwError $ InvalidRequest "Photo is not valid base64.") pure
-  when (BS.length bytes > maxDocumentBytes) $ throwError $ InvalidRequest "Photo is larger than 5 MB."
-  (detectedType, extension) <- imageExtension bytes & fromMaybeM (InvalidRequest "Upload a JPG or PNG photo.")
+      & either (const $ throwError $ InvalidRequest "The file is not valid base64.") pure
+  when (BS.length bytes > maxDocumentBytes) $ throwError $ InvalidRequest "The file is larger than 5 MB."
+  (detectedType, extension) <- documentFileType bytes & fromMaybeM (InvalidRequest "Upload a JPG or PNG photo, or a PDF.")
   withApplicationLock applicationId $ do
     application <- findOwned session applicationId
     settings <- settingsFor session.merchantOperatingCityId application.permitType
@@ -359,7 +352,7 @@ uploadDocument session applicationId req = do
   pure Success
 
 -- | Everything that stops submission: SOP rules and an existing booking of the same
--- vehicle or driver on that date. Also returns the OTP context for this exact version.
+-- vehicle or driver on any day of the trip. Also returns the OTP context for this exact version.
 submissionState :: (BeamFlow m r, EncFlow m r) => PermitSettings -> PermitApplication -> m (PicnicDetails, [RuleFinding], Text)
 submissionState settings application = do
   (json, details) <- loadDetails application
@@ -374,12 +367,13 @@ submissionState settings application = do
       application.merchantId
       application.permitType
       application.permitDate
+      (lastDay details)
       application.primaryConflictHash
       application.secondaryConflictHash
   applicant <- QApplicant.findById application.applicantId >>= fromMaybeM (InternalError "Permit applicant missing")
   ownNumber <- forM details.emergencyContact $ \contact -> (== applicant.mobileNumber.hash) <$> getDbHash contact.mobileNumber
   let duplicates =
-        [ codeFinding "DUPLICATE" "§2" "This vehicle or driver already has an application for that date."
+        [ codeFinding "DUPLICATE" "§2" "This vehicle or driver already has an application for one of these days."
           | any (\other -> other.id /= application.id) clashes
         ]
       ownContact =

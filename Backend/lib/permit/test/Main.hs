@@ -4,6 +4,7 @@ module Main (main) where
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as AK
 import qualified Data.Aeson.KeyMap as KM
+import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Data.Time (Day, TimeOfDay (..), UTCTime (..), addUTCTime, fromGregorian, timeOfDayToTime)
@@ -25,7 +26,7 @@ import Lib.Permit.Picnic.Rules
 import Lib.Permit.Picnic.Types
 import Lib.Permit.Review (checkpointRejectionRefusal, decisionRefusal)
 import qualified Lib.Permit.Rules as Engine
-import Lib.Permit.Types (EmergencyContact (EmergencyContact), PermitRuleOutcome (..), PermitRuleStage (..), PermitType (..), RuleFinding, ScanResult (..), isMobileNumber, isOtpCode)
+import Lib.Permit.Types (EmergencyContact (EmergencyContact), PermitRuleOutcome (..), PermitRuleStage (..), PermitType (..), RuleFinding, ScanResult (..), documentFileType, isMobileNumber, isOtpCode)
 import qualified Lib.Permit.Types as Fields
 import Test.Hspec
 
@@ -97,6 +98,7 @@ guwahatiRules =
       rule "EARLY_DEPARTURE" both (compares "<" "trip.departureMinutes" (int 420)) BLOCK Nothing (Just "§2"),
       rule "LATE_RETURN" both (compares ">" "trip.returnMinutes" (int 1080)) BLOCK Nothing (Just "§2"),
       rule "RETURN_TOO_SOON" both (compares "<" "trip.minutesAtSpot" (int 0)) BLOCK Nothing (Just "§2"),
+      rule "TOO_LONG_TRIP" [SUBMIT] (compares ">" "trip.days" (int 3)) BLOCK Nothing Nothing,
       rule "TOO_MANY_PASSENGERS" [SUBMIT] (compares ">" "group.passengers" (int 80)) BLOCK Nothing (Just "§2"),
       rule "EXCLUDED_VEHICLE" both (operation "in" [var "vehicle.category", A.toJSON ["GOODS", "TRUCK", "TRACTOR", "TRAILER" :: Text]]) BLOCK Nothing (Just "§1"),
       rule "OVER_CAPACITY" both (operation ">" [var "group.peopleOnBoard", var "vehicle.seatingCapacity"]) BLOCK Nothing (Just "§2"),
@@ -216,13 +218,14 @@ trip =
     { leaderFirstName = "Leader",
       leaderLastName = Just "Das",
       travelDate = winterDay,
+      endDate = Just winterDay,
       departureTime = "08:00",
       returnTime = "15:00",
       startPoint = "Start",
       destinationDistrict = "Kamrup",
       spot = "Spot",
-      routeOut = "Guwahati - Boko - Chandubi",
-      routeBack = "Chandubi - Boko - Guwahati",
+      routeOut = Just "Guwahati - Boko - Chandubi",
+      routeBack = Just "Chandubi - Boko - Guwahati",
       driveMinutes = 40,
       vehicle =
         PicnicVehicle
@@ -237,7 +240,7 @@ trip =
             permitRequired = False,
             speedLimiterRequired = False
           },
-      challans = PicnicChallans {onRecord = 0, unpaid = 0, unpaidAmount = 0},
+      challans = PicnicChallans {onRecord = 0, unpaid = 0, unpaidAmount = Nothing},
       driver = goodDriver,
       handyman = Nothing,
       passengers = map person ["Leader", "Second", "Third"],
@@ -278,7 +281,7 @@ longBefore :: UTCTime
 longBefore = ist (fromGregorian 2026 11 14) 9 0
 
 allDocumentsWith :: PermitSettings -> PicnicDetails -> [DocumentFact]
-allDocumentsWith settings details = map (\kind -> fact kind (Just details.travelDate)) (requiredDocuments settings longBefore details)
+allDocumentsWith settings details = map (\kind -> fact kind (Just (lastDay details))) (requiredDocuments settings longBefore details)
 
 allDocuments :: PicnicDetails -> [DocumentFact]
 allDocuments = allDocumentsWith guwahati
@@ -309,6 +312,9 @@ formMessagesAt instant details = mapMaybe (.message) (checkForm instant details)
 
 formMessages :: PicnicDetails -> [Text]
 formMessages = formMessagesAt longBefore
+
+scanWithTrip :: PicnicDetails -> UTCTime -> ScanResult
+scanWithTrip details now = (\(colour, _, _) -> colour) (evaluateScan guwahati now APPROVED details True)
 
 scanWith :: PermitSettings -> UTCTime -> PermitStatus -> Bool -> (ScanResult, [Text], Bool)
 scanWith settings instant permitStatus fromQr =
@@ -359,7 +365,7 @@ main = hspec $ do
     it "allows 18:00 and refuses 18:01, in winter and summer" $ do
       submissionCodes trip {returnTime = "18:00"} `shouldBe` []
       submissionCodes trip {returnTime = "18:01"} `shouldBe` ["LATE_RETURN"]
-      let summer = trip {travelDate = summerDay}
+      let summer = trip {travelDate = summerDay, endDate = Just (summerDay)}
           summerCodes details = codes (checkNew guwahati (ist (fromGregorian 2027 6 1) 9 0) details (allDocuments details))
       summerCodes summer {returnTime = "18:00"} `shouldBe` []
       summerCodes summer {returnTime = "18:01"} `shouldBe` ["LATE_RETURN"]
@@ -449,13 +455,13 @@ main = hspec $ do
 
   describe "challans (SOP 3.2, both conditions apply)" $ do
     it "refuses a single unpaid challan" $
-      submissionCodes trip {challans = PicnicChallans 1 1 500} `shouldBe` ["UNPAID_CHALLAN"]
+      submissionCodes trip {challans = PicnicChallans 1 1 (Just 500)} `shouldBe` ["UNPAID_CHALLAN"]
     it "allows two paid challans on record" $
-      submissionCodes trip {challans = PicnicChallans 2 0 0} `shouldBe` []
+      submissionCodes trip {challans = PicnicChallans 2 0 (Just 0)} `shouldBe` []
     it "refuses three on record even when all are paid" $
-      submissionCodes trip {challans = PicnicChallans 3 0 0} `shouldBe` ["CHALLAN_COUNT"]
+      submissionCodes trip {challans = PicnicChallans 3 0 (Just 0)} `shouldBe` ["CHALLAN_COUNT"]
     it "allows an unpaid challan where the district has switched that rule off" $
-      submissionCodesWith (switchedOff "UNPAID_CHALLAN" guwahati) trip {challans = PicnicChallans 1 1 500} `shouldBe` []
+      submissionCodesWith (switchedOff "UNPAID_CHALLAN" guwahati) trip {challans = PicnicChallans 1 1 (Just 500)} `shouldBe` []
 
   describe "driver (SOP 3.3)" $ do
     let cases =
@@ -569,12 +575,12 @@ main = hspec $ do
       History.dateRefusal winterDay (fromGregorian 2026 12 5) `shouldBe` Nothing
       History.dateRefusal winterDay (fromGregorian 2026 12 3) `shouldBe` Just "After a rejection, the travel date can only stay the same or move later. Choose 2026-12-04 or a later date."
     it "passes the notice rule on a later date" $ do
-      let moved = trip {travelDate = fromGregorian 2026 12 5}
+      let moved = trip {travelDate = fromGregorian 2026 12 5, endDate = Just (fromGregorian 2026 12 5)}
       codes (checkSubmission guwahati (historyTime 1) (ist (fromGregorian 2026 12 2) 12 0) moved (allDocuments moved)) `shouldBe` []
     it "measures how far ahead a later date is from today" $ do
-      let distant = trip {travelDate = fromGregorian 2027 5 30}
+      let distant = trip {travelDate = fromGregorian 2027 5 30, endDate = Just (fromGregorian 2027 5 30)}
       codes (checkSubmission guwahati (historyTime 1) (ist (fromGregorian 2026 11 30) 12 0) distant []) `shouldNotContain` ["TOO_FAR_AHEAD"]
-      codes (checkSubmission guwahati (historyTime 1) (ist (fromGregorian 2026 11 30) 12 0) distant {travelDate = fromGregorian 2027 5 31} []) `shouldContain` ["TOO_FAR_AHEAD"]
+      codes (checkSubmission guwahati (historyTime 1) (ist (fromGregorian 2026 11 30) 12 0) distant {travelDate = fromGregorian 2027 5 31, endDate = Just (fromGregorian 2027 5 31)} []) `shouldContain` ["TOO_FAR_AHEAD"]
     it "still applies every other rule" $
       codes (checkSubmission guwahati (historyTime 1) threeDaysAhead trip {challans = trip.challans {onRecord = 3}} []) `shouldContain` ["CHALLAN_COUNT"]
     it "still needs the documents" $
@@ -589,6 +595,48 @@ main = hspec $ do
       History.openedSinceSubmission (historyOf rejectedOnce) `shouldBe` True
       History.openedSinceSubmission (historyOf (rejectedOnce <> ["RESUBMITTED"])) `shouldBe` False
       History.openedSinceSubmission (historyOf (rejectedOnce <> ["RESUBMITTED", "REVIEW_OPENED"])) `shouldBe` True
+
+  describe "trips over several days" $ do
+    let threeDays = trip {endDate = Just (fromGregorian 2026 12 6)}
+        tripDays = [winterDay, fromGregorian 2026 12 5, fromGregorian 2026 12 6]
+    it "needs an end date on or after the travel date" $ do
+      formMessages trip {endDate = Nothing} `shouldBe` ["End date is required."]
+      formMessages trip {endDate = Just (fromGregorian 2026 12 3)} `shouldBe` ["The end date cannot be before the travel date."]
+      formMessages threeDays `shouldBe` []
+    it "needs the return later than the departure, because both times apply on every day" $
+      formMessages threeDays {departureTime = "10:00", returnTime = "09:00"} `shouldBe` ["The return time must be later than the departure time."]
+    it "allows three days and refuses four, by the district's rule" $ do
+      submissionCodes threeDays `shouldBe` []
+      submissionCodes trip {endDate = Just (fromGregorian 2026 12 7)} `shouldBe` ["TOO_LONG_TRIP"]
+      submissionCodesWith (switchedOff "TOO_LONG_TRIP" guwahati) trip {endDate = Just (fromGregorian 2026 12 7)} `shouldBe` []
+    it "tells the form the longest trip" $ do
+      (picnicLimits guwahati longBefore Nothing).maxTripDays `shouldBe` Just 3
+      (picnicLimits (switchedOff "TOO_LONG_TRIP" guwahati) longBefore Nothing).maxTripDays `shouldBe` Nothing
+    it "needs time for the drive both ways within each day" $
+      submissionCodes threeDays {departureTime = "08:00", returnTime = "09:00"} `shouldBe` ["RETURN_TOO_SOON"]
+    it "ends the trip at the return time on the last day" $
+      returnInstant threeDays `shouldBe` Just (ist (fromGregorian 2026 12 6) 15 0)
+    it "needs documents valid until the last day" $
+      codes (checkNew guwahati longBefore threeDays (fact INSURANCE (Just (fromGregorian 2026 12 5)) : filter ((/= INSURANCE) . (.documentType)) (allDocuments threeDays)))
+        `shouldBe` ["DOCUMENT_EXPIRED"]
+    it "accepts the pass on every day of the trip and no other" $
+      map (\day -> scanWithTrip threeDays (ist day 10 0)) [fromGregorian 2026 12 3, winterDay, fromGregorian 2026 12 5, fromGregorian 2026 12 6, fromGregorian 2026 12 7]
+        `shouldBe` [RED, GREEN, GREEN, GREEN, RED]
+    it "applies the departure and return times on every day of the trip" $ do
+      let reasonsOn day hour = (\(_, reasons, _) -> map (.code) reasons) (evaluateScan guwahati (ist day hour 0) APPROVED threeDays True)
+      map (\day -> reasonsOn day 7) tripDays `shouldBe` replicate 3 ["BEFORE_DEPARTURE"]
+      map (\day -> reasonsOn day 10) tripDays `shouldBe` replicate 3 []
+      map (\day -> reasonsOn day 16) tripDays `shouldBe` replicate 3 ["AFTER_PLANNED_RETURN"]
+      map (\day -> reasonsOn day 19) tripDays `shouldBe` replicate 3 ["SCAN_LATE_RETURN"]
+
+  describe "uploaded file types" $ do
+    let bytesOf = BS.pack . map (fromIntegral . fromEnum)
+    it "accepts JPG and PNG photos, and PDFs, by their first bytes" $
+      map documentFileType [BS.pack [0xFF, 0xD8, 0xFF, 0xE0], BS.pack [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A], bytesOf "%PDF-1.7\n%..."]
+        `shouldBe` [Just ("image/jpeg", "jpg"), Just ("image/png", "png"), Just ("application/pdf", "pdf")]
+    it "refuses anything else, whatever it is called" $
+      map documentFileType [bytesOf "%PD", bytesOf "%PDF", bytesOf "hello.pdf", bytesOf "GIF89a", BS.empty, bytesOf "<html>%PDF-1.7"]
+        `shouldBe` replicate 6 Nothing
 
   describe "documents (SOP 3.2)" $ do
     let everything = withVehicle (\v -> v {fitnessRequired = True, permitRequired = True, speedLimiterRequired = True})
@@ -784,7 +832,7 @@ main = hspec $ do
         genderMessage label = label <> ": Choose the gender."
         withSecond other = trip {passengers = [person "Leader", other]}
         mobileMessage label = label <> ": Enter a 10-digit mobile number starting with 6, 7, 8 or 9."
-        withChallans onRecord unpaid amount = trip {challans = PicnicChallans onRecord unpaid amount}
+        withChallans onRecord unpaid amount = trip {challans = PicnicChallans onRecord unpaid (Just amount)}
     it "accepts state and BH series registration numbers" $
       map (formMessages . withRegistration) ["AS01BC1234", "AS1A1234", "22BH1234AB", "AS 01 BC 1234", "as-01-bc-1234", "AS12345"] `shouldBe` replicate 6 []
     it "saves a registration number with spaces as the normalised value" $
@@ -800,7 +848,7 @@ main = hspec $ do
     it "checks the year of a modern licence number against today in IST" $ do
       map (formMessages . withLicence) ["AS0118900012345", "AS0119490012345", "AS0120270012345", "AS0120280012345"] `shouldBe` replicate 4 [yearMessage]
       map (formMessages . withLicence) ["AS0119500012345", "AS0120260012345"] `shouldBe` [[], []]
-      formMessagesAt (ist (fromGregorian 2027 1 1) 0 30) (withLicence "AS0120270012345" & \d -> d {travelDate = fromGregorian 2027 6 1}) `shouldBe` []
+      formMessagesAt (ist (fromGregorian 2027 1 1) 0 30) (withLicence "AS0120270012345" & \d -> d {travelDate = fromGregorian 2027 6 1, endDate = Just (fromGregorian 2027 6 1)}) `shouldBe` []
     it "reads curly apostrophes as straight ones, as iPhones type them" $ do
       cleanText "D\x2019Souza" `shouldBe` "D'Souza"
       formMessages trip {leaderFirstName = "Anil", leaderLastName = Just "D\x2019Souza", passengers = [personNamed "Anil" (Just "D'Souza"), person "Second"]} `shouldBe` []
@@ -906,20 +954,22 @@ main = hspec $ do
       formMessages (withChallans 1 1 1000001) `shouldBe` ["Enter the amount in whole rupees, with no commas."]
       formMessages (withChallans 0 0 (-5)) `shouldBe` ["Enter the amount in whole rupees, with no commas."]
       formMessages (withChallans 0 0 500) `shouldBe` ["The unpaid amount must be 0 when there are no unpaid challans."]
-      formMessages (withChallans 1 1 0) `shouldBe` ["Enter the total amount of the unpaid challans."]
+      formMessages (withChallans 1 1 0) `shouldBe` ["Enter the total amount of the unpaid challans, or leave it empty."]
+    it "lets the unpaid amount be left out" $
+      map (\(onRecord, unpaid) -> formMessages trip {challans = PicnicChallans onRecord unpaid Nothing}) [(0, 0), (1, 1)] `shouldBe` [[], []]
     it "accepts a travel date up to six calendar months after today in IST" $ do
-      formMessages trip {travelDate = fromGregorian 2027 5 14} `shouldBe` []
-      formMessagesAt (ist (fromGregorian 2026 11 14) 0 30) trip {travelDate = fromGregorian 2027 5 14} `shouldBe` []
-      formMessagesAt (ist (fromGregorian 2026 8 31) 9 0) trip {travelDate = fromGregorian 2027 2 28} `shouldBe` []
+      formMessages trip {travelDate = fromGregorian 2027 5 14, endDate = Just (fromGregorian 2027 5 14)} `shouldBe` []
+      formMessagesAt (ist (fromGregorian 2026 11 14) 0 30) trip {travelDate = fromGregorian 2027 5 14, endDate = Just (fromGregorian 2027 5 14)} `shouldBe` []
+      formMessagesAt (ist (fromGregorian 2026 8 31) 9 0) trip {travelDate = fromGregorian 2027 2 28, endDate = Just (fromGregorian 2027 2 28)} `shouldBe` []
     it "leaves the six-month window to the rules, so a draft can be saved" $ do
-      let farOff = trip {travelDate = fromGregorian 2027 5 15}
+      let farOff = trip {travelDate = fromGregorian 2027 5 15, endDate = Just (fromGregorian 2027 5 15)}
       formMessages farOff `shouldBe` []
       submissionCodes farOff `shouldBe` ["TOO_FAR_AHEAD"]
-      codes (checkNew guwahati (ist (fromGregorian 2026 8 31) 9 0) trip {travelDate = fromGregorian 2027 3 1} (allDocuments trip)) `shouldContain` ["TOO_FAR_AHEAD"]
+      codes (checkNew guwahati (ist (fromGregorian 2026 8 31) 9 0) trip {travelDate = fromGregorian 2027 3 1, endDate = Just (fromGregorian 2027 3 1)} (allDocuments trip)) `shouldContain` ["TOO_FAR_AHEAD"]
     it "follows the district's window" $ do
       let oneMonth = withConditions "TOO_FAR_AHEAD" (compares ">" "trip.monthsAhead" (int 1)) guwahati
-      submissionCodesWith oneMonth trip {travelDate = fromGregorian 2026 12 15} `shouldBe` ["TOO_FAR_AHEAD"]
-      submissionCodesWith oneMonth trip {travelDate = fromGregorian 2026 12 14} `shouldBe` []
+      submissionCodesWith oneMonth trip {travelDate = fromGregorian 2026 12 15, endDate = Just (fromGregorian 2026 12 15)} `shouldBe` ["TOO_FAR_AHEAD"]
+      submissionCodesWith oneMonth trip {travelDate = fromGregorian 2026 12 14, endDate = Just (fromGregorian 2026 12 14)} `shouldBe` []
     it "needs 24-hour times" $
       map (\time -> formMessages trip {departureTime = time}) ["24:00", "07:60", "7:30"] `shouldBe` replicate 3 ["Departure time: Enter a time like 07:30, on the 24-hour clock."]
     it "needs the return later than the departure" $ do
@@ -934,9 +984,14 @@ main = hspec $ do
       map (\district -> formMessages trip {destinationDistrict = district}) ["Kamrup Metropolitan", "South Salmara-Mankachar", "কামৰূপ"] `shouldBe` replicate 3 []
       map (\district -> formMessages trip {destinationDistrict = district}) ["Kamrup 1", "Ka", "Kamrup (M)"] `shouldBe` replicate 3 ["Enter the district name, like Kamrup Metropolitan."]
     it "needs routes of 5 to 600 characters with a letter" $ do
-      formMessages trip {routeOut = "NH 17"} `shouldBe` []
-      formMessages trip {routeOut = "Boko"} `shouldBe` ["Route to the spot: Describe the route, like Guwahati - Boko - Chandubi."]
-      formMessages trip {routeBack = "12345"} `shouldBe` ["Return route: Describe the route, like Guwahati - Boko - Chandubi."]
+      formMessages trip {routeOut = Just "NH 17"} `shouldBe` []
+      formMessages trip {routeOut = Just "Boko"} `shouldBe` ["Route to the spot: Describe the route, like Guwahati - Boko - Chandubi."]
+      formMessages trip {routeBack = Just "12345"} `shouldBe` ["Return route: Describe the route, like Guwahati - Boko - Chandubi."]
+    it "lets either route be left out, blank or not" $
+      map (\route -> formMessages trip {routeOut = route, routeBack = route}) [Nothing, Just "", Just "   "] `shouldBe` [[], [], []]
+    it "stores a blank route as no route" $
+      let cleaned = normaliseDetails trip {routeOut = Just "  ", routeBack = Just " Boko  -  Chandubi "}
+       in (cleaned.routeOut, cleaned.routeBack) `shouldBe` (Nothing, Just "Boko - Chandubi")
     it "needs the group leader among the passengers, ignoring case and spacing" $ do
       let ananya = trip {leaderFirstName = "Ananya", leaderLastName = Just "Das"}
           missing = ["List the group leader, Ananya Das, as a passenger, or change the leader's name."]
@@ -958,6 +1013,8 @@ main = hspec $ do
       A.decode (A.encode placed) `shouldBe` Just placed
     it "reads details saved before names were split" $ do
       A.fromJSON oldShape `shouldBe` A.Success oldTrip
+    it "treats a trip saved before end dates existed as one day" $
+      fmap (\stored -> (lastDay stored, stored.routeOut)) (A.fromJSON oldShape :: A.Result PicnicDetails) `shouldBe` A.Success (winterDay, Just "Guwahati - Boko - Chandubi")
     it "does not read a trip with neither shape of the names" $
       (A.fromJSON (withoutKeys ["leaderFirstName"] (A.toJSON trip)) :: A.Result PicnicDetails) `shouldSatisfy` \case
         A.Error _ -> True
@@ -984,7 +1041,7 @@ main = hspec $ do
       codes (checkApproval guwahati longBefore oldTrip (allDocuments oldTrip)) `shouldBe` []
     it "asks for what is missing from a draft saved before names were split" $
       formMessages oldTrip
-        `shouldBe` ( ["Vehicle owner last name is required.", "Driver last name is required."]
+        `shouldBe` ( ["End date is required.", "Vehicle owner last name is required.", "Driver last name is required."]
                        <> unanswered "Passenger 1"
                        <> ["Passenger 2 last name is required."]
                        <> unanswered "Passenger 2"
@@ -1017,6 +1074,9 @@ main = hspec $ do
         { leaderFirstName = "Ananya Rani",
           leaderLastName = Just "Das",
           emergencyContact = Nothing,
+          -- Saved before end dates existed: a one-day trip.
+          endDate = Nothing,
+          challans = trip.challans {unpaidAmount = Just 0},
           vehicle = trip.vehicle {ownerFirstName = "Purbanchal", ownerLastName = Nothing},
           driver = driverNamed "Ravi" Nothing,
           passengers = [unaged "Ananya Rani" (Just "Das"), unaged "Bina" Nothing],

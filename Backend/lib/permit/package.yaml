@@ -138,6 +138,7 @@ tests:
       - -threaded
     dependencies:
       - permit
+      - bytestring
       - mobility-core
       - hspec
       - time
