@@ -489,7 +489,7 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
           then (<|> fallback) <$> resolveLabel inputs.inputCityId lang key
           else pure fallback
       mkConfiguredSubItem line = do
-        label <- fmap fillTaxRates <$> resolveConfiguredLabel lang line.key
+        label <- fmap fillTaxRates <$> resolveConfiguredLabel inputs.inputCityId lang line.key
         kids <- mapM mkConfiguredSubItem line.subItems
         let lineType = if line.amount < 0 then Deduction else Earning
         pure FareUISubItem {title = line.key, price = PriceAPIEntity (abs line.amount) cur, uiTranslation = label, _type = lineType, subItems = kids}
@@ -647,14 +647,15 @@ resolveLabel ::
   m (Maybe Text)
 resolveLabel merchantOpCityId lang key = CQTranslations.findTextByKey (Just merchantOpCityId) lang (Earnings_Label key)
 
--- | A configured fare-breakup sub-item key is typed by ops into the transporter config, so its
--- label is read by that text, from the shared rows.
+-- | A configured fare-breakup sub-item key is a name the transporter config holds, so its
+-- label is read as an untyped key.
 resolveConfiguredLabel ::
   (CacheFlow m r, EsqDBFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
   KET.Language ->
   Text ->
   m (Maybe Text)
-resolveConfiguredLabel lang key = fmap (.message) <$> CQTranslations.findByUntypedKey Nothing lang key
+resolveConfiguredLabel merchantOpCityId lang key = fmap (.message) <$> CQTranslations.findByUntypedKey (Just merchantOpCityId) lang key
 
 data EarningsLabels = EarningsLabels
   { lblAmountPaid :: Maybe Text,
