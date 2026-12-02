@@ -37,6 +37,8 @@ import qualified Data.List as DL
 import qualified Data.List as List
 import qualified Data.Map as M
 import qualified Data.Map as Map
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import qualified Database.Redis as Hedis
 import Domain.Action.UI.DriverAcceptOffer (AcceptDynamicOfferFlow, acceptDynamicOfferDriverRequest)
 import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
@@ -248,7 +250,7 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
   dynamicPickupMetrics <- fetchDynamicPickupMetrics driverPoolConfig searchReq dispatchPool
   languageDictionary <- foldM (addLanguageToDictionary transporterConfig searchReq) M.empty dispatchPool
   -- One query per table for the whole batch, instead of one per driver per table.
-  driverReads <- fetchBatchDriverReads searchReq.riderId dispatchPool
+  driverReads <- fetchBatchDriverReads searchReq.providerId searchReq.riderId dispatchPool
   driverPersons <- fetchDriverPersons dispatchPool
   searchRequestsForDrivers <- mapM (\dp -> buildSearchRequestForDriverWith driverReads searchTry searchReq tripQuoteDetailsHashMap batchNumber validTill transporterConfig coinConfigCache fleetConfigs localTime False driverPoolConfig.autoAssignMaxPickupDistance (M.lookup dp.driverPoolResult.driverId.getId dynamicPickupMetrics) dp) dispatchPool
   let driverPoolZipSearchRequests = zip dispatchPool searchRequestsForDrivers
@@ -511,20 +513,33 @@ getBaseFare searchTry searchReq farePolicy vehicleAge tripQuoteDetail transporte
 data BatchDriverReads = BatchDriverReads
   { driverStatsById :: M.Map Text DDS.DriverStats,
     safetyPlusPlanById :: M.Map Text DDP.DriverPlan,
-    favouriteById :: M.Map Text Bool
+    favouriteById :: M.Map Text Bool,
+    -- | Live parallel search requests per driver (same ZCOUNT window as 'SDP.getValidSearchRequestCount').
+    parallelCountById :: M.Map Text Int
   }
 
 fetchBatchDriverReads ::
   ( MonadFlow m,
+    Redis.HedisFlow m r,
     EsqDBFlow m r,
     Esq.EsqDBReplicaFlow m r,
     CacheFlow m r
   ) =>
+  Id DM.Merchant ->
   Maybe (Id RiderDetails) ->
   [SDP.DriverPoolWithActualDistResult] ->
   m BatchDriverReads
-fetchBatchDriverReads riderId dispatchPool = do
+fetchBatchDriverReads merchantId riderId dispatchPool = do
   let driverIds = map (\dp -> dp.driverPoolResult.driverId) dispatchPool
+  now <- getCurrentTime
+  let toScore = realToFrac . utcTimeToPOSIXSeconds :: UTCTime -> Double
+  -- One Redis pipeline for every driver, instead of one ZCOUNT per driver.
+  parallelCounts <-
+    if null driverIds
+      then pure []
+      else
+        Redis.withMasterRedis . Redis.withCrossAppRedis $
+          Redis.runPipelinedByKey "zCountPipelined" (\key -> Hedis.zcount key (toScore now) (toScore (addUTCTime 5000 now))) (DPD.mkParallelSearchRequestKey merchantId <$> driverIds)
   stats <- runInReplica $ QDriverStatsExtra.findAllByDriverIdListInBatch driverIds
   plans <- QDPExtra.findAllByDriverIdsAndServiceName driverIds (DPlan.DASHCAM_RENTAL DPlan.CAUTIO)
   correlations <- maybe (pure []) (\rid -> QRDCExtra.findAllByRiderIdAndDriverIds rid (cast <$> driverIds)) riderId
@@ -532,7 +547,8 @@ fetchBatchDriverReads riderId dispatchPool = do
     BatchDriverReads
       { driverStatsById = M.fromList $ map (\st -> (st.driverId.getId, st)) stats,
         safetyPlusPlanById = M.fromList $ map (\pl -> (pl.driverId.getId, pl)) plans,
-        favouriteById = M.fromList $ map (\c -> (c.driverId.getId, c.favourite)) correlations
+        favouriteById = M.fromList $ map (\c -> (c.driverId.getId, c.favourite)) correlations,
+        parallelCountById = M.fromList [(dId.getId, fromIntegral c) | (dId, Just c) <- zip driverIds parallelCounts]
       }
 
 fetchDriverPersons ::
@@ -575,7 +591,7 @@ buildSearchRequestForDriver ::
   SDP.DriverPoolWithActualDistResult ->
   m SearchRequestForDriver
 buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber defaultValidTill transporterConfig riderId coinConfigCache fleetConfigs localTime isAutoAccepted autoAssignMaxPickupDistance mbDynamicPickup dpwRes = do
-  driverReads <- fetchBatchDriverReads riderId [dpwRes]
+  driverReads <- fetchBatchDriverReads searchReq.providerId riderId [dpwRes]
   buildSearchRequestForDriverWith driverReads searchTry searchReq tripQuoteDetailsHashMap batchNumber defaultValidTill transporterConfig coinConfigCache fleetConfigs localTime isAutoAccepted autoAssignMaxPickupDistance mbDynamicPickup dpwRes
 
 buildSearchRequestForDriverWith ::
@@ -616,7 +632,8 @@ buildSearchRequestForDriverWith driverReads searchTry searchReq tripQuoteDetails
   let isEligibleForSafetyPlusCharge = maybe False (.enableServiceUsageCharge) driverPlanSafetyPlus && searchReq.preferSafetyPlus
       additionalChargesEligiblFor = additionalChargeConditional isEligibleForSafetyPlusCharge tripQuoteDetail.conditionalCharges
       additionalCharges = sum $ map (\ac -> if ac.chargeCategory `elem` additionalChargesEligiblFor then ac.charge else 0.0) tripQuoteDetail.conditionalCharges
-  parallelSearchRequestCount <- Just <$> SDP.getValidSearchRequestCount searchReq.providerId dpRes.driverId now
+  -- A driver missing from the pipeline result (failed reply) falls back to a single ZCOUNT.
+  parallelSearchRequestCount <- Just <$> maybe (SDP.getValidSearchRequestCount searchReq.providerId dpRes.driverId now) pure (M.lookup dpRes.driverId.getId driverReads.parallelCountById)
 
   let driverCoinsRewardedOnGoldTierRideRequest = join $ M.lookup dpRes.serviceTier coinConfigCache
 
