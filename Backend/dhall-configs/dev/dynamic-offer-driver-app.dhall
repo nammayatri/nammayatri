@@ -775,4 +775,6 @@ in  { esqDBCfg
     , ijBehaviorTickPublisherCfg
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"
     , xyneWebhookBearerToken = "<XYNE_WEBHOOK_BEARER_TOKEN>"
+    , navigationTilesCfg = Some
+      { keyName = "disha-tiles-key2", key = sec.navigationTilesKey }
     }

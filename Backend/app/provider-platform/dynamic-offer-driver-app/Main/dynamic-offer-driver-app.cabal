@@ -2687,6 +2687,7 @@ test-suite driver-app-test
   main-is: Main.hs
   other-modules:
       NavigationGuidePointsTests
+      NavigationTilesTests
       SharedCabProxyTests
       Paths_dynamic_offer_driver_app
   hs-source-dirs:

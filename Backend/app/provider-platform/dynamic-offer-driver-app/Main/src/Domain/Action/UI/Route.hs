@@ -26,17 +26,33 @@ module Domain.Action.UI.Route
     matchWindow,
     packWindows,
     maxMatchPoints,
+    NavigationTilesResp (..),
+    getNavigationTiles,
+    TilesRelease (..),
+    cdnPrefixSignature,
+    tilesFileUrl,
   )
 where
 
 import Control.Applicative ((<|>))
+import qualified Crypto.Hash as Hash
+import qualified Crypto.MAC.HMAC as HMAC
+import qualified Data.Aeson as A
+import qualified Data.Bifunctor as Bifunctor
+import qualified Data.ByteArray as BA
+import qualified Data.ByteString.Base64.URL as B64U
 import qualified Data.List.NonEmpty as NE
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Domain.Action.UI.Ride.EndRide.Internal (pickNWayPoints)
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as Fields
 import qualified Domain.Types.RideRoute as RI
+import Environment (NavigationTilesCfg (..))
+import qualified EulerHS.Language as L
 import qualified Kernel.External.Maps.Google.PolyLinePoints as PolyLine
 import Kernel.External.Maps.OSRM.Config (OSRMCfg (..))
 import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRM
@@ -47,11 +63,15 @@ import Kernel.Types.Common (HighPrecMeters (..), Meters (..))
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
+import Kernel.Types.Time (MonadTime (..))
 import Kernel.Types.TryException (withTryCatch)
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Error.Throwing
 import Kernel.Utils.Logging
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
+import qualified Network.HTTP.Client as Http
+import qualified Network.HTTP.Client.TLS as Http
+import qualified Network.HTTP.Types as HttpTypes
 import SharedLogic.Ride (searchRequestKey)
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.Ride as QRide
@@ -451,3 +471,138 @@ navigationRouteRateLimitOptions = APIRateLimitOptions {limit = 10, limitResetTim
 
 navigationRouteHitsKey :: Id DP.Person -> Text
 navigationRouteHitsKey personId = "NavigationRouteHits:" <> personId.getId <> ":hitsCount"
+
+-- | Map tiles for the driver app's in-app navigation: Disha builds them weekly as one PMTiles file per
+-- version, under a folder Cloud CDN serves only to signed requests.
+--
+-- The app keeps the plain file URL in its map style (so its tile cache is keyed without any signature) and
+-- adds 'signature' to each tile request on the way out. One signature covers the whole folder, so every
+-- version Disha keeps stays readable while the app moves to a newer one. The app renews it at map open once
+-- it is two days old, and on a 403. The signature, and any URL carrying it, is never logged.
+data NavigationTilesResp = NavigationTilesResp
+  { -- | The latest tiles file, unsigned.
+    tilesUrl :: Text,
+    -- | Cloud CDN signed-URL query (@URLPrefix@, @Expires@, @KeyName@, @Signature@) for every file under
+    -- 'tilesBaseUrl'.
+    signature :: Text,
+    -- | Seconds until the CDN stops accepting 'signature'.
+    expiresInSeconds :: Int
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema)
+
+-- | The tiles build @latest.json@ points at: its file name (without @.pmtiles@) and version folder.
+data TilesRelease = TilesRelease
+  { name :: Text,
+    version :: Text
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+getNavigationTiles ::
+  (ServiceFlow m r, HasField "navigationTilesCfg" r (Maybe NavigationTilesCfg)) =>
+  Id DP.Person ->
+  m NavigationTilesResp
+getNavigationTiles personId = do
+  checkSlidingWindowLimitWithOptions (navigationTilesHitsKey personId) navigationTilesRateLimitOptions
+  cfg <- asks (.navigationTilesCfg) >>= fromMaybeM (InternalError "Navigation tiles are not configured")
+  now <- getCurrentTime
+  release <- latestTilesRelease cfg now
+  let validFor = tilesSignatureHours * 3600
+  signature <- either (throwError . InternalError) pure $ cdnPrefixSignature tilesBaseUrl cfg.keyName cfg.key (posixSeconds now + fromIntegral validFor)
+  logInfo $ "NavigationTiles version=" <> release.version
+  pure NavigationTilesResp {tilesUrl = tilesFileUrl tilesBaseUrl release, signature, expiresInSeconds = validFor}
+
+-- | The tiles build in use: from Redis for up to an hour, else read from @latest.json@. If that read fails, the
+-- last version read before is used, and kept for a few minutes so drivers are not each made to wait on it.
+latestTilesRelease :: (ServiceFlow m r) => NavigationTilesCfg -> UTCTime -> m TilesRelease
+latestTilesRelease cfg now =
+  Redis.safeGet latestTilesKey >>= \case
+    Just release -> pure release
+    Nothing ->
+      fetchLatestTilesRelease cfg now >>= \case
+        Right release -> do
+          Redis.setExp latestTilesKey release latestTilesCacheSeconds
+          Redis.set lastKnownTilesKey release
+          pure release
+        Left err -> do
+          mbLastKnown <- Redis.safeGet lastKnownTilesKey
+          logError $ "NavigationTiles latest.json not read (" <> err <> "), " <> maybe "no version known" (("using last known version=" <>) . (.version)) mbLastKnown
+          release <- fromMaybeM (InternalError "Navigation tiles version unavailable") mbLastKnown
+          Redis.setExp latestTilesKey release latestTilesRetrySeconds
+          pure release
+
+-- | Reads @latest.json@ through the CDN, with a short signature of its own. The error text names only the
+-- failure, never the request, which carries the signature.
+fetchLatestTilesRelease :: (ServiceFlow m r) => NavigationTilesCfg -> UTCTime -> m (Either Text TilesRelease)
+fetchLatestTilesRelease cfg now =
+  case cdnPrefixSignature tilesBaseUrl cfg.keyName cfg.key (posixSeconds now + latestTilesSignatureSeconds) of
+    Left err -> pure (Left err)
+    Right pointerSignature -> L.runIO . handle (pure . Left . describe) $ do
+      manager <- Http.getGlobalManager
+      request <- Http.parseRequest (T.unpack (tilesBaseUrl <> "latest.json?" <> pointerSignature))
+      response <- Http.httpLbs request {Http.responseTimeout = Http.responseTimeoutMicro (latestTilesTimeoutSeconds * 1000000)} manager
+      let status = HttpTypes.statusCode (Http.responseStatus response)
+      pure $
+        if status /= 200
+          then Left ("HTTP " <> show status)
+          else Bifunctor.first (const "latest.json not understood") (A.eitherDecode (Http.responseBody response))
+  where
+    describe :: SomeException -> Text
+    describe e = case fromException e of
+      Just (Http.HttpExceptionRequest _ content) -> T.takeWhile (/= ' ') (show content)
+      Just (Http.InvalidUrlException _ _) -> "invalid URL"
+      Nothing -> "request failed"
+
+-- | Cloud CDN's signed-URL query for every URL starting with @prefix@, valid until @expires@ (Unix seconds):
+-- @URLPrefix=<base64url prefix>&Expires=<expires>&KeyName=<keyName>&Signature=<base64url HMAC-SHA1>@, the
+-- HMAC keyed with the base64url-decoded @keyBase64@ over everything before @&Signature@. As Google's reference
+-- code does, both base64url values keep their padding.
+cdnPrefixSignature :: Text -> Text -> Text -> Integer -> Either Text Text
+cdnPrefixSignature prefix keyName keyBase64 expires = do
+  key <- Bifunctor.first (const "Navigation tiles signing key is not valid base64url") (B64U.decode (TE.encodeUtf8 keyBase64))
+  let policy = "URLPrefix=" <> TE.decodeUtf8 (B64U.encode (TE.encodeUtf8 prefix)) <> "&Expires=" <> show expires <> "&KeyName=" <> keyName
+      digest = HMAC.hmac key (TE.encodeUtf8 policy) :: HMAC.HMAC Hash.SHA1
+  pure $ policy <> "&Signature=" <> TE.decodeUtf8 (B64U.encode (BA.convert digest))
+
+-- | The unsigned URL of a tiles build's file, as Disha lays it out: @<base><version>/<name>.pmtiles@.
+tilesFileUrl :: Text -> TilesRelease -> Text
+tilesFileUrl base release = base <> release.version <> "/" <> release.name <> ".pmtiles"
+
+posixSeconds :: UTCTime -> Integer
+posixSeconds = floor . utcTimeToPOSIXSeconds
+
+-- | The tiles folder behind Cloud CDN, ending in @/@ (a CDN URL prefix is a plain string match: without the
+-- slash it would also allow sibling folders). Disha's @latest.json@ and every version folder are under it.
+tilesBaseUrl :: Text
+tilesBaseUrl = "https://tiles.moving.tech/basemap/southern-india/"
+
+-- | How long a signature works. The app renews it at map open once it is 48 hours old, so it must last well
+-- past that.
+tilesSignatureHours :: Int
+tilesSignatureHours = 72
+
+latestTilesKey :: Text
+latestTilesKey = "NavigationTiles:latestRelease"
+
+lastKnownTilesKey :: Text
+lastKnownTilesKey = "NavigationTiles:lastKnownRelease"
+
+-- | How long a version read from @latest.json@ is used before reading it again: Disha builds weekly.
+latestTilesCacheSeconds :: Int
+latestTilesCacheSeconds = 3600
+
+-- | After a failed read, how long the last known version is used before trying again.
+latestTilesRetrySeconds :: Int
+latestTilesRetrySeconds = 300
+
+latestTilesSignatureSeconds :: Integer
+latestTilesSignatureSeconds = 300
+
+latestTilesTimeoutSeconds :: Int
+latestTilesTimeoutSeconds = 5
+
+-- | Tiles requests allowed per driver: 10 an hour, far above the app's one every two days.
+navigationTilesRateLimitOptions :: APIRateLimitOptions
+navigationTilesRateLimitOptions = APIRateLimitOptions {limit = 10, limitResetTimeInSec = 3600}
+
+navigationTilesHitsKey :: Id DP.Person -> Text
+navigationTilesHitsKey personId = "NavigationTilesHits:" <> personId.getId <> ":hitsCount"
