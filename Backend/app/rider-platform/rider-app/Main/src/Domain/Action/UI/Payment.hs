@@ -415,7 +415,8 @@ createBookingDepositPaymentOrder booking isMockPayment = do
                   { amount = shortfall,
                     referenceType = FinanceRails.depositTopupTransferRefType,
                     accountId = account.id,
-                    metadata = DT.emptyTransferMetadata
+                    metadata = DT.emptyTransferMetadata,
+                    gateCityId = Nothing
                   }
           liftIO (readIORef outcomeRef) >>= \case
             -- the closure ran: its outcome stands, ready or not

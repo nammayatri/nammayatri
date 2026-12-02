@@ -1522,7 +1522,9 @@ postWalletTopup (mbPersonId, merchantId, mocId) = doWalletTopup mbPersonId merch
                 { amount = r.amount,
                   referenceType = walletReferenceTopup,
                   accountId = walletAccount.id,
-                  metadata = DTransfer.emptyTransferMetadata
+                  metadata = DTransfer.emptyTransferMetadata,
+                  -- the wallet keeps the city it was opened in; top-up follows the city the app is used in
+                  gateCityId = Just mocId0.getId
                 }
               >>= either
                 ( \case
