@@ -81,16 +81,16 @@ findTranslatedTextByUntypedKey mbCityId language key fallback = textReadByKey . 
 findTranslatedTextsCached :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> [TranslationKey] -> m (TranslationKey -> Text -> TranslatedText, TranslationKey -> Maybe Text -> Maybe TranslatedText)
 findTranslatedTextsCached merchantOpCityId language keys = do
   let keysDigest = show $ Hash.hashWith Hash.SHA256 (TE.encodeUtf8 (T.intercalate "," (DL.sort (map keyName keys))))
-  rows <- if null keys then pure [] else IM.withInMemCache ["ConfigPilot", show LYT.TranslationDriver, merchantOpCityId.getId, keysDigest] 3600 $ findAllRowsByKeys keys
-  let wanted r = r.language `elem` [language, ENGLISH] && (isNothing r.merchantOperatingCityId || r.merchantOperatingCityId == Just merchantOpCityId)
+  rows <- if null keys then pure [] else IM.withInMemCache ["ConfigPilot", show LYT.TranslationDriver, merchantOpCityId.getId, keysDigest] 3600 $ findAllRowsByKeys merchantOpCityId keys
+  let wanted r = r.language `elem` [language, ENGLISH]
       rank r = (if r.language == language then 0 else 1 :: Int, if isJust r.merchantOperatingCityId then 0 else 1 :: Int)
       best = Map.fromListWith (\a b -> if rank a <= rank b then a else b) [(r.messageKey, r) | r <- rows, wanted r]
       textOf key = (.message) <$> Map.lookup (keyName key) best
   pure (\key fallback -> textReadByKey (fromMaybe fallback (textOf key)), \key fallback -> textReadByKey <$> (textOf key <|> fallback))
 
--- | Every row stored under the keys' names, whatever its city or language; the caller picks.
-findAllRowsByKeys :: (CacheFlow m r, EsqDBFlow m r) => [TranslationKey] -> m [DTranslations.Translations]
-findAllRowsByKeys = QTE.findAllByMessageKeys . map keyName
+-- | The city's and the shared rows stored under the keys' names, in every language; the caller picks.
+findAllRowsByKeys :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> [TranslationKey] -> m [DTranslations.Translations]
+findAllRowsByKeys merchantOpCityId = QTE.findAllByMessageKeys merchantOpCityId . map keyName
 
 -- | The row of an untyped key, a name a config row holds or builds (cancellation reasons,
 -- call-feedback options, fare sub-items, coin events): the city's row through config pilot, else the shared row in the
