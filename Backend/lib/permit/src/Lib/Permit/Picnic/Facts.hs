@@ -45,6 +45,7 @@ tripPairs appliedAt now details =
   [ "trip"
       .=? [ "daysAhead" .= diffDays details.travelDate (fst (istParts appliedAt)),
             "monthsAhead" .= monthsUntil today details.travelDate,
+            "days" .= tripDays,
             "departureMinutes" .= departure,
             "returnMinutes" .= comeBack,
             "driveMinutes" .= details.driveMinutes,
@@ -84,6 +85,8 @@ tripPairs appliedAt now details =
     today = fst (istParts now)
     departure = clockMinutes details.departureTime
     comeBack = clockMinutes details.returnTime
+    -- Counting the first and the last day.
+    tripDays = fromIntegral (diffDays (lastDay details) details.travelDate) + 1 :: Int
     departureAt = addUTCTime (negate (fromIntegral istOffset)) (UTCTime details.travelDate (timeOfDayToTime (TimeOfDay (departure `div` 60) (departure `mod` 60) 0)))
     minutesToDeparture = ceiling (diffUTCTime departureAt now / 60) :: Int
     passengers = length details.passengers
@@ -105,7 +108,8 @@ scanFacts now status fromQr details =
            "scan"
              .= A.object
                [ "minutes" .= minutesOf clock,
-                 "isTravelDate" .= (today == details.travelDate),
+                 -- Any day of the trip.
+                 "isTravelDate" .= (today >= details.travelDate && today <= lastDay details),
                  "fromQr" .= fromQr
                ]
          ]

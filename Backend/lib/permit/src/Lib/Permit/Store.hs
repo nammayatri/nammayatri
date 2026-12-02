@@ -83,7 +83,8 @@ listItem application details =
             { leaderFirstName = details.leaderFirstName,
               leaderLastName = details.leaderLastName,
               vehicleRegistrationNo = details.vehicle.registrationNo,
-              spot = details.spot
+              spot = details.spot,
+              endDate = lastDay details
             }
     }
 
@@ -105,6 +106,7 @@ passInfo settings application details =
               passengers = details.passengers,
               handyman = details.handyman,
               travelDate = details.travelDate,
+              endDate = lastDay details,
               departureTime = details.departureTime,
               returnTime = details.returnTime,
               returnDeadline = Picnic.homeByTime settings,

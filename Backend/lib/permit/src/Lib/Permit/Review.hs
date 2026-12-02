@@ -172,7 +172,7 @@ getDocument scope official applicationId wanted = do
   _ <- findReviewable scope applicationId >>= openForReview scope official
   document <-
     findDocuments applicationId
-      >>= fromMaybeM (InvalidRequest "No photo of that type was uploaded.") . find (\d -> d.documentType == wanted)
+      >>= fromMaybeM (InvalidRequest "No document of that type was uploaded.") . find (\d -> d.documentType == wanted)
   imageBase64 <- S3.get (T.unpack document.s3Path)
   recordEvent applicationId OFFICIAL official.officialId (Just official.officialName) "DOCUMENT_VIEWED" (Just (show wanted))
   pure PermitDocumentRes {contentType = document.contentType, imageBase64}

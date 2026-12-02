@@ -2,7 +2,8 @@
 --
 -- Applications saved before names were split hold whole names, and no ages or genders.
 -- The 'FromJSON' instances here read both shapes; only the new one is ever written. Last
--- names, ages and genders are 'Maybe' only for those: 'checkForm' requires them.
+-- names, ages, genders and the end date are 'Maybe' only for those: 'checkForm' requires them.
+-- An application saved before end dates existed is a one-day trip.
 module Lib.Permit.Picnic.Types where
 
 import Data.Aeson ((.:), (.:?))
@@ -93,7 +94,8 @@ instance FromJSON PicnicVehicle where
 data PicnicChallans = PicnicChallans
   { onRecord :: Int,
     unpaid :: Int,
-    unpaidAmount :: Int
+    -- | Optional: rupees owed on the unpaid challans.
+    unpaidAmount :: Maybe Int
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -135,7 +137,6 @@ data PicnicPlace = PicnicPlace
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
--- | 'departureTime' and 'returnTime' are "HH:MM" in Indian Standard Time.
 -- | Someone not travelling, for the police or a hospital to call.
 data PicnicEmergencyContact = PicnicEmergencyContact
   { name :: Text,
@@ -143,17 +144,21 @@ data PicnicEmergencyContact = PicnicEmergencyContact
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
+-- | 'departureTime' and 'returnTime' are "HH:MM" in Indian Standard Time, and apply on every
+-- day from 'travelDate' to the end date.
 data PicnicDetails = PicnicDetails
   { leaderFirstName :: Text,
     leaderLastName :: Maybe Text,
     travelDate :: Day,
+    -- | The last day of the trip: the travel date itself for a one-day trip.
+    endDate :: Maybe Day,
     departureTime :: Text,
     returnTime :: Text,
     startPoint :: Text,
     destinationDistrict :: Text,
     spot :: Text,
-    routeOut :: Text,
-    routeBack :: Text,
+    routeOut :: Maybe Text,
+    routeBack :: Maybe Text,
     driveMinutes :: Int,
     vehicle :: PicnicVehicle,
     challans :: PicnicChallans,
@@ -174,13 +179,14 @@ instance FromJSON PicnicDetails where
         then splitName <$> o .: "leaderName"
         else (,) <$> o .: "leaderFirstName" <*> o .:? "leaderLastName"
     travelDate <- o .: "travelDate"
+    endDate <- o .:? "endDate"
     departureTime <- o .: "departureTime"
     returnTime <- o .: "returnTime"
     startPoint <- o .: "startPoint"
     destinationDistrict <- o .: "destinationDistrict"
     spot <- o .: "spot"
-    routeOut <- o .: "routeOut"
-    routeBack <- o .: "routeBack"
+    routeOut <- o .:? "routeOut"
+    routeBack <- o .:? "routeBack"
     driveMinutes <- o .: "driveMinutes"
     vehicle <- o .: "vehicle"
     challans <- o .: "challans"
@@ -191,6 +197,10 @@ instance FromJSON PicnicDetails where
     startLocation <- o .:? "startLocation"
     spotLocation <- o .:? "spotLocation"
     pure PicnicDetails {..}
+
+-- | The last day of the trip.
+lastDay :: PicnicDetails -> Day
+lastDay details = fromMaybe details.travelDate details.endDate
 
 data EmergencyContactInfo = EmergencyContactInfo
   { label :: Text,
@@ -219,6 +229,8 @@ data PicnicLimits = PicnicLimits
     maxAdvanceMonths :: Int,
     returnByTime :: Text,
     maxPassengers :: Int,
+    -- | The most days a trip can last, counting the first and last day, where a rule limits it.
+    maxTripDays :: Maybe Int,
     requireZeroUnpaidChallans :: Bool,
     licenceClasses :: [Text],
     licenceClassesByCategory :: Map PicnicVehicleCategory [Text],
