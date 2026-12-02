@@ -1,0 +1,898 @@
+{
+  "info": {
+    "name": "FleetPreferencePolicy - fleet driver preference locks",
+    "description": "Fleet locks/hides driver booking preferences (PR #17842): policy save + validation, the apply job, the tier screen's preferenceControls, and every driver write that a lock blocks or allows.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Auto-skip mock-server requests when envType is not Local.",
+          "(function () {",
+          "  var envType = pm.environment.get('envType') || 'Local';",
+          "  if (envType === 'Local') return;",
+          "  var raw = (pm.request && pm.request.url && pm.request.url.toString()) || '';",
+          "  if (raw.indexOf('mockServerUrl') !== -1 || raw.indexOf('mock_fcm_url') !== -1) {",
+          "    if (pm.execution && typeof pm.execution.skipRequest === 'function') pm.execution.skipRequest();",
+          "  }",
+          "})();",
+          "// One-time per run: random fleet owner + driver mobiles and a random car plate.",
+          "var cv = function (k) { return pm.collectionVariables.get(k); };",
+          "var digits = function (n) { var s = ''; for (var i = 0; i < n; i++) { s += Math.floor(Math.random() * 10); } return s; };",
+          "var letters = function (n) { var a = 'BCDFGHJKLNPRSTVXZ', s = ''; for (var i = 0; i < n; i++) { s += a[Math.floor(Math.random() * a.length)]; } return s; };",
+          "if (!cv('_test_fleet_mobile')) {",
+          "  pm.collectionVariables.set('_test_fleet_mobile', '6' + digits(9));",
+          "  pm.collectionVariables.set('_test_driver_mobile', '7' + digits(9));",
+          "  pm.collectionVariables.set('_test_vehicle_reg', 'KA' + digits(2) + letters(2) + digits(4));",
+          "}",
+          ""
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "_test_fleet_mobile",
+      "value": ""
+    },
+    {
+      "key": "_test_driver_mobile",
+      "value": ""
+    },
+    {
+      "key": "_test_vehicle_reg",
+      "value": ""
+    },
+    {
+      "key": "_poll_tries",
+      "value": ""
+    },
+    {
+      "key": "_protected_tier",
+      "value": ""
+    },
+    {
+      "key": "_tier_screen",
+      "value": ""
+    },
+    {
+      "key": "_tier_body_off",
+      "value": ""
+    },
+    {
+      "key": "_cash_now",
+      "value": ""
+    },
+    {
+      "key": "_cash_flip",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Fleet Owner Login OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/fleet/v2/login/otp?enabled=true",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_fleet_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "02 - Fleet Owner Verify OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/fleet/v2/verify/otp",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_fleet_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\",\n  \"otp\": \"{{login_otp}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "03 - Resolve fleet_owner_id",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.environment.set('fleet_owner_id', d.id);",
+              "pm.test('fleet owner id returned', function () { pm.expect(d.id).to.be.a('string').and.not.empty; });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleetOperatorInfo?mobileNumber={{_test_fleet_mobile}}&mobileCountryCode={{country_code_encoded}}"
+      }
+    },
+    {
+      "name": "04 - Driver Auth",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('driver_auth_id', pm.response.json().authId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/auth",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_driver_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\",\n  \"merchantId\": \"{{driver_merchant_id}}\",\n  \"merchantOperatingCity\": \"{{city}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "05 - Driver Verify OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.environment.set('driver_token', d.token);",
+              "pm.environment.set('driver_id', d.person.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/auth/{{driver_auth_id}}/verify",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"otp\": \"{{login_otp}}\",\n  \"deviceToken\": \"fleet-preference-policy-flow\"\n}"
+        }
+      }
+    },
+    {
+      "name": "06 - Add Car (Sedan)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/addVehicle",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"registrationNo\": \"{{_test_vehicle_reg}}\",\n  \"vehicleClass\": \"lmv\",\n  \"colour\": \"White\",\n  \"model\": \"MARUTI DZIRE\",\n  \"make\": \"Maruti\",\n  \"vehicleCategory\": \"CAR\",\n  \"vehicleVariant\": \"SEDAN\"\n}"
+        }
+      }
+    },
+    {
+      "name": "07 - Enable Driver",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/enable"
+      }
+    },
+    {
+      "name": "08 - Fleet Adds Driver",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/driver/{{driver_id}}/changeFleetOwner",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"newFleetOwnerId\": \"{{fleet_owner_id}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "09 - Driver Accepts Fleet",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/fleet/consent"
+      }
+    },
+    {
+      "name": "10 - Save Policy: locking TripDistance is rejected",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is INVALID_PREFERENCE_POLICY', function () { pm.expect(pm.response.json().errorCode).to.eql('INVALID_PREFERENCE_POLICY'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/config/update?fleetOwnerId={{fleet_owner_id}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"preferencePolicy\": {\n    \"hidden\": [],\n    \"rules\": [\n      {\n        \"preference\": \"TripDistance\",\n        \"mode\": \"Locked\",\n        \"value\": {\n          \"tag\": \"ToggleValue\",\n          \"contents\": true\n        }\n      }\n    ]\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "11 - Save Policy: lock auto-assign and AC on, hide area preference",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/config/update?fleetOwnerId={{fleet_owner_id}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"preferencePolicy\": {\n    \"hidden\": [\n      \"AreaPreference\"\n    ],\n    \"rules\": [\n      {\n        \"preference\": \"ServiceTier\",\n        \"mode\": \"Locked\",\n        \"value\": {\n          \"tag\": \"AutoAssignTiers\"\n        }\n      },\n      {\n        \"preference\": \"AirConditioned\",\n        \"mode\": \"Locked\",\n        \"value\": {\n          \"tag\": \"ToggleValue\",\n          \"contents\": true\n        }\n      }\n    ]\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "12 - Get Fleet Config: policy plus the implicit cash-ride lock",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var p = pm.response.json().preferencePolicy;",
+              "var byPref = {}; p.rules.forEach(function (r) { byPref[r.preference] = r; });",
+              "pm.test('AreaPreference hidden', function () { pm.expect(p.hidden).to.include('AreaPreference'); });",
+              "pm.test('ServiceTier locked to AutoAssignTiers', function () { pm.expect(byPref.ServiceTier.mode).to.eql('Locked'); pm.expect(byPref.ServiceTier.value.tag).to.eql('AutoAssignTiers'); });",
+              "pm.test('AirConditioned locked on', function () { pm.expect(byPref.AirConditioned.value.contents).to.eql(true); });",
+              "pm.test('implicit CashRide lock shown', function () { pm.expect(byPref.CashRide.mode).to.eql('Locked'); pm.expect(byPref.CashRide.value).to.eql(null); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/config?fleetOwnerId={{fleet_owner_id}}"
+      }
+    },
+    {
+      "name": "13 - Tier Screen: wait for the policy job (protected tiers)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var st = (d.preferenceControls || []).filter(function (c) { return c.preference === 'ServiceTier'; })[0] || {};",
+              "var tries = Number(pm.collectionVariables.get('_poll_tries') || 0);",
+              "if ((!st.lockedTiers || st.lockedTiers.length === 0) && tries < 30) {",
+              "  pm.collectionVariables.set('_poll_tries', tries + 1);",
+              "  var t0 = Date.now(); while (Date.now() - t0 < 2000) {}  // newman has no async sleep",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "  pm.collectionVariables.set('_poll_tries', 0);",
+              "  pm.test('job applied: ServiceTier locked with protected tiers', function () { pm.expect(st.locked).to.eql(true); pm.expect(st.lockedTiers).to.be.an('array').that.is.not.empty; });",
+              "  pm.collectionVariables.set('_protected_tier', st.lockedTiers[0]);",
+              "  pm.collectionVariables.set('_tier_screen', JSON.stringify(d));",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/vehicleServiceTiers"
+      }
+    },
+    {
+      "name": "14 - Tier Screen: preferenceControls show the locks",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var c = {}; (pm.response.json().preferenceControls || []).forEach(function (x) { c[x.preference] = x; });",
+              "pm.test('one control per preference', function () { pm.expect(Object.keys(c)).to.have.lengthOf(8); });",
+              "pm.test('AirConditioned locked on', function () { pm.expect(c.AirConditioned.locked).to.eql(true); pm.expect(c.AirConditioned.lockedValue.contents).to.eql(true); });",
+              "pm.test('AreaPreference hidden', function () { pm.expect(c.AreaPreference.hidden).to.eql(true); });",
+              "pm.test('CashRide locked (implicit)', function () { pm.expect(c.CashRide.locked).to.eql(true); });",
+              "pm.test('IntraCity not locked', function () { pm.expect(c.IntraCity.locked).to.eql(false); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/vehicleServiceTiers"
+      }
+    },
+    {
+      "name": "15 - Tier Save: deselecting a protected tier is blocked",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = JSON.parse(pm.collectionVariables.get('_tier_screen'));",
+              "var t = pm.collectionVariables.get('_protected_tier');",
+              "d.tiers.forEach(function (x) { if (x.serviceTierType === t) { x.isSelected = false; } });",
+              "pm.collectionVariables.set('_tier_body_off', JSON.stringify(d));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is SERVICE_TIER_LOCKED_BY_FLEET', function () { pm.expect(pm.response.json().errorCode).to.eql('SERVICE_TIER_LOCKED_BY_FLEET'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/updateServiceTiers",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_tier_body_off}}"
+        }
+      }
+    },
+    {
+      "name": "16 - Tier Save: re-saving the screen unchanged is allowed",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/updateServiceTiers",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_tier_screen}}"
+        }
+      }
+    },
+    {
+      "name": "17 - AC Off: blocked by the AC-on lock",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is PREFERENCE_LOCKED_BY_FLEET', function () { pm.expect(pm.response.json().errorCode).to.eql('PREFERENCE_LOCKED_BY_FLEET'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/updateAirCondition",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"isAirConditioned\": false\n}"
+        }
+      }
+    },
+    {
+      "name": "18 - AC On: toward the locked value is allowed",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/updateAirCondition",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"isAirConditioned\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "19 - Profile: current cash ride",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('_cash_now', String(d.enableCashRide !== false));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/profile"
+      }
+    },
+    {
+      "name": "20 - Cash Ride: changing it is blocked (implicit fleet lock)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('_cash_flip', String(!(pm.collectionVariables.get('_cash_now') === 'true')));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is INVALID_REQUEST', function () { pm.expect(pm.response.json().errorCode).to.eql('INVALID_REQUEST'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/profile",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"enableCashRide\": {{_cash_flip}}}"
+        }
+      }
+    },
+    {
+      "name": "21 - Cash Ride: re-sending the current value is allowed",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/profile",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"enableCashRide\": {{_cash_now}}}"
+        }
+      }
+    },
+    {
+      "name": "22 - Area Preference: hidden, so turning it on is blocked",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is AREA_PREFERENCE_DISABLED_BY_FLEET', function () { pm.expect(pm.response.json().errorCode).to.eql('AREA_PREFERENCE_DISABLED_BY_FLEET'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/updateInfo",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"enabled\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "23 - Area Preference: screen shows it locked",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('lockedByFleet', function () { pm.expect(pm.response.json().lockedByFleet).to.eql(true); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/areaPreference/getInfo"
+      }
+    },
+    {
+      "name": "24 - Tag API: writing AutoAssign is blocked",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is SERVICE_TIER_LOCKED_BY_FLEET', function () { pm.expect(pm.response.json().errorCode).to.eql('SERVICE_TIER_LOCKED_BY_FLEET'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/tag/update",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"ADD_TAG\",\n  \"tagName\": \"AutoAssign\",\n  \"tagValue\": \"ECO\"\n}"
+        }
+      }
+    },
+    {
+      "name": "25 - Clear Policy: fleet unlocks",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/config/update?fleetOwnerId={{fleet_owner_id}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"preferencePolicy\": {\n    \"hidden\": [],\n    \"rules\": []\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "26 - AC Off: allowed once the lock is gone",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/updateAirCondition",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"isAirConditioned\": false\n}"
+        }
+      }
+    }
+  ]
+}

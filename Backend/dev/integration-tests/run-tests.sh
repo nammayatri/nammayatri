@@ -58,6 +58,7 @@ INTERCITY_DIR="$SCRIPT_DIR/collections/IntercityRideFlow"
 RENTAL_DIR="$SCRIPT_DIR/collections/RentalRideFlow"
 SCHEDULED_DIR="$SCRIPT_DIR/collections/ScheduledBookingFlow"
 FLEET_DIR="$SCRIPT_DIR/collections/FleetManagementFlow"
+PREF_POLICY_DIR="$SCRIPT_DIR/collections/FleetPreferencePolicyFlow"
 SMS_DIR="$SCRIPT_DIR/collections/KaleyraSmsFlow"
 OPHUB_DIR="$SCRIPT_DIR/collections/OperationHubFlow"
 # Login / OTP rules (e.g. SMS OTP country restriction).
@@ -706,6 +707,7 @@ run_intercity() { run_frfs "$INTERCITY_DIR" "INTERCITY" "${1:-}" "${2:-}"; }
 run_rental() { run_frfs "$RENTAL_DIR" "RENTAL" "${1:-}" "${2:-}"; }
 run_scheduled() { run_frfs "$SCHEDULED_DIR" "SCHEDULED BOOKING" "${1:-}" "${2:-}"; }
 run_fleet() { run_frfs "$FLEET_DIR" "FLEET MANAGEMENT" "${1:-}" "${2:-}"; }
+run_pref_policy() { run_frfs "$PREF_POLICY_DIR" "FLEET PREFERENCE POLICY" "${1:-}" "${2:-}"; }
 run_sms() {
     echo ""
     echo "  NOTE: OTP tests run with useFakeSms (no real SMS sent)."
@@ -867,6 +869,7 @@ show_help() {
     echo "  intercity           Run intercity ride suites (Bangalore -> Mysore, normal + airport OTP)"
     echo "  rental              Run rental ride suites (Bangalore 4hr/40km, normal + airport OTP)"
     echo "  fleet               Run fleet management suites (driver name, association)"
+    echo "  pref-policy         Run fleet driver preference lock suites (policy save, locks, apply job)"
     echo "  sms|kaleyra         Run Kaleyra SMS integration tests (non-OTP needs test_phone_number in env)"
     echo "  ophub               Run operation hub suites (hub requests, driver mobile search)"
     echo "  airport             Run airport taxi booth flow suites (Delhi BHARAT_TAXI)"
@@ -1021,6 +1024,10 @@ case "${1:-}" in
         ;;
     fleet)
         run_fleet "${2:-}" "${3:-}"
+        ;;
+
+    pref-policy)
+        run_pref_policy "${2:-}" "${3:-}"
         ;;
     sms|kaleyra)
         run_sms "${2:-}" "${3:-}"

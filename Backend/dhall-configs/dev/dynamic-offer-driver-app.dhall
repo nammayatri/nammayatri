@@ -363,6 +363,7 @@ let AllocatorJobType =
       | ChargeWalletPenalty
       | MaterialiseSharedRuns
       | CompleteStaleNudgeRide
+      | ApplyPreferencePolicy
       >
 
 let jobRetryOnExceptionMapx =
@@ -482,6 +483,7 @@ let jobInfoMapx =
         }
       , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
       , { mapKey = AllocatorJobType.CompleteStaleNudgeRide, mapValue = True }
+      , { mapKey = AllocatorJobType.ApplyPreferencePolicy, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =

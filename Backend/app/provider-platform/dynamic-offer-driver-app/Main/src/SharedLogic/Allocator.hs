@@ -133,6 +133,7 @@ data AllocatorJobType
   | WalletIntegrityCheck
   | ChargeWalletPenalty
   | CompleteStaleNudgeRide
+  | ApplyPreferencePolicy
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -224,6 +225,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
   restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
+  restoreAnyJobInfo SApplyPreferencePolicy jobData = AnyJobInfo <$> restoreJobInfo SApplyPreferencePolicy jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -1079,3 +1081,19 @@ data CompleteStaleNudgeRideJobData = CompleteStaleNudgeRideJobData
 instance JobInfoProcessor 'CompleteStaleNudgeRide
 
 type instance JobContent 'CompleteStaleNudgeRide = CompleteStaleNudgeRideJobData
+
+-- | One page of a fleet's preference-policy apply; each page queues the next. 'generation': the fleet's policy
+-- generation this run was queued for, a newer save stops it.
+data ApplyPreferencePolicyJobData = ApplyPreferencePolicyJobData
+  { fleetOwnerId :: Text,
+    merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    afterDriverId :: Maybe (Id DP.Person),
+    attempt :: Int,
+    generation :: Integer
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'ApplyPreferencePolicy
+
+type instance JobContent 'ApplyPreferencePolicy = ApplyPreferencePolicyJobData

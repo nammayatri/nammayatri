@@ -18,6 +18,7 @@ import qualified Domain.Types.Alert
 import qualified Domain.Types.Alert.AlertRequestData
 import qualified Domain.Types.Alert.AlertRequestStatus
 import qualified Domain.Types.Alert.AlertRequestType
+import qualified Domain.Types.DriverPreferencePolicy
 import qualified Domain.Types.FleetBadgeType
 import qualified Domain.Types.FleetPoolingPriority
 import EulerHS.Prelude hiding (id, state)
@@ -638,7 +639,8 @@ data FleetDriverControlsConfigRes = FleetDriverControlsConfigRes
     allowDriverToToggleAutoAssign :: Kernel.Prelude.Bool,
     allowCancellationByDriver :: Kernel.Prelude.Bool,
     ignoreDriverAreaAndDistancePreference :: Kernel.Prelude.Bool,
-    fleetPoolingPriority :: Kernel.Prelude.Maybe Domain.Types.FleetPoolingPriority.FleetPoolingPriority
+    fleetPoolingPriority :: Kernel.Prelude.Maybe Domain.Types.FleetPoolingPriority.FleetPoolingPriority,
+    preferencePolicy :: Kernel.Prelude.Maybe Domain.Types.DriverPreferencePolicy.PreferencePolicy
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -1296,7 +1298,8 @@ data UpdateFleetDriverControlsConfigReq = UpdateFleetDriverControlsConfigReq
     allowDriverToToggleAutoAssign :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowCancellationByDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     ignoreDriverAreaAndDistancePreference :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    fleetPoolingPriority :: Kernel.Prelude.Maybe Domain.Types.FleetPoolingPriority.FleetPoolingPriority
+    fleetPoolingPriority :: Kernel.Prelude.Maybe Domain.Types.FleetPoolingPriority.FleetPoolingPriority,
+    preferencePolicy :: Kernel.Prelude.Maybe Domain.Types.DriverPreferencePolicy.PreferencePolicy
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
