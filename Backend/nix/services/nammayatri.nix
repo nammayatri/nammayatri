@@ -308,22 +308,23 @@ in
           CI_GHC=$(cat dist-newstyle/.ci-ghc-path)
           [ -x "$CI_GHC" ] && GHC_FLAG="-w $CI_GHC"
         fi
-        # A dev box's Build stage has already built this exact commit. There
-        # `cabal run` can still decide the configuration changed and recompile
-        # the whole package at start, and the liveness probe kills it before it
-        # finishes, so the release never starts. Run the built binary instead.
+        # A dev box's Build stage (DEVBOX_PREBUILT) or CI's build job (CI_PREBUILT)
+        # has already built this exact commit. There `cabal run` can still decide
+        # the configuration changed and recompile the whole package at start, and
+        # the liveness probe kills it before it finishes, so the stack never
+        # starts. Run the built binary instead.
         # Target "<package>:exe:<exe>" is built at
         # dist-newstyle/build/<arch>/<ghc>/<package>-<version>/x/<exe>/build/<exe>/<exe>.
-        if [ "''${DEVBOX_PREBUILT:-}" = "1" ]; then
+        if [ "''${DEVBOX_PREBUILT:-}" = "1" ] || [ "''${CI_PREBUILT:-}" = "1" ]; then
           PKG="''${1%%:*}"
           EXE="''${1##*:}"
           for BIN in dist-newstyle/build/*/*/"$PKG"-[0-9]*/x/"$EXE"/build/"$EXE"/"$EXE"; do
             if [ -x "$BIN" ]; then
-              echo "run-cabal-target: DEVBOX_PREBUILT=1, running $BIN"
+              echo "run-cabal-target: prebuilt, running $BIN"
               exec "$BIN"
             fi
           done
-          echo "run-cabal-target: DEVBOX_PREBUILT=1 but no built $EXE found, falling back to cabal run"
+          echo "run-cabal-target: prebuilt but no built $EXE found, falling back to cabal run"
         fi
         # shellcheck disable=SC2086
         exec cabal run $GHC_FLAG "$1"
@@ -949,6 +950,31 @@ in
                   fi
 
                   TARGETS="${builtins.concatStringsSep " " (accumulateProcessEnv "CABAL_TARGET" config.settings.processes)}"
+
+                  # CI's integration job runs the binaries its build job just made
+                  # for this commit (.github/workflows/cabal-main-push.yaml). There
+                  # `cabal build` decides the configuration changed and recompiles
+                  # every package, which outlasts the wait for services. With
+                  # CI_PREBUILT=1 and every target already built, skip the build;
+                  # run-cabal-target then runs those binaries. Dev boxes keep
+                  # building here (they set DEVBOX_PREBUILT, not CI_PREBUILT).
+                  if [ "''${CI_PREBUILT:-}" = "1" ]; then
+                    MISSING=""
+                    for TARGET in $TARGETS; do
+                      PKG="''${TARGET%%:*}"
+                      EXE="''${TARGET##*:}"
+                      FOUND=""
+                      for BIN in dist-newstyle/build/*/*/"$PKG"-[0-9]*/x/"$EXE"/build/"$EXE"/"$EXE"; do
+                        [ -x "$BIN" ] && FOUND=1
+                      done
+                      [ -n "$FOUND" ] || MISSING="$MISSING $EXE"
+                    done
+                    if [ -z "$MISSING" ]; then
+                      echo "cabal-build: CI_PREBUILT=1 and every target is built, skipping cabal build"
+                      exit 0
+                    fi
+                    echo "cabal-build: CI_PREBUILT=1 but not built:$MISSING; building"
+                  fi
 
                   # If .ci-project-root doesn't exist but dist-newstyle has CI
                   # paths (from a previous cache-restore), detect them from
