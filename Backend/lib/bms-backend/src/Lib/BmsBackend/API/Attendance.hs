@@ -15,3 +15,15 @@ markAttendanceAPI = Proxy
 
 markAttendance :: MarkAttendanceReq -> ET.EulerClient MarkAttendanceResp
 markAttendance = ET.client markAttendanceAPI
+
+type ListAttendanceAPI =
+  "attendance"
+    :> QueryParam "employee_token" Text
+    :> QueryParam "limit" Int
+    :> Get '[JSON] [AttendanceRecord]
+
+listAttendanceAPI :: Proxy ListAttendanceAPI
+listAttendanceAPI = Proxy
+
+listAttendance :: Maybe Text -> Maybe Int -> ET.EulerClient [AttendanceRecord]
+listAttendance = ET.client listAttendanceAPI

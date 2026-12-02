@@ -113,6 +113,25 @@ types:
     dutyDate: "!Text"
     derive: "Show"
 
+  AttendanceHistoryReq:
+    # No identity fields -- the caller is always resolved server-side from the authenticated
+    # session, same posture as FRFSActiveManifestReq. limit is a harmless client hint (how many
+    # recent marks to return); the server still applies its own cap regardless.
+    limit: Maybe Int
+    derive: "Show"
+
+  AttendanceHistoryItem:
+    # waybillNo matters as much as dutyDate: one person can hold multiple waybills the same duty
+    # day, so "already marked" has to be checked per-waybill, not per-day.
+    dutyDate: "!Text"
+    waybillNo: "!Text"
+    markedAt: UTCTime
+    derive: "Show"
+
+  AttendanceHistoryResp:
+    records: "[AttendanceHistoryItem]"
+    derive: "Show"
+
   SubmitVehicleInspectionResp:
     id: "!Text"
     hasIssues: Bool
@@ -258,6 +277,14 @@ apis:
         type: AttendanceMarkReq
       response:
         type: AttendanceMarkResp
+
+  - POST:
+      endpoint: /frfs/fleetOperator/attendanceHistory
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: AttendanceHistoryReq
+      response:
+        type: AttendanceHistoryResp
 
   - GET:
       endpoint: /v2/frfs/busTripSchedule/{routeId}
