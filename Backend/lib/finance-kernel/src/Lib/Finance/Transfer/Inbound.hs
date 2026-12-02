@@ -73,7 +73,10 @@ data InboundSpec = InboundSpec
     amount :: HighPrecMoney,
     referenceType :: Text,
     accountId :: Id Account,
-    metadata :: DT.TransferMetadata
+    metadata :: DT.TransferMetadata,
+    -- | the city whose class config gates the top-up; Nothing gates on the account's own city
+    --   (an account outlives a city move, so a domain may gate on where the payer is now)
+    gateCityId :: Maybe Text
   }
   deriving (Generic)
 
@@ -96,7 +99,7 @@ initiateTransferIn rail spec
       QAccount.findById spec.accountId >>= \case
         Nothing -> pure $ Left $ AccountError AccountNotFound (show spec.accountId)
         Just account -> do
-          cfg <- AccountConfig.getAccountConfigForAccount account
+          cfg <- AccountConfig.getAccountConfig $ (AccountConfig.classOfAccount account) {AccountConfig.merchantOperatingCityId = fromMaybe account.merchantOperatingCityId spec.gateCityId}
           if not cfg.transferInEnabled
             then pure $ Left $ TransferError TRANSFER_IN_DISABLED (show spec.accountId)
             else do
