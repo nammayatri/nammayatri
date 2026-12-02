@@ -179,8 +179,8 @@ findAllRidesBookingsByRideId (Id merchantId) rideIds = do
 findOneByBookingId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> m (Maybe Ride)
 findOneByBookingId (Id bookingId) = findAllWithKVAndConditionalDB [Se.Is BeamR.bookingId $ Se.Eq bookingId] (Just (Se.Desc BeamR.createdAt)) <&> listToMaybe
 
-findAllByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe Integer -> Maybe Integer -> Maybe Bool -> [Ride.RideStatus] -> Maybe Day -> Maybe Int -> m [(Ride, Booking)]
-findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays = do
+findAllByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe Integer -> Maybe Integer -> Maybe Bool -> [Ride.RideStatus] -> Maybe Day -> Maybe Int -> Seconds -> m [(Ride, Booking)]
+findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays timeDiffFromUtc = do
   let limitVal = maybe 10 fromInteger mbLimit
       offsetVal = maybe 0 fromInteger mbOffset
       isOnlyActive = Just True == mbOnlyActive
@@ -223,8 +223,9 @@ findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay
     getRideWithBooking bookings acc ride =
       let bookings' = filter (\b -> b.id == ride.bookingId) bookings
        in acc <> ((ride,) <$> bookings')
-    minDayTime date = UTCTime (addDays (-1) date) 66600
-    maxDayTime date = UTCTime date 66600
+    toUtc = addUTCTime (negate $ fromIntegral timeDiffFromUtc.getSeconds)
+    minDayTime date = toUtc (UTCTime date 0)
+    maxDayTime date = toUtc (UTCTime (addDays 1 date) 0)
 
 findOneByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe Ride)
 findOneByDriverId (Id personId) = findAllWithOptionsKV [Se.Is BeamR.driverId $ Se.Eq personId] (Se.Desc BeamR.createdAt) (Just 1) Nothing <&> listToMaybe

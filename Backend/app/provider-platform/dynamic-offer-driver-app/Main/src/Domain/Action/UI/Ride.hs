@@ -240,10 +240,12 @@ listDriverRides driverId mocId mbLimit mbOffset mbOnlyActive rideStatuses mbDay 
     Just id -> getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = id.getId}) Nothing
     Nothing -> pure Nothing
   mbEarningsLabels <- if rideEarningsEnabled then Just <$> RideCommon.fetchEarningsLabels driverPerson.merchantOperatingCityId driverLanguage else pure Nothing
+  cityTransporterConfig <- maybe (getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = driverPerson.merchantOperatingCityId.getId}) Nothing) (pure . Just) transporterConfig
+  let timeDiffFromUtc = maybe 19800 (.timeDiffFromUtc) cityTransporterConfig
   rides <- case (driverInfo.onRide, mbOnlyActive) of
     (True, Just True) -> QRide.getActiveBookingAndRideByDriverId driverId
     (False, Just True) -> return []
-    _ -> QRide.findAllByDriverId driverId mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays
+    _ -> QRide.findAllByDriverId driverId mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays timeDiffFromUtc
 
   driverRideLis <- forM rides $ buildDriverRideResItem (mbOnlyActive == Just True) driverId driverInfo driverLanguage mbEarningsLabels transporterConfig
   filteredRides <- case mbFleetOwnerId of
