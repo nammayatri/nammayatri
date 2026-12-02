@@ -23,7 +23,7 @@
 module SharedLogic.DriverOnlineTime
   ( OnlineTimeResult (..),
     computeDriverOnlineTime,
-    resolveWindow,
+    resolveDateWindow,
     cacheRealOnlineResult,
     getRealOnlineResult,
     defaultMaxGapSeconds,
@@ -31,13 +31,17 @@ module SharedLogic.DriverOnlineTime
 where
 
 import qualified Data.Time as Time
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.TransporterConfig as DTC
 import qualified Environment
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Storage.Clickhouse.DriverEdaKafka as CHDriverEda
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Tools.Error
 
 -- | Neutral domain result; each handler maps it into its own API response type.
@@ -60,15 +64,22 @@ defaultMaxGapSeconds = 600
 pingFetchLimit :: Int
 pingFetchLimit = 200000
 
--- | Default the window to the last 24h, clamp the grace threshold, and validate ordering.
-resolveWindow :: Maybe UTCTime -> Maybe UTCTime -> Maybe Int -> Environment.Flow (UTCTime, UTCTime, Int)
-resolveWindow mbFrom mbTo mbMaxGap = do
+-- | Resolve a single (merchant-local) calendar date into the UTC window that covers it,
+-- using the operating city's timeDiffFromUtc. Date defaults to the local "today".
+-- Returns the resolved local date plus the [from, to) UTC window and the grace threshold.
+resolveDateWindow :: Id DMOC.MerchantOperatingCity -> Maybe Time.Day -> Maybe Int -> Environment.Flow (Time.Day, UTCTime, UTCTime, Int)
+resolveDateWindow merchantOpCityId mbDate mbMaxGap = do
+  transporterConfig <-
+    getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
+      >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   now <- getCurrentTime
-  let fromDate = fromMaybe (negate 86400 `addUTCTime` now) mbFrom
-      toDate = fromMaybe now mbTo
+  let tz = secondsToNominalDiffTime (DTC.timeDiffFromUtc transporterConfig)
+      localToday = Time.utctDay (addUTCTime tz now)
+      day = fromMaybe localToday mbDate
+      fromDate = addUTCTime (negate tz) (Time.UTCTime day 0)
+      toDate = addUTCTime (negate tz) (Time.UTCTime (Time.addDays 1 day) 0)
       maxGapSeconds = max 0 (fromMaybe defaultMaxGapSeconds mbMaxGap)
-  when (toDate <= fromDate) $ throwError (InvalidRequest "toDate must be after fromDate")
-  pure (fromDate, toDate, maxGapSeconds)
+  pure (day, fromDate, toDate, maxGapSeconds)
 
 -- | Fetch a driver's pings over a window from ClickHouse and compute real online time.
 computeDriverOnlineTime :: Id DP.Person -> UTCTime -> UTCTime -> Int -> Environment.Flow OnlineTimeResult
