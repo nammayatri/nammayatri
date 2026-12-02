@@ -970,7 +970,8 @@ recordIndirectTax config = do
             merchantOperatingCityId = ctx.merchantOpCityId,
             isVat = config.isVat,
             issuedToTaxNo = config.issuedToTaxNo,
-            issuedByTaxNo = config.issuedByTaxNo
+            issuedByTaxNo = config.issuedByTaxNo,
+            taxRateOverride = Nothing
           }
   txn <- lift (createIndirectTaxEntry input)
   pure txn.id
