@@ -84,4 +84,6 @@ projectDriverConfigs = map mkFleetConfig . collapse . filter ((== Just DVC.Fleet
     -- Keep one per documentType, lowest `order` first -- getOneConfig throws if two survive.
     collapse = nubBy (\x y -> x.documentType == y.documentType) . sortOn (\c -> (c.order, show c.vehicleCategory :: Text))
     mkFleetConfig DVC.DocumentVerificationConfig {..} =
-      DT.FleetOwnerDocumentVerificationConfig {role = nub (fromMaybe [] rolesAllowedToUploadDocument), ..}
+      -- Projected rows carry no fleet type: they apply to non-rental fleets, and to rental fleets until
+      -- rental-specific rows exist (see VehicleDocs.fleetConfigsForFleetType).
+      DT.FleetOwnerDocumentVerificationConfig {role = nub (fromMaybe [] rolesAllowedToUploadDocument), fleetType = Nothing, ..}

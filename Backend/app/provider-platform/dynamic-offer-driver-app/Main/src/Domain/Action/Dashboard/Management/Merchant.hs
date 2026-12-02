@@ -1333,6 +1333,7 @@ castDDocumentType = \case
   DVC.LegalEntityCompanyDetails -> Common.LegalEntityCompanyDetails
   DVC.TermsAndConditions -> Common.TermsAndConditions
   DVC.LedgerAdjustmentProof -> Common.LedgerAdjustmentProof
+  DVC.BusinessAgreement -> Common.BusinessAgreement
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentUpdate ::
@@ -1454,6 +1455,7 @@ castDocumentType = \case
   Common.LegalEntityCompanyDetails -> DVC.LegalEntityCompanyDetails
   Common.TermsAndConditions -> DVC.TermsAndConditions
   Common.LedgerAdjustmentProof -> DVC.LedgerAdjustmentProof
+  Common.BusinessAgreement -> DVC.BusinessAgreement
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentCreate ::

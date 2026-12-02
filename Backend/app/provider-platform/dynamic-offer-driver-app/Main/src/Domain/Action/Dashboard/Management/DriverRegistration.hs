@@ -745,6 +745,7 @@ mapDocumentType Common.LegalEntityTAXDetails = DVC.LegalEntityTAXDetails
 mapDocumentType Common.LegalEntityCompanyDetails = DVC.LegalEntityCompanyDetails
 mapDocumentType Common.TermsAndConditions = DVC.TermsAndConditions
 mapDocumentType Common.LedgerAdjustmentProof = DVC.LedgerAdjustmentProof
+mapDocumentType Common.BusinessAgreement = DVC.BusinessAgreement
 
 postDriverRegistrationDocumentUpload :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Common.UploadDocumentReq -> Flow Common.UploadDocumentResp
 postDriverRegistrationDocumentUpload merchantShortId opCity driverId_ req = do
@@ -1309,7 +1310,10 @@ castMgmtFleetInfoToAssociationInfo f =
       isActive = f.isActive,
       isAssociated = f.isAssociated,
       associatedTill = f.associatedTill,
-      requestReason = f.requestReason
+      requestReason = f.requestReason,
+      responseReason = f.responseReason,
+      initiatedBy = DCommon.castFleetDriverInitiatedBy <$> f.initiatedBy,
+      consentStatus = DCommon.castFleetDriverConsentStatus <$> f.consentStatus
     }
 
 castDocStatusItem :: SStatus.DocumentStatusItem -> Common.DocumentStatusItem
@@ -2570,6 +2574,7 @@ getImageIdsFromApproveDetails = \case
   Common.OdometerImg imgId -> [imgId]
   Common.LocalResidenceProofApprove req -> [req.documentImageId]
   Common.PoliceVerificationCertificateImg imgId -> [imgId]
+  Common.BusinessAgreementImg imgId -> [imgId]
   Common.DriverVehicleNOCImg imgId -> [imgId]
   Common.SSNApprove _ -> []
   Common.CommonDocument _ -> []
@@ -2668,6 +2673,7 @@ handleApproveRequest approveReq merchantId merchantOperatingCityId =
       Common.OdometerImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.Odometer
       Common.LocalResidenceProofApprove req -> approveAndUpdateLocalResidenceProof req merchantId merchantOperatingCityId
       Common.PoliceVerificationCertificateImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.PoliceVerificationCertificate
+      Common.BusinessAgreementImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.BusinessAgreement
       Common.DriverVehicleNOCImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.DriverVehicleNOC
       Common.UDYAMApprove req -> approveAndUpdateUdyamDocument req merchantId merchantOperatingCityId
       Common.LDCApprove req -> approveAndUpdateLdcDocument req merchantId merchantOperatingCityId
@@ -2742,7 +2748,7 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
       let imageId = image.id
           reason = imageRejectReq.reason
           rejectImage = rejectImageWith reason
-          imageOnlyRejectTypes = [DVC.ProfilePhoto, DVC.UploadProfile, DVC.VehicleInspectionForm, DVC.VehicleFront, DVC.VehicleBack, DVC.VehicleRight, DVC.VehicleLeft, DVC.VehicleFrontInterior, DVC.VehicleBackInterior, DVC.Odometer, DVC.PoliceVerificationCertificate, DVC.DriverVehicleNOC, DVC.TANCertificate] -- TODO Jitu: Fetch through config (onlyImageVerificationStatusLookupRequired)
+          imageOnlyRejectTypes = [DVC.ProfilePhoto, DVC.UploadProfile, DVC.VehicleInspectionForm, DVC.VehicleFront, DVC.VehicleBack, DVC.VehicleRight, DVC.VehicleLeft, DVC.VehicleFrontInterior, DVC.VehicleBackInterior, DVC.Odometer, DVC.PoliceVerificationCertificate, DVC.DriverVehicleNOC, DVC.TANCertificate, DVC.BusinessAgreement] -- TODO Jitu: Fetch through config (onlyImageVerificationStatusLookupRequired)
       case image.imageType of
         DVC.VehicleFitnessCertificate -> do
           rejectImage imageId

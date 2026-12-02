@@ -8,6 +8,7 @@ import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Person
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -25,6 +26,7 @@ data FleetOwnerDocumentVerificationConfigT f = FleetOwnerDocumentVerificationCon
     documentFieldsJSON :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     documentOnboardingStage :: B.C f (Kernel.Prelude.Maybe Domain.Types.DocumentOnboardingStage.DocumentOnboardingStage),
     documentType :: B.C f Domain.Types.DocumentVerificationConfig.DocumentType,
+    fleetType :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.FleetType),
     isApprovalSupported :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isDefaultEnabledOnManualVerification :: B.C f Kernel.Prelude.Bool,
     isDefaultVerifiedOnManualVerification :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),

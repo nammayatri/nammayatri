@@ -504,6 +504,7 @@ postFleetConsentDecline (mbDriverId, _merchantId, merchantOperatingCityId) = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
   SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetDriverAssociation.fleetOwnerId) (cast driverId)) SGuard.DeactivateFromFleet (SGuard.TargetDriver (cast driverId)) $
     FDV.endFleetDriverAssociation fleetDriverAssociation.fleetOwnerId driverId
+  FDV.updateConsentStatus (Just DRIVER_REJECTED) fleetDriverAssociation.id
   SOnboardingComms.resetOnboardingAsIfNoFleet transporterConfig driverId
   fork "Driver fleet unlink notification" $ do
     driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
@@ -537,7 +538,7 @@ postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
     -- A fleet driver drives the fleet's vehicle when the city blocks own RCs for fleet drivers.
     when (transporterConfig.blockDriverOwnRCForFleetDrivers == Just True) $
       DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig driverId
-    FDV.updateByPrimaryKey (pendingInvite {isActive = True})
+    FDV.updateByPrimaryKey (pendingInvite {isActive = True, consentStatus = Just DRIVER_ACCEPTED})
     SOnboardingComms.setOnboardingAsWithoutLock transporterConfig driver DDI.FLEET_DRIVER
     fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver driverId merchantOperatingCityId
     when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById driverId

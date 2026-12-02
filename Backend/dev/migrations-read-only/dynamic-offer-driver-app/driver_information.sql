@@ -412,3 +412,15 @@ ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN docs_verificati
 
 
 ------- SQL updates -------
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN vehicle_ownership text ;
+ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN fleet_type text ;
+ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN company_ownership text ;
+
+
+------- SQL updates -------
+

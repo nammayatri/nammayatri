@@ -32,7 +32,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.SearchReqLocation as DSSL
 import Domain.Types.TranslationKey (TranslatedText)
-import Domain.Types.TranslationKeys (TranslationKey (..))
+import Domain.Types.TranslationKeys (DummyRideSkipReason (..), TranslationKey (..), dummyRideSkipReasonText)
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleVariant as DVeh
 import Domain.Utils (safeLast)
@@ -82,7 +82,9 @@ sendDummyRideRequestToDriver merchantShortId opCity driverId = do
   case dummyRideRequestRes.result of
     "SUCCESS" -> pure $ Common.DummyRideRequestRes {result = "SUCCESS", reason = Nothing}
     "SKIPPED" -> pure $ Common.DummyRideRequestRes {result = "SKIPPED", reason = dummyRideRequestRes.reason}
-    _ -> pure $ Common.DummyRideRequestRes {result = "ERROR", reason = Just "Unknown error"}
+    _ -> do
+      reason <- CQTranslations.findTranslatedText (Just merchantOperatingCity.id) (fromMaybe ENGLISH driver.language) (DummyRide_SkipReason UnknownReason) (dummyRideSkipReasonText UnknownReason)
+      pure $ Common.DummyRideRequestRes {result = "ERROR", reason = Just reason}
 
 triggerDummyRideRequest ::
   ( EsqDBReplicaFlow m r,
@@ -126,10 +128,10 @@ triggerDummyRideRequest driver merchantOperatingCityId isDashboardTrigger = do
         Nothing -> driverInfo.active
         _ -> False
       mbStaticSkipReason
-        | driverInfo.blocked = Just "Driver blocked"
-        | not isPrepaid && not driverInfo.subscribed = Just "Driver not subscribed"
-        | not isDriverOnline = Just "Driver offline"
-        | driverInfo.onRide = Just "Driver on ride"
+        | driverInfo.blocked = Just DriverBlocked
+        | not isPrepaid && not driverInfo.subscribed = Just DriverNotSubscribed
+        | not isDriverOnline = Just DriverOffline
+        | driverInfo.onRide = Just DriverAlreadyOnRide
         | otherwise = Nothing
   case mbStaticSkipReason of
     Just skipReason -> skipWithLog skipReason Nothing
@@ -146,7 +148,7 @@ triggerDummyRideRequest driver merchantOperatingCityId isDashboardTrigger = do
       if hasStaleGps
         then do
           let latestGpsAt = fmap (.coordinatesCalculatedAt) mbDriverLocation
-          skipWithLog "GPS issue" (Just $ "latestGpsAt:-" <> show latestGpsAt <> ",gpsFreshnessCutoff:-" <> show gpsFreshnessCutoff)
+          skipWithLog GpsIssue (Just $ "latestGpsAt:-" <> show latestGpsAt <> ",gpsFreshnessCutoff:-" <> show gpsFreshnessCutoff)
         else do
           vehicle <- B.runInReplica $ QVehicle.findById driver.id >>= fromMaybeM (VehicleDoesNotExist driver.id.getId)
           transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist merchantOperatingCityId.getId)
@@ -165,8 +167,9 @@ triggerDummyRideRequest driver merchantOperatingCityId isDashboardTrigger = do
           pure $ Common.DummyRideRequestRes {result = "SUCCESS", reason = Nothing}
   where
     skipWithLog skipReason mbExtra = do
-      logInfo $ "Skipping dummy ride notification for driver:-" <> show driver.id <> ",reason:-" <> skipReason <> maybe "" (\e -> "," <> e) mbExtra <> ",triggeredByDashboard:-" <> show isDashboardTrigger
-      pure $ Common.DummyRideRequestRes {result = "SKIPPED", reason = Just skipReason}
+      logInfo $ "Skipping dummy ride notification for driver:-" <> show driver.id <> ",reason:-" <> dummyRideSkipReasonText skipReason <> maybe "" (\e -> "," <> e) mbExtra <> ",triggeredByDashboard:-" <> show isDashboardTrigger
+      reason <- CQTranslations.findTranslatedText (Just merchantOperatingCityId) (fromMaybe ENGLISH driver.language) (DummyRide_SkipReason skipReason) (dummyRideSkipReasonText skipReason)
+      pure $ Common.DummyRideRequestRes {result = "SKIPPED", reason = Just reason}
 
 mkDummyNotificationEntityData ::
   Maybe (Id DM.Merchant) ->

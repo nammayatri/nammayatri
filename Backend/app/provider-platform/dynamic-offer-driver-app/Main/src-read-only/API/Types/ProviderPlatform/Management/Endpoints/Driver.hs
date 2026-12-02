@@ -10,6 +10,7 @@ import qualified Data.ByteString.Lazy
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Types
 import qualified Kernel.External.Maps.Types
@@ -40,7 +41,7 @@ instance Kernel.Types.HideSecrets.HideSecrets AadharPanSyncReq where
   hideSecrets = Kernel.Prelude.identity
 
 data AirportBlockHistoryItem = AirportBlockHistoryItem
-  { blockReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+  { blockReason :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     blockLiftTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     blockedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     actionType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -107,7 +108,11 @@ data BlockRCReq = BlockRCReq {rcNumber :: Kernel.Prelude.Text, isBlocked :: Kern
 instance Kernel.Types.HideSecrets.HideSecrets BlockRCReq where
   hideSecrets = Kernel.Prelude.identity
 
-data BlockReason = BlockReason {reasonCode :: Kernel.Types.Id.Id BlockReason, blockReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text, blockTimeInHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+data BlockReason = BlockReason
+  { reasonCode :: Kernel.Types.Id.Id BlockReason,
+    blockReason :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    blockTimeInHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -243,6 +248,8 @@ data DriverListItem = DriverListItem
     docsVerificationStatusUpdatedAt :: Kernel.Prelude.UTCTime,
     approved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     onboardingAs :: Kernel.Prelude.Maybe Dashboard.Common.Driver.OnboardingAs,
+    vehicleOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverVehicleOwnership,
+    companyOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverCompanyOwnership,
     recentFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     hasActiveRc :: Kernel.Prelude.Bool,
     disabledReasonFlag :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DisabledReasonFlag,
@@ -312,7 +319,7 @@ data DriverStatsRes = DriverStatsRes
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data DummyRideRequestRes = DummyRideRequestRes {result :: Kernel.Prelude.Text, reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+data DummyRideRequestRes = DummyRideRequestRes {result :: Kernel.Prelude.Text, reason :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -443,7 +450,7 @@ instance Kernel.Types.HideSecrets.HideSecrets MigratePlanRes where
 data PanAadharSelfieDetailsListResp = PanAadharSelfieDetailsListResp
   { transactionId :: Kernel.Prelude.Text,
     verificationStatus :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    failureReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    failureReason :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime,
     imageId1 :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

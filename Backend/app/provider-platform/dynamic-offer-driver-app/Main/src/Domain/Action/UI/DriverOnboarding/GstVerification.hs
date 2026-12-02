@@ -34,7 +34,7 @@ import qualified Domain.Types.DriverGstin as DGst
 import qualified Domain.Types.DriverPanCard as DPan
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as Fields
-import qualified Domain.Types.FleetOwnerInformation as FOI
+import qualified Domain.Types.FleetOwnership as FOI
 import qualified Domain.Types.IdfyVerification as DIdfy
 import qualified Domain.Types.IdfyVerification as Domain
 import qualified Domain.Types.Image as Image

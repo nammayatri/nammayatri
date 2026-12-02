@@ -5,6 +5,7 @@ module Domain.Types.FleetOwnerInformation where
 
 import Data.Aeson
 import qualified Domain.Types.DriverInformation
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.InitiatedBy
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -42,7 +43,7 @@ data FleetOwnerInformationE e = FleetOwnerInformation
     fleetDob :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     fleetOwnerPersonId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
-    fleetType :: Domain.Types.FleetOwnerInformation.FleetType,
+    fleetType :: Domain.Types.FleetOwnership.FleetType,
     gstImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     gstNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
     gstNumberDec :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -233,16 +234,14 @@ data DriverAutoPayStatus
   | MANDATE_EXPIRED
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
-
-data PayoutVpaStatus = VIA_WEBHOOK | MANUALLY_ADDED | VERIFIED_BY_USER deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PayoutVpaStatus
+  = VIA_WEBHOOK
+  | MANUALLY_ADDED
+  | VERIFIED_BY_USER
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DriverAutoPayStatus)
 
 $(mkHttpInstancesForEnum ''DriverAutoPayStatus)
-
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''FleetType)
-
-$(mkHttpInstancesForEnum ''FleetType)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PayoutVpaStatus)

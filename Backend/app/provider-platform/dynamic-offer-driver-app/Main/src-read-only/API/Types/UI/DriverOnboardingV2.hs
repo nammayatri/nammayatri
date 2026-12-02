@@ -14,6 +14,7 @@ import qualified Domain.Types.DriverPanCard
 import qualified Domain.Types.Extra.MerchantPaymentMethod
 import qualified Domain.Types.FareParameters
 import qualified Domain.Types.FarePolicy
+import qualified Domain.Types.FleetDriverAssociation
 import qualified Domain.Types.Image
 import qualified Domain.Types.Person
 import qualified Domain.Types.TranslationKey
@@ -249,9 +250,11 @@ data FleetInfo = FleetInfo
   { address :: Kernel.Prelude.Maybe Kernel.External.Payment.Stripe.Types.Address,
     associatedTill :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     chargesEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    consentStatus :: Kernel.Prelude.Maybe Domain.Types.FleetDriverAssociation.ConsentStatus,
     createdAt :: Kernel.Prelude.UTCTime,
     fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Prelude.Text,
+    initiatedBy :: Kernel.Prelude.Maybe Domain.Types.FleetDriverAssociation.AssociationInitiator,
     isActive :: Kernel.Prelude.Bool,
     isAssociated :: Kernel.Prelude.Bool,
     ownerName :: Kernel.Prelude.Text,

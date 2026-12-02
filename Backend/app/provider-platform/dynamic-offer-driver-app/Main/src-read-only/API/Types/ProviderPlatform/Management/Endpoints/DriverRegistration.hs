@@ -107,6 +107,7 @@ data ApproveDetails
   | GSTApprove GSTApproveDetails
   | DriverVehicleNOCImg (Kernel.Types.Id.Id Dashboard.Common.Image)
   | TANApprove TANApproveDetails
+  | BusinessAgreementImg (Kernel.Types.Id.Id Dashboard.Common.Image)
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -310,6 +311,7 @@ data DocumentType
   | LegalEntityCompanyDetails
   | TermsAndConditions
   | LedgerAdjustmentProof
+  | BusinessAgreement
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 

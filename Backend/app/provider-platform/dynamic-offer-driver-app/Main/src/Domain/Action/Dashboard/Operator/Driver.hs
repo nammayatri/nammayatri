@@ -55,6 +55,7 @@ import qualified Domain.Types.DriverUdyam as DDUDYAM
 import qualified Domain.Types.FleetOperatorStats as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as Fields
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFOI
 import qualified Domain.Types.Image as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Merchant as DM

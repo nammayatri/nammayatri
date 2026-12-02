@@ -173,6 +173,7 @@ import Domain.Types.FareParameters
 import qualified Domain.Types.FarePolicy as Fields
 import qualified Domain.Types.FleetConfig as Fields
 import qualified Domain.Types.FleetDriverAssociation as FDA
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Geometry as Fields
 import qualified Domain.Types.GoHomeConfig as Fields
 import qualified Domain.Types.Image as DImage
@@ -551,6 +552,9 @@ data DriverInformationRes = DriverInformationRes
     recentFleetInfo :: Maybe DOVT.FleetInfo,
     hasActiveRc :: Bool,
     onboardingAs :: Maybe DriverInfo.OnboardingAs,
+    fleetType :: Maybe DFO.FleetType, -- type of the fleet the driver is linked to (active or pending)
+    vehicleOwnership :: Maybe DFO.VehicleOwnership, -- RENT => rental-fleet driver: no vehicle onboarding
+    companyOwnership :: Maybe DFO.CompanyOwnership, -- finance owner of the driver's rides
     vehicleImageUploadedAt :: Maybe UTCTime,
     subscriptionCreditBalance :: Maybe HighPrecMoney,
     operatorInfo :: Maybe OperatorInfo,
@@ -1826,7 +1830,9 @@ buildFleetInfo person fda = do
         createdAt = fda.createdAt,
         isActive = fda.isActive,
         isAssociated = maybe False (> now) fda.associatedTill,
-        associatedTill = fda.associatedTill
+        associatedTill = fda.associatedTill,
+        consentStatus = fda.consentStatus,
+        initiatedBy = Just (QFDA.fleetLinkInitiatedBy fda)
       }
 
 buildOperatorInfo :: (EncFlow m r, CacheFlow m r) => SP.Person -> m OperatorInfo
@@ -1987,6 +1993,9 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           onboardingAs = case activeFleet of
             Just _ -> Just DriverInfo.FLEET_DRIVER
             Nothing -> driverInfo.onboardingAs <|> merchantConfig.defaultOnboardingAs,
+          fleetType = driverInfo.fleetType,
+          vehicleOwnership = driverInfo.vehicleOwnership,
+          companyOwnership = driverInfo.companyOwnership,
           subscriptionCreditBalance = subsCreditBalance,
           operatorInfo = operatorInfo,
           pan = panDec,

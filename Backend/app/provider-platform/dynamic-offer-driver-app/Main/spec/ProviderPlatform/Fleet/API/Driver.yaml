@@ -39,6 +39,7 @@ imports:
   OnboardingAs: Dashboard.Common.Driver
   ApprovalStatusFilter: Dashboard.Common.Driver
   DriverAssociationInfo: Dashboard.Common.Driver
+  FleetDriverConsentStatus: Dashboard.Common.Driver
   DisabledReasonFlag: Dashboard.Common.Driver
 module: Driver
 
@@ -1809,6 +1810,9 @@ types:
   TripStatus:
     - enum: "TRIP_ASSIGNED, CANCELLED, IN_PROGRESS, PAUSED, COMPLETED, UPCOMING"
     - derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, HttpInstance"
+  ConsentBy:
+    - enum: "BY_DRIVER, BY_FLEET"
+    - derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema"
   TripType:
     - enum: "PILOT,WIMB"
     - derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema"
@@ -2185,6 +2189,8 @@ types:
     - driverDob: Maybe UTCTime
     - failedRules: "Maybe [!Text]"
     - enableCashRide: Maybe Bool
+    - consentStatus: Maybe FleetDriverConsentStatus # Nothing + isDriverActive = false => pending
+    - consentBy: Maybe ConsentBy # who has to consent: BY_FLEET (driver requested) shows accept/reject, BY_DRIVER (fleet invited) shows resend
   EditVehicleReq:
     - manufacturer: Maybe Text
     - model: Maybe Text

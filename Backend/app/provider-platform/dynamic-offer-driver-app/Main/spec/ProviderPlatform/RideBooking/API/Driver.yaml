@@ -23,6 +23,8 @@ imports:
   OnboardingAs: Dashboard.Common.Driver
   DisabledReasonFlag: Dashboard.Common.Driver
   DriverAssociationInfo: Dashboard.Common.Driver
+  DriverVehicleOwnership: Dashboard.Common.Driver
+  DriverCompanyOwnership: Dashboard.Common.Driver
   SpecialLocation: Lib.Types.SpecialLocation
   Meters: Kernel.Types.Common
 module: Driver
@@ -256,16 +258,16 @@ types:
     - status: DriverFeeStatus
   DriverInfoRes:
     - driverId: Id Driver
-    - firstName: Text
-    - middleName: Maybe Text
-    - lastName: Maybe Text
-    - gender: Maybe Text
+    - firstName: "!Text"
+    - middleName: "Maybe !Text"
+    - lastName: "Maybe !Text"
+    - gender: "Maybe !Text"
     - numberOfRides: Int
-    - mobileNumber: Maybe Text
-    - mobileCountryCode: Maybe Text
+    - mobileNumber: "Maybe !Text"
+    - mobileCountryCode: "Maybe !Text"
     - enabled: Bool
     - blocked: Bool
-    - blockedReason: Maybe Text
+    - blockedReason: Maybe TranslatedText
     - blockLiftTime: Maybe UTCTime
     - verified: Bool
     - subscribed: Bool
@@ -275,8 +277,8 @@ types:
     - canSwitchToRental: Bool
     - canSwitchToInterCity: Bool
     - canSwitchToIntraCity: Bool
-    - vehicleNumber: Maybe Text
-    - selectedServiceTiers: [Text]
+    - vehicleNumber: "Maybe !Text"
+    - selectedServiceTiers: "[!Text]"
     - driverLicenseDetails: Maybe DriverLicenseAPIEntity
     - vehicleRegistrationDetails: [DriverRCAssociationAPIEntity]
     - aadharAssociationDetails: Maybe AadhaarAssociationAPIEntity
@@ -287,16 +289,16 @@ types:
     - drunkAndDriveViolationCount: Int
     - bundleVersion: Maybe Version
     - clientVersion: Maybe Version
-    - reactVersion: Maybe Text
-    - alternateNumber: Maybe Text
+    - reactVersion: "Maybe !Text"
+    - alternateNumber: "Maybe !Text"
     - rating: Maybe Centesimal
-    - availableMerchants: [Text]
+    - availableMerchants: "[!Text]"
     - merchantOperatingCity: Maybe City
     - currentAcOffReportCount: Int
     - totalAcRestrictionUnblockCount: Int
     - lastACStatusCheckedAt: Maybe UTCTime
     - currentACStatus: Bool
-    - downgradeReason: Maybe Text
+    - downgradeReason: Maybe TranslatedText
     - assignedCount : Maybe Int
     - cancelledCount : Maybe Int
     - cancellationRate : Maybe Int
@@ -305,29 +307,32 @@ types:
     - lifetimeRidesCancelled : Maybe Int
     - lifetimeRidesAssigned : Maybe Int
     - blockedDueToRiderComplains: Bool
-    - blockStateModifier: Maybe Text
+    - blockStateModifier: "Maybe !Text"
     - driverTag: Maybe [TagNameValue]
     - driverTagObject: Maybe [TagObject]
-    - email: Maybe Text
+    - email: "Maybe !Text"
     - blockedInfo : [DriverBlockTransactions]
     - blockCount : Maybe Int
-    - softBlockStiers: Maybe [Text]
+    - softBlockStiers: "Maybe [!Text]"
     - softBlockExpiryTime: Maybe UTCTime
-    - softBlockReasonFlag: Maybe Text
+    - softBlockReasonFlag: "Maybe !Text"
     - driverMode: Maybe DriverMode
     - lastOfflineTime: Maybe UTCTime
     - onboardingAs: Maybe OnboardingAs
+    - fleetType: Maybe DriverFleetType
+    - vehicleOwnership: Maybe DriverVehicleOwnership
+    - companyOwnership: Maybe DriverCompanyOwnership
     - activeFleetInfo: Maybe DriverAssociationInfo
     - recentFleetInfo: Maybe DriverAssociationInfo
     - operatorInfo: Maybe DriverAssociationInfo
     - panAadhaarLinkedFlag: Maybe Bool
     - gstinApplicableFlag: Maybe Bool
     - tdsApplicableFlag: Maybe Bool
-    - walletId: Maybe Text
-    - bankAccountNumber: Maybe Text
-    - bankIfsc: Maybe Text
-    - bankVerificationStatus: Maybe Text
-    - upiId: Maybe Text
+    - walletId: "Maybe !Text"
+    - bankAccountNumber: "Maybe !Text"
+    - bankIfsc: "Maybe !Text"
+    - bankVerificationStatus: "Maybe !Text"
+    - upiId: "Maybe !Text"
     - courtRecord: Maybe CourtRecordResult
     - approved: Maybe Bool
     - disabledReasonFlag: Maybe DisabledReasonFlag
@@ -344,24 +349,24 @@ types:
     - preferredSecondarySpecialLocIds: [Id SpecialLocation]
   CourtRecordResult:
     - result: Maybe CRCVerificationResponse
-    - errorMessage: Maybe Text
+    - errorMessage: Maybe TranslatedText
   GetFeedbackListRes:
     - feedbacks: [DriverFeedbackAPIEntity]
   DriverFeedbackAPIEntity:
     - rideId: Id Ride
     - createdAt: UTCTime
-    - feedbackText: Maybe Text
-    - feedbackDetails: Maybe Text
+    - feedbackText: Maybe TranslatedText
+    - feedbackDetails: Maybe TranslatedText
   DriverLicenseAPIEntity:
     - driverLicenseId: Id DriverLicense
     - documentImageId1: Id Image
     - documentImageId2: Maybe (Id Image)
     - driverDob: Maybe UTCTime
-    - driverName: Maybe Text
-    - licenseNumber: Text
+    - driverName: "Maybe !Text"
+    - licenseNumber: "!Text"
     - licenseExpiry: UTCTime
-    - classOfVehicles: [Text]
-    - failedRules: [Text]
+    - classOfVehicles: "[!Text]"
+    - failedRules: "[!Text]"
     - verificationStatus: VerificationStatus
     - consent: Bool
     - consentTimestamp: UTCTime
@@ -369,17 +374,20 @@ types:
     # - updatedAt UTCTime
   ActionType:
           enum: "BLOCK, UNBLOCK"
+  DriverFleetType:
+    - enum: "RENTAL_FLEET, NORMAL_FLEET, BUSINESS_FLEET"
+    - derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
   DriverBlockTransactions:
-    - reasonCode :  Maybe Text
-    - blockReason : Maybe Text
+    - reasonCode :  "Maybe !Text"
+    - blockReason : Maybe TranslatedText
     - blockTimeInHours : Maybe Int
     - reportedAt : UTCTime
     - blockLiftTime : Maybe UTCTime
-    - blockedBy : Text
-    - requestorId : Maybe Text
-    - blockReasonFlag : Maybe Text
+    - blockedBy : "!Text"
+    - requestorId : "Maybe !Text"
+    - blockReasonFlag : "Maybe !Text"
     - actionType: Maybe ActionType
-    - specialZoneId : Maybe Text
+    - specialZoneId : "Maybe !Text"
   DriverRCAssociationAPIEntity:
     - associatedOn: UTCTime
     - associatedTill: Maybe UTCTime
@@ -388,20 +396,20 @@ types:
     # - consent: Bool #do we need it?
     # - consentTimestamp: UTCTime
   AadhaarAssociationAPIEntity:
-    - nameOnCard : Maybe Text
-    - driverGender : Maybe Text
-    - driverDob : Maybe Text
-    - aadharNumber : Maybe Text
-    - address : Maybe Text
+    - nameOnCard : "Maybe !Text"
+    - driverGender : "Maybe !Text"
+    - driverDob : "Maybe !Text"
+    - aadharNumber : "Maybe !Text"
+    - address : "Maybe !Text"
     - verificationStatus : VerificationStatus
     - createdAt : UTCTime
     - updatedAt : UTCTime
   PanCardAPIEntity:
-    - panCardNumber: Maybe Text
+    - panCardNumber: "Maybe !Text"
     - verificationStatus: VerificationStatus
     - driverDob: Maybe UTCTime
-    - driverName: Maybe Text
-    - driverNameOnGovtDB: Maybe Text
+    - driverName: "Maybe !Text"
+    - driverNameOnGovtDB: "Maybe !Text"
     - verifiedBy: Maybe VerifiedBy
   PlatformFee:
     - fee: HighPrecMoney
@@ -413,23 +421,23 @@ types:
   VehicleRegistrationCertificateAPIEntity:
     - registrationCertificateId: Id VehicleRegistrationCertificate
     - documentImageId: Id Image
-    - certificateNumber: Text
+    - certificateNumber: "!Text"
     - fitnessExpiry: UTCTime
     - permitExpiry: Maybe UTCTime
     - pucExpiry: Maybe UTCTime
     - insuranceValidity: Maybe UTCTime
-    - vehicleClass: Maybe Text
-    - failedRules: [Text]
-    - vehicleManufacturer: Maybe Text
+    - vehicleClass: "Maybe !Text"
+    - failedRules: "[!Text]"
+    - vehicleManufacturer: "Maybe !Text"
     - vehicleCapacity: Maybe Int
-    - vehicleModel: Maybe Text
-    - vehicleColor: Maybe Text
-    - vehicleEnergyType: Maybe Text
+    - vehicleModel: "Maybe !Text"
+    - vehicleColor: "Maybe !Text"
+    - vehicleEnergyType: "Maybe !Text"
     - reviewRequired: Maybe Bool
     - reviewedAt: Maybe UTCTime
-    - manufacturerModel: Maybe Text
+    - manufacturerModel: "Maybe !Text"
     - verificationStatus: VerificationStatus
-    - fleetOwnerId: Maybe Text
+    - fleetOwnerId: "Maybe !Text"
     - vehicleVariant: Maybe VehicleVariant
     # - createdAt: UTCTime # do we need it?
     # - updatedAt UTCTime

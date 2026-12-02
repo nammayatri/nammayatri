@@ -216,6 +216,32 @@ data DisabledReasonFlag = FleetDisabled | AdminDisabled | DriverDisabled
 
 $(mkHttpInstancesForEnum ''DisabledReasonFlag)
 
+-- | Who started a driver-fleet link: the driver (fleet must consent) or the fleet (driver must consent).
+data FleetDriverInitiatedBy = DRIVER_INITIATED | FLEET_INITIATED
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+$(mkHttpInstancesForEnum ''FleetDriverInitiatedBy)
+
+-- | Response to a driver-fleet link; Nothing + not active means still pending.
+data FleetDriverConsentStatus = DRIVER_ACCEPTED | DRIVER_REJECTED | FLEET_ACCEPTED | FLEET_REJECTED
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+$(mkHttpInstancesForEnum ''FleetDriverConsentStatus)
+
+data DriverVehicleOwnership = OWN | RENT
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+$(mkHttpInstancesForEnum ''DriverVehicleOwnership)
+
+data DriverCompanyOwnership = DRIVER_OWNED | FLEET_OWNED
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+$(mkHttpInstancesForEnum ''DriverCompanyOwnership)
+
 data DriverAssociationInfo = DriverAssociationInfo
   { personId :: Id Reexport.Person,
     name :: Maybe Text,
@@ -227,7 +253,10 @@ data DriverAssociationInfo = DriverAssociationInfo
     isActive :: Bool,
     isAssociated :: Bool,
     associatedTill :: Maybe UTCTime,
-    requestReason :: Maybe Text
+    requestReason :: Maybe Text,
+    responseReason :: Maybe Text,
+    initiatedBy :: Maybe FleetDriverInitiatedBy,
+    consentStatus :: Maybe FleetDriverConsentStatus
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

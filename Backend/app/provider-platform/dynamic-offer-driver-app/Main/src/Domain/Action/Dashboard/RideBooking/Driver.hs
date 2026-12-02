@@ -59,12 +59,14 @@ import qualified Domain.Types.DriverStats as Fields
 import qualified Domain.Types.Feedback as DFeedback
 import qualified Domain.Types.FleetDriverAssociation as FDA
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.Image (Image)
 import qualified Domain.Types.Invoice as INV
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan
 import qualified Domain.Types.Rating as DRating
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as Fields
 import Domain.Types.VehicleRegistrationCertificate
@@ -567,7 +569,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   let bankIfsc' = mbBankAccount >>= (.ifscCode)
   let bankVerificationStatus' = mbBankAccount <&> mkBankVerificationStatus
   mbIdentityInfo <- B.runInReplica $ QDII.findByDriverId person.id
-  let courtRecord' = (mbIdentityInfo >>= (.courtRecord)) <&> \cr -> Common.CourtRecordResult {result = cr.result, errorMessage = cr.errorMessage}
+  let courtRecord' = (mbIdentityInfo >>= (.courtRecord)) <&> \cr -> Common.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage}
   let tdsApplicableFlag' = case mbActiveFda of
         Just _ -> isJust (mbActiveFleetOwnerInfo >>= (.tdsRate))
         Nothing -> isJust driverInfo.tdsRate
@@ -585,7 +587,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         clientVersion = person.clientSdkVersion,
         enabled = info.enabled,
         blocked = info.blocked,
-        blockedReason = info.blockedReason,
+        blockedReason = textAsReceived <$> info.blockedReason,
         blockLiftTime = info.blockExpiryTime,
         verified = info.verified,
         subscribed = info.subscribed,
@@ -616,7 +618,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         totalAcRestrictionUnblockCount = info.acRestrictionLiftCount,
         lastACStatusCheckedAt = info.lastACStatusCheckedAt,
         currentACStatus = isACAllowedForDriver && isVehicleACWorking,
-        downgradeReason = vehicle >>= (.downgradeReason),
+        downgradeReason = textAsReceived <$> (vehicle >>= (.downgradeReason)),
         assignedCount = (.assignedCount) <$> cancellationData,
         cancelledCount = (.cancelledCount) <$> cancellationData,
         cancellationRate = (.cancellationRate) <$> cancellationData,
@@ -644,6 +646,9 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         lastOfflineTime = info.lastOfflineTime,
         drunkAndDriveViolationCount,
         onboardingAs = castOnboardingAs <$> info.onboardingAs,
+        fleetType = castFleetType <$> info.fleetType,
+        vehicleOwnership = DCommon.castDriverVehicleOwnership <$> info.vehicleOwnership,
+        companyOwnership = DCommon.castDriverCompanyOwnership <$> info.companyOwnership,
         activeFleetInfo,
         recentFleetInfo,
         operatorInfo,
@@ -682,13 +687,22 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
             isActive = maybe False (.isActive) mbFda,
             isAssociated = maybe False (\fda -> maybe False (> now) fda.associatedTill) mbFda,
             associatedTill = mbFda >>= (.associatedTill),
-            requestReason = mbFda >>= (.requestReason)
+            requestReason = mbFda >>= (.requestReason),
+            responseReason = mbFda >>= (.responseReason),
+            initiatedBy = DCommon.castFleetDriverInitiatedBy . QFleetDriver.fleetLinkInitiatedBy <$> mbFda,
+            consentStatus = DCommon.castFleetDriverConsentStatus <$> (mbFda >>= (.consentStatus))
           }
 
     castOnboardingAs :: DI.OnboardingAs -> Common.OnboardingAs
     castOnboardingAs = \case
       DI.FLEET_DRIVER -> Common.FLEET_DRIVER
       DI.INDIVIDUAL -> Common.INDIVIDUAL
+
+    castFleetType :: DFO.FleetType -> Common.DriverFleetType
+    castFleetType = \case
+      DFO.RENTAL_FLEET -> Common.RENTAL_FLEET
+      DFO.NORMAL_FLEET -> Common.NORMAL_FLEET
+      DFO.BUSINESS_FLEET -> Common.BUSINESS_FLEET
 
     castDisabledReasonFlag :: DI.DisabledReasonFlag -> Common.DisabledReasonFlag
     castDisabledReasonFlag = \case
@@ -744,8 +758,8 @@ buildDriverFeedbackAPIEntity feedbacks ratings =
                         Common.DriverFeedbackAPIEntity
                           { rideId = cast rideId,
                             createdAt = getField @"createdAt" (firstFb :: DFeedback.Feedback),
-                            feedbackText = feedbackText,
-                            feedbackDetails = mbRatingDetails
+                            feedbackText = textAsReceived <$> feedbackText,
+                            feedbackDetails = textAsReceived <$> mbRatingDetails
                           }
                    in if hasContent feedbackText mbRatingDetails
                         then Just entity
@@ -764,7 +778,7 @@ buildDriverFeedbackAPIEntity feedbacks ratings =
                         { rideId = cast (DRating.rideId rating),
                           createdAt = DRating.createdAt rating,
                           feedbackText = Nothing,
-                          feedbackDetails = Just details
+                          feedbackDetails = Just (textAsReceived details)
                         }
                 _ -> Nothing
           )
@@ -789,6 +803,7 @@ buildBlockedListAPIEntity DTDBT.DriverBlockTransactions {..} =
   Common.DriverBlockTransactions
     { blockedBy = show blockedBy,
       blockReasonFlag = show <$> blockReasonFlag,
+      blockReason = textAsReceived <$> blockReason,
       actionType = toCommonActionType <$> actionType,
       ..
     }
