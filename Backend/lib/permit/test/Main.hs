@@ -217,6 +217,8 @@ trip =
   PicnicDetails
     { leaderFirstName = "Leader",
       leaderLastName = Just "Das",
+      leaderAge = Just 35,
+      leaderGender = Just FEMALE,
       travelDate = winterDay,
       endDate = Just winterDay,
       departureTime = "08:00",
@@ -243,7 +245,8 @@ trip =
       challans = PicnicChallans {onRecord = 0, unpaid = 0, unpaidAmount = Nothing},
       driver = goodDriver,
       handyman = Nothing,
-      passengers = map person ["Leader", "Second", "Third"],
+      adults = 3,
+      children = 0,
       emergencyContact = Just PicnicEmergencyContact {name = "Mitali Das", mobileNumber = "9800000009"},
       startLocation = Nothing,
       spotLocation = Nothing
@@ -301,11 +304,10 @@ withVehicle change = trip {vehicle = change trip.vehicle}
 withDriver :: PicnicDriver -> PicnicDetails
 withDriver changed = trip {driver = changed}
 
-people :: Int -> [PicnicPerson]
-people count = take count (person "Leader" : map (personNamed "Person" . Just . spelled) [1 ..])
-  where
-    spelled :: Int -> Text
-    spelled n = (if n >= 26 then spelled (n `div` 26) else "") <> T.singleton (toEnum (fromEnum 'a' + n `mod` 26))
+groupFacts :: PicnicDetails -> Maybe A.Value
+groupFacts details = case scanFacts longBefore SUBMITTED True details of
+  A.Object fields -> KM.lookup "group" fields
+  _ -> Nothing
 
 formMessagesAt :: UTCTime -> PicnicDetails -> [Text]
 formMessagesAt instant details = mapMaybe (.message) (checkForm instant details)
@@ -435,16 +437,23 @@ main = hspec $ do
       map (isJust . checkpointRejectionRefusal) [DRAFT, SUBMITTED, AWAITING_DC, REJECTED, WITHDRAWN] `shouldBe` replicate 5 True
 
   describe "seating (SOP 2)" $ do
+    it "counts adults and children as passengers, and the crew as well on board" $ do
+      groupFacts trip {adults = 2, children = 3} `shouldBe` Just (A.object ["passengers" A..= (5 :: Int), "crew" A..= (1 :: Int), "peopleOnBoard" A..= (6 :: Int)])
+      groupFacts trip {adults = 2, children = 3, handyman = Just (person "Helper")} `shouldBe` Just (A.object ["passengers" A..= (5 :: Int), "crew" A..= (2 :: Int), "peopleOnBoard" A..= (7 :: Int)])
     it "allows passengers plus driver to fill the seats" $
-      submissionCodes trip {passengers = people 6} `shouldBe` []
-    it "refuses one person over" $
-      submissionCodes trip {passengers = people 7} `shouldBe` ["OVER_CAPACITY"]
+      submissionCodes trip {adults = 4, children = 2} `shouldBe` []
+    it "refuses one person over, adult or child" $ do
+      submissionCodes trip {adults = 5, children = 2} `shouldBe` ["OVER_CAPACITY"]
+      submissionCodes trip {adults = 4, children = 3} `shouldBe` ["OVER_CAPACITY"]
     it "counts the handyman" $
-      submissionCodes trip {passengers = people 6, handyman = Just (person "Helper")} `shouldBe` ["OVER_CAPACITY"]
+      submissionCodes trip {adults = 4, children = 2, handyman = Just (person "Helper")} `shouldBe` ["OVER_CAPACITY"]
     it "leaves the crew out where the district's rule counts passengers only" $
-      submissionCodesWith (withConditions "OVER_CAPACITY" (operation ">" [var "group.passengers", var "vehicle.seatingCapacity"]) guwahati) trip {passengers = people 7} `shouldBe` []
-    it "refuses more passengers than the district allows" $
-      submissionCodesWith (withConditions "TOO_MANY_PASSENGERS" (compares ">" "group.passengers" (int 2)) guwahati) trip `shouldBe` ["TOO_MANY_PASSENGERS"]
+      submissionCodesWith (withConditions "OVER_CAPACITY" (operation ">" [var "group.passengers", var "vehicle.seatingCapacity"]) guwahati) trip {adults = 4, children = 3} `shouldBe` []
+    it "refuses more passengers than the district allows, children included" $ do
+      let atMostFour = withConditions "TOO_MANY_PASSENGERS" (compares ">" "group.passengers" (int 4)) guwahati
+      submissionCodesWith atMostFour trip {adults = 2, children = 2} `shouldBe` []
+      submissionCodesWith atMostFour trip {adults = 2, children = 3} `shouldBe` ["TOO_MANY_PASSENGERS"]
+      submissionCodesWith atMostFour trip {adults = 5, children = 0} `shouldBe` ["TOO_MANY_PASSENGERS"]
 
   describe "excluded vehicles (SOP 1)" $ do
     forM_ [GOODS, TRUCK, TRACTOR, TRAILER] $ \kind ->
@@ -718,15 +727,27 @@ main = hspec $ do
       A.decode (A.encode limits) `shouldBe` Just limits
 
   describe "form checks" $ do
+    let adultsMessage = "Adults: Enter how many adults are travelling, including the group leader, from 1 to 200."
+        childrenMessage = "Children: Enter how many children are travelling, from 0 to 200."
+        leaderAgeMessage = "Group leader: Enter the age in whole years. The leader must be an adult, 18 or older."
     it "refuses a time that is not HH:MM" $
       codes (checkForm longBefore trip {departureTime = "7:30"}) `shouldBe` ["FORM_INVALID"]
     it "refuses a mobile number that is not 10 digits" $
       codes (checkForm longBefore (withVehicle (\v -> v {ownerMobileNumber = "12345"}))) `shouldBe` ["FORM_INVALID"]
-    it "needs at least one passenger" $
-      codes (checkForm longBefore trip {passengers = []}) `shouldBe` ["FORM_INVALID"]
-    it "takes at most 200 names, whatever the district's limit" $ do
-      codes (checkForm longBefore trip {passengers = people 200}) `shouldBe` []
-      codes (checkForm longBefore trip {passengers = people 201}) `shouldBe` ["FORM_INVALID"]
+    it "needs at least one adult, the group leader" $
+      formMessages trip {adults = 0} `shouldBe` [adultsMessage]
+    it "refuses a negative count of children" $
+      formMessages trip {children = -1} `shouldBe` [childrenMessage]
+    it "takes up to 200 adults and 200 children, whatever the district's limit" $ do
+      map formMessages [trip {adults = 1}, trip {adults = 200}, trip {children = 0}, trip {children = 200}] `shouldBe` replicate 4 []
+      map formMessages [trip {adults = 201}, trip {children = 201}] `shouldBe` [[adultsMessage], [childrenMessage]]
+      codes (checkForm longBefore trip {adults = 201}) `shouldBe` ["FORM_INVALID"]
+    it "needs the group leader's age, as an adult of 18 or older" $ do
+      map (\years -> formMessages trip {leaderAge = Just years}) [18, 120] `shouldBe` [[], []]
+      map (\years -> formMessages trip {leaderAge = years}) [Nothing, Just 17, Just 0, Just 121] `shouldBe` replicate 4 [leaderAgeMessage]
+    it "needs the group leader's gender" $ do
+      map (\choice -> formMessages trip {leaderGender = Just choice}) [MALE, FEMALE, OTHER] `shouldBe` replicate 3 []
+      formMessages trip {leaderGender = Nothing} `shouldBe` ["Group leader: Choose the gender."]
     it "compares registration numbers without spaces, punctuation or case" $
       normaliseIdentifier " as-01 ab 1234 " `shouldBe` "AS01AB1234"
 
@@ -830,7 +851,6 @@ main = hspec $ do
         lastNameMessage label = label <> ": Enter the last name using letters only, like Das."
         ageMessage label = label <> ": Enter the age in whole years, from 0 to 120."
         genderMessage label = label <> ": Choose the gender."
-        withSecond other = trip {passengers = [person "Leader", other]}
         mobileMessage label = label <> ": Enter a 10-digit mobile number starting with 6, 7, 8 or 9."
         withChallans onRecord unpaid amount = trip {challans = PicnicChallans onRecord unpaid (Just amount)}
     it "accepts state and BH series registration numbers" $
@@ -851,7 +871,7 @@ main = hspec $ do
       formMessagesAt (ist (fromGregorian 2027 1 1) 0 30) (withLicence "AS0120270012345" & \d -> d {travelDate = fromGregorian 2027 6 1, endDate = Just (fromGregorian 2027 6 1)}) `shouldBe` []
     it "reads curly apostrophes as straight ones, as iPhones type them" $ do
       cleanText "D\x2019Souza" `shouldBe` "D'Souza"
-      formMessages trip {leaderFirstName = "Anil", leaderLastName = Just "D\x2019Souza", passengers = [personNamed "Anil" (Just "D'Souza"), person "Second"]} `shouldBe` []
+      formMessages trip {leaderFirstName = "Anil", leaderLastName = Just "D\x2019Souza"} `shouldBe` []
     it "accepts owner names with digits in any script, like the portal" $
       formMessages (withVehicle (\v -> v {ownerFirstName = "Das Travels", ownerLastName = Just "\x09E8"})) `shouldBe` []
     it "refuses identifiers padded far past the input limit" $
@@ -864,12 +884,12 @@ main = hspec $ do
                   leaderLastName = Just " Das ",
                   vehicle = trip.vehicle {ownerFirstName = " Das   Travels ", ownerLastName = Just " "},
                   driver = driverNamed " Ravi " (Just "\x200B"),
-                  passengers = [personNamed " Ananya " (Just "  Das"), personNamed "Bina\x200B" (Just "  ")]
+                  handyman = Just (personNamed "Bina\x200B " (Just "  "))
                 }
       (cleaned.leaderFirstName, cleaned.leaderLastName) `shouldBe` ("Ananya", Just "Das")
       (cleaned.vehicle.ownerFirstName, cleaned.vehicle.ownerLastName) `shouldBe` ("Das Travels", Nothing)
       (cleaned.driver.firstName, cleaned.driver.lastName) `shouldBe` ("Ravi", Nothing)
-      cleaned.passengers `shouldBe` [personNamed "Ananya" (Just "Das"), personNamed "Bina" Nothing]
+      cleaned.handyman `shouldBe` Just (personNamed "Bina" Nothing)
     it "drops a handyman only when every field is empty" $ do
       let saved family years choice = normaliseDetails trip {handyman = Just (PicnicPerson " " family years choice)} & (.handyman)
       saved (Just "\x200B") Nothing Nothing `shouldBe` Nothing
@@ -880,7 +900,7 @@ main = hspec $ do
       codes (checkNew guwahati longBefore trip (DocumentFact RC (Just (fromGregorian 2057 1 1)) False : filter ((/= RC) . (.documentType)) (allDocuments trip)))
         `shouldBe` ["DOCUMENT_EXPIRED"]
     it "accepts names in any script, with spaces, dots, apostrophes and hyphens" $ do
-      map (\given -> formMessages trip {leaderFirstName = given, passengers = [person given, person "Second"]}) ["অনন্যা", "ৰাজীৱ", "Ananya Das", "D'Souza", "Mary-Ann", "A. K.", "  Ananya   Das  ", "Ananya\x200B Das", "A"]
+      map (\given -> formMessages trip {leaderFirstName = given}) ["অনন্যা", "ৰাজীৱ", "Ananya Das", "D'Souza", "Mary-Ann", "A. K.", "  Ananya   Das  ", "Ananya\x200B Das", "A"]
         `shouldBe` replicate 9 []
       map (formMessages . withDriver . driverNamed "Driver" . Just) ["দাস", "D'Souza", "B.", "Das Bora"] `shouldBe` replicate 4 []
     it "refuses names with digits or no letters" $ do
@@ -897,29 +917,24 @@ main = hspec $ do
       formMessages trip {leaderFirstName = "", leaderLastName = Nothing} `shouldBe` [firstNameMessage "Group leader", "Group leader last name is required."]
     it "checks text trimmed, with single spaces and without control or zero-width characters" $
       cleanText " Ananya\t\x200B  Das\x2028\x0007 " `shouldBe` "Ananya Das"
-    it "names the passenger whose name is wrong" $ do
-      formMessages trip {passengers = [person "Leader", person "Second", person "Third 3"]} `shouldBe` [firstNameMessage "Passenger 3"]
-      formMessages (withSecond (personNamed "Second" (Just "2"))) `shouldBe` [lastNameMessage "Passenger 2"]
-    it "needs a last name for the leader, the owner, the driver, each passenger and the handyman" $
+    it "names the handyman when the handyman's name is wrong" $ do
+      formMessages trip {handyman = Just (person "Helper 3")} `shouldBe` [firstNameMessage "Handyman"]
+      formMessages trip {handyman = Just (personNamed "Helper" (Just "2"))} `shouldBe` [lastNameMessage "Handyman"]
+    it "needs a last name for the leader, the owner, the driver and the handyman" $
       forM_ [Nothing, Just "", Just " \x200B "] $ \missing -> do
-        formMessages trip {leaderLastName = missing, passengers = [personNamed "Leader" missing, person "Second"]}
-          `shouldBe` ["Group leader last name is required.", "Passenger 1 last name is required."]
+        formMessages trip {leaderLastName = missing} `shouldBe` ["Group leader last name is required."]
         formMessages (withVehicle (\v -> v {ownerLastName = missing})) `shouldBe` ["Vehicle owner last name is required."]
         formMessages (withDriver (driverNamed "Driver" missing)) `shouldBe` ["Driver last name is required."]
-        formMessages (withSecond (personNamed "Second" missing)) `shouldBe` ["Passenger 2 last name is required."]
         formMessages trip {handyman = Just (personNamed "Helper" missing)} `shouldBe` ["Handyman last name is required."]
     it "does not need a handyman, but needs all four answers about one" $ do
       formMessages trip {handyman = Nothing} `shouldBe` []
       formMessages trip {handyman = Just (PicnicPerson "" Nothing Nothing Nothing)}
         `shouldBe` [firstNameMessage "Handyman", "Handyman last name is required.", ageMessage "Handyman", genderMessage "Handyman"]
-    it "needs ages from 0 to 120" $ do
-      map (\years -> formMessages (withSecond (person "Second") {age = Just years})) [0, 120] `shouldBe` [[], []]
-      map (\years -> formMessages (withSecond (person "Second") {age = years})) [Just (-1), Just 121, Nothing] `shouldBe` replicate 3 [ageMessage "Passenger 2"]
+    it "needs the handyman's age from 0 to 120" $ do
       map (\years -> formMessages trip {handyman = Just (person "Helper") {age = years}}) [Just 0, Just 120] `shouldBe` [[], []]
       map (\years -> formMessages trip {handyman = Just (person "Helper") {age = years}}) [Just (-1), Just 121, Nothing] `shouldBe` replicate 3 [ageMessage "Handyman"]
-    it "needs a gender" $ do
-      map (\choice -> formMessages (withSecond (person "Second") {gender = Just choice})) [MALE, FEMALE, OTHER] `shouldBe` replicate 3 []
-      formMessages (withSecond (person "Second") {gender = Nothing}) `shouldBe` [genderMessage "Passenger 2"]
+    it "needs the handyman's gender" $ do
+      map (\choice -> formMessages trip {handyman = Just (person "Helper") {gender = Just choice}}) [MALE, FEMALE, OTHER] `shouldBe` replicate 3 []
       formMessages trip {handyman = Just (person "Helper") {gender = Nothing}} `shouldBe` [genderMessage "Handyman"]
     it "accepts firm names for the vehicle owner" $
       map (\owner -> formMessages (withVehicle (\v -> v {ownerFirstName = owner}))) ["Purbanchal Bus Service Pvt. Ltd.", "M/s Das & Sons (Guwahati), No. 2", "দাস ট্ৰেভেলছ", "A"] `shouldBe` replicate 4 []
@@ -941,9 +956,9 @@ main = hspec $ do
       map (\cls -> formMessages (withDriver goodDriver {licenceClass = cls})) ["LMV", "PSV BUS", "Transport (HMV)", "LMV-NT/TR"] `shouldBe` replicate 4 []
     it "refuses another licence class with other characters or the wrong length" $
       map (\cls -> formMessages (withDriver goodDriver {licenceClass = cls})) ["X", "LMV#1", T.replicate 41 "A"] `shouldBe` replicate 3 ["Type the licence class as written on the licence."]
-    it "needs a seating capacity from 1 to 100" $ do
-      map (\seats -> formMessages (withVehicle (\v -> v {seatingCapacity = seats}))) [0, 101] `shouldBe` replicate 2 ["Enter the registered seating capacity, from 1 to 100."]
-      map (\seats -> formMessages (withVehicle (\v -> v {seatingCapacity = seats}))) [1, 100] `shouldBe` [[], []]
+    it "needs a seating capacity from 1 to 50" $ do
+      map (\seats -> formMessages (withVehicle (\v -> v {seatingCapacity = seats}))) [0, 51, 100] `shouldBe` replicate 3 ["Enter the registered seating capacity, from 1 to 50."]
+      map (\seats -> formMessages (withVehicle (\v -> v {seatingCapacity = seats}))) [1, 50] `shouldBe` [[], []]
     it "needs challan counts from 0 to 999, with unpaid no more than on record" $ do
       formMessages (withChallans 999 0 0) `shouldBe` []
       formMessages (withChallans 1000 0 0) `shouldBe` ["Challans on record: Enter a number from 0 to 999."]
@@ -992,12 +1007,6 @@ main = hspec $ do
     it "stores a blank route as no route" $
       let cleaned = normaliseDetails trip {routeOut = Just "  ", routeBack = Just " Boko  -  Chandubi "}
        in (cleaned.routeOut, cleaned.routeBack) `shouldBe` (Nothing, Just "Boko - Chandubi")
-    it "needs the group leader among the passengers, ignoring case and spacing" $ do
-      let ananya = trip {leaderFirstName = "Ananya", leaderLastName = Just "Das"}
-          missing = ["List the group leader, Ananya Das, as a passenger, or change the leader's name."]
-      formMessages ananya `shouldBe` missing
-      formMessages ananya {passengers = [personNamed "Ananya" (Just "Bora")]} `shouldBe` missing
-      formMessages ananya {leaderFirstName = " ANANYA ", leaderLastName = Just " DAS", passengers = [personNamed "ananya" (Just "das "), person "Second"]} `shouldBe` []
     it "takes document dates up to 30 years after the travel date" $ do
       latestValidUntil winterDay `shouldBe` fromGregorian 2056 12 4
       latestValidUntil (fromGregorian 2028 2 29) `shouldBe` fromGregorian 2058 2 28
@@ -1011,117 +1020,28 @@ main = hspec $ do
     it "keeps map locations" $ do
       let placed = trip {startLocation = Just PicnicPlace {lat = 26.18, lon = 91.75}, spotLocation = Just PicnicPlace {lat = 26.2, lon = 91.8}}
       A.decode (A.encode placed) `shouldBe` Just placed
-    it "reads details saved before names were split" $ do
-      A.fromJSON oldShape `shouldBe` A.Success oldTrip
-    it "treats a trip saved before end dates existed as one day" $
-      fmap (\stored -> (lastDay stored, stored.routeOut)) (A.fromJSON oldShape :: A.Result PicnicDetails) `shouldBe` A.Success (winterDay, Just "Guwahati - Boko - Chandubi")
-    it "does not read a trip with neither shape of the names" $
-      (A.fromJSON (withoutKeys ["leaderFirstName"] (A.toJSON trip)) :: A.Result PicnicDetails) `shouldSatisfy` \case
-        A.Error _ -> True
-        A.Success _ -> False
+    it "treats a trip with no end date as one day" $ do
+      lastDay trip {endDate = Nothing} `shouldBe` trip.travelDate
+      let stored = case A.toJSON trip of
+            A.Object fields -> A.Object (KM.delete "endDate" fields)
+            other -> other
+      fmap (.endDate) (A.fromJSON stored :: A.Result PicnicDetails) `shouldBe` A.Success Nothing
     it "reads back what it writes" $ do
       let full =
             trip
               { driver = driverNamed "Ravi" (Just "Kalita"),
-                passengers = [(personNamed "Leader" (Just "Das")) {age = Just 0, gender = Just OTHER}, person "Second"],
+                leaderAge = Just 18,
+                leaderGender = Just OTHER,
+                adults = 2,
+                children = 3,
                 handyman = Just (person "Helper") {gender = Just MALE}
               }
-      map (A.decode . A.encode) [trip, full, oldTrip] `shouldBe` [Just trip, Just full, Just oldTrip]
-    it "reads the new shape by its JSON names" $ do
+      map (A.decode . A.encode) [trip, full] `shouldBe` [Just trip, Just full]
+    it "reads and writes by the JSON names" $ do
       A.decode "{\"firstName\":\"Ananya\",\"lastName\":\"Das\",\"age\":30,\"gender\":\"FEMALE\"}" `shouldBe` Just (personNamed "Ananya" (Just "Das"))
-      A.decode "{\"firstName\":\"Ananya\"}" `shouldBe` Just (unaged "Ananya" Nothing)
-    it "writes only the new shape" $ do
-      let written = A.toJSON oldTrip
-      filter (`elem` ["leaderName", "passengerNames", "handymanName"]) (keysOf written) `shouldBe` []
-      filter (`elem` ["leaderFirstName", "leaderLastName", "passengers", "handyman"]) (keysOf written) `shouldMatchList` ["leaderFirstName", "leaderLastName", "passengers", "handyman"]
-      filter (`elem` ["ownerName", "ownerFirstName", "ownerLastName"]) (keysOf (A.toJSON oldTrip.vehicle)) `shouldMatchList` ["ownerFirstName", "ownerLastName"]
-      filter (`elem` ["name", "firstName", "lastName"]) (keysOf (A.toJSON oldTrip.driver)) `shouldMatchList` ["firstName", "lastName"]
-      keysOf (A.toJSON (person "Ananya")) `shouldMatchList` ["firstName", "lastName", "age", "gender"]
-    it "still approves an application submitted before names were split, one-word names included" $
-      codes (checkApproval guwahati longBefore oldTrip (allDocuments oldTrip)) `shouldBe` []
-    it "asks for what is missing from a draft saved before names were split" $
-      formMessages oldTrip
-        `shouldBe` ( ["End date is required.", "Vehicle owner last name is required.", "Driver last name is required."]
-                       <> unanswered "Passenger 1"
-                       <> ["Passenger 2 last name is required."]
-                       <> unanswered "Passenger 2"
-                       <> ["Handyman last name is required."]
-                       <> unanswered "Handyman"
-                       <> ["Emergency contact is required."]
-                   )
-    it "splits whole names at the last space, the owner's included" $ do
-      splitName "Ananya Rani Das" `shouldBe` ("Ananya Rani", Just "Das")
-      splitName "Purbanchal Bus Service Pvt. Ltd." `shouldBe` ("Purbanchal Bus Service Pvt.", Just "Ltd.")
-      splitName " Ananya  Das " `shouldBe` ("Ananya", Just "Das")
-      map splitName ["Ananya", " Ananya ", ""] `shouldBe` [("Ananya", Nothing), ("Ananya", Nothing), ("", Nothing)]
-      let firm = A.object ["registrationNo" A..= ("AS01AB1234" :: Text), "category" A..= BUS, "usage" A..= HIRED, "seatingCapacity" A..= (40 :: Int), "ownerName" A..= ("Purbanchal Bus Service Pvt. Ltd." :: Text), "ownerMobileNumber" A..= ("9000000001" :: Text), "fitnessRequired" A..= True, "permitRequired" A..= True, "speedLimiterRequired" A..= True]
-      fmap (\vehicle -> (vehicle.ownerFirstName, vehicle.ownerLastName)) (A.fromJSON firm :: A.Result PicnicVehicle) `shouldBe` A.Success ("Purbanchal Bus Service Pvt.", Just "Ltd.")
-  where
-    withoutKeys :: [A.Key] -> A.Value -> A.Value
-    withoutKeys unwanted = \case
-      A.Object fields -> A.Object (foldr KM.delete fields unwanted)
-      other -> other
-    keysOf :: A.Value -> [A.Key]
-    keysOf = \case
-      A.Object fields -> KM.keys fields
-      _ -> []
-    unanswered :: Text -> [Text]
-    unanswered label = [label <> ": Enter the age in whole years, from 0 to 120.", label <> ": Choose the gender."]
-    unaged :: Text -> Maybe Text -> PicnicPerson
-    unaged given family = PicnicPerson {firstName = given, lastName = family, age = Nothing, gender = Nothing}
-    oldTrip =
-      trip
-        { leaderFirstName = "Ananya Rani",
-          leaderLastName = Just "Das",
-          emergencyContact = Nothing,
-          -- Saved before end dates existed: a one-day trip.
-          endDate = Nothing,
-          challans = trip.challans {unpaidAmount = Just 0},
-          vehicle = trip.vehicle {ownerFirstName = "Purbanchal", ownerLastName = Nothing},
-          driver = driverNamed "Ravi" Nothing,
-          passengers = [unaged "Ananya Rani" (Just "Das"), unaged "Bina" Nothing],
-          handyman = Just (unaged "Helper" Nothing)
-        }
-    -- As stored before names were split: written out, so it cannot follow the types as they change.
-    oldShape =
-      A.object
-        [ "leaderName" A..= ("Ananya Rani Das" :: Text),
-          "travelDate" A..= winterDay,
-          "departureTime" A..= ("08:00" :: Text),
-          "returnTime" A..= ("15:00" :: Text),
-          "startPoint" A..= ("Start" :: Text),
-          "destinationDistrict" A..= ("Kamrup" :: Text),
-          "spot" A..= ("Spot" :: Text),
-          "routeOut" A..= ("Guwahati - Boko - Chandubi" :: Text),
-          "routeBack" A..= ("Chandubi - Boko - Guwahati" :: Text),
-          "driveMinutes" A..= (40 :: Int),
-          "vehicle"
-            A..= A.object
-              [ "registrationNo" A..= ("AS01AB1234" :: Text),
-                "category" A..= ("SUV_VAN" :: Text),
-                "usage" A..= ("PRIVATE_USE" :: Text),
-                "seatingCapacity" A..= (7 :: Int),
-                "ownerName" A..= ("Purbanchal" :: Text),
-                "ownerMobileNumber" A..= ("9000000001" :: Text),
-                "fitnessRequired" A..= False,
-                "permitRequired" A..= False,
-                "speedLimiterRequired" A..= False
-              ],
-          "challans" A..= A.object ["onRecord" A..= (0 :: Int), "unpaid" A..= (0 :: Int), "unpaidAmount" A..= (0 :: Int)],
-          "driver"
-            A..= A.object
-              [ "name" A..= ("Ravi" :: Text),
-                "mobileNumber" A..= ("9000000002" :: Text),
-                "licenceNo" A..= ("AS0120200001234" :: Text),
-                "licenceClass" A..= ("LMV" :: Text),
-                "licenceClassCovers" A..= True,
-                "suspended" A..= False,
-                "recentConviction" A..= False,
-                "medicallyFit" A..= True,
-                "knowsRoute" A..= True
-              ],
-          "handymanName" A..= ("Helper" :: Text),
-          "passengerNames" A..= (["Ananya Rani Das", "Bina"] :: [Text]),
-          "startLocation" A..= A.Null,
-          "spotLocation" A..= A.Null
-        ]
+      A.decode "{\"firstName\":\"Ananya\"}" `shouldBe` Just (PicnicPerson "Ananya" Nothing Nothing Nothing)
+      let written = case A.toJSON trip of
+            A.Object fields -> fields
+            _ -> KM.empty
+      map (`KM.lookup` written) ["leaderAge", "leaderGender", "adults", "children", "passengers"]
+        `shouldBe` [Just (A.Number 35), Just (A.String "FEMALE"), Just (A.Number 3), Just (A.Number 0), Nothing]
