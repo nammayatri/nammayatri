@@ -6,6 +6,7 @@ module SharedLogic.FareBreakupInfo
     setFareBreakupInfoFromFareBreakups,
     addFareBreakupInfoItems,
     upsertFareBreakupInfo,
+    createFareBreakupInfoRow,
     tipFareBreakupTitle,
   )
 where
