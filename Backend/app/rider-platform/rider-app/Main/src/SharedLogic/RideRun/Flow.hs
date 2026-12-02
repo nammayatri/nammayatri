@@ -19,6 +19,7 @@ module SharedLogic.RideRun.Flow
   ( attachPassengers,
     listPassengers,
     passengerLeave,
+    confirmPickup,
     onRunStarted,
     onRunCompleted,
     onRunCancelled,
@@ -249,6 +250,19 @@ passengerLeave booking source = do
       unless (null points) $ do
         merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
         void $ CallBPPInternal.rideRunSkipStops merchant.driverOfferApiKey merchant.driverOfferBaseUrl bppRideId.getId (CallBPPInternal.RideRunSkipStopsReq points)
+
+-- | The driver confirmed a pickup (at the run's start or when departing a stop). Ticked passengers go on board now
+-- instead of waiting for the start/depart rule to guess it; unticked ones did not show up and leave the run as
+-- cancelled by the driver, which also skips their now-unused stops (or cancels the run if nobody is left). The app
+-- sends this before the start/depart call, so the automatic boarding on start/depart only catches anyone not listed.
+confirmPickup :: Id DRide.BPPRide -> [Text] -> [Text] -> Flow ()
+confirmPickup bppRideId boardedIds noShowIds = do
+  run <- loadRun bppRideId >>= fromMaybeM (InvalidRequest $ "Ride " <> bppRideId.getId <> " is not a ride run")
+  let waiting ids = filter (\m -> m.booking.id.getId `elem` ids && m.ride.status == DRide.NEW) (activePassengers run)
+  forM_ (waiting boardedIds) $ \m -> safely "confirm board" (markBoarded m)
+  forM_ (waiting noShowIds) $ \m -> do
+    logInfo $ "Ride run " <> bppRideId.getId <> ": passenger " <> m.booking.riderId.getId <> " did not show up"
+    safely "no show" (passengerLeave m.booking DBCR.ByDriver)
 
 -- | A real Beckn cancel on the anchor: the BPP cancels the run, and its on_cancel comes back to the anchor.
 cancelRun :: Run -> Flow ()

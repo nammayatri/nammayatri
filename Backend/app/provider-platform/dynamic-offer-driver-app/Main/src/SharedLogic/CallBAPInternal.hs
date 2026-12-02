@@ -189,6 +189,43 @@ getRideRunPassengers apiKey internalUrl bppRideId = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunPassengersClient bppRideId (Just apiKey)) "GetRideRunPassengers" rideRunPassengersApi
 
+-- | The driver confirmed who got in at a pickup of a ride run (see the rider app's RideRunInternal confirmPickup).
+data ConfirmRunPickupReq = ConfirmRunPickupReq
+  { boardedBookingIds :: [Text],
+    noShowBookingIds :: [Text]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+type ConfirmRunPickupAPI =
+  "internal"
+    :> "rideRun"
+    :> Capture "bppRideId" Text
+    :> "confirmPickup"
+    :> Header "token" Text
+    :> ReqBody '[JSON] ConfirmRunPickupReq
+    :> Post '[JSON] APISuccess
+
+confirmRunPickupClient :: Text -> Maybe Text -> ConfirmRunPickupReq -> EulerClient APISuccess
+confirmRunPickupClient = client (Proxy @ConfirmRunPickupAPI)
+
+confirmRunPickupApi :: Proxy ConfirmRunPickupAPI
+confirmRunPickupApi = Proxy
+
+confirmRunPickup ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  ConfirmRunPickupReq ->
+  m APISuccess
+confirmRunPickup apiKey internalUrl bppRideId req = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (confirmRunPickupClient bppRideId (Just apiKey) req) "ConfirmRunPickup" confirmRunPickupApi
+
 data SharedRunPassenger = SharedRunPassenger
   { ticketBookingId :: Text,
     firstName :: Text,

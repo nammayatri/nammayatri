@@ -40,6 +40,12 @@ types:
     dropLon: Double
     dropAddress: "!Text"
 
+  # The driver confirms who got in at a pickup (start of the run, or departing a stop). Ticked passengers are on board;
+  # unticked ones did not show up and are cancelled (by the driver). Sent before the start/depart call itself.
+  ConfirmRunPickupReq:
+    boardedBookingIds: "[!Text]"
+    noShowBookingIds: "[!Text]"
+
 apis:
   - POST:
       endpoint: /rideRun/{anchorBookingId}/attachPassengers
@@ -68,5 +74,16 @@ apis:
         token: Text
       params:
         bookingId: Id Booking
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /rideRun/{bppRideId}/confirmPickup
+      auth: NoAuth
+      headers:
+        token: Text
+      params:
+        bppRideId: Text
+      request:
+        type: ConfirmRunPickupReq
       response:
         type: APISuccess

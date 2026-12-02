@@ -2,6 +2,7 @@ module Domain.Action.UI.RideRunInternal
   ( postRideRunAttachPassengers,
     getRideRunPassengers,
     postRideRunPassengerLeave,
+    postRideRunConfirmPickup,
   )
 where
 
@@ -39,4 +40,11 @@ postRideRunPassengerLeave bookingId mbToken = do
   checkToken mbToken
   booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
   RideRun.passengerLeave booking DBCR.ByUser
+  pure APISuccess.Success
+
+-- | The driver confirmed who got in at a pickup: ticked passengers are on board, unticked ones are no-shows and cancelled.
+postRideRunConfirmPickup :: Text -> Maybe Text -> API.ConfirmRunPickupReq -> Environment.Flow APISuccess.APISuccess
+postRideRunConfirmPickup bppRideId mbToken req = do
+  checkToken mbToken
+  RideRun.confirmPickup (Id bppRideId) req.boardedBookingIds req.noShowBookingIds
   pure APISuccess.Success

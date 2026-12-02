@@ -52,27 +52,47 @@ type API =
                          )
                   )
            )
-             :<|> ( "rideRun"
-                      :> ( "passenger"
-                             :> ( Capture
-                                    "bookingId"
-                                    (Kernel.Types.Id.Id Domain.Types.Booking.Booking)
-                                    :> ( "leave"
-                                           :> ( Header
-                                                  "token"
-                                                  Kernel.Prelude.Text
-                                                  :> Post
-                                                       ('[JSON])
-                                                       Kernel.Types.APISuccess.APISuccess
-                                              )
-                                       )
-                                )
-                         )
+             :<|> ( ( "rideRun"
+                        :> ( "passenger"
+                               :> ( Capture
+                                      "bookingId"
+                                      (Kernel.Types.Id.Id Domain.Types.Booking.Booking)
+                                      :> ( "leave"
+                                             :> ( Header
+                                                    "token"
+                                                    Kernel.Prelude.Text
+                                                    :> Post
+                                                         ('[JSON])
+                                                         Kernel.Types.APISuccess.APISuccess
+                                                )
+                                         )
+                                  )
+                           )
+                    )
+                      :<|> ( "rideRun"
+                               :> ( Capture
+                                      "bppRideId"
+                                      Kernel.Prelude.Text
+                                      :> ( "confirmPickup"
+                                             :> ( Header
+                                                    "token"
+                                                    Kernel.Prelude.Text
+                                                    :> ( ReqBody
+                                                           ('[JSON])
+                                                           API.Types.UI.RideRunInternal.ConfirmRunPickupReq
+                                                           :> Post
+                                                                ('[JSON])
+                                                                Kernel.Types.APISuccess.APISuccess
+                                                       )
+                                                )
+                                         )
+                                  )
+                           )
                   )
          )
 
 handler :: Environment.FlowServer API
-handler = postRideRunAttachPassengers :<|> getRideRunPassengers :<|> postRideRunPassengerLeave
+handler = postRideRunAttachPassengers :<|> getRideRunPassengers :<|> postRideRunPassengerLeave :<|> postRideRunConfirmPickup
 
 postRideRunAttachPassengers :: Kernel.Types.Id.Id Domain.Types.Booking.Booking -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (API.Types.UI.RideRunInternal.AttachRunPassengersReq -> Environment.FlowHandler API.Types.UI.RideRunInternal.AttachRunPassengersRes))
 postRideRunAttachPassengers a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.RideRunInternal.postRideRunAttachPassengers a3 a2 a1
@@ -82,3 +102,6 @@ getRideRunPassengers a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdA
 
 postRideRunPassengerLeave :: Kernel.Types.Id.Id Domain.Types.Booking.Booking -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
 postRideRunPassengerLeave a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.RideRunInternal.postRideRunPassengerLeave a2 a1
+
+postRideRunConfirmPickup :: Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (API.Types.UI.RideRunInternal.ConfirmRunPickupReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))
+postRideRunConfirmPickup a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.RideRunInternal.postRideRunConfirmPickup a3 a2 a1

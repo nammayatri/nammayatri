@@ -22,6 +22,10 @@ data AttachRunPassengersRes = AttachRunPassengersRes {bookingIds :: [Kernel.Prel
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ConfirmRunPickupReq = ConfirmRunPickupReq {boardedBookingIds :: [Kernel.Prelude.Text], noShowBookingIds :: [Kernel.Prelude.Text]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data RideRunPassenger = RideRunPassenger
   { bookingId :: Kernel.Prelude.Text,
     bookingStatus :: Domain.Types.BookingStatus.BookingStatus,

@@ -34,6 +34,7 @@ module Domain.Action.UI.Ride.Common
     getRentalStops,
     getCurrentRentalStops,
     withRideStopsLock,
+    confirmRideRunPickup,
     waitForRideStopsLock,
     getRentalStopsVersion,
     setRentalStopsVersion,
@@ -46,7 +47,7 @@ import qualified BecknV2.OnDemand.FareBreakup.Core as Fields
 import BecknV2.OnDemand.FareBreakup.SubItems (FareUIComponent (..), FareUIComponentType (..), FareUISection (..), FareUISubItem (..), computeFareBreakupLines)
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
-import Control.Monad (forM, mfilter, unless)
+import Control.Monad (forM, mfilter, unless, when)
 import Data.Aeson (FromJSON, ToJSON)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Types as A
@@ -89,6 +90,7 @@ import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.OnUpdate (RentalStop (..))
 import qualified Domain.Types.ParcelType as DParcel
 import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
+import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.Rating as DRating
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as RD
@@ -108,6 +110,7 @@ import Kernel.Prelude (MonadMask, asks, finally, readMaybe, roundToIntegral, saf
 import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Storage.InMem as IM
+import Kernel.Types.APISuccess (APISuccess (..))
 import Kernel.Types.CacheFlow (CacheFlow)
 import Kernel.Types.Common (BaseUrl, Centesimal, Distance, EncFlow, EsqDBFlow, HighPrecMeters, Meters, Minutes, MonadFlow, Months, Seconds, convertHighPrecMetersToDistance, convertMetersToDistance)
 import Kernel.Types.Confidence (Confidence)
@@ -1086,6 +1089,18 @@ fetchRideRunPassengers rideId = do
     Left err -> do
       logError $ "Ride run passengers failed for ride " <> rideId.getId <> ": " <> T.pack (show err)
       pure []
+
+-- | The driver confirmed who got in at a pickup of a ride run: forwarded to the BAP, which boards the ticked passengers
+-- and cancels the no-shows. The app sends it before the start / depart-stop call.
+confirmRideRunPickup :: Id DPerson.Person -> Id DRide.Ride -> CallBAPInternal.ConfirmRunPickupReq -> Flow APISuccess
+confirmRideRunPickup driverId rideId req = do
+  ride <- QRide.findById rideId >>= fromMaybeM (InvalidRequest $ "Ride not found: " <> rideId.getId)
+  when (ride.driverId /= driverId) $ throwError (InvalidRequest "This ride belongs to another driver")
+  when (ride.status `notElem` [DRide.NEW, DRide.INPROGRESS]) $
+    throwError $ InvalidRequest ("Pickups can only be confirmed on an active ride: " <> T.pack (show ride.status))
+  bap <- asks (.appBackendBapInternal)
+  _ <- CallBAPInternal.confirmRunPickup bap.apiKey bap.url rideId.getId req
+  pure Success
 
 -- calculateLocations moved from UI.Ride
 makeStop :: [DSI.StopInformation] -> DLoc.Location -> Stop
