@@ -73,6 +73,7 @@ data MessageKey
   | WHATSAPP_FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS
   | WHATSAPP_FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS_PARTIAL
   | SEND_WHATSAPP_OTP
+  | SEND_DASHBOARD_LOGIN_OTP
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Bounded, Enum)
 
 type MerchantMessage = MerchantMessageD 'Safe

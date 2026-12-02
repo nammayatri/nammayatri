@@ -32,7 +32,7 @@ import qualified Domain.Types.ServerName as DTServer
 import qualified Domain.Types.Transaction as DT
 import qualified EulerHS.Language as L
 import Kernel.Beam.Functions as B
-import Kernel.External.Encryption (decrypt, encrypt, getDbHash)
+import Kernel.External.Encryption (DbHash, decrypt, encrypt, getDbHash)
 import qualified Kernel.External.Encryption as Fields
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -74,6 +74,19 @@ data LoginReq = LoginReq
     otp :: Maybe Text
   }
   deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
+
+data VerifyMobileOtpReq = VerifyMobileOtpReq
+  { requestId :: Text,
+    otp :: Text
+  }
+  deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
+
+-- otpHash, not plaintext: unlike Pending2FASetupData, nothing else stands between a leaked tokenNo and a session.
+data PendingMobileOtpLogin = PendingMobileOtpLogin
+  { personId :: Id DP.Person,
+    otpHash :: DbHash
+  }
+  deriving (Show, Generic, FromJSON, ToJSON)
 
 data Initiate2FASetupReq = Initiate2FASetupReq
   { email :: Maybe Text,
@@ -129,7 +142,10 @@ data LoginRes = LoginRes
     firstName :: Maybe Text,
     lastName :: Maybe Text,
     entityName :: Maybe Text,
-    entityShortIds :: [ShortId Entity.Entity]
+    entityShortIds :: [ShortId Entity.Entity],
+    -- | authToken is empty until verifyMobileOtp succeeds; False/Nothing elsewhere.
+    otpVerificationRequired :: Bool,
+    otpRequestId :: Maybe Text
   }
   deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
 
@@ -177,49 +193,134 @@ data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET | BOAT_FLEET
 login ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
+    MonadFlow m,
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["loginRateLimitOptions" ::: APIRateLimitOptions],
     HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int],
     HasFlowEnv m r '["is2faMandatory" ::: Bool],
     HasFlowEnv m r '["twoFaEnforcementDeadline" ::: Maybe UTCTime],
     HasFlowEnv m r '["totpStepSize" ::: Maybe Int],
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
+    HasFlowEnv m r '["mobileOtpLoginTTLInSecs" ::: Maybe Int],
     EncFlow m r
   ) =>
   LoginReq ->
   m LoginRes
 login rawReq = do
   let LoginReq {..} = sanitizeLoginReq rawReq
-  person <-
-    case (mobileNumber, mobileCountryCode, tokenNo, email, password) of
-      -- tokenNo branch keeps the error generic so callers can't tell
-      -- "phone not registered" from "wrong token".
-      (Just mob, Just cc, Just tkn, _, _) -> do
-        rateLimitOpts <- asks (.loginRateLimitOptions)
-        checkSlidingWindowLimitWithOptions (makeMobileHitsCountKey cc mob) rateLimitOpts
-        tokenDbHash <- getDbHash tkn
-        mbPerson <- QP.findByMobileNumber mob cc
-        case mbPerson of
-          -- Defense in depth: require DASHBOARD_USER tier so a mistakenly-set
-          -- tokenNo on any admin never becomes a login credential.
-          Just p
-            | (p.tokenNo <&> (.hash)) == Just tokenDbHash,
-              p.dashboardAccessType == Just DRole.DASHBOARD_USER ->
-              pure p
-          _ -> throwError (InvalidRequest "Invalid mobile number or token")
-      (_, _, _, Just em, Just pwd) -> do
-        loginRateLimitOptions <- asks (.loginRateLimitOptions)
-        checkSlidingWindowLimitWithOptions (DP.makeEmailHitsCountKey (Just em)) loginRateLimitOptions
-        p <- QP.findByEmailAndPassword em pwd >>= fromMaybeM (PersonDoesNotExist em)
-        Auth.checkForcedPasswordChange p
-        Auth.checkPasswordExpiry p
-        pure p
-      _ ->
-        throwError $
-          InvalidRequest "Provide email+password, or mobileNumber+mobileCountryCode+tokenNo"
-  merchantAccessList <- B.runInReplica $ QAccess.findAllMerchantAccessByPersonId person.id
-  (merchant', city') <- case merchantAccessList of
+  case (mobileNumber, mobileCountryCode, tokenNo, email, password) of
+    -- tokenNo branch keeps the error generic so callers can't tell
+    -- "phone not registered" from "wrong token".
+    (Just mob, Just cc, Just tkn, _, _) -> do
+      rateLimitOpts <- asks (.loginRateLimitOptions)
+      checkSlidingWindowLimitWithOptions (makeMobileHitsCountKey cc mob) rateLimitOpts
+      tokenDbHash <- getDbHash tkn
+      mbPerson <- QP.findByMobileNumber mob cc
+      person <- case mbPerson of
+        -- Defense in depth: require DASHBOARD_USER tier so a mistakenly-set
+        -- tokenNo on any admin never becomes a login credential.
+        Just p
+          | (p.tokenNo <&> (.hash)) == Just tokenDbHash,
+            p.dashboardAccessType == Just DRole.DASHBOARD_USER ->
+            pure p
+        _ -> throwError (InvalidRequest "Invalid mobile number or token")
+      twoFaRequired <- is2FARequired person
+      -- 2FA required means authenticator-only, no SMS branch at all: enroll and use the TOTP code.
+      if twoFaRequired
+        then finishLogin person otp
+        else initiateMobileOtpLogin person
+    (_, _, _, Just em, Just pwd) -> do
+      loginRateLimitOptions <- asks (.loginRateLimitOptions)
+      checkSlidingWindowLimitWithOptions (DP.makeEmailHitsCountKey (Just em)) loginRateLimitOptions
+      p <- QP.findByEmailAndPassword em pwd >>= fromMaybeM (PersonDoesNotExist em)
+      Auth.checkForcedPasswordChange p
+      Auth.checkPasswordExpiry p
+      finishLogin p otp
+    _ ->
+      throwError $
+        InvalidRequest "Provide email+password, or mobileNumber+mobileCountryCode+tokenNo"
+
+-- | Verifies the OTP 'login' sent, then runs the same 'finishLogin' tail as any other path.
+verifyMobileOtpLogin ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    MonadFlow m,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    HasFlowEnv m r '["is2faMandatory" ::: Bool],
+    HasFlowEnv m r '["twoFaEnforcementDeadline" ::: Maybe UTCTime],
+    HasFlowEnv m r '["totpStepSize" ::: Maybe Int],
+    HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
+    HasFlowEnv m r '["mobileOtpLoginMaxVerifyAttempts" ::: Maybe Int],
+    HasFlowEnv m r '["mobileOtpLoginVerifyFailureWindowInSecs" ::: Maybe Int],
+    HasFlowEnv m r '["mobileOtpLoginVerifyLockoutInSecs" ::: Maybe Int],
+    EncFlow m r
+  ) =>
+  VerifyMobileOtpReq ->
+  m LoginRes
+verifyMobileOtpLogin req = do
+  let pendingKey = makeMobileOtpLoginKey req.requestId
+  pendingData <- Redis.get @PendingMobileOtpLogin pendingKey >>= fromMaybeM (InvalidRequest "OTP request expired or not found")
+  maxAttempts <- fromMaybe mobileOtpVerifyMaxFailures <$> asks (.mobileOtpLoginMaxVerifyAttempts)
+  failureWindowSecs <- fromMaybe mobileOtpVerifyFailureWindowSecs <$> asks (.mobileOtpLoginVerifyFailureWindowInSecs)
+  lockoutSecs <- fromMaybe mobileOtpVerifyLockoutSecs <$> asks (.mobileOtpLoginVerifyLockoutInSecs)
+  let failKey = makeMobileOtpVerifyFailKey pendingData.personId
+      lockKey = makeMobileOtpVerifyLockKey pendingData.personId
+  locked <- Redis.get @Bool lockKey
+  when (locked == Just True) $
+    throwError (InvalidRequest "Too many failed attempts. Try again in a few minutes.")
+  -- Claim an attempt slot atomically before comparing, so a burst of concurrent guesses (right or wrong) can't exceed the budget.
+  attemptNo <- Redis.incr failKey
+  when (attemptNo == 1) $ Redis.expire failKey failureWindowSecs
+  when (attemptNo > fromIntegral maxAttempts) $ do
+    Redis.setExp lockKey True lockoutSecs
+    Redis.del failKey
+    Redis.del pendingKey
+    throwError (InvalidRequest "Too many failed attempts. Try again in a few minutes.")
+  otpHash <- getDbHash req.otp
+  unless (otpHash == pendingData.otpHash) $
+    throwError (InvalidRequest "Invalid OTP")
+  -- A correct guess alone can't complete login twice: claim completion atomically before finishLogin runs.
+  claimed <- Redis.setNxExpire (makeMobileOtpCompleteClaimKey req.requestId) mobileOtpCompleteClaimTTLSecs True
+  unless claimed $ throwError (InvalidRequest "This OTP is already being verified")
+  Redis.del failKey
+  person <- QP.findById pendingData.personId >>= fromMaybeM (PersonNotFound pendingData.personId.getId)
+  -- No TOTP here: 'login' only reaches this flow for a person without enforced 2FA already.
+  loginRes <- finishLogin person Nothing
+  if not (T.null loginRes.authToken)
+    then Redis.del pendingKey
+    else Redis.del (makeMobileOtpCompleteClaimKey req.requestId) -- release so a transient failure can retry without a new SMS
+  pure loginRes
+
+-- | Shared tail of every successful-credential login path.
+finishLogin ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    MonadFlow m,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    HasFlowEnv m r '["is2faMandatory" ::: Bool],
+    HasFlowEnv m r '["twoFaEnforcementDeadline" ::: Maybe UTCTime],
+    HasFlowEnv m r '["totpStepSize" ::: Maybe Int],
+    HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
+    EncFlow m r
+  ) =>
+  DP.Person ->
+  Maybe Text ->
+  m LoginRes
+finishLogin person otp = do
+  (merchant', city') <- resolveMerchantAndCity person.id
+  loginRes <- generateLoginRes person merchant' otp city'
+  when (not $ T.null loginRes.authToken) $ do
+    buildAndCreateAuthTransaction DT.DashboardUserLogin person merchant'
+  pure loginRes
+
+-- | A person's merchant comes from their merchant_access grants, not person.merchantId (home
+-- merchant is Maybe and can be unset, e.g. for migrated rows) -- shared so every login path agrees.
+resolveMerchantAndCity :: BeamFlow m r => Id DP.Person -> m (DMerchant.Merchant, City.City)
+resolveMerchantAndCity personId = do
+  merchantAccessList <- B.runInReplica $ QAccess.findAllMerchantAccessByPersonId personId
+  case merchantAccessList of
     [] -> throwError (InvalidRequest "No access to any merchant")
     merchantAccessList' -> do
       let sortedMerchantAccessList = sortOn DAccess.merchantShortId merchantAccessList'
@@ -235,10 +336,88 @@ login rawReq = do
               defaultCityPresent = elem merchant.defaultOperatingCity merchantWithCityList
               city' = if defaultCityPresent then merchant.defaultOperatingCity else head merchantWithCityList
           pure (merchant, city')
-  loginRes <- generateLoginRes person merchant' otp city'
-  when (not $ T.null loginRes.authToken) $ do
-    buildAndCreateAuthTransaction DT.DashboardUserLogin person merchant'
-  pure loginRes
+
+-- | Sends the login OTP and returns a pending LoginRes; no token issued yet.
+initiateMobileOtpLogin ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    MonadFlow m,
+    HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["mobileOtpLoginTTLInSecs" ::: Maybe Int],
+    EncFlow m r
+  ) =>
+  DP.Person ->
+  m LoginRes
+initiateMobileOtpLogin person = do
+  locked <- Redis.get @Bool (makeMobileOtpVerifyLockKey person.id)
+  when (locked == Just True) $
+    throwError (InvalidRequest "Too many failed attempts. Try again in a few minutes.")
+  (merchant, city) <- resolveMerchantAndCity person.id
+  mobile <- decrypt person.mobileNumber
+  let sendSMSReq =
+        InternalClient.SendSMSReq
+          { phoneNumber = person.mobileCountryCode <> mobile,
+            messageKey = "SEND_DASHBOARD_LOGIN_OTP",
+            templateVars = mempty,
+            isOtp = Just True
+          }
+      -- Same BAP-vs-BPP routing as the email OTP in initiate2FASetup: `_PARTNER` is the driver-app's own suffix.
+      callInternalSendSMS =
+        if "_PARTNER" `T.isSuffixOf` getShortId merchant.shortId
+          then InternalClient.callBPPInternalSendSMS
+          else InternalClient.callBAPInternalSendSMS
+  smsRes <- callInternalSendSMS (getShortId merchant.shortId) city sendSMSReq
+  otpCode <- smsRes.otp & fromMaybeM (InternalError "OTP not returned from internal SMS service")
+  otpHash <- getDbHash otpCode
+  reqId <- generateGUID
+  envOtpTTL <- asks (.mobileOtpLoginTTLInSecs)
+  let otpTTL = fromMaybe 300 envOtpTTL
+  Redis.setExp (makeMobileOtpLoginKey reqId) (PendingMobileOtpLogin {personId = person.id, otpHash}) otpTTL
+  logInfo $ "Dashboard mobile-OTP login sent for person: " <> person.id.getId
+  pure
+    LoginRes
+      { authToken = "",
+        is2faMandatory = False,
+        is2faEnabled = person.is2faEnabled,
+        message = "OTP sent to registered mobile number",
+        city = city,
+        merchantId = merchant.shortId,
+        enforcementDeadline = Nothing,
+        role = Nothing,
+        firstName = Nothing,
+        lastName = Nothing,
+        entityName = Nothing,
+        entityShortIds = [],
+        otpVerificationRequired = True,
+        otpRequestId = Just reqId
+      }
+
+makeMobileOtpLoginKey :: Text -> Text
+makeMobileOtpLoginKey requestId = "Dashboard:MobileOtpLogin:Pending:" <> requestId
+
+-- Defaults when the dhall config below is unset. Keyed by person, not requestId -- otherwise a fresh OTP send resets the attacker's guess budget for free.
+mobileOtpVerifyMaxFailures :: Int
+mobileOtpVerifyMaxFailures = 5
+
+mobileOtpVerifyFailureWindowSecs :: Int
+mobileOtpVerifyFailureWindowSecs = 300
+
+mobileOtpVerifyLockoutSecs :: Int
+mobileOtpVerifyLockoutSecs = 900
+
+makeMobileOtpVerifyFailKey :: Id DP.Person -> Text
+makeMobileOtpVerifyFailKey personId = "Dashboard:MobileOtpLogin:Verify:Fail:" <> personId.getId
+
+makeMobileOtpVerifyLockKey :: Id DP.Person -> Text
+makeMobileOtpVerifyLockKey personId = "Dashboard:MobileOtpLogin:Verify:Lock:" <> personId.getId
+
+-- Bounds how long a completion claim can block a retry if finishLogin hard-throws; not a security knob, so hardcoded.
+mobileOtpCompleteClaimTTLSecs :: Int
+mobileOtpCompleteClaimTTLSecs = 60
+
+makeMobileOtpCompleteClaimKey :: Text -> Text
+makeMobileOtpCompleteClaimKey requestId = "Dashboard:MobileOtpLogin:Complete:" <> requestId
 
 makeMobileHitsCountKey :: Text -> Text -> Text
 makeMobileHitsCountKey cc mobile = "MobileTokenLogin:" <> cc <> ":" <> mobile <> ":hitsCount"
@@ -336,7 +515,9 @@ generateLoginRes person merchant otp city = do
         firstName = Just person.firstName,
         lastName = Just person.lastName,
         entityName = listToMaybe personEntities <&> (.entityName),
-        entityShortIds = personEntities <&> (.entityShortId)
+        entityShortIds = personEntities <&> (.entityShortId),
+        otpVerificationRequired = False,
+        otpRequestId = Nothing
       }
 
 generateLoginResWithoutOtp ::
@@ -370,7 +551,9 @@ generateLoginResWithoutOtp person merchant city = do
         firstName = Just person.firstName,
         lastName = Just person.lastName,
         entityName = listToMaybe personEntities <&> (.entityName),
-        entityShortIds = personEntities <&> (.entityShortId)
+        entityShortIds = personEntities <&> (.entityShortId),
+        otpVerificationRequired = False,
+        otpRequestId = Nothing
       }
 
 -- Best-effort: a missing Role or Entity does not fail the login.

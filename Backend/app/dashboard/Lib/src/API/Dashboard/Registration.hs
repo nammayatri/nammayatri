@@ -25,8 +25,12 @@ import Tools.Auth.DashboardLoginFlow (DashboardLoginFlow, withDashboardDbFlowHan
 type API =
   "user"
     :> ( "login"
-           :> ReqBody '[JSON] DReg.LoginReq
-           :> Post '[JSON] DReg.LoginRes
+           :> ( ReqBody '[JSON] DReg.LoginReq
+                  :> Post '[JSON] DReg.LoginRes
+                  :<|> "verifyMobileOtp"
+                    :> ReqBody '[JSON] DReg.VerifyMobileOtpReq
+                    :> Post '[JSON] DReg.LoginRes
+              )
            :<|> "logout"
              :> DashboardAuth 'DASHBOARD_USER
              :> Post '[JSON] DReg.LogoutRes
@@ -66,7 +70,7 @@ type API =
 
 handler :: DashboardLoginFlow r => FlowServerR r API
 handler =
-  login
+  (login :<|> verifyMobileOtp)
     :<|> logout
     :<|> logoutAllMerchants
     :<|> initiate2FASetup
@@ -80,6 +84,9 @@ handler =
 
 login :: DashboardLoginFlow r => DReg.LoginReq -> FlowHandlerR r DReg.LoginRes
 login = withDashboardDbFlowHandlerAPI . DReg.login
+
+verifyMobileOtp :: DashboardLoginFlow r => DReg.VerifyMobileOtpReq -> FlowHandlerR r DReg.LoginRes
+verifyMobileOtp = withDashboardDbFlowHandlerAPI . DReg.verifyMobileOtpLogin
 
 logout :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DReg.LogoutRes
 logout = withDashboardDbFlowHandlerAPI . DReg.logout

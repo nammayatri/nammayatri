@@ -179,6 +179,10 @@ data AppCfg = AppCfg
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    mobileOtpLoginTTLInSecs :: Maybe Int,
+    mobileOtpLoginMaxVerifyAttempts :: Maybe Int,
+    mobileOtpLoginVerifyFailureWindowInSecs :: Maybe Int,
+    mobileOtpLoginVerifyLockoutInSecs :: Maybe Int,
     -- Opt-in second connection to atlas_dashboard. Absent = this server never
     -- enters runInDashboardDb and behaves exactly as before.
     esqDashboardDBCfg :: Maybe EsqDBConfig,
@@ -324,6 +328,10 @@ data AppEnv = AppEnv
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    mobileOtpLoginTTLInSecs :: Maybe Int,
+    mobileOtpLoginMaxVerifyAttempts :: Maybe Int,
+    mobileOtpLoginVerifyFailureWindowInSecs :: Maybe Int,
+    mobileOtpLoginVerifyLockoutInSecs :: Maybe Int,
     storeRidesTimeLimit :: Int,
     signingKey :: PrivateKey,
     signatureExpiry :: Seconds,
