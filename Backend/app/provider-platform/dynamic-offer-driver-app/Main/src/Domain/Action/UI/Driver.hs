@@ -3656,7 +3656,7 @@ buildBookingAPIEntityFromBooking mbLanguage mbDriverLocation booking@DRB.Booking
           luggageChargeItem = mfilter (> 0) fareParams.luggageCharge >>= \luggageCharge -> mkBreakupItem currency luggageChargeCaption (show luggageCharge)
           fareDetails = catMaybes (filter (\item -> fmap (.title) item /= Just luggageChargeCaption) farePolicyBreakups) <> maybeToList luggageChargeItem
       tierName <- RideCommon.translatedTierName mbLanguage booking
-      return $ Just $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFareNet = Just (netTotalTaxInclusive (if fromMaybe False fareParams.isVatTaxType then Tax.VAT else Tax.GST) (Just (fromMaybe 0 commission + fromMaybe 0 cancellationDuesCommission)) paymentCharge mbBearer (sum (map (fromMaybe 0) ([fareParams.govtCharges, fareParams.tollFareTax, fareParams.cancellationDuesTax] <> if SL.edcCollectsParking fareParams.fareSettlementType then [] else [fareParams.parkingChargeTax, fareParams.airportEntryFeeTax]))) (estimatedFare - (if mbBearer == Just DPCB.PAYMENT_CUSTOMER then fromMaybe 0 fareParams.paymentProcessingFee + fromMaybe 0 fareParams.paymentProcessingFeeTax else 0))), ..} fareDetails
+      return $ Just $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFare = roundAmountByCurrency' currency estimatedFare, estimatedFareNet = Just (roundAmountByCurrency' currency (netTotalTaxInclusive (if fromMaybe False fareParams.isVatTaxType then Tax.VAT else Tax.GST) (Just (fromMaybe 0 commission + fromMaybe 0 cancellationDuesCommission)) paymentCharge mbBearer (sum (map (fromMaybe 0) ([fareParams.govtCharges, fareParams.tollFareTax, fareParams.cancellationDuesTax] <> if SL.edcCollectsParking fareParams.fareSettlementType then [] else [fareParams.parkingChargeTax, fareParams.airportEntryFeeTax]))) (estimatedFare - (if mbBearer == Just DPCB.PAYMENT_CUSTOMER then fromMaybe 0 fareParams.paymentProcessingFee + fromMaybe 0 fareParams.paymentProcessingFeeTax else 0)))), fareParams = roundFareParametersForApi fareParams, ..} fareDetails
 
 mkBreakupItem :: Currency -> Text -> Text -> Maybe DOVT.RateCardItem
 mkBreakupItem currency title valueInText = do
@@ -3665,8 +3665,127 @@ mkBreakupItem currency title valueInText = do
     DOVT.RateCardItem
       { title,
         price = priceObject.amountInt,
-        priceWithCurrency = mkPriceAPIEntity priceObject
+        priceWithCurrency = (mkPriceAPIEntity priceObject) {amount = roundAmountByCurrency' currency priceObject.amount}
       }
+
+-- | Rounds every money component of a FareParameters to a whole amount in its own currency,
+-- for API responses sent before the ride happens (the scheduled-booking list / quote estimate).
+-- The unrounded value stays authoritative everywhere else (DB, billing, recompute at end-ride) -
+-- this only rounds the copy embedded in BookingAPIEntity, so estimate display never carries
+-- the raw floating-point precision that the fare computation needs internally.
+roundFareParametersForApi :: FareParameters -> FareParameters
+roundFareParametersForApi fareParams =
+  fareParams
+    { baseFare = roundMoney fareParams.baseFare,
+      driverSelectedFare = roundMoney <$> fareParams.driverSelectedFare,
+      customerExtraFee = roundMoney <$> fareParams.customerExtraFee,
+      negativeFareAdjustment = roundMoney <$> fareParams.negativeFareAdjustment,
+      serviceCharge = roundMoney <$> fareParams.serviceCharge,
+      parkingCharge = roundMoney <$> fareParams.parkingCharge,
+      stopCharges = roundMoney <$> fareParams.stopCharges,
+      govtCharges = roundMoney <$> fareParams.govtCharges,
+      waitingCharge = roundMoney <$> fareParams.waitingCharge,
+      rideExtraTimeFare = roundMoney <$> fareParams.rideExtraTimeFare,
+      nightShiftCharge = roundMoney <$> fareParams.nightShiftCharge,
+      fareParametersDetails = roundFareParametersDetailsForApi fareParams.currency fareParams.fareParametersDetails,
+      tollCharges = roundMoney <$> fareParams.tollCharges,
+      congestionCharge = roundMoney <$> fareParams.congestionCharge,
+      petCharges = roundMoney <$> fareParams.petCharges,
+      driverAllowance = roundMoney <$> fareParams.driverAllowance,
+      airportConvenienceFee = roundMoney <$> fareParams.airportConvenienceFee,
+      businessDiscount = roundMoney <$> fareParams.businessDiscount,
+      personalDiscount = roundMoney <$> fareParams.personalDiscount,
+      priorityCharges = roundMoney <$> fareParams.priorityCharges,
+      congestionChargeViaDp = roundMoney <$> fareParams.congestionChargeViaDp,
+      insuranceCharge = roundMoney <$> fareParams.insuranceCharge,
+      cardCharge = (\cc -> cc {onFare = roundMoney <$> cc.onFare, fixed = roundMoney <$> cc.fixed}) <$> fareParams.cardCharge,
+      luggageCharge = roundMoney <$> fareParams.luggageCharge,
+      returnFeeCharge = roundMoney <$> fareParams.returnFeeCharge,
+      boothCharge = roundMoney <$> fareParams.boothCharge,
+      schedulingCharge = roundMoney <$> fareParams.schedulingCharge,
+      platformFee = roundMoney <$> fareParams.platformFee,
+      sgst = roundMoney <$> fareParams.sgst,
+      cgst = roundMoney <$> fareParams.cgst,
+      tdsAmount = roundMoney <$> fareParams.tdsAmount,
+      paymentProcessingFee = roundMoney <$> fareParams.paymentProcessingFee,
+      paymentProcessingFeeTax = roundMoney <$> fareParams.paymentProcessingFeeTax,
+      discountApplicableRideFareTaxExclusive = roundMoney <$> fareParams.discountApplicableRideFareTaxExclusive,
+      discountApplicableRideFareTax = roundMoney <$> fareParams.discountApplicableRideFareTax,
+      nonDiscountApplicableRideFareTaxExclusive = roundMoney <$> fareParams.nonDiscountApplicableRideFareTaxExclusive,
+      nonDiscountApplicableRideFareTax = roundMoney <$> fareParams.nonDiscountApplicableRideFareTax,
+      tollFareTaxExclusive = roundMoney <$> fareParams.tollFareTaxExclusive,
+      tollFareTax = roundMoney <$> fareParams.tollFareTax,
+      cancellationFeeTaxExclusive = roundMoney <$> fareParams.cancellationFeeTaxExclusive,
+      cancellationTax = roundMoney <$> fareParams.cancellationTax,
+      parkingChargeTaxExclusive = roundMoney <$> fareParams.parkingChargeTaxExclusive,
+      parkingChargeTax = roundMoney <$> fareParams.parkingChargeTax,
+      negotiatedFareDelta = roundMoney <$> fareParams.negotiatedFareDelta,
+      bufferedFare = roundMoney <$> fareParams.bufferedFare,
+      addOnCharges = roundMoney <$> fareParams.addOnCharges,
+      rideTaxCgst = roundMoney <$> fareParams.rideTaxCgst,
+      rideTaxSgst = roundMoney <$> fareParams.rideTaxSgst,
+      rideTaxIgst = roundMoney <$> fareParams.rideTaxIgst,
+      parkingTaxCgst = roundMoney <$> fareParams.parkingTaxCgst,
+      parkingTaxSgst = roundMoney <$> fareParams.parkingTaxSgst,
+      parkingTaxIgst = roundMoney <$> fareParams.parkingTaxIgst,
+      tollTaxCgst = roundMoney <$> fareParams.tollTaxCgst,
+      tollTaxSgst = roundMoney <$> fareParams.tollTaxSgst,
+      tollTaxIgst = roundMoney <$> fareParams.tollTaxIgst,
+      airportEntryFee = roundMoney <$> fareParams.airportEntryFee,
+      airportEntryFeeTax = roundMoney <$> fareParams.airportEntryFeeTax,
+      airportEntryFeeTaxCgst = roundMoney <$> fareParams.airportEntryFeeTaxCgst,
+      airportEntryFeeTaxSgst = roundMoney <$> fareParams.airportEntryFeeTaxSgst,
+      airportEntryFeeTaxIgst = roundMoney <$> fareParams.airportEntryFeeTaxIgst,
+      paymentChargeTaxCgst = roundMoney <$> fareParams.paymentChargeTaxCgst,
+      paymentChargeTaxSgst = roundMoney <$> fareParams.paymentChargeTaxSgst,
+      paymentChargeTaxIgst = roundMoney <$> fareParams.paymentChargeTaxIgst,
+      customerCancellationDues = roundMoney <$> fareParams.customerCancellationDues,
+      cancellationDuesTax = roundMoney <$> fareParams.cancellationDuesTax,
+      cancellationDuesTaxCgst = roundMoney <$> fareParams.cancellationDuesTaxCgst,
+      cancellationDuesTaxSgst = roundMoney <$> fareParams.cancellationDuesTaxSgst,
+      cancellationDuesTaxIgst = roundMoney <$> fareParams.cancellationDuesTaxIgst
+    }
+  where
+    roundMoney = roundAmountByCurrency' fareParams.currency
+
+roundFareParametersDetailsForApi :: Currency -> FareParametersDetails -> FareParametersDetails
+roundFareParametersDetailsForApi currency = \case
+  ProgressiveDetails det ->
+    ProgressiveDetails
+      det{deadKmFare = roundMoney det.deadKmFare,
+          extraKmFare = roundMoney <$> det.extraKmFare,
+          rideDurationFare = roundMoney <$> det.rideDurationFare
+         }
+  SlabDetails det ->
+    SlabDetails
+      det{platformFee = roundMoney <$> det.platformFee,
+          sgst = roundMoney <$> det.sgst,
+          cgst = roundMoney <$> det.cgst
+         }
+  RentalDetails det ->
+    RentalDetails
+      det{timeBasedFare = roundMoney det.timeBasedFare,
+          distBasedFare = roundMoney det.distBasedFare,
+          deadKmFare = roundMoney det.deadKmFare
+         }
+  InterCityDetails det ->
+    InterCityDetails
+      det{timeFare = roundMoney det.timeFare,
+          distanceFare = roundMoney det.distanceFare,
+          pickupCharge = roundMoney det.pickupCharge,
+          extraDistanceFare = roundMoney det.extraDistanceFare,
+          stateEntryPermitCharges = roundMoney <$> det.stateEntryPermitCharges,
+          extraTimeFare = roundMoney det.extraTimeFare
+         }
+  AmbulanceDetails det ->
+    AmbulanceDetails
+      det{platformFee = roundMoney <$> det.platformFee,
+          sgst = roundMoney <$> det.sgst,
+          cgst = roundMoney <$> det.cgst,
+          distBasedFare = roundMoney det.distBasedFare
+         }
+  where
+    roundMoney = roundAmountByCurrency' currency
 
 -- | Keeps the bookings whose group the driver's vehicle can take, given the vehicle's trunk.
 filterBookingsByPassengerLuggage :: Maybe Int -> [DVSTItem.VehicleServiceTier] -> [DRB.Booking] -> Flow [DRB.Booking]
