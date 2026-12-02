@@ -22,6 +22,10 @@ module Domain.Action.UI.Route
     getNavigationRoute,
     divergenceGuidePoints,
     addsDetour,
+    quoteLength,
+    matchWindow,
+    packWindows,
+    maxMatchPoints,
   )
 where
 
@@ -43,6 +47,7 @@ import Kernel.Types.Common (HighPrecMeters (..), Meters (..))
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
+import Kernel.Types.TryException (withTryCatch)
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Error.Throwing
 import Kernel.Utils.Logging
@@ -126,8 +131,8 @@ data NavigationRouteReq = NavigationRouteReq
 -- | Returns this city's OSRM route for the request. On the drop leg it keeps to the route quoted at search
 -- where OSRM's own route would leave it: the plain route is fetched first, and only where the quoted route
 -- runs away from it are guide points added (see 'divergenceGuidePoints'). @followsSearchRoute@ is true only
--- for such a guided route. A guided route that comes out longer than the quote by more than
--- 'guideMaxExtraMeters' (see 'addsDetour') is dropped for the plain one.
+-- for such a guided route. A guided route that comes out longer than the quote (see 'quoteLength') by more
+-- than 'guideMaxExtraMeters' (see 'addsDetour') is dropped for the plain one.
 --
 -- Rate limited per driver as a safety net: the app already asks at most once per reroute, and
 -- reroutes are at least 8 s apart. Calling OSRM, the toll fallback, the guide points' fallback and the
@@ -165,18 +170,20 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
       logDecision "PLAIN" skipReason []
       pure plain
     Right searchRoute -> do
-      let guidePoints = divergenceGuidePoints searchRoute.quotedPoints (routeLine plain)
-          quoteDetails = [("quoteMeters", maybe "-" (show . roundMeters) searchRoute.quotedMeters), ("guidePoints", show (length guidePoints))]
-      if null guidePoints
+      let guidePositions = divergenceGuidePositions searchRoute.quotedPoints (routeLine plain)
+          quoteDetails = [("quoteMeters", show (roundMeters searchRoute.quotedMeters)), ("guidePoints", show (length guidePositions))]
+      if null guidePositions
         then do
           logDecision "PLAIN" "follows_quote" quoteDetails
           pure plain
         else do
-          guided <- fetchRoute guidePoints
-          let guidedDetails = quoteDetails <> [("guidedMeters", routeMeters guided)]
+          viaPoints <- hintedGuidePoints (req.rideId <|> Just personId.getId) merchantOpCityId.getId osrmCfg searchRoute.quotedPoints guidePositions
+          guided <- fetchRoute viaPoints
+          let matchDetails = quoteDetails <> [("hintedGuidePoints", show (length (filter (isJust . (.viaHint)) viaPoints)))]
+              guidedDetails = matchDetails <> [("guidedMeters", routeMeters guided)]
           if not guided.followsSearchRoute
             then do
-              logDecision "PLAIN" "guide_points_refused" quoteDetails
+              logDecision "PLAIN" "guide_points_refused" matchDetails
               pure plain
             else
               if addsDetour searchRoute.quotedMeters guided
@@ -191,7 +198,8 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
 -- length in metres.
 data SearchRoute = SearchRoute
   { quotedPoints :: [Maps.LatLong],
-    quotedMeters :: Maybe Double
+    -- | The quote's length (see 'quoteLength'): always known, so the guided route is always checked against it.
+    quotedMeters :: Double
   }
 
 -- | The route quoted to the customer at search (cached in Redis for an hour) for the drop leg to keep to,
@@ -216,7 +224,7 @@ searchRouteToFollow personId req =
           Just routeInfo -> case routeInfo.points of
             Just searchRoutePoints@(start : _)
               | distanceBetweenInMeters req.origin start < guideStartMaxMeters ->
-                Right SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = fromIntegral . getMeters <$> routeInfo.distance}
+                Right SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = quoteLength routeInfo.distance searchRoutePoints}
               | otherwise -> Left "driver_away_from_quote_start"
             _ -> Left "quote_has_no_points"
       | otherwise -> pure $ Left "multiple_waypoints"
@@ -230,8 +238,10 @@ guideStartMaxMeters = 50
 divergenceMeters :: Double
 divergenceMeters = 50
 
--- | No guide point this close to either end: the driver may still be on a side road at the start, and a
--- point next to the destination could snap to the other side of its road.
+-- | No guide point this close to either end, measured along the quoted route: the driver may still be on a
+-- side road at the start, and a point next to the destination could snap to the other side of its road.
+-- Not measured as a straight line to the destination: a route that passes near the drop and comes back to
+-- it (a U-turn further on, round the block) would lose its guide points in the middle of the trip.
 guideEndMarginMeters :: Double
 guideEndMarginMeters = 200
 
@@ -244,12 +254,98 @@ maxGuidePoints = 25
 guideMaxExtraMeters :: Double
 guideMaxExtraMeters = 50
 
--- | Whether the @guided@ route is longer than the quoted route by more than 'guideMaxExtraMeters' (or 3 %
--- of the quote). Without the quote's length there is nothing to compare with, and the route is kept.
-addsDetour :: Maybe Double -> OSRM.NavigationRouteResp -> Bool
-addsDetour mbQuotedMeters guided = case (mbQuotedMeters, listToMaybe guided.routes) of
-  (Just quoteLength, Just guidedRoute) -> guidedRoute.distance - quoteLength > max guideMaxExtraMeters (0.03 * quoteLength)
-  _ -> False
+-- | Whether the @guided@ route is longer than the quoted route (@quoteMetres@ long, see 'quoteLength') by more
+-- than 'guideMaxExtraMeters' (or 3 % of the quote). The quote's length is always known, so the check always runs.
+addsDetour :: Double -> OSRM.NavigationRouteResp -> Bool
+addsDetour quoteMetres guided = case listToMaybe guided.routes of
+  Just guidedRoute -> guidedRoute.distance - quoteMetres > max guideMaxExtraMeters (0.03 * quoteMetres)
+  Nothing -> False
+
+-- | The quote's length in metres: the length cached with it, or, when that is missing ('RI.RouteInfo''s distance
+-- is optional), the length of the line through its points, which on real quotes is within about 0.1 % of it.
+quoteLength :: Maybe Meters -> [Maps.LatLong] -> Double
+quoteLength mbCachedMeters linePoints =
+  maybe (sum (zipWith metersBetween linePoints (drop 1 linePoints))) (fromIntegral . getMeters) mbCachedMeters
+
+-- | The guide points, each with the OSRM hint that puts it on the road the quoted route follows there.
+--
+-- Sent alone, a guide point is snapped to the nearest road, which near a service road, at a junction, under a
+-- flyover or beside the other carriageway may not be the quote's road; the route then drives into that road
+-- and back. Map matching instead places the quoted route's points around each guide point ('matchWindow')
+-- together, on the road that fits them all in order, and its hint makes OSRM's route use exactly that road.
+-- A guide point /match could not place, or every guide point when /match fails, goes without a hint and is
+-- snapped as before: hints only ever improve on the guide points alone.
+hintedGuidePoints :: ServiceFlow m r => Maybe Text -> Text -> OSRMCfg -> [Maps.LatLong] -> [(Maps.LatLong, Double)] -> m [OSRM.ViaPoint]
+hintedGuidePoints entityId cityId osrmCfg quoted positions = do
+  let along = scanl (+) 0 (zipWith metersBetween quoted (drop 1 quoted))
+      windows = map (matchWindow quoted along) positions
+  matched <- forM (packWindows windows) $ \batch -> do
+    result <-
+      withTryCatch "navigationRouteMatchedPoints" $
+        OSRM.getOsrmMatchedPoints entityId (Just cityId) osrmCfg.osrmUrl Maps.CAR (round matchRadiusMeters) (concatMap fst batch)
+    case result of
+      Right points -> pure $ zipWith guideResult batch (splitPlaces (map (length . fst) batch) points)
+      Left err -> do
+        logWarning $ "Navigation route guide points sent without hints, /match failed: " <> show err
+        pure (Nothing <$ batch)
+  pure $ zipWith (\(point, _) mbMatched -> OSRM.ViaPoint point ((.hint) <$> mbMatched)) positions (concat matched)
+  where
+    guideResult (_, guideIndex) results = join (listToMaybe (drop guideIndex results))
+
+-- | The quoted route's points sent to /match for one guide point (@guide@, @guideMetres@ along @quoted@): a point
+-- every 'matchSpacingMeters' from 'matchWindowMeters' before it to 'matchWindowMeters' after it (fewer near
+-- either end), with the guide point itself exactly as it will be sent to /route, since OSRM accepts a hint only
+-- for the same coordinate. Google draws a straight road with few points, hundreds of metres apart, and the
+-- points in between lie on the straight line between them; /match needs them close together to tell a road
+-- from one running beside it. Returned with the guide point's position in the list.
+matchWindow :: [Maps.LatLong] -> [Double] -> (Maps.LatLong, Double) -> ([Maps.LatLong], Int)
+matchWindow quoted along (guide, guideMetres) = (map (pointAlong quoted along) before <> [guide] <> map (pointAlong quoted along) after, length before)
+  where
+    total = fromMaybe 0 (lastMay along)
+    steps = [1 .. floor (matchWindowMeters / matchSpacingMeters)] :: [Int]
+    before = reverse [metres | step <- steps, let metres = guideMetres - fromIntegral step * matchSpacingMeters, metres >= 0]
+    after = [metres | step <- steps, let metres = guideMetres + fromIntegral step * matchSpacingMeters, metres <= total]
+
+-- | The point @metres@ along @line@ (@along@: each of its points' distance from its start).
+pointAlong :: [Maps.LatLong] -> [Double] -> Double -> Maps.LatLong
+pointAlong line along metres = go (zip3 line (drop 1 line) (zip along (drop 1 along)))
+  where
+    go ((a, b, (fromMetres, toMetres)) : rest)
+      | toMetres >= metres =
+        let t = if toMetres - fromMetres <= 0 then 0 else (metres - fromMetres) / (toMetres - fromMetres)
+         in Maps.LatLong (a.lat + t * (b.lat - a.lat)) (a.lon + t * (b.lon - a.lon))
+      | otherwise = go rest
+    go [] = fromMaybe (Maps.LatLong 0 0) (lastMay line)
+
+-- | Windows grouped, in order, into /match calls of at most 'maxMatchPoints' points.
+packWindows :: [([a], Int)] -> [[([a], Int)]]
+packWindows = reverse . map reverse . foldl' add []
+  where
+    add (current : done) window
+      | sum (map (length . fst) current) + length (fst window) <= maxMatchPoints = (window : current) : done
+    add groups window = [window] : groups
+
+-- | @xs@ cut into consecutive pieces of the given lengths.
+splitPlaces :: [Int] -> [a] -> [[a]]
+splitPlaces [] _ = []
+splitPlaces (count : counts) xs = let (piece, rest) = splitAt count xs in piece : splitPlaces counts rest
+
+-- | How far before and after a guide point the quoted route is sent to /match.
+matchWindowMeters :: Double
+matchWindowMeters = 200
+
+-- | Distance between the points sent to /match.
+matchSpacingMeters :: Double
+matchSpacingMeters = 20
+
+-- | How far from its road a point sent to /match may be: Google's and OpenStreetMap's drawings of a road are
+-- usually within a few metres of each other.
+matchRadiusMeters :: Double
+matchRadiusMeters = 20
+
+-- | Most points in one /match call: the OSRM servers' @--max-matching-size@.
+maxMatchPoints :: Int
+maxMatchPoints = 99
 
 -- | Guide points for where the quoted route (@quoted@, origin first) leaves OSRM's own route (@plainLine@):
 -- for each run of quoted route points more than 'divergenceMeters' from the plain route, the one furthest
@@ -258,27 +354,59 @@ addsDetour mbQuotedMeters guided = case (mbQuotedMeters, listToMaybe guided.rout
 -- most 'maxGuidePoints'. Only the quote's own points are used, never points between them: Google draws a
 -- road with few points, and the straight line between two of them can cut across other roads.
 divergenceGuidePoints :: [Maps.LatLong] -> [Maps.LatLong] -> [Maps.LatLong]
-divergenceGuidePoints quoted plainLine
+divergenceGuidePoints quoted plainLine = map fst (divergenceGuidePositions quoted plainLine)
+
+-- | 'divergenceGuidePoints', each with how far along the quoted route it is, in metres.
+--
+-- Both routes are driven in order, so the quote's points are matched to the plain route in order too: a
+-- pointer on the plain route marks where the last quoted point matched, and the next one is looked for
+-- only from there on, no further than 'trackAheadMeters'. A quoted point counts as near the plain route
+-- only if the plain route passes it around the same part of the trip, not if it passes it much later
+-- (an out-and-back, a loop round a block, a junction gone through twice), which measuring the whole route
+-- would take for agreement. Comparing how far along each route the points are would not do: the two
+-- routes' lengths drift apart (different geometry, and every stretch where they take other roads), and
+-- the pointer follows the plain route wherever it has got to instead.
+divergenceGuidePositions :: [Maps.LatLong] -> [Maps.LatLong] -> [(Maps.LatLong, Double)]
+divergenceGuidePositions quoted plainLine
   | length quoted < 2 || length plainLine < 2 = []
-  | otherwise = take maxGuidePoints . map furthest $ runs divergent
+  | otherwise = stretchGuidePositions . catMaybes . snd $ mapAccumL track (plainPieces, 0) (zip3 [0 :: Int ..] quoted along)
   where
     along = scanl (+) 0 (zipWith metersBetween quoted (drop 1 quoted))
     total = fromMaybe 0 (lastMay along)
-    destination = fromMaybe (Maps.LatLong 0 0) (lastMay quoted)
-    divergent =
-      [ (index, point, gap)
-        | (index, point, metres) <- zip3 [0 :: Int ..] quoted along,
-          metres >= guideEndMarginMeters,
-          metres <= total - guideEndMarginMeters,
-          metersBetween point destination >= guideEndMarginMeters,
-          let gap = metersToLine plainLine point,
-          gap > divergenceMeters
-      ]
+    -- the plain route's pieces, each with how far along the plain route it starts
+    plainPieces = zip3 (scanl (+) 0 (zipWith metersBetween plainLine (drop 1 plainLine))) plainLine (drop 1 plainLine)
+    -- @pointer@: the plain route from the piece the last matched quoted point is on; @matchedMetres@: how far
+    -- along the quote that point is
+    track (pointer, matchedMetres) (index, point, metres) =
+      let pointerMetres = maybe 0 (\(startMetres, _, _) -> startMetres) (listToMaybe pointer)
+          reachable = takeWhile (\(startMetres, _, _) -> startMetres - pointerMetres <= trackAheadMeters (metres - matchedMetres)) pointer
+       in case break (\(_, a, b) -> segmentMeters point a b <= divergenceMeters) reachable of
+            (passed, _ : _) -> ((drop (length passed) pointer, metres), Nothing)
+            (_, []) ->
+              let gap = fromMaybe (metersToLine plainLine point) (minimumMay (map (\(_, a, b) -> segmentMeters point a b) reachable))
+                  divergent = if metres >= guideEndMarginMeters && metres <= total - guideEndMarginMeters then Just (index, point, metres, gap) else Nothing
+               in ((pointer, matchedMetres), divergent)
+
+-- | How far along the plain route, from where the last quoted point matched it, the next quoted point is
+-- looked for, when the quote has gone @quotedMetres@ since that point. The plain route may take a longer road
+-- to the same place (up to twice as long) and go a little further round a junction or a U-turn (200 m);
+-- looking further than that could match a part of the plain route that only passes by much later.
+trackAheadMeters :: Double -> Double
+trackAheadMeters quotedMetres = 2 * quotedMetres + 200
+
+-- | From the divergent quoted points (index, point, metres along the quote, metres from the plain route),
+-- each run of consecutive ones is a stretch on another road: its furthest point from the plain route, with
+-- how far along the quote it is; at most 'maxGuidePoints'.
+stretchGuidePositions :: [(Int, Maps.LatLong, Double, Double)] -> [(Maps.LatLong, Double)]
+stretchGuidePositions = take maxGuidePoints . map furthest . runs
+  where
     runs = foldr addToRun []
-    addToRun item@(index, _, _) ((next@((nextIndex, _, _) : _)) : rest)
+    addToRun item@(index, _, _, _) ((next@((nextIndex, _, _, _) : _)) : rest)
       | nextIndex == index + 1 = (item : next) : rest
     addToRun item grouped = [item] : grouped
-    furthest run = let (_, point, _) = maximumBy (\(_, _, gapA) (_, _, gapB) -> compare gapA gapB) run in point
+    furthest run =
+      let (_, point, metres, _) = maximumBy (\(_, _, _, gapA) (_, _, _, gapB) -> compare gapA gapB) run
+       in (point, metres)
 
 -- | The plain route's line, from its polyline6 geometry.
 routeLine :: OSRM.NavigationRouteResp -> [Maps.LatLong]
@@ -286,20 +414,25 @@ routeLine resp = case listToMaybe resp.routes of
   Just route -> map (\(Maps.LatLong lat lon) -> Maps.LatLong (lat / 10) (lon / 10)) (PolyLine.decode route.geometry)
   Nothing -> []
 
--- | Distance in metres from @point@ to the nearest part of @line@.
+-- | Distance in metres from @point@ to the nearest part of @line@ (every piece of it is measured).
 metersToLine :: [Maps.LatLong] -> Maps.LatLong -> Double
-metersToLine line point = minimum (zipWith segmentDistance line (drop 1 line))
+metersToLine line point = minimum (zipWith (segmentMeters point) line (drop 1 line))
+
+-- | Distance in metres from @point@ to the piece of route from @a@ to @b@, on a flat projection around @point@.
+segmentMeters :: Maps.LatLong -> Maps.LatLong -> Maps.LatLong -> Double
+segmentMeters point a b =
+  let (ax, ay) = toMeters a
+      (bx, by) = toMeters b
+      (dx, dy) = (bx - ax, by - ay)
+      lengthSquared = dx * dx + dy * dy
+      t = if lengthSquared <= 0 then 0 else max 0 (min 1 (- (ax * dx + ay * dy) / lengthSquared))
+      (cx, cy) = (ax + t * dx, ay + t * dy)
+   in sqrt (cx * cx + cy * cy)
   where
-    segmentDistance a b =
-      let (ax, ay) = toMeters a
-          (bx, by) = toMeters b
-          (dx, dy) = (bx - ax, by - ay)
-          lengthSquared = dx * dx + dy * dy
-          t = if lengthSquared <= 0 then 0 else max 0 (min 1 (- (ax * dx + ay * dy) / lengthSquared))
-          (cx, cy) = (ax + t * dx, ay + t * dy)
-       in sqrt (cx * cx + cy * cy)
     toMeters q = ((q.lon - point.lon) * metersPerDegree * cos (point.lat * pi / 180), (q.lat - point.lat) * metersPerDegree)
-    metersPerDegree = 111195
+
+metersPerDegree :: Double
+metersPerDegree = 111195
 
 metersBetween :: Maps.LatLong -> Maps.LatLong -> Double
 metersBetween a b = realToFrac (getHighPrecMeters (distanceBetweenInMeters a b))
