@@ -93,6 +93,9 @@ type API =
            "platformType"
            Domain.Types.IntegratedBPPConfig.PlatformType
       :> QueryParam
+           "serviceTier"
+           BecknV2.FRFS.Enums.ServiceTierType
+      :> QueryParam
            "startStationCode"
            Data.Text.Text
       :> MandatoryQueryParam
@@ -550,12 +553,13 @@ getFrfsRoutesV2 ::
     ) ->
     Kernel.Prelude.Maybe Data.Text.Text ->
     Kernel.Prelude.Maybe Domain.Types.IntegratedBPPConfig.PlatformType ->
+    Kernel.Prelude.Maybe BecknV2.FRFS.Enums.ServiceTierType ->
     Kernel.Prelude.Maybe Data.Text.Text ->
     Kernel.Types.Beckn.Context.City ->
     BecknV2.FRFS.Enums.VehicleCategory ->
     Environment.FlowHandler [API.Types.UI.FRFSTicketService.FRFSJourneyRouteAPI]
   )
-getFrfsRoutesV2 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.FRFSTicketService.getFrfsRoutesV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
+getFrfsRoutesV2 a7 a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a7) $ Domain.Action.UI.FRFSTicketService.getFrfsRoutesV2 (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a7) a6 a5 a4 a3 a2 a1
 
 getFrfsStations ::
   ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
