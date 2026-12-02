@@ -80,7 +80,7 @@ getRideCancellationDetails (mbDriverId, _merchantId, _merchantOpCityId) rideId =
   let driverLanguage = fromMaybe Language.ENGLISH person.language
       mbReasonCode = (\(CancellationReasonCode code) -> code) <$> mbReasonCodeRaw
   reasonMessage <- forM mbReasonCode $ \code ->
-    CQTranslations.findTranslatedTextByOpsKey (Just ride.merchantOperatingCityId) driverLanguage code (readableReasonCode code)
+    CQTranslations.findTranslatedTextByUntypedKey (Just ride.merchantOperatingCityId) driverLanguage code (readableReasonCode code)
 
   -- Cancel time and distance live only on the booking's row. Use them only when that row was
   -- written for this ride, not carried over from an earlier ride of a reallocated booking.

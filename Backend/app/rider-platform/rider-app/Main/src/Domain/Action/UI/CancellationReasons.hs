@@ -54,7 +54,7 @@ getCancellationReasonsForBooking booking mbLang = do
       language = fromMaybe Lang.ENGLISH mbLang
   configs <- CancelLogic.computeCancellationReasons (cast merchantOperatingCityId) hasRideAssigned isAC
   forM configs $ \CancelLogic.CancellationReasonConfig {code, iconUrl} -> do
-    text <- CQTranslations.findTranslatedTextByOpsKey (cast merchantOperatingCityId) language code (mkDefaultText code)
+    text <- CQTranslations.findTranslatedTextByUntypedKey (cast merchantOperatingCityId) language code (mkDefaultText code)
     pure $ API.CancellationReasonEntity {code = code, iconUrl = iconUrl, text}
   where
     mkDefaultText :: Text -> Text

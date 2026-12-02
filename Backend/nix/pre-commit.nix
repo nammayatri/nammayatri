@@ -192,7 +192,7 @@
             echo
             echo "User-visible text is read by key so the translations page can show and translate it:"
             echo "  • add a constructor in Domain/Types/TranslationKeys.hs and read it with Storage.CachedQueries.Translations.findTextByKey"
-            echo "  • keys that ops type into config rows: Storage.CachedQueries.Translations.findByOpsKey"
+            echo "  • untyped keys, the names a config row holds or builds: Storage.CachedQueries.Translations.findByUntypedKey"
             echo "  • an API field typed TranslatedText is filled by a findTranslatedText* reader of Storage.CachedQueries.Translations, never textReadByKey;"
             echo "    textAsReceived is only for text typed by ops or a user, or sent by another service"
             echo "  • pushes take PushContent (buildMerchantPNContentWithFallback / pushContentOfRow) and SMS take SmsBody (the MessageBuilder build* functions);"
