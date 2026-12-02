@@ -3,6 +3,8 @@
 
 module API.Types.RiderPlatform.Management.Endpoints.Translation where
 
+import qualified Dashboard.Common
+import Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
@@ -11,6 +13,7 @@ import qualified Kernel.External.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
+import Kernel.Utils.TH
 import Servant
 import Servant.Client
 
@@ -44,6 +47,16 @@ data TranslationKeysResp = TranslationKeysResp {domain :: Kernel.Prelude.Text, f
 data TranslationLanguageCount = TranslationLanguageCount {language :: Kernel.External.Types.Language, count :: Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TranslationSearchResp = TranslationSearchResp {results :: [TranslationKeysResp], summary :: Dashboard.Common.Summary}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TranslationSearchType
+  = KEY
+  | TEXT
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
 data TranslationText = TranslationText
   { language :: Kernel.External.Types.Language,
@@ -93,7 +106,7 @@ data TranslationUpsertRes = TranslationUpsertRes {saved :: Kernel.Prelude.Int, f
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = "translation" :> (GetTranslationDomains :<|> (GetTranslationKeys :<|> PostTranslationUpsert))
+type API = "translation" :> (GetTranslationDomains :<|> (GetTranslationKeys :<|> (PostTranslationUpsert :<|> GetTranslationSearch)))
 
 type GetTranslationDomains = "domains" :> Get '[JSON] TranslationDomainsResp
 
@@ -101,22 +114,46 @@ type GetTranslationKeys = Capture "domain" Kernel.Prelude.Text :> ("keys" :> Get
 
 type PostTranslationUpsert = Capture "domain" Kernel.Prelude.Text :> ("upsert" :> (ReqBody '[JSON] TranslationUpsertReq :> Post '[JSON] TranslationUpsertRes))
 
+type GetTranslationSearch =
+  "search"
+    :> ( QueryParam "language" Kernel.External.Types.Language
+           :> ( QueryParam "limit" Kernel.Prelude.Int
+                  :> ( QueryParam
+                         "offset"
+                         Kernel.Prelude.Int
+                         :> ( MandatoryQueryParam "searchValue" Kernel.Prelude.Text
+                                :> ( MandatoryQueryParam
+                                       "searchType"
+                                       TranslationSearchType
+                                       :> Get
+                                            '[JSON]
+                                            TranslationSearchResp
+                                   )
+                            )
+                     )
+              )
+       )
+
 data TranslationAPIs = TranslationAPIs
   { getTranslationDomains :: EulerHS.Types.EulerClient TranslationDomainsResp,
     getTranslationKeys :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient TranslationKeysResp,
-    postTranslationUpsert :: Kernel.Prelude.Text -> (TranslationUpsertReq -> EulerHS.Types.EulerClient TranslationUpsertRes)
+    postTranslationUpsert :: Kernel.Prelude.Text -> (TranslationUpsertReq -> EulerHS.Types.EulerClient TranslationUpsertRes),
+    getTranslationSearch :: Kernel.Prelude.Maybe Kernel.External.Types.Language -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Text -> (TranslationSearchType -> EulerHS.Types.EulerClient TranslationSearchResp))))
   }
 
 mkTranslationAPIs :: Client EulerHS.Types.EulerClient API -> TranslationAPIs
 mkTranslationAPIs translationClient = (TranslationAPIs {..})
   where
-    getTranslationDomains :<|> getTranslationKeys :<|> postTranslationUpsert = translationClient
+    getTranslationDomains :<|> getTranslationKeys :<|> postTranslationUpsert :<|> getTranslationSearch = translationClient
 
 data TranslationUserActionType
   = GET_TRANSLATION_DOMAINS
   | GET_TRANSLATION_KEYS
   | POST_TRANSLATION_UPSERT
+  | GET_TRANSLATION_SEARCH
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+$(mkHttpInstancesForEnum ''TranslationSearchType)
 
 $(Data.Singletons.TH.genSingletons [''TranslationUserActionType])
