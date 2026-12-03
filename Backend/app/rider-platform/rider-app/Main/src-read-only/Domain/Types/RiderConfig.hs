@@ -83,6 +83,7 @@ data RiderConfig = RiderConfig
     duesExcludedPaymentPurposes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     dynamicLinkTagValidityHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     dynamicLogicUpdatePassword :: Kernel.Prelude.Text,
+    earlyRideEndSafetyCheckThreshold :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
     emailBusinessVerificationConfig :: Kernel.Prelude.Maybe Email.Types.EmailBusinessVerificationConfig,
     emailMagicLinkConfig :: Kernel.Prelude.Maybe Email.Types.EmailMagicLinkConfig,
     emailOtpConfig :: Kernel.Prelude.Maybe Email.Types.EmailOTPConfig,

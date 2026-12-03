@@ -595,6 +595,7 @@ library
       SharedLogic.DisplayBookingId
       SharedLogic.DriverNumber
       SharedLogic.DummySignatureAuth
+      SharedLogic.EarlyRideEndSafetyCheck
       SharedLogic.EditLocationThrottle
       SharedLogic.EntityValueLog
       SharedLogic.External.BbpsService.Flow
