@@ -36,7 +36,8 @@ module SharedLogic.Finance.WalletAccount
     getPrepaidOfferHoldTotalExcluding,
     getWalletAvailableBalanceByOwner,
     buildDriverChargeCtx,
-    isWalletSubscriptionCity,
+    isDriverWalletSubscriptionCity,
+    isFleetWalletSubscriptionCity,
     resolveWalletOwner,
     isMinBalanceEnforced,
     walletClassConfig,
@@ -200,7 +201,7 @@ cashWalletCheckEnabled dwc = dwc.enableDriverWallet && isJust dwc.minWalletAmoun
 --   A wallet is the (Liability, counterparty) class; FLEET_BUSINESS folds into
 --   FLEET_OWNER via 'counterpartyFromRole' before this is called. The driver wallet class
 --   (DRIVER) also holds subscriptionFromBalance and enforceMinBalance, read by
---   'isWalletSubscriptionCity' and 'isMinBalanceEnforced'.
+--   'isDriverWalletSubscriptionCity' and 'isMinBalanceEnforced'.
 walletClassConfig ::
   (BeamFlow m r) =>
   Text -> -- merchant id
@@ -217,23 +218,37 @@ walletClassConfig merchantId merchantOperatingCityId counterparty =
         subLedger = Nothing
       }
 
--- | The wallet the charges of this feature settle in: always the driver's own, fleet driver or not.
---   (Ride earnings, ride GST and cancellation postings keep following the ride's fleet owner, as they
---   did before this feature; the airport entry fee at ride start is posted to the driver.)
-resolveWalletOwner :: (Applicative m) => Id DP.Person -> m (CounterpartyType, Text)
-resolveWalletOwner driverId = pure (DRIVER, driverId.getId)
+-- | The wallet the charges of this feature settle in: the fleet owner's when the fleet pays them (a fee
+--   with driver_fee.fleet_owner_id), else the driver's own. (Ride earnings, ride GST and cancellation
+--   postings keep following the ride's fleet owner, as they did before this feature; the airport entry
+--   fee at ride start is posted to the driver.)
+resolveWalletOwner :: (Applicative m) => Maybe (Id DP.Person) -> Id DP.Person -> m (CounterpartyType, Text)
+resolveWalletOwner mbPayingFleetOwnerId driverId = pure $ case mbPayingFleetOwnerId of
+  Just fleetOwnerId -> (FLEET_OWNER, fleetOwnerId.getId)
+  Nothing -> (DRIVER, driverId.getId)
 
 -- | The subscription is paid from the driver wallet: the wallet is on and the driver wallet class has
 --   subscriptionFromBalance.
-isWalletSubscriptionCity :: (BeamFlow m r) => DTC.TransporterConfig -> m Bool
-isWalletSubscriptionCity config = (config.driverWalletConfig.enableDriverWallet &&) . (.subscriptionFromBalance) <$> walletClassConfig config.merchantId.getId config.merchantOperatingCityId.getId DRIVER
+isDriverWalletSubscriptionCity :: (BeamFlow m r) => DTC.TransporterConfig -> m Bool
+isDriverWalletSubscriptionCity config = (config.driverWalletConfig.enableDriverWallet &&) . (.subscriptionFromBalance) <$> walletClassConfig config.merchantId.getId config.merchantOperatingCityId.getId DRIVER
 
--- | The go-online minimum (the service tier's minWalletBalanceToGoOnline) blocks drivers: in any city
---   with the wallet on and enforceMinBalance on the driver wallet class, whether or not the
---   subscription is paid from the wallet. It is the only wallet block; a wallet-subscription city must
---   have it on (see 'driverWalletConfigErrors').
-isMinBalanceEnforced :: (BeamFlow m r) => DTC.TransporterConfig -> m Bool
-isMinBalanceEnforced config = (config.driverWalletConfig.enableDriverWallet &&) . (.enforceMinBalance) <$> walletClassConfig config.merchantId.getId config.merchantOperatingCityId.getId DRIVER
+-- | A fleet driver's subscription is paid from the fleet owner's wallet: the city is a driver
+--   wallet-subscription city and the fleet owner wallet class has subscriptionFromBalance too.
+isFleetWalletSubscriptionCity :: (BeamFlow m r) => DTC.TransporterConfig -> m Bool
+isFleetWalletSubscriptionCity config = do
+  driverWalletSubscription <- isDriverWalletSubscriptionCity config
+  if driverWalletSubscription
+    then (.subscriptionFromBalance) <$> walletClassConfig config.merchantId.getId config.merchantOperatingCityId.getId FLEET_OWNER
+    else pure False
+
+-- | The go-online minimum blocks drivers: in any city with the wallet on and enforceMinBalance on the
+--   wallet class, whether or not the subscription is paid from the wallet. The driver wallet class
+--   enforces the service tier's minWalletBalanceToGoOnline on the driver's own wallet; the fleet owner
+--   class enforces fleetMinWalletBalanceToGoOnline on the fleet wallet of drivers whose fleet pays their
+--   subscription. It is the only wallet block; a wallet-subscription city must have it on for drivers
+--   (see 'driverWalletConfigErrors').
+isMinBalanceEnforced :: (BeamFlow m r) => CounterpartyType -> DTC.TransporterConfig -> m Bool
+isMinBalanceEnforced counterparty config = (config.driverWalletConfig.enableDriverWallet &&) . (.enforceMinBalance) <$> walletClassConfig config.merchantId.getId config.merchantOperatingCityId.getId counterparty
 
 -- | What is wrong with a city's wallet settings (the driver wallet config and the ride GST rates),
 --   given the driver wallet's kernel class config (finance_account_config) and its service tiers;

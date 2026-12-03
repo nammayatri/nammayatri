@@ -67,7 +67,7 @@ import SharedLogic.Allocator
 import qualified SharedLogic.DriverCancellationPenalty as DCP
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import SharedLogic.External.LocationTrackingService.Types
-import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity)
 import SharedLogic.VehicleServiceTier (recomputeSelectedServiceTiers, selectedServiceTiersLockKey)
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -366,7 +366,7 @@ dispatchConsequence ctx driverId = \case
         case mbTransporterConfig of
           Nothing -> logError $ "ChargeFee skipped: TransporterConfig not found for city " <> ctx.merchantOperatingCityId.getId
           Just transporterConfig -> do
-            walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
+            walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
             if walletSubscriptionCity
               then do
                 -- Wallet-subscription city: debit the driver's wallet right away (a retried job) instead of
