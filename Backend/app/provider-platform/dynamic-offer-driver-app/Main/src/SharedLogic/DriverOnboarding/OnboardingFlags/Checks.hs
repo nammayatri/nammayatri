@@ -583,10 +583,14 @@ onboardingFlow = do
       ensure (not driverCtx.dcInfo.blocked) "DI-9" "driver is blocked"
       ensure (isNothing driverCtx.dcInfo.disabledReasonFlag) "DI-10" "driver is disabled"
     driverOnboardingSettableByFleet :: ActorFleetCtx -> DriverCtx -> Either GuardViolation ()
-    driverOnboardingSettableByFleet actorFleet driverCtx =
-      -- A rental fleet takes self-employed drivers (they rent its vehicles); other fleets need an admin.
-      unless (((.fleetType) <$> actorFleet.afInfo) == Just DFO.RENTAL_FLEET) $
-        ensure (driverCtx.dcInfo.onboardingAs /= Just DI.INDIVIDUAL) "OA-ADMIN" "driver is self-employed; only an admin can change the onboarding type"
+    driverOnboardingSettableByFleet actorFleet driverCtx
+      -- A rental fleet takes self-employed drivers who are not live yet (they rent its vehicles); a live one sends the
+      -- fleet a request themself. Other fleets need an admin.
+      | ((.fleetType) <$> actorFleet.afInfo) == Just DFO.RENTAL_FLEET =
+        ensure (not (selfEmployed && driverCtx.dcInfo.enabled)) "OA-ENABLED" "driver is self-employed and already enabled; they can send the fleet a request themself"
+      | otherwise = ensure (not selfEmployed) "OA-ADMIN" "driver is self-employed; only an admin can change the onboarding type"
+      where
+        selfEmployed = driverCtx.dcInfo.onboardingAs == Just DI.INDIVIDUAL
     driverNotSelfEmployed :: () -> DriverCtx -> Either GuardViolation ()
     driverNotSelfEmployed _ driverCtx =
       ensure (driverCtx.dcInfo.onboardingAs /= Just DI.INDIVIDUAL) "FD-INDIVIDUAL" "driver is onboarded as self-employed; change the onboarding type before linking to a fleet"
