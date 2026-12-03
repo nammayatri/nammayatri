@@ -10,3 +10,10 @@ ALTER TABLE atlas_driver_offer_bpp.settlement_file_info ADD COLUMN payment_gatew
 ALTER TABLE atlas_driver_offer_bpp.settlement_file_info ADD COLUMN status text NOT NULL default 'PENDING';
 ALTER TABLE atlas_driver_offer_bpp.settlement_file_info ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_driver_offer_bpp.settlement_file_info ADD PRIMARY KEY ( id);
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.settlement_file_info ADD COLUMN s3_key text ;
+ALTER TABLE atlas_driver_offer_bpp.settlement_file_info ADD COLUMN retry_count integer  default 0;

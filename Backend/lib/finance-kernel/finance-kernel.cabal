@@ -63,6 +63,7 @@ library
       Lib.Finance.Settlement.Ingestion
       Lib.Finance.Settlement.ParserTypeMap
       Lib.Finance.Settlement.Pipeline
+      Lib.Finance.Settlement.S3Handle
       Lib.Finance.Settlement.Sources.BillDeskApi
       Lib.Finance.Settlement.Sources.Email
       Lib.Finance.Settlement.Sources.JuspayApi
@@ -70,6 +71,7 @@ library
       Lib.Finance.Settlement.Store
       Lib.Finance.Settlement.Strategy
       Lib.Finance.Settlement.Transformer
+      Lib.Finance.Settlement.Types
       Lib.Finance.StateMachine.Interface
       Lib.Finance.StateMachine.Service
       Lib.Finance.Storage.Queries.AuditEntryExtra
@@ -85,6 +87,7 @@ library
       Lib.Finance.Storage.Queries.ReconciliationEntryExtra
       Lib.Finance.Storage.Queries.ReconciliationSummaryExtra
       Lib.Finance.Storage.Queries.SapJournalEntryExtra
+      Lib.Finance.Storage.Queries.SettlementFileInfoExtra
       Lib.Finance.Storage.Queries.TransferExtra
       Lib.Finance.Tax.Interface
       Lib.Finance.Tax.Types
@@ -170,6 +173,7 @@ library
       Lib.Finance.Storage.Queries.OrphanInstances.PgPaymentSettlementReport
       Lib.Finance.Storage.Queries.OrphanInstances.PgPayoutSettlementReport
       Lib.Finance.Storage.Queries.OrphanInstances.SapJournalEntry
+      Lib.Finance.Storage.Queries.OrphanInstances.SettlementFileInfo
       Lib.Finance.Storage.Queries.OrphanInstances.Transfer
       Lib.Finance.Storage.Queries.PgPaymentSettlementReport
       Lib.Finance.Storage.Queries.PgPayoutSettlementReport

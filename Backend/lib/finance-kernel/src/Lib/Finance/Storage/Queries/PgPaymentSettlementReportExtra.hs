@@ -2,14 +2,46 @@
 
 module Lib.Finance.Storage.Queries.PgPaymentSettlementReportExtra where
 
+import qualified Data.Text as T
+import qualified Database.Beam as B
+import Database.Beam.Postgres (Postgres)
+import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
+import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.Prelude
 import Kernel.Types.Common (HighPrecMoney (..))
+import Kernel.Types.Error (GenericError (InternalError))
+import Kernel.Utils.Common (EsqDBFlow, throwError)
 import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as Domain
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Beam.PgPaymentSettlementReport as Beam
 import Lib.Finance.Storage.Queries.OrphanInstances.PgPaymentSettlementReport ()
 import qualified Sequelize as Se
+
+newtype PgReportDB f = PgReportDB
+  { pgReports :: f (B.TableEntity Beam.PgPaymentSettlementReportT)
+  }
+  deriving (Generic)
+
+instance B.Database be PgReportDB
+
+pgReportDB :: (HasSchemaName Beam.PgPaymentSettlementReportT) => B.DatabaseSettings Postgres PgReportDB
+pgReportDB = B.defaultDbSettings `B.withDbModification` B.dbModification {pgReports = Beam.pgPaymentSettlementReportTable}
+
+createManyAtomic ::
+  (BeamFlow m r, EsqDBFlow m r) =>
+  [Domain.PgPaymentSettlementReport] ->
+  m ()
+createManyAtomic [] = pure ()
+createManyAtomic rows = do
+  dbConf <- getMasterBeamConfig
+  result <-
+    L.runTransaction dbConf $
+      L.insertRows $
+        B.insert (pgReports pgReportDB) (B.insertValues (map toTType' rows))
+  case result of
+    Right _ -> pure ()
+    Left err -> throwError (InternalError $ "PgPaymentSettlementReport bulk insert failed: " <> T.pack (show err))
 
 findByReferenceIds ::
   (BeamFlow m r) =>
@@ -158,6 +190,21 @@ findByTxnIdUtrRefundIdDisputeId txnId utr refundId disputeId =
         ]
     ]
 
+findByTxnIdsAndUtrs ::
+  (BeamFlow m r) =>
+  [Text] ->
+  [Text] ->
+  m [Domain.PgPaymentSettlementReport]
+findByTxnIdsAndUtrs [] _ = pure []
+findByTxnIdsAndUtrs _ [] = pure []
+findByTxnIdsAndUtrs txnIds utrs =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.txnId $ Se.In (map Just txnIds),
+          Se.Is Beam.utr $ Se.In (map Just utrs)
+        ]
+    ]
+
 findOrderByTxnId ::
   (BeamFlow m r) =>
   Text ->
@@ -166,6 +213,19 @@ findOrderByTxnId txnId =
   findOneWithKV
     [ Se.And
         [ Se.Is Beam.txnId $ Se.Eq (Just txnId),
+          Se.Is Beam.txnType $ Se.Eq Domain.ORDER
+        ]
+    ]
+
+findOrdersByTxnIds ::
+  (BeamFlow m r) =>
+  [Text] ->
+  m [Domain.PgPaymentSettlementReport]
+findOrdersByTxnIds [] = pure []
+findOrdersByTxnIds txnIds =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.txnId $ Se.In (map Just txnIds),
           Se.Is Beam.txnType $ Se.Eq Domain.ORDER
         ]
     ]

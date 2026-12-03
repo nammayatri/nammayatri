@@ -1,13 +1,45 @@
 module Lib.Finance.Storage.Queries.AuditEntryExtra where
 
+import qualified Data.Text as T
+import qualified Database.Beam as B
+import Database.Beam.Postgres (Postgres)
+import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
+import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.Prelude
+import Kernel.Types.Error (GenericError (InternalError))
+import Kernel.Utils.Common (EsqDBFlow, throwError)
 import Lib.Finance.Core.Types (ActorType)
 import qualified Lib.Finance.Domain.Types.AuditEntry as Domain
 import qualified Lib.Finance.Storage.Beam.AuditEntry as Beam
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Finance.Storage.Queries.OrphanInstances.AuditEntry ()
 import qualified Sequelize as Se
+
+newtype AuditEntryDB f = AuditEntryDB
+  { auditEntries :: f (B.TableEntity Beam.AuditEntryT)
+  }
+  deriving (Generic)
+
+instance B.Database be AuditEntryDB
+
+auditEntryDB :: (HasSchemaName Beam.AuditEntryT) => B.DatabaseSettings Postgres AuditEntryDB
+auditEntryDB = B.defaultDbSettings `B.withDbModification` B.dbModification {auditEntries = Beam.auditEntryTable}
+
+createManyAtomic ::
+  (BeamFlow m r, EsqDBFlow m r) =>
+  [Domain.AuditEntry] ->
+  m ()
+createManyAtomic [] = pure ()
+createManyAtomic rows = do
+  dbConf <- getMasterBeamConfig
+  result <-
+    L.runTransaction dbConf $
+      L.insertRows $
+        B.insert (auditEntries auditEntryDB) (B.insertValues (map toTType' rows))
+  case result of
+    Right _ -> pure ()
+    Left err -> throwError (InternalError $ "AuditEntry bulk insert failed: " <> T.pack (show err))
 
 findByMerchantOpCityIdWithFilters ::
   (BeamFlow m r) =>

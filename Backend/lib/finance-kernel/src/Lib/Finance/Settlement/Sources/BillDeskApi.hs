@@ -37,7 +37,7 @@ fetchBillDeskSettlementData apiCfg merchantId mocId startTime endTime = do
   logInfo $ "BillDesk API: fetching settlements fromDate=" <> show startTime <> " toDate=" <> show endTime
   settlements <- getSettlements apiCfg (Just startTime) (Just endTime) Nothing
   logInfo $ "BillDesk API: found " <> show (length settlements) <> " settlement(s)"
-  batchResults <- forM settlements $ \settlement ->
+  batchResults <- forM settlements $ \settlement -> do
     storeOrUpdateSettlementBatch "BILLDESK" merchantId mocId settlement
   let pendingBatches = [(s, bId) | (s, (Just bId, False)) <- zip settlements batchResults]
       processedPending = filter (\(s, _) -> deriveSettlementBatchStatus s == PSB.PROCESSED) pendingBatches
@@ -47,8 +47,8 @@ fetchBillDeskSettlementData apiCfg merchantId mocId startTime endTime = do
       <> " with UTR (will fetch details), "
       <> show (length settlements - length pendingBatches)
       <> " already completed"
-  results <- forM processedPending $ \(settlement, _) -> do
-    logInfo $ "BillDesk API: fetching details for pv_number=" <> settlement.pvNumber
+  results <- forM processedPending $ \(settlement, batchId) -> do
+    logInfo $ "BillDesk API: fetching details for pv_number=" <> settlement.pvNumber <> " batchId=" <> batchId.getId
     getSettlementDetailReports apiCfg settlement
   pure (mergeParseResults results, map snd processedPending)
 

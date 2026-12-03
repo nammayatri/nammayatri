@@ -2777,3 +2777,31 @@ instance FromResponse BapProxyError where
   fromResponse (Response status _ _ body) = do
     APIError code message payload <- decode body
     pure $ BapProxyResponseError (codeToHttpCodeWith500Default (HTTP.statusCode status)) code message payload
+
+data SettlementUploadError
+  = CsvUploadSizeExceeded Text Int Int
+  deriving (Eq, Show)
+
+instanceExceptionWithParent 'HTTPException ''SettlementUploadError
+
+instance IsBaseError SettlementUploadError where
+  toMessage = \case
+    CsvUploadSizeExceeded logicalName actualBytes maxBytes ->
+      Just $
+        "Refused CSV upload for " <> logicalName
+          <> ": "
+          <> show actualBytes
+          <> "B exceeds csvMaxUploadBytes="
+          <> show maxBytes
+          <> "B"
+
+instance IsHTTPError SettlementUploadError where
+  toErrorCode = \case
+    CsvUploadSizeExceeded {} -> "CSV_UPLOAD_SIZE_EXCEEDED"
+  toHttpCode = \case
+    CsvUploadSizeExceeded {} -> E413
+
+instance IsAPIError SettlementUploadError
+
+instance IsBecknAPIError SettlementUploadError where
+  toType _ = DOMAIN_ERROR

@@ -21,7 +21,7 @@ import qualified Prelude as P
 fetchSettlementFile ::
   (EncFlow m r, MonadIO m) =>
   EmailConfig ->
-  m (Either Text LBS.ByteString)
+  m (Either Text (Maybe LBS.ByteString))
 fetchSettlementFile config = do
   decryptedPassword <- decrypt config.password
   fetchSettlementFileWithPlainPassword config decryptedPassword
@@ -30,7 +30,7 @@ fetchSettlementFileWithPlainPassword ::
   (MonadIO m) =>
   EmailConfig ->
   Text ->
-  m (Either Text LBS.ByteString)
+  m (Either Text (Maybe LBS.ByteString))
 fetchSettlementFileWithPlainPassword config plainPassword = do
   let imapUrl =
         "imaps://" <> T.unpack config.imapHost <> ":" <> P.show config.imapPort
@@ -56,8 +56,8 @@ fetchSettlementFileWithPlainPassword config plainPassword = do
     ExitSuccess -> do
       let msgIds = extractMessageIds (T.pack stdout)
       case msgIds of
-        [] -> pure $ Left "No unread settlement emails found"
-        (latestId : _) -> fetchAndExtractAttachment config plainPassword latestId
+        [] -> pure $ Right Nothing
+        (latestId : _) -> fmap Just <$> fetchAndExtractAttachment config plainPassword latestId
 
 fetchAndExtractAttachment ::
   (MonadIO m) =>

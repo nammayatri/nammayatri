@@ -5,6 +5,7 @@ module Lib.Finance.Settlement.Ingestion
 where
 
 import qualified Data.Aeson as Aeson
+import qualified Data.Text as T
 import qualified EulerHS.Language as L
 import Kernel.Beam.Functions (ToTType' (..))
 import Kernel.External.Encryption (EncFlow)
@@ -27,8 +28,10 @@ import qualified Lib.Finance.Domain.Types.AuditEntry as AuditDomain
 import Lib.Finance.Domain.Types.PgPaymentSettlementReport (PgPaymentSettlementReport (..))
 import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as Dom
 import Lib.Finance.Domain.Types.SettlementFileInfo (SettlementFileStatus (..))
-import Lib.Finance.Settlement.Fetch (SftpFetchMeta (..), fetchSettlementCsv)
+import Lib.Finance.Settlement.Fetch (FetchError (..), SftpFetchMeta (..), fetchSettlementCsv)
+import Lib.Finance.Settlement.S3Handle (SettlementS3Handle)
 import qualified Lib.Finance.Settlement.Transformer as Transformer
+import Lib.Finance.Settlement.Types (defaultPipelineConfig, maxRetryCount)
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Beam.PgPaymentSettlementReport as BeamPgReport
 import qualified Lib.Finance.Storage.Queries.PgPaymentSettlementReport as QPgReport
@@ -92,17 +95,23 @@ ingestPaymentSettlementReport ::
     MonadReader r m,
     HasActorInfo m r
   ) =>
+  Maybe (SettlementS3Handle m) ->
   SettlementServiceConfig ->
   Maybe JuspayOrderStatusConfig ->
   Text ->
   Text ->
   (Text -> m (Maybe Dom.OrderType, Maybe Bool, Maybe Text)) ->
   m IngestionResult
-ingestPaymentSettlementReport cfg mbJuspayCfg merchantId merchantOperatingCityId resolveOrderType = do
+ingestPaymentSettlementReport mbS3Handle cfg mbJuspayCfg merchantId merchantOperatingCityId resolveOrderType = do
   logInfo $ "Starting settlement report ingestion for merchant: " <> merchantId
-  fetchResult <- fetchSettlementCsv cfg merchantId merchantOperatingCityId Nothing Nothing
+  -- Old path has no per-merchant pipeline config; use the module-level default cap.
+  fetchResult <- fetchSettlementCsv mbS3Handle cfg merchantId merchantOperatingCityId Nothing Nothing (maxRetryCount defaultPipelineConfig)
   case fetchResult of
-    Left err -> do
+    Left fetchErr -> do
+      let err = case fetchErr of
+            FetchNothingAvailable reason -> reason
+            FetchFailed msg -> msg
+            FetchFailedOnTracker _ msg -> msg
       logWarning $ "Failed to fetch settlement CSV: " <> err
       pure
         IngestionResult
@@ -181,8 +190,6 @@ finalizeSftpFileCursor mbMeta parseHadNoReports = do
   maybe (logInfo "finalizeSftpFileCursor: mbMeta=Nothing → no-op") finalize mbMeta
   where
     finalize meta@SftpFetchMeta {..}
-      -- Atomic pulls (Juspay portal API's whole-day fetch) always land in the
-      -- COMPLETED branch: there's no row-index resume protocol for them.
       | not atomicPull && not parseHadNoReports && dataRowsDelivered > 0 = do
         let newIndex = firstDataRowIndex + dataRowsDelivered - 1
         logInfo $
@@ -195,7 +202,7 @@ finalizeSftpFileCursor mbMeta parseHadNoReports = do
             <> show dataRowsDelivered
             <> " newLastProcessedIndex="
             <> show newIndex
-        QSFI.updateProgress PENDING newIndex trackedFileId
+        QSFI.updateProgress PENDING newIndex Nothing trackedFileId
         logInfo $ "finalizeSftpFileCursor: updateProgress done meta=" <> show meta
       | otherwise = do
         logInfo $
@@ -236,7 +243,7 @@ storeParseResult merchantId merchantOperatingCityId mbBankCode resolveOrderType 
       Right _ -> do
         auditPgPaymentSettlementReportCreate actorInfo pgReport
         pure (Just pgReport, Nothing)
-      Left err -> pure (Nothing, Just $ "Store error for orderId " <> report.orderId <> ": " <> show err)
+      Left err -> pure (Nothing, Just $ "Store error for orderId " <> report.orderId <> ": " <> T.pack (show err))
 
   let stored = length [() | (Just _, _) <- results]
       storeErrs = [e | (_, Just e) <- results]
