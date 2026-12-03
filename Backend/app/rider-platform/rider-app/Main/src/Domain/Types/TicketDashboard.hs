@@ -17,6 +17,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Types.TimeBound (TimeBound (..))
 import SharedLogic.TicketRule.Core (Rule)
+import SharedLogic.TimeWindowBooking (DurationTariff)
 import qualified Tools.Payment as Payment
 
 data TicketPlaceDashboardDetails = TicketPlaceDashboardDetails
@@ -121,7 +122,7 @@ data ServicePeopleCategoryDetails = ServicePeopleCategoryDetails
     vendorSplitDetails :: Maybe [Payment.VendorSplitDetails],
     rules :: Maybe [Rule],
     iconUrl :: Maybe Text,
-    durationTariff :: Maybe Value -- TimeWindow (parking) fee by duration
+    durationTariff :: Maybe DurationTariff -- TimeWindow (parking) fee by duration
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

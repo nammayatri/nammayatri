@@ -16,8 +16,8 @@ module SharedLogic.TimeWindowBooking
 where
 
 import qualified Data.Aeson as A
-import qualified Data.Aeson.Types as A
 import Data.List (sortOn)
+import Data.OpenApi (NamedSchema (..), ToSchema (..))
 import qualified Data.Text as T
 import Data.Time (Day, UTCTime (..), addDays, addUTCTime, diffUTCTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
@@ -49,6 +49,21 @@ instance A.FromJSON DurationTariff where
         Just [h, m] -> pure (h * 60 + m)
         Just [h] -> pure (h * 60)
         _ -> fail $ "bad HH:MM " <> T.unpack txt
+
+-- | Writes the same ParkWise shape the FromJSON instance reads.
+instance A.ToJSON DurationTariff where
+  toJSON = \case
+    FlatTariff amount -> tariffOf "flat" $ A.object ["amount" A..= amount]
+    ProgressiveTariff baseFare slabs ->
+      tariffOf "progressive" $ A.object ["base_fare" A..= baseFare, "slabs" A..= [A.object ["min_hours" A..= h, "rate_per_hour" A..= r] | (h, r) <- slabs]]
+    TimeBasedTariff bands -> tariffOf "time_based" $ A.toJSON [A.object ["start_time" A..= hhmm s, "end_time" A..= hhmm e, "rate_per_hour" A..= r] | (s, e, r) <- bands]
+    where
+      tariffOf (tariffType :: Text) rules = A.object ["tariffType" A..= tariffType, "rules" A..= rules]
+      hhmm minutes = T.justifyRight 2 '0' (show (minutes `div` 60)) <> ":" <> T.justifyRight 2 '0' (show (minutes `mod` 60))
+
+-- | A free-form object in the API docs: the tariff's shape depends on tariffType.
+instance ToSchema DurationTariff where
+  declareNamedSchema _ = pure $ NamedSchema (Just "DurationTariff") mempty
 
 -- | Fee for [start, end), rounded half-up to 2 decimals like tariff.ts. Time-based bands use city-local clock time.
 calculateFee :: Seconds -> DurationTariff -> UTCTime -> UTCTime -> HighPrecMoney
@@ -122,12 +137,12 @@ effectiveMaxMinutes = \case
   _ -> 1440
 
 -- | rider_config.parkingConfig.advanceBookingMaxDays, default 0 (today only).
-advanceBookingMaxDays :: Maybe A.Value -> Int
-advanceBookingMaxDays mbCfg = max 0 . fromMaybe 0 $ mbCfg >>= A.parseMaybe (A.withObject "parkingConfig" (A..: "advanceBookingMaxDays"))
+advanceBookingMaxDays :: Maybe Int -> Int
+advanceBookingMaxDays = max 0 . fromMaybe 0
 
 -- | rider_config.parkingConfig.holdSeconds: how long an unpaid booking holds its space, default 300.
-parkingHoldSeconds :: Maybe A.Value -> NominalDiffTime
-parkingHoldSeconds mbCfg = fromIntegral . max 0 . fromMaybe (300 :: Int) $ mbCfg >>= A.parseMaybe (A.withObject "parkingConfig" (A..: "holdSeconds"))
+parkingHoldSeconds :: Maybe Int -> NominalDiffTime
+parkingHoldSeconds = fromIntegral . max 0 . fromMaybe 300
 
 -- | An empty window (a stopped booking that never started) overlaps nothing.
 overlaps :: UTCTime -> UTCTime -> (UTCTime, UTCTime) -> Bool
