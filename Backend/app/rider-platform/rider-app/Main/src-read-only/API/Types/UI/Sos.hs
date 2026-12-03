@@ -96,6 +96,14 @@ data SosTrackingRes = SosTrackingRes {currentLocation :: Kernel.Prelude.Maybe So
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data SosTrailPoint = SosTrailPoint {accuracy :: Kernel.Prelude.Maybe Kernel.Prelude.Double, lat :: Kernel.Prelude.Double, lon :: Kernel.Prelude.Double, timestamp :: Kernel.Prelude.UTCTime}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SosTrailRes = SosTrailRes {points :: [SosTrailPoint], sosState :: Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosState, status :: Safety.Domain.Types.Sos.SosStatus}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data SosUpdateReq = SosUpdateReq {comment :: Kernel.Prelude.Maybe Data.Text.Text, status :: Safety.Domain.Types.Sos.SosStatus}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -129,4 +137,4 @@ data UpdateToRideReq = UpdateToRideReq {rideId :: Kernel.Types.Id.Id Domain.Type
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum ''TriggerApi)
+$(mkHttpInstancesForEnum (''TriggerApi))
