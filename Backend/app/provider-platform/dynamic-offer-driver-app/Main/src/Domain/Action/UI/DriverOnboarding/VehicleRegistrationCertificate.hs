@@ -1102,10 +1102,22 @@ validateRCActivation source appSupportsTakeoverPhoto driverInfo transporterConfi
         RCTakeover.withHolderUnlinkMark mbStaged . void $ deactivateFunc oldDriverId
         pure mbStaged
 
-    -- Same end state as deactivateRC: a previous holder left without a vehicle must not stay online.
+    -- Same end state as deactivateRC: a previous holder left without a vehicle must not stay online,
+    -- and must not keep an active RC link either. Deleting the vehicle row while the holder's link
+    -- stays active strands them: activating that RC is a no-op (RCAlreadyActive), so the vehicle is
+    -- never recreated, and deleting it is refused ("Deactivate Vehicle first to delete!").
     -- Taxi-booth requests skip removeVehicle's ride check, so a holder on a ride is not set OFFLINE here.
     removeVehicleAndGoOffline oldDriverId = do
+      -- Read the links before the vehicle goes: the analytics decrement needs each RC's fleet owner.
+      activeAssocs <- DAQuery.findAllActiveByDriverIds [oldDriverId]
       removeVehicle isTaxiBoothRequest oldDriverId
+      forM_ activeAssocs $ \assoc -> do
+        DAQuery.deactivateRCForDriver False oldDriverId assoc.rcId
+        logInfo $ "Deactivated RC link of previous vehicle holder: driverId=" <> oldDriverId.getId <> ", rcId=" <> assoc.rcId.getId <> ", takenForRcId=" <> rc.id.getId
+      when (transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics && not (null activeAssocs)) $ do
+        holderRcs <- RCQuery.findAllById (map (.rcId) activeAssocs)
+        forM_ holderRcs $ \holderRc ->
+          Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig holderRc.fleetOwnerId oldDriverId
       isOnRide <- DIQuery.findByDriverIdActiveRide (cast oldDriverId)
       when (isNothing isOnRide) $ do
         offlineAt <- getCurrentTime
