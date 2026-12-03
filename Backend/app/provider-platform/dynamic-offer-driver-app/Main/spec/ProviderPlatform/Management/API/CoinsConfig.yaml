@@ -42,6 +42,7 @@ types:
     - expirationAt: Maybe Int
     - coins: Int
     - timeBounds: Maybe TimeBound
+    - displayName: Maybe Text
     - derive: "'HideSecrets"
   CreateCoinsConfigReq:
     - enum: NewCoinsConfig NewCoinsConfigReq, DuplicateCoinsConfig DuplicateCoinsConfigsReq
@@ -49,6 +50,7 @@ types:
   NewCoinsConfigReq:
     - eventFunction: DriverCoinsFunctionType
     - eventName: Text
+    - displayName: Maybe Text
     - coins: Int
     - expirationAt: Maybe Int
     - active: Bool
@@ -69,7 +71,8 @@ types:
   CoinsConfigListItem:
     - entriesId: Id CoinsConfig
     - eventFunction: DriverCoinsFunctionType
-    - eventName: Text
+    - eventName: "!Text"
+    - displayName: "Maybe !Text"
     - coins: Int
     - expirationAt: Maybe Int
     - active: Bool

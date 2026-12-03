@@ -64,7 +64,8 @@ updateCoinEntries UpdateReq {..} =
     [ Se.Set BeamDC.active active,
       Se.Set BeamDC.expirationAt expirationAt,
       Se.Set BeamDC.coins coins,
-      Se.Set BeamDC.timeBounds timeBounds
+      Se.Set BeamDC.timeBounds timeBounds,
+      Se.Set BeamDC.displayName displayName
     ]
     [Se.Is BeamDC.id $ Se.Eq $ getId entriesId]
 
@@ -111,6 +112,7 @@ updateByPrimaryKey CoinsConfig {..} =
   updateWithKV
     [ Se.Set BeamDC.eventName eventName,
       Se.Set BeamDC.eventFunction eventFunction,
+      Se.Set BeamDC.displayName displayName,
       Se.Set BeamDC.merchantId merchantId,
       Se.Set BeamDC.merchantOptCityId merchantOptCityId,
       Se.Set BeamDC.coins coins,
@@ -142,6 +144,7 @@ instance FromTType' BeamDC.CoinsConfig CoinsConfig where
           { id = Id id,
             eventName = eventName,
             eventFunction = eventFunction,
+            displayName = displayName,
             merchantId = merchantId,
             merchantOptCityId = merchantOptCityId,
             coins = coins,
@@ -159,6 +162,7 @@ instance ToTType' BeamDC.CoinsConfig CoinsConfig where
       { BeamDC.id = getId id,
         BeamDC.eventName = eventName,
         BeamDC.eventFunction = eventFunction,
+        BeamDC.displayName = displayName,
         BeamDC.merchantId = merchantId,
         BeamDC.merchantOptCityId = merchantOptCityId,
         BeamDC.coins = coins,

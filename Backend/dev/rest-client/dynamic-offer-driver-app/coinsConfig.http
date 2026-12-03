@@ -30,6 +30,7 @@ token: {{juspay_admin}}
           "tag" : "TrainingCompleted"
          },
         "eventName": "EndRide",
+        "displayName": "Training completed",
         "merchantId": "favorit0-0000-0000-0000-00000favorit",
         "merchantOptCityId": "favorit0-0000-0000-0000-00000000city",
         "coins": 1,
@@ -82,5 +83,6 @@ token: {{juspay_admin}}
   "active": true,
   "coins": 15,
   "expirationAt": 8886000,
-  "timeBounds": null
+  "timeBounds": null,
+  "displayName": "Purple ride completed"
 }

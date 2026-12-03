@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "dea4148f-9bf8-4344-ac20-b991f2638869",
     "name": "Incentive Journey MG Campaign OptIn Flow",
-    "description": "MG OptIn campaign: NetOffEarnings milestone (daily settle) + streakEnd NetOffEarnings periodDays=1 (periodized slice Cash after closed-day seed + list settle). After ONLINE: Local open-session onlineMinutes flush (backdate OnlineHours + list \u2192 poll ij:bm). CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
+    "description": "MG OptIn campaign: NetOffEarnings milestone (daily settle) + streakEnd NetOffEarnings periodDays=1 (periodized slice Cash after closed-day seed + list settle). After ONLINE: Local open-session onlineMinutes flush (backdate OnlineHours + list → poll ij:bm). CJM controlFeatures asserted. See IncentiveJourneyFlow/Rules.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -85,51 +85,6 @@
           ]
         }
       }
-    },
-    {
-      "name": "Switch City (Dashboard)",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "var d = pm.response.json();",
-              "pm.environment.set('dashboard_token', d.authToken);",
-              "console.log('Switched to', d.merchantId, d.city);",
-              "pm.test('Status 200', function () { pm.response.to.have.status(200); });"
-            ],
-            "type": "text/javascript"
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{dashboard_token}}"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"merchantId\": \"{{dashboard_merchant_id}}\", \"city\": \"{{city}}\"}"
-        },
-        "url": {
-          "raw": "{{dashboard_base_url}}/user/switchMerchantAndCity",
-          "host": [
-            "{{dashboard_base_url}}"
-          ],
-          "path": [
-            "user",
-            "switchMerchantAndCity"
-          ]
-        }
-      },
-      "response": []
     },
     {
       "name": "Add Vehicle (Dashboard)",
@@ -850,7 +805,7 @@
               "  pm.expect(d.driverTags, 'driverTags').to.be.an('object');",
               "  pm.expect(d.driverTags, 'missing ' + tagKey).to.have.property(tagKey);",
               "  var v = d.driverTags[tagKey];",
-              "  // Wire: OptIn;daily (no milestone timeBounds \u2192 daily Redis suffix). Expiry not in convertTags value.",
+              "  // Wire: OptIn;daily (no milestone timeBounds → daily Redis suffix). Expiry not in convertTags value.",
               "  var text = (typeof v === 'string') ? v : JSON.stringify(v);",
               "  pm.expect(text, 'tag value').to.be.a('string');",
               "  pm.expect(text.indexOf('OptIn;daily') === 0, 'expected OptIn;daily prefix, got ' + text).to.eql(true);",
@@ -1036,7 +991,7 @@
               "pm.test('vehicleServiceTiers 200', function () { pm.response.to.have.status(200); });",
               "var d = pm.response.json();",
               "pm.test('MG AutoAssign locks driver toggle (autoAcceptLockedByFleet)', function () {",
-              "  // allowDriverToToggle=false on CJM AutoAssign \u2192 getDriverFleetAutoAssignConfig \u2192 locked",
+              "  // allowDriverToToggle=false on CJM AutoAssign → getDriverFleetAutoAssignConfig → locked",
               "  pm.expect(d.autoAcceptLockedByFleet).to.eql(true);",
               "});"
             ]
@@ -1332,7 +1287,7 @@
               "pm.test('MG journey present while ONLINE (flush may bank into ij:bm)', function () {",
               "  pm.expect(hit).to.be.ok;",
               "});",
-              "// Do not assert currentMetrics.onlineMinutes here \u2014 list fork is async; Redis poll is SoT."
+              "// Do not assert currentMetrics.onlineMinutes here — list fork is async; Redis poll is SoT."
             ]
           }
         }
@@ -2364,7 +2319,7 @@
               "ops.push({ url: base + '/mock/redis/del', body: { key: 'ij:settle:done:' + driverId + ':' + cjmId, target: 'standalone' } });",
               "ops.push({ url: base + '/mock/redis/del', body: { key: 'ij:settle:' + driverId + ':' + cjmId + ':catchup', target: 'cluster' } });",
               "ops.push({ url: base + '/mock/redis/del', body: { key: 'ij:settle:' + driverId + ':' + cjmId + ':catchup', target: 'standalone' } });",
-              "// Closed-day settle needs rates + MG: rrReceived/rrAccepted \u2192 acceptance; onlineMinutes \u2192 mgAmountSlabs",
+              "// Closed-day settle needs rates + MG: rrReceived/rrAccepted → acceptance; onlineMinutes → mgAmountSlabs",
               "// TTL matches prod campaignBehaviorTtlSeconds = 45 * 24 * 3600",
               "var ijBmTtlSec = 45 * 24 * 3600;",
               "[['rrReceived','1'], ['rrAccepted','1'], ['onlineMinutes','180']].forEach(function (pair) {",
@@ -2463,7 +2418,7 @@
       ]
     },
     {
-      "name": "Poll stats history \u2014 closed period behaviour Completed",
+      "name": "Poll stats history — closed period behaviour Completed",
       "request": {
         "method": "GET",
         "header": [
@@ -2550,7 +2505,7 @@
               "          pm.expect(closedRow.status).to.be.oneOf(['Completed','Rewarded']);",
               "          pm.expect(closedRow.periodKey).to.eql(closed);",
               "          pm.expect(closedRow.rewardType).to.eql('NetOffEarnings');",
-              "          // onlineMinutes=180 \u2192 mgAmountSlabs fromValue 180 \u2192 MG 1000; accept 100%; earnings 0 \u2192 Cash 1000",
+              "          // onlineMinutes=180 → mgAmountSlabs fromValue 180 → MG 1000; accept 100%; earnings 0 → Cash 1000",
               "          pm.expect(closedRow.rewardValue).to.eql(1000);",
               "        });",
               "        return;",
@@ -2660,7 +2615,7 @@
               "  pm.expect(d.periodDays).to.eql(1);",
               "  pm.expect(d.streakEndRewardType).to.eql('NetOffEarnings');",
               "  pm.expect(d.periodKey).to.eql(closed);",
-              "  // Closed 1-day slice: onlineMinutes 180 \u2192 MG 1000; earnings 0 \u2192 streak Cash 1000 (may already be dispatched by list settle).",
+              "  // Closed 1-day slice: onlineMinutes 180 → MG 1000; earnings 0 → streak Cash 1000 (may already be dispatched by list settle).",
               "  pm.expect(d.expectedPayout).to.eql(1000);",
               "  pm.expect(d.eligible).to.eql(true);",
               "  pm.expect(d.verdict).to.be.oneOf(['ReadyToAward', 'AwardDispatched', 'AwardSkippedByDispatcher']);",
@@ -3089,7 +3044,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('Rider cancel 200', function () { pm.response.to.have.status(200); });",
-              "console.log('Rider cancelled assigned ride \u2014 customer-at-fault expected: no dafCancel / no dxCancel');",
+              "console.log('Rider cancelled assigned ride — customer-at-fault expected: no dafCancel / no dxCancel');",
               "// Allow Beckn on_cancel + BehaviourMetricTick / Redis bump to land",
               "var wait = 5000; var t0 = Date.now(); while (Date.now() - t0 < wait) {}"
             ]
@@ -3749,7 +3704,7 @@
           "  var yest = new Date(Date.UTC(y, m, d));",
           "  yest.setUTCDate(yest.getUTCDate() - 1);",
           "  var yestDay = yest.getUTCFullYear() + '-' + String(yest.getUTCMonth() + 1).padStart(2, '0') + '-' + String(yest.getUTCDate()).padStart(2, '0');",
-          "  // streakRange=2 starting yesterday \u2192 today has a previous closed Day key for list-API settle",
+          "  // streakRange=2 starting yesterday → today has a previous closed Day key for list-API settle",
           "  pm.collectionVariables.set('_test_start_date', yestDay + 'T00:00:00.000Z');",
           "  // Exclusive campaign end = startDate + streakRange (Daily). validTill == endDate is allowed.",
           "  var endExclusive = new Date(Date.UTC(yest.getUTCFullYear(), yest.getUTCMonth(), yest.getUTCDate()));",
