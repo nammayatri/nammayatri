@@ -1069,17 +1069,20 @@ fetchSharedRunPassengers runRideId = do
       logError $ "Shared-run passengers failed for ride " <> runRideId.getId <> ": " <> T.pack (show err)
       pure []
 
--- | A shared ride-hailing run is an ordinary ride with stops whose passengers live on the BAP; no column marks it, so
--- only an active ride with stops asks the BAP (normal rides with stops get an empty list back and stay unmarked).
+-- | A shared ride-hailing run is an ordinary ride whose passengers live on the BAP; no column marks it, so only an
+-- active ride that could be a run asks the BAP: one with stops, or an OTP-less one (a run with a single pickup and drop
+-- has no stops, but is always OTP-less). Normal rides that ask get an empty list back and stay unmarked.
 withRideRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes -> Flow DriverRideRes
 withRideRunPassengers fetch ride booking res
-  | fetch && not (DTC.isSharedRouteTrip booking.tripCategory) && not (null booking.stops) && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
+  | fetch && not (DTC.isSharedRouteTrip booking.tripCategory) && couldBeRun && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
     passengers <- fetchRideRunPassengers ride.id
     pure $
       if null passengers
         then res
         else res {rideRunPassengers = Just passengers, isSharedRun = Just True}
   | otherwise = pure res
+  where
+    couldBeRun = not (null booking.stops) || ride.enableOtpLessRide == Just True
 
 fetchRideRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.RideRunPassenger]
 fetchRideRunPassengers rideId = do
