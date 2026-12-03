@@ -556,7 +556,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   recentFleetInfo <- case activeFleetInfo of
     Just _ -> pure activeFleetInfo
     Nothing -> maybe (pure Nothing) buildFleetLinkInfo (listToMaybe liveFdas)
-  lastFleetRequest <-
+  lastEndedFleetInfo <-
     if isNothing activeFleetInfo && null liveFdas
       then maybe (pure Nothing) buildFleetLinkInfo =<< B.runInReplica (QFleetDriver.findActiveOrMostRecentByDriverId person.id)
       else pure Nothing
@@ -656,7 +656,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         companyOwnership = Just (DCommon.castDriverCompanyOwnership (QFleetDriver.driverCompanyOwnership mbActiveFda)),
         activeFleetInfo,
         recentFleetInfo,
-        lastFleetRequest,
+        lastEndedFleetInfo,
         operatorInfo,
         panAadhaarLinkedFlag = panAadhaarLinkedFlag',
         gstinApplicableFlag = gstinApplicableFlag',

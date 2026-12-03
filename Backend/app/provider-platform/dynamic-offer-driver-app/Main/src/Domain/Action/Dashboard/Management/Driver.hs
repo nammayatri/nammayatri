@@ -458,32 +458,31 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
   linkedVehicleInfo <- mapM (mkLinkedVehicleInfo rcById) (HM.lookupDefault [] person.id linkedAssocsByDriver)
   let mbFda = HM.lookup person.id fleetAssocByDriver
       mbFleetOwnerCashRide = mbFda >>= \fda -> HM.lookup fda.fleetOwnerId fleetOwnerInfoById >>= (.enableCashRide)
-  let isLiveLink fda = maybe False (> now) fda.associatedTill
-      buildFleetLinkInfo fda = case HM.lookup fda.fleetOwnerId fleetOwnerById of
-        Nothing -> pure Nothing
-        Just fleetOwner -> do
-          fleetOwnerMobile <- mapM decrypt fleetOwner.mobileNumber
-          let mbFoi = HM.lookup fda.fleetOwnerId fleetOwnerInfoById
-          pure $
-            Just
-              Common.DriverAssociationInfo
-                { personId = cast @DP.Person @Common.Person fleetOwner.id,
-                  name = Just $ fleetOwner.firstName <> maybe "" (" " <>) fleetOwner.lastName,
-                  mobileCountryCode = fleetOwner.mobileCountryCode,
-                  mobileNumber = fleetOwnerMobile,
-                  fleetName = mbFoi >>= (.fleetName),
-                  verified = (.verified) <$> mbFoi,
-                  enabled = (.enabled) <$> mbFoi,
-                  isActive = fda.isActive,
-                  isAssociated = maybe False (> now) fda.associatedTill,
-                  associatedTill = fda.associatedTill,
-                  requestReason = fda.requestReason,
-                  responseReason = fda.responseReason,
-                  requestedBy = Just (DCommon.castRequestedBy (QFDA.fleetLinkRequestedBy fda)),
-                  consentGiven = QFDA.fleetConsentGiven fda
-                }
-  mbRecentFleetInfo <- maybe (pure Nothing) buildFleetLinkInfo (mfilter isLiveLink mbFda)
-  mbLastFleetRequest <- maybe (pure Nothing) buildFleetLinkInfo (mfilter (not . isLiveLink) mbFda)
+  mbRecentFleetInfo <- case mbFda of
+    Nothing -> pure Nothing
+    Just fda -> case HM.lookup fda.fleetOwnerId fleetOwnerById of
+      Nothing -> pure Nothing
+      Just fleetOwner -> do
+        fleetOwnerMobile <- mapM decrypt fleetOwner.mobileNumber
+        let mbFoi = HM.lookup fda.fleetOwnerId fleetOwnerInfoById
+        pure $
+          Just
+            Common.DriverAssociationInfo
+              { personId = cast @DP.Person @Common.Person fleetOwner.id,
+                name = Just $ fleetOwner.firstName <> maybe "" (" " <>) fleetOwner.lastName,
+                mobileCountryCode = fleetOwner.mobileCountryCode,
+                mobileNumber = fleetOwnerMobile,
+                fleetName = mbFoi >>= (.fleetName),
+                verified = (.verified) <$> mbFoi,
+                enabled = (.enabled) <$> mbFoi,
+                isActive = fda.isActive,
+                isAssociated = maybe False (> now) fda.associatedTill,
+                associatedTill = fda.associatedTill,
+                requestReason = fda.requestReason,
+                responseReason = fda.responseReason,
+                requestedBy = Just (DCommon.castRequestedBy (QFDA.fleetLinkRequestedBy fda)),
+                consentGiven = QFDA.fleetConsentGiven fda
+              }
   pure $
     Common.DriverListItem
       { driverId = cast @DP.Person @Common.Driver person.id,
@@ -507,7 +506,6 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
         onboardingAs = castOnboardingAs <$> driverInformation.onboardingAs,
         companyOwnership = Just (DCommon.castDriverCompanyOwnership (QFDA.driverCompanyOwnership (mfilter (QFDA.isActiveFleetAssociation now) mbFda))),
         recentFleetInfo = mbRecentFleetInfo,
-        lastFleetRequest = mbLastFleetRequest,
         hasActiveRc = HS.member person.id driversWithActiveRc,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInformation.disabledReasonFlag,
         enableCashRide = Just $ QFDA.effectiveEnableCashRide now driverInformation.enableCashRide mbFda mbFleetOwnerCashRide,

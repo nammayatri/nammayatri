@@ -846,7 +846,7 @@
       }
     },
     {
-      "name": "16a - Rejected Request Is Shown As lastFleetRequest (profile)",
+      "name": "16a - Rejected Request Is Shown As lastEndedFleetInfo (profile)",
       "event": [
         {
           "listen": "test",
@@ -856,8 +856,8 @@
               "pm.test('Driver profile (fleetInfo) returns 200', function () { pm.response.to.have.status(200); });",
               "var p = pm.response.json();",
               "pm.test('fleetRequest stays pending-only (empty)', function () { pm.expect(p.fleetRequest == null).to.be.true; });",
-              "pm.test('lastFleetRequest is the refused request', function () { pm.expect(p.lastFleetRequest).to.exist; pm.expect(p.lastFleetRequest.id).to.eql(pm.collectionVariables.get('_test_fleet_owner_id')); });",
-              "pm.test('Refused: consentGiven false, with the reason', function () { pm.expect(p.lastFleetRequest.consentGiven).to.eql(false); pm.expect(p.lastFleetRequest.responseReason).to.eql('No rental vehicle available'); });"
+              "pm.test('lastEndedFleetInfo is the refused request', function () { pm.expect(p.lastEndedFleetInfo).to.exist; pm.expect(p.lastEndedFleetInfo.id).to.eql(pm.collectionVariables.get('_test_fleet_owner_id')); });",
+              "pm.test('Refused: consentGiven false, with the reason', function () { pm.expect(p.lastEndedFleetInfo.consentGiven).to.eql(false); pm.expect(p.lastEndedFleetInfo.responseReason).to.eql('No rental vehicle available'); });"
             ]
           }
         }
@@ -889,7 +889,7 @@
       }
     },
     {
-      "name": "16b - Rejected Request Is Shown As lastFleetRequest (driver/info)",
+      "name": "16b - Rejected Request Is Shown As lastEndedFleetInfo (driver/info)",
       "event": [
         {
           "listen": "test",
@@ -899,7 +899,7 @@
               "pm.test('Driver info returns 200', function () { pm.response.to.have.status(200); });",
               "var d = pm.response.json();",
               "pm.test('recentFleetInfo is live links only (empty)', function () { pm.expect(d.recentFleetInfo == null).to.be.true; });",
-              "pm.test('lastFleetRequest is the refused request', function () { pm.expect(d.lastFleetRequest).to.exist; pm.expect(d.lastFleetRequest.consentGiven).to.eql(false); });"
+              "pm.test('lastEndedFleetInfo is the refused request', function () { pm.expect(d.lastEndedFleetInfo).to.exist; pm.expect(d.lastEndedFleetInfo.consentGiven).to.eql(false); });"
             ]
           }
         }
@@ -933,7 +933,7 @@
       }
     },
     {
-      "name": "16c - Rejected Request Is Shown As lastFleetRequest (driver/list)",
+      "name": "16c - Rejected Request Stays In recentFleetInfo (driver/list)",
       "event": [
         {
           "listen": "test",
@@ -944,7 +944,7 @@
               "var rows = pm.response.json().drivers || [];",
               "var mine = rows.find(function (r) { return r.driverId === pm.collectionVariables.get('_test_driver_id'); });",
               "pm.test('Driver listed for the admin', function () { pm.expect(mine).to.exist; });",
-              "pm.test('recentFleetInfo empty, lastFleetRequest refused', function () { pm.expect(mine.recentFleetInfo == null).to.be.true; pm.expect(mine.lastFleetRequest.consentGiven).to.eql(false); });"
+              "pm.test('recentFleetInfo is the ended, refused link', function () { pm.expect(mine.recentFleetInfo.isAssociated).to.eql(false); pm.expect(mine.recentFleetInfo.consentGiven).to.eql(false); });"
             ]
           }
         }

@@ -324,7 +324,7 @@ types:
     - companyOwnership: Maybe DriverCompanyOwnership
     - activeFleetInfo: Maybe DriverAssociationInfo
     - recentFleetInfo: Maybe DriverAssociationInfo
-    - lastFleetRequest: Maybe DriverAssociationInfo
+    - lastEndedFleetInfo: Maybe DriverAssociationInfo
     - operatorInfo: Maybe DriverAssociationInfo
     - panAadhaarLinkedFlag: Maybe Bool
     - gstinApplicableFlag: Maybe Bool

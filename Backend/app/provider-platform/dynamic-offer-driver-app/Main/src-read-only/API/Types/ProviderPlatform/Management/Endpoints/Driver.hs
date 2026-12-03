@@ -250,7 +250,6 @@ data DriverListItem = DriverListItem
     onboardingAs :: Kernel.Prelude.Maybe Dashboard.Common.Driver.OnboardingAs,
     companyOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverCompanyOwnership,
     recentFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
-    lastFleetRequest :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     hasActiveRc :: Kernel.Prelude.Bool,
     disabledReasonFlag :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DisabledReasonFlag,
     enableCashRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

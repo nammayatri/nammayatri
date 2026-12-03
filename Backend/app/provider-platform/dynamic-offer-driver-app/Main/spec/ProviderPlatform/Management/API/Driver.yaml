@@ -797,7 +797,6 @@ types:
     - onboardingAs: Maybe OnboardingAs
     - companyOwnership: Maybe DriverCompanyOwnership
     - recentFleetInfo: Maybe DriverAssociationInfo
-    - lastFleetRequest: Maybe DriverAssociationInfo
     - hasActiveRc: Bool
     - disabledReasonFlag: Maybe DisabledReasonFlag
     - enableCashRide: Maybe Bool
