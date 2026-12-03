@@ -101,6 +101,16 @@ data RideEventsPublisherCfg = RideEventsPublisherCfg
   }
   deriving (Generic, FromDhall, Show)
 
+-- | The Cloud CDN key that signs the driver app's access to its navigation map tiles. No Show instance:
+-- 'key' must never reach a log.
+data NavigationTilesCfg = NavigationTilesCfg
+  { -- | The name the CDN knows the signing key by; it goes into every signature.
+    keyName :: Text,
+    -- | The CDN signing key, base64url as Cloud CDN issues it. Secret.
+    key :: Text
+  }
+  deriving (Generic, FromDhall)
+
 data AppCfg = AppCfg
   { esqDBCfg :: EsqDBConfig,
     esqDBReplicaCfg :: EsqDBConfig,
@@ -259,7 +269,8 @@ data AppCfg = AppCfg
     -- | Same shape as ride-events publisher; stream prefix for BehaviourMetricTick.
     ijBehaviorTickPublisherCfg :: Maybe RideEventsPublisherCfg,
     xyneWebhookSigningSecret :: Text,
-    xyneWebhookBearerToken :: Text
+    xyneWebhookBearerToken :: Text,
+    navigationTilesCfg :: Maybe NavigationTilesCfg
   }
   deriving (Generic, FromDhall)
 
@@ -432,6 +443,7 @@ data AppEnv = AppEnv
     ijBehaviorTickPublisherCfg :: Maybe RideEventsPublisherCfg,
     xyneWebhookSigningSecret :: Text,
     xyneWebhookBearerToken :: Text,
+    navigationTilesCfg :: Maybe NavigationTilesCfg,
     actorInfo :: Finance.ActorInfo
   }
   deriving (Generic)
