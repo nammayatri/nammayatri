@@ -170,6 +170,7 @@ data RiderPushKey
   | RiderPush_Safety_MockDrillStarting
   | RiderPush_Safety_MockDrill
   | RiderPush_Safety_PostRideCheck
+  | RiderPush_Safety_EarlyRideEndCheck
   | RiderPush_Safety_EmergencyContactAdded
   | -- Rewards and referrals
     RiderPush_Reward_Unlock
@@ -261,6 +262,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Safety_MockDrillStarting,
            RiderPush_Safety_MockDrill,
            RiderPush_Safety_PostRideCheck,
+           RiderPush_Safety_EarlyRideEndCheck,
            RiderPush_Safety_EmergencyContactAdded,
            RiderPush_Reward_Unlock,
            RiderPush_OfferCashback_Initiated,
@@ -353,6 +355,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Safety_MockDrillStarting -> Nothing
     RiderPush_Safety_MockDrill -> Nothing
     RiderPush_Safety_PostRideCheck -> Nothing
+    RiderPush_Safety_EarlyRideEndCheck -> Nothing
     RiderPush_Safety_EmergencyContactAdded -> Nothing
     RiderPush_Reward_Unlock -> Just "REWARD_UNLOCK"
     RiderPush_OfferCashback_Initiated -> Just "OFFER_CASHBACK_INITIATED"
@@ -395,6 +398,7 @@ pushNotificationType = \case
   RiderPush_Safety_MockDrillStarting -> Just Notification.SOS_MOCK_DRILL_NOTIFY
   RiderPush_Safety_MockDrill -> Just Notification.SOS_MOCK_DRILL
   RiderPush_Safety_PostRideCheck -> Just Notification.POST_RIDE_SAFETY_CHECK
+  RiderPush_Safety_EarlyRideEndCheck -> Just Notification.EARLY_RIDE_END_SAFETY_CHECK
   RiderPush_Safety_EmergencyContactAdded -> Just Notification.EMERGENCY_CONTACT_ADDED
   RiderPush_Payment _ category -> Just category
   _ -> Nothing

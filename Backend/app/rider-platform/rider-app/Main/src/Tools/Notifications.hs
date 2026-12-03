@@ -1608,6 +1608,61 @@ notifySafetyAlert booking code = do
 -- title = "Everything okay?"
 -- body = "We noticed your ride is on a different route. Are you feeling safe on your trip?"
 
+data EarlyRideEndSafetyCheckData = EarlyRideEndSafetyCheckData
+  { bookingId :: Id SRB.Booking,
+    rideId :: Id SRide.Ride
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+notifyOnEarlyRideEndSafetyCheck ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  SRB.Booking ->
+  SRide.Ride ->
+  m ()
+notifyOnEarlyRideEndSafetyCheck person booking ride = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+      pushCategory = Notification.EARLY_RIDE_END_SAFETY_CHECK
+  (title, body) <-
+    buildMerchantPNContentWithFallback
+      merchantOperatingCityId
+      person.language
+      RiderPush_Safety_EarlyRideEndCheck
+      []
+      ("Did you reach your drop?", "Your ride ended away from your drop location. Are you safe?")
+  notificationSoundFromConfig <- SQNSC.findByNotificationType pushCategory merchantOperatingCityId
+  let notificationData =
+        Notification.NotificationReq
+          { category = pushCategory,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product ride.id.getId EarlyRideEndSafetyCheckData {bookingId = booking.id, rideId = ride.id},
+            body = body,
+            title = title,
+            dynamicParams = EmptyDynamicParam,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = NSC.defaultSound =<< notificationSoundFromConfig,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id (Just RP.SAFETY) notificationData Nothing
+  markEarlyRideEndSafetyCheckSent ride.id
+
+markEarlyRideEndSafetyCheckSent :: CacheFlow m r => Id SRide.Ride -> m ()
+markEarlyRideEndSafetyCheckSent rideId =
+  Redis.setExp (earlyRideEndSafetyCheckSentKey rideId) True earlyRideEndSafetyCheckSentTtlSeconds
+
+wasEarlyRideEndSafetyCheckSent :: CacheFlow m r => Id SRide.Ride -> m Bool
+wasEarlyRideEndSafetyCheckSent rideId =
+  fromMaybe False <$> Redis.safeGet (earlyRideEndSafetyCheckSentKey rideId)
+
+earlyRideEndSafetyCheckSentKey :: Id SRide.Ride -> Text
+earlyRideEndSafetyCheckSentKey rideId = "EarlyRideEndSafetyCheck:Sent:RideId-" <> rideId.getId
+
+earlyRideEndSafetyCheckSentTtlSeconds :: Int
+earlyRideEndSafetyCheckSentTtlSeconds = 60 * 60
+
 notifyDriverBirthDay ::
   (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
   Id Person ->

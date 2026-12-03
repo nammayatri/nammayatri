@@ -131,6 +131,7 @@ import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.CancellationFee as CancellationFee
 import SharedLogic.DriverNumber (getDriverMobileNumber)
+import qualified SharedLogic.EarlyRideEndSafetyCheck as EarlyRideEndSafetyCheck
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.Finance.Rails as FinanceRails
@@ -1289,8 +1290,11 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   --   void . withShortRetry $ CallBPP.update booking.providerUrl becknUpdateReq
   fork "mark pending sos as not resolved on ride end" $ do
     SafetyCQSos.updateStatusToNotResolvedIfPendingByRideId (cast ride.id)
-  unless isInitiatedByCronJob $
+  unless isInitiatedByCronJob $ do
     Notify.notifyOnRideCompleted booking updRide otherParties rideDiscountAmount
+    -- Forked so the distance lookup never delays the rest of ride completion
+    fork "early ride end safety check" $
+      EarlyRideEndSafetyCheck.notifyIfRideEndedEarly riderConfig person booking updRide tripEndLocation
   EditLocationThrottle.clearBookingEditAttempts booking.id
   where
     buildFareBreakup :: MonadFlow m => Id DRide.Ride -> DFareBreakup -> m DFareBreakup.FareBreakup

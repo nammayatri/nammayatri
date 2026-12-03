@@ -1011,6 +1011,11 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN auto_favourite_driver_on_five_star
 ALTER TABLE atlas_app.rider_config ADD COLUMN app_attestation_config jsonb ;
 
 
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN early_ride_end_safety_check_threshold integer ;
+
+
 
 ------- SQL updates -------
 
