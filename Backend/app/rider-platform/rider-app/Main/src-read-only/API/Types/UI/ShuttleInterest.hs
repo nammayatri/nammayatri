@@ -58,6 +58,7 @@ data ShuttleInterestDetails = ShuttleInterestDetails
     pickupLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
     pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    stop :: Kernel.Prelude.Maybe ShuttleInterestStop,
     submittedAt :: Kernel.Prelude.UTCTime,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
     updatedAt :: Kernel.Prelude.UTCTime
@@ -79,12 +80,21 @@ data ShuttleInterestReq = ShuttleInterestReq
     pickupLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
     pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleInterestResp = ShuttleInterestResp {interest :: Kernel.Prelude.Maybe ShuttleInterestDetails}
+data ShuttleInterestResp = ShuttleInterestResp {allowNewStops :: Kernel.Prelude.Bool, interest :: Kernel.Prelude.Maybe ShuttleInterestDetails, stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleInterestStop = ShuttleInterestStop {name :: Kernel.Prelude.Text, status :: Domain.Types.ShuttleInterest.ShuttleStopStatus, stopCode :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleNearbyStopsResp = ShuttleNearbyStopsResp {atStop :: Kernel.Prelude.Maybe ShuttleStopItem, nearest :: [ShuttleStopItem]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

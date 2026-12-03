@@ -52,6 +52,10 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
   forM_ target $ \(d, s, c) -> DShuttleSession.saveCutoff cityId d s c
   -- one session failing (e.g. the city's plan still being worked out) must not stop the others or the chain
   forM_ (nubOrd (due <> targetDue)) $ \(date, session) -> step "finalise" date session (DShuttleSession.finaliseSession cityId date session)
+  -- stops planned for riders' own locations that GIMS now serves are approved (and the riders told)
+  withTryCatch "FinaliseShuttleSessions:approveStops" (DShuttleSession.approveServedStops cityId) >>= \case
+    Right () -> pure ()
+    Left err -> logError $ "FinaliseShuttleSessions: approving stops failed: " <> show err
   scheduleNext jobData
   pure Complete
   where

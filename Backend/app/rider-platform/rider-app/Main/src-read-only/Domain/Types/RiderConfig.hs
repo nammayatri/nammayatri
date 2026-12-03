@@ -285,14 +285,17 @@ data BusTrackingConfig = BusTrackingConfig
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data CorporateShuttleConfig = CorporateShuttleConfig
-  { bannerCompanyIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+  { allowNewStops :: Kernel.Prelude.Bool,
+    bannerCompanyIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     bannerEnabled :: Kernel.Prelude.Bool,
     bannerForUnverifiedRiders :: Kernel.Prelude.Bool,
     changeWindowSec :: Kernel.Prelude.Int,
     driverDetailsBeforeSec :: Kernel.Prelude.Int,
+    nearestStopsCount :: Kernel.Prelude.Int,
     requireSubscription :: Kernel.Prelude.Bool,
     seatsPerShuttle :: Kernel.Prelude.Int,
-    showRideBeforeSec :: Kernel.Prelude.Int
+    showRideBeforeSec :: Kernel.Prelude.Int,
+    stopSnapMeters :: Kernel.Prelude.Int
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 

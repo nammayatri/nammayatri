@@ -8,6 +8,7 @@ module Domain.Action.UI.ShuttleInterest
     getShuttleTripRescheduleOptions,
     postShuttleTripReschedule,
     getShuttleStops,
+    getShuttleStopsNearby,
     getShuttleCommute,
     postShuttleCommute,
     postShuttleSubscribe,
@@ -20,14 +21,13 @@ where
 
 import qualified API.Types.UI.ShuttleInterest as API
 import qualified BecknV2.FRFS.Enums as FRFSEnums
+import Control.Applicative ((<|>))
 import Data.Hashable (hash)
 import Data.List (nub, sortOn)
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Data.Time (Day, addDays)
 import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
-import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.PassOrganization as DPassOrganization
 import qualified Domain.Types.Person as DP
@@ -45,7 +45,6 @@ import qualified SharedLogic.CorporateMembership as SCorporate
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import qualified SharedLogic.CorporateShuttle.RoutePlanner as RP
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
-import qualified SharedLogic.External.Nandi.Flow as NandiFlow
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.SharedCabPass as SharedCabPass
 import qualified SharedLogic.SharedCabPassRules as Rules
@@ -56,7 +55,6 @@ import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 import qualified Storage.Queries.ShuttleInterest as QShuttleInterest
 import Tools.Error
 import qualified Tools.Maps as Maps
-import qualified Tools.MultiModal as MM
 
 -- | Submit the corporate shuttle interest form (page 2). Page 1 is the existing business-email OTP flow
 -- (/auth/business-email/send-verification and /verify); the form is accepted only after it, and only when the email's
@@ -73,6 +71,8 @@ postShuttleInterest (mbPersonId, _) req = do
   dropAddress <- resolveAddress person "drop" req.dropLat req.dropLon req.dropAddress
   now <- getCurrentTime
   mbExisting <- QShuttleInterest.findByPrimaryKey personId
+  shuttleCfg <- SShuttleConfig.getShuttleConfig person.merchantOperatingCityId
+  stop <- formStop person company shuttleCfg mbExisting req
   let interest =
         DShuttleInterest.ShuttleInterest
           { DShuttleInterest.personId = personId,
@@ -96,6 +96,11 @@ postShuttleInterest (mbPersonId, _) req = do
             -- editing the form keeps a pause; it ends only by resuming
             DShuttleInterest.pausedFrom = mbExisting >>= (.pausedFrom),
             DShuttleInterest.pausedUntil = mbExisting >>= (.pausedUntil),
+            DShuttleInterest.stopCode = stop.formStopCode,
+            DShuttleInterest.stopName = stop.formStopName,
+            DShuttleInterest.stopLat = stop.formStopLat,
+            DShuttleInterest.stopLon = stop.formStopLon,
+            DShuttleInterest.stopStatus = stop.formStopStatus,
             DShuttleInterest.merchantId = person.merchantId,
             DShuttleInterest.merchantOperatingCityId = person.merchantOperatingCityId,
             DShuttleInterest.createdAt = maybe now (.createdAt) mbExisting,
@@ -111,8 +116,43 @@ postShuttleInterest (mbPersonId, _) req = do
 getShuttleInterest :: (Maybe (Id DP.Person), Id DM.Merchant) -> Environment.Flow API.ShuttleInterestResp
 getShuttleInterest (mbPersonId, _) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   mbInterest <- QShuttleInterest.findByPrimaryKey personId
-  pure API.ShuttleInterestResp {API.interest = mkInterestDetails <$> mbInterest}
+  shuttleCfg <- SShuttleConfig.findShuttleConfig person.merchantOperatingCityId
+  pure
+    API.ShuttleInterestResp
+      { API.interest = mkInterestDetails <$> mbInterest,
+        API.allowNewStops = maybe False (.allowNewStops) shuttleCfg,
+        API.stopStatus = mbInterest >>= (.stopStatus)
+      }
+
+-- | The stop a saved form gets.
+data FormStop = FormStop {formStopCode :: Maybe Text, formStopName :: Maybe Text, formStopLat :: Maybe Double, formStopLon :: Maybe Double, formStopStatus :: Maybe DShuttleInterest.ShuttleStopStatus}
+
+-- | The rider's stop for the form they submit:
+--
+-- * a GIMS stop they picked (from /shuttle/stops or /shuttle/stops/nearby): approved, GIMS already serves it;
+-- * none picked, the same pickup location as before: the stop they had;
+-- * none picked, a new location: where the city allows new stops (allowNewStops), no stop yet, pending approval (the
+--   planner plans one there, approved once GIMS serves it); else they must pick one of the company's stops.
+formStop :: DP.Person -> DPassOrganization.PassOrganization -> DRC.CorporateShuttleConfig -> Maybe DShuttleInterest.ShuttleInterest -> API.ShuttleInterestReq -> Environment.Flow FormStop
+formStop person company shuttleCfg mbExisting req = case T.strip <$> req.stopCode of
+  Just code | not (T.null code) -> do
+    moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
+    (_, pickups) <- DShuttleSession.companyGimsStops moc company
+    m <- find ((== code) . (.stopCode)) pickups & fromMaybeM (InvalidRequest "That is not one of your company's shuttle stops")
+    let point = stopPointOf m
+    pure FormStop {formStopCode = Just m.stopCode, formStopName = Just m.stopName, formStopLat = Just point.lat, formStopLon = Just point.lon, formStopStatus = Just DShuttleInterest.APPROVED}
+  _ -> case mbExisting of
+    Just old
+      | old.pickupLat == req.pickupLat && old.pickupLon == req.pickupLon && (isJust old.stopCode || shuttleCfg.allowNewStops) ->
+        pure FormStop {formStopCode = old.stopCode, formStopName = old.stopName, formStopLat = old.stopLat, formStopLon = old.stopLon, formStopStatus = old.stopStatus <|> Just DShuttleInterest.PENDING_APPROVAL}
+    _
+      | shuttleCfg.allowNewStops -> pure FormStop {formStopCode = Nothing, formStopName = Nothing, formStopLat = Nothing, formStopLon = Nothing, formStopStatus = Just DShuttleInterest.PENDING_APPROVAL}
+      | otherwise -> throwError $ InvalidRequest "Pick one of your company's shuttle stops"
+
+stopPointOf :: NandiTypes.RouteStopMappingInMemoryServer -> Maps.LatLong
+stopPointOf m = m.stopPoint
 
 mkInterestDetails :: DShuttleInterest.ShuttleInterest -> API.ShuttleInterestDetails
 mkInterestDetails i =
@@ -134,6 +174,7 @@ mkInterestDetails i =
       API.daysOfWeek = i.daysOfWeek,
       API.pausedFrom = i.pausedFrom,
       API.pausedUntil = i.pausedUntil,
+      API.stop = (\code name status -> API.ShuttleInterestStop {API.stopCode = code, API.name = name, API.status = status}) <$> i.stopCode <*> i.stopName <*> i.stopStatus,
       API.submittedAt = i.createdAt,
       API.updatedAt = i.updatedAt
     }
@@ -189,10 +230,6 @@ validateRequest req = do
         | meters <= 0 || meters > maxGpsAccuracyMeters ->
           throwError $ InvalidRequest ("The " <> leg <> " GPS location is only accurate to " <> show (round meters :: Int) <> " m; search for the address instead")
       Just _ -> pure ()
-
--- | A rider is offered the pickup stops this close to their saved home (straight-line metres).
-maxStopMeters :: Int
-maxStopMeters = 2500
 
 -- | Worse than this, a GPS fix could be on the wrong street.
 maxGpsAccuracyMeters :: Double
@@ -293,6 +330,7 @@ mkTripResp serviceDate session view =
 
 -- | The company's stops as GIMS serves them: every stop on the company's routes (CORP-<ORG>-...) in the city's corporate
 -- feed. The one nearest the company's office is the office stop; the rest are pickups, nearest the employee's home first.
+-- Every pickup is listed, however far from the saved home: the employee picks their pickup from this list.
 -- Empty until ops load the planned feed into GIMS.
 getShuttleStops :: (Maybe (Id DP.Person), Id DM.Merchant) -> Environment.Flow API.ShuttleStopsResp
 getShuttleStops (mbPersonId, _) = do
@@ -301,29 +339,37 @@ getShuttleStops (mbPersonId, _) = do
   (company, _) <- SCorporate.requireCorporateOrg person
   home <- fmap (\i -> Maps.LatLong i.pickupLat i.pickupLon) <$> QShuttleInterest.findByPrimaryKey personId
   moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
-  stops <-
-    DShuttleSession.findCorpConfig moc >>= \case
-      Nothing -> pure []
-      Just (config :: DIBC.IntegratedBPPConfig) -> do
-        baseUrl <- MM.getOTPRestServiceReq config.merchantId config.merchantOperatingCityId
-        let prefix = "CORP-" <> DShuttleSession.orgCode company.name <> "-"
-            codeOf (r :: NandiTypes.RouteInfoNandi) = T.takeWhileEnd (/= ':') r.id
-        routes <- filter (prefix `T.isPrefixOf`) . map codeOf <$> NandiFlow.getRoutesByGtfsId baseUrl config.feedKey
-        mappings <- concat <$> mapM (\code -> NandiFlow.getRouteStopMappingInMemoryServer baseUrl config.feedKey (Just code) Nothing Nothing) routes
-        pure (Map.elems (Map.fromList [(m.stopCode, m) | (m :: NandiTypes.RouteStopMappingInMemoryServer) <- mappings]))
-  let stopPointOf (m :: NandiTypes.RouteStopMappingInMemoryServer) = m.stopPoint
-      office = case (company.officeLat, company.officeLon) of
-        (Just lat, Just lon) -> listToMaybe (sortOn (RP.metersBetween (Maps.LatLong lat lon) . stopPointOf) stops)
-        _ -> Nothing
-      pickups = filter (\m -> Just m.stopCode /= ((.stopCode) <$> office)) stops
-      distance m = round . RP.metersBetween (stopPointOf m) <$> home
-      item m = API.ShuttleStopItem {stopCode = m.stopCode, name = m.stopName, lat = (stopPointOf m).lat, lon = (stopPointOf m).lon, distanceMeters = distance m}
+  (office, pickups) <- DShuttleSession.companyGimsStops moc company
+  let distance m = (\h -> round (RP.metersBetween (stopPointOf m) h)) <$> home
   pure
     API.ShuttleStopsResp
       { companyName = Just company.name,
         officeStopCode = (.stopCode) <$> office,
         officeName = (.stopName) <$> office,
-        stops = map item (sortOn distance (filter (\m -> maybe True (<= maxStopMeters) (distance m)) pickups))
+        stops = map (\m -> stopItem m (distance m)) (sortOn distance pickups)
+      }
+
+stopItem :: NandiTypes.RouteStopMappingInMemoryServer -> Maybe Int -> API.ShuttleStopItem
+stopItem m distanceMeters = API.ShuttleStopItem {stopCode = m.stopCode, name = m.stopName, lat = (stopPointOf m).lat, lon = (stopPointOf m).lon, distanceMeters}
+
+-- | For a rider picking their location when new stops are not allowed: the company's stop it is at (within the city's
+-- stopSnapMeters), else the nearest nearestStopsCount stops to pick from. Distances are straight-line metres.
+getShuttleStopsNearby :: (Maybe (Id DP.Person), Id DM.Merchant) -> Double -> Double -> Environment.Flow API.ShuttleNearbyStopsResp
+getShuttleStopsNearby (mbPersonId, _) lat lon = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  (company, _) <- SCorporate.requireCorporateOrg person
+  shuttleCfg <- SShuttleConfig.getShuttleConfig person.merchantOperatingCityId
+  moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
+  (_, pickups) <- DShuttleSession.companyGimsStops moc company
+  let place = Maps.LatLong lat lon
+      distance m = round (RP.metersBetween (stopPointOf m) place) :: Int
+      sorted = sortOn distance pickups
+      item m = stopItem m (Just (distance m))
+  pure
+    API.ShuttleNearbyStopsResp
+      { atStop = item <$> find ((<= shuttleCfg.stopSnapMeters) . distance) (take 1 sorted),
+        nearest = map item (take (max 0 shuttleCfg.nearestStopsCount) sorted)
       }
 
 -- | The subscription page's commute choices: the days and direction saved on the employee's interest form.
@@ -354,6 +400,23 @@ postShuttleSubscribe (mbPersonId, merchantId) req = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   when (T.null (T.strip req.stopCode)) $ throwError $ InvalidRequest "Pick your pickup stop"
   void $ postShuttleCommute (mbPersonId, merchantId) API.ShuttleCommute {daysOfWeek = req.daysOfWeek, tripType = req.tripType}
+  -- the stop subscribed for becomes the one on the form (approved: GIMS serves it), so every session plans the rider there
+  (company, _) <- SCorporate.requireCorporateOrg person
+  moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
+  (_, pickups) <- DShuttleSession.companyGimsStops moc company
+  forM_ (find ((== req.stopCode) . (.stopCode)) pickups) $ \m -> do
+    interest <- QShuttleInterest.findByPrimaryKey personId >>= fromMaybeM (InvalidRequest "Fill the shuttle interest form first")
+    stampedAt <- getCurrentTime
+    let point = stopPointOf m
+    QShuttleInterest.updateByPrimaryKey
+      interest
+        { DShuttleInterest.stopCode = Just m.stopCode,
+          DShuttleInterest.stopName = Just m.stopName,
+          DShuttleInterest.stopLat = Just point.lat,
+          DShuttleInterest.stopLon = Just point.lon,
+          DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED,
+          DShuttleInterest.updatedAt = stampedAt
+        }
   timeDiff <- SharedCabPass.cityTimeDiff person.merchantOperatingCityId
   now <- getCurrentTime
   passId <- Id <$> generateGUID

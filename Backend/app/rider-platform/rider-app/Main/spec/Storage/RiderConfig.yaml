@@ -89,6 +89,9 @@ RiderConfig:
       bannerEnabled: Bool # show the corporate shuttle banner on the home screen (GET /shuttle/banner)
       bannerForUnverifiedRiders: Bool # also show it to riders without a verified work email, inviting them to verify it
       bannerCompanyIds: "Maybe [Text]" # pass organisation ids whose employees see it; null: every onboarded company
+      allowNewStops: Bool # true: a rider may pick any location, planned into a new stop that needs approval; false: riders pick one of the company's stops in GIMS
+      stopSnapMeters: Int # a location this close to a GIMS stop counts as at that stop
+      nearestStopsCount: Int # how many nearby stops a rider away from every stop is offered
     SharedCabConfig:
       derive: "Eq"
       enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig

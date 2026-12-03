@@ -40,6 +40,11 @@ data ShuttleInterest = ShuttleInterest
     pickupLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
     pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    stopLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
     updatedAt :: Data.Time.UTCTime
   }
@@ -48,6 +53,11 @@ data ShuttleInterest = ShuttleInterest
 data ShuttleLocationSource
   = GPS
   | MANUAL
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
+
+data ShuttleStopStatus
+  = PENDING_APPROVAL
+  | APPROVED
   deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
 
 data ShuttleTripType
@@ -59,3 +69,5 @@ data ShuttleTripType
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleTripType))
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleLocationSource))
+
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleStopStatus))

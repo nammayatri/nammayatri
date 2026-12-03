@@ -4,6 +4,7 @@ imports:
   TimeOfDay: Data.Time.LocalTime
   ShuttleTripType: Domain.Types.ShuttleInterest
   ShuttleLocationSource: Domain.Types.ShuttleInterest
+  ShuttleStopStatus: Domain.Types.ShuttleInterest
   ShuttleSession: Domain.Types.ShuttleTrip
   ShuttleTripStatus: Domain.Types.ShuttleTrip
   Day: Data.Time
@@ -98,6 +99,7 @@ types:
     pickupTime: Maybe TimeOfDay # required for TO_OFFICE and ROUND_TRIP
     dropTime: Maybe TimeOfDay # required for TO_HOME and ROUND_TRIP
     daysOfWeek: "[DayOfWeek]"
+    stopCode: "Maybe !Text" # a GIMS stop (/shuttle/stops or /shuttle/stops/nearby): required unless the city allows new stops; none there: the pickup location becomes a new stop, pending approval
 
   # The caller's saved interest form, to prefill the form when they come back to edit it.
   ShuttleInterestDetails:
@@ -118,11 +120,24 @@ types:
     daysOfWeek: "[DayOfWeek]"
     pausedFrom: Maybe Day # the rider paused the shuttle from this date
     pausedUntil: Maybe Day # through this date; none with pausedFrom: stopped until they resume
+    stop: Maybe ShuttleInterestStop # the rider's stop; none: a new location the planner has not given a stop yet
     submittedAt: UTCTime
     updatedAt: UTCTime
 
+  ShuttleInterestStop:
+    stopCode: "!Text"
+    name: "!Text"
+    status: ShuttleStopStatus # PENDING_APPROVAL: planned, not served in GIMS yet; APPROVED: GIMS serves it
+
   ShuttleInterestResp:
     interest: Maybe ShuttleInterestDetails # none: a new user, who fills the empty form; else the saved form, to edit
+    allowNewStops: Bool # true: the form takes any location (a new one goes to approval); false: the rider picks a GIMS stop
+    stopStatus: Maybe ShuttleStopStatus # PENDING_APPROVAL also while a new location has no stop yet
+
+  # The company's stops near a location: the one it is at (within stopSnapMeters), else the nearest few to pick from.
+  ShuttleNearbyStopsResp:
+    atStop: Maybe ShuttleStopItem
+    nearest: "[ShuttleStopItem]"
 
   # The subscription page's commute choices: the days the employee rides and which way (both ways, to office or to home).
   # Saved on their interest form, so each session's riders follow them.
@@ -270,6 +285,16 @@ apis:
       auth: TokenAuth
       response:
         type: ShuttleStopsResp
+
+  # GET /shuttle/stops/nearby  (whether a location is at one of the company's stops, else the nearest ones)
+  - GET:
+      endpoint: /shuttle/stops/nearby
+      auth: TokenAuth
+      mandatoryQuery:
+        lat: Double
+        lon: Double
+      response:
+        type: ShuttleNearbyStopsResp
 
   # GET /shuttle/commute  (the caller's days and direction, from their interest form)
   - GET:

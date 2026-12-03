@@ -8,6 +8,8 @@ module Domain.Action.Dashboard.AppManagement.ShuttleInterest
     assignSession,
     cancelTrip,
     cancelTripsInPause,
+    companyGimsStops,
+    approveServedStops,
     isFinalised,
     PlannedRoute (..),
     PlannedStop (..),
@@ -789,7 +791,8 @@ ridersOf interests =
     (.riderId)
     [ Rider
         { riderId = interest.personId.getId,
-          home = Maps.LatLong interest.pickupLat interest.pickupLon,
+          -- a rider with a stop (picked from GIMS, or planned for them) is planned there, so their stop stays put
+          home = fromMaybe (Maps.LatLong interest.pickupLat interest.pickupLon) (Maps.LatLong <$> interest.stopLat <*> interest.stopLon),
           toOffice = if interest.tripType /= DShuttleInterest.TO_HOME then minutesOf <$> interest.pickupTime else Nothing,
           fromOffice = if interest.tripType /= DShuttleInterest.TO_OFFICE then minutesOf <$> interest.dropTime else Nothing,
           riderDays = days
@@ -1394,7 +1397,7 @@ planForRiders config merchantOperatingCity date session riders chosen = do
           )
 
 -- | The riders of a date and session (confirmed for that day (enrolledOn), riding that session that weekday, not paused
--- and not cancelled it), and the pickup stop each subscribed with (their pass term's source stop), when they chose one.
+-- and not cancelled it), and each one's stop: the one on their form, else the one their pass term was bought for.
 sessionRiders :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow (Set.Set Text, Map.Map Text Text)
 sessionRiders merchantOperatingCity date session = do
   shuttleCfg <- SShuttleConfig.getShuttleConfig merchantOperatingCity.id
@@ -1404,7 +1407,7 @@ sessionRiders merchantOperatingCity date session = do
   riders <- enrolledOn shuttleCfg date (filter (\i -> i.personId `Set.notMember` cancelled) interests)
   pure
     ( Set.fromList [i.personId.getId | (i, _) <- riders],
-      Map.fromList [(i.personId.getId, stop) | (i, Just term) <- riders, Just stop <- [term.sourceStopCode]]
+      Map.fromList [(i.personId.getId, stop) | (i, term) <- riders, Just stop <- [i.stopCode <|> (term >>= (.sourceStopCode))]]
     )
 
 -- | Riders ride from the stop they subscribed with: in the direction's routes, each rider with a chosen stop that one of
@@ -1898,11 +1901,71 @@ postShuttleInterestShuttleRoutesPublish merchantShortId opCity mbSubscribedOnly 
   Redis.withWaitAndLockRedis ("CorporateShuttle:Publish:Lock:" <> config.feedKey) 60 100000 $ do
     timetable <- QShuttlePublishedTrip.findAllByFeedKeyAndMerchantOperatingCityId config.feedKey merchantOperatingCity.id
     replaceTrips config (nubOrd (map (.routeCode) timetable <> map ((.routeCode) . fst) published)) timetable (concatMap snd published)
+  -- the city's plan (not one date's): riders at a new location get the stop it planned for them, pending until GIMS serves it
+  when (isNothing mbServiceDate) $ assignNewStops merchantOperatingCity published
   let city = T.drop 5 config.feedKey
       folder = city <> ".corp_shuttle.gtfs"
       files = gtfsFiles config (utctDay now) published
       archive = foldr (\(name, body) -> Zip.addEntryToArchive (Zip.toEntry (T.unpack (folder <> "/" <> name)) 315532800 (BL.fromStrict (TE.encodeUtf8 body)))) Zip.emptyArchive files
   pure ShuttleInterestAPI.ShuttleRoutesPublishResp {ShuttleInterestAPI.fileName = folder <> ".zip", ShuttleInterestAPI.gtfsZipBase64 = TE.decodeUtf8 (B64.encode (BL.toStrict (Zip.fromArchive archive)))}
+
+-- | Riders whose stop is not approved get the home-side stop the published plan gave them, pending approval: it is
+-- approved once ops load the feed and GIMS serves it (approveServedStops).
+assignNewStops :: DMOC.MerchantOperatingCity -> Plan -> Environment.Flow ()
+assignNewStops merchantOperatingCity published = do
+  interests <- QShuttleInterest.findAllByMerchantOperatingCityId Nothing Nothing merchantOperatingCity.id
+  now <- getCurrentTime
+  let stopOf rider = listToMaybe [st | (r, _) <- published, st <- r.stops, not st.isOffice, rider `elem` st.stopRiders]
+  forM_ (filter ((/= Just DShuttleInterest.APPROVED) . (.stopStatus)) interests) $ \i ->
+    forM_ (stopOf i.personId.getId) $ \st ->
+      when (Just st.stopCode /= i.stopCode || isNothing i.stopStatus) $
+        QShuttleInterest.updateByPrimaryKey
+          i
+            { DShuttleInterest.stopCode = Just st.stopCode,
+              DShuttleInterest.stopName = Just st.name,
+              DShuttleInterest.stopLat = Just st.lat,
+              DShuttleInterest.stopLon = Just st.lon,
+              DShuttleInterest.stopStatus = Just DShuttleInterest.PENDING_APPROVAL,
+              DShuttleInterest.updatedAt = now
+            }
+
+-- | The company's stops as GIMS serves them: every stop on its routes (CORP-<ORG>-...) in the city's corporate feed. The
+-- one nearest the company's office is the office stop; the rest are home-side stops. Empty until ops load a feed.
+companyGimsStops :: DMOC.MerchantOperatingCity -> DPassOrganization.PassOrganization -> Environment.Flow (Maybe NandiTypes.RouteStopMappingInMemoryServer, [NandiTypes.RouteStopMappingInMemoryServer])
+companyGimsStops merchantOperatingCity company =
+  findCorpConfig merchantOperatingCity >>= \case
+    Nothing -> pure (Nothing, [])
+    Just config -> do
+      baseUrl <- MM.getOTPRestServiceReq config.merchantId config.merchantOperatingCityId
+      let prefix = "CORP-" <> orgCode company.name <> "-"
+          codeOf (r :: NandiTypes.RouteInfoNandi) = T.takeWhileEnd (/= ':') r.id
+      routes <- filter (prefix `T.isPrefixOf`) . map codeOf <$> NandiFlow.getRoutesByGtfsId baseUrl config.feedKey
+      mappings <- concat <$> mapM (\code -> NandiFlow.getRouteStopMappingInMemoryServer baseUrl config.feedKey (Just code) Nothing Nothing) routes
+      let stops = Map.elems (Map.fromList [(m.stopCode, m) | (m :: NandiTypes.RouteStopMappingInMemoryServer) <- mappings])
+          office = case (company.officeLat, company.officeLon) of
+            (Just lat, Just lon) -> listToMaybe (sortOn (RP.metersBetween (Maps.LatLong lat lon) . (.stopPoint)) stops)
+            _ -> Nothing
+      pure (office, filter (\m -> Just m.stopCode /= ((.stopCode) <$> office)) stops)
+
+-- | Pending stops that GIMS now serves are approved, and each rider is told (the finalise job runs it every run).
+approveServedStops :: Id.Id DMOC.MerchantOperatingCity -> Environment.Flow ()
+approveServedStops cityId = do
+  pending <- filter (\i -> i.stopStatus == Just DShuttleInterest.PENDING_APPROVAL && isJust i.stopCode) <$> QShuttleInterest.findAllByMerchantOperatingCityId Nothing Nothing cityId
+  unless (null pending) $ do
+    merchantOperatingCity <- QMerchantOperatingCity.findById cityId >>= fromMaybeM (InvalidRequest ("City not found: " <> cityId.getId))
+    companies <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum cityId DPassType.RegularPass
+    forM_ companies $ \company -> do
+      let mine = filter ((== company.id) . (.passOrganizationId)) pending
+      unless (null mine) $ do
+        (_, pickups) <- companyGimsStops merchantOperatingCity company
+        let served = Map.fromList [(m.stopCode, m) | m <- pickups]
+        forM_ mine $ \i -> forM_ (i.stopCode >>= (`Map.lookup` served)) $ \m -> do
+          now <- getCurrentTime
+          QShuttleInterest.updateByPrimaryKey i {DShuttleInterest.stopName = Just m.stopName, DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED, DShuttleInterest.updatedAt = now}
+          logInfo ("Corporate shuttle: stop " <> m.stopCode <> " approved for " <> i.personId.getId)
+          withTryCatch "shuttleStop:notify" (QPerson.findById i.personId >>= mapM_ (\person -> Notify.notifyShuttleStopApproved person m.stopCode m.stopName)) >>= \case
+            Right () -> pure ()
+            Left err -> logError ("Corporate shuttle: could not tell " <> i.personId.getId <> " their stop is approved: " <> show err)
 
 -- | Seat fares for every forward stop pair of the route, as the FRFS fare tables read them (one fare policy per route).
 writeFares :: DIBC.IntegratedBPPConfig -> DMOC.MerchantOperatingCity -> DFRFSVehicleServiceTier.FRFSVehicleServiceTier -> UTCTime -> PlannedRoute -> Environment.Flow ()

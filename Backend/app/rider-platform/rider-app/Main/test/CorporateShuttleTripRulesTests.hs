@@ -25,7 +25,10 @@ cfg =
       requireSubscription = False,
       bannerEnabled = True,
       bannerForUnverifiedRiders = False,
-      bannerCompanyIds = Nothing
+      bannerCompanyIds = Nothing,
+      allowNewStops = True,
+      stopSnapMeters = 150,
+      nearestStopsCount = 3
     }
 
 -- a weekday rider's form, paused as given
@@ -46,6 +49,11 @@ form from until' =
       passOrganizationId = Id "o",
       pausedFrom = from,
       pausedUntil = until',
+      stopCode = Nothing,
+      stopName = Nothing,
+      stopLat = Nothing,
+      stopLon = Nothing,
+      stopStatus = Nothing,
       personId = Id "p",
       pickupAccuracyMeters = Nothing,
       pickupAddress = "Home",

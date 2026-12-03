@@ -178,47 +178,67 @@ type API =
                                                                                                      )
                                                                                                        :<|> ( ( TokenAuth
                                                                                                                   :> ( "shuttle"
-                                                                                                                         :> ( "commute"
-                                                                                                                                :> Get
-                                                                                                                                     ('[JSON])
-                                                                                                                                     API.Types.UI.ShuttleInterest.ShuttleCommute
+                                                                                                                         :> ( "stops"
+                                                                                                                                :> ( "nearby"
+                                                                                                                                       :> ( MandatoryQueryParam
+                                                                                                                                              "lat"
+                                                                                                                                              Kernel.Prelude.Double
+                                                                                                                                              :> ( MandatoryQueryParam
+                                                                                                                                                     "lon"
+                                                                                                                                                     Kernel.Prelude.Double
+                                                                                                                                                     :> Get
+                                                                                                                                                          ('[JSON])
+                                                                                                                                                          API.Types.UI.ShuttleInterest.ShuttleNearbyStopsResp
+                                                                                                                                                 )
+                                                                                                                                          )
+                                                                                                                                   )
                                                                                                                             )
                                                                                                                      )
                                                                                                               )
                                                                                                                 :<|> ( ( TokenAuth
                                                                                                                            :> ( "shuttle"
                                                                                                                                   :> ( "commute"
-                                                                                                                                         :> ( ReqBody
-                                                                                                                                                ('[JSON])
-                                                                                                                                                API.Types.UI.ShuttleInterest.ShuttleCommute
-                                                                                                                                                :> Post
-                                                                                                                                                     ('[JSON])
-                                                                                                                                                     Kernel.Types.APISuccess.APISuccess
-                                                                                                                                            )
+                                                                                                                                         :> Get
+                                                                                                                                              ('[JSON])
+                                                                                                                                              API.Types.UI.ShuttleInterest.ShuttleCommute
                                                                                                                                      )
                                                                                                                               )
                                                                                                                        )
                                                                                                                          :<|> ( ( TokenAuth
                                                                                                                                     :> ( "shuttle"
-                                                                                                                                           :> ( "subscribe"
+                                                                                                                                           :> ( "commute"
                                                                                                                                                   :> ( ReqBody
                                                                                                                                                          ('[JSON])
-                                                                                                                                                         API.Types.UI.ShuttleInterest.ShuttleSubscribeReq
+                                                                                                                                                         API.Types.UI.ShuttleInterest.ShuttleCommute
                                                                                                                                                          :> Post
                                                                                                                                                               ('[JSON])
-                                                                                                                                                              API.Types.UI.ShuttleInterest.ShuttleSubscriptionResp
+                                                                                                                                                              Kernel.Types.APISuccess.APISuccess
                                                                                                                                                      )
                                                                                                                                               )
                                                                                                                                        )
                                                                                                                                 )
-                                                                                                                                  :<|> ( TokenAuth
-                                                                                                                                           :> ( "shuttle"
-                                                                                                                                                  :> ( "subscription"
-                                                                                                                                                         :> Get
-                                                                                                                                                              ('[JSON])
-                                                                                                                                                              API.Types.UI.ShuttleInterest.ShuttleSubscriptionResp
-                                                                                                                                                     )
-                                                                                                                                              )
+                                                                                                                                  :<|> ( ( TokenAuth
+                                                                                                                                             :> ( "shuttle"
+                                                                                                                                                    :> ( "subscribe"
+                                                                                                                                                           :> ( ReqBody
+                                                                                                                                                                  ('[JSON])
+                                                                                                                                                                  API.Types.UI.ShuttleInterest.ShuttleSubscribeReq
+                                                                                                                                                                  :> Post
+                                                                                                                                                                       ('[JSON])
+                                                                                                                                                                       API.Types.UI.ShuttleInterest.ShuttleSubscriptionResp
+                                                                                                                                                              )
+                                                                                                                                                       )
+                                                                                                                                                )
+                                                                                                                                         )
+                                                                                                                                           :<|> ( TokenAuth
+                                                                                                                                                    :> ( "shuttle"
+                                                                                                                                                           :> ( "subscription"
+                                                                                                                                                                  :> Get
+                                                                                                                                                                       ('[JSON])
+                                                                                                                                                                       API.Types.UI.ShuttleInterest.ShuttleSubscriptionResp
+                                                                                                                                                              )
+                                                                                                                                                       )
+                                                                                                                                                )
                                                                                                                                        )
                                                                                                                               )
                                                                                                                      )
@@ -236,7 +256,7 @@ type API =
          )
 
 handler :: Environment.FlowServer API
-handler = postShuttleInterest :<|> getShuttleInterest :<|> postShuttleInterestPause :<|> postShuttleInterestResume :<|> getShuttleBanner :<|> getShuttleEligibility :<|> postShuttleTripCancel :<|> getShuttleTrip :<|> getShuttleTripsUpcoming :<|> getShuttleTripRescheduleOptions :<|> postShuttleTripReschedule :<|> getShuttleStops :<|> getShuttleCommute :<|> postShuttleCommute :<|> postShuttleSubscribe :<|> getShuttleSubscription
+handler = postShuttleInterest :<|> getShuttleInterest :<|> postShuttleInterestPause :<|> postShuttleInterestResume :<|> getShuttleBanner :<|> getShuttleEligibility :<|> postShuttleTripCancel :<|> getShuttleTrip :<|> getShuttleTripsUpcoming :<|> getShuttleTripRescheduleOptions :<|> postShuttleTripReschedule :<|> getShuttleStops :<|> getShuttleStopsNearby :<|> getShuttleCommute :<|> postShuttleCommute :<|> postShuttleSubscribe :<|> getShuttleSubscription
 
 postShuttleInterest ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -305,6 +325,13 @@ postShuttleTripReschedule a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPerso
 
 getShuttleStops :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleStopsResp
 getShuttleStops a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.getShuttleStops (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+
+getShuttleStopsNearby ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  (Kernel.Prelude.Double -> (Kernel.Prelude.Double -> Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleNearbyStopsResp))
+getShuttleStopsNearby a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.ShuttleInterest.getShuttleStopsNearby (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
 
 getShuttleCommute :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.ShuttleInterest.ShuttleCommute
 getShuttleCommute a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.ShuttleInterest.getShuttleCommute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)

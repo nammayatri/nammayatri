@@ -42,6 +42,13 @@ ShuttleInterest:
     # until they resume
     pausedFrom: Maybe Day
     pausedUntil: Maybe Day
+    # the rider's home-side stop (the morning pickup and the evening drop): one they picked from GIMS, or the one the
+    # planner gave their own location once ops published it; stopStatus says whether GIMS serves it yet
+    stopCode: Maybe Text
+    stopName: Maybe Text
+    stopLat: Maybe Double
+    stopLon: Maybe Double
+    stopStatus: Maybe ShuttleStopStatus
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     createdAt: UTCTime
@@ -54,10 +61,14 @@ ShuttleInterest:
     ShuttleLocationSource:
       enum: "GPS, MANUAL"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+    ShuttleStopStatus:
+      enum: "PENDING_APPROVAL, APPROVED"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleTripType>
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleLocationSource>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleStopStatus>
 
   beamType:
     daysOfWeek: "[Text]"
@@ -75,6 +86,9 @@ ShuttleInterest:
     tripType: text
     pickupLocationSource: text
     dropLocationSource: text
+    stopCode: text
+    stopName: text
+    stopStatus: text
     pickupTime: time
     dropTime: time
     daysOfWeek: "text[]"

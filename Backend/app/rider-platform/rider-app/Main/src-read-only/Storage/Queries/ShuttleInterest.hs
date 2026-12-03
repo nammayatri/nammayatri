@@ -71,6 +71,11 @@ updateByPrimaryKey (Domain.Types.ShuttleInterest.ShuttleInterest {..}) = do
       Se.Set Beam.pickupLocationSource pickupLocationSource,
       Se.Set Beam.pickupLon pickupLon,
       Se.Set Beam.pickupTime pickupTime,
+      Se.Set Beam.stopCode stopCode,
+      Se.Set Beam.stopLat stopLat,
+      Se.Set Beam.stopLon stopLon,
+      Se.Set Beam.stopName stopName,
+      Se.Set Beam.stopStatus stopStatus,
       Se.Set Beam.tripType tripType,
       Se.Set Beam.updatedAt _now
     ]
@@ -102,6 +107,11 @@ instance FromTType' Beam.ShuttleInterest Domain.Types.ShuttleInterest.ShuttleInt
             pickupLocationSource = pickupLocationSource,
             pickupLon = pickupLon,
             pickupTime = pickupTime,
+            stopCode = stopCode,
+            stopLat = stopLat,
+            stopLon = stopLon,
+            stopName = stopName,
+            stopStatus = stopStatus,
             tripType = tripType,
             updatedAt = updatedAt
           }
@@ -130,6 +140,11 @@ instance ToTType' Beam.ShuttleInterest Domain.Types.ShuttleInterest.ShuttleInter
         Beam.pickupLocationSource = pickupLocationSource,
         Beam.pickupLon = pickupLon,
         Beam.pickupTime = pickupTime,
+        Beam.stopCode = stopCode,
+        Beam.stopLat = stopLat,
+        Beam.stopLon = stopLon,
+        Beam.stopName = stopName,
+        Beam.stopStatus = stopStatus,
         Beam.tripType = tripType,
         Beam.updatedAt = updatedAt
       }

@@ -1018,3 +1018,8 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN corporate_shuttle_config json ;
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+
