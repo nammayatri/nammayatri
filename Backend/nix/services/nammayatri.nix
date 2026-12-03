@@ -1261,6 +1261,11 @@ in
               environment = {
                 VITE_BAP_URL = "http://localhost:${toString ports.rider-app}";
                 VITE_BPP_URL = "http://localhost:${toString ports.dynamic-offer-driver-app}";
+                # The driver- and rider-facing /ui pages (the driver app's
+                # onboarding webview) go through control-center's /driver-app
+                # and /rider-app proxies, which have no default target.
+                VITE_DRIVER_APP_URL = "http://localhost:${toString ports.dynamic-offer-driver-app}";
+                VITE_RIDER_APP_URL = "http://localhost:${toString ports.rider-app}";
               };
               command = pkgs.writeShellApplication {
                 name = "control-centre";
