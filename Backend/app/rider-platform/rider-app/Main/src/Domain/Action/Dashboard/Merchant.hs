@@ -1007,7 +1007,13 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
           }
         DIssueHandler.dashboardIssueHandle
         ICommon.CUSTOMER
-  pure $ Common.CreateMerchantOperatingCityRes newMerchantOperatingCityId.getId
+  pure $
+    Common.CreateMerchantOperatingCityRes
+      { cityId = newMerchantOperatingCityId.getId,
+        merchantId = newMerchantId.getId,
+        subscriberId = targetMerchant.bapId,
+        uniqueKeyId = targetMerchant.bapUniqueKeyId
+      }
   where
     getCityStdCode newCity mbCityStdCode = do
       mbMerchantOperatingCity <- CQMOC.findByCity newCity

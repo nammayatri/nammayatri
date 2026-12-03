@@ -37,6 +37,7 @@ import Kernel.Utils.Geometry (getGeomFromKML)
 import qualified Lib.GateInfo.Geometry as GGeom
 import qualified Lib.Types.SpecialLocation
 import "lib-dashboard" Storage.Beam.SchemaInstances ()
+import qualified Storage.Queries.Merchant as QMerchant
 import qualified "lib-dashboard" Storage.Queries.Merchant as QDashboardMerchant
 import Tools.Auth.DashboardUserAuth
 
@@ -62,10 +63,23 @@ processMerchantCreateRequest merchantShortId opCity canCreateMerchant req@Dashbo
   geom <- getGeomFromKML req.file >>= fromMaybeM (InvalidRequest "Cannot convert KML to Geom.")
   geomGeoJson <- GGeom.getGeoJsonFromKML req.file >>= fromMaybeM (InvalidRequest "Cannot convert KML to GeoJSON.")
   now <- getCurrentTime
+  resolvedMerchantData <- forM merchantData $ \merchantD -> do
+    mbExistingMerchant <- QMerchant.findByShortId (Kernel.Types.Id.ShortId merchantD.shortId)
+    case mbExistingMerchant of
+      Nothing -> return merchantD
+      Just existingMerchant ->
+        return
+          Dashboard.Common.Merchant.MerchantData
+            { name = merchantD.name,
+              shortId = merchantD.shortId,
+              subscriberId = existingMerchant.id.getId,
+              uniqueKeyId = existingMerchant.uniqueKeyId,
+              networkParticipantId = merchantD.networkParticipantId
+            }
   -- Resolve the target merchant WITHOUT persisting it yet, and reject illegal city/create usage upfront.
   -- mbNewMerchant is Just only when a new dashboard merchant row still needs to be created.
   (merchant, mbNewMerchant) <-
-    case (merchantData, canCreateMerchant) of
+    case (resolvedMerchantData, canCreateMerchant) of
       (Just merchantD, True) ->
         runInDashboardDb (QDashboardMerchant.findByShortId (Kernel.Types.Id.ShortId merchantD.shortId)) >>= \case
           Nothing -> do
@@ -80,7 +94,7 @@ processMerchantCreateRequest merchantShortId opCity canCreateMerchant req@Dashbo
     Domain.Action.Dashboard.Management.Merchant.postMerchantConfigOperatingCityCreate
       merchantShortId
       opCity
-      Dashboard.Common.Merchant.CreateMerchantOperatingCityReqT {geom = T.pack geom, geomGeoJson = geomGeoJson, ..}
+      Dashboard.Common.Merchant.CreateMerchantOperatingCityReqT {geom = T.pack geom, geomGeoJson = geomGeoJson, merchantData = resolvedMerchantData, ..}
   runInDashboardDb $ do
     whenJust mbNewMerchant QDashboardMerchant.create
     unless (req.city `elem` merchant.supportedOperatingCities) $
