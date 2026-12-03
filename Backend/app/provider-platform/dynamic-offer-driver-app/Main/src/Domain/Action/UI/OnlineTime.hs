@@ -17,8 +17,9 @@ import qualified SharedLogic.DriverOnlineTime as SDOT
 import Tools.Error
 
 -- | Driver-app refresh: recompute THIS driver's real online time for a (merchant-local) date
--- (driver id from the auth token, never the body) from the ClickHouse ping stream, write a
--- shadow cache, and return the fresh value. Rate-limited because it reads the analytics store.
+-- (driver id from the auth token, never the body). For today this is incremental — only the pings
+-- since the last refresh are recomputed and merged with the cached running total; a past date is
+-- computed once and cached. Rate-limited because it reads the analytics store.
 postDriverOnlineTimeRefresh ::
   (Maybe (Id DP.Person), Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Common.RefreshDriverOnlineTimeReq ->
@@ -26,9 +27,7 @@ postDriverOnlineTimeRefresh ::
 postDriverOnlineTimeRefresh (mbPersonId, _merchantId, merchantOpCityId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found in token")
   checkSlidingWindowLimitWithOptions (refreshHitsKey personId) refreshRateLimitOptions
-  (day, fromDate, toDate, maxGapSeconds) <- SDOT.resolveDateWindow merchantOpCityId req.date req.maxGapSeconds
-  res <- SDOT.computeDriverOnlineTime personId fromDate toDate maxGapSeconds
-  SDOT.cacheRealOnlineResult personId day res
+  (day, res) <- SDOT.refreshDriverOnlineTime personId merchantOpCityId req.date req.maxGapSeconds
   pure $ toResp day res
 
 toResp :: Time.Day -> SDOT.OnlineTimeResult -> Common.RefreshDriverOnlineTimeResp
@@ -44,7 +43,7 @@ toResp day r =
       lastPingAt = r.lastPingAt
     }
 
--- | At most 5 refreshes per driver per minute (this call hits ClickHouse).
+-- | At most 5 refreshes per driver per minute (this call reads ClickHouse).
 refreshRateLimitOptions :: APIRateLimitOptions
 refreshRateLimitOptions = APIRateLimitOptions {limit = 5, limitResetTimeInSec = 60}
 
