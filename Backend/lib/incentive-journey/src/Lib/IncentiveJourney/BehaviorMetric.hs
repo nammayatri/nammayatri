@@ -12,6 +12,7 @@ module Lib.IncentiveJourney.BehaviorMetric
     mergeMetricContext,
     progressiveMergeMetricContext,
     metricContextFromCurrentMetrics,
+    scopedMetricContext,
     applyRideDeltasToContext,
     metricValueForCondition,
     evaluateBehaviorCondition,
@@ -166,35 +167,31 @@ enrichWithDerivedBehaviorRates ctx =
         }
 
 -- | Lift stats.currentMetrics (Inside/Outside + bag keys) into a MetricContext for settle/eval.
-metricContextFromCurrentMetrics :: Maybe Value -> MetricContext
-metricContextFromCurrentMetrics mbMetrics =
-  let online = Evaluation.lookupOnlineMinutes mbMetrics mempty
-      rrRecv = Evaluation.lookupMetricInt mbMetrics mempty "rrReceived"
-      rrAcc = Evaluation.lookupMetricInt mbMetrics mempty "rrAccepted"
-      dx = Evaluation.lookupMetricInt mbMetrics mempty "dxCancel"
-      daf = Evaluation.lookupMetricInt mbMetrics mempty "dafCancel"
-      rides = Evaluation.lookupMetricInt mbMetrics mempty varRidesCompleted
+metricContextFromCurrentMetrics :: Evaluation.MetricScope -> Maybe Value -> MetricContext
+metricContextFromCurrentMetrics scope mbMetrics =
+  let get = Evaluation.lookupMetricIntIn scope mbMetrics mempty
       earningsInside = maybe 0 round (Evaluation.lookupNumber mbMetrics Evaluation.earningInsideKey)
       earningsOutside = maybe 0 round (Evaluation.lookupNumber mbMetrics Evaluation.earningOutsideKey)
-      earnings = Evaluation.lookupMetricInt mbMetrics mempty varEarnings
-      earningsTotal = max earnings (earningsInside + earningsOutside)
-      distance = Evaluation.lookupMetricInt mbMetrics mempty varDistanceMeters
-      rideTime = Evaluation.lookupMetricInt mbMetrics mempty varRideTimeSeconds
+      earnings = case scope of
+        Evaluation.AllDayMetrics -> max (get varEarnings) (earningsInside + earningsOutside)
+        Evaluation.InsideTimeboundMetrics -> get varEarnings
    in enrichWithDerivedBehaviorRates $
         MetricContext
           { vars =
-              HM.fromList
-                [ (varOnlineMinutes, online),
-                  (varRrReceived, rrRecv),
-                  (varRrAccepted, rrAcc),
-                  (varDxCancel, dx),
-                  (varDafCancel, daf),
-                  (varRidesCompleted, rides),
-                  (varEarnings, earningsTotal),
-                  (varDistanceMeters, distance),
-                  (varRideTimeSeconds, rideTime)
-                ]
+              HM.fromList $
+                (varEarnings, earnings) :
+                  [(k, get k) | k <- [varOnlineMinutes, varRrReceived, varRrAccepted, varDxCancel, varDafCancel, varRidesCompleted, varDistanceMeters, varRideTimeSeconds]]
           }
+
+-- | Stats row (progressive SoT) merged with the Redis bag, in a scope.
+-- ij:bm counts only inside a bounded window, so it raises the stats *InsideTimebound keys (the all-day
+-- total then keeps the stored outside part); the period ride bag counts every ride, so inside scope skips it.
+scopedMetricContext :: Evaluation.MetricScope -> Maybe Value -> MetricContext -> MetricContext
+scopedMetricContext scope mbStatsMetrics bag =
+  let statsCtx = metricContextFromCurrentMetrics scope (Evaluation.mergeCurrentMetricsScoped mbStatsMetrics mempty bag.vars)
+   in case scope of
+        Evaluation.AllDayMetrics -> progressiveMergeMetricContext statsCtx bag
+        Evaluation.InsideTimeboundMetrics -> statsCtx
 
 -- | Add this ride's deltas onto period ride counters already in the bag.
 applyRideDeltasToContext :: RideDeltas -> MetricContext -> MetricContext
