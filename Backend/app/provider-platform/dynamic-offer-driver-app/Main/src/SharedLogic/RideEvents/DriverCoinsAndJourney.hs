@@ -145,7 +145,7 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
                 mbDropSpecialLocationId
                 timeBoundReferenceUtc
                 rideDeltas
-          else DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.DynamicOfferTrip) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
+          else DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.DynamicOfferTrip False) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
       when (DTC.isRideOtpTrip booking.tripCategory && validRideTaken) $ do
         DC.incrementOTPValidRideCount driverId expirationPeriod 1
         let vehCategory = DTVeh.getVehicleCategoryFromVehicleVariantDefault ride.vehicleVariant
@@ -163,8 +163,10 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
           thresholdConfig.timeDiffFromUtc
           timeBoundReferenceUtc
         hasJourneys <- SLJourney.hasAssignedJourneys driverId
-        unless hasJourneys $
-          DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.OTPRideTrip) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
+        unless hasJourneys $ do
+          let isSpotDerived = fromMaybe False booking.isSpotRide
+          logInfo $ "SpotRideCompleted trace rideId=" <> ride.id.getId <> " isSpotRide=" <> show booking.isSpotRide
+          DC.driverCoinsEvent driverId mbDriver booking.providerId booking.merchantOperatingCityId (DCT.EndRide (isJust booking.disabilityTag) (booking.coinsRewardedOnGoldTierRide) ride metroRideType DCT.OTPRideTrip isSpotDerived) (Just ride.id.getId) ride.vehicleVariant (Just booking.vehicleServiceTier) (Just booking.configInExperimentVersions) booking.area
 
 computeShouldFlagRiderForRepeatCustomerFraud ::
   (MonadFlow m, Esq.EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>

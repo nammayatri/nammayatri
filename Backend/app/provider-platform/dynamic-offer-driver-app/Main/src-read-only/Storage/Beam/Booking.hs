@@ -73,6 +73,7 @@ data BookingT f = BookingT
     isReferredRide :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isSafetyPlus :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isScheduled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    isSpotRide :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     ledgerWriteMode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     maxEstimatedDistance :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters),
     merchantOperatingCityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
