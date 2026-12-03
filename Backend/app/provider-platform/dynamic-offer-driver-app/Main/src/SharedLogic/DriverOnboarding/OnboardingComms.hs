@@ -14,6 +14,7 @@
 module SharedLogic.DriverOnboarding.OnboardingComms
   ( setOnboardingAs,
     setOnboardingAsWithoutLock,
+    asFleetDriverForLink,
     resetOnboardingAsIfNoFleet,
     notifyOnFleetOwnerChange,
     UnlinkInitiator (..),
@@ -23,6 +24,7 @@ module SharedLogic.DriverOnboarding.OnboardingComms
   )
 where
 
+import qualified Control.Monad.Catch as Catch
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -34,6 +36,7 @@ import Kernel.External.Types (Language (..))
 import Kernel.Prelude
 import Kernel.Types.Forkable (Forkable, fork)
 import Kernel.Types.Id
+import Kernel.Types.TryException (withTryCatch)
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.DashboardAlert as SDA
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
@@ -91,6 +94,19 @@ setOnboardingAs transporterConfig actor driver onboardingAs = setOnboardingAsHel
 --   so this skips the guard (and its recompute, which the caller's guard runs).
 setOnboardingAsWithoutLock :: (OnboardingFlow m r, Forkable m) => DTC.TransporterConfig -> DP.Person -> DI.OnboardingAs -> m ()
 setOnboardingAsWithoutLock transporterConfig driver onboardingAs = setOnboardingAsHelper transporterConfig SGuard.None driver onboardingAs False
+
+-- | The link's guard refuses a self-employed driver, so he becomes a fleet driver first; a refused link that leaves
+--   him with no fleet link gives him back his previous type.
+asFleetDriverForLink :: (OnboardingFlow m r, Forkable m) => DTC.TransporterConfig -> SGuard.Actor -> DP.Person -> m a -> m a
+asFleetDriverForLink transporterConfig actor driver link = do
+  mbPrevious <- ((.onboardingAs) =<<) <$> QDIExtra.findById (cast driver.id)
+  setOnboardingAs transporterConfig actor driver DI.FLEET_DRIVER
+  link `Catch.onException` whenJust (mfilter (/= DI.FLEET_DRIVER) mbPrevious) restore
+  where
+    -- Best effort: the link's own error is the one the caller sees.
+    restore previous = void . withTryCatch "asFleetDriverForLink:restore" $ do
+      associations <- QFDA.findAllByDriverIdWithStatus driver.id
+      when (null associations) $ setOnboardingAs transporterConfig SGuard.None driver previous
 
 setOnboardingAsHelper :: (OnboardingFlow m r, Forkable m) => DTC.TransporterConfig -> SGuard.Actor -> DP.Person -> DI.OnboardingAs -> Bool -> m ()
 setOnboardingAsHelper transporterConfig actor driver onboardingAs locked = do

@@ -3797,18 +3797,18 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
       (person, isNew) <- fetchOrCreatePerson moc req_
       checkAndUpdateAddDriverLimit moc.id transporterConfig person.id
       (if isNew then pure False else DDriver.checkFleetDriverAssociation fleetOwner.id person.id)
-        >>= \isAssociated -> unless isAssociated $ do
-          SOnboardingComms.setOnboardingAs transporterConfig requestorActor person DI.FLEET_DRIVER
-          SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver fleetOwner.id person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
-            unless isNew $ do
-              SA.endDriverAssociations moc.id transporterConfig person
-              when (merchant.overwriteAssociation == Just True) $
-                DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
-            let onboardedOperatorId = if isNew then mbOperatorId else Nothing
-            FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False DFDA.Fleet Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
-            whenJust req_.badgeType $ createOrUpdateFleetBadge merchant moc person req_ fleetOwner
-            fork "Sending onboarding link SMS to Driver" $
-              SOnbCommon.sendOnboardingLinkSms moc transporterConfig person (Just fleetOwner)
+        >>= \isAssociated -> unless isAssociated $
+          SOnboardingComms.asFleetDriverForLink transporterConfig requestorActor person $
+            SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver fleetOwner.id person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
+              unless isNew $ do
+                SA.endDriverAssociations moc.id transporterConfig person
+                when (merchant.overwriteAssociation == Just True) $
+                  DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
+              let onboardedOperatorId = if isNew then mbOperatorId else Nothing
+              FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False DFDA.Fleet Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
+              whenJust req_.badgeType $ createOrUpdateFleetBadge merchant moc person req_ fleetOwner
+              fork "Sending onboarding link SMS to Driver" $
+                SOnbCommon.sendOnboardingLinkSms moc transporterConfig person (Just fleetOwner)
       pure person.id
 
     linkDriverToOperator :: DM.Merchant -> DMOC.MerchantOperatingCity -> DP.Person -> DriverDetails -> Flow (Id DP.Person) -- TODO: create single query to update all later
