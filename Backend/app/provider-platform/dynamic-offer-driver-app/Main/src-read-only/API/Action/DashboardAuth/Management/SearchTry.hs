@@ -23,19 +23,18 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("searchTry" :> PostSearchTryRecentSearchTries)
+type API = "searchTry" :> PostSearchTryRecentSearchTries
 
 type PostSearchTryRecentSearchTries =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_MANAGEMENT/SEARCH_TRY/POST_SEARCH_TRY_RECENT_SEARCH_TRIES"
-      :> API.Types.ProviderPlatform.Management.SearchTry.PostSearchTryRecentSearchTries
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/SEARCH_TRY/POST_SEARCH_TRY_RECENT_SEARCH_TRIES"
+    :> API.Types.ProviderPlatform.Management.SearchTry.PostSearchTryRecentSearchTries
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = postSearchTryRecentSearchTries merchantId city
 
-postSearchTryRecentSearchTries :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.SearchTry.RecentSearchTriesReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.SearchTry.RecentSearchTriesRes)
+postSearchTryRecentSearchTries :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.ProviderPlatform.Management.SearchTry.RecentSearchTriesReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.SearchTry.RecentSearchTriesRes)))
 postSearchTryRecentSearchTries a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

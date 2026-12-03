@@ -14,7 +14,7 @@ import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
 import Servant
 
-type API = (API.Action.DashboardAuth.IssueManagement.Issue.API :<|> API.Action.DashboardAuth.IssueManagement.IssueList.API)
+type API = API.Action.DashboardAuth.IssueManagement.Issue.API :<|> API.Action.DashboardAuth.IssueManagement.IssueList.API
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = API.Action.DashboardAuth.IssueManagement.Issue.handler merchantId city :<|> API.Action.DashboardAuth.IssueManagement.IssueList.handler merchantId city

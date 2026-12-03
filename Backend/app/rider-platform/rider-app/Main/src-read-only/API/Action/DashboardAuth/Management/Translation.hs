@@ -23,7 +23,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "translation" :> (GetTranslationDomains :<|> (GetTranslationKeys :<|> PostTranslationUpsert))
+type API = "translation" :> (GetTranslationDomains :<|> GetTranslationKeys :<|> PostTranslationUpsert)
 
 type GetTranslationDomains = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/TRANSLATION/GET_TRANSLATION_DOMAINS" :> API.Types.RiderPlatform.Management.Translation.GetTranslationDomains
 

@@ -7,14 +7,12 @@ import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data DriverQueueHistoryRes = DriverQueueHistoryRes {trackingState :: Kernel.Prelude.Maybe QueueTrackingState, currentRank :: Kernel.Prelude.Maybe Kernel.Prelude.Int, events :: [QueueHistoryEvent]}
   deriving stock (Generic)
@@ -193,61 +191,41 @@ data VehicleQueueStats = VehicleQueueStats
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("specialZoneQueue" :> (PostSpecialZoneQueueTriggerNotify :<|> GetSpecialZoneQueueTriggerNotifyStatus :<|> GetSpecialZoneQueueQueueStats :<|> PostSpecialZoneQueueManualQueueAdd :<|> PostSpecialZoneQueueManualQueueRemove :<|> GetSpecialZoneQueueDriverQueuePosition :<|> GetSpecialZoneQueueDriverQueueHistory :<|> GetSpecialZoneQueueDriverQueueRequests))
+type PostSpecialZoneQueueTriggerNotify = "triggerNotify" :> ReqBody '[JSON] TriggerSpecialZoneQueueNotifyReq :> Post '[JSON] TriggerSpecialZoneQueueNotifyRes
 
-type PostSpecialZoneQueueTriggerNotify = ("triggerNotify" :> ReqBody '[JSON] TriggerSpecialZoneQueueNotifyReq :> Post '[JSON] TriggerSpecialZoneQueueNotifyRes)
+type GetSpecialZoneQueueTriggerNotifyStatus = "triggerNotify" :> "status" :> Get '[JSON] TriggerSpecialZoneQueueNotifyStatusRes
 
-type GetSpecialZoneQueueTriggerNotifyStatus = ("triggerNotify" :> "status" :> Get '[JSON] TriggerSpecialZoneQueueNotifyStatusRes)
+type GetSpecialZoneQueueQueueStats = "queueStats" :> Capture "gateId" Kernel.Prelude.Text :> Get '[JSON] SpecialZoneQueueStatsRes
 
-type GetSpecialZoneQueueQueueStats = ("queueStats" :> Capture "gateId" Kernel.Prelude.Text :> Get '[JSON] SpecialZoneQueueStatsRes)
+type PostSpecialZoneQueueManualQueueAdd = "manualQueueAdd" :> ReqBody '[JSON] ManualQueueAddReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostSpecialZoneQueueManualQueueAdd = ("manualQueueAdd" :> ReqBody '[JSON] ManualQueueAddReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-type PostSpecialZoneQueueManualQueueRemove = ("manualQueueRemove" :> ReqBody '[JSON] ManualQueueRemoveReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostSpecialZoneQueueManualQueueRemove = "manualQueueRemove" :> ReqBody '[JSON] ManualQueueRemoveReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type GetSpecialZoneQueueDriverQueuePosition =
-  ( "driverQueuePosition" :> MandatoryQueryParam "driverId" Kernel.Prelude.Text
-      :> MandatoryQueryParam
-           "specialLocationId"
-           Kernel.Prelude.Text
-      :> MandatoryQueryParam "vehicleType" Kernel.Prelude.Text
-      :> Get '[JSON] DriverQueuePositionRes
-  )
+  "driverQueuePosition" :> MandatoryQueryParam "driverId" Kernel.Prelude.Text
+    :> MandatoryQueryParam
+         "specialLocationId"
+         Kernel.Prelude.Text
+    :> MandatoryQueryParam "vehicleType" Kernel.Prelude.Text
+    :> Get '[JSON] DriverQueuePositionRes
 
-type GetSpecialZoneQueueDriverQueueHistory = ("driverQueueHistory" :> MandatoryQueryParam "driverId" Kernel.Prelude.Text :> Get '[JSON] DriverQueueHistoryRes)
+type GetSpecialZoneQueueDriverQueueHistory = "driverQueueHistory" :> MandatoryQueryParam "driverId" Kernel.Prelude.Text :> Get '[JSON] DriverQueueHistoryRes
 
 type GetSpecialZoneQueueDriverQueueRequests =
-  ( "driverQueueRequests" :> QueryParam "phoneNumber" Kernel.Prelude.Text :> QueryParam "vehicleNumber" Kernel.Prelude.Text
-      :> QueryParam
-           "from"
-           Kernel.Prelude.UTCTime
-      :> QueryParam "to" Kernel.Prelude.UTCTime
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> Get
-           '[JSON]
-           DriverQueueRequestsRes
-  )
-
-data SpecialZoneQueueAPIs = SpecialZoneQueueAPIs
-  { postSpecialZoneQueueTriggerNotify :: TriggerSpecialZoneQueueNotifyReq -> EulerHS.Types.EulerClient TriggerSpecialZoneQueueNotifyRes,
-    getSpecialZoneQueueTriggerNotifyStatus :: EulerHS.Types.EulerClient TriggerSpecialZoneQueueNotifyStatusRes,
-    getSpecialZoneQueueQueueStats :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient SpecialZoneQueueStatsRes,
-    postSpecialZoneQueueManualQueueAdd :: ManualQueueAddReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postSpecialZoneQueueManualQueueRemove :: ManualQueueRemoveReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getSpecialZoneQueueDriverQueuePosition :: Kernel.Prelude.Text -> Kernel.Prelude.Text -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient DriverQueuePositionRes,
-    getSpecialZoneQueueDriverQueueHistory :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient DriverQueueHistoryRes,
-    getSpecialZoneQueueDriverQueueRequests :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient DriverQueueRequestsRes
-  }
-
-mkSpecialZoneQueueAPIs :: (Client EulerHS.Types.EulerClient API -> SpecialZoneQueueAPIs)
-mkSpecialZoneQueueAPIs specialZoneQueueClient = (SpecialZoneQueueAPIs {..})
-  where
-    postSpecialZoneQueueTriggerNotify :<|> getSpecialZoneQueueTriggerNotifyStatus :<|> getSpecialZoneQueueQueueStats :<|> postSpecialZoneQueueManualQueueAdd :<|> postSpecialZoneQueueManualQueueRemove :<|> getSpecialZoneQueueDriverQueuePosition :<|> getSpecialZoneQueueDriverQueueHistory :<|> getSpecialZoneQueueDriverQueueRequests = specialZoneQueueClient
+  "driverQueueRequests" :> QueryParam "phoneNumber" Kernel.Prelude.Text :> QueryParam "vehicleNumber" Kernel.Prelude.Text
+    :> QueryParam
+         "from"
+         Kernel.Prelude.UTCTime
+    :> QueryParam "to" Kernel.Prelude.UTCTime
+    :> QueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> Get
+         '[JSON]
+         DriverQueueRequestsRes
 
 data SpecialZoneQueueUserActionType
   = POST_SPECIAL_ZONE_QUEUE_TRIGGER_NOTIFY

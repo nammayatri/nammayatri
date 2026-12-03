@@ -25,19 +25,18 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("penalty" :> PostPenaltyTriggerJobCancellationPenaltyServiceName)
+type API = "penalty" :> PostPenaltyTriggerJobCancellationPenaltyServiceName
 
 type PostPenaltyTriggerJobCancellationPenaltyServiceName =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_APP_MANAGEMENT/PENALTY/POST_PENALTY_TRIGGER_JOB_CANCELLATION_PENALTY_SERVICE_NAME"
-      :> API.Types.Dashboard.AppManagement.Penalty.PostPenaltyTriggerJobCancellationPenaltyServiceName
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_APP_MANAGEMENT/PENALTY/POST_PENALTY_TRIGGER_JOB_CANCELLATION_PENALTY_SERVICE_NAME"
+    :> API.Types.Dashboard.AppManagement.Penalty.PostPenaltyTriggerJobCancellationPenaltyServiceName
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = postPenaltyTriggerJobCancellationPenaltyServiceName merchantId city
 
-postPenaltyTriggerJobCancellationPenaltyServiceName :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Dashboard.Common.ServiceNames -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postPenaltyTriggerJobCancellationPenaltyServiceName :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Dashboard.Common.ServiceNames -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
 postPenaltyTriggerJobCancellationPenaltyServiceName a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

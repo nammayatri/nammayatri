@@ -25,7 +25,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "coins" :> (PostDriverCoinsBulkUploadCoins :<|> (PostDriverCoinsBulkUploadCoinsV2 :<|> (GetDriverCoinsCoinHistory :<|> PostDriverCoinsBlacklistedEventsUpdate)))
+type API = "coins" :> (PostDriverCoinsBulkUploadCoins :<|> PostDriverCoinsBulkUploadCoinsV2 :<|> GetDriverCoinsCoinHistory :<|> PostDriverCoinsBlacklistedEventsUpdate)
 
 type PostDriverCoinsBulkUploadCoins =
   DashboardUserAuth

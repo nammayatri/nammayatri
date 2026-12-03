@@ -25,7 +25,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "coinsConfig" :> (GetCoinsConfigList :<|> (PutCoinsConfigUpdate :<|> PostCoinsConfigCreate))
+type API = "coinsConfig" :> (GetCoinsConfigList :<|> PutCoinsConfigUpdate :<|> PostCoinsConfigCreate)
 
 type GetCoinsConfigList =
   DashboardUserAuth

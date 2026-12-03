@@ -36,7 +36,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "pass" :> (GetPassCustomerAvailablePasses :<|> (GetPassCustomerPurchasedPasses :<|> (GetPassCustomerTransactions :<|> (PostPassCustomerActivateToday :<|> (PostPassCustomerPassSelect :<|> (GetPassCustomerPaymentStatus :<|> (PostPassCustomerPassResetDeviceSwitchCount :<|> (PostPassCustomerPassUpdateProfilePicture :<|> (GetPassCustomerPassPhoto :<|> (PostPassCustomerPassRestore :<|> (ListPassCatalog :<|> (CreatePass :<|> (UpdatePass :<|> (DeletePass :<|> (GetPassCatalog :<|> (ListPassType :<|> (CreatePassType :<|> (UpdatePassType :<|> (ListPassCategory :<|> (CreatePassCategory :<|> (UpdatePassCategory :<|> (GetPurchasedPassPaymentTrips :<|> (AdjustPurchasedPassPaymentTrips :<|> (TerminatePurchasedPassPayment :<|> (GetPurchasedPassPaymentHistory :<|> GetPassHistory)))))))))))))))))))))))))
+type API = "pass" :> (GetPassCustomerAvailablePasses :<|> GetPassCustomerPurchasedPasses :<|> GetPassCustomerTransactions :<|> PostPassCustomerActivateToday :<|> PostPassCustomerPassSelect :<|> GetPassCustomerPaymentStatus :<|> PostPassCustomerPassResetDeviceSwitchCount :<|> PostPassCustomerPassUpdateProfilePicture :<|> GetPassCustomerPassPhoto :<|> PostPassCustomerPassRestore :<|> ListPassCatalog :<|> CreatePass :<|> UpdatePass :<|> DeletePass :<|> GetPassCatalog :<|> ListPassType :<|> CreatePassType :<|> UpdatePassType :<|> ListPassCategory :<|> CreatePassCategory :<|> UpdatePassCategory :<|> GetPurchasedPassPaymentTrips :<|> AdjustPurchasedPassPaymentTrips :<|> TerminatePurchasedPassPayment :<|> GetPurchasedPassPaymentHistory :<|> GetPassHistory)
 
 type GetPassCustomerAvailablePasses =
   DashboardUserAuth

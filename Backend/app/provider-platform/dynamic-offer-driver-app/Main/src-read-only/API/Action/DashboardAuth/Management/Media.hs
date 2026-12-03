@@ -24,14 +24,14 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("media" :> GetMediaMediaImage)
+type API = "media" :> GetMediaMediaImage
 
-type GetMediaMediaImage = (DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/MEDIA/GET_MEDIA_MEDIA_IMAGE" :> API.Types.ProviderPlatform.Management.Media.GetMediaMediaImage)
+type GetMediaMediaImage = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/MEDIA/GET_MEDIA_MEDIA_IMAGE" :> API.Types.ProviderPlatform.Management.Media.GetMediaMediaImage
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getMediaMediaImage merchantId city
 
-getMediaMediaImage :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Media.GetImageResponse)
+getMediaMediaImage :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Media.GetImageResponse)))
 getMediaMediaImage a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

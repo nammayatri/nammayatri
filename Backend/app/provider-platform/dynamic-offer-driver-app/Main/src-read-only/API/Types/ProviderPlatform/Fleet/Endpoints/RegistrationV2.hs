@@ -11,7 +11,6 @@ import qualified Data.Singletons.TH
 import qualified Domain.Types.InitiatedBy
 import qualified Domain.Types.PaymentMode
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
@@ -22,7 +21,6 @@ import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import Servant
-import Servant.Client
 
 data FleetBankAccountLinkResp = FleetBankAccountLinkResp
   { chargesEnabled :: Kernel.Prelude.Bool,
@@ -119,98 +117,32 @@ data FleetType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
-type API = ("fleet" :> (PostRegistrationV2V2LoginOtpHelper :<|> PostRegistrationV2V2VerifyOtpHelper :<|> PostRegistrationV2V2RegisterHelper :<|> PostRegistrationV2RegisterBankAccountLinkHelper :<|> GetRegistrationV2RegisterBankAccountStatusHelper :<|> PutRegistrationV2ProfileLanguageHelper :<|> GetRegistrationV2ProfileLanguageHelper))
+type PostRegistrationV2LoginOtp = "v2" :> "login" :> "otp" :> ReqBody '[JSON] FleetOwnerLoginReqV2 :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostRegistrationV2LoginOtp = ("v2" :> "login" :> "otp" :> ReqBody '[JSON] FleetOwnerLoginReqV2 :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostRegistrationV2VerifyOtp = "v2" :> "verify" :> "otp" :> ReqBody '[JSON] FleetOwnerVerifyReqV2 :> Post '[JSON] FleetOwnerVerifyResV2
 
-type PostRegistrationV2V2LoginOtpHelper =
-  ( "v2" :> "login" :> "otp" :> QueryParam "dashboardPersonId" Kernel.Prelude.Text :> MandatoryQueryParam "enabled" Kernel.Prelude.Bool
-      :> ReqBody
-           '[JSON]
-           FleetOwnerLoginReqV2
-      :> Post '[JSON] FleetOwnerLoginResV2
-  )
-
-type PostRegistrationV2VerifyOtp = ("v2" :> "verify" :> "otp" :> ReqBody '[JSON] FleetOwnerVerifyReqV2 :> Post '[JSON] FleetOwnerVerifyResV2)
-
-type PostRegistrationV2V2VerifyOtpHelper = ("v2" :> "verify" :> "otp" :> ReqBody '[JSON] FleetOwnerVerifyReqV2 :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-type PostRegistrationV2Register = ("v2" :> "register" :> ReqBody '[JSON] FleetOwnerRegisterReqV2 :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-type PostRegistrationV2V2RegisterHelper =
-  ( "v2" :> "register" :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] FleetOwnerRegisterReqV2
-      :> Post
-           '[JSON]
-           FleetOwnerRegisterResV2
-  )
+type PostRegistrationV2Register = "v2" :> "register" :> ReqBody '[JSON] FleetOwnerRegisterReqV2 :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostRegistrationV2RegisterBankAccountLink =
-  ( "register" :> "bankAccount" :> "link" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
-      :> QueryParam
-           "paymentMode"
-           Domain.Types.PaymentMode.PaymentMode
-      :> QueryParam "initiatedBy" Domain.Types.InitiatedBy.InitiatedBy
-      :> Post '[JSON] FleetBankAccountLinkResp
-  )
-
-type PostRegistrationV2RegisterBankAccountLinkHelper =
-  ( "register" :> "bankAccount" :> "link" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
-      :> QueryParam
-           "paymentMode"
-           Domain.Types.PaymentMode.PaymentMode
-      :> QueryParam "initiatedBy" Domain.Types.InitiatedBy.InitiatedBy
-      :> MandatoryQueryParam
-           "requestorId"
-           Kernel.Prelude.Text
-      :> Post
-           '[JSON]
-           FleetBankAccountLinkResp
-  )
+  "register" :> "bankAccount" :> "link" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
+    :> QueryParam
+         "paymentMode"
+         Domain.Types.PaymentMode.PaymentMode
+    :> QueryParam "initiatedBy" Domain.Types.InitiatedBy.InitiatedBy
+    :> Post
+         '[JSON]
+         FleetBankAccountLinkResp
 
 type GetRegistrationV2RegisterBankAccountStatus =
-  ( "register" :> "bankAccount" :> "status" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
-      :> QueryParam
-           "forceRefresh"
-           Kernel.Prelude.Bool
-      :> Get '[JSON] FleetBankAccountResp
-  )
+  "register" :> "bankAccount" :> "status" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
+    :> QueryParam
+         "forceRefresh"
+         Kernel.Prelude.Bool
+    :> Get '[JSON] FleetBankAccountResp
 
-type GetRegistrationV2RegisterBankAccountStatusHelper =
-  ( "register" :> "bankAccount" :> "status" :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
-      :> QueryParam
-           "forceRefresh"
-           Kernel.Prelude.Bool
-      :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text
-      :> Get '[JSON] FleetBankAccountResp
-  )
+type PutRegistrationV2ProfileLanguage = "profile" :> "language" :> ReqBody '[JSON] FleetOwnerUpdateLanguageReq :> Put '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PutRegistrationV2ProfileLanguage = ("profile" :> "language" :> ReqBody '[JSON] FleetOwnerUpdateLanguageReq :> Put '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-type PutRegistrationV2ProfileLanguageHelper =
-  ( "profile" :> "language" :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] FleetOwnerUpdateLanguageReq
-      :> Put
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-type GetRegistrationV2ProfileLanguage = ("profile" :> "language" :> Get '[JSON] FleetOwnerLanguageRes)
-
-type GetRegistrationV2ProfileLanguageHelper = ("profile" :> "language" :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text :> Get '[JSON] FleetOwnerLanguageRes)
-
-data RegistrationV2APIs = RegistrationV2APIs
-  { postRegistrationV2LoginOtp :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Bool -> FleetOwnerLoginReqV2 -> EulerHS.Types.EulerClient FleetOwnerLoginResV2,
-    postRegistrationV2VerifyOtp :: FleetOwnerVerifyReqV2 -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postRegistrationV2Register :: Kernel.Prelude.Text -> FleetOwnerRegisterReqV2 -> EulerHS.Types.EulerClient FleetOwnerRegisterResV2,
-    postRegistrationV2RegisterBankAccountLink :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Domain.Types.PaymentMode.PaymentMode -> Kernel.Prelude.Maybe Domain.Types.InitiatedBy.InitiatedBy -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient FleetBankAccountLinkResp,
-    getRegistrationV2RegisterBankAccountStatus :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient FleetBankAccountResp,
-    putRegistrationV2ProfileLanguage :: Kernel.Prelude.Text -> FleetOwnerUpdateLanguageReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getRegistrationV2ProfileLanguage :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient FleetOwnerLanguageRes
-  }
-
-mkRegistrationV2APIs :: (Client EulerHS.Types.EulerClient API -> RegistrationV2APIs)
-mkRegistrationV2APIs registrationV2Client = (RegistrationV2APIs {..})
-  where
-    postRegistrationV2LoginOtp :<|> postRegistrationV2VerifyOtp :<|> postRegistrationV2Register :<|> postRegistrationV2RegisterBankAccountLink :<|> getRegistrationV2RegisterBankAccountStatus :<|> putRegistrationV2ProfileLanguage :<|> getRegistrationV2ProfileLanguage = registrationV2Client
+type GetRegistrationV2ProfileLanguage = "profile" :> "language" :> Get '[JSON] FleetOwnerLanguageRes
 
 data RegistrationV2UserActionType
   = POST_REGISTRATION_V2_LOGIN_OTP

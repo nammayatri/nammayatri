@@ -24,21 +24,20 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("volunteer" :> (GetVolunteerBooking :<|> PostVolunteerAssignStartOtpRide))
+type API = "volunteer" :> (GetVolunteerBooking :<|> PostVolunteerAssignStartOtpRide)
 
-type GetVolunteerBooking = (DashboardUserAuth 'DRIVER_OFFER_BPP "PROVIDER_RIDE_BOOKING/VOLUNTEER/GET_VOLUNTEER_BOOKING" :> API.Types.Dashboard.RideBooking.Volunteer.GetVolunteerBooking)
+type GetVolunteerBooking = DashboardUserAuth 'DRIVER_OFFER_BPP "PROVIDER_RIDE_BOOKING/VOLUNTEER/GET_VOLUNTEER_BOOKING" :> API.Types.Dashboard.RideBooking.Volunteer.GetVolunteerBooking
 
 type PostVolunteerAssignStartOtpRide =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP
-      "PROVIDER_RIDE_BOOKING/VOLUNTEER/POST_VOLUNTEER_ASSIGN_START_OTP_RIDE"
-      :> API.Types.Dashboard.RideBooking.Volunteer.PostVolunteerAssignStartOtpRide
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP
+    "PROVIDER_RIDE_BOOKING/VOLUNTEER/POST_VOLUNTEER_ASSIGN_START_OTP_RIDE"
+    :> API.Types.Dashboard.RideBooking.Volunteer.PostVolunteerAssignStartOtpRide
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getVolunteerBooking merchantId city :<|> postVolunteerAssignStartOtpRide merchantId city
 
-getVolunteerBooking :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Environment.FlowHandler API.Types.Dashboard.RideBooking.Volunteer.BookingInfoResponse)
+getVolunteerBooking :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> Environment.FlowHandler API.Types.Dashboard.RideBooking.Volunteer.BookingInfoResponse)))
 getVolunteerBooking a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -46,7 +45,7 @@ getVolunteerBooking a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.RideBooking.Volunteer.getVolunteerBooking a4 a3 a1
     )
 
-postVolunteerAssignStartOtpRide :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.Dashboard.RideBooking.Volunteer.AssignCreateAndStartOtpRideAPIReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postVolunteerAssignStartOtpRide :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.Dashboard.RideBooking.Volunteer.AssignCreateAndStartOtpRideAPIReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
 postVolunteerAssignStartOtpRide a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
