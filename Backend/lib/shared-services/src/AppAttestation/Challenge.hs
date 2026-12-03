@@ -18,6 +18,7 @@ module AppAttestation.Challenge
     challengeTtlSeconds,
     issueChallenge,
     consumeChallenge,
+    inIssuingCloud,
   )
 where
 
@@ -76,6 +77,7 @@ consumeChallenge challengeId = inIssuingCloud challengeId $ do
           pure $ ChallengeConsumed challenge
         else pure ChallengeReplayed
 
+-- | Runs Redis calls on the cloud that created the id (its cloud tag); local if untagged.
 inIssuingCloud :: (MonadFlow m, CacheFlow m r) => Text -> m a -> m a
 inIssuingCloud challengeId action =
   case cloudCodeOfId challengeId >>= cloudTypeFromCode of
