@@ -27,3 +27,18 @@ ALTER TABLE atlas_app.shuttle_interest ADD COLUMN pickup_location_source text ;
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN pickup_accuracy_meters double precision ;
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN drop_location_source text ;
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN drop_accuracy_meters double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN paused_until date ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN paused_from date ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_status text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_name text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_lon double precision ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_lat double precision ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_code text ;

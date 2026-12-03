@@ -22,7 +22,6 @@ module SharedLogic.CorporateShuttle.RoutePlanner
     walkEstimate,
     mainRoadClass,
     hubClass,
-    seats,
     homeClearanceMeters,
     dbscan,
     chooseSites,
@@ -65,10 +64,6 @@ mainRoadClass, hubClass :: Int
 mainRoadClass = 3
 -- a metro station or a bus stand: a place everyone knows, on a main road
 hubClass = 5
-
--- | Seats on one shuttle.
-seats :: Int
-seats = 6
 
 -- | A shared point on anything but a main road is never this close to someone's home (it would be their doorstep).
 homeClearanceMeters :: Double
@@ -272,8 +267,9 @@ vnd cost ok = go (300 :: Int)
 -- day, the riders to the office at each point, leaveWaves the riders home. A route of two or more points never has more
 -- riders in one slot than a shuttle's seats (one point busier than that runs several shuttles of its own route); within
 -- that, routes are joined while it saves driving, so the seats fill. Each route is (kind, pickup points in driving order).
-planRoutes :: Matrix -> [IM.IntMap Int] -> [IM.IntMap Int] -> [Int] -> [(RouteKind, [Int])]
-planRoutes m boardWaves leaveWaves points = concatMap shapeGroup (improve (savings points))
+-- seats: the riders one shuttle carries (the city's corporateShuttleConfig.seatsPerShuttle).
+planRoutes :: Int -> Matrix -> [IM.IntMap Int] -> [IM.IntMap Int] -> [Int] -> [(RouteKind, [Int])]
+planRoutes seats m boardWaves leaveWaves points = concatMap shapeGroup (improve (savings points))
   where
     boardsTo p = any (\w -> IM.findWithDefault 0 p w > 0) boardWaves
     leavesFrom p = any (\w -> IM.findWithDefault 0 p w > 0) leaveWaves
@@ -387,12 +383,15 @@ planRoutes m boardWaves leaveWaves points = concatMap shapeGroup (improve (savin
 -- the better is kept: the fewest riders left off, then the fewest shuttles, then the least driving.
 --
 -- Gives the shuttles (pickup points in driving order, their riders) and the riders left off.
-fillShuttles :: Matrix -> RouteKind -> [(Int, Text)] -> ([([Int], [Text])], [Text])
-fillShuttles m kind riders =
+-- seats: the riders one shuttle carries (the city's corporateShuttleConfig.seatsPerShuttle).
+fillShuttles :: Int -> Matrix -> RouteKind -> [(Int, Text)] -> ([([Int], [Text])], [Text])
+fillShuttles seats m kind riders =
   case sortOn score [solve (fill byPoint), solve (savingsFill byPoint)] of
     (shuttles, leftOff) : _ -> ([(ps, map snd ids) | (ps, ids) <- shuttles], leftOff)
     [] -> ([], [])
   where
+    -- a shuttle smaller than minSeats runs when full
+    fewest = min minSeats seats
     byPoint = IM.fromListWith (flip (<>)) [(p, [r]) | (p, r) <- riders]
     solve shs0 =
       let (shs1, leftOff) = repair shs0
@@ -440,7 +439,7 @@ fillShuttles m kind riders =
                 p <- psA,
                 let moving = ridersAt p idsA
                     (psA0, idsA') = dropStop p a,
-                null idsA' || (length idsA' >= minSeats && inTime psA0),
+                null idsA' || (length idsA' >= fewest && inTime psA0),
                 let a' = (if null idsA' then [] else order psA0, idsA'),
                 (ib, b@(psB, idsB)) <- withIx shs,
                 ib /= ia,
@@ -492,7 +491,7 @@ fillShuttles m kind riders =
              in grow ps' (ids <> [(c, r) | r <- take k (waiting IM.! c)]) (takeFrom c k waiting)
           [] -> (ps, ids, waiting)
     -- 2.
-    repair shs = case sortOn (length . snd . snd) [(i, sh) | (i, sh) <- zip [0 :: Int ..] shs, length (snd sh) < minSeats] of
+    repair shs = case sortOn (length . snd . snd) [(i, sh) | (i, sh) <- zip [0 :: Int ..] shs, length (snd sh) < fewest] of
       [] -> (shs, [])
       (i, small) : _ ->
         let others = [sh | (j, sh) <- zip [0 ..] shs, j /= i]

@@ -1009,3 +1009,17 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN auto_favourite_driver_on_five_star
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN app_attestation_config jsonb ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN corporate_shuttle_config json ;
+
+
+------- SQL updates -------
+
+
+
+
+------- SQL updates -------
+
