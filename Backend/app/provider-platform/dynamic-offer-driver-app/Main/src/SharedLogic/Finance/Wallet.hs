@@ -73,7 +73,6 @@
   Invoice: created inside 'createDriverWalletTransaction' (EndRide/Internal.hs) using
   FinanceM's auto-collected entry IDs — analogous to BAP's model.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module SharedLogic.Finance.Wallet
   ( walletReferenceBaseRide,
@@ -105,7 +104,8 @@ module SharedLogic.Finance.Wallet
     walletReferenceCustomerCancellationCharges,
     walletReferenceCustomerCancellationTax,
     walletReferenceWalletIncentive,
-    walletReferenceIncentiveJourneyCash,
+    walletReferenceMinimumGuaranteeBonus,
+    walletReferenceIncentiveBonus,
     walletCreditRefs,
     alwaysRedeemableWalletRefs,
     counterpartyFromRole,
@@ -185,6 +185,7 @@ module SharedLogic.Finance.Wallet
     cashWalletCheckEnabled,
     shouldCheckCashWallet,
     settlementWalletFinanceEnabled,
+    driverInvoiceParty,
   )
 where
 
@@ -220,6 +221,7 @@ import Lib.Finance hiding (PayoutEligibility (..), getPayoutEligibilityData, run
 import qualified Lib.Finance.Balance as FinanceBalance
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.LedgerEntry
+import qualified Lib.Finance.FinanceM as FinanceCtx (FinanceCtx (..))
 import Lib.Finance.Ledger.PayoutSettlement (PayoutLedgerRefs (..))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Finance.TempBalanceHold (addOfferHoldAtKey, getOfferHoldTotalAtKey, removeOfferHoldAtKey)
@@ -227,13 +229,17 @@ import SharedLogic.DriverPool (isScheduledOpenToAll)
 import qualified SharedLogic.FareCalculator as Fare
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import SharedLogic.Finance.Prepaid (counterpartyDriver, tdsReimbursementReferenceType)
+import SharedLogic.Finance.RideInvoice (resolveInvoiceIssuedToAddress)
 import SharedLogic.Finance.WalletAccount (buildDriverChargeCtx, cashWalletCheckEnabled, computeTdsRateReason, estimateBufferedStatutoryDeductions, estimateOfferDeductions, estimateWalletDeductions, getControlAccountByOwner, getControlBalanceByOwner, getPrepaidOfferHoldTotalExcluding, getWalletAccountByOwner, getWalletAndControlAccountsByOwner, getWalletAvailableBalanceByOwner, getWalletBalanceByOwner, getWalletHoldBalanceByOwner, getWalletOfferHoldTotalExcluding, hasMinWalletBalance, makePrepaidOfferHoldsKey, makeWalletOfferHoldsKey, shouldCheckCashWallet, validateWalletDebitAmount, walletClassConfig, walletReferenceStatutoryHold)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.DriverGstin as QDG
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import Storage.Queries.FleetOwnerInformation as QFOI
+import qualified Storage.Queries.Person as QPerson
+import Tools.Encryption (decryptWithDefault)
 import Tools.Error (MerchantPaymentMethodError (..), TransporterError (TransporterConfigNotFound))
 import qualified Tools.Fields as Fields
 
@@ -374,8 +380,13 @@ walletReferenceGateDriverFee = "GateDriverFee"
 walletReferenceWalletIncentive :: Text
 walletReferenceWalletIncentive = "WalletIncentive"
 
-walletReferenceIncentiveJourneyCash :: Text
-walletReferenceIncentiveJourneyCash = "IncentiveJourneyCash"
+-- | NetOff / minimum-guarantee wallet credit (MG settle + streak NetOff).
+walletReferenceMinimumGuaranteeBonus :: Text
+walletReferenceMinimumGuaranteeBonus = "MinimumGuaranteeBonus"
+
+-- | Incentive Journey Cash milestone / streak-end Cash wallet credit.
+walletReferenceIncentiveBonus :: Text
+walletReferenceIncentiveBonus = "IncentiveBonus"
 
 -- Per-component refund refTypes. Same string values as the BAP side
 -- (SharedLogic.Finance.RidePayment) so cap/settlement reconcile across BAP+BPP.
@@ -474,7 +485,8 @@ walletCreditRefs =
     walletReferenceCancellationCommissionTax Tax.VAT,
     walletReferenceCancellationCommissionTax Tax.GST,
     walletReferenceWalletIncentive,
-    walletReferenceIncentiveJourneyCash,
+    walletReferenceMinimumGuaranteeBonus,
+    walletReferenceIncentiveBonus,
     walletReferenceTips,
     walletReferenceDiscounts,
     walletReferenceDeductedAtPaymentByPlatform,
@@ -501,7 +513,8 @@ alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType]
 --   Used to compute the correct transferAmount for payout orders.
 walletTransferFromMerchantRefs :: [Text]
 walletTransferFromMerchantRefs =
-  [ walletReferenceDiscounts
+  [ walletReferenceDiscounts,
+    walletReferenceDiscountsRefund
   ]
 
 -- | Split a VAT-inclusive gross into (base, vat); the rate is inclusive ("25.5" ⇒ vat = gross × 25.5/125.5).
@@ -564,17 +577,19 @@ buildFinanceCtx booking ride mbDriver mbPanCard mbDriverInfo transporterConfig i
       mShortId = mbMerchant <&> (.shortId.getShortId)
       address =
         mbMerchantOpCity <&> \city ->
-          show city.city <> ", " <> show city.state <> ", " <> show city.country
+          fromMaybe (show city.city <> ", " <> show city.state <> ", " <> show city.country) city.address
   -- Resolve supplier info (fleet owner or driver) and detect LDC custom rate
   let configDefaultTdsRate = (.rate) <$> transporterConfig.taxConfig.defaultTdsRate
   (sName, sGSTIN, sVatNumber, sAddress, sId, hasCustomRate) <- case ride.fleetOwnerId of
     Just fleetOwnerId -> do
       mbFleetInfo <- QFOI.findByPrimaryKey (cast fleetOwnerId)
+      -- The GSTIN lives in the encrypted column; gstNumberDec maps to the legacy plaintext column, which is always written as NULL.
+      mbFleetGstin <- decryptWithDefault (mbFleetInfo >>= (.gstNumber)) (mbFleetInfo >>= (.gstNumberDec))
       let customRate = mbFleetInfo >>= (.tdsRate) >>= \r -> if configDefaultTdsRate == Just r then Nothing else Just r
           formattedAddress = nonBlank (mbFleetInfo >>= (.stripeAddress) <&> formatStripeAddress) <|> nonBlank (mbFleetInfo >>= (.address))
       pure
         ( mbFleetInfo >>= (.fleetName),
-          mbFleetInfo >>= (.gstNumberDec),
+          mbFleetGstin,
           mbFleetInfo >>= (.vatNumber),
           formattedAddress,
           Just fleetOwnerId.getId,
@@ -864,8 +879,8 @@ createWalletHold counterpartyType ownerId amount currency merchantId merchantOpe
     Just _ -> pure $ Right ()
     Nothing -> do
       let ctx =
-            (buildDriverChargeCtx counterpartyType ownerId merchantId.getId merchantOperatingCityId.getId currency referenceId False :: FinanceCtx)
-              { concernedIndividualId = fmap (.getId) mbConcernedDriverId <|> (if counterpartyType == DRIVER then Just ownerId else Nothing)
+            (buildDriverChargeCtx counterpartyType ownerId merchantId.getId merchantOperatingCityId.getId currency referenceId False)
+              { FinanceCtx.concernedIndividualId = fmap (.getId) mbConcernedDriverId <|> (if counterpartyType == DRIVER then Just ownerId else Nothing)
               }
       result <- runFinance ctx $ void $ transferPendingWithEntryType Lib.Finance.Domain.Types.LedgerEntry.Revenue metadata OwnerLiability PlatformAsset amount walletReferenceStatutoryHold
       pure $ void result
@@ -1048,10 +1063,9 @@ eligibilityFromBreakdown accountId breakdown =
       redeemableEntryIds = map (.id) breakdown.redeemableEntries,
       merchantTransferAmount =
         sum
-          [ e.amount
+          [ entryNetForAccount accountId e
             | e <- breakdown.redeemableEntries,
-              e.toAccountId == accountId,
-              e.referenceType `elem` walletTransferFromMerchantRefs
+              e.isOnline /= Just True || e.referenceType `elem` walletTransferFromMerchantRefs
           ],
       cutoffAt = breakdown.cutoffAt
     }
@@ -1065,11 +1079,12 @@ eligibilityFromBreakdown accountId breakdown =
 --   entries it covers, goes through 'computePayoutableBalance' instead.
 getPayoutEligibilityData ::
   (BeamFlow m r) =>
+  Text -> -- merchant operating city id (whose class config applies)
   Text -> -- owner id (for the legacy offer-hold key)
   Account ->
   m WalletPayoutEligibility
-getPayoutEligibilityData ownerId walletAccount = do
-  breakdown <- FinanceBalance.getBalanceAmountsWith alwaysRedeemableWalletRefs walletAccount [makeWalletOfferHoldsKey ownerId]
+getPayoutEligibilityData merchantOperatingCityId ownerId walletAccount = do
+  breakdown <- FinanceBalance.getBalanceAmountsWith alwaysRedeemableWalletRefs merchantOperatingCityId walletAccount [makeWalletOfferHoldsKey ownerId]
   pure $ eligibilityFromBreakdown walletAccount.id breakdown
 
 -- | What a wallet payout may pay right now, and how it was arrived at.
@@ -1088,16 +1103,17 @@ data PayoutableBalance = PayoutableBalance
 
 -- | Payable amount shared by instant, adhoc and bulk payouts so they cannot drift.
 --   The breakdown (redeemable cutoff, holds, minimum retained) comes from
---   'FinanceBalance.getBalanceBreakdown' under the account's finance_account_config.
+--   'FinanceBalance.getBalanceBreakdown' under the given city's finance_account_config.
 --   A class with no redeemableCutoff row reports everything redeemable, which is safe:
 --   payout INITIATION in such a city is already blocked by transferOutEnabled = False
 --   (the kernel's default), so this value only ever reaches displays there.
 computePayoutableBalance ::
   (BeamFlow m r, CacheFlow m r) =>
   CounterpartyType ->
+  Text -> -- merchant operating city id (whose class config applies)
   Text -> -- owner id
   m PayoutableBalance
-computePayoutableBalance counterparty ownerId = do
+computePayoutableBalance counterparty merchantOperatingCityId ownerId = do
   mbAccount <- getWalletAccountByOwner counterparty ownerId
   case mbAccount of
     Nothing ->
@@ -1113,7 +1129,7 @@ computePayoutableBalance counterparty ownerId = do
             resolvedCutoff = Nothing
           }
     Just walletAccount -> do
-      breakdown <- FinanceBalance.getBalanceBreakdownWith alwaysRedeemableWalletRefs walletAccount [makeWalletOfferHoldsKey ownerId]
+      breakdown <- FinanceBalance.getBalanceBreakdownWith alwaysRedeemableWalletRefs merchantOperatingCityId walletAccount [makeWalletOfferHoldsKey ownerId]
       when (isNothing breakdown.config.redeemableCutoff) $
         logWarning $ "finance_account_config has no redeemableCutoff for wallet account " <> walletAccount.id.getId <> " (owner " <> ownerId <> "); payouts stay gated by transferOutEnabled"
       pure
@@ -1219,3 +1235,13 @@ getScheduledRideMinBalanceIfShort transporterConfig isScheduled pickupTime now g
     let minBalance = mbFarePolicyFloor <|> transporterConfig.driverWalletConfig.minWalletAmountForScheduledRides
     walletOk <- hasMinWalletBalance counterpartyDriver minBalance driverId
     pure $ if walletOk then Nothing else minBalance
+
+driverInvoiceParty :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> Maybe (Id DP.Person) -> m (Maybe Text, Maybe Text)
+driverInvoiceParty merchantOpCityId driverId mbFleetOwnerId = do
+  let partyId = fromMaybe driverId mbFleetOwnerId
+  mbPerson <- QPerson.findById partyId
+  mbFleetInfo <- maybe (pure Nothing) QFOI.findByPrimaryKey mbFleetOwnerId
+  mbBuyerGstinRow <- QDG.findByDriverId partyId
+  mbOpCity <- CQMOC.findById merchantOpCityId
+  let opCityAddress = mbOpCity <&> \opCity -> fromMaybe (show opCity.city <> ", " <> show opCity.state <> ", " <> show opCity.country) opCity.address
+  pure ((mbFleetInfo >>= (.fleetName)) <|> (mbPerson <&> (.firstName)), resolveInvoiceIssuedToAddress mbBuyerGstinRow mbFleetInfo <$> opCityAddress)

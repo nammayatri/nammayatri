@@ -1,6 +1,3 @@
-{-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module ExternalBPP.ExternalAPI.Metro.CMRL.FareByOriginDest where
 
 import qualified BecknV2.FRFS.Enums as Spec

@@ -75,7 +75,6 @@ import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.PersonPTStats as SPUS
-import qualified SharedLogic.SharedCab as SharedCab
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
 import qualified Storage.CachedQueries.Merchant as QMerch
@@ -164,7 +163,7 @@ validateRequest DOrder {..} = do
         whenJust mbBookingPayment $ \bookingPayment ->
           void $ SPayment.markRefundPendingAndSyncOrderStatus merchantId booking.riderId bookingPayment.paymentOrderId
       let updatedBooking = booking {Booking.bppOrderId = Just bppOrderId}
-      void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False Nothing Nothing updatedBooking
+      void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False Nothing updatedBooking
       throwM $ InvalidRequest "Booking expired, initated cancel request"
     else return (merchant, booking, quoteCategories)
 
@@ -216,7 +215,7 @@ onConfirmFailure bapConfig ticketBooking = do
       whenJust mbBookingPayment $ \bookingPayment -> void $ SPayment.markRefundPendingAndSyncOrderStatus merchant.id ticketBooking.riderId bookingPayment.paymentOrderId
   -- enforceCap=False: this is a Technical cancellation, so it must not consume the rider's
   -- cancellation allowance (see ExternalBPP.CallAPI.Cancel).
-  void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False Nothing Nothing ticketBooking
+  void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False Nothing ticketBooking
 
 onConfirm ::
   ( CacheFlow m r,
@@ -240,8 +239,7 @@ onConfirm ::
     HasField "isMetroTestTransaction" r Bool,
     HasField "blackListedJobs" r [Text],
     HasMasterCloudForwarder r,
-    MonadMask m,
-    SharedCab.SharedCabConfirmFlow m r
+    MonadMask m
   ) =>
   Merchant ->
   Booking.FRFSTicketBooking ->
@@ -373,7 +371,7 @@ onConfirm merchant booking' quoteCategories dOrder = do
               QJourneyExtra.updateLongestJourneyExpiryTimeWithTickets journeyId tickets
             mRiderNumber <- mapM ENC.decrypt person.mobileNumber
             buildReconTable merchant booking fareParameters dOrder tickets mRiderNumber integratedBPPConfig
-            void $ sendTicketBookedSMS mRiderNumber person.mobileCountryCode fareParameters
+            void $ sendTicketBookedSMS mRiderNumber person.mobileCountryCode person.language fareParameters
             unless (isJust booking.parentBookingId) $
               void $ QPS.incrementTicketsBookedInEvent booking.riderId fareParameters.totalQuantity
             void $ CQP.clearPSCache booking.riderId
@@ -455,9 +453,8 @@ onConfirm merchant booking' quoteCategories dOrder = do
               void $ withTryCatch "onConfirm:postConfirmReleaseSeats" (FRFSCancel.releaseSeatsIfHeld booking quoteCategories)
               void $ withTryCatch "onConfirm:postConfirmUndo" (FRFSPassOverride.releasePassOverrideTripOnFailure booking {Booking.status = Booking.CONFIRMED})
               throwM err
-  SharedCab.confirmHook booking'
   where
-    sendTicketBookedSMS mRiderNumber mRiderMobileCountryCode fareParameters =
+    sendTicketBookedSMS mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters =
       whenJust booking'.partnerOrgId $ \pOrgId -> do
         fork "send ticket booked sms" $
           withLogTag ("SMS:FRFSBookingId:" <> booking'.id.getId) $ do
@@ -466,7 +463,7 @@ onConfirm merchant booking' quoteCategories dOrder = do
                 countryCode = fromMaybe "+91" mRiderMobileCountryCode
                 phoneNumber = countryCode <> mobileNumber
             mbBuildSmsReq <-
-              MessageBuilder.buildFRFSTicketBookedMessage mocId pOrgId $
+              MessageBuilder.buildFRFSTicketBookedMessage mocId pOrgId mRiderLanguage $
                 MessageBuilder.BuildFRFSTicketBookedMessageReq
                   { countOfTickets = fareParameters.totalQuantity,
                     bookingId = booking'.id
@@ -475,7 +472,7 @@ onConfirm merchant booking' quoteCategories dOrder = do
               (logError $ "SMS not sent, SMS template not found for partnerOrgId:" <> pOrgId.getId)
               ( \buildSmsReq -> do
                   let smsReq = buildSmsReq phoneNumber
-                  logDebug $ "SMS Message:" +|| smsReq.smsBody ||+ ""
+                  logDebug $ "SMS Message:" +|| Sms.smsBodyText smsReq.smsBody ||+ ""
                   Sms.sendSMS booking'.merchantId mocId smsReq >>= Sms.checkSmsResult
               )
               mbBuildSmsReq
@@ -607,7 +604,7 @@ mkTicket booking dTicket isTicketFree = do
   now <- getCurrentTime
   ticketId <- generateGUID
   -- on_confirm should never make status inprogress, except for a bus SPOT_BOOKING (the passenger is already boarding, so the
-  -- ticket starts checked-in). EXCEPT for a SHARED_CAB tier: a shared-cab spot book is a walk-up, not a scan.
+  -- ticket starts checked-in).
   let isSpotBookedBus = booking.vehicleType == Spec.BUS && fromMaybe False booking.isSpotBooking
   ticketStatus <- Utils.getTicketStatus booking isSpotBookedBus dTicket
   processedQrData <- processQRData dTicket.qrData

@@ -24,6 +24,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DR
+import Domain.Types.TranslationKey (translatedTextToText)
 import Environment
 import EulerHS.Prelude hiding (elem, forM_, id)
 import qualified IGM.Enums as Spec
@@ -107,6 +108,7 @@ handler = externalHandler
         :<|> getChatMessages (personId, merchantId)
         :<|> postChatRead (personId, merchantId)
         :<|> getChatState' (personId, merchantId)
+        :<|> getIssueTicketDetails' (personId, merchantId)
 
 customerIssueHandle :: Common.ServiceHandle Flow
 customerIssueHandle =
@@ -124,8 +126,7 @@ customerIssueHandle =
       mbGetRideCardInfoByRideIds = Just castRideCardInfoByRideIds,
       mbCounterpartDashboardInfo = Just $ \merchantId -> do
         mbMerchant <- CQM.findById (cast merchantId)
-        mbToken <- asks (.driverDashboardToken)
-        pure $ (,) <$> (mbMerchant <&> (.driverOfferBaseUrl)) <*> mbToken,
+        pure $ mbMerchant >>= \merchant -> (merchant.driverOfferBaseUrl,) <$> merchant.driverOfferMerchantShortId,
       selfLookupToken = asks (.issueLookupToken),
       mbReportACIssue = Just reportACIssue,
       mbReportIssue = Just reportIssue,
@@ -148,7 +149,9 @@ customerIssueHandle =
         getConfig (IssueConfigDimensions {merchantOperatingCityId = mocId.getId, identifier = show issueIdentifier}) Nothing,
       mbUpdateTicketOnService = Just castUpdateTicketOnService,
       mbUpdateTicketStatus = Just castUpdateTicketStatus,
-      mbUpdateTicketCsat = Just castUpdateTicketCsat
+      mbUpdateTicketCsat = Just castUpdateTicketCsat,
+      mbKapturePullTicket = Nothing,
+      mbUseKaptureAsSourceForOngoingIssues = Nothing
     }
 
 -- | Fetch a MediaFile's bytes directly from S3 (returning the base64 payload
@@ -355,7 +358,7 @@ castRideInfo merchantId _ rideId = do
   rideInfoRes <-
     Redis.safeGet makeRideInfoCacheKey >>= \case
       Just res -> pure res
-      Nothing -> cacheRideInfo /=<< DRide.rideInfo (cast merchantId) (cast rideId)
+      Nothing -> cacheRideInfo /=<< DRide.rideInfo (cast merchantId) Nothing (cast rideId)
   mbBooking <- runInReplica $ QB.findById (Id rideInfoRes.bookingId.getId)
   mbRide <- runInReplica $ QR.findById (cast rideId)
   fareBreakdown <- forM mbBooking $ \booking -> SFareBreakdown.buildFareBreakdown booking mbRide >>= SFareBreakdown.withOfferTotals booking mbRide
@@ -371,7 +374,7 @@ castRideInfo merchantId _ rideId = do
           driverPhoneNo = res.driverPhoneNo,
           vehicleNo = res.vehicleNo,
           vehicleVariant = Just res.vehicleVariant,
-          vehicleServiceTierName = res.vehicleServiceTierName,
+          vehicleServiceTierName = translatedTextToText <$> res.vehicleServiceTierName,
           actualFare = res.actualFare,
           bookingStatus = Nothing,
           merchantOperatingCityId = res.merchantOperatingCityId,
@@ -558,13 +561,13 @@ syncRide merchantId rideId = do
   merchant <- CQM.findById (cast merchantId) >>= fromMaybeM (MerchantNotFound merchantId.getId)
   void $ DRide.rideSync merchant (cast rideId)
 
-issueReportCustomerList :: (Id SP.Person, Id DM.Merchant) -> Maybe Language -> FlowHandler Common.IssueReportListRes
-issueReportCustomerList (personId, merchantId) language = withFlowHandlerAPI $ do
+issueReportCustomerList :: (Id SP.Person, Id DM.Merchant) -> Maybe Language -> Maybe Common.IssueListType -> Maybe Int -> Maybe Int -> FlowHandler Common.IssueReportListRes
+issueReportCustomerList (personId, merchantId) language _mbIssueListType mbLimit mbOffset = withFlowHandlerAPI $ do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  Common.issueReportList (cast personId, cast merchantId, cast person.merchantOperatingCityId) language customerIssueHandle CUSTOMER
+  Common.issueReportList (cast personId, cast merchantId, cast person.merchantOperatingCityId) language customerIssueHandle CUSTOMER Nothing mbLimit mbOffset
 
 fetchMedia :: (Id SP.Person, Id DM.Merchant) -> Text -> FlowHandler Text
-fetchMedia (personId, merchantId) = withFlowHandlerAPI . Common.fetchMedia (cast personId, cast merchantId)
+fetchMedia (personId, merchantId) = withFlowHandlerAPI . Common.fetchMedia (cast personId, cast merchantId) customerIssueHandle
 
 mediaFileDownloadLink :: (Id SP.Person, Id DM.Merchant) -> Id Domain.IssueReport -> Text -> FlowHandler Common.MediaFileDownloadLinkRes
 mediaFileDownloadLink (personId, merchantId) issueReportId =
@@ -594,7 +597,7 @@ createIssueReport (personId, merchantId) mbLanguage req = withFlowHandlerAPI $ d
         Nothing -> return Nothing
       else return Nothing
 
-  Common.createIssueReport (cast personId, cast merchantId) mbLanguage req customerIssueHandle CUSTOMER becknIssueId
+  Common.createIssueReport (cast personId, cast merchantId) mbLanguage req customerIssueHandle CUSTOMER becknIssueId Nothing
   where
     processIssueRequest igmReq person reqBody = do
       merchant <- QMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
@@ -787,6 +790,16 @@ getChatState' ::
   FlowHandler Common.ChatStateRes
 getChatState' (personId, _) issueReportId =
   withFlowHandlerAPI $ Common.getChatState (cast personId) issueReportId
+
+getIssueTicketDetails' ::
+  (Id SP.Person, Id DM.Merchant) ->
+  Id Domain.IssueReport ->
+  FlowHandler Common.IssueTicketDetailsRes
+getIssueTicketDetails' (personId, _merchantId) issueReportId = withFlowHandlerAPI $ do
+  issueReport <- QIR.findById (cast issueReportId) >>= fromMaybeM (InvalidRequest "Issue report not found")
+  unless (issueReport.personId == cast personId) $
+    throwError (InvalidRequest "This issue does not belong to the caller.")
+  Common.getTicketDetails (cast issueReportId) customerIssueHandle False
 
 fromFRFSTicketBooking :: (MonadFlow m) => FRFSTicketBooking -> FRFSFareParameters -> m RideBooking
 fromFRFSTicketBooking b fareParameters = do

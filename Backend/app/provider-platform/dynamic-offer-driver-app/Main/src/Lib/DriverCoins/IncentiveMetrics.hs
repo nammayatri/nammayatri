@@ -37,6 +37,10 @@ data IncentiveWindowKey
 data RideIncentiveDeltas = RideIncentiveDeltas
   { ridesDelta :: Int,
     earningsDelta :: Int,
+    -- | Final fare (rupees) with toll kept. Parking excluded per-CJM via includeExtraCharges.
+    netEarningsDelta :: Int,
+    -- | Parking from fare params (rupees). Used when includeExtraCharges is false.
+    parkingChargeDelta :: Int,
     distanceMetersDelta :: Int,
     rideTimeSecondsDelta :: Int
   }

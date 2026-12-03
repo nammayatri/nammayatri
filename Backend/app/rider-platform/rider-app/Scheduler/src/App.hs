@@ -15,14 +15,12 @@
 
 module App where
 
-import qualified Client.Main as CM
 import qualified Control.Concurrent.MVar as MVar
-import qualified Data.Bool as B
 import Data.Singletons (SingI)
 import qualified Data.Text as T
 import qualified "rider-app" Domain.Types.BecknConfig as Fields
 import qualified "rider-app" Domain.Types.Merchant as Fields
-import Environment (Flow, HandlerCfg, HandlerEnv, buildHandlerEnv)
+import Environment (Flow, HandlerCfg, HandlerEnv, buildHandlerEnv, withRiderAppRedisKeys)
 import qualified Environment as Fields
 import "rider-app" Environment (AppCfg (..), buildAppEnv)
 import qualified "rider-app" Environment as Fields
@@ -64,6 +62,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
+import "rider-app" SharedLogic.Scheduler.Jobs.FRFSTripCancel
 import "rider-app" SharedLogic.Scheduler.Jobs.MetroBusinessHour
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularInstance
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularMaster
@@ -81,9 +80,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
 import "rider-app" SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
 import "rider-app" SharedLogic.Scheduler.Jobs.SettlementReportIngestion
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabAllocationTick
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDegradedSweep
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabSessionExpiry
+import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
 import "rider-app" SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.UnblockCustomer
 import "rider-app" SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
@@ -151,6 +148,7 @@ schedulerHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env updateCrisUtsDataJob
           & putJobHandlerInListWrapper flowRt env checkMultimodalConfirmFailJob
           & putJobHandlerInListWrapper flowRt env checkRefundStatusJob
+          & putJobHandlerInListWrapper flowRt (withRiderAppRedisKeys env) frfsTripCancelJob
           & putJobHandlerInListWrapper flowRt env payoutStatusCheckJob
           & putJobHandlerInListWrapper flowRt env crisReconJob
           & putJobHandlerInListWrapper flowRt env paymentOrderStatusCheckJob
@@ -167,9 +165,7 @@ schedulerHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env reconcileRewardInflight
           & putJobHandlerInListWrapper flowRt env bookingDepositExpiryJob
           & putJobHandlerInListWrapper flowRt env handleSendLegalPolicyNotification
-          & putJobHandlerInListWrapper flowRt env sharedCabAllocationTick
-          & putJobHandlerInListWrapper flowRt env sharedCabSessionExpiry
-          & putJobHandlerInListWrapper flowRt env sharedCabDegradedSweep
+          & putJobHandlerInListWrapper flowRt env sharedCabDemandNudge
     }
 
 runRiderAppScheduler ::
@@ -211,7 +207,6 @@ runRiderAppScheduler configModifier = do
           try QMerchant.loadAllBaps
             >>= handleLeft @SomeException exitLoadAllProvidersFailure "Exception thrown: "
         let allSubscriberIds = map ((.bapId) &&& (.bapUniqueKeyId)) allBaps
-        _ <- liftIO $ createCAC handlerCfg.appCfg
         -- Load FRFS BAPs
         frfsBap <-
           try QBecknConfig.findAll
@@ -230,22 +225,3 @@ runRiderAppScheduler configModifier = do
         logInfo ("Runtime created. Starting server at port " <> show (handlerCfg.schedulerConfig.port))
         pure flowRt'
     runSchedulerServiceWith (withInMemManagement flowRt' handlerEnv) handlerCfg.schedulerConfig handlerEnv.jobInfoMap handlerEnv.jobRetryOnExceptionMap handlerEnv.kvConfigUpdateFrequency handlerEnv.maxShards $ schedulerHandle flowRt' handlerEnv
-
-createCAC :: Environment.AppCfg -> IO ()
-createCAC appCfg = do
-  when appCfg.cacConfig.enableCac $ do
-    cacStatus <- CM.initCACClient appCfg.cacConfig.host (fromIntegral appCfg.cacConfig.interval) appCfg.cacTenants appCfg.cacConfig.enablePolling
-    case cacStatus of
-      0 -> CM.startCACPolling appCfg.cacTenants
-      _ -> do
-        -- logError "CAC client failed to start"
-        threadDelay 1000000
-        B.bool (pure ()) (createCAC appCfg) appCfg.cacConfig.retryConnection
-  when appCfg.superPositionConfig.enableSuperPosition $ do
-    superPositionStatus <- CM.initSuperPositionClient appCfg.superPositionConfig.host (fromIntegral appCfg.superPositionConfig.interval) appCfg.superPositionConfig.tenants appCfg.superPositionConfig.enablePolling
-    case superPositionStatus of
-      0 -> CM.runSuperPositionPolling appCfg.superPositionConfig.tenants
-      _ -> do
-        -- logError "CAC super position client failed to start"
-        threadDelay 1000000
-        B.bool (pure ()) (createCAC appCfg) appCfg.cacConfig.retryConnection

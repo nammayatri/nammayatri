@@ -12,6 +12,7 @@ import qualified Domain.Types.FareBreakup
 import qualified Domain.Types.FareBreakupInfo as DFareBreakupInfo
 import qualified Domain.Types.LocationAddress as Fields
 import qualified Domain.Types.Merchant
+import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.OfferEntity as DOfferEntity
 import qualified Domain.Types.PaymentCustomer as DPaymentCustomer
@@ -20,6 +21,8 @@ import qualified Domain.Types.Person
 import qualified Domain.Types.RefundRequest as DRefundRequest
 import qualified Domain.Types.Ride
 import qualified Domain.Types.RideStatus
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Domain.Types.VehicleCategory as DV
 import qualified Environment
 import EulerHS.Prelude hiding (id)
@@ -27,6 +30,7 @@ import Kernel.Beam.Functions
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Payment.Interface as PaymentInterface
 import Kernel.External.Payment.Interface.Types
+import Kernel.External.Types (Language)
 import qualified Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Tools.Logging (withDynamicLogLevel)
@@ -44,7 +48,9 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as DPaymentTransaction
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
+import Lib.Payment.Domain.Types.SupportReferences (SupportReferences, refundSupportReferences)
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
+import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
@@ -57,6 +63,7 @@ import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.Settlement as Settlement
 import qualified Storage.CachedQueries.Merchant as CQM
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
@@ -406,8 +413,12 @@ postPaymentAddTip (mbPersonId, merchantId) rideId tipRequest = do
                 -- ledger core (handled separately via createTipLedger), the
                 -- existing core entries won't be disturbed.
                 tipRideFareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback rideId.getId Domain.Types.FareBreakup.RIDE (QFareBreakup.findAllByEntityIdAndEntityType rideId.getId Domain.Types.FareBreakup.RIDE)
-                let tipLedgerCtx = (RidePaymentFinance.applyBookingProviderFieldsToCtx booking $ RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency True person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])) {issuedToName = person.firstName}
-                let tipLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates totalFare.amount tipRideFareBreakups rideDiscountAmount ridePayoutAmount applicationFeeAmount tipLedgerCtx
+                let tipLedgerCtx =
+                      RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
+                        (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency True person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
+                          { issuedToName = person.firstName
+                          }
+                let tipLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount tipRideFareBreakups rideDiscountAmount ridePayoutAmount applicationFeeAmount tipLedgerCtx
                 mbPaymentIntentResp <- SPayment.makePaymentIntent person.merchantId person.merchantOperatingCityId booking.paymentMode person.id (Just rideId) mbExistingOrderId DOrder.RideHailing createPaymentIntentServiceReq (Just tipLedgerInfo) False
                 case mbPaymentIntentResp of
                   Nothing -> do
@@ -416,7 +427,7 @@ postPaymentAddTip (mbPersonId, merchantId) rideId tipRequest = do
                     let tipCtx = RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId tipAmount.currency True person.id.getId rideId.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
                     void $ RidePaymentFinance.createTipLedger tipCtx tipRequest.amount.amount
                     when (ride.status == Domain.Types.RideStatus.COMPLETED) $ do
-                      let discountApplicableFareAmountTaxIncl = snd (SOffer.offerFareCtx totalFare.amount tipRideFareBreakups)
+                      let discountApplicableFareAmountTaxIncl = snd (SOffer.offerFareCtx booking.fareSettlementType totalFare.amount tipRideFareBreakups)
                       SPayment.zeroEffectivePaymentDueToOffer booking.merchantId booking.merchantOperatingCityId rideId person booking.selectedOfferId fareWithTip.currency discountApplicableFareAmountTaxIncl rideDiscountAmount tipLedgerInfo booking
                       RidePaymentFinance.regenerateRideTipInvoice rideId.getId tipAmount.amount
                   Just paymentIntentResp -> do
@@ -611,7 +622,7 @@ refundableAmounts rideId ctx = do
           rideId.getId
           Domain.Types.FareBreakup.RIDE
           (QFareBreakup.findAllByEntityIdAndEntityType rideId.getId Domain.Types.FareBreakup.RIDE)
-      let li = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates (maybe booking.estimatedFare.amount (.amount) ride.totalFare) fareBreakups (maybe 0 (.discountAmount) mbOfferEntity) 0 0 ctx
+      let li = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType (maybe booking.estimatedFare.amount (.amount) ride.totalFare) fareBreakups (maybe 0 (.discountAmount) mbOfferEntity) 0 0 ctx
           (platformFeeBase, platformFeeTax) = (FB.componentLines ((\fb -> FB.BreakupLine fb.description fb.amount.amount) <$> fareBreakups)).platformFee
           rideFareGross = li.rideFare + li.gstAmount
           netOfDiscount = if rideFareGross > 0 then (rideFareGross - li.offerDiscountAmount) / rideFareGross else 1
@@ -672,10 +683,34 @@ getPaymentRefundRequest (mbPersonId, _merchantId) rideId = do
       forM_ rows $ \rr ->
         unless (rr.personId == personId) $
           throwError $ InvalidRequest "Person is not the owner of the ride"
+      mbPerson <- if any (isJust . defaultRefundDescriptionOf . (.description)) rows then QPerson.findById personId else pure Nothing
       items <- forM (sortOn (Down . (.createdAt)) rows) $ \rr -> do
         evidence <- fetchEvidenceFromS3 rr
-        pure $ mkRefundRequestResp rideId rr evidence
+        description <- case mbPerson of
+          Just person -> refundDescriptionText person.merchantOperatingCityId person.language rr.description
+          Nothing -> pure (textAsReceived rr.description)
+        mbRefunds <- join <$> mapM HQRefunds.findById rr.refundsId
+        pure $ mkRefundRequestResp rideId rr description evidence (refundSupportReferences <$> mbRefunds)
       pure $ API.Types.UI.RidePayment.RefundRequestListResp {refundRequests = items}
+
+-- | The description an admin- or agent-initiated refund is saved with when none is typed, and the key
+-- the refund screens read it by.
+defaultRefundDescription :: Bool -> (RiderTranslationKey, Text)
+defaultRefundDescription autoApprove =
+  if autoApprove
+    then (Refund_Description_AdminInitiated, "Admin-initiated refund")
+    else (Refund_Description_AgentInitiated, "Agent-initiated refund")
+
+-- | The key and English of a stored description that reads as one of the defaults; Nothing for any other.
+defaultRefundDescriptionOf :: Text -> Maybe (RiderTranslationKey, Text)
+defaultRefundDescriptionOf description = find ((== description) . snd) (map defaultRefundDescription [True, False])
+
+-- | A refund's description as the translatable text of an API field: a default one by its key in the
+-- reader's language, a typed one as typed.
+refundDescriptionText :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Maybe Language -> Text -> Environment.Flow TranslatedText
+refundDescriptionText merchantOperatingCityId mbLanguage description = case defaultRefundDescriptionOf description of
+  Just (key, english) -> CQTranslations.findTranslatedText merchantOperatingCityId mbLanguage key english
+  Nothing -> pure (textAsReceived description)
 
 -- | Per-component fare+tax breakdown for a ride — the refundable options feeding
 --   refundRequest/create. Reuses 'buildLedgerInfoFromBreakups' with appFee=0, so RideFare is the
@@ -732,11 +767,14 @@ getFareBreakupForRide rideId booking = do
 mkRefundRequestResp ::
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   DRefundRequest.RefundRequest ->
+  TranslatedText ->
   Maybe Text ->
+  Maybe SupportReferences ->
   API.Types.UI.RidePayment.RefundRequestResp
-mkRefundRequestResp rideId DRefundRequest.RefundRequest {..} evidence =
+mkRefundRequestResp rideId DRefundRequest.RefundRequest {..} translatedDescription evidence supportReferences =
   API.Types.UI.RidePayment.RefundRequestResp
     { rideId = rideId,
+      description = translatedDescription,
       refundsAmount = mkRoundedPriceAPIEntity . mkPrice (Just currency) <$> refundsAmount,
       requestedAmount = mkRoundedPriceAPIEntity . mkPrice (Just currency) <$> requestedAmount,
       transactionAmount = mkRoundedPriceAPIEntity (mkPrice (Just currency) transactionAmount),
@@ -745,7 +783,7 @@ mkRefundRequestResp rideId DRefundRequest.RefundRequest {..} evidence =
 
 data RefundRequestInfoHandler resp = RefundRequestInfoHandler
   { validateRefundRequestOwner :: DRefundRequest.RefundRequest -> Environment.Flow (),
-    mkRefundRequestInfoResp :: DRefundRequest.RefundRequest -> Maybe Text -> Maybe PaymentInterface.RefundStatus -> Maybe Text -> resp,
+    mkRefundRequestInfoResp :: DRefundRequest.RefundRequest -> Maybe Text -> Maybe PaymentInterface.RefundStatus -> Maybe Text -> Maybe SupportReferences -> resp,
     fetchRefunds :: Kernel.Types.Id.Id DRefunds.Refunds -> Environment.Flow (Maybe DRefunds.Refunds) -- required only for error code and status
   }
 
@@ -770,18 +808,19 @@ fetchPaymentRefundRequestInfo h refreshRefunds refundRequest = do
         booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
         mbResult <- SPayment.getRefundStatusForOrder refundRequest.merchantId refundRequest.merchantOperatingCityId booking.paymentMode refundRequest.orderId refundRequest.refundsId
         case mbResult of
-          Nothing -> pure $ h.mkRefundRequestInfoResp refundRequest evidence Nothing Nothing
+          Nothing -> pure $ h.mkRefundRequestInfoResp refundRequest evidence Nothing Nothing Nothing
           Just result -> do
             let updStatus = SPayment.refundStatusToRequestStatus result.status
                 refundId = Kernel.Types.Id.Id result.refundId
             processRefundResult refundRequest updStatus (Just refundId)
             let updRefundRequest = refundRequest{DRefundRequest.refundsId = Just refundId, DRefundRequest.status = updStatus}
-            pure $ h.mkRefundRequestInfoResp updRefundRequest evidence (Just result.status) result.errorCode
+            mbRefunds <- h.fetchRefunds refundId
+            pure $ h.mkRefundRequestInfoResp updRefundRequest evidence (Just result.status) result.errorCode (refundSupportReferences <$> mbRefunds)
       else do
         mbRefunds <- case refundRequest.refundsId of
           Just refundsId -> h.fetchRefunds refundsId
           Nothing -> pure Nothing
-        pure $ h.mkRefundRequestInfoResp refundRequest evidence (mbRefunds <&> (.status)) (mbRefunds >>= (.errorCode))
+        pure $ h.mkRefundRequestInfoResp refundRequest evidence (mbRefunds <&> (.status)) (mbRefunds >>= (.errorCode)) (refundSupportReferences <$> mbRefunds)
 
   case eResult of
     Left () -> do

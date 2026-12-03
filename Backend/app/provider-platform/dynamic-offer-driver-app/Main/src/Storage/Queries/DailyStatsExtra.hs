@@ -1,18 +1,76 @@
 module Storage.Queries.DailyStatsExtra where
 
 import Data.Time (Day)
+import qualified Database.Beam as B
 import Domain.Types.DailyStats
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
+import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Sequelize as Se
+import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.DailyStats as Beam
 import Storage.Queries.OrphanInstances.DailyStats ()
 
 -- Extra code goes here --
+
+-- | Per-driver online seconds for the 30/60/90 windows in one scan of [fromDate, toDate].
+-- Each sum only includes days on or after its own start. Postgres only, so unflushed Redis rows are not included.
+-- Nothing is a query failure. Just [] is a successful query with no matching rows.
+sumOnlineDurationSecondsByDriverForWindows ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  [Id SP.Person] ->
+  Day ->
+  Day ->
+  Day ->
+  Day ->
+  m (Maybe [(Id SP.Person, Int, Int, Int)])
+sumOnlineDurationSecondsByDriverForWindows driverIds fromDate toDate from30 from60 =
+  if null driverIds
+    then pure (Just [])
+    else do
+      let sumFrom fromDay stats =
+            B.as_ @(Maybe Seconds) $
+              B.sum_ $
+                B.ifThenElse_
+                  (Beam.merchantLocalDate stats B.>=. B.val_ fromDay)
+                  (B.coalesce_ [Beam.onlineDuration stats] (B.val_ (Seconds 0)))
+                  (B.val_ (Seconds 0))
+      dbConf <- getReplicaBeamConfig
+      res <-
+        L.runDB dbConf $
+          L.findRows $
+            B.select $
+              B.aggregate_
+                ( \stats ->
+                    ( B.group_ (Beam.driverId stats),
+                      sumFrom from30 stats,
+                      sumFrom from60 stats,
+                      sumFrom fromDate stats
+                    )
+                )
+                $ B.filter_'
+                  ( \stats ->
+                      B.sqlBool_ (Beam.driverId stats `B.in_` (B.val_ . getId <$> driverIds))
+                        B.&&?. B.sqlBool_ (Beam.merchantLocalDate stats B.>=. B.val_ fromDate)
+                        B.&&?. B.sqlBool_ (Beam.merchantLocalDate stats B.<=. B.val_ toDate)
+                  )
+                  $ B.all_ (BeamCommon.dailyStats BeamCommon.atlasDB)
+      case res of
+        Right rows ->
+          pure $
+            Just $
+              map
+                ( \(driverId, s30, s60, sFull) ->
+                    (Id driverId, maybe 0 (.getSeconds) s30, maybe 0 (.getSeconds) s60, maybe 0 (.getSeconds) sFull)
+                )
+                rows
+        Left err -> do
+          logTagError "DailyStats" $ "sumOnlineDurationSecondsByDriverForWindows failed: " <> show err
+          pure Nothing
 
 findAllInRangeByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id SP.Person -> Day -> Day -> m [DailyStats]
 findAllInRangeByDriverId (Id driverId) from to = do

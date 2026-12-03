@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Queries.PassVerifyTransactionExtra where
 
 import qualified Domain.Types.PassVerifyTransaction as Fields

@@ -101,6 +101,16 @@ data RideEventsPublisherCfg = RideEventsPublisherCfg
   }
   deriving (Generic, FromDhall, Show)
 
+-- | The Cloud CDN key that signs the driver app's access to its navigation map tiles. No Show instance:
+-- 'key' must never reach a log.
+data NavigationTilesCfg = NavigationTilesCfg
+  { -- | The name the CDN knows the signing key by; it goes into every signature.
+    keyName :: Text,
+    -- | The CDN signing key, base64url as Cloud CDN issues it. Secret.
+    key :: Text
+  }
+  deriving (Generic, FromDhall)
+
 data AppCfg = AppCfg
   { esqDBCfg :: EsqDBConfig,
     esqDBReplicaCfg :: EsqDBConfig,
@@ -160,6 +170,7 @@ data AppCfg = AppCfg
     -- Dashboard routes this server now serves directly that are not part of the
     -- login tree: the internal-auth probe, the Exotel heartbeat, and the CAC shim.
     internalAuthAPIKey :: Text,
+    internalAuthAPIOldKeys :: [Text],
     exotelToken :: Text,
     -- Opt-in second connection to atlas_dashboard. Absent = this server never
     -- enters runInDashboardDb and behaves exactly as before.
@@ -182,6 +193,10 @@ data AppCfg = AppCfg
     longDurationRetryCfg :: RetryCfg,
     driverUnlockDelay :: Seconds,
     dashboardToken :: Text,
+    -- | Session token of the read-only issue lookup service operator (the
+    -- same one rider-app sends). Requests carrying it are restricted to the
+    -- endpoints in issue_config.allowed_lookup_endpoints for the city.
+    issueLookupToken :: Maybe Text,
     cloudSwitchPassword :: Maybe Text,
     cacheConfig :: CacheConfig,
     metricsSearchDurationTimeout :: Seconds,
@@ -206,7 +221,10 @@ data AppCfg = AppCfg
     eventStreamMap :: [EventStreamMap],
     kvConfigUpdateFrequency :: Int,
     locationTrackingServiceKey :: Text,
+    locationTrackingServiceOldKeys :: [Text],
     enforcingInternalAuth :: Bool,
+    exotelCallbackKeys :: [Text],
+    enforceSecurityChecks :: Bool,
     schedulerSetName :: Text,
     schedulerType :: SchedulerType,
     jobInfoMapx :: M.Map AllocatorJobType Bool,
@@ -216,9 +234,6 @@ data AppCfg = AppCfg
     incomingAPIResponseTimeout :: Int,
     internalEndPointMap :: M.Map BaseUrl BaseUrl,
     _version :: Text,
-    cacConfig :: KTC.CacConfig,
-    cacTenants :: [String],
-    superPositionConfig :: KTC.SuperPositionConfig,
     maxStraightLineRectificationThreshold :: HighPrecMeters,
     singleBatchProcessingTempDelay :: NominalDiffTime,
     ondcTokenMap :: M.Map KeyConfig TokenConfig,
@@ -251,8 +266,11 @@ data AppCfg = AppCfg
     masterCloudProxyConfig :: MCF.MasterCloudProxyConfig,
     enableLtsPoolDataForPooling :: Bool,
     rideEventsPublisherCfg :: Maybe RideEventsPublisherCfg,
+    -- | Same shape as ride-events publisher; stream prefix for BehaviourMetricTick.
+    ijBehaviorTickPublisherCfg :: Maybe RideEventsPublisherCfg,
     xyneWebhookSigningSecret :: Text,
-    xyneWebhookBearerToken :: Text
+    xyneWebhookBearerToken :: Text,
+    navigationTilesCfg :: Maybe NavigationTilesCfg
   }
   deriving (Generic, FromDhall)
 
@@ -310,12 +328,8 @@ data AppEnv = AppEnv
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
     internalAuthAPIKey :: Text,
+    internalAuthAPIOldKeys :: [Text],
     exotelToken :: Text,
-    -- Read from AUTH_MAP. Absent means "no CAC tokens configured" rather than a
-    -- boot failure: provider-dashboard errors out without it, but refusing to
-    -- start a rider/driver-facing server over a shim that is documented as
-    -- temporary would be the wrong trade.
-    cacAclMap :: [(String, [(String, String)])],
     port :: Int,
     coreMetrics :: Metrics.CoreMetricsContainer,
     httpClientOptions :: HttpClientOptions,
@@ -338,6 +352,10 @@ data AppEnv = AppEnv
     driverQuoteExpirationSeconds :: NominalDiffTime,
     driverUnlockDelay :: Seconds,
     dashboardToken :: Text,
+    -- | Session token of the read-only issue lookup service operator (the
+    -- same one rider-app sends). Requests carrying it are restricted to the
+    -- endpoints in issue_config.allowed_lookup_endpoints for the city.
+    issueLookupToken :: Maybe Text,
     cloudSwitchPassword :: Maybe Text,
     cacheConfig :: CacheConfig,
     s3Env :: S3Env Flow,
@@ -358,6 +376,7 @@ data AppEnv = AppEnv
     gateNotifiedKeyShards :: Int,
     activeDriversListKeyShards :: Int,
     enableDriverFeeShardedFanOut :: Bool,
+    allowLegacyFleetOtpKey :: Bool,
     version :: Metrics.DeploymentVersion,
     enableRedisLatencyLogging :: Bool,
     enablePrometheusMetricLogging :: Bool,
@@ -365,7 +384,10 @@ data AppEnv = AppEnv
     enableAPIPrometheusMetricLogging :: Bool,
     eventStreamMap :: [EventStreamMap],
     locationTrackingServiceKey :: Text,
+    locationTrackingServiceOldKeys :: [Text],
     enforcingInternalAuth :: Bool,
+    exotelCallbackKeys :: [Text],
+    enforceSecurityChecks :: Bool,
     eventRequestCounter :: EventCounterMetric,
     schedulerSetName :: Text,
     schedulerType :: SchedulerType,
@@ -374,9 +396,6 @@ data AppEnv = AppEnv
     incomingAPIResponseTimeout :: Int,
     internalEndPointHashMap :: HMS.HashMap BaseUrl BaseUrl,
     _version :: Text,
-    cacConfig :: KTC.CacConfig,
-    cacTenants :: [String],
-    superPositionConfig :: KTC.SuperPositionConfig,
     requestId :: Maybe Text,
     shouldLogRequestId :: Bool,
     sessionId :: Maybe Text,
@@ -421,8 +440,10 @@ data AppEnv = AppEnv
     masterCloudForwarderManager :: Http.Manager,
     enableLtsPoolDataForPooling :: Bool,
     rideEventsPublisherCfg :: Maybe RideEventsPublisherCfg,
+    ijBehaviorTickPublisherCfg :: Maybe RideEventsPublisherCfg,
     xyneWebhookSigningSecret :: Text,
     xyneWebhookBearerToken :: Text,
+    navigationTilesCfg :: Maybe NavigationTilesCfg,
     actorInfo :: Finance.ActorInfo
   }
   deriving (Generic)
@@ -481,6 +502,7 @@ buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpiratio
   let requestId = Nothing
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   enableDriverFeeShardedFanOut <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "ENABLE_DRIVER_FEE_SHARDED_FAN_OUT"
+  allowLegacyFleetOtpKey <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "ALLOW_LEGACY_FLEET_OTP_KEY"
   let sessionId = Nothing
   let kafkaProducerForART = Just kafkaProducerTools
   bppMetrics <- registerBPPMetricsContainer metricsSearchDurationTimeout
@@ -508,9 +530,6 @@ buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpiratio
   -- AppCfg carries the ISO 8601 string, AppEnv wants UTCTime. Same parse as
   -- lib-dashboard's buildAppEnv so a deadline behaves identically here.
   let twoFaEnforcementDeadline = twoFaEnforcementDeadlineText >>= parseIso8601UTC
-  -- Unlike provider-dashboard, an unset or unparseable AUTH_MAP is not fatal here:
-  -- it just means no CAC tokens are configured and the shim denies every request.
-  cacAclMap <- maybe [] (fromMaybe [] . readMaybe) <$> lookupEnv "AUTH_MAP"
   return AppEnv {modelNamesHashMap = HMS.fromList $ M.toList modelNamesMap, ..}
   where
     parseIso8601UTC :: Text -> Maybe UTCTime

@@ -15,7 +15,6 @@
     * MANDATE_REGISTRATION       -> "PENNY_DROP"
     * RECURRING_INVOICE / other  -> "SUBSCRIPTION_INVOICE"
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module SharedLogic.Finance.Reconciliation.Recipes.PostpaidDriverFeeVsPaymentOrder
   ( recipe,
@@ -56,6 +55,7 @@ recipe =
       -- with the driver_fee lifecycle.
       settlementBuffer = nominalDay,
       grouping = ReconT.GroupByTargetKey,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       -- TODO: sweep re-fetch (bulk driver_fees by id + winning-invoice pick)

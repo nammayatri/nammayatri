@@ -133,6 +133,7 @@ mkOrder mbShortId settlementRef settlementRefType =
       shortId = ShortId <$> mbShortId,
       status = Juspay.FULFILLMENTS_SUCCESSFUL,
       transferAmount = Nothing,
+      ledgerTransferAmount = Nothing,
       transferId = Nothing,
       transferStatus = Nothing,
       updatedAt = finishedAt,

@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.Dashboard.Payout
   ( getPayoutPayoutOrder,
     getPayoutTransferNeedsReview,
@@ -19,7 +17,6 @@ import Kernel.External.Encryption (decrypt)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.Beckn.Context as Context
-import Kernel.Types.Common (Minutes)
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
@@ -28,6 +25,7 @@ import qualified Lib.Finance.Storage.Queries.Transfer as QTransfer
 import qualified Lib.Payment.API.Payout.Types as PayoutTypes
 import qualified Lib.Payment.Domain.Types.PayoutOrder as PayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as Fields
+import Lib.Payment.Domain.Types.SupportReferences (payoutSupportReferences)
 import qualified Lib.Payment.Payout.HoldRelease as TransferReview
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPayoutRequest
@@ -86,6 +84,8 @@ buildPayoutOrderResp timeZoneDiff payoutOrder = do
         driverPhoneNo = phoneNo,
         amount = payoutOrder.amount.amount,
         transferAmount = payoutOrder.transferAmount,
+        ledgerTransferAmount = payoutOrder.ledgerTransferAmount,
+        merchantTopUpAmount = payoutOrder.merchantTopUpAmount,
         status = show payoutOrder.status,
         entityName = payoutOrder.entityName,
         entityIds = payoutOrder.entityIds,
@@ -94,6 +94,7 @@ buildPayoutOrderResp timeZoneDiff payoutOrder = do
         retriedOrderId = payoutOrder.retriedOrderId,
         vpa = payoutOrder.vpa,
         payoutTime = utcToLocalTime timeZone payoutOrder.createdAt,
+        supportReferences = Just $ payoutSupportReferences payoutOrder,
         createdAt = payoutOrder.createdAt,
         updatedAt = payoutOrder.updatedAt
       }

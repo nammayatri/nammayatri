@@ -93,13 +93,14 @@ betterDriverSwapAssign BetterDriverSwapReq {..} = do
   oldBooking <- QRB.findById (Id oldBookingIdText) >>= fromMaybeM (BookingDoesNotExist oldBookingIdText)
   oldRide <- QRide.findActiveByRBId oldBooking.id >>= fromMaybeM (RideNotFound $ "no active ride for old booking: " <> oldBookingIdText)
   when (oldRide.status `elem` [DRide.INPROGRESS, DRide.COMPLETED]) $ throwError (RideRequestAlreadyAcceptedOrCancelled oldRide.id.getId)
-  forM_ transporterConfig.betterDriverProximityAbortRadiusMeters $ \abortRadius -> do
+  forM_ transporterConfig.betterDriverSearchMaxRadiusMeters $ \searchRadius -> do
     locResult <- withTryCatch "betterDriverSwapOldDriverLocation" $ LTSF.pickupDriverLocation oldRide.id merchant.id oldRide.driverId
     case locResult of
       Left err -> logError $ "Better-driver swap: old driver location for ride " <> oldRide.id.getId <> " failed: " <> show err
-      Right locResp ->
+      Right locResp -> do
+        cutoffRadius <- BP.betterDriverCutoffRadius searchRadius transporterConfig.betterDriverProximityAbortRadiusMeters oldBooking oldRide.driverId
         forM_ (listToMaybe $ reverse locResp.loc) $ \latest ->
-          when (distanceBetweenInMeters (LatLong latest.lat latest.lon) (getCoordinates oldBooking.fromLocation) < abortRadius) $ do
+          when (distanceBetweenInMeters (LatLong latest.lat latest.lon) (getCoordinates oldBooking.fromLocation) < cutoffRadius) $ do
             cancelBetterDriverSearchAndPullOffers merchant.id oldBooking.id
             throwError (RideRequestAlreadyAcceptedOrCancelled oldRide.id.getId)
   -- Same lock Beckn init takes: a concurrent cancel-search would deactivate the quote.
@@ -121,7 +122,8 @@ betterDriverSwapAssign BetterDriverSwapReq {..} = do
               initialStatus = DRB.TRIP_ASSIGNED,
               riderId = searchReq.riderId,
               riderName = searchReq.riderName,
-              paymentChargeDetails = oldBooking.paymentChargeDetails
+              paymentChargeDetails = oldBooking.paymentChargeDetails,
+              paymentStatus = oldBooking.paymentStatus -- the rebooked ride keeps what the BAP told us about payment
             }
     mbRiderConsent <- maybe (pure Nothing) (fmap (>>= (.consentToShareMobileNumber)) . QRD.findById) searchReq.riderId
     booking <- (\b -> b {DRB.numberShareConsent = mbRiderConsent}) <$> DInit.buildBooking bArgs searchReq driverQuote searchTry.billingCategory driverQuote.id.getId driverQuote.tripCategory now Nothing Nothing (Just driverQuote.distanceToPickup) Nothing searchReq.configInExperimentVersions driverQuote.coinsRewardedOnGoldTierRide driverQuote.preferenceMatchScore (Just driverQuote.searchTryId) (Just driverQuote.durationToPickup) searchTry.emailDomain searchTry.businessEmailDomain driverQuote.isAutoAccepted searchTry.addOnData

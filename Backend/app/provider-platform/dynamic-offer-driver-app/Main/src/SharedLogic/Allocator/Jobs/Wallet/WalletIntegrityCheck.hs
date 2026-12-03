@@ -56,6 +56,7 @@ import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
 import Storage.Beam.SchedulerJob ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverFee as QDF
+import qualified Storage.Queries.Person as QPerson
 
 integrityPageSize :: Int
 integrityPageSize = 500
@@ -64,6 +65,7 @@ walletIntegrityCheck ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
+    EncFlow m r,
     BeamFlow m r,
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
@@ -93,7 +95,7 @@ walletIntegrityCheck Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
               Right () -> pure ()
           when (length fees == integrityPageSize) $ checkFees ((.id) <$> lastMay fees)
         repairFeeDebit fee = do
-          incomplete <- WalletSubscription.walletDebitIncomplete fee
+          incomplete <- WalletSubscription.walletDebitIncomplete transporterConfig fee
           when incomplete $ do
             logError $ "WalletIntegrity: fee " <> fee.id.getId <> " is collected from the wallet but its debit is missing or partial; posting what is missing"
             WalletSubscription.debitDriverFeeFromWallet transporterConfig WalletSubscription.DailySubscription fee
@@ -101,10 +103,12 @@ walletIntegrityCheck Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
     retryFailedNightlyDebits transporterConfig cityId jobData.startTime
 
     -- 2. Pool-cache drift: the cached wallet balance must match the ledger.
-    -- Keyset paging (accounts after the last id seen), not offset.
+    -- Keyset paging (accounts after the last id seen), not offset. A wallet has no city, so each page of
+    -- the merchant's driver wallets keeps those of drivers now in this city.
     let correctDrift mbLastId = do
-          accounts <- findCityWalletAccounts cityId.getId integrityPageSize mbLastId
-          correctDriftPage accounts
+          accounts <- findDriverWalletAccounts transporterConfig.merchantId.getId integrityPageSize mbLastId
+          cityAccounts <- keepDriversInCity cityId accounts
+          correctDriftPage cityAccounts
           when (length accounts == integrityPageSize) $ correctDrift ((.id.getId) <$> lastMay accounts)
     correctDrift Nothing
   pure Complete
@@ -131,6 +135,7 @@ retryFailedNightlyDebits ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
+    EncFlow m r,
     BeamFlow m r,
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
@@ -148,13 +153,20 @@ retryFailedNightlyDebits transporterConfig cityId windowStart = do
       Left err -> logError $ "WalletIntegrity: nightly debit of fee " <> fee.id.getId <> " still failing: " <> show err
       Right () -> logInfo $ "WalletIntegrity: nightly debit of fee " <> fee.id.getId <> " retried and collected"
 
--- | A city's driver wallets (Liability accounts without a sub-ledger), one page of ids after the last
+-- | The wallets among these whose driver is in the city now.
+keepDriversInCity :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> [FAccount.Account] -> m [FAccount.Account]
+keepDriversInCity cityId accounts = do
+  drivers <- if null accounts then pure [] else QPerson.findAllByPersonIds (mapMaybe (.counterpartyId) accounts)
+  let inCity = [p.id.getId | p <- drivers, p.merchantOperatingCityId == cityId]
+  pure [account | account <- accounts, maybe False (`elem` inCity) account.counterpartyId]
+
+-- | A merchant's driver wallets (Liability accounts without a sub-ledger), one page of ids after the last
 --   one seen.
-findCityWalletAccounts :: (BeamFlow m r) => Text -> Int -> Maybe Text -> m [FAccount.Account]
-findCityWalletAccounts cityId limit mbLastId =
+findDriverWalletAccounts :: (BeamFlow m r) => Text -> Int -> Maybe Text -> m [FAccount.Account]
+findDriverWalletAccounts merchantId limit mbLastId =
   findAllWithOptionsKV
     [ Se.And $
-        [ Se.Is BeamAccount.merchantOperatingCityId $ Se.Eq cityId,
+        [ Se.Is BeamAccount.merchantId $ Se.Eq merchantId,
           Se.Is BeamAccount.accountType $ Se.Eq FAccount.Liability,
           Se.Is BeamAccount.counterpartyType $ Se.Eq (Just FAccount.DRIVER),
           Se.Is BeamAccount.subLedger $ Se.Eq Nothing

@@ -2,6 +2,7 @@
 
 module Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyStatsExtra where
 
+import Control.Applicative ((<|>))
 import Data.Time (Day, UTCTime (UTCTime), addDays, addUTCTime)
 import Kernel.Beam.Functions
 import Kernel.Prelude
@@ -43,20 +44,30 @@ upsertJourneyStats stats = do
               { DIJS.currentValue = stats.currentValue,
                 DIJS.status = stats.status,
                 DIJS.rewardValue = maybe existing.rewardValue Just stats.rewardValue,
+                -- Callers pass preserve-from-existing when not awarding; Waive/Award pass explicit value.
+                DIJS.rewardedAmount = stats.rewardedAmount,
                 DIJS.conditionType = stats.conditionType,
                 DIJS.conditionOperator = stats.conditionOperator,
                 DIJS.conditionValue = stats.conditionValue,
                 DIJS.rewardType = stats.rewardType,
+                DIJS.campaignUserLinkType = case stats.campaignUserLinkType of
+                  Just ct -> Just ct
+                  Nothing -> existing.campaignUserLinkType,
+                -- Prefer incoming currentMetrics when set (accumulate / eval); else keep existing.
+                DIJS.currentMetrics = stats.currentMetrics <|> existing.currentMetrics,
                 DIJS.updatedAt = now
               }
       updateWithKV
         [ Se.Set Beam.currentValue updated.currentValue,
           Se.Set Beam.status updated.status,
           Se.Set Beam.rewardValue updated.rewardValue,
+          Se.Set Beam.rewardedAmount updated.rewardedAmount,
           Se.Set Beam.conditionType updated.conditionType,
           Se.Set Beam.conditionOperator updated.conditionOperator,
           Se.Set Beam.conditionValue updated.conditionValue,
           Se.Set Beam.rewardType updated.rewardType,
+          Se.Set Beam.campaignUserLinkType updated.campaignUserLinkType,
+          Se.Set Beam.currentMetrics updated.currentMetrics,
           Se.Set Beam.updatedAt now
         ]
         [Se.Is Beam.id $ Se.Eq (getId existing.id)]
@@ -136,6 +147,7 @@ markJourneyCashPaid statsId rewardValue = do
   updateOneWithKV
     [ Se.Set Beam.status DIJS.Completed,
       Se.Set Beam.rewardValue (Just rewardValue),
+      Se.Set Beam.rewardedAmount (Just rewardValue),
       Se.Set Beam.updatedAt now
     ]
     [ Se.And

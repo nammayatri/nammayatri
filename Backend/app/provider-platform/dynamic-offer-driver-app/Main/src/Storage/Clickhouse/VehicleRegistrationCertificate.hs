@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.Clickhouse.VehicleRegistrationCertificate where
 
 import qualified Domain.Types.VehicleRegistrationCertificate as DRC

@@ -1,22 +1,5 @@
 {
   "nodes": {
-    "amazonka-git": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1690490235,
-        "narHash": "sha256-ml7tGa+hCVbhBWaGDUOVM67Mh+F8R5WU7cLdcMqdVkw=",
-        "owner": "brendanhay",
-        "repo": "amazonka",
-        "rev": "e081929d5a81f30397c9c9a219b154da1a922fb8",
-        "type": "github"
-      },
-      "original": {
-        "owner": "brendanhay",
-        "ref": "2.0.0",
-        "repo": "amazonka",
-        "type": "github"
-      }
-    },
     "beam": {
       "inputs": {
         "common": "common_8",
@@ -217,7 +200,7 @@
     },
     "common_10": {
       "inputs": {
-        "crane": "crane_13",
+        "crane": "crane_12",
         "flake-parts": "flake-parts_12",
         "flake-root": "flake-root_10",
         "haskell-flake": "haskell-flake_10",
@@ -249,7 +232,7 @@
     },
     "common_11": {
       "inputs": {
-        "crane": "crane_14",
+        "crane": "crane_13",
         "flake-parts": "flake-parts_13",
         "flake-root": "flake-root_11",
         "haskell-flake": "haskell-flake_11",
@@ -281,7 +264,7 @@
     },
     "common_12": {
       "inputs": {
-        "crane": "crane_15",
+        "crane": "crane_14",
         "flake-parts": "flake-parts_14",
         "flake-root": "flake-root_12",
         "haskell-flake": "haskell-flake_12",
@@ -313,7 +296,7 @@
     },
     "common_2": {
       "inputs": {
-        "crane": "crane_4",
+        "crane": "crane_3",
         "flake-parts": "flake-parts_3",
         "flake-root": "flake-root_2",
         "haskell-flake": "haskell-flake_2",
@@ -345,7 +328,7 @@
     },
     "common_3": {
       "inputs": {
-        "crane": "crane_6",
+        "crane": "crane_5",
         "flake-parts": "flake-parts_5",
         "flake-root": "flake-root_3",
         "haskell-flake": "haskell-flake_3",
@@ -377,7 +360,7 @@
     },
     "common_4": {
       "inputs": {
-        "crane": "crane_7",
+        "crane": "crane_6",
         "flake-parts": "flake-parts_6",
         "flake-root": "flake-root_4",
         "haskell-flake": "haskell-flake_4",
@@ -409,7 +392,7 @@
     },
     "common_5": {
       "inputs": {
-        "crane": "crane_8",
+        "crane": "crane_7",
         "flake-parts": "flake-parts_7",
         "flake-root": "flake-root_5",
         "haskell-flake": "haskell-flake_5",
@@ -441,7 +424,7 @@
     },
     "common_6": {
       "inputs": {
-        "crane": "crane_9",
+        "crane": "crane_8",
         "flake-parts": "flake-parts_8",
         "flake-root": "flake-root_6",
         "haskell-flake": "haskell-flake_6",
@@ -474,7 +457,7 @@
     },
     "common_7": {
       "inputs": {
-        "crane": "crane_10",
+        "crane": "crane_9",
         "flake-parts": "flake-parts_9",
         "flake-root": "flake-root_7",
         "haskell-flake": "haskell-flake_7",
@@ -506,7 +489,7 @@
     },
     "common_8": {
       "inputs": {
-        "crane": "crane_11",
+        "crane": "crane_10",
         "flake-parts": "flake-parts_10",
         "flake-root": "flake-root_8",
         "haskell-flake": "haskell-flake_8",
@@ -538,7 +521,7 @@
     },
     "common_9": {
       "inputs": {
-        "crane": "crane_12",
+        "crane": "crane_11",
         "flake-parts": "flake-parts_11",
         "flake-root": "flake-root_9",
         "haskell-flake": "haskell-flake_9",
@@ -658,43 +641,7 @@
         "type": "github"
       }
     },
-    "crane_15": {
-      "locked": {
-        "lastModified": 1792350552,
-        "narHash": "sha256-292lvpvxTGKryKxh3/3tcIVi85CwYGdl4oOi113Sob8=",
-        "owner": "ipetkov",
-        "repo": "crane",
-        "rev": "e675a36b7377bebe41d548388a2501cbb16d380d",
-        "type": "github"
-      },
-      "original": {
-        "owner": "ipetkov",
-        "repo": "crane",
-        "type": "github"
-      }
-    },
     "crane_2": {
-      "inputs": {
-        "nixpkgs": [
-          "haskell-cac",
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1711681752,
-        "narHash": "sha256-LEg6/dmEFxx6Ygti5DO9MOhGNpyB7zdxdWtzv/FCTXk=",
-        "owner": "ipetkov",
-        "repo": "crane",
-        "rev": "ada0fb4dcce4561acb1eb17c59b7306d9d4a95f3",
-        "type": "github"
-      },
-      "original": {
-        "owner": "ipetkov",
-        "repo": "crane",
-        "type": "github"
-      }
-    },
-    "crane_3": {
       "inputs": {
         "flake-compat": "flake-compat_2",
         "flake-utils": "flake-utils_3",
@@ -718,7 +665,7 @@
         "type": "github"
       }
     },
-    "crane_4": {
+    "crane_3": {
       "locked": {
         "lastModified": 1792350552,
         "narHash": "sha256-292lvpvxTGKryKxh3/3tcIVi85CwYGdl4oOi113Sob8=",
@@ -733,7 +680,7 @@
         "type": "github"
       }
     },
-    "crane_5": {
+    "crane_4": {
       "inputs": {
         "nixpkgs": [
           "notification-service",
@@ -746,6 +693,21 @@
         "owner": "ipetkov",
         "repo": "crane",
         "rev": "0efe36f9232e0961512572883ba9c995aa1f54b1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ipetkov",
+        "repo": "crane",
+        "type": "github"
+      }
+    },
+    "crane_5": {
+      "locked": {
+        "lastModified": 1792350552,
+        "narHash": "sha256-292lvpvxTGKryKxh3/3tcIVi85CwYGdl4oOi113Sob8=",
+        "owner": "ipetkov",
+        "repo": "crane",
+        "rev": "e675a36b7377bebe41d548388a2501cbb16d380d",
         "type": "github"
       },
       "original": {
@@ -949,11 +911,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795007982,
-        "narHash": "sha256-N8iDpuIsVhxcxdQxbqv1ACWQR9WZnoPjeTRY/qoyB7I=",
+        "lastModified": 1795695487,
+        "narHash": "sha256-mLxJzbOOXzvOi7bje7QF7hFYBDN+5jrgOQS9yphyzsE=",
         "owner": "nammayatri",
         "repo": "euler-hs",
-        "rev": "d465b1acd2a3024e17b7eec12c1f5c2b70706269",
+        "rev": "b8fef669db6dd6562ae4172965895735185d7bf4",
         "type": "github"
       },
       "original": {
@@ -2459,32 +2421,6 @@
         "type": "github"
       }
     },
-    "haskell-cac": {
-      "inputs": {
-        "common": [
-          "common"
-        ],
-        "crane": "crane_2",
-        "nixpkgs": [
-          "common",
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1794916755,
-        "narHash": "sha256-e+LhAAQyebBKEBhZeSLoNb/HvzfQPum7r8brrhba+Q8=",
-        "owner": "piyushKumar-1",
-        "repo": "haskell_cac_client",
-        "rev": "ddd9a58091def4a21957a8e458c5fe12aa9e6c8f",
-        "type": "github"
-      },
-      "original": {
-        "owner": "piyushKumar-1",
-        "ref": "Testing",
-        "repo": "haskell_cac_client",
-        "type": "github"
-      }
-    },
     "haskell-flake": {
       "locked": {
         "lastModified": 1714025946,
@@ -2736,7 +2672,7 @@
     },
     "location-tracking-service": {
       "inputs": {
-        "crane": "crane_3",
+        "crane": "crane_2",
         "flake-parts": "flake-parts_2",
         "nixpkgs": "nixpkgs_6",
         "pre-commit-hooks-nix": "pre-commit-hooks-nix_2",
@@ -2989,11 +2925,11 @@
         "common": "common_2"
       },
       "locked": {
-        "lastModified": 1795082562,
-        "narHash": "sha256-Rqa4D1h4zhHRPwY4of/DlW5btm+QMjO+yRlP3uY046s=",
+        "lastModified": 1795730937,
+        "narHash": "sha256-B0sNPCOj1tm0t4Kq2jILJYXowjLpyt/ZLox1oocZ3Ck=",
         "owner": "nammayatri",
         "repo": "namma-dsl",
-        "rev": "8427ed4290379e87193e9c89a8c4f9c4ea01c121",
+        "rev": "ed53621945c6cab006d442ca84c5170dfbc8d90f",
         "type": "github"
       },
       "original": {
@@ -5143,7 +5079,7 @@
     },
     "notification-service": {
       "inputs": {
-        "crane": "crane_5",
+        "crane": "crane_4",
         "flake-parts": "flake-parts_4",
         "nixpkgs": "nixpkgs_15",
         "pre-commit-hooks-nix": "pre-commit-hooks-nix_4",
@@ -5172,11 +5108,11 @@
       "locked": {
         "narHash": "sha256-cyhgTR+py8e5RBTHM94ZAIxTe5V3fy8peba+4bp/IVQ=",
         "type": "file",
-        "url": "https://download.geofabrik.de/asia/india/southern-zone-240101.osm.pbf"
+        "url": "https://download.geofabrik.de/asia/india/southern-zone/southern-zone-240101.osm.pbf"
       },
       "original": {
         "type": "file",
-        "url": "https://download.geofabrik.de/asia/india/southern-zone-240101.osm.pbf"
+        "url": "https://download.geofabrik.de/asia/india/southern-zone/southern-zone-240101.osm.pbf"
       }
     },
     "osrm-pbf-finland": {
@@ -5184,11 +5120,11 @@
       "locked": {
         "narHash": "sha256-r64dk41D2rGgLK3OffZtw9ZNrtuG8Ccfo+uUg8zq2sw=",
         "type": "file",
-        "url": "https://download.geofabrik.de/europe/finland-260101.osm.pbf"
+        "url": "https://download.geofabrik.de/europe/finland/finland-260101.osm.pbf"
       },
       "original": {
         "type": "file",
-        "url": "https://download.geofabrik.de/europe/finland-260101.osm.pbf"
+        "url": "https://download.geofabrik.de/europe/finland/finland-260101.osm.pbf"
       }
     },
     "passetto": {
@@ -6076,7 +6012,6 @@
         "db-manager-src": "db-manager-src",
         "easy-purescript-nix": "easy-purescript-nix",
         "google-cloud-haskell": "google-cloud-haskell",
-        "haskell-cac": "haskell-cac",
         "haskell-flake": [
           "common",
           "haskell-flake"
@@ -6493,11 +6428,11 @@
         "prometheus-haskell": "prometheus-haskell_2"
       },
       "locked": {
-        "lastModified": 1795081262,
-        "narHash": "sha256-yIEnEj4gf0vYUo1Whrp+Znnpj5qvobzmo4INxyRXgCs=",
+        "lastModified": 1796284373,
+        "narHash": "sha256-sY+MFn29bajWGAR2uiIMF5LID4W4kTZmfFN5ZOQEiTk=",
         "owner": "nammayatri",
         "repo": "shared-kernel",
-        "rev": "10624e98e6bc10e099aa2856280b6dd8c6ad3249",
+        "rev": "e732cfee260b22874f1f36dffaadc5cf54dff6af",
         "type": "github"
       },
       "original": {

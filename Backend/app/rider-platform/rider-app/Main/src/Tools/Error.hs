@@ -339,6 +339,11 @@ data PassError
   | PassAlreadyInProgress Text -- passId
   | PassOverlappingFRFSBooking Text -- purchasedPassPaymentId
   | PassNotActiveForTripDate Text Text -- purchasedPassPaymentId, reason
+  | PassRequestedVehicleOnOppositeRoute Text
+  | PassInvalidVehicleNumber Text
+  | PassUnserviceableBetweenRequestedStops Text Text
+  | PassUnserviceableOnServiceTier Text
+  | PassRecentTicketExists Int
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''PassError
@@ -360,6 +365,11 @@ instance IsBaseError PassError where
   toMessage (PassAlreadyInProgress _passId) = Just "Pass purchase already in progress, please try again."
   toMessage (PassOverlappingFRFSBooking _paymentId) = Just "You already have a ticket booked with this pass for this time period."
   toMessage (PassNotActiveForTripDate _paymentId reason) = Just reason
+  toMessage (PassRequestedVehicleOnOppositeRoute vehicleNumber) = Just $ "Bus " <> vehicleNumber <> " is running in the opposite direction of your trip."
+  toMessage (PassInvalidVehicleNumber vehicleNumber) = Just $ "Bus number " <> vehicleNumber <> " is invalid. Please check again."
+  toMessage (PassUnserviceableBetweenRequestedStops sourceStopCode destinationStopCode) = Just $ "This pass cannot be used between " <> sourceStopCode <> " and " <> destinationStopCode
+  toMessage (PassUnserviceableOnServiceTier serviceTier) = Just $ "This pass cannot be used on " <> serviceTier <> " buses"
+  toMessage (PassRecentTicketExists windowSeconds) = Just $ "You already booked a ticket with this pass in the last " <> show (max 1 (windowSeconds `div` 60)) <> " minute(s)."
 
 instance IsHTTPError PassError where
   toErrorCode = \case
@@ -379,6 +389,11 @@ instance IsHTTPError PassError where
     PassAlreadyInProgress _ -> "PASS_ALREADY_IN_PROGRESS"
     PassOverlappingFRFSBooking _ -> "PASS_OVERLAPPING_FRFS_BOOKING"
     PassNotActiveForTripDate _ _ -> "PASS_NOT_ACTIVE_FOR_TRIP_DATE"
+    PassRequestedVehicleOnOppositeRoute _ -> "REQUESTED_VEHICLE_ON_OPPOSITE_ROUTE"
+    PassInvalidVehicleNumber _ -> "INVALID_VEHICLE_NUMBER"
+    PassUnserviceableBetweenRequestedStops _ _ -> "PASS_UNSERVICEABLE_BETWEEN_REQUESTED_STOPS"
+    PassUnserviceableOnServiceTier _ -> "PASS_UNSERVICEABLE_ON_SERVICE_TIER"
+    PassRecentTicketExists _ -> "PASS_RECENT_TICKET_EXISTS"
   toHttpCode = \case
     PassNotFound _ -> E500
     PassCategoryNotFound _ -> E500
@@ -396,6 +411,11 @@ instance IsHTTPError PassError where
     PassAlreadyInProgress _ -> E409
     PassOverlappingFRFSBooking _ -> E400
     PassNotActiveForTripDate _ _ -> E400
+    PassRequestedVehicleOnOppositeRoute _ -> E400
+    PassInvalidVehicleNumber _ -> E400
+    PassUnserviceableBetweenRequestedStops _ _ -> E400
+    PassUnserviceableOnServiceTier _ -> E400
+    PassRecentTicketExists _ -> E400
 
 instance IsAPIError PassError
 
@@ -797,28 +817,6 @@ instance IsHTTPError FRFSTicketBookingPaymentError where
     FRFSTicketBookingPaymentDoesNotExist _ -> E400
 
 instance IsAPIError FRFSTicketBookingPaymentError
-
------------------- CAC ---------------------
--- This is for temporary implementation of the CAC auth API. This will be depcricated once we have SSO for CAC.
-data CacAuthError = CacAuthError | CacInvalidToken
-  deriving (Eq, Show, IsBecknAPIError)
-
-instanceExceptionWithParent 'HTTPException ''CacAuthError
-
-instance IsBaseError CacAuthError where
-  toMessage = \case
-    CacAuthError -> Just "Auth Token Missing !!!!!!!!"
-    CacInvalidToken -> Just "Invalid Auth Token !!!!!!!!"
-
-instance IsHTTPError CacAuthError where
-  toErrorCode = \case
-    CacAuthError -> "CAC_AUTH_ERROR"
-    CacInvalidToken -> "CAC_INVALID_TOKEN"
-  toHttpCode = \case
-    CacAuthError -> E401
-    CacInvalidToken -> E401
-
-instance IsAPIError CacAuthError
 
 data SafetyError
   = IncidentReportServiceUnavailable Text
@@ -1481,16 +1479,7 @@ instance IsHTTPError WhatsappBotTranslationError where
 instance IsAPIError WhatsappBotTranslationError
 
 data SharedCabSessionError
-  = SessionHeldByAnotherDriver
-  | SessionNotFound
-  | SessionNotActive
-  | SessionNotPaused
-  | SessionVersionMismatch
-  | InvalidWalkupCount
-  | NoReturnRoute
-  | RidersOnBoard Int
-  | CodeAmbiguous
-  | CheckInClosed
+  = SessionNotFound
   deriving (Eq, Show, IsBecknAPIError)
 
 instance IsAPIError SharedCabSessionError
@@ -1499,198 +1488,13 @@ instanceExceptionWithParent 'HTTPException ''SharedCabSessionError
 
 instance IsBaseError SharedCabSessionError where
   toMessage = \case
-    SessionHeldByAnotherDriver -> Just "Another driver has a live shared-cab session on this vehicle."
     SessionNotFound -> Just "No live shared-cab session for this vehicle."
-    SessionNotActive -> Just "Shared-cab session is not active."
-    SessionNotPaused -> Just "Shared-cab session is not paused."
-    SessionVersionMismatch -> Just "Shared-cab session changed; refresh and retry."
-    InvalidWalkupCount -> Just "Walk-up count must be between 0 and the vehicle capacity."
-    NoReturnRoute -> Just "This route has no return route."
-    RidersOnBoard n -> Just $ show n <> " rider(s) still on board; drop them first, or start the return trip with them aboard."
-    CodeAmbiguous -> Just "More than one shared cab ends in that code. Pick your route to find the cab."
-    CheckInClosed -> Just "This route check is no longer open."
 
 instance IsHTTPError SharedCabSessionError where
   toErrorCode = \case
-    SessionHeldByAnotherDriver -> "SHARED_CAB_SESSION_HELD_BY_ANOTHER_DRIVER"
     SessionNotFound -> "SHARED_CAB_SESSION_NOT_FOUND"
-    SessionNotActive -> "SHARED_CAB_SESSION_NOT_ACTIVE"
-    SessionNotPaused -> "SHARED_CAB_SESSION_NOT_PAUSED"
-    SessionVersionMismatch -> "SHARED_CAB_SESSION_VERSION_MISMATCH"
-    InvalidWalkupCount -> "SHARED_CAB_INVALID_WALKUP_COUNT"
-    NoReturnRoute -> "SHARED_CAB_NO_RETURN_ROUTE"
-    RidersOnBoard _ -> "SHARED_CAB_RIDERS_ON_BOARD"
-    CodeAmbiguous -> "SHARED_CAB_CODE_AMBIGUOUS"
-    CheckInClosed -> "SHARED_CAB_CHECK_IN_CLOSED"
   toHttpCode = \case
-    SessionHeldByAnotherDriver -> E409
     SessionNotFound -> E404
-    SessionNotActive -> E400
-    SessionNotPaused -> E400
-    SessionVersionMismatch -> E409
-    InvalidWalkupCount -> E400
-    NoReturnRoute -> E400
-    RidersOnBoard _ -> E409
-    CodeAmbiguous -> E409
-    CheckInClosed -> E409
-
--- | Shared-cab boarding engine: one generic error for every boarding failure, so callers can't tell "no cab here" from "wrong code".
-data SharedCabBoardingError
-  = BoardingFailed
-  | BoardingCodeAmbiguous
-  | BoardingLocationRequired
-  | CabFull
-  deriving (Eq, Show, IsBecknAPIError)
-
-instance IsAPIError SharedCabBoardingError
-
-instanceExceptionWithParent 'HTTPException ''SharedCabBoardingError
-
-instance IsBaseError SharedCabBoardingError where
-  toMessage = \case
-    BoardingFailed -> Just "Couldn't board this cab. Check the code on the in-cab sticker and try again."
-    BoardingCodeAmbiguous -> Just "More than one cab matches. Enter the full registration number."
-    BoardingLocationRequired -> Just "We need your location to move you to another cab. Turn on location and try again."
-    CabFull -> Just "This cab just filled up. Take the next shared cab on your route — we'll keep your booking for it."
-
-instance IsHTTPError SharedCabBoardingError where
-  toErrorCode = \case
-    BoardingFailed -> "SHARED_CAB_BOARDING_FAILED"
-    BoardingCodeAmbiguous -> "SHARED_CAB_BOARDING_CODE_AMBIGUOUS"
-    BoardingLocationRequired -> "SHARED_CAB_BOARDING_LOCATION_REQUIRED"
-    CabFull -> "SHARED_CAB_FULL"
-  toHttpCode = \case
-    BoardingFailed -> E400
-    BoardingCodeAmbiguous -> E409
-    BoardingLocationRequired -> E400
-    CabFull -> E409
-
-data SharedCabCancelError
-  = -- | the cab is waiting at the stop and the rider is beside it: the driver decides
-    TalkToDriver
-  | -- | a seat has boarded (or the ride is over): no self-cancel, no self-refund
-    RideStarted
-  | -- | the search has used up its rider cancels (maxSkipsAndCancels)
-    CancelLimitReached
-  deriving (Eq, Show, IsBecknAPIError)
-
-instanceExceptionWithParent 'HTTPException ''SharedCabCancelError
-
-instance IsBaseError SharedCabCancelError where
-  toMessage = \case
-    TalkToDriver -> Just "Your cab is waiting at the stop. Please talk to your driver."
-    RideStarted -> Just "This shared cab ride has started and can't be cancelled."
-    CancelLimitReached -> Just "You have cancelled too many shared cab bookings. Please try again later."
-
-instance IsHTTPError SharedCabCancelError where
-  toErrorCode = \case
-    TalkToDriver -> "SHARED_CAB_TALK_TO_DRIVER"
-    RideStarted -> "SHARED_CAB_RIDE_STARTED"
-    CancelLimitReached -> "SHARED_CAB_CANCEL_LIMIT_REACHED"
-  toHttpCode = \case
-    TalkToDriver -> E409
-    RideStarted -> E409
-    CancelLimitReached -> E400
-
-instance IsAPIError SharedCabCancelError
-
-data SharedCabDriverActionError
-  = BookingNotOnThisCab
-  | BookingNotLive
-  | BookingAlreadyBoarded
-  | BookingNotBoarded
-  | CancelReasonRequired
-  | OfferExpired
-  | BookingNotOffered
-  deriving (Eq, Show, IsBecknAPIError)
-
-instanceExceptionWithParent 'HTTPException ''SharedCabDriverActionError
-
-instance IsBaseError SharedCabDriverActionError where
-  toMessage = \case
-    BookingNotOnThisCab -> Just "This booking isn't on your cab."
-    BookingNotLive -> Just "This booking has no seat left to act on."
-    BookingAlreadyBoarded -> Just "The rider is already on board; mark them dropped instead."
-    BookingNotBoarded -> Just "The rider hasn't boarded yet."
-    CancelReasonRequired -> Just "Say why you are cancelling this rider."
-    OfferExpired -> Just "This ride request is no longer open."
-    BookingNotOffered -> Just "This ride request was already accepted."
-
-instance IsHTTPError SharedCabDriverActionError where
-  toErrorCode = \case
-    BookingNotOnThisCab -> "SHARED_CAB_BOOKING_NOT_ON_THIS_CAB"
-    BookingNotLive -> "SHARED_CAB_BOOKING_NOT_LIVE"
-    BookingAlreadyBoarded -> "SHARED_CAB_BOOKING_ALREADY_BOARDED"
-    BookingNotBoarded -> "SHARED_CAB_BOOKING_NOT_BOARDED"
-    CancelReasonRequired -> "SHARED_CAB_CANCEL_REASON_REQUIRED"
-    OfferExpired -> "SHARED_CAB_OFFER_EXPIRED"
-    BookingNotOffered -> "SHARED_CAB_BOOKING_NOT_OFFERED"
-  toHttpCode = \case
-    BookingNotOnThisCab -> E404
-    BookingNotLive -> E409
-    BookingAlreadyBoarded -> E409
-    BookingNotBoarded -> E409
-    CancelReasonRequired -> E400
-    OfferExpired -> E409
-    BookingNotOffered -> E409
-
-instance IsAPIError SharedCabDriverActionError
-
-data SharedCabSkipError
-  = SharedCabSkipUsed
-  | SharedCabSkipTooLate
-  deriving (Eq, Show, IsBecknAPIError)
-
-instanceExceptionWithParent 'HTTPException ''SharedCabSkipError
-
-instance IsBaseError SharedCabSkipError where
-  toMessage = \case
-    SharedCabSkipUsed -> Just "You have skipped too many cabs. Please try again later."
-    SharedCabSkipTooLate -> Just "This cab is too close to skip."
-
-instance IsHTTPError SharedCabSkipError where
-  toErrorCode = \case
-    SharedCabSkipUsed -> "SHARED_CAB_SKIP_USED"
-    SharedCabSkipTooLate -> "SHARED_CAB_SKIP_TOO_LATE"
-  toHttpCode = \case
-    SharedCabSkipUsed -> E400
-    SharedCabSkipTooLate -> E400
-
-instance IsAPIError SharedCabSkipError
-
-data SharedCabContactError
-  = SharedCabCallDisabled
-  | SharedCabCallNotAvailable
-  | SharedCabCallNumberMissing
-  | SharedCabChatDisabled
-  | SharedCabChatNotAvailable
-  deriving (Eq, Show, IsBecknAPIError)
-
-instanceExceptionWithParent 'HTTPException ''SharedCabContactError
-
-instance IsBaseError SharedCabContactError where
-  toMessage = \case
-    SharedCabCallDisabled -> Just "Calling the driver is not available in this city."
-    SharedCabCallNotAvailable -> Just "This booking can't be called right now."
-    SharedCabCallNumberMissing -> Just "No phone number is available for this call."
-    SharedCabChatDisabled -> Just "Chat with the driver is not available in this city."
-    SharedCabChatNotAvailable -> Just "This booking can't be messaged right now."
-
-instance IsHTTPError SharedCabContactError where
-  toErrorCode = \case
-    SharedCabCallDisabled -> "SHARED_CAB_CALL_DISABLED"
-    SharedCabCallNotAvailable -> "SHARED_CAB_CALL_NOT_AVAILABLE"
-    SharedCabCallNumberMissing -> "SHARED_CAB_CALL_NUMBER_MISSING"
-    SharedCabChatDisabled -> "SHARED_CAB_CHAT_DISABLED"
-    SharedCabChatNotAvailable -> "SHARED_CAB_CHAT_NOT_AVAILABLE"
-  toHttpCode = \case
-    SharedCabCallDisabled -> E403
-    SharedCabCallNotAvailable -> E400
-    SharedCabCallNumberMissing -> E400
-    SharedCabChatDisabled -> E403
-    SharedCabChatNotAvailable -> E400
-
-instance IsAPIError SharedCabContactError
 
 -- | Thrown by Domain.Action.UI.OpenMeter and returned by the pure transitions in
 -- SharedLogic.OpenMeter. Another rider's ride is reported as not found.
@@ -1745,3 +1549,48 @@ instance IsHTTPError PassengerLuggageError where
     TooMuchLuggage {} -> E400
 
 instance IsAPIError PassengerLuggageError
+
+data RescheduleError
+  = RescheduleBookingNotFound Text
+  | RescheduleNotScheduledBooking
+  | RescheduleBookingNotActive Text
+  | RescheduleNotSupportedForTripType
+  | RescheduleNotAllowedInWindow
+  | RescheduleTimeTooSoon
+  | RescheduleTripMismatch Text
+  | RescheduleInProgress
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''RescheduleError
+
+instance IsBaseError RescheduleError where
+  toMessage (RescheduleBookingNotFound bookingId) = Just $ "Booking to reschedule not found: " <> bookingId
+  toMessage RescheduleNotScheduledBooking = Just "Only scheduled bookings can be rescheduled."
+  toMessage (RescheduleBookingNotActive status) = Just $ "Cannot reschedule a booking in status: " <> status
+  toMessage RescheduleNotSupportedForTripType = Just "Reschedule is supported only for rental, intercity and one-way rides."
+  toMessage RescheduleNotAllowedInWindow = Just "The pickup is too close to reschedule this ride."
+  toMessage RescheduleTimeTooSoon = Just "The new pickup time is too close to now for a scheduled ride."
+  toMessage (RescheduleTripMismatch what) = Just $ "Only the pickup time can be changed when rescheduling; " <> what <> " differs from the booking."
+  toMessage RescheduleInProgress = Just "A reschedule of this booking is already in progress."
+
+instance IsHTTPError RescheduleError where
+  toErrorCode = \case
+    RescheduleBookingNotFound _ -> "RESCHEDULE_BOOKING_NOT_FOUND"
+    RescheduleNotScheduledBooking -> "RESCHEDULE_NOT_SCHEDULED_BOOKING"
+    RescheduleBookingNotActive _ -> "RESCHEDULE_BOOKING_NOT_ACTIVE"
+    RescheduleNotSupportedForTripType -> "RESCHEDULE_NOT_SUPPORTED_FOR_TRIP_TYPE"
+    RescheduleNotAllowedInWindow -> "RESCHEDULE_NOT_ALLOWED_IN_WINDOW"
+    RescheduleTimeTooSoon -> "RESCHEDULE_TIME_TOO_SOON"
+    RescheduleTripMismatch _ -> "RESCHEDULE_TRIP_MISMATCH"
+    RescheduleInProgress -> "RESCHEDULE_IN_PROGRESS"
+  toHttpCode = \case
+    RescheduleBookingNotFound _ -> E400
+    RescheduleNotScheduledBooking -> E400
+    RescheduleBookingNotActive _ -> E400
+    RescheduleNotSupportedForTripType -> E400
+    RescheduleNotAllowedInWindow -> E400
+    RescheduleTimeTooSoon -> E400
+    RescheduleTripMismatch _ -> E400
+    RescheduleInProgress -> E409
+
+instance IsAPIError RescheduleError

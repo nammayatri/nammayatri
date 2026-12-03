@@ -11,13 +11,12 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=ambiguous-fields #-}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 
 module Lib.Payment.Domain.Action
   ( PaymentStatusResp (..),
     createOrderService,
     orderStatusService,
+    fetchPaymentSupportReferences,
     juspayWebhookService,
     stripeWebhookService,
     mkStripeWebhookData,
@@ -96,6 +95,8 @@ import Data.Time.Clock.POSIX hiding (getCurrentTime)
 import Kernel.External.Encryption
 import qualified Kernel.External.Payment.Interface as Payment
 import qualified Kernel.External.Payment.Interface.Events.Types as PEInterface
+import qualified Kernel.External.Payment.Interface.Types as CreateOrderReq (CreateOrderReq (..))
+import qualified Kernel.External.Payment.Interface.Types as OfferResp (OfferResp (..))
 import qualified Kernel.External.Payment.Interface.Types as PInterface
 import qualified Kernel.External.Payment.Juspay.Types as Juspay
 import qualified Kernel.External.Payout.Interface as PT
@@ -131,6 +132,7 @@ import qualified Lib.Payment.Domain.Types.PayoutRequest as DPayoutRequest
 import qualified Lib.Payment.Domain.Types.PayoutTransaction as PT
 import qualified Lib.Payment.Domain.Types.PersonDailyOfferStats as DPersonDailyOfferStats
 import Lib.Payment.Domain.Types.Refunds (Refunds (..))
+import Lib.Payment.Domain.Types.SupportReferences (SupportReferences, paymentSupportReferences)
 import qualified Lib.Payment.Domain.Types.WalletRewardPosting as DWalletRewardPosting
 import qualified Lib.Payment.Offer.Counters as Counters
 import Lib.Payment.PGFee (PGFeeConfig (..), PGFeeResult (..), PGFeeType (..), recordPGFeeLedgerEntries)
@@ -175,7 +177,8 @@ data PaymentStatusResp
         domainEntityId :: Maybe Text,
         amount :: HighPrecMoney,
         validTill :: Maybe UTCTime,
-        orderLoyaltyInfo :: Maybe Payment.LoyaltyInfo
+        orderLoyaltyInfo :: Maybe Payment.LoyaltyInfo,
+        supportReferences :: Maybe SupportReferences
       }
   | MandatePaymentStatus
       { status :: Payment.TransactionStatus,
@@ -865,7 +868,7 @@ createOrderService ::
 createOrderService merchantId mbMerchantOpCityId personId mbPaymentOrderValidity mbEntityName paymentServiceType isTestTransaction createOrderRequest createOrderCall _mbCreateWalletCall _isMockPayment mbGroupId skipCreateOrderCall = do
   logInfo $ "CreateOrderService: skipCreateOrderCall-" <> show skipCreateOrderCall
   let updatedOrderShortId = updateShortId (Just paymentServiceType) isTestTransaction createOrderRequest.orderShortId
-      createOrderReq = (createOrderRequest :: Payment.CreateOrderReq) {Payment.orderShortId = updatedOrderShortId}
+      createOrderReq = createOrderRequest {CreateOrderReq.orderShortId = updatedOrderShortId}
   mbExistingOrder <- QOrder.findById (Id createOrderReq.orderId)
   case mbExistingOrder of
     Nothing | skipCreateOrderCall -> do
@@ -1399,9 +1402,9 @@ splitOfferRespByProduct products resp =
           ( \pd ->
               ( pd.productId,
                 [ offer
-                    { PInterface.discountAmount = pd.discountAmount,
-                      PInterface.cashbackAmount = pd.cashbackAmount,
-                      PInterface.finalOrderAmount = fromMaybe 0 (Map.lookup pd.productId amountMap) - pd.discountAmount
+                    { OfferResp.discountAmount = pd.discountAmount,
+                      OfferResp.cashbackAmount = pd.cashbackAmount,
+                      OfferResp.finalOrderAmount = fromMaybe 0 (Map.lookup pd.productId amountMap) - pd.discountAmount
                     }
                 ]
               )
@@ -1937,6 +1940,8 @@ orderStatusService merchantOpCityId personId orderId orderStatusCall = do
       case res of
         Left e -> logError $ "buildOrderOffer failed for orderId=" <> orderId.getId <> " err=" <> show e
         Right _ -> pure ()
+      let gatewayOrderId = if order.isExternalOrder == Just True then fromMaybe order.paymentServiceOrderId paymentServiceOrderId else order.paymentServiceOrderId
+          bankReferenceId = listToMaybe $ mapMaybe ((.rrn) . mkOrderTxn) txnList
       return $
         PaymentStatus
           { orderId = orderId,
@@ -1959,9 +1964,15 @@ orderStatusService merchantOpCityId personId orderId orderStatusCall = do
             paymentFulfillmentStatus = order.paymentFulfillmentStatus,
             domainEntityId = order.domainEntityId, -- To be filled by Domain
             orderLoyaltyInfo = loyaltyInfo,
+            supportReferences = Just $ paymentSupportReferences order.shortId gatewayOrderId bankReferenceId,
             ..
           }
     _ -> throwError $ InternalError "Unexpected Order Status Response."
+
+fetchPaymentSupportReferences :: PaymentBeamFlow.BeamFlow m r => DOrder.PaymentOrder -> m SupportReferences
+fetchPaymentSupportReferences order = do
+  transactions <- HQTransaction.findAllByOrderId order.id
+  pure $ paymentSupportReferences order.shortId order.paymentServiceOrderId $ listToMaybe $ mapMaybe (.rrn) $ sortBy (flip $ comparing (.updatedAt)) transactions
 
 data OrderTxn = OrderTxn
   { transactionUUID :: Maybe Text,
@@ -2329,8 +2340,10 @@ stripePayoutWebhookService merchantOperatingCityId resp respDump webhookData = d
               "order_id not found in Stripe payout metadata for eventId: " <> resp.id.getId
         Just orderId -> do
           let statusResp = mkPayoutOrderStatusRespFromPayout orderId pObj
-          Redis.whenWithLockRedis (payoutStripeWebhookLockKey orderId) 60 $
+          Redis.whenWithLockRedis (payoutStripeWebhookLockKey orderId) 60 $ do
             payoutStatusUpdates orderId statusResp
+            whenJust pObj.traceId $ \payoutTraceId ->
+              QPayoutOrder.updateSettlementRefIfUnset payoutTraceId Payout.PARTNER_REF orderId
     PayoutStripeTransferWebhookData tObj ->
       logInfo $
         "Stripe transfer webhook (payout_order wiring pending): "
@@ -2444,7 +2457,8 @@ mkChargeOrderTxn PEInterface.Charge {..} = do
                         dateCreated = Just createdAt,
                         applicationFeeAmount = applicationFeeAmount,
                         bankErrorMessage = failureMessage,
-                        bankErrorCode = failureCode
+                        bankErrorCode = failureCode,
+                        rrn = networkTransactionId
                        }
   (orderShortId, orderTxn)
 
@@ -2837,6 +2851,7 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
         createPayoutOrderResp.idAssignedByServiceProvider
         createPayoutOrderResp.transferStatus
         createPayoutOrderResp.transferId
+        (Just (createPayoutServiceReq.transferAmount + fromMaybe 0 createPayoutOrderResp.merchantTopUpAmount))
         createPayoutOrderResp.merchantTopUpAmount
       latestPayoutOrder <- QPayoutOrder.findByOrderId createPayoutServiceReq.orderId
       forM_ latestPayoutOrder $ \order ->
@@ -2867,6 +2882,7 @@ createPayoutService merchantId mbMerchantOpCityId _personId mbEntityIds mbEntity
             city = city,
             amount = mkPrice Nothing req.amount,
             transferAmount = Just req.transferAmount,
+            ledgerTransferAmount = Just req.transferAmount,
             idAssignedByServiceProvider = Nothing,
             entityIds = mbEntityIds,
             entityName = mbEntityName,

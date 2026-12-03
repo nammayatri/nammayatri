@@ -43,9 +43,6 @@ import qualified BecknV2.OnDemand.Enums as BecknEnums
 import qualified BecknV2.OnDemand.Enums as Enums
 import Control.Applicative ((<|>))
 import Data.Aeson as DA
-import qualified Data.Aeson.KeyMap as DAKM
-import qualified Data.ByteString.Lazy.Char8 as BSL
-import Data.Digest.Pure.MD5 as MD5
 import qualified Data.HashMap.Strict as HM
 import Data.List (nubBy)
 import qualified Data.Map as M
@@ -67,14 +64,13 @@ import qualified Domain.Types.PersonDisability as PersonDisability
 import qualified Domain.Types.PersonPTStats as Fields
 import qualified Domain.Types.PersonStats as Fields
 import qualified Domain.Types.RiderConfig as DRC
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import qualified Domain.Types.VehicleCategory as VehicleCategory
 import qualified Email.Types
 import Environment
-import qualified EulerHS.Language as L
 import EulerHS.Prelude (concatMapM)
 import Kernel.Beam.Functions
 import qualified Kernel.Beam.Functions as B
-import qualified Kernel.Beam.Types as KBT
 import Kernel.External.Encryption
 import qualified Kernel.External.Maps as Maps
 import qualified Kernel.External.Notification as Notification
@@ -98,9 +94,11 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimit)
 import Kernel.Utils.Validation
 import Kernel.Utils.Version
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified Lib.Payment.Domain.Action as DPayment
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Yudhishthira.Tools.Utils as YUtils
 import qualified Lib.Yudhishthira.Types as LYT
+import SMS.OtpCountryRestriction (validateSmsOtpCountryCode)
 import qualified Safety.Domain.Types.Common as SafetyCommon
 import qualified Safety.Domain.Types.PersonDefaultEmergencyNumber as SafetyPDEN
 import qualified Safety.Domain.Types.SafetySettings as Fields
@@ -108,7 +106,6 @@ import qualified Safety.Storage.Queries.PersonDefaultEmergencyNumber as QPersonD
 import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
 import qualified SharedLogic.BehaviourManagement.CustomerCancellationRate as CCR
-import SharedLogic.Cac
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.OTP as SOTP
@@ -172,7 +169,6 @@ data ProfileRes = ProfileRes
     bundleVersion :: Maybe Version,
     clientVersion :: Maybe Version,
     followsRide :: Bool,
-    frontendConfigHash :: Maybe Text,
     isSafetyCenterDisabled :: Bool,
     customerReferralCode :: Maybe Text,
     deviceId :: Maybe Text,
@@ -327,9 +323,6 @@ getPersonDetails ::
     HasField "blackListedJobs" r [Text]
   ) =>
   (Id Person.Person, Id Merchant.Merchant) ->
-  Maybe Int ->
-  Maybe Text ->
-  Maybe Text ->
   Maybe Bool ->
   Maybe Version ->
   Maybe Text ->
@@ -338,7 +331,7 @@ getPersonDetails ::
   Maybe Text ->
   Maybe Text ->
   m ProfileRes
-getPersonDetails (personId, _) toss tenant' context includeProfileImage mbBundleVersion mbRnVersion mbClientVersion mbClientConfigVersion mbDevice mbClientId = do
+getPersonDetails (personId, _) includeProfileImage mbBundleVersion mbRnVersion mbClientVersion mbClientConfigVersion mbDevice mbClientId = do
   logInfo $ "[Profile.getPersonDetails] START | personId: " <> personId.getId
   person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   when (isNothing person.clientId && isJust mbClientId) $ QPerson.updateClientId mbClientId personId
@@ -374,13 +367,6 @@ getPersonDetails (personId, _) toss tenant' context includeProfileImage mbBundle
     let updatedPerson = person {Person.email = Nothing}
     void $ QPerson.updateByPrimaryKey updatedPerson
   logInfo "[Profile.getPersonDetails] email validation done"
-  systemConfigs <- L.getOption KBT.Tables
-  let useCACConfig = maybe False (.useCACForFrontend) systemConfigs
-  let context' = fromMaybe DAKM.empty (DA.decode $ BSL.pack $ T.unpack $ fromMaybe "{}" context)
-  logInfo $ "[Profile.getPersonDetails] calling getFrontendConfigs, useCACConfig=" <> show useCACConfig
-  frntndfgs <- if useCACConfig then getFrontendConfigs person toss tenant' context' else return $ Just DAKM.empty
-  logInfo "[Profile.getPersonDetails] getFrontendConfigs done"
-  let mbMd5Digest = T.pack . show . MD5.md5 . DA.encode <$> frntndfgs
   safetySettings <- Lib.findSafetySettingsWithFallback (cast personId) (Lib.getDefaultSafetySettings (cast personId) (Just $ SLP.riderPersonToSafetySettingsPersonDefaults person))
   logInfo "[Profile.getPersonDetails] findSafetySettings done"
   -- Temporary consent catch-up; see RCP.syncConsentIfNeeded for the removal plan.
@@ -432,9 +418,9 @@ getPersonDetails (personId, _) toss tenant' context includeProfileImage mbBundle
   let mobileNumberRequired = isNothing person.mobileNumber && person.identifierType `elem` [Person.MOBILENUMBER, Person.EMAIL]
       isEmailVerified = isJust person.email && SSL.hasTrustedEmail person
   logInfo "[Profile.getPersonDetails] calling makeProfileRes (includes getGtfsVersion)"
-  makeProfileRes riderConfig decPerson tag mbMd5Digest isSafetyCenterDisabled_ newCustomerReferralCode hasTakenValidFirstCabRide hasTakenValidFirstAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImage pendingLegalPolicies mobileNumberRequired isEmailVerified
+  makeProfileRes riderConfig decPerson tag isSafetyCenterDisabled_ newCustomerReferralCode hasTakenValidFirstCabRide hasTakenValidFirstAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImage pendingLegalPolicies mobileNumberRequired isEmailVerified
   where
-    makeProfileRes riderConfig Person.Person {..} disability md5DigestHash isSafetyCenterDisabled_ newCustomerReferralCode hasTakenCabRide hasTakenAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImageParam pendingLegalPolicies mobileNumberRequired isEmailVerified = do
+    makeProfileRes riderConfig Person.Person {..} disability isSafetyCenterDisabled_ newCustomerReferralCode hasTakenCabRide hasTakenAutoRide hasTakenValidFirstBikeRide hasTakenValidAmbulanceRide hasTakenValidTruckRide hasTakenValidBusRide safetySettings personStats cancellationPerc mbPayoutConfig integratedBPPConfigs isMultimodalRider includeProfileImageParam pendingLegalPolicies mobileNumberRequired isEmailVerified = do
       logInfo $ "[Profile.makeProfileRes] calling getGtfsVersion for " <> show (length integratedBPPConfigs) <> " configs"
       gtfsVersion <-
         withTryCatch "getGtfsVersion:getPersonDetails" (mapM OTPRest.getGtfsVersion integratedBPPConfigs) >>= \case
@@ -446,7 +432,6 @@ getPersonDetails (personId, _) toss tenant' context includeProfileImage mbBundle
           { maskedMobileNumber = maskText <$> mobileNumber,
             maskedDeviceToken = maskText <$> deviceToken,
             hasTakenRide = hasTakenValidRide,
-            frontendConfigHash = md5DigestHash,
             hasTakenValidAutoRide = hasTakenAutoRide,
             hasTakenValidCabRide = hasTakenCabRide,
             hasTakenValidBikeRide = hasTakenValidFirstBikeRide,
@@ -554,19 +539,46 @@ updatePerson personId merchantId req mbRnVersion mbBundleVersion mbClientVersion
     when (person.firebaseAppInstanceId /= Just appInstanceId) $
       QPerson.updateFirebaseAppInstanceId (Just appInstanceId) personId
   _ <- updateDisability req.hasDisability req.disability personId
-  whenJust req.driverPreference $ \prefs -> do
-    let driverPreferenceTagName = LYT.TagNameValueExpiry "driverPreference#"
-        normalizedPrefs =
-          prefs
-            <&> T.strip
-            & filter (\p -> not (T.null p) && not ("#" `T.isInfixOf` p) && not ("&" `T.isInfixOf` p))
-        newTags =
-          if null normalizedPrefs
-            then Just $ YUtils.removeTagName person.customerNammaTags driverPreferenceTagName
-            else Just $ YUtils.replaceTagNameValue person.customerNammaTags (LYT.TagNameValueExpiry $ "driverPreference#" <> T.intercalate "&" normalizedPrefs)
-    unless ((YUtils.showRawTags <$> newTags) == (YUtils.showRawTags <$> person.customerNammaTags)) $
-      QPerson.updateCustomerTags newTags personId
+  -- The rider came through a dynamic link: keep its id as a namma tag, so that offer
+  -- rules can match it through personTags. The last link wins.
+  mbDynamicLink <- forM (req.marketingParams >>= (.utmCampaign) >>= normalizeDynamicLinkId) $ \linkId -> do
+    now <- getCurrentTime
+    -- A missing rider config must not fail the profile update: use the default validity.
+    mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing
+    let validity = Hours $ fromMaybe defaultDynamicLinkTagValidityHours (mbRiderConfig >>= (.dynamicLinkTagValidityHours))
+    pure (mbRiderConfig, YUtils.mkTagNameValueExpiry (LYT.TagName dynamicLinkTagName) (LYT.TextValue linkId) (Just validity) now)
+  let tagsWithLink = maybe person.customerNammaTags (Just . YUtils.replaceTagNameValue person.customerNammaTags . snd) mbDynamicLink
+      newTags = case req.driverPreference of
+        Nothing -> tagsWithLink
+        Just prefs ->
+          let driverPreferenceTagName = LYT.TagNameValueExpiry "driverPreference#"
+              normalizedPrefs =
+                prefs
+                  <&> T.strip
+                  & filter (\p -> not (T.null p) && not ("#" `T.isInfixOf` p) && not ("&" `T.isInfixOf` p))
+           in if null normalizedPrefs
+                then Just $ YUtils.removeTagName tagsWithLink driverPreferenceTagName
+                else Just $ YUtils.replaceTagNameValue tagsWithLink (LYT.TagNameValueExpiry $ "driverPreference#" <> T.intercalate "&" normalizedPrefs)
+  unless ((YUtils.showRawTags <$> newTags) == (YUtils.showRawTags <$> person.customerNammaTags)) $ do
+    QPerson.updateCustomerTags newTags personId
+    -- The offer list is cached per rider for hours. Drop it so that link offers show at once.
+    whenJust mbDynamicLink $ \(mbRiderConfig, _) ->
+      DPayment.invalidateOfferListCacheServiceForAllServiceTypes personId.getId (fromMaybe "N/A" (mbRiderConfig >>= (.offerListCacheVersion)))
   pure APISuccess.Success
+
+dynamicLinkTagName :: Text
+dynamicLinkTagName = "dynamicLink"
+
+defaultDynamicLinkTagValidityHours :: Int
+defaultDynamicLinkTagValidityHours = 30 * 24
+
+-- | Link ids are short codes such as UXHNAN0. Reject values that would break the
+-- name#value#expiry tag format.
+normalizeDynamicLinkId :: Text -> Maybe Text
+normalizeDynamicLinkId raw =
+  let linkId = T.strip raw
+      isValid = not (T.null linkId) && T.length linkId <= 64 && T.all (`notElem` ['#', '&', ',']) linkId
+   in if isValid then Just linkId else Nothing
 
 updateDisability :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r) => Maybe Bool -> Maybe Disability -> Id Person.Person -> m APISuccess.APISuccess
 updateDisability hasDisability mbDisability personId = do
@@ -687,7 +699,7 @@ sendEmergencyContactAddedMessage personId newPersonDENList oldPersonDENList = do
         }
   let filterNewContacts personDEN = return $ not $ personDEN.mobileNumber `elem` oldList
   newlyAddedContacts <- filterM filterNewContacts newList
-  SPDEN.notifyEmergencyContacts person (notificationMessage person) "Emergency Contact Added" Notification.EMERGENCY_CONTACT_ADDED (Just buildSmsReq) riderConfig.enableEmergencyContactAddedMessage newlyAddedContacts Nothing
+  SPDEN.notifyEmergencyContacts person RiderPush_Safety_EmergencyContactAdded [("userName", SLP.getName person)] ("Emergency Contact Added", notificationMessage person) Notification.EMERGENCY_CONTACT_ADDED (Just buildSmsReq) riderConfig.enableEmergencyContactAddedMessage newlyAddedContacts Nothing
   where
     notificationMessage person = SLP.getName person <> " has added you as the emergency contact."
 
@@ -961,6 +973,9 @@ triggerUpdateAuthDataOtp (personId, _merchantId) req = do
                 email = emailVal,
                 otp = otpHash
               }
+      -- Checked before the pending record is replaced, so a rejected request leaves an OTP already sent usable.
+      when (otpChannel' == SOTP.SMS && isNothing person'.useFakeOtp) $
+        whenJust req'.mobileCountryCode $ validateSmsOtpCountryCode riderConfig'.smsOtpAllowedCountryCodes
       let redisKey = makeUpdateAuthRedisKey identifierType' (getId personId')
       let expirySeconds = smsCfg'.sessionConfig.authExpiry * 60
       Redis.setExp redisKey authData expirySeconds
@@ -971,10 +986,12 @@ triggerUpdateAuthDataOtp (personId, _merchantId) req = do
           personId'
           person'.merchantId
           person'.merchantOperatingCityId
+          person'.language
           req'.mobileCountryCode
           req'.mobileNumber
           req'.email
           riderConfig'.emailOtpConfig
+          riderConfig'.smsOtpAllowedCountryCodes
           Nothing
 
 data VerifyUpdateAuthOTPReq = VerifyUpdateAuthOTPReq

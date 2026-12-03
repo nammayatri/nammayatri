@@ -33,6 +33,11 @@ module WhatsappBot.Flow.Booking
     sendPickupConfirm,
     handlePickupConfirm,
 
+    -- * Favourite places (list at pickup/drop; save steps live in Flow.Favourites)
+    handleFavouritePick,
+    shareNewLocation,
+    resumeAfterFavourite,
+
     -- * Regular one-way (destination + fare confirmation)
     promptForRegularDrop,
     handleRegularDrop,
@@ -65,8 +70,9 @@ import Data.Time (addUTCTime)
 import Kernel.Prelude
 -- The flow-agnostic conversation primitives live in Env (the dependency edge
 -- runs Flow.Booking -> Env and never back).
-import WhatsappBot.Env (BotEnv, btn, ensureAuth, firstNonEmpty, getCtx, locationRequest, mkUserKey, reply, replyButtons, save)
+import WhatsappBot.Env (BotEnv, btn, ensureAuth, firstNonEmpty, getCtx, locationRequest, mkUserKey, reply, replyButtons, replyWithMenu, save)
 import qualified WhatsappBot.Env as Fields
+import WhatsappBot.Flow.Favourites (favourites, findFavourite, isSavedPlace, savedToPlace, sendPlaceList)
 import qualified WhatsappBot.Handles as Fields
 import WhatsappBot.I18n (LanguageStrings, SupportedLanguage, t)
 import qualified WhatsappBot.I18n as Fields
@@ -79,7 +85,10 @@ import qualified WhatsappBot.Messages as Fields
 -- The flow-agnostic ride lifecycle lives in Ride (Flow.Booking -> Ride -> Env).
 import WhatsappBot.Ride (BookingWindow (..), bumpStage, handleStatus, isValidBookingId, listedBookings, registerRide')
 import WhatsappBot.Types
-import WhatsappBot.Util (fmtInt, fmtNum)
+import qualified WhatsappBot.Types as BotAddress (BotAddress (..))
+import qualified WhatsappBot.Types as BotPlace (BotPlace (..))
+import qualified WhatsappBot.Types as FlowContext (FlowContext (..))
+import WhatsappBot.Util (fmtInt, fmtNum, placeOrPin)
 
 -- ---------------------------------------------------------------------------
 -- Booking entry (engine.ts:583-603, 714-725, 276-292)
@@ -93,7 +102,7 @@ promptForBookingEntry env ev ctx = do
       s = t env.cfg.translations ctx.language
   case ctx.pendingAction of
     Just PendingStatus -> do
-      let ctx1 = ctx {pendingAction = Nothing}
+      let ctx1 = ctx {FlowContext.pendingAction = Nothing}
       save env ev ctx1
       handleStatus env ev ctx1
     _
@@ -113,7 +122,7 @@ promptForBookingEntry env ev ctx = do
       | length merchant.rideTypesOrder > 1 -> sendRideTypePrompt env ev ctx
       | otherwise -> do
         let rt = if regularOffered merchant then Regular else Flexi
-            ctx1 = ctx {rideType = Just rt} :: FlowContext
+            ctx1 = ctx {FlowContext.rideType = Just rt} :: FlowContext
         save env ev ctx1
         promptForPickup env ev ctx1
 
@@ -126,7 +135,7 @@ sendRideTypePrompt env ev ctx = do
   let s = t env.cfg.translations ctx.language
       to = ev.fromPhone
       merchant = env.cfg.merchant
-  save env ev (ctx {rideType = Nothing} :: FlowContext)
+  save env ev (ctx {FlowContext.rideType = Nothing} :: FlowContext)
   replyButtons env to s.rideTypePrompt (rideTypeButtons s merchant.maxDirectButtons merchant.rideTypesOrder)
 
 -- | The @ride_type:(flexi|regular)@ intercept (@engine.ts:276-292@): record the
@@ -138,13 +147,13 @@ handleRideType env ev ctx rt = case rt of
   _ -> pure ()
   where
     go rideT = do
-      let ctx1 = ctx {rideType = Just rideT, pendingAction = Just PendingBook}
+      let ctx1 = ctx {FlowContext.rideType = Just rideT, FlowContext.pendingAction = Just PendingBook}
       save env ev ctx1
       mok <- ensureAuth env ev (prefetchSavedLocations env) ctx1
       case mok of
         Nothing -> pure ()
         Just ctx2 -> do
-          let ctx3 = ctx2 {pendingAction = Nothing}
+          let ctx3 = ctx2 {FlowContext.pendingAction = Nothing}
           save env ev ctx3
           promptForPickup env ev ctx3
 
@@ -160,7 +169,7 @@ prefetchSavedLocations :: Monad m => BotEnv m -> BotAuth -> FlowContext -> m Flo
 prefetchSavedLocations env auth ctx = do
   esl <- env.backend.getSavedLocations auth
   pure $ case esl of
-    Right locs -> ctx {savedLocations = Just locs} :: FlowContext
+    Right locs -> ctx {FlowContext.savedLocations = Just locs} :: FlowContext
     Left _ -> ctx
 
 -- ---------------------------------------------------------------------------
@@ -169,11 +178,23 @@ prefetchSavedLocations env auth ctx = do
 
 -- | Ask the rider to share their current location (@engine.ts:923-943@). No fare
 -- line here: the rate now comes from the search's quote, which doesn't exist yet.
+-- A rider with favourites gets the place list instead of the location request
+-- (WhatsApp's location request can't carry other options).
 promptForPickup :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> m ()
-promptForPickup env ev ctx = do
+promptForPickup env ev ctx = promptForPickupWith env ev ctx Nothing
+
+promptForPickupWith :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> Maybe Text -> m ()
+promptForPickupWith env ev ctx0 mNotice = do
+  ctx <- loadFavouritesIfMissing env ctx0
   let s = t env.cfg.translations ctx.language
-  save env ev ctx {state = AwaitingPickup}
-  locationRequest env ev.fromPhone s.flexiSharePrompt
+      to = ev.fromPhone
+      body = withNotice mNotice s.flexiSharePrompt
+  save env ev ctx {FlowContext.state = AwaitingPickup}
+  if not env.cfg.merchant.favouritesEnabled
+    then locationRequest env to body
+    else case favourites ctx of
+      [] -> locationRequestWithNudge env ev ctx s body
+      favs -> sendPlaceList env to s body s.favChoosePickup favs
 
 -- | The @__location_pin__@ intercept (@engine.ts:947-1017@). Only ever reached
 -- with an 'InLocationPin'; a missing pin falls back to re-prompting.
@@ -183,7 +204,13 @@ handlePickup env ev ctx = case ev.kind of
   _ -> promptForPickup env ev ctx
 
 handlePickupPin :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> Double -> Double -> Maybe Text -> Maybe Text -> m ()
-handlePickupPin env ev ctx lat lon mName mAddr = do
+handlePickupPin env ev ctx lat lon mName mAddr =
+  withPickupChecks env ev ctx (LatLon lat lon) $ \ctx1 auth -> continuePickup env ev ctx1 auth lat lon mName mAddr
+
+-- | Auth, then the serviceability geofence, for a pickup point; runs @k@ when
+-- both pass. Shared by a shared pin and a picked favourite.
+withPickupChecks :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> LatLon -> (FlowContext -> BotAuth -> m ()) -> m ()
+withPickupChecks env ev ctx point k = do
   let merchant = env.cfg.merchant
       to = ev.fromPhone
   -- Auth now runs BEFORE the geofence check (reordered from the original
@@ -196,13 +223,13 @@ handlePickupPin env ev ctx lat lon mName mAddr = do
   mctx' <-
     if isNothing ctx.personId
       then do
-        let ctxP = ctx {pendingAction = Just PendingBook}
+        let ctxP = ctx {FlowContext.pendingAction = Just PendingBook}
         save env ev ctxP
         mok <- ensureAuth env ev (prefetchSavedLocations env) ctxP
         case mok of
           Nothing -> pure Nothing
           Just c -> do
-            let c1 = c {pendingAction = Nothing}
+            let c1 = c {FlowContext.pendingAction = Nothing}
             save env ev c1
             pure (Just c1)
       else pure (Just ctx)
@@ -214,13 +241,13 @@ handlePickupPin env ev ctx lat lon mName mAddr = do
       -- Serviceability geofence, now via the real DB-backed checkServiceable
       -- handle call instead of the pure hardcoded-city-list lookup.
       case merchant.flexiServiceArea of
-        Nothing -> continuePickup env ev ctx1 auth lat lon mName mAddr
+        Nothing -> k ctx1 auth
         Just area -> do
-          eServiceable <- env.backend.checkServiceable auth (LatLon lat lon)
+          eServiceable <- env.backend.checkServiceable auth point
           case eServiceable of
-            Right True -> continuePickup env ev ctx1 auth lat lon mName mAddr
+            Right True -> k ctx1 auth
             _ -> do
-              save env ev ctx1 {state = Idle}
+              save env ev ctx1 {FlowContext.state = Idle}
               replyButtons env to (s.flexiOutOfArea area) [btn s.flexiTryAgain "book"]
 
 -- | The post-auth, post-geofence continuation of handlePickupPin: reverse-
@@ -230,11 +257,14 @@ handlePickupPin env ev ctx lat lon mName mAddr = do
 continuePickup :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> BotAuth -> Double -> Double -> Maybe Text -> Maybe Text -> m ()
 continuePickup env ev ctx1 auth lat lon mName mAddr = do
   eorigin <- env.backend.reverseGeocode auth (LatLon lat lon)
-  let origin0 = case eorigin of
-        Right p -> p
-        Left _ -> BotPlace {lat = lat, lon = lon, placeId = fmtNum lat <> "," <> fmtNum lon, address = emptyAddress}
+  let origin0 = placeOrPin lat lon eorigin
       origin = applyNameOverride origin0 mName mAddr
-      ctx2 = ctx1 {origin = Just origin}
+  continuePickupAt env ev ctx1 origin mName
+
+-- | The pickup is known: regular asks for the drop, flexi confirms the pickup.
+continuePickupAt :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> BotPlace -> Maybe Text -> m ()
+continuePickupAt env ev ctx1 origin mName = do
+  let ctx2 = ctx1 {FlowContext.origin = Just origin}
   -- Regular asks for the drop straight away: its fare confirmation shows the full
   -- pickup address and has a Change pickup button, and nothing is booked before
   -- Book auto. Flexi keeps the confirm step, because confirming pickup IS its booking.
@@ -245,10 +275,15 @@ continuePickup env ev ctx1 auth lat lon mName mAddr = do
 -- | Show the pickup confirmation (@engine.ts:1021-1038@). A named/saved place gets
 -- a distinct warning that it may not be the live spot.
 sendPickupConfirm :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> Maybe Text -> m ()
-sendPickupConfirm env ev ctx mNamedPlace = do
+sendPickupConfirm env ev ctx = sendPickupConfirmWith env ev ctx Nothing
+
+-- | 'sendPickupConfirm' with an optional notice line on top. Offers "Save place"
+-- unless the pickup already is a favourite.
+sendPickupConfirmWith :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> Maybe Text -> Maybe Text -> m ()
+sendPickupConfirmWith env ev ctx mNotice mNamedPlace = do
   let s = t env.cfg.translations ctx.language
       to = ev.fromPhone
-  save env ev ctx {state = ConfirmingPickup}
+  save env ev ctx {FlowContext.state = ConfirmingPickup}
   let faMaybe = formatAddress <$> ctx.origin
       areaMaybe = ctx.origin >>= (\o -> o.address.area)
       -- Full address (building/street/area) preferred over the bare area
@@ -259,10 +294,11 @@ sendPickupConfirm env ev ctx mNamedPlace = do
       -- is never blank; areaMaybe / "your shared location" remain as
       -- further fallbacks for a Nothing ctx.origin.
       label = firstNonEmpty [mNamedPlace, faMaybe, areaMaybe] "your shared location"
-      body = case mNamedPlace of
+      body = withNotice mNotice $ case mNamedPlace of
         Just np -> s.flexiConfirmSavedPlace np
         Nothing -> s.flexiConfirmPickup label
-  replyButtons env to body [btn s.pickupConfirmButton "pickup_confirm", btn s.pickupAdjustButton "pickup_adjust"]
+      canSave = env.cfg.merchant.favouritesEnabled && isNothing mNamedPlace && isJust ctx.personId && maybe False (not . isSavedPlace ctx) ctx.origin
+  replyButtons env to body ([btn s.pickupConfirmButton "pickup_confirm", btn s.pickupAdjustButton "pickup_adjust"] <> [btn s.favSaveButton "fav:save" | canSave])
 
 -- | @pickup_confirm@ dispatch (@engine.ts:293-305@): flexi searches immediately,
 -- regular asks for a drop. Default for a bare pin: regular-only → regular, else flexi.
@@ -278,6 +314,78 @@ resolvedRideType :: MerchantCtx -> FlowContext -> RideType
 resolvedRideType merchant ctx = case ctx.rideType of
   Just r -> r
   Nothing -> if regularOffered merchant && not (flexiOffered merchant) then Regular else Flexi
+
+-- ---------------------------------------------------------------------------
+-- Favourite places (not ported from TS)
+-- ---------------------------------------------------------------------------
+
+-- | Pickup and drop states: where the place list can be shown, and so where a
+-- tap on one of its rows means something.
+isDropState :: FlowState -> Bool
+isDropState st = st == AwaitingRegularDrop || st == ConfirmingRegularDrop
+
+-- | A favourite row (@fav:pick:<tag>@): the place becomes the drop when the
+-- rider is choosing a drop, else the pickup. A tag that no longer exists
+-- (deleted in the app meanwhile) re-asks.
+handleFavouritePick :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> Text -> m ()
+handleFavouritePick env ev ctx tag = case findFavourite ctx tag of
+  Nothing
+    | isDropState ctx.state -> promptForRegularDrop env ev ctx
+    | otherwise -> promptForPickup env ev ctx
+  Just loc
+    | isDropState ctx.state -> case (ctx.personId, ctx.origin) of
+      (Just _, Just _) -> startRegularSearch env ev ctx {FlowContext.destination = Just (savedToPlace loc)}
+      _ -> do
+        reply env ev.fromPhone (t env.cfg.translations ctx.language).sessionExpired
+        save env ev ctx {FlowContext.state = Idle}
+    | otherwise ->
+      withPickupChecks env ev ctx (LatLon loc.lat loc.lon) $ \ctx1 _ ->
+        continuePickupAt env ev ctx1 (savedToPlace loc) (Just loc.tag)
+
+-- | "Share new location" in the list: today's location request.
+shareNewLocation :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> m ()
+shareNewLocation env ev ctx = do
+  let s = t env.cfg.translations ctx.language
+  if isDropState ctx.state
+    then do
+      save env ev ctx {FlowContext.state = AwaitingRegularDrop}
+      locationRequest env ev.fromPhone s.regularDropPrompt
+    else do
+      save env ev ctx {FlowContext.state = AwaitingPickup}
+      locationRequest env ev.fromPhone s.flexiSharePrompt
+
+-- | Where the booking continues after a favourite is saved (or failed to
+-- save): the same question the rider was on, with the notice on top.
+-- Passed to "WhatsappBot.Flow.Favourites" as its 'Resume' hook.
+resumeAfterFavourite :: Monad m => BotEnv m -> InboundEvent -> Text -> FlowContext -> m ()
+resumeAfterFavourite env ev notice ctx = case ctx.state of
+  ConfirmingPickup -> sendPickupConfirmWith env ev ctx (Just notice) Nothing
+  AwaitingPickup -> promptForPickupWith env ev ctx (Just notice)
+  st | isDropState st -> promptForRegularDropWith env ev ctx (Just notice)
+  _ -> replyWithMenu env ev (menuRow env ev) (notice <> "\n\n")
+
+-- | The location request, then (for a logged-in rider with no favourites yet)
+-- a second message with "Add a favourite". WhatsApp's location request can
+-- carry no other button, so the offer has to be its own message.
+locationRequestWithNudge :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> LanguageStrings -> Text -> m ()
+locationRequestWithNudge env ev ctx s body = do
+  locationRequest env ev.fromPhone body
+  when (isJust ctx.personId) $
+    replyButtons env ev.fromPhone s.favAddPrompt [btn s.favAddNew "fav:add"]
+
+-- | Load the rider's saved places when they were never loaded. A login on a
+-- bare greeting ('WhatsappBot.Engine.handleIdle') runs no prefetch, and the
+-- next 'ensureAuth' returns early for a logged-in rider, so without this a
+-- rider with favourites would get the no-favourites prompt. @Just []@ (loaded,
+-- none) is kept as is. Only when the merchant has favourites on, so the
+-- backend calls of a merchant without them are unchanged.
+loadFavouritesIfMissing :: Monad m => BotEnv m -> FlowContext -> m FlowContext
+loadFavouritesIfMissing env ctx = case (env.cfg.merchant.favouritesEnabled, ctx.savedLocations, ctx.personId) of
+  (True, Nothing, Just pid) -> prefetchSavedLocations env (BotAuth pid) ctx
+  _ -> pure ctx
+
+withNotice :: Maybe Text -> Text -> Text
+withNotice mNotice body = maybe body (\n -> n <> "\n\n" <> body) mNotice
 
 -- ---------------------------------------------------------------------------
 -- Flexi flow (engine.ts:1042-1186)
@@ -304,7 +412,7 @@ startFlexiSearch env ev ctx = do
   case (ctx.personId, ctx.origin) of
     (Just pid, Just origin) -> do
       let auth = BotAuth pid
-      save env ev ctx {state = FlexiSearching, cancelRequested = Just False}
+      save env ev ctx {FlowContext.state = FlexiSearching, FlowContext.cancelRequested = Just False}
       -- Acknowledge at once, with the Cancel button, so the rider isn't left in
       -- silence while quotes are polled. The fare follows as its own message
       -- once a quote exists (see below).
@@ -347,10 +455,10 @@ startFlexiSearch env ev ctx = do
                           else do
                             let ac =
                                   afterConfirm
-                                    { flexiBookingId = Just bookingId,
-                                      activeBookingId = Just bookingId,
-                                      selectStartedAt = Just (addUTCTime (-120) flowStartedAt),
-                                      state = Tracking
+                                    { FlowContext.flexiBookingId = Just bookingId,
+                                      FlowContext.activeBookingId = Just bookingId,
+                                      FlowContext.selectStartedAt = Just (addUTCTime (-120) flowStartedAt),
+                                      FlowContext.state = Tracking
                                     }
                             save env ev ac
                             registerRide' env ev bookingId ac "confirmed"
@@ -400,7 +508,7 @@ pollFlexiDriver env ev auth bookingId lang attempt
         case eb of
           Right (Just b)
             | isJust b.driverName || isJust b.vehicleNumber || isJust b.rideOtp -> do
-              save env ev fresh {activeBookingId = Just b.bookingId}
+              save env ev fresh {FlowContext.activeBookingId = Just b.bookingId}
               pure (PollFound b)
           _ -> do
             -- Once per search, not every driverPollNotifyEvery attempts: one
@@ -422,7 +530,7 @@ flexiNoAuto :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> m ()
 flexiNoAuto env ev ctx = do
   let s = t env.cfg.translations ctx.language
       to = ev.fromPhone
-  save env ev ctx {state = Idle}
+  save env ev ctx {FlowContext.state = Idle}
   replyButtons env to s.flexiNoAuto [btn s.flexiTryAgain "book"]
 
 -- | Render the shared "auto found" driver card (@engine.ts:1166-1175@) via the
@@ -441,12 +549,23 @@ sendFlexiDriverCard env ev booking = do
 -- ---------------------------------------------------------------------------
 
 -- | After pickup is confirmed, ask for the drop (@engine.ts:735-748@).
+-- A rider with favourites gets the place list instead (they can still type an
+-- address, as before).
 promptForRegularDrop :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> m ()
-promptForRegularDrop env ev ctx = do
+promptForRegularDrop env ev ctx = promptForRegularDropWith env ev ctx Nothing
+
+promptForRegularDropWith :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> Maybe Text -> m ()
+promptForRegularDropWith env ev ctx0 mNotice = do
+  ctx <- loadFavouritesIfMissing env ctx0
   let s = t env.cfg.translations ctx.language
       to = ev.fromPhone
-  save env ev ctx {state = AwaitingRegularDrop}
-  locationRequest env to s.regularDropPrompt
+      body = withNotice mNotice s.regularDropPrompt
+  save env ev ctx {FlowContext.state = AwaitingRegularDrop}
+  if not env.cfg.merchant.favouritesEnabled
+    then locationRequest env to body
+    else case favourites ctx of
+      [] -> locationRequestWithNudge env ev ctx s body
+      favs -> sendPlaceList env to s body s.favChooseDrop favs
 
 -- | Capture the drop — a pin (reverse-geocode) or typed address (search →
 -- disambiguate) — then price the one-way auto (@engine.ts:752-783@).
@@ -460,11 +579,9 @@ handleRegularDrop env ev ctx input = do
       case ev.kind of
         InLocationPin lat lon mName mAddr | input == "__location_pin__" -> do
           edest <- env.backend.reverseGeocode auth (LatLon lat lon)
-          let dest0 = case edest of
-                Right p -> p
-                Left _ -> BotPlace {lat = lat, lon = lon, placeId = fmtNum lat <> "," <> fmtNum lon, address = emptyAddress}
+          let dest0 = placeOrPin lat lon edest
               dest = applyNameOverride dest0 mName mAddr
-          startRegularSearch env ev ctx {destination = Just dest}
+          startRegularSearch env ev ctx {FlowContext.destination = Just dest}
         _ -> do
           esp <- env.backend.searchPlaces auth input (searchCenterForDest ctx)
           let places = either (const []) identity esp
@@ -472,11 +589,11 @@ handleRegularDrop env ev ctx input = do
             then reply env to s.noPlacesFound
             else do
               let opts = take 3 (map (\p -> DestinationOption {description = p.description, placeId = p.placeId}) places)
-              save env ev ctx {state = ConfirmingRegularDrop}
+              save env ev ctx {FlowContext.state = ConfirmingRegularDrop}
               replyButtons env to s.regularSelectDrop [btn (T.take 24 o.description) ("regdrop:" <> o.placeId) | o <- opts]
     _ -> do
       reply env to s.sessionExpired
-      save env ev ctx {state = Idle}
+      save env ev ctx {FlowContext.state = Idle}
 
 -- | Rider picked a searched drop option (or typed a new address) (@engine.ts:786-803@).
 handleConfirmingRegularDrop :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> Text -> m ()
@@ -491,7 +608,7 @@ handleConfirmingRegularDrop env ev ctx input = do
         ep <- env.backend.getPlaceDetails auth (T.drop 8 input)
         case ep of
           Left _ -> reply env to s.somethingWentWrong
-          Right place -> startRegularSearch env ev ctx {destination = Just place}
+          Right place -> startRegularSearch env ev ctx {FlowContext.destination = Just place}
     else handleRegularDrop env ev ctx input
 
 -- | Price the one-way auto (ONE_WAY search → estimates → pick auto) then show the
@@ -505,7 +622,7 @@ startRegularSearch env ev ctx = do
       let auth = BotAuth pid
       -- No "Getting your fare..." message: the fare confirmation follows within
       -- seconds. A message sent while searching still gets that reply (stateSwitch).
-      save env ev ctx {state = RegularSearching}
+      save env ev ctx {FlowContext.state = RegularSearching}
       esid <- env.backend.searchRide auth origin destination
       case esid of
         Left _ -> flexiNoAuto env ev ctx
@@ -516,10 +633,10 @@ startRegularSearch env ev ctx = do
             Right [] -> flexiNoAuto env ev ctx
             Right estimates@(e0 : _) -> do
               let autoEst = fromMaybe e0 (find (\e -> e.vehicleVariant == "AUTO_RICKSHAW") estimates)
-              sendRegularFareConfirm env ev ctx {regularEstimateId = Just autoEst.estimateId, regularFare = Just autoEst.estimatedFare}
+              sendRegularFareConfirm env ev ctx {FlowContext.regularEstimateId = Just autoEst.estimateId, FlowContext.regularFare = Just autoEst.estimatedFare}
     _ -> do
       reply env to s.sessionExpired
-      save env ev ctx {state = Idle}
+      save env ev ctx {FlowContext.state = Idle}
 
 -- | Poll @getEstimates@ up to @regularEstimatePollAttempts@ times (@engine.ts:825-829@).
 pollEstimates :: Monad m => BotEnv m -> BotAuth -> Text -> Int -> m (Either BotError [BotEstimate])
@@ -539,7 +656,7 @@ sendRegularFareConfirm :: Monad m => BotEnv m -> InboundEvent -> FlowContext -> 
 sendRegularFareConfirm env ev ctx = do
   let s = t env.cfg.translations ctx.language
       to = ev.fromPhone
-  save env ev ctx {state = ConfirmingRegularFare}
+  save env ev ctx {FlowContext.state = ConfirmingRegularFare}
   -- Full addresses (building, street, area) for both ends, not just the drop's area.
   let dropAddr = maybe "your destination" formatAddress ctx.destination
       pickupAddr = maybe "your pickup" formatAddress ctx.origin
@@ -559,7 +676,7 @@ confirmRegularBooking env ev ctx = do
   case (ctx.personId, ctx.regularEstimateId) of
     (Just pid, Just estimateId) -> do
       let auth = BotAuth pid
-      save env ev ctx {cancelRequested = Just False}
+      save env ev ctx {FlowContext.cancelRequested = Just False}
       replyButtons env to s.regularBooking [btn s.flexiCancelSearch "cancel"]
       -- Reference time BEFORE select (minus skew) so the booking clears listV2.
       selectCalledAt <- addUTCTime (-120) <$> env.clock.now
@@ -571,7 +688,7 @@ confirmRegularBooking env ev ctx = do
           if afterSelect.cancelRequested == Just True || afterSelect.state == Idle
             then pure ()
             else do
-              save env ev afterSelect {state = Tracking, selectStartedAt = Just selectCalledAt}
+              save env ev afterSelect {FlowContext.state = Tracking, FlowContext.selectStartedAt = Just selectCalledAt}
               outcome <- pollRegularBooking env ev auth selectCalledAt ctx.language 0
               case outcome of
                 PollAborted -> pure ()
@@ -606,7 +723,7 @@ pollRegularBooking env ev auth createdAfter lang attempt
         bookings <- listedBookings env auth fresh (SinceExactly createdAfter)
         case bookings of
           (b : _) -> do
-            save env ev fresh {activeBookingId = Just b.bookingId}
+            save env ev fresh {FlowContext.activeBookingId = Just b.bookingId}
             pure (PollFound b)
           [] -> do
             -- Once per search, not every driverPollNotifyEvery attempts: one
@@ -753,11 +870,8 @@ formatAddress p =
 -- it (@engine.ts:1009-1011,768@).
 applyNameOverride :: BotPlace -> Maybe Text -> Maybe Text -> BotPlace
 applyNameOverride p mName mAddr = case mName <|> mAddr of
-  Just nm | isNothing p.address.area -> p {address = (p.address) {area = Just nm}}
+  Just nm | isNothing p.address.area -> p {BotPlace.address = (p.address) {BotAddress.area = Just nm}}
   _ -> p
-
-emptyAddress :: BotAddress
-emptyAddress = BotAddress {area = Nothing, building = Nothing, city = Nothing, country = Nothing, state = Nothing, street = Nothing}
 
 -- | The tariff display line (@engine.ts:571-579@), from the quote's fare-policy
 -- rates; Nothing when the quote carries no rate card.

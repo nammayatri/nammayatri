@@ -22,6 +22,9 @@
   they shouldn't have. Reading all ACTIVE subs is the only signal that
   covers both cases cleanly.
 
+  Each run checks the subs as they are now, so entries are kept per sub per
+  IST day (the day's last run is its snapshot) and the sweep leaves them alone.
+
   Semantics per subscription status (mapped via 'Lifecycle'):
 
     * @PENDING@ → 'InFlight' → 'AWAITING_SETTLEMENT'. No credit granted
@@ -29,16 +32,13 @@
       discovery filters to ACTIVE.
     * @ACTIVE@ → 'Settled'. Check @planRideCredit == consumed + remaining@.
     * @EXPIRED@ / @EXHAUSTED@ / @FAILED@: excluded from discovery, since
-      the sub is out of scope for ongoing consumption checks. A sub that
-      just transitioned to terminal status in this chunk is caught on
-      the next sweep pass — its previous MATCHED entry is closed with
-      @closeReason = "AGED_OUT"@ eventually.
+      the sub is out of scope for ongoing consumption checks, so it
+      drops out of the next day's snapshot.
 
   Ports the SUBSCRIPTION_PURCHASE_VS_SUBSCRIPTION_TRANSACTION recon from
   PR #15484's @calculateSubscriptionConsumedAmount@, extended to include
   @remaining@ so long-running ACTIVE subs are reconciled continuously.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module SharedLogic.Finance.Reconciliation.Recipes.PrepaidSubscriptionPurchaseVsTransaction
   ( recipe,
@@ -84,13 +84,13 @@ recipe =
   Recipe
     { spec = ReconT.ReconciliationSpec ReconT.PREPAID_SUBSCRIPTION ReconT.SUBSCRIPTION_PURCHASE ReconT.LEDGER,
       chunkPlan = ReconT.ByHour,
-      -- Ledger posts (ride debits + expiry transfers) happen inline with
-      -- the sub lifecycle, so a 1-day buffer is comfortable.
-      settlementBuffer = nominalDay,
+      -- The check reads current state whatever the chunk, so a buffer would
+      -- only label today's snapshot with an earlier day.
+      settlementBuffer = 0,
       grouping = ReconT.Individual,
+      entryKeying = ReconT.PerSourcePerDay,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
-      -- Sweep re-fetches subs by id and rebuilds SourceRecord shape.
       fetchSourcesByIds = fetchSourcesByIdsImpl,
       sweepInterval = 4 * nominalDay,
       -- Only PENDING subs and unresolved mismatches remain OPEN — ACTIVE

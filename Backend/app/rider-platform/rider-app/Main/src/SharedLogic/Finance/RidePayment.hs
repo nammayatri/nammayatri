@@ -183,6 +183,7 @@ import qualified Domain.Types.EmailTemplate as DET
 import qualified Domain.Types.FareBreakup as DFareBreakup
 import Domain.Types.Invoice (InvoiceType (Ride, RideCancellation))
 import qualified Domain.Types.Invoice as DInvType
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person
 import qualified "this" Domain.Types.RefundRequest as DRefundRequest
 import Kernel.External.Types (SchedulerFlow)
@@ -196,6 +197,7 @@ import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as Fields
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
+import qualified Lib.Finance.FinanceM as FinanceM (FinanceCtx (..))
 import qualified Lib.Finance.Invoice.Service as FInvoiceService
 import Lib.Finance.Ledger.PayoutSettlement (PayoutLedgerRefs (..))
 import qualified Lib.Finance.Ledger.Service
@@ -443,17 +445,17 @@ buildRiderFinanceCtx merchantId merchantOpCityId currency isOnline riderId refer
 
 applyBookingProviderFieldsToCtx :: DRB.Booking -> FinanceCtx -> FinanceCtx
 applyBookingProviderFieldsToCtx booking ctx =
-  ctx{merchantId = fromMaybe ctx.merchantId booking.issuedById,
-      merchantName = booking.issuedByName <|> ctx.merchantName,
-      issuedByAddress = booking.issuedByAddress <|> ctx.issuedByAddress,
-      supplierName = booking.supplierName <|> ctx.supplierName,
-      supplierAddress = booking.supplierAddress <|> ctx.supplierAddress,
-      supplierGSTIN = booking.supplierGSTIN <|> ctx.supplierGSTIN,
-      supplierVatNumber = booking.supplierTaxNo <|> ctx.supplierVatNumber,
-      supplierId = booking.supplierId <|> ctx.supplierId,
-      merchantGstin = booking.issuedByGstin <|> ctx.merchantGstin,
-      merchantVatNumber = booking.issuedByTaxNo <|> ctx.merchantVatNumber,
-      fromLocationAddress =
+  ctx{FinanceM.merchantId = fromMaybe ctx.merchantId booking.issuedById,
+      FinanceM.merchantName = booking.issuedByName <|> ctx.merchantName,
+      FinanceM.issuedByAddress = booking.issuedByAddress <|> ctx.issuedByAddress,
+      FinanceM.supplierName = booking.supplierName <|> ctx.supplierName,
+      FinanceM.supplierAddress = booking.supplierAddress <|> ctx.supplierAddress,
+      FinanceM.supplierGSTIN = booking.supplierGSTIN <|> ctx.supplierGSTIN,
+      FinanceM.supplierVatNumber = booking.supplierTaxNo <|> ctx.supplierVatNumber,
+      FinanceM.supplierId = booking.supplierId <|> ctx.supplierId,
+      FinanceM.merchantGstin = booking.issuedByGstin <|> ctx.merchantGstin,
+      FinanceM.merchantVatNumber = booking.issuedByTaxNo <|> ctx.merchantVatNumber,
+      FinanceM.fromLocationAddress =
         let addr = booking.fromLocation.address
             nonEmpty = mfilter (not . T.null)
             parts = catMaybes (nonEmpty <$> [addr.door, addr.building, addr.street, nonEmpty addr.area <|> nonEmpty addr.ward, addr.city, addr.state, addr.areaCode, addr.country])
@@ -866,9 +868,10 @@ getWalletBalanceByOwner counterpartyType ownerId = do
 getPayoutEligibilityData ::
   (BeamFlow.BeamFlow m r, MonadFlow m) =>
   CounterpartyType ->
+  Id DMOC.MerchantOperatingCity -> -- the city the payout is made for: its class config applies
   Id Domain.Types.Person.Person ->
   m (HighPrecMoney, [(LE.LedgerEntry, HighPrecMoney)])
-getPayoutEligibilityData counterparty personId = do
+getPayoutEligibilityData counterparty merchantOperatingCityId personId = do
   mbAccount <- getWalletAccountByOwner counterparty personId.getId
   case mbAccount of
     Nothing -> pure (0, [])
@@ -876,7 +879,7 @@ getPayoutEligibilityData counterparty personId = do
       -- The kernel breakdown resolves cutoff policy internally (rider classes have
       -- none, so everything unsettled up to now is redeemable) — this wrapper only
       -- adds the per-entry net view cashback needs.
-      breakdown <- FinanceBalance.getBalanceBreakdown walletAccount []
+      breakdown <- FinanceBalance.getBalanceBreakdown merchantOperatingCityId.getId walletAccount []
       let unsettledEntries = breakdown.redeemableEntries
           entriesWithNet = map (\e -> (e, Lib.Finance.Ledger.Service.entryNetForAccount walletAccount.id e)) unsettledEntries
           totalNet = sum (map snd entriesWithNet)
@@ -966,6 +969,7 @@ buildRidePaymentInvoiceConfig ctx taxRegime gstRates rideFare taxAmount tollFare
           issuedToId = ctx.counterpartyId,
           issuedToName = ctx.issuedToName,
           issuedToAddress = ctx.fromLocationAddress,
+          issuedById = Nothing,
           referenceId = Just ctx.referenceId,
           lineItems =
             catMaybes
@@ -1222,7 +1226,7 @@ createRefundRaisedLedger ctx taxRegime refundRequestId splits discountRecovery =
       pure $ Right [e.id]
     Nothing -> do
       result <-
-        runFinance ctx {entityReferenceId = Just refundRequestId.getId, entityReferenceType = Just LE.RefundRequest} $ do
+        runFinance ctx {FinanceM.entityReferenceId = Just refundRequestId.getId, FinanceM.entityReferenceType = Just LE.RefundRequest} $ do
           forM_ splits $ \s -> do
             let (baseRef, vatRef) = refundRefTypesForComponent taxRegime s.component
             void $ transferPending OwnerExpense BuyerControl s.fareAmount baseRef
@@ -1302,8 +1306,9 @@ createPendingCancellationFeeLedger ctx taxRegime gstRates cancellationFee cancel
         { invoiceType = RideCancellation,
           issuedToType = DInvType.RIDER,
           issuedToId = ctx.counterpartyId,
-          issuedToName = Nothing,
-          issuedToAddress = Nothing,
+          issuedToName = ctx.issuedToName,
+          issuedToAddress = ctx.fromLocationAddress,
+          issuedById = Nothing,
           lineItems =
             filter
               (\li -> li.lineTotal > 0)

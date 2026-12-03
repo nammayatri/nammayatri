@@ -15,10 +15,8 @@
 
 module App where
 
-import qualified Client.Main as CM
 import qualified Control.Concurrent.MVar as MVar
 import qualified Control.Exception as E
-import qualified Data.Bool as B
 import Data.Singletons (SingI, fromSing)
 import qualified Data.Text as T
 import qualified Domain.Types.Merchant as Fields
@@ -71,6 +69,7 @@ import SharedLogic.Allocator.Jobs.FleetEngine.Retry (fleetEngineRetryHandler)
 import SharedLogic.Allocator.Jobs.IncentiveJourney.BulkUserCohortMappingUpload (runBulkUserCohortMappingUploadJob)
 import SharedLogic.Allocator.Jobs.Insurance.IffcoTokioInsurance (triggerIffcoTokioInsuranceForOnRideDrivers)
 import SharedLogic.Allocator.Jobs.Invoice.InvoicePdfMaterialisation (runGenerateInvoicePdfJob)
+import SharedLogic.Allocator.Jobs.JudgeBehaviour (judgeBehaviour)
 import SharedLogic.Allocator.Jobs.Mandate.Execution (startMandateExecutionForDriver)
 import SharedLogic.Allocator.Jobs.Mandate.Notification (sendPDNNotificationToDriver)
 import SharedLogic.Allocator.Jobs.Mandate.OrderAndNotificationStatusUpdate (notificationAndOrderStatusUpdate)
@@ -96,6 +95,7 @@ import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (sendScheduledSearc
 import SharedLogic.Allocator.Jobs.Settlement.SAPReportDispatch (runSAPPGSettlementDispatchJob, runSAPSubscriptionPurchaseDispatchJob)
 import SharedLogic.Allocator.Jobs.Settlement.SAPRideRevenueDispatch (runSAPRideRevenueDispatchJob)
 import SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion (runPgSettlementIngestionJob, runSettlementReportIngestionJob)
+import SharedLogic.Allocator.Jobs.SharedRun.MaterialiseSharedRuns (materialiseSharedRuns)
 import SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival (checkPickupZoneArrival)
 import SharedLogic.Allocator.Jobs.SpecialZoneQueue.TriggerSpecialZoneNotify (triggerSpecialZoneNotify)
 import SharedLogic.Allocator.Jobs.Subscription.ExpireSubscriptionPurchase (expireSubscriptionPurchase)
@@ -118,25 +118,6 @@ import "dynamic-offer-driver-app" Tools.Beam.UtilsTH (HasSchemaName (..), curren
 
 instance HasSchemaName Beam.MerchantOperatingCityT where
   schemaName _ = T.pack currentSchemaName
-
-createCAC :: AppCfg -> IO ()
-createCAC appCfg = do
-  when appCfg.cacConfig.enableCac $ do
-    cacStatus <- CM.initCACClient appCfg.cacConfig.host (fromIntegral appCfg.cacConfig.interval) appCfg.cacTenants appCfg.cacConfig.enablePolling
-    case cacStatus of
-      0 -> CM.startCACPolling appCfg.cacTenants
-      _ -> do
-        -- logError "CAC client failed to start"
-        threadDelay 1000000
-        B.bool (pure ()) (createCAC appCfg) appCfg.cacConfig.retryConnection
-  when appCfg.superPositionConfig.enableSuperPosition $ do
-    superPositionStatus <- CM.initSuperPositionClient appCfg.superPositionConfig.host (fromIntegral appCfg.superPositionConfig.interval) appCfg.superPositionConfig.tenants appCfg.superPositionConfig.enablePolling
-    case superPositionStatus of
-      0 -> CM.runSuperPositionPolling appCfg.superPositionConfig.tenants
-      _ -> do
-        -- logError "CAC super position client failed to start"
-        threadDelay 1000000
-        B.bool (pure ()) (createCAC appCfg) appCfg.cacConfig.retryConnection
 
 putJobHandlerInListWrapper ::
   forall t (e :: t).
@@ -248,6 +229,8 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env processEndRideFinanceJob
           & putJobHandlerInListWrapper flowRt env walletIntegrityCheck
           & putJobHandlerInListWrapper flowRt env chargeWalletPenaltyJob
+          & putJobHandlerInListWrapper flowRt env materialiseSharedRuns
+          & putJobHandlerInListWrapper flowRt env judgeBehaviour
     }
 
 runDriverOfferAllocator ::
@@ -258,7 +241,6 @@ runDriverOfferAllocator configModifier = do
   handlerEnv <- buildHandlerEnv handlerCfg
   hostname <- getPodName
   let loggerRt = L.getEulerLoggerRuntime hostname handlerCfg.appCfg.loggerConfig
-  _ <- liftIO $ createCAC handlerCfg.appCfg
   R.withFlowRuntime (Just loggerRt) $ \flowRt -> do
     runFlow
       flowRt

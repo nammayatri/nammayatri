@@ -48,6 +48,7 @@ import qualified Domain.Types.Person as Person
 import qualified Domain.Types.Plan as DP
 import qualified Domain.Types.ScheduledPayout as DSP
 import qualified Domain.Types.SubscriptionConfig as Fields
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DVC
@@ -63,13 +64,12 @@ import qualified Kernel.External.Payout.Interface.Stripe as IStripe
 import qualified Kernel.External.Payout.Interface.Types as IPayout
 import qualified Kernel.External.Payout.Juspay.Types.Payout as Payout
 import qualified Kernel.External.Payout.Types as TPayout
-import Kernel.External.Types (SchedulerFlow, ServiceFlow)
+import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig (..))
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
-import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import Kernel.Tools.Logging (withDynamicLogLevel)
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Common hiding (id)
@@ -371,11 +371,12 @@ defaultSettlementHooks :: (PayoutSettlementFlow m r) => SettlementHooks m
 defaultSettlementHooks =
   SettlementHooks
     { notifyWalletPayout = \person _payoutOrder updPayoutStatus amount -> do
-        let (notificationTitle, notificationMessage, notificationType) =
+        let (pushKey, defaultTitle, defaultMessage, notificationType) =
               if isPayoutOrderSuccess updPayoutStatus
-                then ("Payout Complete", "Your payout of Rs." <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
-                else ("Payout Failed", "Your payout of Rs." <> show amount <> " has failed. Please retry or contact support.", FCM.PAYOUT_FAILED)
-        Notify.sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing notificationType notificationTitle notificationMessage person person.deviceToken
+                then (DriverPush_Payout_Completed, "Payout Complete", "Your payout of Rs." <> show amount <> " has been successfully settled to your bank account.", FCM.PAYOUT_COMPLETED)
+                else (DriverPush_Payout_Failed, "Payout Failed", "Your payout of Rs." <> show amount <> " has failed. Please retry or contact support.", FCM.PAYOUT_FAILED)
+        content <- Notify.buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language pushKey [("amount", show amount)] (defaultTitle, defaultMessage)
+        Notify.sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing notificationType content person person.deviceToken
     }
 
 payoutSettlementActionWith ::
@@ -834,7 +835,12 @@ callPayoutServiceActionForRefresh _merchantId merchantOpCityId mbEntityName payo
   payoutStatusResp <- DPayment.payoutStatusService (cast driver.merchantId) (cast driver.id) createPayoutOrderStatusReq createPayoutOrderStatusCall
   pure (payoutStatusResp.status, payoutStatusResp.orderId)
 
-processPreviousPayoutAmount :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl], HasKafkaProducer r, Finance.HasActorInfo m r, SchedulerFlow r, HasField "blackListedJobs" r [Text]) => Id Person.Person -> Maybe Text -> Id DMOC.MerchantOperatingCity -> m ()
+processPreviousPayoutAmount ::
+  SLIJ.JourneyCashPayoutFlow m r =>
+  Id Person.Person ->
+  Maybe Text ->
+  Id DMOC.MerchantOperatingCity ->
+  m ()
 processPreviousPayoutAmount personId mbVpa merchOpCity = do
   when (isJust mbVpa) $
     void $ SLIJ.retryVerifiedVpaJourneyCashPayouts personId
@@ -906,6 +912,7 @@ sendSpecialZonePayoutSms merchantOpCityId payoutRequest = do
         (mbSender, message, templateId, messageType) <-
           MessageBuilder.buildDriverPayoutMessage
             merchantOpCityId
+            driver.language
             MessageBuilder.BuildDriverPayoutMessageReq
               { payoutAmount = show amountVal,
                 bookingId = mbDisplayBookingId

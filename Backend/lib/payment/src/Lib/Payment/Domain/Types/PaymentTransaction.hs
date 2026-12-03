@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=ambiguous-fields #-}
 
 module Lib.Payment.Domain.Types.PaymentTransaction where
 
@@ -63,7 +62,7 @@ data PaymentTransaction = PaymentTransaction
     taxAmount :: Maybe HighPrecMoney,
     netAmount :: Maybe HighPrecMoney,
     epgTxnId :: Maybe Text,
-    rrn :: Maybe Text,
+    rrn :: Maybe Text, -- support bankReferenceId: card network or bank reference of the payment, quoted to the bank
     authorizationDateTime :: Maybe UTCTime,
     captureDateTime :: Maybe UTCTime,
     createdAt :: UTCTime,

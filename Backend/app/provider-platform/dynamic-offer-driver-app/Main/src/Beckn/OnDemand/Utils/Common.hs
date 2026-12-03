@@ -31,6 +31,7 @@ import qualified BecknV2.Utils as Utils
 import Control.Lens
 import Data.Aeson
 import qualified Data.Aeson as A
+import qualified Data.HashMap.Strict as HMS
 import qualified Data.List as List
 import Data.Maybe
 import qualified Data.Text as T
@@ -62,6 +63,7 @@ import qualified Domain.Types.VehicleVariant as Variant
 import EulerHS.Prelude hiding (id, state, view, whenM, (%~), (^?))
 import qualified EulerHS.Prelude as Prelude
 import GHC.Float (double2Int)
+import Kernel.External.BapHostRedirect (BapHostRedirectMap)
 import qualified Kernel.External.Maps as Maps
 import Kernel.External.Payment.Interface.Types as Payment
 import Kernel.Prelude hiding (find, length, map, null, readMaybe)
@@ -73,16 +75,19 @@ import qualified Kernel.Types.Common as Common
 import Kernel.Types.Confidence
 import Kernel.Types.Id
 import qualified Kernel.Types.Price
+import qualified Kernel.Types.Registry as Registry
 import Kernel.Utils.Common hiding (mkPrice)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Types.SpecialLocation as SL
 import SharedLogic.FareCalculator
 import SharedLogic.FarePolicy
 import qualified Storage.CachedQueries.BlackListOrg as QBlackList
+import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import qualified Storage.CachedQueries.WhiteListOrg as QWhiteList
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Tools.Error
+import Tools.Utils (generateTwillioCallerIdentity)
 
 data Pricing = Pricing
   { pricingId :: Text,
@@ -185,6 +190,40 @@ getContextBapUri :: MonadFlow m => Spec.Context -> m BaseUrl
 getContextBapUri context = do
   bapUriText <- context.contextBapUri & fromMaybeM (InvalidRequest "Missing contextBapUri")
   decode (encode bapUriText) & fromMaybeM (InvalidRequest $ "Error in parsing contextBapUri: " <> bapUriText)
+
+-- | We send signed callbacks to context.bap_uri, which the BAP chooses. Accept it only on the host the
+-- BAP registered in the registry, or on one of our own BAP hosts (keys of bapHostRedirectMap);
+-- otherwise any participant could point our callbacks at arbitrary URLs, internal ones included.
+-- A missing bap_uri is left to the caller (select falls back to the registry URL). Checked only while
+-- enforceSecurityChecks is on.
+validateContextBapUri ::
+  (MonadFlow m, HasFlowEnv m r '["bapHostRedirectMap" ::: BapHostRedirectMap, "enforceSecurityChecks" ::: Bool]) =>
+  Registry.Subscriber ->
+  Spec.Context ->
+  m ()
+validateContextBapUri subscriber context = do
+  enforce <- asks (.enforceSecurityChecks)
+  when enforce $
+    Prelude.whenJust context.contextBapUri $ \_ -> do
+      bapUri <- getContextBapUri context
+      bapHostRedirectMap <- asks (.bapHostRedirectMap)
+      let hostOf = T.toLower . T.pack . baseUrlHost
+          bapHost = hostOf bapUri
+          ownBapHosts = T.toLower <$> HMS.keys bapHostRedirectMap
+      unless (bapHost == hostOf subscriber.subscriber_url || bapHost `Prelude.elem` ownBapHosts) $
+        throwError $ InvalidRequest $ "context.bap_uri host " <> bapHost <> " does not match the registered subscriber host"
+
+-- | While enforceSecurityChecks is off, callbacks go to the request's context.bap_uri as before, so it is read
+-- here (where the handlers always read it); with the flag on they go to the booking's URI instead ('getBookingBapUri').
+getRequestCallbackBapUri :: (MonadFlow m, HasFlowEnv m r '["enforceSecurityChecks" ::: Bool]) => Spec.Context -> m (Maybe BaseUrl)
+getRequestCallbackBapUri context = do
+  enforce <- asks (.enforceSecurityChecks)
+  if enforce then pure Nothing else Just <$> getContextBapUri context
+
+-- | Callbacks after search go to the URI stored on the booking at search time, not to whatever the
+-- latest request's context.bap_uri says, unless 'getRequestCallbackBapUri' returned the request's URI.
+getBookingBapUri :: MonadFlow m => Maybe BaseUrl -> DBooking.Booking -> m BaseUrl
+getBookingBapUri mbRequestBapUri booking = maybe (parseBaseUrl booking.bapUri) pure mbRequestBapUri
 
 getContextBppUri :: MonadFlow m => Spec.Context -> m (Maybe BaseUrl)
 getContextBppUri context = do
@@ -729,7 +768,7 @@ mkFulfillmentV2' driverDetached mbDriver mbDriverStats ride booking mbVehicle mb
       dPhoneNum <- SP.getPersonNumber driver >>= fromMaybeM (InternalError "Driver mobile number is not present in OnUpdateBuildReq.")
       dAlternatePhoneNum <- SP.getPersonAlternateNumber driver
       dName <- SP.getPersonFullName driver & fromMaybeM (PersonFieldNotPresent "firstName")
-      let dTags = mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId ride.trackingUrl dAlternatePhoneNum isAlreadyFav favCount booking.isSafetyPlus (booking.isScheduled && ride.status == DRide.NEW)
+      let dTags = mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId ride.trackingUrl dAlternatePhoneNum isAlreadyFav favCount booking.isSafetyPlus (booking.isScheduled && ride.status == DRide.NEW) (isJust booking.riderCallIdentity)
       pure $
         DriverInfo
           { mobileNumber = dPhoneNum,
@@ -749,8 +788,8 @@ tfCustomer riderPhone riderName =
           Just $ emptyPerson {Spec.personName = riderName}
       }
 
-mkDriverDetailsTags :: SP.Person -> DDriverStats.DriverStats -> Bool -> Bool -> Maybe Payment.AccountId -> BaseUrl -> Maybe Text -> Bool -> Int -> Bool -> Bool -> Maybe [Spec.TagGroup]
-mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId driverTrackingUrl driverAlternateNumber isAlreadyFav favCount isSafetyPlus isScheduledRideActivated =
+mkDriverDetailsTags :: SP.Person -> DDriverStats.DriverStats -> Bool -> Bool -> Maybe Payment.AccountId -> BaseUrl -> Maybe Text -> Bool -> Int -> Bool -> Bool -> Bool -> Maybe [Spec.TagGroup]
+mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId driverTrackingUrl driverAlternateNumber isAlreadyFav favCount isSafetyPlus isScheduledRideActivated isPersonCallIdentity =
   Tags.buildTagGroups
     [ Tags.REGISTERED_AT ~= show driver.createdAt,
       Tags.RATING ~=? (show <$> driverStats.rating),
@@ -762,7 +801,8 @@ mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccount
       Tags.IS_ALREADY_FAVOURITE ~=| (isAlreadyFav, show isAlreadyFav),
       Tags.FAVOURITE_COUNT ~= show favCount,
       Tags.IS_SAFETY_PLUS ~=| (isSafetyPlus, show isSafetyPlus),
-      Tags.IS_SCHEDULED_RIDE_ACTIVATED ~=| (isScheduledRideActivated, show isScheduledRideActivated)
+      Tags.IS_SCHEDULED_RIDE_ACTIVATED ~=| (isScheduledRideActivated, show isScheduledRideActivated),
+      Tags.DRIVER_CALL_IDENTITY ~=| (isPersonCallIdentity, generateTwillioCallerIdentity driver.id)
     ]
 
 mkLocationTagGroupV2 :: Maybe Maps.LatLong -> Maybe [Spec.TagGroup]
@@ -943,6 +983,7 @@ tripCategoryToCategoryCode :: DT.TripCategory -> Text
 tripCategoryToCategoryCode = \case
   DT.Rental _ -> "ON_DEMAND_RENTAL"
   DT.IntercityRental _ _ -> "ON_DEMAND_RENTAL"
+  DT.SharedRoute _ -> "SHARED_ROUTE_TRIP"
   _ -> "ON_DEMAND_TRIP"
 
 tfItems :: DBooking.Booking -> MerchantShortId -> Maybe Meters -> Maybe FarePolicyD.FarePolicy -> Maybe Text -> Maybe [Spec.Item]
@@ -1143,11 +1184,18 @@ mkRateCardTag estimatedDistance mbCancellationCharge tollCharges estimatedFare c
   let farePolicyBreakups = maybe [] (mkFarePolicyBreakups Prelude.id mkRateCardBreakupItem estimatedDistance mbCancellationCharge tollCharges estimatedFare congestionChargeViaDp mbTransporterConfig hasStops) farePolicy
       displayFareParamsBreakups = maybe [] (\(isValueAddNP, fareParams) -> mkFareParamsBreakups isValueAddNP highPrecMoneyToText mkRateCardFareParamsBreakupItem fareParams) mbFareParams
       filteredDisplayBreakups = filter (not . findDup farePolicyBreakups) displayFareParamsBreakups
+      airportEntryFeeBreakups = maybe [] (mkAirportEntryFeeBreakup . snd) mbFareParams
       plannedTripBreakups = maybe [] (mkPlannedTripBreakups estimatedDistance mbTripDurationItem . snd) mbFareParams
-      combainedParams = farePolicyBreakups <> filteredDisplayBreakups <> plannedTripBreakups
+      combainedParams = farePolicyBreakups <> airportEntryFeeBreakups <> filteredDisplayBreakups <> plannedTripBreakups
       farePolicyBreakupsTags = buildRateCardTags <$> combainedParams
   Just [Tags.getFullTagGroup Tags.FARE_POLICY farePolicyBreakupsTags]
   where
+    mkAirportEntryFeeBreakup :: Params.FareParameters -> [RateCardBreakupItem]
+    mkAirportEntryFeeBreakup fareParams =
+      if isNothing fareParams.airportEntryFee || SL.edcCollectsParking fareParams.fareSettlementType
+        then []
+        else [mkRateCardBreakupItem (show Tags.AIRPORT_PARKING_CHARGE) (show (fromMaybe 0 fareParams.airportEntryFee + fromMaybe 0 fareParams.airportEntryFeeTax))]
+
     findDup :: [RateCardBreakupItem] -> RateCardBreakupItem -> Bool
     findDup [] _ = False
     findDup (farePolicyCard : nextFarePolicy) fareParameter =
@@ -1263,25 +1311,41 @@ pickAdvertisedPaymentInstrument collectedBy methods =
 resolvePaymentCollectedBy :: Maybe DMPM.PaymentMethodInfo -> DBC.BecknConfig -> Text
 resolvePaymentCollectedBy mbPaymentMethodInfo bppConfig = maybe (show bppConfig.collectedBy) (show . (.collectedBy)) mbPaymentMethodInfo
 
+-- | Echo back the payment status the BAP last sent us (on confirm or a PAYMENT_COMPLETED update),
+-- verbatim; when it never sent one, keep the payment's own status (NOT_PAID).
+withBapPaymentStatus :: Maybe Text -> Spec.Payment -> Spec.Payment
+withBapPaymentStatus mbBapPaymentStatus payment = payment {Spec.paymentStatus = mbBapPaymentStatus <|> payment.paymentStatus}
+
 tfPayments :: DBooking.Booking -> DM.Merchant -> DBC.BecknConfig -> Maybe DMPM.PaymentMethodInfo -> Maybe [Spec.Payment]
 tfPayments booking transporter bppConfig mbPaymentMethodInfo = do
   let mPrice = Just $ Common.mkPrice (Just booking.currency) booking.estimatedFare
   let mkParams :: Maybe DT.BknPaymentParams = decodeFromText =<< bppConfig.paymentParamsJson
       mPaymentInstrument = show <$> booking.paymentInstrument
-  Just . List.singleton $ mkPayment (show transporter.city) (resolvePaymentCollectedBy mbPaymentMethodInfo bppConfig) Enums.NOT_PAID mPrice booking.paymentId mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing mPaymentInstrument
+  Just . List.singleton . withBapPaymentStatus booking.paymentStatus $ mkPayment (show transporter.city) (resolvePaymentCollectedBy mbPaymentMethodInfo bppConfig) Enums.NOT_PAID mPrice booking.paymentId mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing mPaymentInstrument
 
-tfProvider :: DBC.BecknConfig -> Maybe Spec.Provider
-tfProvider becknConfig =
+-- | The order's provider: id = BPP subscriber id, descriptor = merchant name + short id (same as the on_search catalog provider).
+tfProvider :: Maybe DM.Merchant -> DBC.BecknConfig -> Maybe Spec.Provider
+tfProvider mbMerchant becknConfig =
   return $
     Spec.Provider
       { providerCategories = Nothing, -- populated at call site if categories are known
-        providerDescriptor = Nothing,
+        providerDescriptor = mkProviderDescriptor <$> mbMerchant,
         providerFulfillments = Nothing,
         providerId = Just $ becknConfig.subscriberId,
         providerItems = Nothing,
         providerLocations = Nothing,
         providerPayments = Nothing
       }
+
+-- | 'tfProvider' for builders that don't have the merchant in hand: looks it up (cached) from the BecknConfig.
+tfProviderM :: (CacheFlow m r, EsqDBFlow m r) => DBC.BecknConfig -> m (Maybe Spec.Provider)
+tfProviderM becknConfig = do
+  mbMerchant <- maybe (pure Nothing) CQM.findById becknConfig.merchantId
+  pure $ tfProvider mbMerchant becknConfig
+
+-- | provider.descriptor: name = merchant name, code = merchant short id.
+mkProviderDescriptor :: DM.Merchant -> Spec.Descriptor
+mkProviderDescriptor merchant = emptyDescriptor {Spec.descriptorName = Just merchant.name, Spec.descriptorCode = Just merchant.shortId.getShortId}
 
 mkFulfillmentV2SoftUpdate ::
   (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r) =>
@@ -1357,7 +1421,7 @@ mkFulfillmentV2SoftUpdate mbDriver mbDriverStats ride booking mbVehicle mbImage 
       dPhoneNum <- SP.getPersonNumber driver >>= fromMaybeM (InternalError "Driver mobile number is not present in OnUpdateBuildReq.")
       dAlternatePhoneNum <- SP.getPersonAlternateNumber driver
       dName <- SP.getPersonFullName driver & fromMaybeM (PersonFieldNotPresent "firstName")
-      let dTags = mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId ride.trackingUrl dAlternatePhoneNum isAlreadyFav favCount booking.isSafetyPlus (booking.isScheduled && ride.status == DRide.NEW)
+      let dTags = mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccountId ride.trackingUrl dAlternatePhoneNum isAlreadyFav favCount booking.isSafetyPlus (booking.isScheduled && ride.status == DRide.NEW) (isJust booking.riderCallIdentity)
       pure $
         DriverInfo
           { mobileNumber = dPhoneNum,
@@ -1481,6 +1545,13 @@ mkDriverReachedDestinationTagGroup isValueAddNP destinationArrivalTime returnOtp
   Tags.buildTagGroups
     [ Tags.DRIVER_REACHED_DESTINATION ~=? (if isValueAddNP then T.pack . show <$> destinationArrivalTime else Nothing),
       Tags.RETURN_TRIP_OTP ~=? returnOtp
+    ]
+
+mkRideFareUpdatedTagGroup :: UTCTime -> Bool -> Maybe [Spec.TagGroup]
+mkRideFareUpdatedTagGroup computedAt tollPendingConfirmation =
+  Tags.buildTagGroups
+    [ Tags.FARE_COMPUTED_AT ~=? Just (T.pack $ show computedAt),
+      Tags.TOLL_PENDING_CONFIRMATION ~=? Just (T.pack $ show tollPendingConfirmation)
     ]
 
 mkReturnTripStartedTimeTagGroup :: Maybe UTCTime -> Maybe [Spec.TagGroup]

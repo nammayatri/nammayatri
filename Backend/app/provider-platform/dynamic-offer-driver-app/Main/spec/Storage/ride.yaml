@@ -133,6 +133,13 @@ Ride:
     vehicleVariant : Maybe VehicleVariant
     vehicleServiceTierName : Maybe Text
     tripCategory: TripCategory
+    # Shared-route runs only (tripCategory SharedRoute): the GTFS trip this ride drives, its route code, and
+    # the rider platform's integrated_bpp_config whose feed defines them. Plain Text, not Id: that table
+    # lives in the rider DB. The materialiser finds an existing run by tripId plus date; the manifest and
+    # the LTS route key use routeCode.
+    tripId: Maybe Text
+    routeCode: Maybe Text
+    integratedBppConfigId: Maybe Text
     onlinePayment: Bool
     enableOtpLessRide: Maybe Bool
     cancellationFeeIfCancelled: Maybe HighPrecMoney
@@ -172,6 +179,12 @@ Ride:
     cancellationReasonCode: Maybe CancellationReasonCode
     cancellationAdditionalInfo: Maybe Text
     bapSettled: Maybe Bool # online ride: False at creation, True once RSF settles its order (on_receiver_recon ACKed with 01 Paid); cash ride: always Nothing
+    # Collect-payment snapshot: the fare the rider would pay if the ride ended at the time of the
+    # driver's last collect-payment call. Informational only -- end ride always recomputes and never
+    # reads these; ride.fare / fareParametersId stay the billed values.
+    collectedFare: Maybe HighPrecMoney
+    collectedChargeableDistance: Maybe Meters
+    collectedFareAt: Maybe UTCTime
 
   sqlType:
     id: character(36)
@@ -338,6 +351,7 @@ Ride:
     driverId: "!SecondaryKey" # forcing to be a secondary key
     driverGoHomeRequestId: "!SecondaryKey" # forcing to be a secondary key
     fleetOwnerId: "!SecondaryKey" # forcing to be a secondary key; prepaid expiry must read a fleet's INPROGRESS rides from KV (a DB-only read misses rides not yet flushed)
+    tripId: "!SecondaryKey" # forcing to be a secondary key; the shared-run materialiser looks a day's run up by GTFS trip id before creating it
     shortId: SecondaryKey
 
   queries:
@@ -444,6 +458,13 @@ Ride:
       kvFunction: updateOneWithKV
       params: [bapSettled]
       where: id
+    # Collect-payment snapshot. Conditional on status so a preview that finishes after end ride
+    # can't write onto a completed ride.
+    updateCollectedFare:
+      kvFunction: updateOneWithKV
+      params: [collectedFare, collectedChargeableDistance, collectedFareAt]
+      where:
+        and: [id, status]
 
   excludedDefaultQueries:
     - create

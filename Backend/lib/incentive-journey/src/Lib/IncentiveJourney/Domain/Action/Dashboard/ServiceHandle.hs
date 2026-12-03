@@ -13,6 +13,7 @@ import Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Common (Seconds)
 import Kernel.Types.Id
 import qualified Lib.IncentiveJourney as IJ
+import qualified Lib.IncentiveJourney.CampaignSync as CampaignSync
 import qualified Lib.IncentiveJourney.Common as Common
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as DIJ
@@ -42,7 +43,10 @@ data ServiceHandle m = ServiceHandle
     -- | Local UTC offset for day-bound history / UI local time (TransporterConfig / RiderConfig).
     getTimeDiffFromUtc :: Id Common.MerchantOperatingCity -> m Seconds,
     findPersonById :: Id Common.Person -> m (Maybe Common.PersonInfo),
+    -- | Eval / UI / slot checks: OptIn only when period-active (optedInAt + optInPeriod).
     findAssignmentsByUserId :: Id Common.Person -> m [IJ.JourneyAssignment],
+    -- | Dashboard / driver list memberships: includes pending OptIn invites.
+    findDashboardAssignmentsByUserId :: Id Common.Person -> m [IJ.JourneyAssignment],
     findStatsHistoryByPersonId ::
       Id Common.Person ->
       UTCTime ->
@@ -68,6 +72,18 @@ data ServiceHandle m = ServiceHandle
           Text ->
           m ()
         ),
+    -- | Provider dashboard: diagnose / catch-up streak-end or periodDays-slice reward.
+    inspectOrTriggerStreakEnd ::
+      Maybe
+        ( Id Common.Person ->
+          Id Common.Merchant ->
+          Id Common.MerchantOperatingCity ->
+          DIJ.IncentiveJourney ->
+          DCJM.CohortJourneyMapping ->
+          Text -> -- periodKey
+          Bool -> -- trigger
+          m IJ.StreakEndInspectResult
+        ),
     waiveRiderMilestone ::
       Maybe
         ( Id Common.Person ->
@@ -82,6 +98,7 @@ data ServiceHandle m = ServiceHandle
     -- | Provider only: copy the uploaded CSV temp file to the object key before the job is scheduled.
     putBulkAssignCsv :: Maybe (Text -> FilePath -> m ()),
     -- | Provider only: schedule BulkUserCohortMappingUpload job after domain run row is written.
+    -- operationType: "Assign" | "Unassign" (job CSV schema + UCM action).
     scheduleBulkUpload ::
       Maybe
         ( Id Common.Merchant ->
@@ -91,11 +108,17 @@ data ServiceHandle m = ServiceHandle
           Int -> -- batchSize
           Int -> -- rescheduleDelaySeconds
           Text -> -- runId
+          Text -> -- operationType
           m ()
         ),
     -- | Special location id -> display name for UI (provider).
     findSpecialLocationNameById :: Maybe (Text -> m (Maybe Text)),
-    loadJourneyMilestones :: Id DIJ.IncentiveJourney -> m [DIJM.IncentiveJourneyMilestone]
+    loadJourneyMilestones :: Id DIJ.IncentiveJourney -> m [DIJM.IncentiveJourneyMilestone],
+    -- | Driver-app: sync IJCampaign person tag (+ AA reconcile). Rider leaves Nothing.
+    -- Nothing payload clears all IJCampaign tags.
+    syncCampaignMembership :: Maybe (Id Common.Person -> Maybe CampaignSync.CampaignHotPathSync -> m ()),
+    -- | Driver-app: remove one CJM from IJCampaign tag (+ AA reconcile). Rider leaves Nothing.
+    clearCampaignMembership :: Maybe (Id Common.Person -> Id DCJM.CohortJourneyMapping -> m ())
   }
 
 defaultBatchSize :: Int

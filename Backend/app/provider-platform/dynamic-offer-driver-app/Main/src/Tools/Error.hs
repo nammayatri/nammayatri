@@ -1465,28 +1465,6 @@ instance IsHTTPError OAuthError where
 
 instance IsAPIError OAuthError
 
------------------- CAC ---------------------
--- This is for temporary implementation of the CAC auth API. This will be depcricated once we have SSO for CAC.
-data CacAuthError = CacAuthError | CacInvalidToken
-  deriving (Eq, Show, IsBecknAPIError)
-
-instanceExceptionWithParent 'HTTPException ''CacAuthError
-
-instance IsBaseError CacAuthError where
-  toMessage = \case
-    CacAuthError -> Just "Auth Token Missing !!!!!!!!"
-    CacInvalidToken -> Just "Invalid Auth Token !!!!!!!!"
-
-instance IsHTTPError CacAuthError where
-  toErrorCode = \case
-    CacAuthError -> "CAC_AUTH_ERROR"
-    CacInvalidToken -> "CAC_INVALID_TOKEN"
-  toHttpCode = \case
-    CacAuthError -> E401
-    CacInvalidToken -> E401
-
-instance IsAPIError CacAuthError
-
 data DriverOnboardingError
   = ImageValidationExceedLimit Text
   | ImageValidationFailed
@@ -2630,6 +2608,26 @@ instance IsHTTPError ManualTollChargeError where
     TollChargeApprovalRequestFailed -> E500
 
 instance IsAPIError ManualTollChargeError
+
+data CollectPaymentError
+  = -- | A shared-route run: each passenger pays their own fixed ticket fare, there is no single fare to collect.
+    CollectPaymentNotApplicableForSharedRoute
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''CollectPaymentError
+
+instance IsBaseError CollectPaymentError where
+  toMessage = \case
+    CollectPaymentNotApplicableForSharedRoute -> Just "Payment can not be collected for a shared-route run: each passenger pays their own ticket fare."
+
+instance IsHTTPError CollectPaymentError where
+  toErrorCode = \case
+    CollectPaymentNotApplicableForSharedRoute -> "COLLECT_PAYMENT_NOT_APPLICABLE_FOR_SHARED_ROUTE"
+
+  toHttpCode = \case
+    CollectPaymentNotApplicableForSharedRoute -> E400
+
+instance IsAPIError CollectPaymentError
 
 data RideFeedbackError
   = RideFeedbackConfigNotFound Text

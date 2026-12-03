@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE DuplicateRecordFields #-}
 
 module SharedLogic.NySubscription where
 
@@ -87,7 +86,8 @@ triggerSubscriptionSearch subscription = do
             numberOfLuggages = Nothing,
             doMultimodalSearch = Just False,
             shouldCacheRoute = Nothing,
-            city = Nothing
+            city = Nothing,
+            rescheduledFromBookingId = Nothing
           }
   merchantId <- subscription.merchantId & fromMaybeM (InternalError $ "no merchant id for subscription id :" <> subscription.id.getId)
   searchResp <-

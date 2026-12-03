@@ -12,8 +12,6 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE RecordWildCards #-}
 
 module SharedLogic.FareCalculator
   ( fareSum,
@@ -52,6 +50,8 @@ module SharedLogic.FareCalculator
     entryFeeForGateId,
     parseCodeValue,
     ParsedCodeValue (..),
+    applyRideTaxWith,
+    rideTaxRate,
   )
 where
 
@@ -151,7 +151,7 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       mbCustomerCancellationDues = mkBreakupItem customerCancellationDuesCaption . mkPrice . subtract (fromMaybe 0 fareParams.cancellationDuesTax) <$> fareParams.customerCancellationDues
 
       gateFeeTotal = customerGateFeeItemsSum fareParams
-      airportEntryFeeCaption = show Enums.AIRPORT_ENTRY_FEE
+      airportEntryFeeCaption = show Enums.AIRPORT_PARKING_CHARGE
       airportEntryFeeAmount = fromMaybe 0 fareParams.airportEntryFee + (if isValueAddNP then 0 else gateFeeTotal)
       mbAirportEntryFeeItem = if airportEntryFeeAmount /= 0 then Just (mkBreakupItem airportEntryFeeCaption (mkPrice airportEntryFeeAmount)) else Nothing
 
@@ -1185,7 +1185,10 @@ calculateFareParameters params = do
       pure $ applyPaymentChargeGrossUp prms.paymentChargeDetails prms.buyerOfferDiscount (applyRideTax transporterConfig prms.farePolicy fareWithAirport)
 
 applyRideTax :: DTC.TransporterConfig -> FullFarePolicy -> FareParameters -> FareParameters
-applyRideTax transporterConfig fp fareParams =
+applyRideTax transporterConfig fp = applyRideTaxWith transporterConfig fp.rideTaxConfig
+
+applyRideTaxWith :: DTC.TransporterConfig -> Maybe Tax.TaxConfig -> FareParameters -> FareParameters
+applyRideTaxWith transporterConfig policyRideTaxConfig fareParams =
   fareParams
     { govtCharges = (.total) <$> rideTax,
       rideTaxCgst = rideTax >>= (.cgst),
@@ -1197,11 +1200,17 @@ applyRideTax transporterConfig fp fareParams =
     (_, _, platformFee) = countFullFareOfParamsDetails fareParams.fareParametersDetails
     cardCharges = fromMaybe 0 (fareParams.cardCharge >>= (.onFare)) + fromMaybe 0 (fareParams.cardCharge >>= (.fixed))
     taxableRideFare = max 0 (customerCancellationFareBasis fareParams (fareSum fareParams Nothing) - platformFee - cardCharges)
-    rideTax = Tax.taxOn taxRegime (rideTaxConfigFor transporterConfig fp) (Tax.Exclusive taxableRideFare)
+    rideTax = Tax.taxOn taxRegime (rideTaxConfigWith transporterConfig policyRideTaxConfig) (Tax.Exclusive taxableRideFare)
 
 rideTaxConfigFor :: DTC.TransporterConfig -> FullFarePolicy -> Maybe Tax.TaxConfig
-rideTaxConfigFor transporterConfig fp =
-  fp.rideTaxConfig <|> (if fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime == Tax.GST then gstTaxConfig transporterConfig.taxConfig.rideGst else Nothing)
+rideTaxConfigFor transporterConfig fp = rideTaxConfigWith transporterConfig fp.rideTaxConfig
+
+rideTaxConfigWith :: DTC.TransporterConfig -> Maybe Tax.TaxConfig -> Maybe Tax.TaxConfig
+rideTaxConfigWith transporterConfig policyRideTaxConfig =
+  policyRideTaxConfig <|> (if fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime == Tax.GST then gstTaxConfig transporterConfig.taxConfig.rideGst else Nothing)
+
+rideTaxRate :: DTC.TransporterConfig -> Maybe Tax.TaxConfig -> HighPrecMoney
+rideTaxRate transporterConfig = Tax.taxRateOf . rideTaxConfigWith transporterConfig
 
 gstTaxConfig :: DTC.GstBreakup -> Maybe Tax.TaxConfig
 gstTaxConfig gst = if totalPct > 0 then Just Tax.TaxConfig {tax = totalPct, cgst = asPct gst.cgstPercentage, sgst = asPct gst.sgstPercentage, igst = asPct gst.igstPercentage} else Nothing
@@ -1408,7 +1417,9 @@ buildComponentMap FareParameters {..} =
             (GovtChargesComponent, maybeZero govtCharges),
             (PaymentChargePaidByCustomerComponent, maybeZero paymentProcessingFee + maybeZero paymentProcessingFeeTax),
             (PersonalDiscountComponent, if shouldApplyPersonalDiscount then negate (maybeZero personalDiscount) else 0),
-            (BusinessDiscountComponent, if shouldApplyBusinessDiscount then negate (maybeZero businessDiscount) else 0)
+            (BusinessDiscountComponent, if shouldApplyBusinessDiscount then negate (maybeZero businessDiscount) else 0),
+            (AirportEntryFeeComponent, maybeZero airportEntryFee),
+            (AirportEntryFeeTaxComponent, maybeZero airportEntryFeeTax)
           ]
    in Map.union baseMap (detailComponentMap fareParametersDetails)
 

@@ -28,7 +28,6 @@
   All writes go through the same 'upsertReconEntries' path the chunk
   runner uses, so identity and 'firstSeenAt' survive the re-check.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module Lib.Finance.Reconciliation.Sweep
   ( SweepOutcome (..),
@@ -89,6 +88,9 @@ runSweep ::
   Recipe m ->
   MerchantScope ->
   m SweepOutcome
+runSweep recipe _
+  -- A per-day entry is that day's snapshot; re-checking it would overwrite it with today's state.
+  | recipe.entryKeying == PerSourcePerDay = pure $ SweepOutcome 0 0 0 0
 runSweep recipe scope = do
   let lockKey = sweepLockKey recipe.spec scope
       lockTtlSeconds = 1800 :: Int

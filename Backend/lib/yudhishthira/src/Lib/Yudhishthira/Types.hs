@@ -52,6 +52,7 @@ module Lib.Yudhishthira.Types
     BehaviourDomainStatus (..),
     BehaviourStatusRes (..),
     isBehaviourDomain,
+    isSensitiveLogicDomain,
     ConfigPilotVerifyReq (..),
     ConfigPilotRolloutObject (..),
     ConfigPilotRolloutReq,
@@ -415,7 +416,7 @@ instance Enumerable LogicDomain where
       ++ (UI_DRIVER <$> [minBound .. maxBound] <*> [minBound .. maxBound])
       ++ (UI_RIDER <$> [minBound .. maxBound] <*> [minBound .. maxBound])
       ++ [INVOICE_TEMPLATE InvoiceTypeGeneric]
-      ++ map (INVOICE_TEMPLATE . InvoiceTypeSpecific) [SubscriptionPurchase, Ride, RideCancellation, Commission, AggregatedCommission]
+      ++ map (INVOICE_TEMPLATE . InvoiceTypeSpecific) [SubscriptionPurchase, SubscriptionFee, Ride, RideCancellation, Commission, AggregatedCommission]
 
 instance Enumerable ConfigType where
   allValues = [minBound .. maxBound]
@@ -437,6 +438,15 @@ isBehaviourDomain = \case
   QUOTE_RESPONSE_BEHAVIOR -> True
   AUTO_ACCEPT_CANCELLATION_BEHAVIOR -> True
   RATING_BEHAVIOR -> True
+  _ -> False
+
+-- | isSensitiveConfigType lifted to LogicDomain, for the config read APIs that
+-- take a domain instead of a bare ConfigType.
+isSensitiveLogicDomain :: LogicDomain -> Bool
+isSensitiveLogicDomain = \case
+  RIDER_CONFIG configType -> isSensitiveConfigType configType
+  DRIVER_CONFIG configType -> isSensitiveConfigType configType
+  RIDER_CONFIG_OVERRIDES configType -> isSensitiveConfigType configType
   _ -> False
 
 isRiderOnlyConfigType :: ConfigType -> Bool
@@ -530,7 +540,7 @@ generateLogicDomainShowInstances =
     configTypes = [minBound .. maxBound]
     a' = [minBound .. maxBound]
     b' = [minBound .. maxBound]
-    invoiceTypes = [SubscriptionPurchase, Ride, RideCancellation, Commission, AggregatedCommission]
+    invoiceTypes = [SubscriptionPurchase, SubscriptionFee, Ride, RideCancellation, Commission, AggregatedCommission]
 
 instance ToParamSchema LogicDomain where
   toParamSchema _ =

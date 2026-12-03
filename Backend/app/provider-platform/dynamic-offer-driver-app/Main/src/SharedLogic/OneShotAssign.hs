@@ -77,6 +77,7 @@ import Tools.Error
 import Tools.Event
 import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
+import Tools.Utils (generateTwillioCallerIdentity)
 
 data OneShotAssignReq = OneShotAssignReq
   { merchant :: DM.Merchant,
@@ -116,6 +117,7 @@ oneShotAssign OneShotAssignReq {..} = do
               displayBookingId = Nothing,
               discountAmount = offerDiscountForEstimate driverQuote.estimateId.getId searchTry.estimateOfferDiscounts,
               paymentChargeDetails = searchTry.paymentChargeDetails,
+              paymentStatus = Nothing, -- no init on this path; NOT_PAID until confirm / update says otherwise
               initialStatus = DRB.TRIP_ASSIGNED,
               riderId = searchReq.riderId,
               riderName = searchReq.riderName
@@ -240,7 +242,8 @@ buildOneShotAssignPayload prefetch booking ride driver vehicle driverQuote = do
               registeredAt = Just driver.createdAt,
               image = rideAssignedReq.image,
               isDriverBirthDay = rideAssignedReq.isDriverBirthDay,
-              accountId = Nothing -- online payment is out of one-shot scope (phase 1 is cash/postpaid)
+              accountId = Nothing, -- online payment is out of one-shot scope (phase 1 is cash/postpaid)
+              callIdentity = generateTwillioCallerIdentity driver.id <$ booking.riderCallIdentity
             },
         vehicleDetails =
           CallBAPInternal.OneShotVehicleDetails
@@ -278,7 +281,7 @@ buildAssignedDriverRideRes :: DPerson.Person -> DDI.DriverInformation -> Transpo
 buildAssignedDriverRideRes driver driverInfo transporterConfig booking ride rideDetails = do
   let driverLanguage = fromMaybe KET.ENGLISH driver.language
   driverNumber <- RD.getDriverNumber rideDetails
-  mbExophone <- listToMaybe <$> getConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing, exophoneType = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.primaryExophone))
+  mbExophone <- listToMaybe <$> getConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing, exophoneType = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
   bapMetadata <- CQSM.findBySubscriberIdAndDomain (Id booking.bapId) BecknDomain.MOBILITY
   callingOption <- DRideUI.effectiveCallingOption transporterConfig
   resolvedCalling <- DRideUI.resolveCallingNumber booking ride callingOption (RideCommon.mkExoPhone mbExophone booking)

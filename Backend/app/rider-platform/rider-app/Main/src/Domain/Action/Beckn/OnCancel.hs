@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 
 module Domain.Action.Beckn.OnCancel
   ( onCancel,
@@ -66,6 +65,7 @@ data OnCancelReq = BookingCancelledReq
     -- BPP consequence-matrix handoff (on_cancel order tags); Nothing on old BPPs
     collectionMode :: Maybe Text,
     customerCancellationNotificationKey :: Maybe Text,
+    cancellationFaultParty :: Maybe Text,
     cancellationSettlement :: Settlement.SettlementTags
   }
 
@@ -81,6 +81,7 @@ data ValidatedOnCancelReq = ValidatedBookingCancelledReq
     fareBreakups :: [Common.DFareBreakup],
     collectionMode :: Maybe Text,
     customerCancellationNotificationKey :: Maybe Text,
+    cancellationFaultParty :: Maybe Text,
     cancellationSettlement :: Settlement.SettlementTags
   }
 
@@ -93,12 +94,14 @@ onCancel ValidatedBookingCancelledReq {..} = do
         if isJust booking.supersededByBookingId
           then SBCR.ByAllocator
           else castCancellatonSource cancellationSource_
+      -- A superseded booking is cast to ByAllocator above, so its old ride's verdict never blames the rider.
+      mbFaultParty :: Maybe SBCR.FaultParty = guard (castedCancellationSource == SBCR.ByDriver) *> cancellationFaultParty >>= readMaybe . T.unpack
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
   let immediateCharge = isJust cancellationFee && resolveImmediateCapture riderConfig collectionMode castedCancellationSource
   whenJust booking.bookingDepositAmount $ \_ ->
     void . withTryCatch "onCancel:reconcileDeposit" $ DPaymentAction.reconcileDepositPayment True booking
   abandonedPayScreen <- BookingDeposit.isUnpaidDepositAbandon booking castedCancellationSource
-  Common.cancellationTransaction booking mbRide castedCancellationSource cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge (resolveBapCollectsFee riderConfig collectionMode) cancellationSettlement
+  Common.cancellationTransaction booking mbRide castedCancellationSource mbFaultParty cancellationReasonCode cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge (resolveBapCollectsFee riderConfig collectionMode) cancellationSettlement
   -- rider push for the cancellation consequence, keyed by the matrix row's notification key
   unless abandonedPayScreen $
     whenJust customerCancellationNotificationKey $ \pnKey ->

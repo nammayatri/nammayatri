@@ -15,6 +15,7 @@
 module Domain.Action.Beckn.FRFS.OnUpdate where
 
 import qualified BecknV2.FRFS.Enums as Spec
+import qualified Domain.Types.Beckn.FRFS.OnCancel as DOnCancel
 import qualified Domain.Types.FRFSTicketBooking as Booking
 import qualified Domain.Types.FRFSTicketBooking as FTBooking
 import Domain.Types.Merchant as Merchant
@@ -39,7 +40,8 @@ data DOnUpdate = DOnUpdate
     orderStatus :: Spec.OrderStatus,
     refundAmount :: Maybe HighPrecMoney,
     baseFare :: HighPrecMoney,
-    cancellationCharges :: Maybe HighPrecMoney
+    cancellationCharges :: Maybe HighPrecMoney,
+    isRefundAck :: Bool
   }
 
 validateRequest :: DOnUpdate -> Flow (Merchant, FTBooking.FRFSTicketBooking)
@@ -56,8 +58,9 @@ onUpdate merchant booking' dOnUpdate = do
   let refundAmount = fromMaybe dOnUpdate.baseFare dOnUpdate.refundAmount
   let cancellationCharges = fromMaybe 0 dOnUpdate.cancellationCharges
   case dOnUpdate.orderStatus of
+    _ | dOnUpdate.isRefundAck -> logInfo $ "FRFS on_update refund acknowledgement received for booking " <> booking.id.getId
     Spec.CANCELLED -> do
-      (mRiderNumber, mRiderMobileCountryCode, fareParameters) <- FRFSCancel.handleCancelledStatus merchant booking refundAmount cancellationCharges dOnUpdate.messageId False
-      FRFSCancel.handleCancelledSideEffects booking mRiderNumber mRiderMobileCountryCode fareParameters
+      (mRiderNumber, mRiderMobileCountryCode, mRiderLanguage, fareParameters) <- FRFSCancel.handleCancelledStatus merchant booking refundAmount cancellationCharges dOnUpdate.messageId DOnCancel.RiderOrSystemCancel
+      FRFSCancel.handleCancelledSideEffects booking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters
       FRFSCancelJourney.cancelJourney booking
     _ -> throwError $ InvalidRequest "Unexpected orderStatus received"

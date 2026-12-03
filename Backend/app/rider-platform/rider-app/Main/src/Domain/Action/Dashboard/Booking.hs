@@ -97,6 +97,7 @@ mkBookingCancellationReason merchantId reasonCode mbRideId distanceUnit bookingI
         reasonStage = Nothing,
         additionalInfo = Nothing,
         driverCancellationLocation = Nothing,
+        faultParty = Nothing,
         driverDistToPickup = Nothing,
         distanceUnit,
         riderId = Just riderId,

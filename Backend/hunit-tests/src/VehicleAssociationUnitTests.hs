@@ -1,6 +1,3 @@
-{-# LANGUAGE DuplicateRecordFields #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module VehicleAssociationUnitTests where
 
 -- Import the REAL functions from the codebase

@@ -15,6 +15,9 @@
 module Domain.Action.UI.Ride.CancelRide.Internal
   ( cancelRideImpl,
     cancelRideTransaction,
+    releaseDriverFromRide,
+    prepareRescheduledBooking,
+    retireRescheduledBooking,
     createCancellationLedgerEntries,
     settleCancellationLedger,
     markCancellationLedgerDue,
@@ -49,8 +52,10 @@ import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.VehicleVariant as Veh
+import qualified Environment
 import EulerHS.Prelude hiding (whenJust)
 import Kernel.External.Maps
 import Kernel.External.Types (ServiceFlow)
@@ -67,20 +72,23 @@ import Kernel.Types.Id
 import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import Lib.Finance (AccountRole (..), EntryStatus (..), FinanceCtx, FinanceM, InvoiceConfig (..), InvoiceLineItem (..), ItemType (..), LineItemDescription (..), getEntriesByReference, includeEntryIds, invoice, settleEntry, transferPending, updateEntryStatus, voidEntry, withOwnerLock)
+import Lib.Finance (AccountRole (..), EntryStatus (..), FinanceCtx (supplierId), FinanceM, InvoiceConfig (..), InvoiceLineItem (..), ItemType (..), LineItemDescription (..), getEntriesByReference, includeEntryIds, invoice, settleEntry, transferPending, updateEntryStatus, voidEntry, withOwnerLock)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
 import qualified Lib.Finance.Invoice.Service as InvoiceSvc
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import qualified "location-updates" Lib.LocationUpdates as LocUpd
 import Lib.Scheduler (SchedulerType)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.SessionizerMetrics.Types.Event
+import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.Allocator (AllocatorJobType (..), GenerateInvoicePdfJobData (..))
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.BehaviourManagement.PickupStallState as PickupStallState
+import qualified SharedLogic.Booking as SBooking
 import qualified SharedLogic.CallBAP as BP
 import SharedLogic.CallBAPInternal
 import SharedLogic.Cancel
@@ -105,6 +113,7 @@ import SharedLogic.RuleBasedTierUpgrade
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
@@ -121,6 +130,7 @@ import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRideDetails
+import qualified Storage.Queries.SearchRequest as QSR
 import qualified Storage.Queries.Vehicle as QVeh
 import Tools.Error
 import Tools.Event
@@ -170,10 +180,12 @@ cancelRideImpl ::
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
     HasField "blackListedJobs" r [Text],
     HasField "enableLtsPoolDataForPooling" r Bool,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Redis.HedisLTSFlowEnv r,
     ClickhouseFlow m r,
     Finance.HasActorInfo m r,
     BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
     CoreMetrics m,
     HasField "driverQuoteExpirationSeconds" r NominalDiffTime,
     HasFlowEnv m r '["version" ::: DeploymentVersion],
@@ -228,6 +240,8 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
             -- Matrix-row-driven consequences (SharedLogic.CancellationOrchestrator):
             -- blacklist, driver overlay, coin event, driver money, rate counting — then
             -- the customer-side charge (dues + counters + ledger entries).
+            -- Campaign dxCancel/dafCancel bumps live in applyImmediateConsequences
+            -- (cancellation behaviour framework) — do not re-publish here.
             applyImmediateConsequences consequenceCtx doCancellationRateBasedBlocking
             chargesOutcome <- applyTerminalConsequences consequenceCtx (\base feeTax mbCreditDebit -> createCancellationLedgerEntries booking ride base feeTax transporterConfig mbCreditDebit)
             logTagInfo ("rideId-" <> getId rideId) ("Cancellation reason " <> show bookingCReason.source)
@@ -264,6 +278,106 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
     buildCancelRideTransactionKey rideId' = "CancelRideTransaction:RID:-" <> rideId'.getId
     isValidRide ride = ride.status `elem` [DRide.NEW, DRide.UPCOMING]
 
+-- | Rider reschedule, BPP side. The search for the new time carries the booking it replaces
+-- ('DSR.rescheduledFromBookingId', set only after Search checked it is the same BAP's, merchant's and
+-- city's). The old booking is replaced, not cancelled: nothing about a cancellation is recorded and no
+-- cancel is sent to the BAP (which retires its own copy on its on_confirm). It happens in two steps so
+-- that a failed on_confirm leaves the old booking and its driver untouched:
+--
+--   * at confirm, before dispatch ('prepareRescheduledBooking'): the old booking is checked and its
+--     driver becomes a dedicated driver of the new search; nothing is released yet
+--   * once the BAP has acked on_confirm ('retireRescheduledBooking'): the driver is freed and the old
+--     booking retired
+--
+-- The first dispatch of a rescheduled search waits a little longer (SearchTry) so the driver is free
+-- by the time it runs.
+
+-- | The old booking, if it can still be replaced, and its active ride; throws otherwise.
+findReplaceableBooking :: Text -> Environment.Flow (SRB.Booking, Maybe DRide.Ride)
+findReplaceableBooking oldBookingIdText = do
+  oldBooking <- QRB.findById (Id oldBookingIdText) >>= fromMaybeM (BookingDoesNotExist oldBookingIdText)
+  unless (oldBooking.status `elem` [SRB.NEW, SRB.TRIP_ASSIGNED] && oldBooking.isScheduled) $
+    throwError $ InvalidRequest ("The booking being rescheduled is no longer active: " <> oldBookingIdText)
+  mbRide <- QRide.findActiveByRBId oldBooking.id
+  whenJust mbRide $ \ride ->
+    unless (ride.status `elem` [DRide.NEW, DRide.UPCOMING]) $
+      throwError $ InvalidRequest ("The ride being rescheduled has already started: " <> ride.id.getId)
+  pure (oldBooking, mbRide)
+
+-- | At confirm: throws, failing the confirm, when the old booking can no longer be replaced (it then
+-- stays as it was). Otherwise its driver, if any, becomes a dedicated driver of the new search, so the
+-- pool offers them the new ride first while they are free (through all its usual checks). Returns the
+-- search as dispatch should use it.
+prepareRescheduledBooking :: DSR.SearchRequest -> Environment.Flow DSR.SearchRequest
+prepareRescheduledBooking searchReq =
+  case searchReq.rescheduledFromBookingId of
+    Nothing -> pure searchReq
+    Just oldBookingIdText -> do
+      (_, mbRide) <- findReplaceableBooking oldBookingIdText
+      case mbRide of
+        Nothing -> pure searchReq
+        Just ride -> do
+          let dedicatedDriverTag = LYT.TagNameValue ("DedicatedDriversAnyDistance#" <> ride.driverId.getId)
+              customerNammaTags = Just (fromMaybe [] searchReq.customerNammaTags <> [dedicatedDriverTag])
+          QSR.updateCustomerNammaTags customerNammaTags searchReq.id
+          pure searchReq {DSR.customerNammaTags = customerNammaTags}
+
+-- | After the BAP has acked on_confirm for the new booking:
+--
+--   * the old ride, if any, is CANCELLED and the driver freed ('releaseDriverFromRide');
+--     no reason row, no penalty, no reallocation
+--   * the old booking ends RESCHEDULED and leaves the scheduled-rides board
+--   * the driver gets the usual ride-cancelled push
+retireRescheduledBooking :: DMerc.Merchant -> Text -> Environment.Flow ()
+retireRescheduledBooking merchant oldBookingIdText = do
+  (oldBooking, mbRide) <- findReplaceableBooking oldBookingIdText
+  whenJust mbRide $ \ride -> do
+    transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = oldBooking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound oldBooking.merchantOperatingCityId.getId)
+    releaseDriverFromRide oldBooking ride merchant DRide.Allocator transporterConfig
+    LocUpd.resetPickupLegState ride.driverId
+  QRB.updateStatus oldBooking.id SRB.RESCHEDULED
+  SBooking.removeBookingFromRedis oldBooking
+  logInfo $ "Reschedule: booking " <> oldBooking.id.getId <> " retired"
+  whenJust mbRide $ \ride ->
+    fork "reschedule: notify previous driver" $ do
+      driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+      Notify.notifyOnCancel oldBooking.merchantOperatingCityId ride.id oldBooking driver SBCR.ByUser
+
+-- | Ends the driver's part in a ride that will not happen: lien released, go-home and on-ride
+-- flags cleared, his next scheduled hold recomputed, location tracking told, and the ride
+-- CANCELLED. Records nothing about a cancellation (no reason, no counters), so a booking that is
+-- replaced rather than cancelled can use it too.
+releaseDriverFromRide ::
+  ( EsqDBFlow m r,
+    CacheFlow m r,
+    Esq.EsqDBReplicaFlow m r,
+    LT.HasLocationService m r,
+    HasShortDurationRetryCfg r c,
+    EncFlow m r,
+    Redis.HedisLTSFlowEnv r,
+    Metrics.HasBPPMetrics m r,
+    Finance.HasActorInfo m r
+  ) =>
+  SRB.Booking ->
+  DRide.Ride ->
+  DMerc.Merchant ->
+  DRide.RideEndedBy ->
+  DTC.TransporterConfig ->
+  m ()
+releaseDriverFromRide booking ride merchant rideEndedBy transporterConfig = do
+  let driverId = cast ride.driverId
+  -- releaseLien gates itself on prepaid-or-wallet being enabled.
+  releaseLien booking ride
+  void $ CQDGR.setDriverGoHomeIsOnRideStatus ride.driverId booking.merchantOperatingCityId False
+  updateOnRideStatusWithAdvancedRideCheck driverId (Just ride)
+  when booking.isScheduled $
+    -- recompute the gate under the per-driver hold lock to avoid racing an accept/release
+    CS.withDriverScheduledHoldLock driverId $ do
+      mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig driverId booking.id
+      QDI.updateLatestScheduledBookingAndPickup (fst <$> mbNextHold) (snd <$> mbNextHold) driverId
+  void $ LF.rideDetails ride.id DRide.CANCELLED merchant.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = Nothing}))
+  void $ QRide.updateStatusAndRideEndedBy ride.id DRide.CANCELLED rideEndedBy
+
 cancelRideTransaction ::
   ( EsqDBFlow m r,
     CacheFlow m r,
@@ -285,17 +399,7 @@ cancelRideTransaction ::
   m ()
 cancelRideTransaction booking ride bookingCReason merchant rideEndedBy transporterConfig _driver = do
   let driverId = cast ride.driverId
-  -- releaseLien gates itself on prepaid-or-wallet being enabled.
-  releaseLien booking ride
-  void $ CQDGR.setDriverGoHomeIsOnRideStatus ride.driverId booking.merchantOperatingCityId False
-  updateOnRideStatusWithAdvancedRideCheck driverId (Just ride)
-  when booking.isScheduled $
-    -- recompute the gate under the per-driver hold lock to avoid racing an accept/release
-    CS.withDriverScheduledHoldLock driverId $ do
-      mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig driverId booking.id
-      QDI.updateLatestScheduledBookingAndPickup (fst <$> mbNextHold) (snd <$> mbNextHold) driverId
-  void $ LF.rideDetails ride.id DRide.CANCELLED merchant.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = Nothing}))
-  void $ QRide.updateStatusAndRideEndedBy ride.id DRide.CANCELLED rideEndedBy
+  releaseDriverFromRide booking ride merchant rideEndedBy transporterConfig
   QBCR.upsert bookingCReason
   -- Only a ride that started was ever counted; `ride` here is the pre-update snapshot,
   -- so its status still reflects whether the trip was in progress.
@@ -321,8 +425,9 @@ createCancellationLedgerEntries ::
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r,
-    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
-    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    PostActionsEnv r,
+    IJBeamFlow.BeamFlow m r,
+    CoreMetrics m,
     HasField "maxShards" r Int,
     HasField "schedulerSetName" r Text,
     HasField "schedulerType" r SchedulerType,
@@ -341,7 +446,7 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
       taxOnCancellation = Tax.taxTotal cancellationFeeTax
   case riderId of
     Nothing -> logError "createCancellationLedgerEntries: riderId not present in booking"
-    Just rid -> do
+    Just _ -> do
       let driverOrFleetPersonId = fromMaybe ride.driverId ride.fleetOwnerId
       -- One wallet's postings must not interleave (balance update is read-modify-write).
       withOwnerLock driverOrFleetPersonId.getId $ do
@@ -408,7 +513,7 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
                 Just paymentMethod -> case paymentMethod.paymentInstrument of
                   DMPM.Cash -> pure False
                   _ -> pure True
-        ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig True Nothing
+        ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig isOnline Nothing
         rideGstBreakdown <-
           computeGstBreakdownForRideOwner
             rideGst
@@ -423,7 +528,6 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
             customerBearsPayment = mbPaymentBearer == Just PAYMENT_CUSTOMER
             paymentChargeAmt = fromMaybe 0 (mbDues >>= (.paymentCharge))
             paymentChargeVatAmt = Tax.taxTotal (mbDues >>= (.paymentChargeTaxBreakup))
-            driverIssuedToType = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER
             mkLine gId ty desc descType amt = InvoiceLineItem {description = desc, descriptionType = Just descType, quantity = 1, unitPrice = amt, lineTotal = amt, isExternalCharge = False, groupId = gId, itemType = Just ty}
             mkPair desc descType ty amt = if amt > 0 then Just (mkLine (Just "g-payment") ty desc descType amt) else Nothing
             cancellationLines =
@@ -437,13 +541,14 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
                   if customerBearsPayment then mkPair "Payment Charge" PaymentCharge Fare paymentChargeAmt else Nothing,
                   if customerBearsPayment then mkPair "Payment Charge VAT" PaymentChargeTax Tax paymentChargeVatAmt else Nothing
                 ]
-            cancellationInvoiceConfig issuedToType issuedToId issuedToName issuedToAddress =
+            cancellationInvoiceConfig =
               InvoiceConfig
                 { invoiceType = RideCancellation,
-                  issuedToType = issuedToType,
-                  issuedToId = issuedToId,
-                  issuedToName = issuedToName,
-                  issuedToAddress = issuedToAddress,
+                  issuedToType = CUSTOMER,
+                  issuedToId = maybe "" (.getId) booking.riderId,
+                  issuedToName = booking.riderName,
+                  issuedToAddress = booking.fromLocation.address.fullAddress,
+                  issuedById = ctx.supplierId,
                   gstBreakdown = rideGstBreakdown,
                   lineItems = cancellationLines,
                   referenceId = Just booking.id.getId,
@@ -465,7 +570,7 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
             whenJust mbTdsAmount $ \tdsAmount ->
               void $ transferPending OwnerLiability GovtDirect tdsAmount walletReferenceTDSDeductionCancellation
             cancellationChargeTransfers booking (mbPendingDues >>= (.cancellationCommission)) (mbPendingDues >>= (.cancellationCommissionTaxBreakup)) mbPendingDues
-          invoice (cancellationInvoiceConfig CUSTOMER rid.getId booking.riderName booking.fromLocation.address.fullAddress)
+          invoice cancellationInvoiceConfig
         case result of
           Left err -> logInfo $ "Failed to create cancellation ledger entries: " <> show err
           Right (mbInvoiceId, _) ->
@@ -483,11 +588,6 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
               when (fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoicePdfS3Storage))) $
                 createJobIn @_ @'GenerateInvoicePdf (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
                   GenerateInvoicePdfJobData {invoiceId = invId.getId}
-        when (baseCancellation + taxOnCancellation > 0 && maybe True (fromMaybe True . (.enableDriverInvoice)) transporterConfig.invoiceConfig) $ do
-          driverInvoiceResult <- runFinance ctx $ invoice (cancellationInvoiceConfig driverIssuedToType driverOrFleetPersonId.getId (Just driver.firstName) Nothing)
-          case driverInvoiceResult of
-            Left err -> logError $ "Failed to create driver cancellation invoice: " <> show err
-            Right (mbDriverInvoiceId, _) -> whenJust mbDriverInvoiceId $ QFInvoice.updatePlaceOfSupply (gstPlaceOfSupply booking.fromLocation) Nothing Nothing
         logInfo $ "Created customer cancellation ledger entries for bookingId: " <> booking.id.getId <> " base=" <> show baseCancellation <> " gst=" <> show taxOnCancellation <> " tds=" <> show mbTdsAmount
         whenJust mbRideCreditDebit $ \creditDebit ->
           SubscriptionConsumption.consumeCancellationRideCredit booking ride creditDebit transporterConfig
@@ -505,7 +605,8 @@ buildCancellationFinanceCtx booking ride transporterConfig = do
   driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
   mbPanCard <- QPanCard.findByDriverId ride.driverId
   mbDriverInfo <- QDI.findById (cast ride.driverId)
-  buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig True Nothing
+  isOnline <- (fromMaybe False transporterConfig.driverWalletConfig.forceOnlineLedger ||) <$> resolveIsOnlineFromBooking booking
+  buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig isOnline Nothing
 
 cancellationLedgerRefs :: [Text]
 cancellationLedgerRefs =
@@ -575,7 +676,10 @@ settleCancellationLedger ::
     Finance.HasActorInfo m r,
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r,
-    PostActionsEnv r
+    PostActionsEnv r,
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
+    CoreMetrics m
   ) =>
   SRB.Booking ->
   DRide.Ride ->
@@ -604,7 +708,7 @@ settleCancellationLedger booking ride transporterConfig =
       let ccBase = Kernel.Prelude.sum [e.amount | e <- commissionEntries, e.referenceType == walletReferenceCancellationCommission]
           ccVat = Kernel.Prelude.sum [e.amount | e <- commissionEntries, e.referenceType /= walletReferenceCancellationCommission]
       unless (Kernel.Prelude.null commissionEntries && driverPaymentCharge + driverPaymentChargeTax <= 0) $ do
-        driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+        (partyName, partyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
         ctx <- buildCancellationFinanceCtx booking ride transporterConfig
         commissionResult <- runFinance ctx $ do
           includeEntryIds ((.id) <$> commissionEntries)
@@ -613,8 +717,9 @@ settleCancellationLedger booking ride transporterConfig =
               { invoiceType = Commission,
                 issuedToType = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER,
                 issuedToId = maybe ride.driverId.getId (.getId) ride.fleetOwnerId,
-                issuedToName = Just driver.firstName,
-                issuedToAddress = Nothing,
+                issuedToName = partyName,
+                issuedToAddress = partyAddress,
+                issuedById = Nothing,
                 referenceId = Just booking.id.getId,
                 lineItems =
                   catMaybes

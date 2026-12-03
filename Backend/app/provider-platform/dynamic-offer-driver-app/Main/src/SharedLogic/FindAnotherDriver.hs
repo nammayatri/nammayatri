@@ -60,7 +60,12 @@ recordSwap booking ride mbSwapFee =
 -- counts as the rider cancelling the swapped-away ride, at fault. The charge is the usual one for that:
 -- the deposit on a deposit booking, otherwise the fee set in the city's consequence matrix.
 swapCancelVerdict :: CancellationFault.FaultVerdict
-swapCancelVerdict = CancellationFault.FaultVerdict {atFault = CancellationFault.CustomerAtFault, rule = findAnotherDriverReasonCode}
+swapCancelVerdict =
+  CancellationFault.FaultVerdict
+    { atFault = CancellationFault.CustomerAtFault,
+      rule = findAnotherDriverReasonCode,
+      bailableCancel = False
+    }
 
 -- | For a cancel with no driver assigned: the consequences that charge it, when the trip is marked.
 -- The verdict is recorded on the swapped-away ride first, so deciding the consequences takes it
@@ -83,13 +88,13 @@ swapCancelQuote booking mbRide = case mfilter (> 0) booking.bookingDeposit of
     pure $ if marked then Just PriceAPIEntity {amount = deposit, currency = booking.currency} else Nothing
   _ -> pure Nothing
 
-clearSwap :: SRB.Booking -> Flow ()
+clearSwap :: CacheFlow m r => SRB.Booking -> m ()
 clearSwap booking = Redis.del (swapKey booking.transactionId)
 
-swappedRide :: SRB.Booking -> Flow (Maybe DRide.Ride)
+swappedRide :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => SRB.Booking -> m (Maybe DRide.Ride)
 swappedRide booking = swappedRideId booking >>= maybe (pure Nothing) QRide.findById
 
-swappedRideId :: SRB.Booking -> Flow (Maybe (Id DRide.Ride))
+swappedRideId :: CacheFlow m r => SRB.Booking -> m (Maybe (Id DRide.Ride))
 swappedRideId booking = Redis.safeGet (swapKey booking.transactionId)
 
 swapKey :: Text -> Text

@@ -17,7 +17,6 @@ import qualified API.Action.UI.CancellationReasons as CancellationReasons
 import qualified API.Action.UI.CustomerReferral as CustomerReferral
 import qualified API.Action.UI.DeletedPerson as DeletedPerson
 import qualified API.Action.UI.Dispatcher as Dispatcher
-import qualified API.Action.UI.EDCMachine as EDCMachine
 import qualified API.Action.UI.EditLocation as EditLocation
 import qualified API.Action.UI.EstimateBP as EstimateBP
 import qualified API.Action.UI.FRFSTicketService as FRFSTicketService
@@ -49,7 +48,6 @@ import qualified API.Action.UI.RideFeedback as RideFeedback
 import qualified API.Action.UI.RidePayment as RidePayment
 import qualified API.Action.UI.RiderLocation as RiderLocation
 import qualified API.Action.UI.RiderPreferences as RiderPreferences
-import qualified API.Action.UI.SharedCab as SharedCab
 import qualified API.Action.UI.SocialLogin as SocialLogin
 import qualified API.Action.UI.Sos as SosApi
 import qualified API.Action.UI.SupportBot as SupportBot
@@ -75,6 +73,7 @@ import qualified API.UI.ChangeServiceTier as ChangeServiceTier
 import qualified API.UI.Confirm as Confirm
 import qualified API.UI.Disability as Disability
 import qualified API.UI.FeedbackForm as FeedbackForm
+import qualified API.UI.FleetSync as FleetSync
 import qualified API.UI.Frontend as Frontend
 import qualified API.UI.GoogleTranslate as GoogleTranslateProxy
 import qualified API.UI.HotSpot as HotSpot
@@ -174,7 +173,6 @@ type API =
            :<|> FollowRide.API
            :<|> SosApi.API
            :<|> FRFSTicketService.API
-           :<|> Cac.API
            :<|> CustomerReferral.API
            :<|> DeletedPerson.API
            :<|> EditLocation.API
@@ -183,17 +181,18 @@ type API =
            :<|> FavouriteDriver.API
            :<|> BlackListDriver.API
            :<|> PartnerOrgFRFS.API
+           :<|> FleetSync.API
            :<|> TriggerFCM.API
            :<|> MultimodalConfirm.API
            :<|> AssetManifest.API
            :<|> TrackRoute.API
            :<|> BBPS.API
+           :<|> Cac.API
            :<|> RentalsIntercityCache.API
            :<|> Miscellaneous.API
            :<|> NearbyDrivers.API
            :<|> NearbyBuses.API
            :<|> NearestRoad.API
-           :<|> SharedCab.API
            :<|> Places.API
            :<|> CRIS.API
            :<|> SupportBot.API
@@ -212,7 +211,6 @@ type API =
            :<|> Pass.API
            :<|> ParkingBooking.API
            :<|> Dispatcher.API
-           :<|> EDCMachine.API
            :<|> PartnerBookingStatement.API
            :<|> PassDetails.API
            :<|> ChangeServiceTier.API
@@ -319,7 +317,6 @@ handler =
     :<|> FollowRide.handler
     :<|> SosApi.handler
     :<|> FRFSTicketService.handler
-    :<|> Cac.handler
     :<|> CustomerReferral.handler
     :<|> DeletedPerson.handler
     :<|> EditLocation.handler
@@ -328,17 +325,18 @@ handler =
     :<|> FavouriteDriver.handler
     :<|> BlackListDriver.handler
     :<|> PartnerOrgFRFS.handler
+    :<|> FleetSync.handler
     :<|> TriggerFCM.handler
     :<|> MultimodalConfirm.handler
     :<|> AssetManifest.handler
     :<|> TrackRoute.handler
     :<|> BBPS.handler
+    :<|> Cac.handler
     :<|> RentalsIntercityCache.handler
     :<|> Miscellaneous.handler
     :<|> NearbyDrivers.handler
     :<|> NearbyBuses.handler
     :<|> NearestRoad.handler
-    :<|> SharedCab.handler
     :<|> Places.handler
     :<|> CRIS.handler
     :<|> SupportBot.handler
@@ -357,7 +355,6 @@ handler =
     :<|> Pass.handler
     :<|> ParkingBooking.handler
     :<|> Dispatcher.handler
-    :<|> EDCMachine.handler
     :<|> PartnerBookingStatement.handler
     :<|> PassDetails.handler
     :<|> ChangeServiceTier.handler

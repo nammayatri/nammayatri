@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE DerivingVia #-}
 
 module Domain.Action.UI.Feedback
   ( FeedbackReq (..),
@@ -22,6 +21,7 @@ module Domain.Action.UI.Feedback
     knowYourFavDriver,
     knowYourDriver,
     audioFeedbackUpload,
+    findByBadgeKey,
   )
 where
 
@@ -114,15 +114,53 @@ data FeedbackRes = FeedbackRes
     bppRideId :: Id DRide.BPPRide
   }
 
+-- | What only the Xyne copy of a ride-end feedback ticket carries.
+data XyneFeedbackFields = XyneFeedbackFields
+  { threadId :: Text,
+    -- | The city's ride-end feedback channel; 'Nothing' uses its usual channel.
+    channelId :: Maybe Text,
+    body :: Text,
+    airportType :: Maybe Text
+  }
+
+-- | First message on the Xyne ticket: the rating, the reasons the rider
+-- picked, and what they typed.
+rideEndFeedbackBody :: Int -> [Text] -> Maybe Text -> Text
+rideEndFeedbackBody rating reasons mbComment =
+  T.intercalate "\n" $
+    catMaybes
+      [ Just $ "Rating: " <> show rating,
+        if null reasons then Nothing else Just $ "Reasons: " <> T.intercalate ", " reasons,
+        mbComment >>= \comment -> let typed = T.strip comment in if T.null typed then Nothing else Just ("Comment: " <> typed)
+      ]
+
+-- | Which end of the ride is an airport, read from the booking's special
+-- location tag, built as @<pickup category>_<drop category>_Priority...@.
+-- Airport zones use the @SureAirport@ category; the few that carry their own
+-- name (e.g. @Kochi_Airport_Airport_v2@) cannot be split into pickup and
+-- drop, so they are reported as a plain "Airport".
+airportTypeFromSpecialLocationTag :: Maybe Text -> Maybe Text
+airportTypeFromSpecialLocationTag mbTag = do
+  tag <- mbTag
+  case T.splitOn "_" tag of
+    ("SureAirport" : _) -> Just "Airport Pickup"
+    (_ : "SureAirport" : _) -> Just "Airport Drop"
+    _
+      | "airport" `T.isInfixOf` T.toLower tag -> Just "Airport"
+      | otherwise -> Nothing
+
 data DriverProfileResponse = DriverProfileResponse
   { response :: Maybe CallBPPInternal.DriverProfileRes
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
 
+maxRatingValue :: Int
+maxRatingValue = 5
+
 feedback :: FeedbackReq -> Id Person.Person -> App.Flow FeedbackRes
 feedback request personId = do
   let ratingValue = request.rating
-  unless (ratingValue `elem` [1 .. 5]) $ throwError InvalidRatingValue
+  unless (ratingValue `elem` [1 .. maxRatingValue]) $ throwError InvalidRatingValue
   let rideId = request.rideId
       feedbackDetails = request.feedbackDetails
   ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
@@ -154,13 +192,29 @@ feedback request personId = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
   unencryptedMobileNumber <- mapM decrypt person.mobileNumber
+  -- A 5 star rating auto-favourites the driver when the city has it enabled, so the
+  -- rider does not have to tap the heart explicitly. An explicit flag from the rider
+  -- always wins, including an explicit False, so opting out is still respected.
+  let autoFavDriver = riderConfig.autoFavouriteDriverOnFiveStarRating && ratingValue == maxRatingValue
+      shouldFavDriver = case request.shouldFavDriver of
+        Just riderChoice -> Just riderChoice
+        Nothing -> if autoFavDriver then Just True else Nothing
   let isLOFeedback = ratingValue <= riderConfig.feedbackAlertRatingThreshold && IC.checkForLOFeedback riderConfig.sensitiveWords riderConfig.sensitiveWordsForExactMatch feedbackDetails
   when isLOFeedback $
     fork "Creating ticket and notifying on slack" $ do
       phoneNumber <- mapM decrypt person.mobileNumber
       rideInfo <- SIVR.buildRideInfo ride person phoneNumber
+      rideEndFeedbackChannelId <- Ticket.getRideEndFeedbackChannelId merchant.id merchantOperatingCityId
       let queue = fromMaybe riderConfig.kaptureConfig.queue riderConfig.kaptureConfig.l0FeedbackQueue
-          ticketReq = mkTicket person phoneNumber rideInfo filePath riderConfig.kaptureConfig.disposition queue
+          reasons = maybe [] (map (.badgeText)) badgeMetadata
+          xyneFields =
+            XyneFeedbackFields
+              { threadId = ride.id.getId,
+                channelId = rideEndFeedbackChannelId,
+                body = rideEndFeedbackBody ratingValue reasons feedbackDetails,
+                airportType = airportTypeFromSpecialLocationTag booking.specialLocationTag
+              }
+          ticketReq = mkTicket person phoneNumber rideInfo filePath riderConfig.kaptureConfig.disposition queue xyneFields
       createTicketResp <- withTryCatch "createTicket:feedback" $ Ticket.createTicket merchant.id merchantOperatingCityId ticketReq
       case createTicketResp of
         Left err -> logTagError "Create Ticket API failed - " $ show err
@@ -178,7 +232,7 @@ feedback request personId = do
         issueId = issueId',
         vehicleVariant = DVeh.castServiceTierToVariant booking.vehicleServiceTierType,
         vehicleServiceTierType = booking.vehicleServiceTierType,
-        shouldFavDriver = request.shouldFavDriver,
+        shouldFavDriver = shouldFavDriver,
         riderPhoneNum = unencryptedMobileNumber,
         riderName = fromMaybe "User" person.firstName,
         badgeMetadata = badgeMetadata,
@@ -205,12 +259,14 @@ feedback request personId = do
               ]
        in TL.toStrict $ TLE.decodeUtf8 $ A.encode jsonValue
 
-    mkTicket :: Person.Person -> Maybe Text -> Ticket.RideInfo -> Maybe Text -> Text -> Text -> Ticket.CreateTicketReq
-    mkTicket person phoneNumber info mediaFileUrl disposition queue = do
+    -- Zendesk and Kapture read none of the Xyne fields, so their ticket is unchanged.
+    mkTicket :: Person.Person -> Maybe Text -> Ticket.RideInfo -> Maybe Text -> Text -> Text -> XyneFeedbackFields -> Ticket.CreateTicketReq
+    mkTicket person phoneNumber info mediaFileUrl disposition queue xyneFields = do
       Ticket.CreateTicketReq
         { category = "Customer Feedback",
           subCategory = Just "L0 Feedback",
-          issueId = Nothing,
+          -- Xyne needs a thread for the ticket and cannot create one without it.
+          issueId = Just xyneFields.threadId,
           issueDescription = fromMaybe "" request.feedbackDetails,
           mediaFiles = mediaFileUrl <&> (: []),
           name = Just $ SLP.getName person,
@@ -222,11 +278,13 @@ feedback request personId = do
           queue,
           becknIssueId = Nothing,
           ticketContext = Just Ticket.FeedbackTicket,
-          xyneChannelId = Nothing,
-          xyneTicketBody = Nothing,
+          xyneChannelId = xyneFields.channelId,
+          xyneTicketBody = Just xyneFields.body,
           xyneSenderName = Nothing,
           xyneExternalId = Nothing,
-          xyneBotLabel = Nothing
+          xyneBotLabel = Just "RIDE_END_FEEDBACK",
+          xyneCustomerRating = Just request.rating,
+          xyneAirportType = xyneFields.airportType
         }
 
     generateSlackMessage :: Person.Person -> DRide.Ride -> Maybe Text -> Text -> Int -> Maybe Text -> Flow Text
@@ -281,22 +339,24 @@ feedback request personId = do
           <> feedbackMsg
           <> "\n"
 
-knowYourDriver :: Id DRide.Ride -> Maybe Bool -> App.Flow DriverProfileResponse
-knowYourDriver rideId withImages = do
+knowYourDriver :: Id Person.Person -> Id DRide.Ride -> Maybe Bool -> App.Flow DriverProfileResponse
+knowYourDriver personId rideId withImages = do
   ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
   merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
   if isValueAddNP
     then do
-      res <- CallBPPInternal.getknowYourDriverDetails merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId withImages
+      person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+      res <- CallBPPInternal.getknowYourDriverDetails merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId withImages person.language
       pure $ DriverProfileResponse {response = Just res}
     else pure $ DriverProfileResponse {response = Nothing}
 
-knowYourFavDriver :: Text -> Id DM.Merchant -> Maybe Bool -> App.Flow DriverProfileResponse
-knowYourFavDriver driverId merchantId withImages = do
+knowYourFavDriver :: Id Person.Person -> Text -> Id DM.Merchant -> Maybe Bool -> App.Flow DriverProfileResponse
+knowYourFavDriver personId driverId merchantId withImages = do
+  person <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-  res <- CallBPPInternal.getKnowYourFavDriverDetails merchant.driverOfferApiKey merchant.driverOfferBaseUrl driverId withImages
+  res <- CallBPPInternal.getKnowYourFavDriverDetails merchant.driverOfferApiKey merchant.driverOfferBaseUrl driverId withImages person.language
   pure $ DriverProfileResponse {response = Just res}
 
 audioFeedbackUpload ::

@@ -25,7 +25,6 @@ module Domain.Action.UI.Call
     initiateCallToCustomer,
     driverCallReq,
     buildDriverCallStatus,
-    sharedCabCallEntity,
     callStatusCallback,
     getCallStatus,
     directCallStatusCallback,
@@ -113,6 +112,7 @@ import Tools.Call hiding (addCampaignData)
 import Tools.Error
 import qualified Tools.Fields as Fields
 import Tools.Notifications hiding (priority)
+import Tools.Utils (generateTwillioCallerIdentity)
 import TransactionLogs.Types
 import Web.JWT (Algorithm (HS256), ClaimsMap (..), JOSEHeader (..), JWTClaimsSet (..), encodeSigned, hmacSecret, numericDate, stringOrURI)
 
@@ -209,7 +209,7 @@ initiateCallToCustomer rideId merchantOpCityId = do
   _ <- QCallStatus.create callStatus
   return $ CallRes callStatusId
 
--- | A driver -> rider call keyed by `entityId` (a ride id, or 'sharedCabCallEntity' of a booking), which the status callback carries back.
+-- | A driver -> rider call keyed by `entityId` (a ride id), which the status callback carries back.
 driverCallReq :: Text -> Text -> Id SCS.CallStatus -> Text -> InitiateCallReq CallAttachments
 driverCallReq fromPhone toPhone callStatusId entityId =
   InitiateCallReq
@@ -218,17 +218,6 @@ driverCallReq fromPhone toPhone callStatusId entityId =
       attachments = Attachments $ CallAttachments {callStatusId = callStatusId, entityId = entityId},
       appletId = Nothing
     }
-
--- | The call entity of a shared-cab driver's call to a rider: the rider-app booking id, marked so the failed-call path can tell it from a
--- ride id (every other entity keeps main's ride lookup).
-sharedCabCallEntity :: Text -> Text
-sharedCabCallEntity bookingId = sharedCabCallPrefix <> bookingId
-
-isSharedCabCallEntity :: Text -> Bool
-isSharedCabCallEntity = T.isPrefixOf sharedCabCallPrefix
-
-sharedCabCallPrefix :: Text
-sharedCabCallPrefix = "sharedcab:"
 
 buildDriverCallStatus :: MonadTime m => Id SCS.CallStatus -> Text -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> CallTypes.InitiateCallResp -> m SCS.CallStatus
 buildDriverCallStatus callStatusId entityId merchantId merchantOpCityId exotelResponse = do
@@ -350,24 +339,29 @@ getCustomerMobileNumber callSid callFrom_ callTo_ dtmfNumber_ callStatus to_ = d
       to = dropFirstZero to_
 
   mobileNumberHash <- getDbHash callFrom
-  exophone <-
-    CQExophone.findByPhone to >>= \case
-      Nothing -> CQExophone.findByPhone callTo >>= fromMaybeM (ExophoneDoesNotExist callTo)
-      Just phone -> return phone
+  byTo <- CQExophone.findAllByPhone to
+  allCandidates <- case byTo of
+    [] -> CQExophone.findAllByPhone callTo
+    _ -> pure byTo
+  let callCandidates = [e | e <- allCandidates, e.exophoneType `elem` [DExophone.CALL_RIDE, DExophone.CALL_DELIVERY_RECEIVER, DExophone.CALL_DELIVERY_SENDER]]
+  tentativeExophone <- case callCandidates of
+    (x : _) -> pure x
+    [] -> throwError (ExophoneDoesNotExist callTo)
 
   (driver, dtmfNumberUsed) <-
-    runInReplica (QPerson.findByMobileNumberAndMerchantAndRole "+91" mobileNumberHash exophone.merchantId Person.DRIVER) >>= \case
+    runInReplica (QPerson.findByMobileNumberAndMerchantAndRole "+91" mobileNumberHash tentativeExophone.merchantId Person.DRIVER) >>= \case
       Just entity -> return (entity, Nothing)
       Nothing -> do
         number <- maybe (throwError (PersonWithPhoneNotFound $ show dtmfNumber_)) pure dtmfNumber_
         let dtmfNumber = dropFirstZero $ removeQuotes number
         dtmfMobileHash <- getDbHash dtmfNumber
         person <-
-          runInReplica (QPerson.findByMobileNumberAndMerchantAndRole "+91" dtmfMobileHash exophone.merchantId Person.DRIVER)
+          runInReplica (QPerson.findByMobileNumberAndMerchantAndRole "+91" dtmfMobileHash tentativeExophone.merchantId Person.DRIVER)
             >>= maybe (throwError (PersonWithPhoneNotFound dtmfNumber)) pure
         return (person, Just dtmfNumber)
 
   activeRide <- runInReplica (QRide.getLatestActiveByDriverId driver.id) >>= fromMaybeM (RideForDriverNotFound $ getId driver.id)
+  let exophone = fromMaybe tentativeExophone (find (\e -> e.merchantOperatingCityId == activeRide.merchantOperatingCityId) callCandidates)
   ensureCallStatusExists id' callSid activeRide.id callStatus dtmfNumberUsed activeRide.merchantOperatingCityId
 
   activeBooking <-
@@ -480,8 +474,7 @@ sendFCMToBAPOnFailedCallStatus ::
   Either (Id Person.Person) (Maybe Text) ->
   m Bool
 sendFCMToBAPOnFailedCallStatus callStatus idInfo = do
-  -- a shared-cab driver's call is keyed by the rider-app booking, not a ride: there is no ride to nudge the BAP about
-  if isFailureStatus callStatus && not (either (const False) (maybe False isSharedCabCallEntity) idInfo)
+  if isFailureStatus callStatus
     then do
       deploymentVersion <- asks (.version)
       (ride, booking) <- case idInfo of
@@ -520,21 +513,29 @@ type CallBAPConstraints m r c =
     Hedis.HedisLTSFlowEnv r
   )
 
+-- | Twilio access token. With a ride id: that ride's party, as before. Without one: the verified
+-- caller's own per-person identity, for registering outside a ride (app open, logout).
 getCallTwillioAccessToken ::
-  ( Id SRide.Ride ->
+  ( Maybe (Id SRide.Ride) ->
+    Maybe (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
     EntityType ->
     DeviceType ->
     Flow Text
   )
-getCallTwillioAccessToken rideId entity deviceType = do
-  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-  booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  entityId <- case entity of
-    Domain.Action.UI.Call.CUSTOMER ->
-      return booking.transactionId
-    Domain.Action.UI.Call.DRIVER ->
-      return ride.id.getId
-  getAccessToken entityId ride.merchantOperatingCityId
+getCallTwillioAccessToken mbRideId mbCaller entity deviceType = case mbRideId of
+  Just rideId -> do
+    ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
+    booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+    entityId <- case entity of
+      Domain.Action.UI.Call.CUSTOMER ->
+        return booking.transactionId
+      Domain.Action.UI.Call.DRIVER ->
+        return $ if isJust booking.riderCallIdentity then generateTwillioCallerIdentity ride.driverId else ride.id.getId
+    getAccessToken entityId ride.merchantOperatingCityId
+  Nothing -> do
+    (personId, _, cityId) <- mbCaller & fromMaybeM (InvalidRequest "token is required when bppRideId is not given")
+    unless (entity == Domain.Action.UI.Call.DRIVER) $ throwError (InvalidRequest "Only the DRIVER token can be issued without bppRideId")
+    getAccessToken (generateTwillioCallerIdentity personId) cityId
   where
     getAccessToken id cityId = do
       twillioCallConfig :: TwillioCallCfg <- getCfg cityId
@@ -562,7 +563,7 @@ getCallTwillioConnectedEntityTwiml rideId entity = do
       return $ Just dial
     Domain.Action.UI.Call.DRIVER -> do
       booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-      let dial = Dial (Just (T.unpack booking.transactionId))
+      let dial = Dial (Just (T.unpack (fromMaybe booking.transactionId booking.riderCallIdentity)))
       return $ Just dial
   let twimlResp = responseToXML (Response say dial)
   logDebug $ DTL.toStrict $ renderText def twimlResp

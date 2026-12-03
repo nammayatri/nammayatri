@@ -1,4 +1,5 @@
 {-# OPTIONS_GHC -Wno-deprecations #-}
+
 {-
  Copyright 2022-23, Juspay India Pvt Ltd
 
@@ -12,7 +13,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 
 module Domain.Action.Beckn.Common
   ( module Domain.Action.Beckn.Common,
@@ -42,6 +42,7 @@ import qualified Domain.Types.BookingCancellationReason as DBCR
 import qualified Domain.Types.BookingPartiesLink as Fields
 import qualified Domain.Types.BookingStatus as BT
 import qualified Domain.Types.BookingStatus as DRB
+import qualified Domain.Types.CancellationReason as DCR
 import qualified Domain.Types.Client as DC
 import qualified Domain.Types.ClientPersonInfo as DPCI
 import qualified Domain.Types.CustomerBlockTransactions as DCBT
@@ -68,6 +69,7 @@ import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.SearchRequest as Fields
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DV
 import qualified Domain.Types.Yudhishthira as Y
@@ -129,6 +131,7 @@ import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.CancellationFee as CancellationFee
 import SharedLogic.DriverNumber (getDriverMobileNumber)
+import qualified SharedLogic.EarlyRideEndSafetyCheck as EarlyRideEndSafetyCheck
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.Finance.Rails as FinanceRails
@@ -217,7 +220,9 @@ data BookingDetails = BookingDetails
     isBetterDriverSwap :: Bool,
     isTierUpgrade :: Bool,
     assignedServiceTierName :: Maybe Text,
-    betterDriverAbortRadiusMeters :: Maybe Meters
+    betterDriverAbortRadiusMeters :: Maybe Meters,
+    -- | Driver's per-person Twilio call identity (DRIVER_CALL_IDENTITY tag); Nothing for older BPPs.
+    driverCallIdentity :: Maybe Text
   }
 
 data RideAssignedReq = RideAssignedReq
@@ -270,6 +275,7 @@ data ValidatedRideAssignedReq = ValidatedRideAssignedReq
     -- | The BPP activated this scheduled ride (its ride is NEW), so it is no longer upcoming.
     isScheduledRideActivated :: Bool
   }
+  deriving stock (Generic)
 
 data RideStartedReq = RideStartedReq
   { bookingDetails :: BookingDetails,
@@ -504,6 +510,10 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
         isTierUpgrade = Just isTierUpgrade,
         assignedServiceTierName = assignedServiceTierName,
         rideTags = Nothing,
+        -- Collect-payment snapshot: set only by RIDE_FARE_UPDATED during the ride.
+        collectedFare = Nothing,
+        collectedFareAt = Nothing,
+        collectedFareTollPendingConfirmation = Nothing,
         ..
       }
 
@@ -551,7 +561,8 @@ rideAssignedReqHandler req = do
             DRB.supplierTaxNo = bppInfo.supplierTaxNo <|> req.booking.supplierTaxNo,
             DRB.supplierId = bppInfo.supplierId <|> req.booking.supplierId,
             DRB.issuedByGstin = bppInfo.issuedByGstin <|> req.booking.issuedByGstin,
-            DRB.issuedByTaxNo = bppInfo.issuedByTaxNo <|> req.booking.issuedByTaxNo
+            DRB.issuedByTaxNo = bppInfo.issuedByTaxNo <|> req.booking.issuedByTaxNo,
+            DRB.issuedByLogoUrl = bppInfo.issuedByLogoUrl <|> req.booking.issuedByLogoUrl
           }
   mbMerchant <- CQM.findById booking.merchantId
   now <- getCurrentTime
@@ -571,7 +582,7 @@ rideAssignedReqHandler req = do
         when req.isDriverBirthDay $
           Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
       withLongRetry $ CallBPP.callTrack booking ride
-    Nothing -> assignRideUpdate req {booking = booking} mbMerchant rideStatus now
+    Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
   where
     notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
       rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
@@ -663,21 +674,13 @@ rideAssignedReqHandler req = do
           -- re-price here voids the ride-end invoice and writes a fresh one, the invoice the
           -- PDF actually renders ends up with no recipient and no supplier.
           riderPerson <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
-          assignedRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigNotFound booking.merchantOperatingCityId.getId)
           let assignedRiderName = riderPerson.firstName
-              assignedInvCfg = assignedRiderConfig.invoiceConfig
               ledgerCtx =
-                -- applyBookingProviderFieldsToCtx only overlays supplier fields the BPP actually
-                -- sent, so seed them from config first -- otherwise a booking without those
-                -- fields leaves the invoice with no supplier at all.
                 RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
                   (RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId merchantOperatingCityId.getId booking.estimatedFare.currency True booking.riderId.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
-                    { issuedToName = assignedRiderName,
-                      supplierName = assignedInvCfg >>= (.supplierName),
-                      supplierAddress = assignedInvCfg >>= (.supplierAddress),
-                      supplierVatNumber = assignedInvCfg >>= (.supplierVatNumber)
+                    { issuedToName = assignedRiderName
                     }
-          let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount bookingPayoutAmount applicationFeeAmount ledgerCtx
+          let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount bookingPayoutAmount applicationFeeAmount ledgerCtx
           logDebug $ "makePaymentIntent (ride-assigned): breakups=" <> show estimatedBreakups <> " discount=" <> show bookingDiscountAmount <> " payout=" <> show bookingPayoutAmount <> " platformFee=" <> show applicationFeeAmount <> " -> ledgerInfo=" <> show ledgerInfo
           -- Wrap makePaymentIntent in retry, capture result for orderId
           mbPaymentResp <-
@@ -709,18 +712,13 @@ rideAssignedReqHandler req = do
           -- swallowed inline (logged, assignment proceeds), so forking loses nothing.
           deferPostAssignmentWork "assign:cashRideLedger" $ do
             cashRiderPerson <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
-            cashRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigNotFound booking.merchantOperatingCityId.getId)
-            let cashInvCfg = cashRiderConfig.invoiceConfig
-                ledgerCtx =
+            let ledgerCtx =
                   RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
                     (RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId booking.estimatedFare.currency False booking.riderId.getId ride.id.getId Nothing Nothing pickupAddress)
-                      { issuedToName = cashRiderPerson.firstName,
-                        supplierName = cashInvCfg >>= (.supplierName),
-                        supplierAddress = cashInvCfg >>= (.supplierAddress),
-                        supplierVatNumber = cashInvCfg >>= (.supplierVatNumber)
+                      { issuedToName = cashRiderPerson.firstName
                       }
             estimatedBreakups <- traverse (buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) (fromMaybe [] req'.fareBreakups)
-            let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount bookingPayoutAmount applicationFeeAmount ledgerCtx
+            let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType booking.estimatedFare.amount estimatedBreakups bookingDiscountAmount bookingPayoutAmount applicationFeeAmount ledgerCtx
             result <- RidePaymentFinance.createRidePaymentLedger ledgerCtx ledgerInfo.taxRegime ledgerInfo.gstRates ledgerInfo.rideFare ledgerInfo.gstAmount ledgerInfo.tollFare ledgerInfo.tollVatAmount ledgerInfo.parkingCharge ledgerInfo.parkingChargeVat (ledgerInfo.airportEntryFee, ledgerInfo.airportEntryFeeTax) ledgerInfo.platformFee ledgerInfo.offerDiscountAmount ledgerInfo.cashbackPayoutAmount (ledgerInfo.paymentCharge, ledgerInfo.paymentChargeVat) (ledgerInfo.cancellationCharge, ledgerInfo.cancellationTax)
             case result of
               Right _ -> logInfo $ "Cash ride assigned: created PENDING BAP ledger + invoice for ride: " <> ride.id.getId
@@ -747,8 +745,9 @@ rideAssignedReqHandler req = do
       -- rejects shorter trips, so they are never marked eligible.
       -- A swap does NOT re-roll - one search per original booking, so a rider cannot chain
       -- swaps and cancel a driver on each hop. To allow repeats later, drop this branch.
+      -- A scheduled booking is never eligible: its driver is not on the way at assignment time.
       eligibleForBetterDriverSearch <-
-        if isBetterDriverSwap
+        if isBetterDriverSwap || booking.isScheduled
           then pure False
           else do
             riderConfigForBetterDriverSearch <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
@@ -808,7 +807,7 @@ rideAssignedReqHandler req = do
       when (booking.tripCategory == Just (Trip.Delivery Trip.OneWayOnDemandDynamicOffer)) $ do
         fork "Sending Delivery Details SMS to Sender And Receiver" $ do
           riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
-          mbExoPhone <- getOneConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.primaryExophone))
+          mbExoPhone <- getOneConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
           senderParty <- QBPL.findOneActiveByBookingIdAndTripParty booking.id (Trip.DeliveryParty Trip.Sender) >>= fromMaybeM (InternalError $ "Sender booking party not found for " <> booking.id.getId)
           receiverParty <- QBPL.findOneActiveByBookingIdAndTripParty booking.id (Trip.DeliveryParty Trip.Receiver) >>= fromMaybeM (InternalError $ "Receiver booking party not found for " <> booking.id.getId)
           senderPerson <- QP.findById senderParty.partyId >>= fromMaybeM (PersonDoesNotExist senderParty.partyId.getId)
@@ -832,8 +831,8 @@ rideAssignedReqHandler req = do
                     MessageBuilder.deliveryMessageType = MessageBuilder.SenderReq
                   }
               receiverSmsReq = senderSmsReq {MessageBuilder.deliveryMessageType = MessageBuilder.ReceiverReq}
-          sbuildSmsReq <- MessageBuilder.buildDeliveryDetailsMessage booking.merchantOperatingCityId senderSmsReq
-          rbuildSmsReq <- MessageBuilder.buildDeliveryDetailsMessage booking.merchantOperatingCityId receiverSmsReq
+          sbuildSmsReq <- MessageBuilder.buildDeliveryDetailsMessage booking.merchantOperatingCityId senderPerson.language senderSmsReq
+          rbuildSmsReq <- MessageBuilder.buildDeliveryDetailsMessage booking.merchantOperatingCityId receiverPerson.language receiverSmsReq
           senderMobileNumber <- decrypt encSenderMobileNumber
           receiverMobileNumber <- decrypt encReceiverMobileNumber
           let sphoneNumber = (fromMaybe "+91" senderPerson.mobileCountryCode) <> senderMobileNumber
@@ -898,7 +897,7 @@ rideStartedReqHandler ValidatedRideStartedReq {..} = do
     _ -> pure ()
   where
     sendDeliveryDetailsToReceiver riderConfig = fork "Sending Delivery Details SMS to Receiver" $ do
-      mbExoPhone <- getOneConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.primaryExophone))
+      mbExoPhone <- getOneConfig (ExophoneDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, phoneNumber = Just booking.primaryExophone, callService = Nothing}) (Just (maybeToList <$> CQExophone.findByPrimaryPhone booking.merchantOperatingCityId booking.primaryExophone))
       senderParty <- QBPL.findOneActiveByBookingIdAndTripParty booking.id (Trip.DeliveryParty Trip.Sender) >>= fromMaybeM (InternalError $ "Sender booking party not found for " <> booking.id.getId)
       receiverParty <- QBPL.findOneActiveByBookingIdAndTripParty booking.id (Trip.DeliveryParty Trip.Receiver) >>= fromMaybeM (InternalError $ "Receiver booking party not found for " <> booking.id.getId)
       receiverPerson <- QP.findById receiverParty.partyId >>= fromMaybeM (PersonDoesNotExist receiverParty.partyId.getId)
@@ -922,7 +921,7 @@ rideStartedReqHandler ValidatedRideStartedReq {..} = do
                 MessageBuilder.pickedUp = True,
                 MessageBuilder.deliveryMessageType = MessageBuilder.ReceiverReq
               }
-      buildSmsReq <- MessageBuilder.buildDeliveryDetailsMessage booking.merchantOperatingCityId receiverSmsReq
+      buildSmsReq <- MessageBuilder.buildDeliveryDetailsMessage booking.merchantOperatingCityId receiverPerson.language receiverSmsReq
       Sms.sendSMS booking.merchantId booking.merchantOperatingCityId (buildSmsReq phoneNumber) >>= Sms.checkSmsResult
 
     sendRideEndOTPMessage person = fork "sending ride end otp sms" $ do
@@ -936,7 +935,7 @@ rideStartedReqHandler ValidatedRideStartedReq {..} = do
               let countryCode = fromMaybe "+91" person.mobileCountryCode
               let phoneNumber = countryCode <> mobileNumber
               buildSmsReq <-
-                MessageBuilder.buildSendRideEndOTPMessage merchantOperatingCityId $
+                MessageBuilder.buildSendRideEndOTPMessage merchantOperatingCityId person.language $
                   MessageBuilder.BuildSendRideEndOTPMessageReq
                     { otp = show endOtp'
                     }
@@ -1034,7 +1033,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   -- its VAT (same basis as /getOfferDiscount and the quote-list offer
   -- basket). Fall back to the aggregate totalFare when the BPP didn't emit
   -- the ten-tag summary.
-  let (fareCtx, discountApplicableFareAmountTaxIncl) = SOffer.offerFareCtx totalFare.amount breakups
+  let (fareCtx, discountApplicableFareAmountTaxIncl) = SOffer.offerFareCtx booking.fareSettlementType totalFare.amount breakups
       offerBasePrice = mkPrice (Just totalFare.currency) discountApplicableFareAmountTaxIncl
   -- A tip added while the ride was running is not part of the fare (it never enters the BPP's
   -- fare params, so it carries no commission or tax) but it is part of what the rider owes.
@@ -1116,16 +1115,12 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   if not onlinePayment
     then do
       let riderName = person.firstName
-          mbInvCfg = riderConfig.invoiceConfig
           cashLedgerCtx =
             RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
               (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency False person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
-                { issuedToName = riderName,
-                  supplierName = mbInvCfg >>= (.supplierName),
-                  supplierAddress = mbInvCfg >>= (.supplierAddress),
-                  supplierVatNumber = mbInvCfg >>= (.supplierVatNumber)
+                { issuedToName = riderName
                 }
-      let cashLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates totalFare.amount breakups rideDiscountAmount ridePayoutAmount applicationFeeAmount' cashLedgerCtx
+      let cashLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount breakups rideDiscountAmount ridePayoutAmount applicationFeeAmount' cashLedgerCtx
       upsertRes <-
         RidePaymentFinance.upsertCoreRidePaymentLedger
           cashLedgerCtx
@@ -1158,16 +1153,12 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
     else do
       -- Online Ride End branch → isOnline=True.
       let riderNameOnline = person.firstName
-          mbInvCfgOnline = riderConfig.invoiceConfig
           ledgerCtx =
             RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
               (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency True person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
-                { issuedToName = riderNameOnline,
-                  supplierName = mbInvCfgOnline >>= (.supplierName),
-                  supplierAddress = mbInvCfgOnline >>= (.supplierAddress),
-                  supplierVatNumber = mbInvCfgOnline >>= (.supplierVatNumber)
+                { issuedToName = riderNameOnline
                 }
-      let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates totalFare.amount breakups rideDiscountAmount ridePayoutAmount applicationFeeAmount' ledgerCtx
+      let ledgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount breakups rideDiscountAmount ridePayoutAmount applicationFeeAmount' ledgerCtx
       logDebug $ "makePaymentIntent (ride-completed): breakups=" <> show breakups <> " discount=" <> show rideDiscountAmount <> " payout=" <> show ridePayoutAmount <> " platformFee=" <> show applicationFeeAmount' <> " -> ledgerInfo=" <> show ledgerInfo
       let scheduleAfter = riderConfig.executePaymentDelay
           executePaymentIntentJobData = ExecutePaymentIntentJobData {personId = person.id, rideId = ride.id, fare = totalFare, applicationFeeAmount = applicationFeeAmount'}
@@ -1253,6 +1244,9 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
                 IJ.RideDeltas
                   { ridesDelta = 1,
                     earningsDelta,
+                    -- Rider path has no MG net-earnings tracking.
+                    netEarningsDelta = 0,
+                    parkingChargeDelta = 0,
                     distanceMetersDelta = distanceDelta,
                     rideTimeSecondsDelta = rideTimeDelta
                   }
@@ -1296,8 +1290,11 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   --   void . withShortRetry $ CallBPP.update booking.providerUrl becknUpdateReq
   fork "mark pending sos as not resolved on ride end" $ do
     SafetyCQSos.updateStatusToNotResolvedIfPendingByRideId (cast ride.id)
-  unless isInitiatedByCronJob $
+  unless isInitiatedByCronJob $ do
     Notify.notifyOnRideCompleted booking updRide otherParties rideDiscountAmount
+    -- Forked so the distance lookup never delays the rest of ride completion
+    fork "early ride end safety check" $
+      EarlyRideEndSafetyCheck.notifyIfRideEndedEarly riderConfig person booking updRide tripEndLocation
   EditLocationThrottle.clearBookingEditAttempts booking.id
   where
     buildFareBreakup :: MonadFlow m => Id DRide.Ride -> DFareBreakup -> m DFareBreakup.FareBreakup
@@ -1444,7 +1441,7 @@ bookingCancelledReqHandler ::
   m ()
 bookingCancelledReqHandler (ValidatedBookingCancelledReq {..}) = do
   logTagInfo ("BookingId-" <> getId booking.id) ("Cancellation reason:-" <> show cancellationSource)
-  cancellationTransaction booking mbRide cancellationSource Nothing Nothing Nothing False False (PaymentCharge.settlementFromTags Nothing)
+  cancellationTransaction booking mbRide cancellationSource Nothing Nothing Nothing Nothing Nothing False False (PaymentCharge.settlementFromTags Nothing)
 
 cancellationTransaction ::
   ( HasFlowEnv m r '["nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig],
@@ -1469,6 +1466,10 @@ cancellationTransaction ::
   DRB.Booking ->
   Maybe DRide.Ride ->
   DBCR.CancellationSource ->
+  -- | Who the BPP blames for a driver cancel; the rider app shows the customer-fault popup from it.
+  Maybe DBCR.FaultParty ->
+  -- | The BPP's reason code, kept only when the customer is at fault.
+  Maybe Text ->
   Maybe PriceAPIEntity ->
   Maybe PriceAPIEntity ->
   Maybe PriceAPIEntity ->
@@ -1476,10 +1477,10 @@ cancellationTransaction ::
   Bool ->
   PaymentCharge.SettlementTags ->
   m ()
-cancellationTransaction booking mbRide cancellationSource cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge bapCollectsFee cancellationSettlement = do
+cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonCode cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge bapCollectsFee cancellationSettlement = do
   -- Before the deposit settlement below releases any hold.
   abandonedPayScreen <- BookingDeposit.isUnpaidDepositAbandon booking cancellationSource
-  bookingCancellationReason <- mkBookingCancellationReason booking (mbRide <&> (.id)) cancellationSource
+  bookingCancellationReason <- mkBookingCancellationReason booking (mbRide <&> (.id)) cancellationSource mbFaultParty mbReasonCode
   merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
   fork "incrementing fraud counters" $ do
     case mbRide of
@@ -1537,7 +1538,11 @@ cancellationTransaction booking mbRide cancellationSource cancellationFee cancel
           -- creating cancellation execution payment intent which charges cancellation fee from users stripe account
           let currentPaymentInstrument = fromMaybe DMPM.Cash booking.paymentInstrument
               pickupAddress = listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]
-              ledgerCtx = RidePaymentFinance.applyBookingProviderFieldsToCtx booking $ RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId fee.currency True booking.riderId.getId ride.id.getId Nothing Nothing pickupAddress
+              ledgerCtx =
+                RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
+                  (RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId fee.currency True booking.riderId.getId ride.id.getId Nothing Nothing pickupAddress)
+                    { issuedToName = personD.firstName
+                    }
               cancellationTaxRegime = RidePaymentFinance.ledgerTaxRegime booking.riderTaxRates [] ledgerCtx
               cancellationGstRates = RidePaymentFinance.gstRatesFromConfig (booking.riderTaxRates >>= (.riderPayable.cancellationFee))
           logDebug $ "[CancellationSettlement] immediateCharge=" <> show immediateCharge <> " paymentInstrument=" <> show currentPaymentInstrument
@@ -1702,8 +1707,10 @@ mkBookingCancellationReason ::
   DRB.Booking ->
   Maybe (Id DRide.Ride) ->
   DBCR.CancellationSource ->
+  Maybe DBCR.FaultParty ->
+  Maybe Text ->
   m DBCR.BookingCancellationReason
-mkBookingCancellationReason booking mbRideId cancellationSource = do
+mkBookingCancellationReason booking mbRideId cancellationSource mbFaultParty mbReasonCode = do
   now <- getCurrentTime
   return $
     DBCR.BookingCancellationReason
@@ -1712,7 +1719,8 @@ mkBookingCancellationReason booking mbRideId cancellationSource = do
         distanceUnit = booking.distanceUnit,
         rideId = mbRideId,
         source = cancellationSource,
-        reasonCode = Nothing,
+        faultParty = mbFaultParty,
+        reasonCode = if mbFaultParty == Just DBCR.CustomerAtFault then DCR.CancellationReasonCode <$> mbReasonCode else Nothing,
         reasonStage = Nothing,
         additionalInfo = Nothing,
         driverCancellationLocation = Nothing,
@@ -1769,7 +1777,7 @@ validateRideAssignedReq RideAssignedReq {..} = do
         email <- mapM decrypt person.email
         return $ Just OnlinePaymentParameters {driverAccountId = driverAccountId_, ..}
       else return Nothing
-  let bppInvoiceProviderFields = QRBE.BPPInvoiceProviderFields Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+  let bppInvoiceProviderFields = QRBE.BPPInvoiceProviderFields Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
   return $ ValidatedRideAssignedReq {bookingPrePersisted = False, ..}
   where
     isAssignable booking = booking.status `elem` (if booking.isScheduled then [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW, DRB.TRIP_ASSIGNED] else [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW])
@@ -1925,7 +1933,7 @@ sendRideEndMessage bk = case bk.tripCategory of
                 MessageBuilder.pickedUp = True,
                 MessageBuilder.deliveryMessageType = MessageBuilder.SenderReq
               }
-      buildSmsReq <- MessageBuilder.buildDeliveryDetailsMessage bk.merchantOperatingCityId senderSmsReq
+      buildSmsReq <- MessageBuilder.buildDeliveryDetailsMessage bk.merchantOperatingCityId senderPerson.language senderSmsReq
       Sms.sendSMS bk.merchantId bk.merchantOperatingCityId (buildSmsReq phoneNumber) >>= Sms.checkSmsResult
   _ -> pure ()
 
@@ -2081,9 +2089,9 @@ customerReferralPayout ride currency isValidRide riderConfig person_ merchantId 
       when (isNothing person.payoutVpa) $ do
         let pnKey =
               if oldCustomer
-                then "REFERRAL_REWARD_ADD_VPA"
-                else "REFERRED_BY_REWARD_ADD_VPA"
-        mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlow merchantOperatingCityId pnKey Nothing Nothing person.language []
+                then RiderPush_Referral_RewardAddVpa
+                else RiderPush_Referral_ReferredByRewardAddVpa
+        mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlowByKey merchantOperatingCityId pnKey Nothing Nothing person.language []
         whenJust mbMerchantPN $ \merchantPN -> do
           let entityData = Notify.NotifReq {title = merchantPN.title, message = merchantPN.body}
           Notify.notifyPersonOnEvents person entityData merchantPN.fcmNotificationType (Just merchantPN.notificationCategory)
@@ -2119,7 +2127,7 @@ sendRideBookingDetailsViaWhatsapp personId ride booking riderConfig = do
       trackLink = Notify.buildTrackingUrl ride.id [("vp", "shareRide")] riderConfig.trackingShortUrlPattern
       messageKey = bool DMM.WHATSAPP_CALL_BOOKING_FLOW_DETAILS_MESSAGE DMM.WHATSAPP_CALL_BOOKING_REALLOCATED_RIDE_DETAILS_MESSAGE (length bookings > 1)
   trackingUrl <- MessageBuilder.shortenTrackingUrl Nothing trackLink
-  merchantMessage <- CMM.findByMerchantOperatingCityIdAndMessageKeyInRideFlow person.merchantOperatingCityId messageKey booking.configInExperimentVersions >>= fromMaybeM (MerchantMessageNotFound person.merchantOperatingCityId.getId (show messageKey))
+  merchantMessage <- CMM.findByMerchantOperatingCityIdAndMessageKeyLanguage person.merchantOperatingCityId messageKey person.language (Just booking.configInExperimentVersions) >>= fromMaybeM (MerchantMessageNotFound person.merchantOperatingCityId.getId (show messageKey))
   rideDriverMobileNumber <- getDriverMobileNumber ride >>= fromMaybeM (RideFieldNotPresent "driverMobileNumber")
   let driverNumber = (fromMaybe "+91" ride.driverMobileCountryCode) <> rideDriverMobileNumber
       fare = show booking.estimatedTotalFare.amount
@@ -2142,7 +2150,7 @@ sendBookingCancelledMessageViaWhatsapp personId riderConfig = do
   countryCode <- person.mobileCountryCode & fromMaybeM (PersonFieldNotPresent "mobileCountryCode")
   let phoneNumber = countryCode <> mobileNumber
       messageKey = DMM.WHATSAPP_CALL_BOOKING_CANCELLED_RIDE_MESSAGE
-  merchantMessage <- CMM.findByMerchantOperatingCityIdAndMessageKey person.merchantOperatingCityId messageKey Nothing >>= fromMaybeM (MerchantMessageNotFound person.merchantOperatingCityId.getId (show messageKey))
+  merchantMessage <- CMM.findByMerchantOperatingCityIdAndMessageKeyLanguage person.merchantOperatingCityId messageKey person.language Nothing >>= fromMaybeM (MerchantMessageNotFound person.merchantOperatingCityId.getId (show messageKey))
   result <- Whatsapp.whatsAppSendMessageWithTemplateIdAPI person.merchantId person.merchantOperatingCityId (Whatsapp.SendWhatsAppMessageWithTemplateIdApIReq phoneNumber merchantMessage.templateId [Just riderConfig.appUrl] Nothing Nothing merchantMessage.mediaUrl) -- Accepts at most 7 variables using GupShup
   when (result._response.status /= "success") $ throwError (InternalError "Unable to send Dashboard Cancelled Booking Whatsapp message")
 

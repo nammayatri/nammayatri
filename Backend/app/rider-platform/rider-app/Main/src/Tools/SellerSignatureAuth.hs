@@ -1,5 +1,3 @@
-{-# LANGUAGE UndecidableInstances #-}
-
 module Tools.SellerSignatureAuth (SellerSignatureAuth) where
 
 import qualified Data.Aeson as A

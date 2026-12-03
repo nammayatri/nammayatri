@@ -11,15 +11,15 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 
 module Beckn.Types.Core.Taxi.Common.PaymentInstrument where
 
+import qualified Data.Aeson as Aeson
 import Data.Aeson.Types
 import Data.OpenApi
 import Kernel.Prelude
 
-data PaymentInstrument = Card CardType | Wallet WalletType | UPI | NetBanking | Cash | BoothOnline
+data PaymentInstrument = Card CardType | Wallet WalletType | UPI | NetBanking | Cash | BoothOnline | Online
   deriving (Generic, Show)
 
 instance ToJSON PaymentInstrument where
@@ -34,12 +34,12 @@ instance ToSchema PaymentInstrument where
 paymentInstrumentOptions :: Options
 paymentInstrumentOptions =
   defaultOptions
-    { sumEncoding = paymentInstrumentTaggedObject
+    { Aeson.sumEncoding = paymentInstrumentTaggedObject
     }
 
 paymentInstrumentTaggedObject :: SumEncoding
 paymentInstrumentTaggedObject =
-  defaultTaggedObject
+  TaggedObject
     { tagFieldName = "instrumentType",
       contentsFieldName = "instrumentName"
     }

@@ -14,6 +14,7 @@ imports:
   IssuedToType: Domain.Types.Invoice
   Domain: Lib.Finance.Reconciliation.Types
   DataSource: Lib.Finance.Reconciliation.Types
+  ReconciliationStatus: Lib.Finance.Reconciliation.Types
   Day: Data.Time
   TimeOfDay: Kernel.Prelude
   DateOrTime: Lib.Finance.Invoice.PdfService
@@ -106,6 +107,7 @@ apis:
         fleetOwnerOrDriverId: Text
         issuedToType: IssuedToType
         issuedToTypes: [IssuedToType] # Added new query param to filter by multiple issuedToType values (IN clause)
+        referenceId: Text
       auth: ApiAuthV2
       response:
         type: InvoiceListRes
@@ -139,6 +141,7 @@ apis:
         toDate: UTCTime
         limit: Int
         offset: Int
+        reconStatuses: [ReconciliationStatus] # Rows of these statuses only; totalItems counts the same set
       auth: ApiAuthV2
       response:
         type: ReconciliationRes
@@ -200,6 +203,7 @@ apis:
         - to: UTCTime
         - sourceType: Text
         - subscriptionId: Id SubscriptionPurchase
+        - accountType: Text
       auth: ApiAuthV2
       response:
         type: WalletLedgerRes
@@ -584,6 +588,11 @@ types:
     - issuedByTaxNo: Maybe Text
     - recognizedRevenue: Maybe HighPrecMoney
     - deferredRevenue: Maybe HighPrecMoney
+    - linkedInvoices: "[LinkedInvoices]"
+
+  LinkedInvoices:
+    - invoiceType: InvoiceType
+    - invoices: "[InvoiceListItem]"
 
   # ----- Audit trail -----
   AuditListRes:
@@ -607,6 +616,7 @@ types:
   # ----- Reconciliation -----
   ReconciliationRes:
     - summary: ReconciliationSummary
+    - totalItems: Int
     - exceptions: [ReconciliationEntry]
     - completed: [ReconciliationEntry]
   # Recipe is identified by its (domain, source, target) triple — the same
@@ -624,6 +634,7 @@ types:
     - message: Text
 
   ReconciliationSummary:
+    - totalRecords: Maybe Int
     - totalDiscrepancies: Int
     - matchedRecords: Int
     - matchRate: Text

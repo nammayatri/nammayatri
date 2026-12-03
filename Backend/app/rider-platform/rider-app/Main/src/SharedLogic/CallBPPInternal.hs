@@ -217,6 +217,8 @@ data FRFSBookingRatingReq = FRFSBookingRatingReq
     driverRating :: Maybe Int,
     fleetRating :: Maybe Int,
     feedbackDetails :: Maybe Text,
+    driverBadges :: Maybe [BadgeMetadata],
+    fleetBadges :: Maybe [Text],
     fleetNumber :: Maybe Text,
     gtfsId :: Maybe Text,
     merchantId :: Text
@@ -701,6 +703,7 @@ data DriverReview = DriverReview
   { riderName :: Maybe Text,
     review :: Maybe Text,
     feedBackPills :: [Text],
+    feedBackPillKeys :: Maybe [Text],
     rating :: Int,
     tripDate :: UTCTime
   }
@@ -741,10 +744,11 @@ type GetgetknowYourDriverDetailsAPI =
     :> Capture "rideId" Text
     :> "knowYourDriver"
     :> QueryParam "isImages" Bool
+    :> QueryParam "language" Language
     :> Header "token" Text
     :> Get '[JSON] DriverProfileRes
 
-getknowYourDriverClient :: Text -> Maybe Bool -> Maybe Text -> EulerClient DriverProfileRes
+getknowYourDriverClient :: Text -> Maybe Bool -> Maybe Language -> Maybe Text -> EulerClient DriverProfileRes
 getknowYourDriverClient = client getKnowYourDriverApi
 
 getKnowYourDriverApi :: Proxy GetgetknowYourDriverDetailsAPI
@@ -760,20 +764,22 @@ getknowYourDriverDetails ::
   BaseUrl ->
   Text ->
   Maybe Bool ->
+  Maybe Language ->
   m DriverProfileRes
-getknowYourDriverDetails apiKey internalUrl bppRideId withImages = do
+getknowYourDriverDetails apiKey internalUrl bppRideId withImages language = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (getknowYourDriverClient bppRideId withImages (Just apiKey)) "KnowYourDriver" getKnowYourDriverApi
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (getknowYourDriverClient bppRideId withImages language (Just apiKey)) "KnowYourDriver" getKnowYourDriverApi
 
 type GetKnowYourFavDriverDetailsAPI =
   "internal"
     :> Capture "driverId" Text
     :> "knowYourFavDriver"
     :> QueryParam "isImages" Bool
+    :> QueryParam "language" Language
     :> Header "token" Text
     :> Get '[JSON] DriverProfileRes
 
-getKnowYourDriverClient :: Text -> Maybe Bool -> Maybe Text -> EulerClient DriverProfileRes
+getKnowYourDriverClient :: Text -> Maybe Bool -> Maybe Language -> Maybe Text -> EulerClient DriverProfileRes
 getKnowYourDriverClient = client getKnowYourFavDriverApi
 
 getKnowYourFavDriverApi :: Proxy GetKnowYourFavDriverDetailsAPI
@@ -789,10 +795,11 @@ getKnowYourFavDriverDetails ::
   BaseUrl ->
   Text ->
   Maybe Bool ->
+  Maybe Language ->
   m DriverProfileRes
-getKnowYourFavDriverDetails apiKey internalUrl bppRideId withImages = do
+getKnowYourFavDriverDetails apiKey internalUrl bppRideId withImages language = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (getKnowYourDriverClient bppRideId withImages (Just apiKey)) "KnowYourFavDriver" getKnowYourFavDriverApi
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (getKnowYourDriverClient bppRideId withImages language (Just apiKey)) "KnowYourFavDriver" getKnowYourFavDriverApi
 
 type GetDriverCoordinatesDetailsAPI =
   "internal"
@@ -1510,10 +1517,11 @@ type SpecialLocationUpsertAPI =
     :> Capture "city" Context.City
     :> "specialLocation"
     :> "upsert"
+    :> Header "api-key" Text
     :> MultipartForm Tmp SpecialLocationUpsertReq
     :> Post '[JSON] SpecialLocationUpsertResp
 
-specialLocationUpsertClient :: Text -> Context.City -> (LBS.ByteString, SpecialLocationUpsertReq) -> EulerClient SpecialLocationUpsertResp
+specialLocationUpsertClient :: Text -> Context.City -> Maybe Text -> (LBS.ByteString, SpecialLocationUpsertReq) -> EulerClient SpecialLocationUpsertResp
 specialLocationUpsertClient = client specialLocationUpsertApi
 
 specialLocationUpsertApi :: Proxy SpecialLocationUpsertAPI
@@ -1536,7 +1544,7 @@ upsertSpecialLocation merchant city csvFile locationGeoms gateGeoms = do
   let merchantId = merchant.driverOfferMerchantId
   let req = SpecialLocationUpsertReq locationGeoms gateGeoms csvFile
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (specialLocationUpsertClient merchantId city ("XXX00XXX", req)) "SpecialLocationUpsert" specialLocationUpsertApi
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (specialLocationUpsertClient merchantId city (Just merchant.driverOfferApiKey) ("XXX00XXX", req)) "SpecialLocationUpsert" specialLocationUpsertApi
 
 ---------------------------------------------------------------------
 -- Special Location List
@@ -1548,12 +1556,13 @@ type SpecialLocationListAPI =
     :> Capture "city" Context.City
     :> "specialLocation"
     :> "list"
+    :> Header "api-key" Text
     :> QueryParam "limit" Int
     :> QueryParam "offset" Int
     :> QueryParam "locationType" [SL.SpecialLocationType]
     :> Get '[JSON] [SpecialLocationFull]
 
-specialLocationListClient :: Text -> Context.City -> Maybe Int -> Maybe Int -> Maybe [SL.SpecialLocationType] -> EulerClient [SpecialLocationFull]
+specialLocationListClient :: Text -> Context.City -> Maybe Text -> Maybe Int -> Maybe Int -> Maybe [SL.SpecialLocationType] -> EulerClient [SpecialLocationFull]
 specialLocationListClient = client specialLocationListApi
 
 specialLocationListApi :: Proxy SpecialLocationListAPI
@@ -1575,7 +1584,7 @@ getSpecialLocationList merchant city mbLimit mbOffset mbSpecialLocationTypes = d
   let internalUrl = merchant.driverOfferBaseUrl
   let merchantId = merchant.driverOfferMerchantId
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  result <- try @_ @SomeException $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (specialLocationListClient merchantId city mbLimit mbOffset mbSpecialLocationTypes) "SpecialLocationList" specialLocationListApi
+  result <- try @_ @SomeException $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (specialLocationListClient merchantId city (Just merchant.driverOfferApiKey) mbLimit mbOffset mbSpecialLocationTypes) "SpecialLocationList" specialLocationListApi
   case result of
     Left _ -> pure Nothing
     Right locations -> pure (Just locations)
@@ -1612,10 +1621,11 @@ type TollUpsertAPI =
     :> Capture "city" Context.City
     :> "toll"
     :> "upsert"
+    :> Header "api-key" Text
     :> MultipartForm Tmp TollUpsertReq
     :> Post '[JSON] TollUpsertResp
 
-tollUpsertClient :: Text -> Context.City -> (LBS.ByteString, TollUpsertReq) -> EulerClient TollUpsertResp
+tollUpsertClient :: Text -> Context.City -> Maybe Text -> (LBS.ByteString, TollUpsertReq) -> EulerClient TollUpsertResp
 tollUpsertClient = client tollUpsertApi
 
 tollUpsertApi :: Proxy TollUpsertAPI
@@ -1636,7 +1646,7 @@ upsertTollsFromCsv merchant city csvFile = do
   let merchantId = merchant.driverOfferMerchantId
   let req = TollUpsertReq csvFile
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (tollUpsertClient merchantId city ("XXX00XXX", req)) "TollUpsert" tollUpsertApi
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (tollUpsertClient merchantId city (Just merchant.driverOfferApiKey) ("XXX00XXX", req)) "TollUpsert" tollUpsertApi
 
 ---------------------------------------------------------------------
 -- Toll List
@@ -1648,11 +1658,12 @@ type TollListAPI =
     :> Capture "city" Context.City
     :> "toll"
     :> "list"
+    :> Header "api-key" Text
     :> QueryParam "limit" Int
     :> QueryParam "offset" Int
     :> Get '[JSON] [DM.TollAPIEntity]
 
-tollListClient :: Text -> Context.City -> Maybe Int -> Maybe Int -> EulerClient [DM.TollAPIEntity]
+tollListClient :: Text -> Context.City -> Maybe Text -> Maybe Int -> Maybe Int -> EulerClient [DM.TollAPIEntity]
 tollListClient = client tollListApi
 
 tollListApi :: Proxy TollListAPI
@@ -1673,7 +1684,7 @@ getTollList merchant city mbLimit mbOffset = do
   let internalUrl = merchant.driverOfferBaseUrl
   let merchantId = merchant.driverOfferMerchantId
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  result <- try @_ @SomeException $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (tollListClient merchantId city mbLimit mbOffset) "TollList" tollListApi
+  result <- try @_ @SomeException $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (tollListClient merchantId city (Just merchant.driverOfferApiKey) mbLimit mbOffset) "TollList" tollListApi
   case result of
     Left _ -> pure Nothing
     Right tolls -> pure (Just tolls)
@@ -1688,6 +1699,7 @@ type GeometryListAPI =
     :> Capture "city" Context.City
     :> "geometry"
     :> "list"
+    :> Header "api-key" Text
     :> QueryParam "limit" Int
     :> QueryParam "offset" Int
     :> QueryParam "allCities" Bool
@@ -1701,7 +1713,7 @@ data GeometryAPIEntity = GeometryAPIEntity
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
-geometryListClient :: Text -> Context.City -> Maybe Int -> Maybe Int -> Maybe Bool -> EulerClient [GeometryAPIEntity]
+geometryListClient :: Text -> Context.City -> Maybe Text -> Maybe Int -> Maybe Int -> Maybe Bool -> EulerClient [GeometryAPIEntity]
 geometryListClient = client geometryListApi
 
 geometryListApi :: Proxy GeometryListAPI
@@ -1723,7 +1735,7 @@ getGeometryList merchant city mbLimit mbOffset mbAllCities = do
   let internalUrl = merchant.driverOfferBaseUrl
   let merchantId = merchant.driverOfferMerchantId
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  result <- try @_ @SomeException $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (geometryListClient merchantId city mbLimit mbOffset mbAllCities) "GeometryList" geometryListApi
+  result <- try @_ @SomeException $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (geometryListClient merchantId city (Just merchant.driverOfferApiKey) mbLimit mbOffset mbAllCities) "GeometryList" geometryListApi
   case result of
     Left _ -> pure Nothing
     Right geoms -> pure (Just geoms)
@@ -1745,10 +1757,11 @@ type GeometryUpdateAPI =
     :> Capture "city" Context.City
     :> "geometry"
     :> "update"
+    :> Header "api-key" Text
     :> ReqBody '[JSON] GeometryUpdateReq
     :> Put '[JSON] APISuccess
 
-geometryUpdateClient :: Text -> Context.City -> GeometryUpdateReq -> EulerClient APISuccess
+geometryUpdateClient :: Text -> Context.City -> Maybe Text -> GeometryUpdateReq -> EulerClient APISuccess
 geometryUpdateClient = client geometryUpdateApi
 
 geometryUpdateApi :: Proxy GeometryUpdateAPI
@@ -1771,7 +1784,7 @@ updateGeometry merchant city region newGeom newGeomGeoJson = do
   let merchantId = merchant.driverOfferMerchantId
   let req = GeometryUpdateReq region newGeom newGeomGeoJson
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  void $ try @_ @SomeException $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (geometryUpdateClient merchantId city req) "GeometryUpdate" geometryUpdateApi
+  void $ try @_ @SomeException $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (geometryUpdateClient merchantId city (Just merchant.driverOfferApiKey) req) "GeometryUpdate" geometryUpdateApi
 
 data VehicleServiceTierInfo = VehicleServiceTierInfo
   { serviceTierType :: ServiceTierType,
@@ -1883,105 +1896,62 @@ rideFeedbackRetryableActions :: RideFeedbackCallFlow m r => Text -> BaseUrl -> T
 rideFeedbackRetryableActions apiKey internalUrl bppBookingId responseId =
   callRideFeedbackApi internalUrl "RideFeedbackRetryableActions" (rideFeedbackRetryableActionsClient bppBookingId responseId (Just apiKey))
 
-data SharedCabAllocationReq = SharedCabAllocationReq
-  { bookingId :: Text,
-    driverId :: Text,
-    seats :: Maybe Int,
-    boardingCode :: Maybe Text,
-    vehicleNumber :: Maybe Text,
-    boardStopCode :: Maybe Text,
-    etaSeconds :: Maybe Int,
-    fare :: HighPrecMoney,
-    -- the rest are set only for an offer the driver accepts or declines
-    offerExpiresAt :: Maybe UTCTime,
-    firstName :: Maybe Text,
-    dropStopCode :: Maybe Text,
-    boardStop :: Maybe Text,
-    dropStop :: Maybe Text,
-    boardStopAddress :: Maybe Text,
-    dropStopAddress :: Maybe Text
+data NudgeStop = NudgeStop
+  { code :: Text,
+    name :: Text,
+    point :: LatLong
   }
-  deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
-type SharedCabAllocationFCMAPI =
-  "internal"
-    :> "sharedCabAllocationFCM"
-    :> ReqBody '[JSON] SharedCabAllocationReq
-    :> Header "token" Text
-    :> Post '[JSON] APISuccess
-
-sharedCabAllocationFCMClient :: SharedCabAllocationReq -> Maybe Text -> EulerClient APISuccess
-sharedCabAllocationFCMClient = client sharedCabAllocationFCMApi
-
-sharedCabAllocationFCMApi :: Proxy SharedCabAllocationFCMAPI
-sharedCabAllocationFCMApi = Proxy
-
-sharedCabAllocationFCM ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  SharedCabAllocationReq ->
-  m APISuccess
-sharedCabAllocationFCM apiKey internalUrl req = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (sharedCabAllocationFCMClient req (Just apiKey)) "SharedCabAllocationFCM" sharedCabAllocationFCMApi
-
-data SharedCabCheckInReq = SharedCabCheckInReq
-  { driverId :: Text,
-    routeCode :: Text
+data OnRouteCab = OnRouteCab
+  { vehicleNumber :: Text,
+    nextIdx :: Int
   }
-  deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
-type SharedCabCheckInFCMAPI =
-  "internal"
-    :> "sharedCabCheckInFCM"
-    :> ReqBody '[JSON] SharedCabCheckInReq
-    :> Header "token" Text
-    :> Post '[JSON] APISuccess
+data NudgeRoute = NudgeRoute
+  { routeCode :: Text,
+    routeName :: Text,
+    stops :: [NudgeStop],
+    ahead :: [Int],
+    onRoute :: [OnRouteCab]
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
-sharedCabCheckInFCMClient :: SharedCabCheckInReq -> Maybe Text -> EulerClient APISuccess
-sharedCabCheckInFCMClient = client sharedCabCheckInFCMApi
+data NudgeTunables = NudgeTunables
+  { minRiders :: Int,
+    maxLookups :: Int,
+    idleRadiusM :: Int,
+    mergeRadiusM :: Int,
+    maxOptions :: Int,
+    maxIdlePerRoute :: Int,
+    expiresAt :: UTCTime
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
-sharedCabCheckInFCMApi :: Proxy SharedCabCheckInFCMAPI
-sharedCabCheckInFCMApi = Proxy
+data SharedCabDemandNudgeReq = SharedCabDemandNudgeReq
+  { routes :: [NudgeRoute],
+    onRoutePlates :: [Text],
+    tunables :: NudgeTunables
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
-sharedCabCheckInFCM ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  SharedCabCheckInReq ->
-  m APISuccess
-sharedCabCheckInFCM apiKey internalUrl req = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (sharedCabCheckInFCMClient req (Just apiKey)) "SharedCabCheckInFCM" sharedCabCheckInFCMApi
-
-newtype SharedCabDriverCallNumberResp = SharedCabDriverCallNumberResp {driverNumber :: Text}
-  deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
-
-type SharedCabDriverCallNumberAPI =
+type SharedCabDemandNudgeAPI =
   "internal"
     :> "sharedCab"
-    :> "driver"
-    :> Capture "driverId" Text
-    :> "callNumber"
+    :> Capture "merchantId" Text
+    :> "demandNudge"
+    :> ReqBody '[JSON] SharedCabDemandNudgeReq
     :> Header "token" Text
-    :> Get '[JSON] SharedCabDriverCallNumberResp
+    :> Post '[JSON] APISuccess
 
-sharedCabDriverCallNumberClient :: Text -> Maybe Text -> EulerClient SharedCabDriverCallNumberResp
-sharedCabDriverCallNumberClient = client sharedCabDriverCallNumberApi
+sharedCabDemandNudgeClient :: Text -> SharedCabDemandNudgeReq -> Maybe Text -> EulerClient APISuccess
+sharedCabDemandNudgeClient = client sharedCabDemandNudgeApi
 
-sharedCabDriverCallNumberApi :: Proxy SharedCabDriverCallNumberAPI
-sharedCabDriverCallNumberApi = Proxy
+sharedCabDemandNudgeApi :: Proxy SharedCabDemandNudgeAPI
+sharedCabDemandNudgeApi = Proxy
 
-sharedCabDriverCallNumber ::
+sharedCabDemandNudge ::
   ( MonadFlow m,
     CoreMetrics m,
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
@@ -1990,7 +1960,8 @@ sharedCabDriverCallNumber ::
   Text ->
   BaseUrl ->
   Text ->
-  m SharedCabDriverCallNumberResp
-sharedCabDriverCallNumber apiKey internalUrl driverId = do
+  SharedCabDemandNudgeReq ->
+  m APISuccess
+sharedCabDemandNudge apiKey internalUrl driverMerchantId req = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (sharedCabDriverCallNumberClient driverId (Just apiKey)) "SharedCabDriverCallNumber" sharedCabDriverCallNumberApi
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (sharedCabDemandNudgeClient driverMerchantId req (Just apiKey)) "SharedCabDemandNudge" sharedCabDemandNudgeApi

@@ -1,5 +1,3 @@
-{-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE MultiParamTypeClasses #-}
 {-# OPTIONS_GHC -O0 #-}
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
@@ -131,7 +129,6 @@ import qualified Lib.Scheduler.Types as Fields
 import qualified Lib.Yudhishthira.Event.KaalChakra.Internal as Fields
 import qualified Lib.Yudhishthira.Event.KaalChakra.JobControl as ChakraJobControl
 import qualified Lib.Yudhishthira.Flow.Dashboard as YudhishthiraFlow
-import qualified Lib.Yudhishthira.SchemaInstances ()
 import Lib.Yudhishthira.SchemaTH
 import Lib.Yudhishthira.SchemaUtils
 import qualified Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicElement as CADLE
@@ -140,6 +137,7 @@ import qualified Lib.Yudhishthira.Storage.Queries.NammaTagTriggerV2 as QNammaTag
 import qualified Lib.Yudhishthira.Storage.Queries.NammaTagV2 as QNammaTagV2
 import qualified Lib.Yudhishthira.Storage.Queries.TagActionNotificationConfig as SQTANC
 import qualified Lib.Yudhishthira.Tools.Utils as LYTU
+import qualified Lib.Yudhishthira.Types as AppDynamicLogicResp (AppDynamicLogicResp (..))
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified Lib.Yudhishthira.Types.AppDynamicLogicElement as Fields
 import qualified Lib.Yudhishthira.Types.AppDynamicLogicRollout as LYTADLR
@@ -305,6 +303,7 @@ instance Default FRT.InvoiceContext where
         hasAdjustments = False,
         issuedToName = Nothing,
         issuedToAddress = Nothing,
+        issuedToGstin = Nothing,
         supplierName = Nothing,
         supplierAddress = Nothing,
         supplierGSTIN = Nothing,
@@ -561,7 +560,7 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       let configWrap = LYT.Config defaultConfig Nothing 1
       logicData :: (LYT.Config DTT.TransporterConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
       verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy (LYT.Config DTT.TransporterConfig)) req logicData
-      pure (verified :: LYT.AppDynamicLogicResp) {LYT.errors = verified.errors <> map Text.unpack walletErrors}
+      pure (verified :: LYT.AppDynamicLogicResp) {AppDynamicLogicResp.errors = verified.errors <> map Text.unpack walletErrors}
     LYT.INVOICE_TEMPLATE _scope -> do
       logicData :: FRT.InvoiceContext <- YudhishthiraFlow.createLogicData def (Prelude.listToMaybe req.inputData)
       YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy A.Value) req logicData
@@ -627,7 +626,7 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       let configWrap = LYT.Config defaultConfig Nothing 1
       logicData :: (LYT.Config DRFCfg.RideFeedbackConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
       verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantId (cast merchantOpCityId) (Proxy :: Proxy (LYT.Config DRFCfg.RideFeedbackConfig)) req logicData
-      pure (verified :: LYT.AppDynamicLogicResp) {LYT.errors = verified.errors <> map Text.unpack cityErrors}
+      pure (verified :: LYT.AppDynamicLogicResp) {AppDynamicLogicResp.errors = verified.errors <> map Text.unpack cityErrors}
     _ -> throwError $ InvalidRequest "Logic Domain not supported"
 
   when resp.isRuleUpdated $ case req.domain of
@@ -1066,6 +1065,7 @@ getNammaTagConfigPilotAlwaysOnList merchantShortId opCity domain = do
 
 getNammaTagConfigPilotGetTableData :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> LYT.ConfigType -> Environment.Flow LYT.TableDataResp
 getNammaTagConfigPilotGetTableData _merchantShortId _opCity configType = do
+  LYTU.throwIfSensitiveConfigType configType
   merchant <- findMerchantByShortId _merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just _opCity)
   let domain = LYT.DRIVER_CONFIG configType
@@ -1075,6 +1075,7 @@ getNammaTagConfigPilotGetTableData _merchantShortId _opCity configType = do
 -- table directly instead of the effective (in-mem + Redis + rollout) value.
 getNammaTagConfigPilotGetTableDataFromDB :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> LYT.ConfigType -> Environment.Flow LYT.TableDataResp
 getNammaTagConfigPilotGetTableDataFromDB _merchantShortId _opCity configType = do
+  LYTU.throwIfSensitiveConfigType configType
   merchant <- findMerchantByShortId _merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just _opCity)
   let domain = LYT.DRIVER_CONFIG configType
@@ -1127,6 +1128,7 @@ postNammaTagConfigPilotGetConfigWithDimensions :: Kernel.Types.Id.ShortId Domain
 postNammaTagConfigPilotGetConfigWithDimensions _merchantShortId _opCity configType req = do
   unless (configType == req.configType) $
     throwError $ InvalidRequest "configType in the path does not match the request body"
+  LYTU.throwIfSensitiveConfigType configType
   merchant <- findMerchantByShortId _merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just _opCity)
   let mocId = merchantOpCityId.getId

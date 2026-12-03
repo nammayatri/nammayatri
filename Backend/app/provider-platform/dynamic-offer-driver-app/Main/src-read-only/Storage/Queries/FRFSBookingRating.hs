@@ -27,13 +27,15 @@ findByBookingId bookingId = do findOneWithKV [Se.Is Beam.bookingId $ Se.Eq booki
 
 updateRating ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Types.Id.Id Domain.Types.FRFSBookingRating.FRFSBookingRating -> m ())
-updateRating driverRatingValue fleetRatingValue feedbackDetails id = do
+  (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Data.Text.Text -> Kernel.Prelude.Maybe [Data.Text.Text] -> Kernel.Prelude.Maybe [Data.Text.Text] -> Kernel.Types.Id.Id Domain.Types.FRFSBookingRating.FRFSBookingRating -> m ())
+updateRating driverRatingValue fleetRatingValue feedbackDetails driverBadges fleetBadges id = do
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.driverRatingValue driverRatingValue,
       Se.Set Beam.fleetRatingValue fleetRatingValue,
       Se.Set Beam.feedbackDetails feedbackDetails,
+      Se.Set Beam.driverBadges driverBadges,
+      Se.Set Beam.fleetBadges fleetBadges,
       Se.Set Beam.updatedAt _now
     ]
     [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
@@ -46,9 +48,11 @@ updateByPrimaryKey (Domain.Types.FRFSBookingRating.FRFSBookingRating {..}) = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.bookingId bookingId,
+      Se.Set Beam.driverBadges driverBadges,
       Se.Set Beam.driverId (Kernel.Types.Id.getId <$> driverId),
       Se.Set Beam.driverRatingValue driverRatingValue,
       Se.Set Beam.feedbackDetails feedbackDetails,
+      Se.Set Beam.fleetBadges fleetBadges,
       Se.Set Beam.fleetNumber fleetNumber,
       Se.Set Beam.fleetRatingValue fleetRatingValue,
       Se.Set Beam.gtfsId gtfsId,
@@ -65,9 +69,11 @@ instance FromTType' Beam.FRFSBookingRating Domain.Types.FRFSBookingRating.FRFSBo
         Domain.Types.FRFSBookingRating.FRFSBookingRating
           { bookingId = bookingId,
             createdAt = createdAt,
+            driverBadges = driverBadges,
             driverId = Kernel.Types.Id.Id <$> driverId,
             driverRatingValue = driverRatingValue,
             feedbackDetails = feedbackDetails,
+            fleetBadges = fleetBadges,
             fleetNumber = fleetNumber,
             fleetRatingValue = fleetRatingValue,
             gtfsId = gtfsId,
@@ -82,9 +88,11 @@ instance ToTType' Beam.FRFSBookingRating Domain.Types.FRFSBookingRating.FRFSBook
     Beam.FRFSBookingRatingT
       { Beam.bookingId = bookingId,
         Beam.createdAt = createdAt,
+        Beam.driverBadges = driverBadges,
         Beam.driverId = Kernel.Types.Id.getId <$> driverId,
         Beam.driverRatingValue = driverRatingValue,
         Beam.feedbackDetails = feedbackDetails,
+        Beam.fleetBadges = fleetBadges,
         Beam.fleetNumber = fleetNumber,
         Beam.fleetRatingValue = fleetRatingValue,
         Beam.gtfsId = gtfsId,

@@ -124,9 +124,7 @@ executables:
       - condition: flag(Local)
         then:
           ghc-options:
-            - -Wno-ambiguous-fields
             - -Wno-incomplete-uni-patterns
-            - -Wno-incomplete-record-updates
             - -O0
             - -funfolding-use-threshold20
             - -fno-cse
@@ -135,8 +133,6 @@ executables:
             - -j4
         else:
           ghc-options:
-            - -Wno-ambiguous-fields
             - -Wno-incomplete-uni-patterns
-            - -Wno-incomplete-record-updates
             - -O2
             - -j4

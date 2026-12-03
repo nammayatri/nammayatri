@@ -68,6 +68,7 @@ import qualified Domain.Types.Rating as DRating
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as Fields
 import Domain.Types.VehicleRegistrationCertificate
+import qualified Domain.Types.VehicleRegistrationCertificate as DVehicleRegistrationCertificate (VehicleRegistrationCertificateE (..))
 import qualified Domain.Types.VehicleServiceTier as DVST
 import qualified Domain.Types.VehicleVariant as DV
 import Environment
@@ -94,6 +95,7 @@ import qualified SharedLogic.DriverFee as SLDriverFee
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
+import qualified SharedLogic.Finance.PostpaidFeeInvoice as PostpaidFeeInvoice
 import qualified SharedLogic.Finance.Wallet as FWallet
 import qualified SharedLogic.FleetDriverSettings as FDS
 import SharedLogic.Merchant (findMerchantByShortId)
@@ -305,6 +307,8 @@ recordPayment isExempted merchantShortId opCity reqDriverId requestorId serviceN
             QINV.create invoice
         )
         driverFees
+      cashCollectionId <- generateGUID
+      PostpaidFeeInvoice.createPostpaidFeeInvoice transporterConfig driver cashCollectionId Nothing PostpaidFeeInvoice.PostpaidCash driverFees
     fork "sending dashboard sms - collected cash" $ do
       Sms.sendDashboardSms merchantId merchantOpCityId Sms.CASH_COLLECTED Nothing personId Nothing totalFee
   pure Success
@@ -360,8 +364,9 @@ getDriverInfo ::
   Maybe Text ->
   Maybe (Id Common.Driver) ->
   Maybe Text ->
+  Maybe Text ->
   Flow Common.DriverInfoRes
-getDriverInfo merchantShortId opCity fleetOwnerId mbFleet mbMobileNumber mbMobileCountryCode mbVehicleNumber mbDlNumber mbRcNumber mbEmail mbPersonId mbWalletId = do
+getDriverInfo merchantShortId opCity fleetOwnerId mbFleet mbMobileNumber mbMobileCountryCode mbVehicleNumber mbDlNumber mbRcNumber mbEmail mbPersonId mbWalletId mbOperatorBadgeToken = do
   when (isJust mbMobileCountryCode && isNothing mbMobileNumber) $
     throwError $ InvalidRequest "\"mobileCountryCode\" can be used only with \"mobileNumber\""
   merchant <- findMerchantByShortId merchantShortId
@@ -391,36 +396,40 @@ getDriverInfo merchantShortId opCity fleetOwnerId mbFleet mbMobileNumber mbMobil
         pure $ SGuard.TargetDriver person.id
       _ -> throwError FleetSearchParamNotSupported
     SGuard.guardOnboardingAction transporterConfig (SGuard.ActorFleet (Id fleetOwnerId)) SGuard.View target
-  driverWithRidesCount <- case (mbMobileNumber, mbVehicleNumber, mbDlNumber, mbRcNumber, mbEmail, mbPersonId') of
-    (Just mobileNumber, Nothing, Nothing, Nothing, Nothing, Nothing) -> do
+  driverWithRidesCount <- case (mbMobileNumber, mbVehicleNumber, mbDlNumber, mbRcNumber, mbEmail, mbPersonId', mbOperatorBadgeToken) of
+    (Just mobileNumber, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -> do
       mobileNumberDbHash <- getDbHash mobileNumber
       let mobileCountryCode = fromMaybe (P.getCountryMobileCode merchantOpCity.country) (DCommon.appendPlusInMobileCountryCode mbMobileCountryCode)
       B.runInReplica $
-        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity (Just (mobileNumberDbHash, mobileCountryCode)) Nothing Nothing Nothing Nothing Nothing
+        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity (Just (mobileNumberDbHash, mobileCountryCode)) Nothing Nothing Nothing Nothing Nothing Nothing
           >>= fromMaybeM (PersonDoesNotExist $ mobileCountryCode <> mobileNumber)
-    (Nothing, Just vehicleNumber, Nothing, Nothing, Nothing, Nothing) -> do
+    (Nothing, Just vehicleNumber, Nothing, Nothing, Nothing, Nothing, Nothing) -> do
       B.runInReplica $
-        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing (Just vehicleNumber) Nothing Nothing Nothing Nothing
+        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing (Just vehicleNumber) Nothing Nothing Nothing Nothing Nothing
           >>= fromMaybeM (VehicleDoesNotExist vehicleNumber)
-    (Nothing, Nothing, Just driverLicenseNumber, Nothing, Nothing, Nothing) -> do
+    (Nothing, Nothing, Just driverLicenseNumber, Nothing, Nothing, Nothing, Nothing) -> do
       dlNumberHash <- getDbHash driverLicenseNumber
       B.runInReplica $
-        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing Nothing (Just dlNumberHash) Nothing Nothing Nothing
+        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing Nothing (Just dlNumberHash) Nothing Nothing Nothing Nothing
           >>= fromMaybeM (InvalidRequest "License does not exist.")
-    (Nothing, Nothing, Nothing, Just rcNumber, Nothing, Nothing) -> do
+    (Nothing, Nothing, Nothing, Just rcNumber, Nothing, Nothing, Nothing) -> do
       rcNumberHash <- getDbHash rcNumber
       B.runInReplica $
-        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing Nothing Nothing (Just rcNumberHash) Nothing Nothing
+        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing Nothing Nothing (Just rcNumberHash) Nothing Nothing Nothing
           >>= fromMaybeM (InvalidRequest "Registration certificate does not exist.")
-    (Nothing, Nothing, Nothing, Nothing, Just email, Nothing) -> do
+    (Nothing, Nothing, Nothing, Nothing, Just email, Nothing, Nothing) -> do
       B.runInReplica $
-        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing Nothing Nothing Nothing (Just email) Nothing
+        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing Nothing Nothing Nothing (Just email) Nothing Nothing
           >>= fromMaybeM (InvalidRequest "Email does not exist.")
-    (Nothing, Nothing, Nothing, Nothing, Nothing, Just personId) -> do
+    (Nothing, Nothing, Nothing, Nothing, Nothing, Just personId, Nothing) -> do
       B.runInReplica $
-        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing Nothing Nothing Nothing Nothing (Just personId)
+        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing Nothing Nothing Nothing Nothing (Just personId) Nothing
           >>= fromMaybeM (PersonDoesNotExist $ personId.getId)
-    _ -> throwError $ InvalidRequest "Exactly one of query parameters \"mobileNumber\", \"vehicleNumber\", \"dlNumber\", \"rcNumber\", \"email\", \"personId\", \"walletId\" is required"
+    (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Just operatorBadgeToken) -> do
+      B.runInReplica $
+        QDriverStats.fetchDriverInfoWithRidesCount merchant merchantOpCity Nothing Nothing Nothing Nothing Nothing Nothing (Just operatorBadgeToken)
+          >>= fromMaybeM (PersonDoesNotExist operatorBadgeToken)
+    _ -> throwError $ InvalidRequest "Exactly one of query parameters \"mobileNumber\", \"vehicleNumber\", \"dlNumber\", \"rcNumber\", \"email\", \"personId\", \"walletId\", \"operatorBadgeToken\" is required"
   let driverId = driverWithRidesCount.person.id
   mbDriverLicense <- B.runInReplica $ QDriverLicense.findByDriverId driverId
   rcAssociationHistory <- B.runInReplica $ QRCAssociation.findAllByDriverId driverId
@@ -983,7 +992,7 @@ postDriverAddVehicle merchantShortId opCity reqDriverId req = do
     Nothing -> pure []
     Just rules -> do
       let rcValidationReq = DomainRC.RCValidationReq {mYManufacturing = req.mYManufacturing, fuelType = req.fuelType, vehicleClass = Just req.vehicleClass, manufacturer = Just req.make, model = Just req.model}
-      DomainRC.validateRCResponse rcValidationReq rules (fromMaybe ENGLISH requestor.language)
+      DomainRC.validateRCResponse requestor.merchantOperatingCityId rcValidationReq rules (fromMaybe ENGLISH requestor.language)
   -- Create RC for vehicle before verifying it
   let mbFleetOwnerId = bool Nothing (Just $ requestor.id.getId) (DCommon.checkFleetOwnerRole requestor.role)
 
@@ -1002,7 +1011,7 @@ postDriverAddVehicle merchantShortId opCity reqDriverId req = do
   mbNewRC <- buildRC merchant.id merchantOpCityId createRCInput allFailures
   case mbNewRC of
     Just builtRC -> do
-      let newRC = builtRC {verified = Just True, approved = Just True} :: VehicleRegistrationCertificate
+      let newRC = builtRC {DVehicleRegistrationCertificate.verified = Just True, DVehicleRegistrationCertificate.approved = Just True} :: VehicleRegistrationCertificate
       let isInvalid = newRC.verificationStatus == Documents.INVALID
       when (isInvalid && null newRC.failedRules) $
         throwError

@@ -1,5 +1,4 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
 
 module Domain.Action.Dashboard.RideBooking.MultiModal (getMultiModalList, postMultiModalSendMessage, postMultiModalSendDirectMessage, postMultiModalAddComment, getMultiModalGetComments) where
 
@@ -22,7 +21,6 @@ import qualified Email.Types as EmailT
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (decrypt)
-import qualified Kernel.External.Encryption as Fields
 import qualified Kernel.External.Notification as Notification
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
@@ -96,7 +94,7 @@ notifyCustomerFromDashboard customerId req = do
   case req.channel of
     API.Types.Dashboard.RideBooking.MultiModal.WHATSAPP -> do
       whenJust req.messageKey $ \messageKey -> do
-        mbMerchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKey person.merchantOperatingCityId messageKey Nothing
+        mbMerchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage person.merchantOperatingCityId messageKey person.language Nothing
         whenJust mbMerchantMessage $ \merchantMessage -> do
           mbPhoneNumber <- decrypt `mapM` person.mobileNumber
           whenJust mbPhoneNumber $ \phoneNumber -> do
@@ -104,7 +102,7 @@ notifyCustomerFromDashboard customerId req = do
             void $ Whatsapp.whatsAppSendMessageWithTemplateIdAPI person.merchantId person.merchantOperatingCityId (Whatsapp.SendWhatsAppMessageWithTemplateIdApIReq phoneNumber merchantMessage.templateId variables Nothing Nothing merchantMessage.mediaUrl)
     API.Types.Dashboard.RideBooking.MultiModal.SMS -> do
       whenJust req.messageKey $ \messageKey -> do
-        mbMerchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKey person.merchantOperatingCityId messageKey Nothing
+        mbMerchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage person.merchantOperatingCityId messageKey person.language Nothing
         whenJust mbMerchantMessage $ \merchantMessage -> do
           mbPhoneNumber <- decrypt `mapM` person.mobileNumber
           whenJust mbPhoneNumber $ \phoneNumber -> do

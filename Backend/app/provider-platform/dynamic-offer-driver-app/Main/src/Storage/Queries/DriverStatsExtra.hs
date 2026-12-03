@@ -1,11 +1,13 @@
 module Storage.Queries.DriverStatsExtra where
 
+import qualified Database.Beam as B
 import Domain.Types.DriverInformation
 import Domain.Types.DriverStats as Domain
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
 import Domain.Types.Vehicle
+import qualified EulerHS.Language as L
 import GHC.Float (int2Double)
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
@@ -15,6 +17,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Sequelize as Se
 import SharedLogic.DriverFee (mkCachedKeyTotalRidesByDriverId)
+import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.DriverStats as BeamDS
 import Storage.Queries.OrphanInstances.DriverStats ()
 import Storage.Queries.Person (DriverWithRidesCount (..), fetchDriverInfo)
@@ -50,6 +53,7 @@ createInitialDriverStats currency distanceUnit driverId = do
             totalRatingScore = Just 0,
             isValidRating = Just False,
             totalPayoutEarnings = 0.0,
+            totalIncentiveJourneyEarnings = 0.0,
             totalPayoutAmountPaid = Nothing,
             totalValidActivatedRides = 0,
             totalReferralCounts = 0,
@@ -85,6 +89,35 @@ findAllByDriverIdList driverIds =
   if null driverIds
     then pure []
     else findAllWithKV [Se.Is BeamDS.driverId $ Se.In (getId <$> driverIds)]
+
+-- | Sum of online_duration (seconds) for the given drivers. Postgres only, so seconds still in Redis are not included.
+-- Nothing is a query failure. Just 0 is a successful sum, including an empty driver list.
+sumOnlineDurationSeconds ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  [Id Driver] ->
+  m (Maybe Int)
+sumOnlineDurationSeconds driverIds =
+  if null driverIds
+    then pure (Just 0)
+    else do
+      dbConf <- getReplicaBeamConfig
+      res <-
+        L.runDB dbConf $
+          L.findRows $
+            B.select $
+              B.aggregate_
+                ( \stats ->
+                    B.as_ @(Maybe Seconds) $ B.sum_ (B.coalesce_ [BeamDS.onlineDuration stats] (B.val_ (Seconds 0)))
+                )
+                $ B.filter_'
+                  (\stats -> B.sqlBool_ (BeamDS.driverId stats `B.in_` (B.val_ . getId <$> driverIds)))
+                  $ B.all_ (BeamCommon.driverStats BeamCommon.atlasDB)
+      case res of
+        Right rows ->
+          pure $ Just $ maybe 0 (maybe 0 (.getSeconds)) (listToMaybe rows)
+        Left err -> do
+          logTagError "DriverStats" $ "sumOnlineDurationSeconds failed: " <> show err
+          pure Nothing
 
 findAllByDriverIdListFromDb :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Driver] -> m [DriverStats]
 findAllByDriverIdListFromDb driverIds =
@@ -186,6 +219,21 @@ updateCoinToCashByDriverId driverId amountToAdd = do
         [Se.Is BeamDS.driverId (Se.Eq (getId driverId))]
     Nothing -> pure ()
 
+-- | Bump lifetime IJ reward ₹ (Cash/NetOff/Coins→cash/SWO estimate). No-op when amount <= 0 or row missing.
+incrementTotalIncentiveJourneyEarnings :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Driver -> HighPrecMoney -> m ()
+incrementTotalIncentiveJourneyEarnings driverId amountToAdd = do
+  when (amountToAdd > 0) $ do
+    now <- getCurrentTime
+    mbDriverStat <- findById driverId
+    case mbDriverStat of
+      Just driverStat ->
+        updateWithKV
+          [ Se.Set BeamDS.totalIncentiveJourneyEarnings $ Just (driverStat.totalIncentiveJourneyEarnings + amountToAdd),
+            Se.Set BeamDS.updatedAt now
+          ]
+          [Se.Is BeamDS.driverId (Se.Eq (getId driverId))]
+      Nothing -> pure ()
+
 updateCoinFieldsByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Driver -> HighPrecMoney -> m ()
 updateCoinFieldsByDriverId driverId amount = do
   now <- getCurrentTime
@@ -249,9 +297,9 @@ updateAverageRating (Id driverId') totalRatingsCount' totalRatingScore' isValidR
     ]
     [Se.Is BeamDS.driverId (Se.Eq driverId')]
 
-fetchDriverInfoWithRidesCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Merchant -> DMOC.MerchantOperatingCity -> Maybe (DbHash, Text) -> Maybe Text -> Maybe DbHash -> Maybe DbHash -> Maybe Text -> Maybe (Id Person) -> m (Maybe DriverWithRidesCount)
-fetchDriverInfoWithRidesCount merchant moCity mbMobileNumberDbHashWithCode mbVehicleNumber mbDlNumberHash mbRcNumberHash email mbDriverId = do
-  mbDriverInfo <- fetchDriverInfo merchant moCity mbMobileNumberDbHashWithCode mbVehicleNumber mbDlNumberHash mbRcNumberHash email mbDriverId
+fetchDriverInfoWithRidesCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Merchant -> DMOC.MerchantOperatingCity -> Maybe (DbHash, Text) -> Maybe Text -> Maybe DbHash -> Maybe DbHash -> Maybe Text -> Maybe (Id Person) -> Maybe Text -> m (Maybe DriverWithRidesCount)
+fetchDriverInfoWithRidesCount merchant moCity mbMobileNumberDbHashWithCode mbVehicleNumber mbDlNumberHash mbRcNumberHash email mbDriverId mbOperatorBadgeToken = do
+  mbDriverInfo <- fetchDriverInfo merchant moCity mbMobileNumberDbHashWithCode mbVehicleNumber mbDlNumberHash mbRcNumberHash email mbDriverId mbOperatorBadgeToken
   addRidesCount `mapM` mbDriverInfo
   where
     addRidesCount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => (Person, DriverInformation, Maybe Vehicle) -> m DriverWithRidesCount

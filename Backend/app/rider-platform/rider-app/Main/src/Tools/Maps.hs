@@ -27,6 +27,7 @@ module Tools.Maps
     getTripRoutes,
     getDistanceForCancelRide,
     getDistanceForScheduledRides,
+    getDistanceViaOSRM,
     getMerchantOperatingCityId,
     getMultimodalWalkDistance,
     getMultimodalJourneyDistances,
@@ -97,6 +98,20 @@ getDistanceForCancelRide ::
   GetDistanceReq a b ->
   m (GetDistanceResp a b)
 getDistanceForCancelRide = runWithServiceConfig Maps.getDistance (.getDistancesForCancelRide)
+
+getDistanceViaOSRM ::
+  ( ServiceFlow m r,
+    HasCoordinates a,
+    HasCoordinates b,
+    ToJSON a,
+    ToJSON b
+  ) =>
+  Id Merchant ->
+  Id MerchantOperatingCity ->
+  Maybe Text ->
+  GetDistanceReq a b ->
+  m (GetDistanceResp a b)
+getDistanceViaOSRM merchantId merchantOperatingCityId = runWithExplicitServiceConfig Maps.getDistance merchantId merchantOperatingCityId Maps.OSRM
 
 getDistanceForScheduledRides ::
   ( ServiceFlow m r,

@@ -392,6 +392,7 @@ FRFSTicketBooking:
     overrideType: Maybe OverrideType
     overriddenAmount: Maybe HighPrecMoney
     overrideAppliedEntityId: Maybe Text
+    settleableAmount: Maybe HighPrecMoney
     id: Id FRFSTicketBooking
     searchId: Id FRFSSearch
     bppOrderId: Maybe Text
@@ -480,7 +481,13 @@ FRFSTicketBooking:
     clientBundleVersion: Maybe Version
     isSpotBooking: Maybe Bool
     vehicleTripId: Maybe Text
+    # The driver platform's ride that carries this passenger (a SharedRoute run). Set when the ticket is
+    # bound to a run: at booking for a timetabled shuttle, at allocation for a shared cab. The run's manifest
+    # is every CONFIRMED booking with this rideId. Replaces vehicleTripId once shared cab moves onto runs.
+    rideId: Maybe Text
     sharedCabNoShows: Int
+    cancellationReason: Maybe Text
+    cancellationOperationId: Maybe Text
 
   default:
     customerCancelled: "false"
@@ -544,6 +551,7 @@ FRFSTicketBooking:
     toStationLon: double precision
     overrideType: text
     vehicleTripId: character varying(36)
+    rideId: character varying(36)
 
   constraints:
     id: PrimaryKey
@@ -554,6 +562,7 @@ FRFSTicketBooking:
     tripId: "!SecondaryKey"
     waybillNo: "!SecondaryKey"
     overrideAppliedEntityId: "!SecondaryKey"
+    rideId: "!SecondaryKey" # forcing to be a secondary key; the run's manifest reads its passengers by rideId from an Extra query
 
   queries:
     findById:
@@ -571,6 +580,12 @@ FRFSTicketBooking:
     findAllByStatus:
       kvFunction: findAllWithKV
       where: status
+    findAllByRideIdAndStatuses:
+      kvFunction: findAllWithKV
+      where:
+        and:
+          - rideId
+          - in: [status]
     updateStatusById:
       kvFunction: updateWithKV
       params: [status, updatedAt]
@@ -601,7 +616,7 @@ FRFSTicketBooking:
       where: id
     updatePassOverrideById:
       kvFunction: updateWithKV
-      params: [overrideType, overriddenAmount, overrideAppliedEntityId, updatedAt]
+      params: [overrideType, overriddenAmount, overrideAppliedEntityId, settleableAmount, updatedAt]
       where: id
     updateBppBankDetailsById:
       kvFunction: updateWithKV
@@ -652,6 +667,10 @@ FRFSTicketBooking:
       kvFunction: updateOneWithKV
       params: [failureReason]
       where: id
+    updateOperatorCancellationById:
+      kvFunction: updateOneWithKV
+      params: [customerCancelled, cancellationReason, cancellationOperationId, updatedAt]
+      where: id
     updateTotalPriceById:
       kvFunction: updateOneWithKV
       params: [totalPrice]
@@ -660,32 +679,10 @@ FRFSTicketBooking:
       kvFunction: updateOneWithKV
       params: [ondcOnInitReceived, ondcOnInitReceivedAt, updatedAt]
       where: id
-    # Compare-and-set: Se.Eq on a Maybe column is IS NULL / =, i.e. IS NOT DISTINCT FROM. Returns (): the caller holds
-    # sharedcab:lock:booking:{id} and checks the expected vehicleNumber via a KV read (findById) first, not a DB read-back,
-    # which can be stale mid-drain on this KV table.
-    updateAllocatedVehicle:
+    # Binds (or, with Nothing, unbinds) the passenger to a driver-platform run.
+    updateRideId:
       kvFunction: updateOneWithKV
-      params: [vehicleNumber]
-      where:
-        and:
-          - id
-          - vehicleNumber: expectedVehicleNumber
-    # Same CAS as updateAllocatedVehicle, plus the rider no-show counter: one KV write under the booking lock.
-    releaseAllocatedVehicle:
-      kvFunction: updateOneWithKV
-      params: [vehicleNumber, sharedCabNoShows]
-      where:
-        and:
-          - id
-          - vehicleNumber: expectedVehicleNumber
-    updateVehicleTripId:
-      kvFunction: updateOneWithKV
-      params: [vehicleTripId]
-      where: id
-    # Stamps updatedAt alone: the degrade time the shared-cab sweep window keys on.
-    updateUpdatedAtById:
-      kvFunction: updateOneWithKV
-      params: [updatedAt]
+      params: [rideId]
       where: id
 
   extraIndexes:

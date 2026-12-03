@@ -9,7 +9,6 @@
   Ports doReconciliationDsrVsSubscription + processDsrVsSubscription from the
   retired SharedLogic.Finance.Reconciliation module.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module SharedLogic.Finance.Reconciliation.Recipes.PrepaidDsrVsSubscription
   ( recipe,
@@ -54,6 +53,7 @@ recipe =
       -- Internal-only recon: ledger debit happens inline with the ride.
       settlementBuffer = nominalDay,
       grouping = ReconT.Individual,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       -- TODO: sweep re-fetch (SourceRecord rebuild would need bookings +

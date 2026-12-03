@@ -10,7 +10,6 @@
   Ports doReconciliationDssrVsSubscription + processDssrVsSubscription from
   the retired SharedLogic.Finance.Reconciliation module.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module SharedLogic.Finance.Reconciliation.Recipes.PrepaidDssrVsSubscription
   ( recipe,
@@ -50,6 +49,7 @@ recipe =
       -- Internal-only recon: SubscriptionCredit ledger posts inline.
       settlementBuffer = nominalDay,
       grouping = ReconT.Individual,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       -- TODO: sweep re-fetch (rebuild SourceRecord from ACTIVE subs by id

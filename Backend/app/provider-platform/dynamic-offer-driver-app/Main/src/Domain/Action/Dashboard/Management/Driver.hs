@@ -142,6 +142,7 @@ import qualified Domain.Types.RegistrationToken as Fields
 import qualified Domain.Types.Ride as SRide
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
+import qualified Domain.Types.Vehicle as DVehicle (Vehicle (..))
 import qualified Domain.Types.VehicleCategory as DVC
 import Domain.Types.VehicleRegistrationCertificate
 import qualified Domain.Types.VehicleServiceTier as Fields
@@ -631,7 +632,7 @@ blockDriverWithReason merchant merchantOpCityId reqDriverId dashboardUserName sh
   tcForBlock <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   let blockTarget = if isFleetOwner then SGuard.TargetFleetOwner personId else SGuard.TargetDriver personId
   SGuard.withOnboardingAction tcForBlock SGuard.None SGuard.Block blockTarget $ do
-    void $
+    blockResult <-
       SFlags.markBlockFlags personId $
         SFlags.Block
           SFlags.BlockPayload
@@ -646,14 +647,16 @@ blockDriverWithReason merchant merchantOpCityId reqDriverId dashboardUserName sh
               SFlags.bpMode = Nothing,
               SFlags.bpFlag = ByDashboard
             }
-    case req.blockTimeInHours of
-      Just hrs -> do
-        let unblockDriverJobTs = secondsToNominalDiffTime (fromIntegral hrs) * 60 * 60
-        JC.createJobIn @_ @'UnblockDriver (Just merchantId) (Just merchantOpCityId) unblockDriverJobTs $
+    -- Unblock job only for an applied timed block, at its end time. A dropped block (already
+    -- blocked at least as long; the check above makes this rare) schedules nothing.
+    case blockResult of
+      QDriverInfo.Applied (Just endTime) -> do
+        now <- getCurrentTime
+        JC.createJobIn @_ @'UnblockDriver (Just merchantId) (Just merchantOpCityId) (diffUTCTime endTime now) $
           UnblockDriverRequestJobData
             { driverId = driverId
             }
-      Nothing -> return ()
+      _ -> return ()
   when (shouldBlockRC && not isFleetOwner) $ setDriverRCsBlockedStatus tcForBlock personId True
   logTagInfo "dashboard -> blockDriver : " (show personId)
 
@@ -752,7 +755,7 @@ postDriverUnblock merchantShortId opCity reqDriverId dashboardUserName preventWe
               QDriverInfo.updateWeeklyCancellationRateBlockingCooldown preventWeeklyCancellationRateBlockingTill driver.id
             _ -> pure ()
         when (isJust driverInf.softBlockStiers) $ do
-          QDriverInfo.updateSoftBlock Nothing Nothing Nothing (cast driverId)
+          QDriverInfo.clearSoftBlock (cast driverId)
       when (mbUnblockRC == Just True) $ setDriverRCsBlockedStatus tcForUnblock personId False
   logTagInfo "dashboard -> unblockDriver : " (show personId)
   pure Success
@@ -1209,7 +1212,7 @@ updateVehicleVariantAndServiceTier :: DTC.TransporterConfig -> DV.VehicleVariant
 updateVehicleVariantAndServiceTier transporterConfig variant vehicle vehicleCategory = do
   -- Compute service tiers against the NEW variant: callers pass the vehicle read before the
   -- variant change is persisted, so override it in-memory before fetching eligible tiers.
-  let updatedVehicle = vehicle {DVeh.variant = variant} :: DVeh.Vehicle
+  let updatedVehicle = vehicle {DVehicle.variant = variant} :: DVeh.Vehicle
   driver <- B.runInReplica $ QPerson.findById vehicle.driverId >>= fromMaybeM (PersonDoesNotExist vehicle.driverId.getId)
   vehicleServiceTiers <- CQVST.findAllByMerchantOpCityId driver.merchantOperatingCityId Nothing
   serviceTiers <- fetchVehicleTierForDriverWithUsageRestriction AutoSelectedVariants Nothing (Just updatedVehicle) Nothing (Just vehicleServiceTiers) vehicle.driverId driver.merchantOperatingCityId
@@ -1770,6 +1773,8 @@ isAssociationWithDriver requestedPersonDetails driverDetails =
     (DP.OPERATOR, DP.DRIVER) -> checkDriverOperatorAssociation driverDetails.id requestedPersonDetails.id
     (DP.FLEET_OWNER, DP.DRIVER) -> checkFleetDriverAssociation requestedPersonDetails.id driverDetails.id
     (DP.FLEET_BUSINESS, DP.DRIVER) -> checkFleetDriverAssociation requestedPersonDetails.id driverDetails.id
+    (requestorRole, _)
+      | requestorRole `elem` [DP.FLEET_OWNER, DP.FLEET_BUSINESS] -> pure $ requestedPersonDetails.id == driverDetails.id
     _ -> return False
 
 getDriverEarnings :: ShortId DM.Merchant -> Context.City -> Day -> Day -> Common.EarningType -> Id Common.Driver -> Text -> Flow Common.EarningPeriodStatsRes

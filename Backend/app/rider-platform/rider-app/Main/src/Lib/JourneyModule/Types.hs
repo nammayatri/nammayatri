@@ -290,8 +290,7 @@ data JourneyLegStateData = JourneyLegStateData
     mode :: DTrip.MultimodalTravelMode,
     fleetNo :: Maybe Text,
     serviceTierType :: Maybe Spec.ServiceTierType,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    sharedCab :: Maybe SharedCabLeg.SharedCabLegStatus
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
   }
   deriving stock (Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -644,6 +643,10 @@ instance ToJSON UnifiedTicketQRV2 where
         "CMRL" .= cmrl,
         "MTC" .= mtc
       ]
+
+data TicketListCursor
+  = UpcomingAfter UTCTime (Id DJ.Journey)
+  | PastAfter UTCTime (Id DJ.Journey)
 
 getTaxiVehiclePosition :: GetStateFlow m r c => Maybe DRide.Ride -> m (Maybe LatLong)
 getTaxiVehiclePosition mRide = do
@@ -1536,7 +1539,7 @@ mkLegInfoFromFrfsSearchRequest frfsSearch@FRFSSR.FRFSSearch {..} journeyLeg jour
   let applicablePasses =
         maybe
           []
-          (\unitPrice -> map FRFSPassOverride.mkPassOptionAPIEntity $ FRFSPassOverride.passOptionsForQuote integratedBPPConfig mbPassLegStops stopMatchedPasses serviceTierType unitPrice overridePriceItems)
+          (\unitPrice -> map FRFSPassOverride.mkPassOptionAPIEntity $ FRFSPassOverride.passOptionsForQuote integratedBPPConfig mbPassLegStops stopMatchedPasses serviceTierType (maybe unitPrice (.price) (find (\category -> category.category == ADULT) quoteCategories)) unitPrice overridePriceItems)
           adultUnitPrice
   let hasTicketFreePass =
         shouldCheckPass

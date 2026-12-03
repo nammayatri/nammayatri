@@ -12,6 +12,7 @@ import qualified Domain.Types.MerchantServiceConfig as DMSC
 import Environment
 import Kernel.External.Encryption
 import qualified Kernel.External.Verification as KEV
+import qualified Kernel.External.Verification.Types as RCVerificationResponse (RCVerificationResponse (..))
 import Kernel.Prelude
 import qualified Kernel.Types.Documents as Documents
 import Kernel.Utils.Common hiding (Error)
@@ -55,8 +56,23 @@ hyperVergeResultWebhookHandler payload = do
     Success pyload -> return pyload
   when (isNothing parsedPayload.reviewerEmail) $ logError "Warning !!!!! Missing Field reviewerEmail in HyperVerge webhook Payload!!!!. Continuing the flow as other necessary fields are present."
   vstatus <- convertHVStatusToPanValidationStatus parsedPayload.applicationStatus
-  QImage.updateVerificationStatus (Just vstatus) parsedPayload.reviewerEmail (Just parsedPayload.transactionId)
-  imageEntity <- QImage.findByWrokflowTransactionId (Just parsedPayload.transactionId) >>= fromMaybeM (ImageNotFoundForWorkflowId parsedPayload.transactionId) . listToMaybe
+  -- The webhook carries no credential and the driver picks the transaction id, so the result is taken from HyperVerge, not from the body.
+  -- Checked only while enforceSecurityChecks is on; with it off the body is trusted as before.
+  enforce <- asks (.enforceSecurityChecks)
+  imageEntity <-
+    if enforce
+      then do
+        imageEntity <- QImage.findByWrokflowTransactionId (Just parsedPayload.transactionId) >>= fromMaybeM (ImageNotFoundForWorkflowId parsedPayload.transactionId) . listToMaybe
+        person <- QPerson.findById imageEntity.personId >>= fromMaybeM (PersonNotFound imageEntity.personId.getId)
+        hvResp <- Verification.verifySdkResp person.merchantId person.merchantOperatingCityId (KEV.VerifySdkDataReq parsedPayload.transactionId)
+        unless (hvResp.transactionId == Just parsedPayload.transactionId && hvResp.status == Just parsedPayload.applicationStatus) $ do
+          logError $ "HyperVerge result webhook does not match HyperVerge for transaction " <> parsedPayload.transactionId <> ": payload " <> parsedPayload.applicationStatus <> ", HyperVerge " <> show hvResp.status
+          throwError $ InvalidWebhookPayload "HyperVerge" "result does not match HyperVerge"
+        QImage.updateVerificationStatus (Just vstatus) parsedPayload.reviewerEmail (Just parsedPayload.transactionId)
+        pure imageEntity
+      else do
+        QImage.updateVerificationStatus (Just vstatus) parsedPayload.reviewerEmail (Just parsedPayload.transactionId)
+        QImage.findByWrokflowTransactionId (Just parsedPayload.transactionId) >>= fromMaybeM (ImageNotFoundForWorkflowId parsedPayload.transactionId) . listToMaybe
   case imageEntity.imageType of
     DVC.PanCard -> do
       QDPC.updateVerificationStatus vstatus imageEntity.personId
@@ -132,7 +148,7 @@ hyperVergeVerificaitonWebhookHandler authData payload = do
       case rsp of
         KEV.RCResp resp -> do
           logDebug $ "RC: getTask api response for request id : " <> reqId <> " is : " <> show resp
-          ack_ <- DRC.onVerifyRC person (Just $ SLogicOnboarding.makeHVVerificationReqRecord verificationReq) (resp {Verification.registrationNumber = Just regNum}) mbRemPriorityList Nothing Nothing verificationReq.documentImageId1 verificationReq.documentImageId2 verificationReq.retryCount (Just verificationReq.status) (Just KEV.HyperVergeRCDL) Nothing
+          ack_ <- DRC.onVerifyRC person (Just $ SLogicOnboarding.makeHVVerificationReqRecord verificationReq) (resp {RCVerificationResponse.registrationNumber = Just regNum}) mbRemPriorityList Nothing Nothing verificationReq.documentImageId1 verificationReq.documentImageId2 verificationReq.retryCount (Just verificationReq.status) (Just KEV.HyperVergeRCDL) Nothing
           void $ SStatus.runRefreshOnboardingFlagsDriver (Just person) Nothing verificationReq.driverId
           return ack_
         _ -> throwError $ InternalError "Document and apiEndpoint mismatch occurred !!!!!!!!"

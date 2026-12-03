@@ -193,6 +193,10 @@ cancelBooking' notifyBAP booking mbDriver transporter = do
             updatedAt = Just now
           }
 
+-- | A booking another booking took over: a reallocation, or a rider reschedule to another time.
+replacedBookingStatuses :: [DRB.BookingStatus]
+replacedBookingStatuses = [DRB.REALLOCATED, DRB.RESCHEDULED]
+
 -- Removes a scheduled booking from Redis when it's cancelled or assigned.
 -- Uses local timezone to construct keys matching those used during insertion.
 -- Removes from both sorted set and hash set to keep Redis state consistent.
@@ -233,6 +237,7 @@ createTripType (Ambulance _) = "Ambulance"
 createTripType (Delivery _) = "Delivery"
 createTripType (EasyBooking _) = "EasyBooking"
 createTripType (IntercityRental _ _) = "IntercityRental"
+createTripType (SharedRoute _) = "SharedRoute"
 
 -- Generates Redis key for hash set storage of scheduled bookings.
 -- Format: "ScheduledBookings:cityId:YYYY-MM-DD"

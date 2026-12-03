@@ -1,0 +1,1 @@
+ALTER TABLE atlas_driver_offer_bpp.finance_account DROP COLUMN IF EXISTS merchant_operating_city_id;

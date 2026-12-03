@@ -1,6 +1,3 @@
-{-# LANGUAGE TemplateHaskell #-}
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Domain.Types.Extra.PurchasedPass where
 
 import qualified Domain.Types.PurchasedPass

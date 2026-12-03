@@ -142,9 +142,7 @@ library:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -153,9 +151,7 @@ library:
           - -j4
       else:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O2
           - -j4
   dependencies:
@@ -165,8 +161,6 @@ library:
     - special-zone-a
     - payment
     - sessionizer-metrics
-    - haskell-cac
-
 
 tests:
   utils-rate-limit-test:
@@ -175,7 +169,6 @@ tests:
     ghc-options:
       - -Wall
       - -threaded
-      - -Wno-ambiguous-fields
     dependencies:
       - utils
       - mobility-core

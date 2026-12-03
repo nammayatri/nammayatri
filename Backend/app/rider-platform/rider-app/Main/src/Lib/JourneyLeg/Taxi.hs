@@ -114,6 +114,7 @@ instance JT.JourneyLeg TaxiLegRequest m where
                 doMultimodalSearch = Just True,
                 shouldCacheRoute = Nothing,
                 city = Nothing,
+                rescheduledFromBookingId = Nothing,
                 ..
               }
   search _ = throwError (InternalError "Not Supported")
@@ -238,8 +239,7 @@ instance JT.JourneyLeg TaxiLegRequest m where
             mode = DTrip.Taxi,
             fleetNo = Nothing,
             serviceTierType = Nothing,
-            merchantOperatingCityId = req.journeyLeg.merchantOperatingCityId,
-            sharedCab = Nothing
+            merchantOperatingCityId = req.journeyLeg.merchantOperatingCityId
           }
   getState _ = throwError (InternalError "Not Supported")
 

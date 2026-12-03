@@ -333,19 +333,16 @@ let RiderJobType =
       | BookingDepositExpiry
       | SilentReallocationExpiry
       | SendLegalPolicyNotification
-      | SharedCabAllocationTick
-      | SharedCabSessionExpiry
-      | SharedCabDegradedSweep
+      | SharedCabDemandNudge
       | SendRideInvoiceEmail
+      | FRFSTripCancel
       >
 
 let jobRetryOnExceptionMapx =
       [] : List { mapKey : RiderJobType, mapValue : Bool }
 
 let jobInfoMapx =
-      [ { mapKey = RiderJobType.SharedCabAllocationTick, mapValue = False }
-      , { mapKey = RiderJobType.SharedCabSessionExpiry, mapValue = False }
-      , { mapKey = RiderJobType.SharedCabDegradedSweep, mapValue = False }
+      [ { mapKey = RiderJobType.SharedCabDemandNudge, mapValue = False }
       , { mapKey = RiderJobType.CheckPNAndSendSMS, mapValue = True }
       , { mapKey = RiderJobType.ScheduledRidePopupToRider, mapValue = False }
       , { mapKey = RiderJobType.ScheduledRideNotificationsToRider
@@ -395,27 +392,6 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
       ]
-
-let cacConfig =
-      { host = "http://localhost:${mockServerPort}"
-      , interval = 10
-      , tenant = "test"
-      , retryConnection = False
-      , cacExpTime = +86400
-      , enablePolling = True
-      , enableCac = False
-      }
-
-let cacTenants = [ "dev", "test" ]
-
-let superPositionConfig =
-      { host = "http://localhost:${mockServerPort}"
-      , interval = 10
-      , tenants = [ "dev", "test" ]
-      , retryConnection = False
-      , enablePolling = True
-      , enableSuperPosition = False
-      }
 
 let LocationTrackingeServiceConfig =
       { clouds =
@@ -621,10 +597,7 @@ in  { esqDBCfg
     , schedulerType = common.schedulerType.RedisBased
     , _version = "2.1.0"
     , hotSpotExpiry = +604800
-    , cacConfig
-    , cacTenants
     , tsServiceConfig
-    , superPositionConfig
     , kafkaClickhouseCfg
     , riderClickhouseCfg
     , dashboardClickhouseCfg
@@ -645,7 +618,10 @@ in  { esqDBCfg
     , nammayatriRegistryConfig = common.nammayatriRegistryConfig
     , googleSAPrivateKey = sec.googleSAPrivateKey
     , locationTrackingServiceKey = sec.locationTrackingServiceKey
+    , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
+    , exotelCallbackKeys = [] : List Text
+    , enforceSecurityChecks = True
     , zendeskWebhookToken = sec.zendeskWebhookToken
     , nearByDriverAPIRateLimitOptions
     , seatBookingConfirmAPIRateLimitOptions
@@ -674,7 +650,7 @@ in  { esqDBCfg
     , storagePublicServiceConfig
     , masterCloudProxyConfig =
       { masterUrl = Some "http://localhost:${driverAppInternalPort}"
-      , masterSecret = Some "123"
+      , masterSecret = None Text
       }
     , bapHostRedirectMap = [] : List { mapKey : Text, mapValue : Optional Text }
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"

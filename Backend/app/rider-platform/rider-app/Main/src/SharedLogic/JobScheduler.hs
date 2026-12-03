@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE DerivingVia #-}
 {-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 
@@ -82,10 +81,9 @@ data RiderJobType
   | BookingDepositExpiry
   | SilentReallocationExpiry
   | SendLegalPolicyNotification
-  | SharedCabAllocationTick
-  | SharedCabSessionExpiry
-  | SharedCabDegradedSweep
+  | SharedCabDemandNudge
   | SendRideInvoiceEmail
+  | FRFSTripCancel
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 genSingletons [''RiderJobType]
@@ -120,6 +118,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SUpdateCrisUtsData jobData = AnyJobInfo <$> restoreJobInfo SUpdateCrisUtsData jobData
   restoreAnyJobInfo SCheckMultimodalConfirmFail jobData = AnyJobInfo <$> restoreJobInfo SCheckMultimodalConfirmFail jobData
   restoreAnyJobInfo SCheckRefundStatus jobData = AnyJobInfo <$> restoreJobInfo SCheckRefundStatus jobData
+  restoreAnyJobInfo SFRFSTripCancel jobData = AnyJobInfo <$> restoreJobInfo SFRFSTripCancel jobData
   restoreAnyJobInfo SPayoutStatusCheck jobData = AnyJobInfo <$> restoreJobInfo SPayoutStatusCheck jobData
   restoreAnyJobInfo SMetroBusinessHour jobData = AnyJobInfo <$> restoreJobInfo SMetroBusinessHour jobData
   restoreAnyJobInfo SNyRegularMaster jobData = AnyJobInfo <$> restoreJobInfo SNyRegularMaster jobData
@@ -136,9 +135,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SReconcileRewardInflight jobData = AnyJobInfo <$> restoreJobInfo SReconcileRewardInflight jobData
   restoreAnyJobInfo SSilentReallocationExpiry jobData = AnyJobInfo <$> restoreJobInfo SSilentReallocationExpiry jobData
   restoreAnyJobInfo SSendLegalPolicyNotification jobData = AnyJobInfo <$> restoreJobInfo SSendLegalPolicyNotification jobData
-  restoreAnyJobInfo SSharedCabAllocationTick jobData = AnyJobInfo <$> restoreJobInfo SSharedCabAllocationTick jobData
-  restoreAnyJobInfo SSharedCabSessionExpiry jobData = AnyJobInfo <$> restoreJobInfo SSharedCabSessionExpiry jobData
-  restoreAnyJobInfo SSharedCabDegradedSweep jobData = AnyJobInfo <$> restoreJobInfo SSharedCabDegradedSweep jobData
+  restoreAnyJobInfo SSharedCabDemandNudge jobData = AnyJobInfo <$> restoreJobInfo SSharedCabDemandNudge jobData
   restoreAnyJobInfo SSendRideInvoiceEmail jobData = AnyJobInfo <$> restoreJobInfo SSendRideInvoiceEmail jobData
 
 instance JobInfoProcessor 'Daily
@@ -257,6 +254,15 @@ data CheckRefundStatusJobData = CheckRefundStatusJobData
 instance JobInfoProcessor 'CheckRefundStatus
 
 type instance JobContent 'CheckRefundStatus = CheckRefundStatusJobData
+
+newtype FRFSTripCancelJobData = FRFSTripCancelJobData
+  { entityValueLogId :: Text
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'FRFSTripCancel
+
+type instance JobContent 'FRFSTripCancel = FRFSTripCancelJobData
 
 instance JobInfoProcessor 'PayoutStatusCheck
 
@@ -526,42 +532,16 @@ instance JobInfoProcessor 'SendLegalPolicyNotification
 
 type instance JobContent 'SendLegalPolicyNotification = SendLegalPolicyNotificationJobData
 
-data SharedCabAllocationTickJobData = SharedCabAllocationTickJobData
-  { merchantId :: Id DM.Merchant,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    chainId :: Maybe Text,
-    -- | how many ticks in a row found the city lease held; Nothing on a normal tick
-    leaseMisses :: Maybe Int
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
-
-data SharedCabSessionExpiryJobData = SharedCabSessionExpiryJobData
+data SharedCabDemandNudgeJobData = SharedCabDemandNudgeJobData
   { merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
     chainId :: Maybe Text
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
--- | Self-rescheduling per-city sweep that ends degraded rides whose rider never polls back, seeded by
--- SharedLogic.SharedCab.Schedule.
-data SharedCabDegradedSweepJobData = SharedCabDegradedSweepJobData
-  { merchantId :: Id DM.Merchant,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    chainId :: Maybe Text
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+instance JobInfoProcessor 'SharedCabDemandNudge
 
-instance JobInfoProcessor 'SharedCabAllocationTick
-
-type instance JobContent 'SharedCabAllocationTick = SharedCabAllocationTickJobData
-
-instance JobInfoProcessor 'SharedCabSessionExpiry
-
-type instance JobContent 'SharedCabSessionExpiry = SharedCabSessionExpiryJobData
-
-instance JobInfoProcessor 'SharedCabDegradedSweep
-
-type instance JobContent 'SharedCabDegradedSweep = SharedCabDegradedSweepJobData
+type instance JobContent 'SharedCabDemandNudge = SharedCabDemandNudgeJobData
 
 data SendRideInvoiceEmailJobData = SendRideInvoiceEmailJobData
   { rideId :: Id DRide.Ride,

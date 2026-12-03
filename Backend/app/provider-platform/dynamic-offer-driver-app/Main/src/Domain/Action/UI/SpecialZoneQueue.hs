@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Domain.Action.UI.SpecialZoneQueue
   ( getSpecialZoneQueueRequest,
     postSpecialZoneQueueRequestRespond,
@@ -10,12 +8,9 @@ where
 
 import qualified API.Types.UI.SpecialZoneQueue
 import Data.List (minimumBy, partition)
-import Data.Ord (comparing)
 import qualified Data.Text as T
-import Data.Time (addUTCTime)
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverLocation as Fields
-import qualified Domain.Types.Location as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -25,10 +20,8 @@ import qualified Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.Prelude
-import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.APISuccess
-import Kernel.Types.Common (Seconds (..))
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Queries.GateInfo as QGI
@@ -95,7 +88,8 @@ getSpecialZoneQueueRequest (mbPersonId, merchantId, merchantOpCityId) = do
   acceptedRes <- mapM enrichRes (freshAccepted ++ staleInZone)
   let responseRequests = validActiveRequests ++ acceptedRes
   mbSpecialLoc <- case mbDriverLoc of
-    (loc : _) -> LQSL.findSpecialLocationByLatLongFull (LatLong loc.lat loc.lon)
+    -- Queue polygon: a driver queued from the outer ring must see their skip count/limit too.
+    (loc : _) -> LQSL.findQueueSpecialLocationByLatLongFull (LatLong loc.lat loc.lon)
     [] -> pure Nothing
   (skipCount, maxSkips) <- case mbSpecialLoc of
     Just specialLoc -> do

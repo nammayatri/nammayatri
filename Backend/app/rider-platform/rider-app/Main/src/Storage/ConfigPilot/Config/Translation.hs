@@ -1,9 +1,9 @@
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.ConfigPilot.Config.Translation (TranslationDimensions (..)) where
 
+import Data.List (sortOn)
 import qualified Domain.Types.Translations as DT
 import qualified Kernel.External.Types as KET
 import Kernel.Prelude
@@ -38,7 +38,13 @@ instance ConfigDimensions TranslationDimensions where
         a
         (LYT.RIDER_CONFIG Translation)
         (Id (fromMaybe "" a.merchantOperatingCityId))
-        (SQ.findAllByMessageKey a.messageKey)
+        (forCity a <$> SQ.findAllByMessageKey a.messageKey)
         [ LCP.DimMatcher (.language) (Just . (.language)) (==)
         ]
         (Just [LCP.DimMatcher (const (Just KET.ENGLISH)) (Just . (.language)) (==)])
+
+-- | The city's own rows and the shared ones (no city), the city's own first.
+forCity :: TranslationDimensions -> [DT.Translations] -> [DT.Translations]
+forCity dims = sortOn (isNothing . (.merchantOperatingCityId)) . filter (\r -> isNothing r.merchantOperatingCityId || r.merchantOperatingCityId == cityId)
+  where
+    cityId = Id <$> dims.merchantOperatingCityId

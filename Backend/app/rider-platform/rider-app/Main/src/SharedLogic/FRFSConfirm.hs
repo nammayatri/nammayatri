@@ -63,7 +63,6 @@ import SharedLogic.FRFSStatus
 import SharedLogic.FRFSUtils
 import SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.SharedCab as SharedCab
 import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
@@ -123,7 +122,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                     && booking.status `elem` [DFRFSTicketBooking.NEW, DFRFSTicketBooking.APPROVED, DFRFSTicketBooking.PAYMENT_PENDING]
               _ -> return $ booking.status `elem` [DFRFSTicketBooking.NEW, DFRFSTicketBooking.APPROVED, DFRFSTicketBooking.PAYMENT_PENDING]
           Nothing -> return True
-      let mbTripId = FRFSUtils.tripIdForServiceTier (FRFSUtils.getServiceTierTypeFromRouteStationsJson quote.routeStationsJson) mbRequestedTripId
+      let mbTripId = mbRequestedTripId
       let mbConfirmVehicleNumber = quote.vehicleNumber <|> mbVehicleNumber
       mbSeatLayoutMapping <- case mbConfirmVehicleNumber of
         Just vNo -> CQVehicleSeatLayoutMapping.findByVehicleNoAndGtfsIdCached vNo integratedBppConfig.feedKey
@@ -352,10 +351,6 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                             Nothing -> logWarning $ "FRFSConfirm: could not resolve pass for overrideAppliedEntityId=" <> newEntityId <> " on reconfirm, skipping overlapping-booking cap"
                             Just (_, appliedPass) ->
                               FRFSPassOverride.checkOverlappingBookingLimit rider appliedPass (Id newEntityId) (maybe booking.id.getId (.getId) booking.parentBookingId) tripWindow
-                  void $ QFRFSTicketBooking.updateBookingAuthCodeById mBookAuthCode booking.id
-                  void $ QFRFSTicketBooking.updateQuoteBppItemIdRouteStationsAndServiceTierById quote.id quote.bppItemId quote.routeStationsJson mbNewServiceTierType booking.id
-                  void $ QFRFSTicketBooking.updateIsFareChangedById Nothing booking.id
-                  void $ QFRFSTicketBooking.updateTotalPriceById totalPrice booking.id
                   let mbPassOption = snd <$> mbResolved
                       resolvedType = DFRFSTicketBooking.PassOverride <$ mbPassOption
                       resolvedAmount = (.overriddenTotalPrice.amount) <$> mbPassOption
@@ -370,8 +365,13 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                         <> " previousPass="
                         <> show booking.overrideAppliedEntityId
                         <> " (no purchasedPassPaymentId supplied by an authoritative caller)"
-                  when (overrideType' /= booking.overrideType || overriddenAmount' /= booking.overriddenAmount || overrideAppliedEntityId' /= booking.overrideAppliedEntityId) $
-                    QFRFSTicketBooking.updatePassOverrideById overrideType' overriddenAmount' overrideAppliedEntityId' booking.id
+                  settleableAmount' <- FRFSPassOverride.settleableAmountFor overrideAppliedEntityId' quote.id totalPrice.amount
+                  void $ QFRFSTicketBooking.updateBookingAuthCodeById mBookAuthCode booking.id
+                  void $ QFRFSTicketBooking.updateQuoteBppItemIdRouteStationsAndServiceTierById quote.id quote.bppItemId quote.routeStationsJson mbNewServiceTierType booking.id
+                  void $ QFRFSTicketBooking.updateIsFareChangedById Nothing booking.id
+                  void $ QFRFSTicketBooking.updateTotalPriceById totalPrice booking.id
+                  when (overrideType' /= booking.overrideType || overriddenAmount' /= booking.overriddenAmount || overrideAppliedEntityId' /= booking.overrideAppliedEntityId || settleableAmount' /= booking.settleableAmount) $
+                    QFRFSTicketBooking.updatePassOverrideById overrideType' overriddenAmount' overrideAppliedEntityId' settleableAmount' booking.id
                   return $
                     booking
                       { DFRFSTicketBooking.quoteId = quote.id,
@@ -381,7 +381,8 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                         DFRFSTicketBooking.serviceTierType = mbNewServiceTierType,
                         DFRFSTicketBooking.overrideType = overrideType',
                         DFRFSTicketBooking.overriddenAmount = overriddenAmount',
-                        DFRFSTicketBooking.overrideAppliedEntityId = overrideAppliedEntityId'
+                        DFRFSTicketBooking.overrideAppliedEntityId = overrideAppliedEntityId',
+                        DFRFSTicketBooking.settleableAmount = settleableAmount'
                       }
                 else return booking
             pure (rider, updatedBooking)
@@ -410,6 +411,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
           mbPassSearch <- QFRFSSearch.findById passQuote.searchId
           unless (FRFSPassOverride.passOfferAllowed integratedBppConfig (mbPassSearch >>= (.enforceFRFSPass))) $
             throwError (InvalidRequest $ "Passes are not offered on this search, purchasedPassPaymentId=" <> paymentId.getId)
+          adultBaseUnitPrice <- maybe adultUnitPriceForOverride (.price) . find (\category -> category.category == ADULT) <$> QFRFSQuoteCategory.findAllByQuoteId passQuote.id
           resolved <-
             FRFSPassOverride.resolvePassOverride
               integratedBppConfig
@@ -417,6 +419,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
               vehicleType
               bookingStartTime
               mbServiceTierType
+              adultBaseUnitPrice
               adultUnitPriceForOverride
               (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems)
               (\applicablePasses -> FRFSUtils.passLegStops integratedBppConfig applicablePasses passQuote.fromStationCode passQuote.toStationCode)
@@ -453,7 +456,6 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
       -- actual bus departure rather than the booking creation time. Bus-only: metro/subway
       -- have no waybill schedule and leave firstTripId Nothing, so they fall back to `now`.
       mbJourneyLeg <- QJourneyLeg.findByLegSearchId (Just searchId.getId)
-      let isSpotBookingPath = isSpotBooking' == Just True || (mbJourneyLeg >>= (.finalBoardedBusNumberSource)) == Just DJL.UserSpotBooked
       -- Only for a pass booking, where the departure decides which day the pass window is checked
       -- against. Non-pass bookings keep the original `now`. Also rejects a departure that is not in
       -- the future: journey_leg.fromDepartureTime comes from a timetable lookup, and where there is
@@ -500,6 +502,10 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
           bookingOverrideType = if isReschedule then mbOldBooking >>= (.overrideType) else DFRFSTicketBooking.PassOverride <$ mbPassOption
           bookingOverriddenAmount = if isReschedule then mbOldBooking >>= (.overriddenAmount) else (.overriddenTotalPrice.amount) <$> mbPassOption
           bookingOverrideAppliedEntityId = if isReschedule then mbOldBooking >>= (.overrideAppliedEntityId) else (.purchasedPassPaymentId.getId) <$> mbPassOption
+      bookingSettleableAmount <-
+        if isReschedule
+          then pure (mbOldBooking >>= (.settleableAmount))
+          else FRFSPassOverride.settleableAmountFor bookingOverrideAppliedEntityId id fareParameters.totalPrice.amount
 
       let booking =
             DFRFSTicketBooking.FRFSTicketBooking
@@ -507,6 +513,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                 overrideType = bookingOverrideType,
                 overriddenAmount = bookingOverriddenAmount,
                 overrideAppliedEntityId = bookingOverrideAppliedEntityId,
+                settleableAmount = bookingSettleableAmount,
                 bppOrderId = Nothing,
                 bppPaymentId = Nothing,
                 quoteId = id,
@@ -559,9 +566,12 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                 holdId = mbHoldCtxForAll <&> (\(h, _, _) -> h),
                 tripId = firstTripId,
                 isSpotBooking = isSpotBooking',
-                vehicleNumber = FRFSUtils.vehicleNumberForServiceTier mbServiceTierType isSpotBookingPath (quote'.vehicleNumber <|> mbVehicleNumber),
+                vehicleNumber = quote'.vehicleNumber <|> mbVehicleNumber,
                 vehicleTripId = Nothing,
+                rideId = Nothing,
                 sharedCabNoShows = 0,
+                cancellationReason = Nothing,
+                cancellationOperationId = Nothing,
                 waybillNo = firstTripId <&> (fst . JourneyUtils.getWaybillNoAndTripNoFromTripId),
                 parentBookingId = (.oldBookingId) <$> mbRescheduleCtx,
                 rescheduleCount = mbRescheduleCount,
@@ -585,17 +595,14 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
       whenJust mbPassWindowCtx $ \(appliedPass, paymentId, parentOwnerId, tripWindow) ->
         FRFSPassOverride.checkOverlappingBookingLimit rider appliedPass paymentId parentOwnerId tripWindow
 
-      when (SharedCab.isSharedCabBooking booking) $ SharedCab.requireSharedCabEnabled booking.merchantOperatingCityId
       QFRFSTicketBooking.create booking
       Metrics.incrementFRFSBookingCount booking.merchantId.getId booking.merchantOperatingCityId.getId (show booking.vehicleType) (show booking.status) "created"
 
-      mbJourneyLeg' <- SharedCab.onBookingCreated booking mbJourneyLeg
-      SharedCab.recordPreferredCab booking isSpotBookingPath
       -- Update userBookedRouteShortName and userBookedBusServiceTierType from route_stations_json
       let mbBookedRouteShortName = mbFirstRouteStation <&> (.shortName)
       let mbBookedServiceTierType = mbServiceTierType
       when (isJust mbBookedRouteShortName && isJust mbBookedServiceTierType) $
-        whenJust mbJourneyLeg' $ \journeyLeg -> do
+        whenJust mbJourneyLeg $ \journeyLeg -> do
           whenJust mbBookedRouteShortName $ \bookedRouteShortName ->
             QRouteDetails.updateUserBookedRouteShortName (Just bookedRouteShortName) journeyLeg.id.getId
           QJourneyLeg.updateByPrimaryKey $ journeyLeg {DJL.userBookedBusServiceTierType = mbBookedServiceTierType}
@@ -1143,7 +1150,7 @@ buildJourneyAndLeg booking fareParameters = do
               endLocation = LatLngV2 toLocation.lat toLocation.lon,
               distance = Just distance,
               duration = legDuration,
-              agency = Just $ MultiModalAgency {name = integratedBppConfig.agencyKey, gtfsId = Just (SharedCab.legAgencyGtfsId integratedBppConfig.agencyKey integratedBppConfig.feedKey)},
+              agency = Just $ MultiModalAgency {name = integratedBppConfig.agencyKey, gtfsId = Just integratedBppConfig.feedKey},
               fromArrivalTime = Just tripStart,
               fromDepartureTime = Just tripStart,
               toArrivalTime = legEnd,
@@ -1247,9 +1254,7 @@ buildJourneyAndLeg booking fareParameters = do
   where
     mkBookingJourneyCreateKey = "booking:journey:create:bookingId-" <> booking.id.getId
 
-    bookingTripMode
-      | SharedCab.isSharedCabBooking booking = DTrip.SharedCab
-      | otherwise = mapVehicleCategoryToTripMode booking.vehicleType
+    bookingTripMode = mapVehicleCategoryToTripMode booking.vehicleType
 
     mapVehicleCategoryToTripMode = \case
       Spec.BUS -> DTrip.Bus

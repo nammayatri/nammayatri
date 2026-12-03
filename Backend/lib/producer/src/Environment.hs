@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wwarn=ambiguous-fields #-}
 
 module Environment where
 
@@ -52,7 +51,6 @@ data AppCfg = AppCfg
     streamName :: Text,
     producerTimestampKey :: Text,
     cacheConfig :: CF.CacheConfig,
-    cacConfig :: CF.CacConfig,
     schedulerSetName :: Text,
     entryId :: Text,
     reviverInterval :: Minutes,
@@ -94,7 +92,6 @@ data AppEnv = AppEnv
     streamName :: Text,
     producerTimestampKey :: Text,
     cacheConfig :: CF.CacheConfig,
-    cacConfig :: CF.CacConfig,
     schedulerSetName :: Text,
     entryId :: Text,
     schedulerType :: SchedulerType,

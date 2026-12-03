@@ -8,6 +8,7 @@ import Data.OpenApi (ToSchema)
 import qualified Domain.Types.FareBreakup
 import qualified Domain.Types.RefundRequest
 import qualified Domain.Types.Ride
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
@@ -15,6 +16,7 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import qualified Lib.Payment.Domain.Types.PaymentOrder
+import qualified Lib.Payment.Domain.Types.SupportReferences
 import Servant
 import Tools.Auth
 
@@ -107,7 +109,7 @@ data RefundRequestReq = RefundRequestReq
 data RefundRequestResp = RefundRequestResp
   { code :: Domain.Types.RefundRequest.RefundRequestCode,
     createdAt :: Kernel.Prelude.UTCTime,
-    description :: Kernel.Prelude.Text,
+    description :: Domain.Types.TranslationKey.TranslatedText,
     evidence :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     refundPurpose :: Domain.Types.RefundRequest.RefundPurpose,
     refundsAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
@@ -115,6 +117,7 @@ data RefundRequestResp = RefundRequestResp
     responseDescription :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rideId :: Kernel.Types.Id.Id Domain.Types.Ride.Ride,
     status :: Domain.Types.RefundRequest.RefundRequestStatus,
+    supportReferences :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.SupportReferences.SupportReferences,
     transactionAmount :: Kernel.Types.Common.PriceAPIEntity,
     updatedAt :: Kernel.Prelude.UTCTime
   }

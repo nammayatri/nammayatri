@@ -118,8 +118,10 @@ updateVariantAndServiceTiers variant selectedServiceTiers category driverId = do
         LTSSync.selectedServiceTiers = LTSSync.Set selectedServiceTiers
       }
 
-deleteById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m ()
-deleteById (Id driverId) = deleteWithKV [Se.Is BeamV.driverId (Se.Eq driverId)]
+deleteById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Id Person -> m ()
+deleteById driverId = do
+  LTSSync.deleteDriverPoolDataFromLTS (cast driverId)
+  deleteWithKV [Se.Is BeamV.driverId (Se.Eq driverId.getId)]
 
 findByAnyOf :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Text -> Maybe (Id Person) -> m (Maybe Vehicle)
 findByAnyOf registrationNoM vehicleIdM =
@@ -221,6 +223,12 @@ findEnabledByVariantsCityAndManufacturingDateAfter variantVals cutoffDate (Id me
       Nothing -> B.sqlBool_ (B.isNothing_ vr)
       Just minRating ->
         B.maybe_ (B.sqlBool_ $ B.val_ False) (\r -> B.sqlBool_ (r B.>=. B.val_ minRating)) vr
+
+findAllByRegistrationNos :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Text] -> m [Vehicle]
+findAllByRegistrationNos registrationNos =
+  if null registrationNos
+    then pure []
+    else findAllWithKV [Se.Is BeamV.registrationNo $ Se.In registrationNos]
 
 findAllByDriverIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Id Person] -> m [Vehicle]
 findAllByDriverIds driverIds =

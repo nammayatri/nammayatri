@@ -1,0 +1,45 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  UTCTime: Kernel.Prelude
+  Text: Data.Text
+
+# Bus/fleet-level chip counts, keyed by (gtfsId, fleetNumber, badgeKey): the vehicle counterpart of the
+# per-driver FeedbackBadge running count. Like FRFSFleetStats, attributed to the boarded vehicle, not a driver.
+FRFSFleetBadge:
+  tableName: frfs_fleet_badge
+
+  fields:
+    id : Id FRFSFleetBadge
+    gtfsId : Text
+    fleetNumber : Text
+    badgeKey : Text
+    badgeCount : Int
+    createdAt : UTCTime
+    updatedAt : UTCTime
+    merchantId : Maybe (Id Merchant)
+    merchantOperatingCityId : Maybe (Id MerchantOperatingCity)
+
+  constraints:
+    id: PrimaryKey
+    fleetNumber: SecondaryKey
+
+  extraIndexes:
+    - columns: [gtfsId, fleetNumber, badgeKey]
+      unique: true
+
+  queries:
+    findByGtfsIdAndFleetNumberAndBadgeKey:
+      kvFunction: findOneWithKV
+      where:
+        and: [gtfsId, fleetNumber, badgeKey]
+
+    updateBadgeCount:
+      kvFunction: updateOneWithKV
+      params: [badgeCount, updatedAt]
+      where:
+        and: [id]
+
+  extraOperations:
+    - GENERATE_INDEXES
+    - NO_DEFAULT_INDEXES

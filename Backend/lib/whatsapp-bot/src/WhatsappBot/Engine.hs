@@ -51,7 +51,8 @@ import WhatsappBot.Env (BotEnv, btn, ensureAuth, mkUserKey, rawInput, reply, rep
 -- The flow-agnostic ride lifecycle now lives in Ride (Engine -> Ride -> Env).
 
 import qualified WhatsappBot.Env as Fields
-import WhatsappBot.Flow.Booking (bookTriggers, confirmRegularBooking, handleConfirmingRegularDrop, handleFlexiEndOtp, handlePickup, handlePickupConfirm, handleRegularDrop, handleRideType, hiddenRideTypeButtons, menuRow, prefetchSavedLocations, promptForBookingEntry, promptForPickup, promptForRegularDrop, sendPickupConfirm, sendRegularFareConfirm)
+import WhatsappBot.Flow.Booking (bookTriggers, confirmRegularBooking, handleConfirmingRegularDrop, handleFavouritePick, handleFlexiEndOtp, handlePickup, handlePickupConfirm, handleRegularDrop, handleRideType, hiddenRideTypeButtons, menuRow, prefetchSavedLocations, promptForBookingEntry, promptForPickup, promptForRegularDrop, resumeAfterFavourite, sendPickupConfirm, sendRegularFareConfirm, shareNewLocation)
+import WhatsappBot.Flow.Favourites (handleFavouriteNameTap, handleFavouritePin, handleFavouriteText, handleReplaceAnswer, startAddFavourite, startSavePlace)
 import WhatsappBot.Handles (StoredPerson (..))
 import qualified WhatsappBot.Handles as Fields
 import WhatsappBot.I18n (detectLanguage, getAllLanguages, languageCode, parseLanguage, t)
@@ -59,6 +60,7 @@ import qualified WhatsappBot.I18n as Fields
 import WhatsappBot.Messages (formatDialable)
 import WhatsappBot.Ride (handleCallDriver, handleCancel, handleCancelConfirm, handleMarkSafeTrigger, handleSosTrigger, handleStatus, handleTracking)
 import WhatsappBot.Types
+import qualified WhatsappBot.Types as FlowContext (FlowContext (..))
 
 -- ---------------------------------------------------------------------------
 -- Entry point (engine.ts:46-494 + app.ts:34-58)
@@ -84,14 +86,14 @@ handleMessage env ev = do
       then env.persons.getPerson uk
       else pure Nothing
   let ctx1 = case mstored of
-        Just sp -> ctx0 {personId = ctx0.personId <|> Just sp.personId, language = ctx0.language <|> sp.language} :: FlowContext
+        Just sp -> ctx0 {FlowContext.personId = ctx0.personId <|> Just sp.personId, FlowContext.language = ctx0.language <|> sp.language} :: FlowContext
         Nothing -> ctx0
   -- First-contact language detection (engine.ts:91-98): runs once, only when
   -- unset; romanized/Latin input → Nothing → stays on default (English).
   ctx2 <- case (ctx1.language, detectLanguage input) of
     (Nothing, Just d) -> do
-      env.sessions.saveContext sid (ctx1 {language = Just d} :: FlowContext)
-      pure (ctx1 {language = Just d} :: FlowContext)
+      env.sessions.saveContext sid (ctx1 {FlowContext.language = Just d} :: FlowContext)
+      pure (ctx1 {FlowContext.language = Just d} :: FlowContext)
     _ -> pure ctx1
   runEngine env ev ctx2
 
@@ -106,14 +108,20 @@ runEngine env ev ctx = do
       s = t env.cfg.translations ctx.language
       input = T.strip (rawInput ev)
       lower = T.toLower input
+      favOn = env.cfg.merchant.favouritesEnabled
   if
       | Just langCode <- T.stripPrefix "lang:" input, isLangCode langCode -> handleLang env ev ctx langCode -- :103-118 (anchored to lang:<word>)
       | input == "choose_language" || input == "more_languages" -> handleChooseLanguage env ev ctx input -- :120-123
       -- 'handleCancel' takes the post-cancel menu row as a parameter: the row is
       -- booking-flow-specific (Flow.Booking) and Ride must not import a flow.
       | lower `elem` env.cfg.merchant.cancelTriggers || "cancel:" `T.isPrefixOf` input -> handleCancel env ev ctx (menuRow env ev) input -- :126-129
-      | any (`T.isInfixOf` lower) env.cfg.merchant.statusTriggers -> case ctx.personId of -- :131-140
-        Nothing -> handleIdle env ev ctx {pendingAction = Just PendingStatus} "book"
+      -- Not while a favourite's name is being typed: status triggers match
+      -- anywhere in the text, so a name like "Race track" would show ride
+      -- status instead of being saved. (Cancel triggers stay: they match the
+      -- whole message only, so typing exactly "cancel" still gets out.)
+      | ctx.state /= SavingFavourite,
+        any (`T.isInfixOf` lower) env.cfg.merchant.statusTriggers -> case ctx.personId of -- :131-140
+        Nothing -> handleIdle env ev ctx {FlowContext.pendingAction = Just PendingStatus} "book"
         Just _ -> handleStatus env ev ctx
       | input == "main_menu" -> do
         -- :142-149
@@ -124,23 +132,23 @@ runEngine env ev ctx = do
       | input == "abort_cancel" -> handleStatus env ev ctx -- :180-183
       | input == "sos_confirm" && isJust ctx.personId -> do
         -- :186-194
-        save env ev ctx {state = ConfirmingSos}
+        save env ev ctx {FlowContext.state = ConfirmingSos}
         replyButtons env to s.sosConfirm [btn s.yesTriggerSOS "sos_trigger", btn s.noGoBack "sos_cancel"]
       | input == "sos_trigger" && isJust ctx.personId -> handleSosTrigger env ev ctx -- :197-223
       | input == "mark_safe_confirm" && isJust ctx.personId && isJust ctx.sosId -> do
         -- :226-234
-        save env ev ctx {state = ConfirmingMarkSafe}
+        save env ev ctx {FlowContext.state = ConfirmingMarkSafe}
         replyButtons env to s.markSafeConfirm [btn s.yesMarkSafe "mark_safe_trigger", btn s.noGoBack "mark_safe_cancel"]
       | input == "mark_safe_trigger" && isJust ctx.personId && isJust ctx.sosId -> handleMarkSafeTrigger env ev ctx -- :237-249
       | input == "mark_safe_cancel" -> do
         -- :252-257
-        save env ev ctx {state = Tracking}
-        handleTracking env ev ctx {state = Tracking}
+        save env ev ctx {FlowContext.state = Tracking}
+        handleTracking env ev ctx {FlowContext.state = Tracking}
       | input == "call_112" -> reply env to emergencyMsg -- :260-263
       | input == "sos_cancel" -> do
         -- :266-271
-        save env ev ctx {state = Tracking}
-        handleTracking env ev ctx {state = Tracking}
+        save env ev ctx {FlowContext.state = Tracking}
+        handleTracking env ev ctx {FlowContext.state = Tracking}
       | "ride_type:" `T.isPrefixOf` input -> handleRideType env ev ctx (T.drop 10 input) -- :276-292
       -- The ride-type chooser has no dedicated FlowState of its own (ctx.state
       -- stays Idle while it's shown -- see sendRideTypePrompt), unlike
@@ -156,6 +164,17 @@ runEngine env ev ctx = do
       | input == "regular_book" && isJust ctx.personId && isJust ctx.regularEstimateId && ctx.state == ConfirmingRegularFare ->
         confirmRegularBooking env ev ctx -- :312-315
       | input == "regular_change_drop" && isJust ctx.personId -> promptForRegularDrop env ev ctx -- :316-319
+      -- Favourite places (not ported from TS; Flow.Favourites). The list rows
+      -- only mean something while a pickup or drop is being chosen. With the
+      -- merchant's favourites off, a stale fav:* tap falls through to the
+      -- state switch like any unknown text.
+      | favOn, Just tag <- T.stripPrefix "fav:pick:" input, isJust ctx.personId, ctx.state `elem` placeStates -> handleFavouritePick env ev ctx tag
+      | favOn && input == "fav:share" && ctx.state `elem` placeStates -> shareNewLocation env ev ctx
+      | favOn && input == "fav:add" && isJust ctx.personId && ctx.state `elem` placeStates -> startAddFavourite env ev ctx
+      | favOn && input == "fav:save" && isJust ctx.personId && ctx.state == ConfirmingPickup, Just o <- ctx.origin -> startSavePlace env ev ctx o ConfirmingPickup
+      | Just name <- T.stripPrefix "fav:name:" input, ctx.state == SavingFavourite -> handleFavouriteNameTap env ev ctx (resumeAfterFavourite env ev) name
+      | input == "fav:replace:yes" && ctx.state == SavingFavourite -> handleReplaceAnswer env ev ctx (resumeAfterFavourite env ev) True
+      | input == "fav:replace:no" && ctx.state == SavingFavourite -> handleReplaceAnswer env ev ctx (resumeAfterFavourite env ev) False
       | "flexi_end_otp:" `T.isPrefixOf` input -> handleFlexiEndOtp env ev ctx (T.drop 14 input) -- :325-359
       | input == "more" -> handleMore env ev ctx -- :365-375
       | input == "help" -> handleHelp env ev ctx -- :376-380
@@ -186,6 +205,8 @@ stateSwitch env ev ctx input =
         Tracking -> handleTracking env ev ctx
         ConfirmingSos -> replyButtons env to s.sosConfirm [btn s.yesTriggerSOS "sos_trigger", btn s.noGoBack "sos_cancel"]
         ConfirmingMarkSafe -> replyButtons env to s.markSafeConfirm [btn s.yesMarkSafe "mark_safe_trigger", btn s.noGoBack "mark_safe_cancel"]
+        AwaitingFavouritePin -> handleFavouritePin env ev ctx
+        SavingFavourite -> handleFavouriteText env ev ctx (resumeAfterFavourite env ev)
 
 -- ---------------------------------------------------------------------------
 -- IDLE (engine.ts:498-531)
@@ -217,14 +238,14 @@ handleIdle env ev ctx input = do
           replyButtons env to s'.welcome row
     else case ctx.personId of
       Nothing -> do
-        let ctx1 = if ctx.pendingAction == Just PendingStatus then ctx else ctx {pendingAction = Just PendingBook}
+        let ctx1 = if ctx.pendingAction == Just PendingStatus then ctx else ctx {FlowContext.pendingAction = Just PendingBook}
         save env ev ctx1
         mok <- ensureAuth env ev (prefetchSavedLocations env) ctx1
         case mok of
           Nothing -> pure ()
           Just ctx2 -> do
             let keepStatus = ctx2.pendingAction == Just PendingStatus
-                ctx3 = if keepStatus then ctx2 else ctx2 {pendingAction = Nothing}
+                ctx3 = if keepStatus then ctx2 else ctx2 {FlowContext.pendingAction = Nothing}
             unless keepStatus $ save env ev ctx3
             promptForBookingEntry env ev ctx3
       Just _ -> promptForBookingEntry env ev ctx
@@ -241,7 +262,7 @@ handleLang env ev ctx code = case parseLanguage code of
   Just l -> do
     let to = ev.fromPhone
         uk = mkUserKey env.cfg.merchant ev
-        ctx1 = ctx {language = Just l, state = Idle}
+        ctx1 = ctx {FlowContext.language = Just l, FlowContext.state = Idle}
     save env ev ctx1
     -- tokenStore.updateLanguage: a no-op until a person record exists.
     case ctx.personId of
@@ -258,7 +279,7 @@ handleChooseLanguage env ev ctx input = do
       to = ev.fromPhone
   if
       | input == "choose_language" -> do
-        save env ev ctx {state = ChoosingLanguage}
+        save env ev ctx {FlowContext.state = ChoosingLanguage}
         replyButtons
           env
           to
@@ -318,7 +339,7 @@ handleSupport env ev ctx = do
   let s = t env.cfg.translations ctx.language
       to = ev.fromPhone
       raw = fromMaybe "" env.cfg.merchant.flexiSupportPhone
-      dial = fromMaybe raw (formatDialable (Just raw))
+      dial = fromMaybe raw (formatDialable env.cfg.merchant (Just raw))
   row <- menuRow env ev s
   replyButtons env to (s.supportMessage dial) row
 
@@ -348,6 +369,10 @@ sendIntroVideo env ev ctx = do
 -- ---------------------------------------------------------------------------
 -- Small pure/effect helpers
 -- ---------------------------------------------------------------------------
+
+-- | The states in which the favourites list is on screen (pickup or drop).
+placeStates :: [FlowState]
+placeStates = [AwaitingPickup, ConfirmingPickup, AwaitingRegularDrop, ConfirmingRegularDrop]
 
 -- | Emergency helpline reply (@engine.ts:261@).
 emergencyMsg :: Text

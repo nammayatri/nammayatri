@@ -89,12 +89,14 @@ onUpdate authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscr
             DOnUpdate.OUValidatedPhoneCallRequestEventReq req -> return req.booking
             DOnUpdate.OUValidatedPhoneCallCompletedEventReq req -> return req.booking
             DOnUpdate.OUValidatedStopArrivedReq req -> return req.booking
+            DOnUpdate.OUValidatedStopsUpdatedReq req -> return req.booking
             DOnUpdate.OUValidatedFarePaidReq req -> return req.booking
             DOnUpdate.OUValidatedEditDestSoftUpdateReq req -> return req.booking
             DOnUpdate.OUValidatedEditDestConfirmUpdateReq req -> return req.booking
             DOnUpdate.OUValidatedTollCrossedEventReq req -> return req.booking
             DOnUpdate.OUValidatedDestinationReachedReq req -> return req.booking
             DOnUpdate.OUValidatedDriverNearPickupReq req -> return req.booking
+            DOnUpdate.OUValidatedRideFareUpdatedReq req -> return req.booking
             DOnUpdate.OUValidatedReturnTripStartedReq req -> return req.booking
             DOnUpdate.OUValidatedEstimatedEndTimeRangeReq req -> return req.booking
             DOnUpdate.OUValidatedParcelImageFileUploadReq req -> return req.booking

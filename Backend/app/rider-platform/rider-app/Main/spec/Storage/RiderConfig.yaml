@@ -9,6 +9,7 @@ imports:
   VehicleServiceTierOrderConfig: Domain.Types.Extra.RiderConfig
   SpecialLocationTierOrderConfig: Domain.Types.Extra.RiderConfig
   SyncSearchDispatchConfig: Domain.Types.Extra.RiderConfig
+  AppAttestationConfig: AppAttestation.Domain.Types.AppAttestationConfig
   Value: Data.Aeson
   NominalDiffTime: Kernel.Prelude
   Seconds: Kernel.Types.Common
@@ -74,45 +75,23 @@ RiderConfig:
       enum: "STRAIGHT_LINE,MAPS"
     ExternalSOSFlow:
       enum: "ERSS,GJ112,Trinity"
-    SharedCabCallMode:
-      enum: "MASKED,DIRECT"
     SharedCabConfig:
       derive: "Eq"
       enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig
-      allocationWindowSec: Maybe Int
-      atStopRadiusM: Maybe Int
-      arrivingSoonRadiusM: Maybe Int # rider's "arriving soon" push when the allocated cab is within this of the board stop; null = 100
-      onTheWayM: Maybe Int # rider's "on the way" push once the allocated cab has moved this far since the rider was told of it; null = 500
-      standTimerSec: Maybe Int
-      movingTimerSec: Maybe Int
-      maxAttempts: Maybe Int
-      maxNoShows: Maybe Int
-      fallbackAfterSec: Maybe Int
-      findingTimeoutSec: Maybe Int
-      tickSec: Maybe Int
       ltsMaxAgeSec: Maybe Int
-      autoEndAfterDropSec: Maybe Int
-      degradedTimeoutSec: Maybe Int
-      offRouteSec: Maybe Int
-      checkInLeadSec: Maybe Int # seconds before the off-route pause the driver is asked to confirm the route; 0 = off, null = 60
-      boardProximityM: Maybe Int
-      boardAttemptsPer10Min: Maybe Int
-      noLocationSpotBookingsPerVehiclePerDay: Maybe Int
-      maxCabSpeedMps: Maybe Int
-      callEnabled: Maybe Bool # masked rider/driver call; null or Just False is off
-      callMode: Maybe SharedCabCallMode # with calls on, MASKED dials the ExoPhone, DIRECT each other's own number; null = MASKED
-      chatEnabled: Maybe Bool # per-booking rider/driver chat; null or Just False is off
-      driverAcceptEnabled: Maybe Bool # a driver accepts or declines each newly allocated rider; null or Just False is off
-      offerTimeoutSec: Maybe Int
-      offerRetryTimeoutSec: Maybe Int
-      interestWindowSec: Maybe Int
-      demandStopsPerRoute: Maybe Int
-      maxDemandRoutes: Maybe Int
-      pickEnabled: Maybe Bool # the rider picks a specific cab; null or Just False is off
-      maxSkipsAndCancels: Maybe Int # rider skips, and separately rider cancels, allowed per search; null = 15
-      skipCancelCountTtlSec: Maybe Int # seconds a search's skip and cancel counts last; null = 18000 (5 h)
-      skipMinEtaSec: Maybe Int # the assigned cab's ETA to the board stop must be over this for the rider to skip it; null = 120
-      riderSkipTtlSec: Maybe Int # seconds a cab the rider skipped stays excluded once the booking is in fallback; null = 120
+      nearbyDemandRadiusM: Maybe Int
+      maxNearbyDemandStands: Maybe Int
+      demandNudgeEnabled: Maybe Bool
+      nudgeIntervalSec: Maybe Int
+      nudgeWindowSec: Maybe Int
+      nudgeMinRequestsPerRider: Maybe Int
+      nudgeMinRiders: Maybe Int
+      nudgeSessionSeenSec: Maybe Int
+      nudgeMaxLookupsPerCity: Maybe Int
+      nudgeIdleRadiusM: Maybe Int
+      nudgeMergeRadiusM: Maybe Int
+      nudgeMaxOptionsPerDriver: Maybe Int
+      nudgeMaxIdleDriversPerRoute: Maybe Int
     ExternalSOSTriggerSource:
       enum: "FRONTEND,DASHBOARD"
     ExternalSOSConfig:
@@ -124,13 +103,6 @@ RiderConfig:
       trackingLinkRequired: Bool
       tracePollingIntervalSeconds: Maybe Seconds
       stateCode: Maybe Text
-    RiderInvoiceConfig:
-      derive: "Eq"
-      ledgerEmitEnabled: Bool
-      logoUrl: Maybe BaseUrl
-      supplierName: Maybe Text
-      supplierAddress: Maybe Text
-      supplierVatNumber: Maybe Text
 
   tableName: rider_config
 
@@ -200,6 +172,7 @@ RiderConfig:
     immediateCaptureRiderCancellationFee: Maybe Bool
     enablePaymentRefunds: Maybe Bool
     syncSearchDispatchConfig: Maybe SyncSearchDispatchConfig
+    appAttestationConfig: Maybe AppAttestationConfig
     validCancellationReasonCodesForImmediateCharge: "Maybe [Text]"
     silentReallocationWindowSeconds: Maybe Seconds
     cxAgentDetails: "Maybe [CxAgentDetails]"
@@ -225,6 +198,7 @@ RiderConfig:
     driverReferredSearchReqExpiry: Maybe Seconds
     dynamicLogicUpdatePassword: Text
     feedbackAlertRatingThreshold: Int
+    autoFavouriteDriverOnFiveStarRating: Bool
     postRideSafetyNotificationDelay: NominalDiffTime
     useUserSettingsForSafetyIVR: Bool
     payoutReferralProgram: Bool
@@ -322,11 +296,13 @@ RiderConfig:
     nearbyBusSearchRadius: Maybe Double
     enableOnlinePaymentRide: Maybe Bool
     enableEditLocationWithoutRide: Maybe Bool
+    enableRentalStopUpdates: Maybe Bool
     enableShareNumberWithDriver: Maybe Bool
     pushConsentToBpp: Maybe Bool
     nearbyBusMaxTimeThreshold: Maybe Int
     specialVehicleNotificationConfigs: "Maybe [SpecialVehicleNotificationConfig]"
     offerListCacheVersion: Maybe Text
+    dynamicLinkTagValidityHours: Maybe Int
     frfsMetricsApiKey: Maybe Text
     subwayRestrictionStartTime: Maybe TimeOfDay
     subwayRestrictionEndTime: Maybe TimeOfDay
@@ -342,7 +318,6 @@ RiderConfig:
     maxLiveVehiclesPerRoute: Int
     maxAlternateRouteVehicles: Int
     includeVehiclesWithNoEta: Maybe Bool
-    invoiceConfig: Maybe RiderInvoiceConfig
     invoiceEmailEnabled: Maybe Bool
     # Better route point suggestion: detect a point already on the search route that
     # is a short walk from the customer's pickup/drop but cuts a large detour out of
@@ -405,6 +380,9 @@ RiderConfig:
     enableLegalComplianceDocuments: Maybe Bool
     enableGoOnlinePolicyBlocker: Maybe Bool
     manualChargeApprovalMinCustomerVersion: Maybe Text
+    smsOtpAllowedCountryCodes: "Maybe [Text]" # Mobile country codes (e.g. "+91") that may receive an OTP over SMS. Nothing = no restriction
+    enablePersonCallIdentity: Maybe Bool # When True, Twilio in-app calls use the per-person call identity (person.call_identity) and the TwiML endpoint checks the caller and whether calling is still allowed. Nothing = per-ride identities, no checks
+    earlyRideEndSafetyCheckThreshold: Maybe Meters
 
   beamType:
     ivrTriggerDelay: Maybe Seconds
@@ -426,6 +404,7 @@ RiderConfig:
     maxAlternateRouteVehicles: Maybe Int
     dynamicLogicUpdatePassword: Maybe Text
     feedbackAlertRatingThreshold: Maybe Int
+    autoFavouriteDriverOnFiveStarRating: Maybe Bool
     postRideSafetyNotificationDelay: Maybe Seconds
     useUserSettingsForSafetyIVR: Maybe Bool
     payoutReferralProgram: Maybe Bool
@@ -468,8 +447,8 @@ RiderConfig:
     staticCustomerIdThresholdDay: Maybe Day
     duesExcludedPaymentPurposes: "Maybe [Text]"
     externalSOSConfig: Maybe Value
-    invoiceConfig: Maybe Value
     syncSearchDispatchConfig: Maybe Value
+    appAttestationConfig: Maybe Value
     alwaysAllowedNotificationCategories: "Maybe [Text]"
   constraints:
     merchantOperatingCityId: PrimaryKey
@@ -499,6 +478,7 @@ RiderConfig:
     maxAlternateRouteVehicles: fromMaybe 7 maxAlternateRouteVehicles|E
     dynamicLogicUpdatePassword: fromMaybe "dummy-password" dynamicLogicUpdatePassword|E
     feedbackAlertRatingThreshold: fromMaybe 3 feedbackAlertRatingThreshold|E
+    autoFavouriteDriverOnFiveStarRating: fromMaybe False autoFavouriteDriverOnFiveStarRating|E
     postRideSafetyNotificationDelay: fromMaybe 60 (Kernel.Utils.Common.secondsToNominalDiffTime <$> postRideSafetyNotificationDelay)|E
     useUserSettingsForSafetyIVR: fromMaybe False useUserSettingsForSafetyIVR|E
     payoutReferralProgram: fromMaybe False payoutReferralProgram|E
@@ -540,8 +520,8 @@ RiderConfig:
     kafkaTopicName: fromMaybe "gps-data" kafkaTopicName|E
     staticCustomerIdThresholdDay: staticCustomerIdThresholdDay|E
     externalSOSConfig: externalSOSConfig >>= Kernel.Utils.JSON.valueToMaybe|E
-    invoiceConfig: invoiceConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     syncSearchDispatchConfig: syncSearchDispatchConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    appAttestationConfig: appAttestationConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     alwaysAllowedNotificationCategories: fromMaybe [Domain.Types.Extra.RiderPreferences.RIDE_RELATED, Domain.Types.Extra.RiderPreferences.SAFETY] (alwaysAllowedNotificationCategories >>= traverse (readMaybe . Data.Text.unpack))|E
 
   toTType:
@@ -564,6 +544,7 @@ RiderConfig:
     maxAlternateRouteVehicles: Just maxAlternateRouteVehicles|E
     dynamicLogicUpdatePassword: Just dynamicLogicUpdatePassword|E
     feedbackAlertRatingThreshold: Just feedbackAlertRatingThreshold|E
+    autoFavouriteDriverOnFiveStarRating: Just autoFavouriteDriverOnFiveStarRating|E
     postRideSafetyNotificationDelay: (Just . Kernel.Utils.Common.nominalDiffTimeToSeconds)|I
     useUserSettingsForSafetyIVR: Just useUserSettingsForSafetyIVR|E
     payoutReferralProgram: Just payoutReferralProgram|E
@@ -605,8 +586,8 @@ RiderConfig:
     kafkaTopicName: Just kafkaTopicName|E
     staticCustomerIdThresholdDay: staticCustomerIdThresholdDay|E
     externalSOSConfig: (externalSOSConfig >>= Just . Data.Aeson.toJSON)|E
-    invoiceConfig: (invoiceConfig >>= Just . Data.Aeson.toJSON)|E
     syncSearchDispatchConfig: (syncSearchDispatchConfig >>= Just . Data.Aeson.toJSON)|E
+    appAttestationConfig: (appAttestationConfig >>= Just . Data.Aeson.toJSON)|E
     alwaysAllowedNotificationCategories: Just (map show alwaysAllowedNotificationCategories)|E
 
 
@@ -665,6 +646,7 @@ RiderConfig:
     enableShareNumberWithDriver: "false"
     pushConsentToBpp: "false"
     kafkaTopicName: "'gps-data'"
+    autoFavouriteDriverOnFiveStarRating: "false"
   queries:
     findByMerchantOperatingCityId:
       kvFunction: findOneWithKV
@@ -676,6 +658,15 @@ RiderConfig:
     findByFrfsMetricsApiKey:
       kvFunction: findOneWithKV
       where: frfsMetricsApiKey
+    updateCallingConfig:
+      kvFunction: updateOneWithKV
+      params: [enableShareNumberWithDriver, pushConsentToBpp]
+      where: merchantOperatingCityId
+
+    updateAppAttestationConfig:
+      kvFunction: updateOneWithKV
+      params: [appAttestationConfig]
+      where: merchantOperatingCityId
 
   beamInstance:
     - MakeTableInstances
@@ -721,12 +712,13 @@ RiderConfig:
     serviceTierRelationshipCfg: "json"
     nonAllowedOverrideFleetNoServiceTiers: "json"
     metricsBlacklistPatterns: text []
+    smsOtpAllowedCountryCodes: text []
     ptCircuitBreakerConfig: "json"
     staticCustomerIdThresholdDay: date
     duesExcludedPaymentPurposes: text []
     externalSOSConfig: "json"
-    invoiceConfig: "json"
     syncSearchDispatchConfig: "jsonb"
+    appAttestationConfig: "jsonb"
 
 #   configPilot:
 #     configType: RiderConfig

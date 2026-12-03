@@ -29,14 +29,6 @@
       url = "github:nammayatri/namma-dsl";
     };
 
-    haskell-cac = {
-      url = "github:piyushKumar-1/haskell_cac_client/Testing";
-      inputs = {
-        common.follows = "common";
-        nixpkgs.follows = "common/nixpkgs"; # nix eval is failing in pipeline without giving proper error message #36 for nix update https://github.com/srid/nixci/issues/36
-      };
-    };
-
     beckn-gateway = {
       url = "github:nammayatri/beckn-gateway";
       inputs = {
@@ -69,10 +61,10 @@
     # over time.  NOTE: This file is not permanent, find the available one at
     # https://download.geofabrik.de/asia/india/
     # NOTE: If you change this, also change `openStreetDataFileName` in osrm.nix
-    osrm-pbf.url = "https://download.geofabrik.de/asia/india/southern-zone-240101.osm.pbf";
+    osrm-pbf.url = "https://download.geofabrik.de/asia/india/southern-zone/southern-zone-240101.osm.pbf";
     osrm-pbf.flake = false;
 
-    osrm-pbf-finland.url = "https://download.geofabrik.de/europe/finland-260101.osm.pbf";
+    osrm-pbf-finland.url = "https://download.geofabrik.de/europe/finland/finland-260101.osm.pbf";
     osrm-pbf-finland.flake = false;
 
     # Multi-Cloud DB Manager — a SQL console (Node backend + React/Vite frontend)

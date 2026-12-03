@@ -47,6 +47,9 @@ data Recipe m = Recipe
     --   a target and applies the resulting recon status to every source in
     --   the group.
     grouping :: GroupingStrategy,
+    -- | 'PerSourcePerDay' when 'fetchSourceChunk' ignores the range and
+    --   returns every live source on each chunk.
+    entryKeying :: EntryKeying,
     -- | Fetch every source row whose chunk timestamp falls in the given
     --   range. Convention: use a single indexed query, then bulk-load any
     --   intermediate tables the recipe needs and merge in-application —

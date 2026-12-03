@@ -11,10 +11,10 @@ Refunds:
   tableName: refunds
   fields:
     id : Id Refunds
-    shortId : ShortId Refunds
+    shortId : ShortId Refunds # support referenceId: our refund reference, quoted to our support
     orderId : ShortId PaymentOrder
     refundAmount : HighPrecMoney
-    idAssignedByServiceProvider : Maybe Text
+    idAssignedByServiceProvider : Maybe Text # support gatewayReferenceId: refund id at the payment gateway, quoted to the gateway
     merchantId : Text
     status : RefundStatus
     errorMessage : Maybe Text
@@ -23,7 +23,7 @@ Refunds:
     createdAt : UTCTime
     updatedAt : UTCTime
     isApiCallSuccess: Maybe Bool
-    arn: Maybe Text
+    arn: Maybe Text # support bankReferenceId: card network reference of the refund, quoted to the bank
     referenceType: Maybe Text
     completedAt: Maybe UTCTime
     arnGeneratedAt: Maybe UTCTime

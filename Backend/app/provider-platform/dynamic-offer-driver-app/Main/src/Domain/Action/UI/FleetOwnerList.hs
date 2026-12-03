@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.FleetOwnerList (getFleetOwnerList) where
 
 import qualified API.Types.UI.FleetOwnerList as API
@@ -16,11 +14,7 @@ import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Id as Id
-import Servant
-import qualified Storage.Queries.FleetOwnerInformation as QFleetOwnerInfo
 import qualified Storage.Queries.OnboardingList.FleetList as QFleetList
-import qualified Storage.Queries.PersonExtra as QPerson
-import Tools.Auth
 
 getFleetOwnerList ::
   ( ( Kernel.Prelude.Maybe (Id.Id Person.Person),

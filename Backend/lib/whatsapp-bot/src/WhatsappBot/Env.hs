@@ -64,6 +64,7 @@ import WhatsappBot.I18n (LanguageStrings (..), SupportedLanguage, t)
 -- instances are needed. (Naming them would trip -Wunused-imports under -Werror.)
 import WhatsappBot.I18n.Types ()
 import WhatsappBot.Types
+import qualified WhatsappBot.Types as FlowContext (FlowContext (..))
 
 -- | Static per-conversation config: the resolved merchant and the poll-loop
 -- constants. Held separate from the handles so tests can vary it without
@@ -183,22 +184,22 @@ ensureAuth env ev hook ctx = do
       mstored <- env.persons.getPerson uk
       case mstored of
         Just sp -> do
-          let ctx1 = ctx {personId = Just sp.personId, language = ctx.language <|> sp.language} :: FlowContext
+          let ctx1 = ctx {FlowContext.personId = Just sp.personId, FlowContext.language = ctx.language <|> sp.language} :: FlowContext
               auth = BotAuth sp.personId
           ctx2 <- hook auth ctx1
           save env ev ctx2
           pure (Just ctx2)
-        Nothing -> case extractPhone ev of
+        Nothing -> case extractPhone env.cfg.merchant ev of
           Nothing -> do
             reply env to s.sessionExpired
-            save env ev ctx {state = Idle}
+            save env ev ctx {FlowContext.state = Idle}
             pure Nothing
           Just phone -> do
             eauth <- env.backend.authenticate phone
             case eauth of
               Left err -> do
                 reply env to (s.setupFailed err.botErrorMessage)
-                save env ev ctx {state = Idle}
+                save env ev ctx {FlowContext.state = Idle}
                 pure Nothing
               Right authResult -> do
                 -- The one point segment/displayName are ever knowable (see
@@ -210,7 +211,7 @@ ensureAuth env ev hook ctx = do
                 case (authResult.segment, authResult.displayName) of
                   (ExistingApp, Just name) -> reply env to (s.welcomeBack name)
                   _ -> pure ()
-                ctx2 <- hook auth (ctx {personId = Just auth.personId} :: FlowContext)
+                ctx2 <- hook auth (ctx {FlowContext.personId = Just auth.personId} :: FlowContext)
                 env.persons.setPerson uk StoredPerson {personId = auth.personId, language = ctx2.language}
                 save env ev ctx2
                 pure (Just ctx2)
@@ -241,7 +242,7 @@ resetContext :: Monad m => BotEnv m -> InboundEvent -> m ()
 resetContext env ev = do
   mctx <- getCtx env ev
   let ctx = fromMaybe initialContext mctx
-  save env ev initialContext {personId = ctx.personId, savedLocations = ctx.savedLocations, language = ctx.language}
+  save env ev initialContext {FlowContext.personId = ctx.personId, FlowContext.savedLocations = ctx.savedLocations, FlowContext.language = ctx.language}
 
 -- ---------------------------------------------------------------------------
 -- Small pure/effect helpers
@@ -278,10 +279,24 @@ rawInput ev = case ev.kind of
 firstNonEmpty :: [Maybe Text] -> Text -> Text
 firstNonEmpty xs d = fromMaybe d (listToMaybe [x | Just x <- xs, not (T.null x)])
 
--- | Extract a normalized 10-digit phone from the channel (@engine.ts:1647-1654@):
--- strip non-digits, drop a leading @91@ when longer than 10, require exactly 10.
-extractPhone :: InboundEvent -> Maybe Text
-extractPhone ev =
+-- | The rider's national number from the sender's WhatsApp number, for the
+-- WhatsApp number's country (@engine.ts:1647-1654@, which was India-only):
+-- strip non-digits, then
+--
+-- * a fixed length @n@ (India: 10): drop the country code when the number is
+--   longer than @n@, and require exactly @n@ digits — the original rule;
+-- * no length (countries whose mobile lengths vary, e.g. Finland): require
+--   the country code, and take what follows it. WhatsApp always sends the
+--   full international number, so a number from another country is refused
+--   rather than saved under this country's code.
+extractPhone :: MerchantCtx -> InboundEvent -> Maybe Text
+extractPhone m ev =
   let digits = T.filter isDigit ev.fromPhone
-      d = if "91" `T.isPrefixOf` digits && T.length digits > 10 then T.drop 2 digits else digits
-   in if T.length d == 10 then Just d else Nothing
+      cc = T.filter isDigit m.phoneCountryCode
+   in case m.phoneNumberLength of
+        Just n ->
+          let d = if cc `T.isPrefixOf` digits && T.length digits > n then T.drop (T.length cc) digits else digits
+           in if T.length d == n then Just d else Nothing
+        Nothing -> case T.stripPrefix cc digits of
+          Just rest | not (T.null rest) -> Just rest
+          _ -> Nothing

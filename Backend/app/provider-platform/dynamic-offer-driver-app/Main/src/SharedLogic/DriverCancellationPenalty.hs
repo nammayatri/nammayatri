@@ -41,6 +41,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Finance hiding (runFinance)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.FinanceM as FinanceCtx (FinanceCtx (..))
 import Lib.SessionizerMetrics.Types.Event
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
@@ -187,8 +188,8 @@ accumulateCancellationPenalty isWalletEnabled booking ride mbPenaltyAmount trans
         then withOwnerLock walletOwnerId $ do
           mbPanCard <- QPanCard.findByDriverId ride.driverId
           mbDriverInfo <- QDI.findById (cast ride.driverId)
-          ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig True Nothing
-          creditResult <- runFinance ctx {entityReferenceId = rideEntity} $ void $ transfer OwnerExpense OwnerLiability (abs signedAmount) walletReferenceDriverCancellationCharges Nothing
+          ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig False Nothing
+          creditResult <- runFinance ctx {FinanceCtx.entityReferenceId = rideEntity} $ void $ transfer OwnerExpense OwnerLiability (abs signedAmount) walletReferenceDriverCancellationCharges Nothing
           case creditResult of
             Left err -> logError $ "Failed to credit driver cancellation compensation: " <> show err <> " bookingId: " <> booking.id.getId
             Right _ -> logInfo $ "Credited driver cancellation compensation ₹" <> show (abs signedAmount) <> " bookingId: " <> booking.id.getId
@@ -199,16 +200,18 @@ accumulateCancellationPenalty isWalletEnabled booking ride mbPenaltyAmount trans
         then withOwnerLock walletOwnerId $ do
           mbPanCard <- QPanCard.findByDriverId ride.driverId
           mbDriverInfo <- QDI.findById (cast ride.driverId)
-          ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig True Nothing
-          result <- runFinance ctx {entityReferenceId = rideEntity} $ do
+          (partyName, partyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
+          ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig False Nothing
+          result <- runFinance ctx {FinanceCtx.entityReferenceId = rideEntity} $ do
             _ <- transfer OwnerLiability OwnerExpense penaltyAmount walletReferenceDriverCancellationCharges Nothing
             invoice
               InvoiceConfig
                 { invoiceType = RideCancellation,
-                  issuedToType = InvType.DRIVER,
+                  issuedToType = if isJust ride.fleetOwnerId then InvType.FLEET_OWNER else InvType.DRIVER,
                   issuedToId = maybe ride.driverId.getId (.getId) ride.fleetOwnerId,
-                  issuedToName = Nothing,
-                  issuedToAddress = Nothing,
+                  issuedToName = partyName,
+                  issuedToAddress = partyAddress,
+                  issuedById = Nothing,
                   referenceId = Just booking.id.getId,
                   gstBreakdown = Nothing,
                   lineItems =

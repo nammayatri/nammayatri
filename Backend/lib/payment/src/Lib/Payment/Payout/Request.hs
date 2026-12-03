@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
-
 module Lib.Payment.Payout.Request
   ( PayoutRequest (..),
     PayoutRequestStatus (..),
@@ -492,7 +490,7 @@ buildCreatePayoutOrderReq orderId currency pr payoutServiceFlow mbTransferAmount
       vpa
       (fromMaybe "FULFILL_ONLY" pr.orderType)
       payoutServiceFlow
-      (DPayment.floorToTwoDecimalPlaces <$> mbTransferAmount)
+      ((\amt -> signum amt * DPayment.floorToTwoDecimalPlaces (abs amt)) <$> mbTransferAmount)
       pr.batchId
 
 -- | Build a PayoutRequest from a PayoutSubmission.

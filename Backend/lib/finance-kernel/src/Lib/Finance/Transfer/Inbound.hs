@@ -73,7 +73,9 @@ data InboundSpec = InboundSpec
     amount :: HighPrecMoney,
     referenceType :: Text,
     accountId :: Id Account,
-    metadata :: DT.TransferMetadata
+    metadata :: DT.TransferMetadata,
+    -- | the city the top-up is made in: its class config gates it and the transfer row is stamped with it
+    merchantOperatingCityId :: Text
   }
   deriving (Generic)
 
@@ -96,7 +98,7 @@ initiateTransferIn rail spec
       QAccount.findById spec.accountId >>= \case
         Nothing -> pure $ Left $ AccountError AccountNotFound (show spec.accountId)
         Just account -> do
-          cfg <- AccountConfig.getAccountConfigForAccount account
+          cfg <- AccountConfig.getAccountConfigForAccount spec.merchantOperatingCityId account
           if not cfg.transferInEnabled
             then pure $ Left $ TransferError TRANSFER_IN_DISABLED (show spec.accountId)
             else do
@@ -132,7 +134,7 @@ initiateTransferIn rail spec
                               attemptCount = 0,
                               lastError = Nothing,
                               merchantId = account.merchantId,
-                              merchantOperatingCityId = account.merchantOperatingCityId,
+                              merchantOperatingCityId = spec.merchantOperatingCityId,
                               createdAt = now,
                               updatedAt = now
                             }
@@ -164,7 +166,7 @@ initiateTransferIn rail spec
           referenceId = "",
           metadata = spec.metadata,
           merchantId = account.merchantId,
-          merchantOperatingCityId = account.merchantOperatingCityId
+          merchantOperatingCityId = spec.merchantOperatingCityId
         }
 
 -- | Apply what the rail said about an inbound transfer. On OutcomeSucceeded the recipe

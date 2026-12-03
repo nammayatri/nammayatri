@@ -30,6 +30,12 @@ create = createWithKV
 createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.FRFSTicketBooking.FRFSTicketBooking] -> m ()
 createMany = traverse_ create
 
+findAllByRideIdAndStatuses ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  ([Domain.Types.FRFSTicketBookingStatus.FRFSTicketBookingStatus] -> m [Domain.Types.FRFSTicketBooking.FRFSTicketBooking])
+findAllByRideIdAndStatuses rideId status = do findAllWithKV [Se.And [Se.Is Beam.rideId $ Se.Eq rideId, Se.Is Beam.status $ Se.In status]]
+
 findAllByStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FRFSTicketBookingStatus.FRFSTicketBookingStatus -> m [Domain.Types.FRFSTicketBooking.FRFSTicketBooking]
 findAllByStatus status = do findAllWithKV [Se.Is Beam.status $ Se.Eq status]
 
@@ -44,33 +50,6 @@ findByQuoteId quoteId = do findOneWithKV [Se.Is Beam.quoteId $ Se.Eq (Kernel.Typ
 
 findBySearchId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.FRFSSearch.FRFSSearch -> m (Maybe Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
 findBySearchId searchId = do findOneWithKV [Se.Is Beam.searchId $ Se.Eq (Kernel.Types.Id.getId searchId)]
-
-releaseAllocatedVehicle ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m ())))
-releaseAllocatedVehicle vehicleNumber sharedCabNoShows id expectedVehicleNumber = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [ Se.Set Beam.vehicleNumber vehicleNumber,
-      Se.Set Beam.sharedCabNoShows (Kernel.Prelude.Just sharedCabNoShows),
-      Se.Set Beam.updatedAt _now
-    ]
-    [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id), Se.Is Beam.vehicleNumber $ Se.Eq expectedVehicleNumber]]
-
-updateAllocatedVehicle ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m ()))
-updateAllocatedVehicle vehicleNumber id expectedVehicleNumber = do
-  _now <- getCurrentTime
-  updateOneWithKV
-    [Se.Set Beam.vehicleNumber vehicleNumber, Se.Set Beam.updatedAt _now]
-    [ Se.And
-        [ Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id),
-          Se.Is Beam.vehicleNumber $ Se.Eq expectedVehicleNumber
-        ]
-    ]
 
 updateBPPOrderIdAndStatusById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
@@ -152,16 +131,31 @@ updateOndcOnInitReceivedById ondcOnInitReceived ondcOnInitReceivedAt id = do
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+updateOperatorCancellationById ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Bool ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())))
+updateOperatorCancellationById customerCancelled cancellationReason cancellationOperationId id = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.customerCancelled customerCancelled,
+      Se.Set Beam.cancellationReason cancellationReason,
+      Se.Set Beam.cancellationOperationId cancellationOperationId,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updatePassOverrideById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Domain.Types.FRFSTicketBooking.OverrideType ->
-  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())))
-updatePassOverrideById overrideType overriddenAmount overrideAppliedEntityId id = do
+  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ()))))
+updatePassOverrideById overrideType overriddenAmount overrideAppliedEntityId settleableAmount id = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.overrideType overrideType,
       Se.Set Beam.overriddenAmount overriddenAmount,
       Se.Set Beam.overrideAppliedEntityId overrideAppliedEntityId,
+      Se.Set Beam.settleableAmount settleableAmount,
       Se.Set Beam.updatedAt _now
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -208,6 +202,9 @@ updateRefundCancellationChargesAndIsCancellableByBookingId refundAmount cancella
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+updateRideId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
+updateRideId rideId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.rideId rideId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateStatusById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.FRFSTicketBookingStatus.FRFSTicketBookingStatus ->
@@ -239,16 +236,8 @@ updateTotalPriceById totalPrice id = do
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateUpdatedAtById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ()
-updateUpdatedAtById id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
-
 updateValidTillById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
 updateValidTillById validTill id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.validTill validTill, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
-
-updateVehicleTripId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
-updateVehicleTripId vehicleTripId id = do
-  _now <- getCurrentTime
-  updateOneWithKV [Se.Set Beam.vehicleTripId vehicleTripId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m (Maybe Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
@@ -269,6 +258,8 @@ updateByPrimaryKey (Domain.Types.FRFSTicketBooking.FRFSTicketBooking {..}) = do
       Se.Set Beam.bppSubscriberUrl bppSubscriberUrl,
       Se.Set Beam.busLocationData (Just $ toJSON busLocationData),
       Se.Set Beam.cancellationCharges cancellationCharges,
+      Se.Set Beam.cancellationOperationId cancellationOperationId,
+      Se.Set Beam.cancellationReason cancellationReason,
       Se.Set Beam.cashbackPayoutOrderId cashbackPayoutOrderId,
       Se.Set Beam.cashbackStatus cashbackStatus,
       Se.Set Beam.clientBundleVersion (fmap Kernel.Utils.Version.versionToText clientBundleVersion),
@@ -326,6 +317,7 @@ updateByPrimaryKey (Domain.Types.FRFSTicketBooking.FRFSTicketBooking {..}) = do
       Se.Set Beam.recentLocationId (Kernel.Types.Id.getId <$> recentLocationId),
       Se.Set Beam.refundAmount refundAmount,
       Se.Set Beam.rescheduleCount rescheduleCount,
+      Se.Set Beam.rideId rideId,
       Se.Set Beam.riderId (Kernel.Types.Id.getId riderId),
       Se.Set Beam.routeCode routeCode,
       Se.Set Beam.routeName routeName,
@@ -333,6 +325,7 @@ updateByPrimaryKey (Domain.Types.FRFSTicketBooking.FRFSTicketBooking {..}) = do
       Se.Set Beam.searchId (Kernel.Types.Id.getId searchId),
       Se.Set Beam.seatSelectionType seatSelectionType,
       Se.Set Beam.serviceTierType serviceTierType,
+      Se.Set Beam.settleableAmount settleableAmount,
       Se.Set Beam.sharedCabNoShows (Kernel.Prelude.Just sharedCabNoShows),
       Se.Set Beam.startTime startTime,
       Se.Set Beam.stationsJson stationsJson,

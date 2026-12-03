@@ -1,6 +1,7 @@
 module Storage.Queries.DriverLicenseExtra where
 
 import Domain.Types.DriverLicense
+import qualified Domain.Types.DriverLicense as DDriverLicense (DriverLicenseE (..))
 import Domain.Types.Image
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
@@ -100,7 +101,7 @@ resolveLegacyByHash dlNumberHash merchantId = do
             [Se.Is BeamDL.id $ Se.Eq dl.id.getId]
           pure $
             if personMerchantId == merchantId
-              then Just (dl {merchantId = Just personMerchantId} :: DriverLicense)
+              then Just (dl {DDriverLicense.merchantId = Just personMerchantId})
               else Nothing
 
 findByDLNumberAndStatus :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) => Text -> VerificationStatus -> Id DM.Merchant -> m (Maybe DriverLicense)
@@ -128,10 +129,10 @@ findAllByImageId imageIds = findAllWithKV [Se.Or [Se.Is BeamDL.documentImageId1 
 
 updateVerificationStatusAndRejectReason ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Documents.VerificationStatus -> Text -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
-updateVerificationStatusAndRejectReason verificationStatus rejectReason (Kernel.Types.Id.Id imageId) = do
+  (Kernel.Types.Documents.VerificationStatus -> Text -> Maybe Text -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
+updateVerificationStatusAndRejectReason verificationStatus rejectReason rejectReasonKey (Kernel.Types.Id.Id imageId) = do
   _now <- getCurrentTime
-  updateOneWithKV [Se.Set BeamDL.verificationStatus verificationStatus, Se.Set BeamDL.rejectReason (Just rejectReason), Se.Set BeamDL.updatedAt _now] [Se.Or [Se.Is BeamDL.documentImageId1 $ Se.Eq imageId, Se.Is BeamDL.documentImageId2 $ Se.Eq (Just imageId)]]
+  updateOneWithKV [Se.Set BeamDL.verificationStatus verificationStatus, Se.Set BeamDL.rejectReason (Just rejectReason), Se.Set BeamDL.rejectReasonKey rejectReasonKey, Se.Set BeamDL.updatedAt _now] [Se.Or [Se.Is BeamDL.documentImageId1 $ Se.Eq imageId, Se.Is BeamDL.documentImageId2 $ Se.Eq (Just imageId)]]
 
 -- | Update documentImageId1, verificationStatus, and rejectReason keyed on
 -- the DL's own id. Used in the reject path when the row's documentImageId1 is

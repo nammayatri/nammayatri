@@ -138,3 +138,4 @@ runReconciliationJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
         case outcome of
           ReconRunner.Finished -> pure Complete
           ReconRunner.AwaitingSafeWindow retryAt -> pure $ ReSchedule retryAt
+          ReconRunner.Busy retryAt -> pure $ ReSchedule retryAt

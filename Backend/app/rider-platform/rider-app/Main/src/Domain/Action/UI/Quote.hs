@@ -59,7 +59,6 @@ import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Journey as DJ
 import qualified Domain.Types.JourneyLeg as DJL
 import qualified Domain.Types.Location as DL
-import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Quote as SQuote
 import qualified Domain.Types.RideStatus as DRide
 import Domain.Types.RiderConfig (VehicleServiceTierOrderConfig)
@@ -69,7 +68,7 @@ import qualified Domain.Types.RouteDetails as Fields
 import Domain.Types.RouteDetailsAPI (RouteDetail, mkRouteDetail)
 import qualified Domain.Types.SearchRequest as SSR
 import Domain.Types.ServiceTierType as DVST
-import qualified Domain.Types.Translations as Fields
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as DTrip
 import Environment
 import EulerHS.Prelude hiding (find, group, id, length, map, maximumBy, null, sum)
@@ -101,14 +100,15 @@ import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.MetroOffer (MetroOffer)
 import qualified SharedLogic.MetroOffer as Metro
 import qualified SharedLogic.Offer as SOffer
+import qualified SharedLogic.OfferTypes as CumulativeOfferResp (CumulativeOfferResp (..))
 import SharedLogic.Quote
+import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.Search as SLS
 import qualified SharedLogic.Settlement as Settlement
 import qualified Storage.CachedQueries.BppDetails as CQBPP
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
-import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Estimate as QEstimate
 import qualified Storage.Queries.Journey as QJourney
@@ -289,28 +289,20 @@ safeToLower [] = []
 estimateBuildLockKey :: Text -> Text
 estimateBuildLockKey searchReqid = "Customer:Estimate:Build:" <> searchReqid
 
-translateServiceTierText :: Id DMOC.MerchantOperatingCity -> Lang.Language -> Maybe Text -> Flow (Maybe Text)
-translateServiceTierText mocId language mbText = case mbText of
-  Just text ->
-    getConfig
-      (TranslationDimensions {merchantOperatingCityId = Just mocId.getId, messageKey = text, language = Just language})
-      (Just (CQTranslations.findByMerchantOpCityIdMessageKeyLanguageWithInMemcache mocId text language))
-      <&> Just . maybe text (.message)
-  Nothing -> pure Nothing
-
 getQuotes :: Id SSR.SearchRequest -> Maybe Bool -> Maybe DMPMExtra.PaymentInstrument -> Flow GetQuotesRes
 getQuotes searchRequestId mbAllowMultiple mbPaymentInstrument = do
   searchRequest <- runInReplica $ QSR.findById searchRequestId >>= fromMaybeM (SearchRequestDoesNotExist searchRequestId.getId)
   unless (mbAllowMultiple == Just True) $ do
     activeBooking <- runInReplica $ QBooking.findLatestSelfAndPartyBookingByRiderId searchRequest.riderId
-    whenJust activeBooking $ \booking -> processActiveBooking booking searchRequest.isDashboardRequest OnSearch
+    -- A reschedule search prices a replacement for that very booking; it is retired at the new booking's on_confirm.
+    whenJust (mfilter (not . SReschedule.isRescheduleOf searchRequest) activeBooking) $ \booking -> processActiveBooking booking searchRequest.isDashboardRequest OnSearch
   logDebug $ "search Request is : " <> show searchRequest
   let lockKey = estimateBuildLockKey searchRequestId.getId
   Redis.withWaitAndLockRedis lockKey 5 50000 $ do
     riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
     quoteList <- QQuote.findAllBySRId searchRequest.id
     estimateList <- QEstimate.findAllBySRId searchRequest.id
-    res <- buildGetQuotesRes "rideSearchResults" searchRequest estimateList quoteList riderConfig mbPaymentInstrument
+    res <- buildGetQuotesRes "rideSearchResults" searchRequest estimateList quoteList HM.empty riderConfig mbPaymentInstrument
     -- The sync path already has the suggestion in hand and overrides this field; on the
     -- polling path the shadow search has been persisting its estimates in the background
     -- since /rideSearch, so read them here.
@@ -321,29 +313,34 @@ getQuotes searchRequestId mbAllowMultiple mbPaymentInstrument = do
 -- | Sync-path entry: builds GetQuotesRes from in-memory estimates/quotes
 -- produced by 'Domain.Action.Beckn.OnSearch.onSearch'. Skips the Redis
 -- estimate-build lock and the duplicate reads of searchRequest, estimates,
--- quotes, and riderConfig that the polling 'getQuotes' performs.
+-- quotes, and riderConfig that the polling 'getQuotes' performs, and the read-back of the fare
+-- breakups on_search just wrote (passed in, keyed by estimate/quote id).
 getQuotesFromInMemory ::
   SSR.SearchRequest ->
   [DEstimate.Estimate] ->
   [SQuote.Quote] ->
   Maybe DRC.RiderConfig ->
+  HM.HashMap Text [DFareBreakup.FareBreakup] ->
   Flow GetQuotesRes
-getQuotesFromInMemory searchRequest estimateList quoteList mbRiderConfig = do
+getQuotesFromInMemory searchRequest estimateList quoteList mbRiderConfig knownFareBreakups = do
   withTimeAPI "rideSearch" "quotesActiveBooking" $ do
     activeBooking <- runInReplica $ QBooking.findLatestSelfAndPartyBookingByRiderId searchRequest.riderId
-    whenJust activeBooking $ \booking -> processActiveBooking booking searchRequest.isDashboardRequest OnSearch
-  buildGetQuotesRes "rideSearch" searchRequest estimateList quoteList mbRiderConfig Nothing
+    whenJust (mfilter (not . SReschedule.isRescheduleOf searchRequest) activeBooking) $ \booking -> processActiveBooking booking searchRequest.isDashboardRequest OnSearch
+  buildGetQuotesRes "rideSearch" searchRequest estimateList quoteList knownFareBreakups mbRiderConfig Nothing
 
 -- | The first argument is the metric's datastore label, which keeps the sync path and polling apart.
+-- The fare-breakup map holds breakups the caller already has, by estimate/quote id; any id not in it
+-- is read from fare_breakup_info.
 buildGetQuotesRes ::
   Text ->
   SSR.SearchRequest ->
   [DEstimate.Estimate] ->
   [SQuote.Quote] ->
+  HM.HashMap Text [DFareBreakup.FareBreakup] ->
   Maybe DRC.RiderConfig ->
   Maybe DMPMExtra.PaymentInstrument ->
   Flow GetQuotesRes
-buildGetQuotesRes timerLabel searchRequest estimateList quoteList mbRiderConfig mbPaymentInstrument = do
+buildGetQuotesRes timerLabel searchRequest estimateList quoteList knownFareBreakups mbRiderConfig mbPaymentInstrument = do
   (journeyData, person, providerLookup) <- withTimeAPI timerLabel "quotesLoadContext" $ do
     journeyData <- getJourneys searchRequest searchRequest.hasMultimodalSearch
     person <- QP.findById searchRequest.riderId >>= fromMaybeM (PersonDoesNotExist searchRequest.riderId.getId)
@@ -355,8 +352,8 @@ buildGetQuotesRes timerLabel searchRequest estimateList quoteList mbRiderConfig 
       language = fromMaybe Lang.ENGLISH person.language
   mbPaymentCharge <- Settlement.resolvePaymentChargeDetails searchRequest.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
   (offers, estimates') <- withTimeAPI timerLabel "quotesAndEstimates" $ do
-    offers <- getOffers searchRequest enableRideHailingOffers providerLookup quoteList language mbPaymentCharge
-    estimates' <- getEstimates searchRequest enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge
+    offers <- getOffers searchRequest enableRideHailingOffers providerLookup quoteList knownFareBreakups language mbPaymentCharge
+    estimates' <- getEstimates searchRequest enableRideHailingOffers isReferredRide providerLookup estimateList knownFareBreakups language mbPaymentCharge
     pure (offers, estimates')
   let vehicleServiceTierOrderConfig = maybe [] (.userServiceTierOrderConfig) mbRiderConfig
       defaultServiceTierOrderConfig = maybe [] (.defaultServiceTierOrderConfig) mbRiderConfig
@@ -421,7 +418,7 @@ mkSuggestedEstimates shadow estimateList alternatives mbPaymentInstrument = do
           language = fromMaybe Lang.ENGLISH person.language
       providerLookup <- buildProviderLookup estimateList []
       mbPaymentCharge <- Settlement.resolvePaymentChargeDetails shadow.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
-      apiEstimates <- getEstimates shadow enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge
+      apiEstimates <- getEstimates shadow enableRideHailingOffers isReferredRide providerLookup estimateList HM.empty language mbPaymentCharge
       pure . Just $
         SuggestedEstimates
           { searchId = shadow.id,
@@ -494,7 +491,7 @@ mkAlternateSuggestion shadow route isDefault estimateList mbPaymentInstrument =
           language = fromMaybe Lang.ENGLISH person.language
       providerLookup <- buildProviderLookup estimateList []
       mbPaymentCharge <- Settlement.resolvePaymentChargeDetails shadow.merchantOperatingCityId (Just (fromMaybe DMPMExtra.Cash mbPaymentInstrument))
-      apiEstimates <- getEstimates shadow enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge
+      apiEstimates <- getEstimates shadow enableRideHailingOffers isReferredRide providerLookup estimateList HM.empty language mbPaymentCharge
       pure . Just $
         AlternateSuggestion
           { searchId = shadow.id,
@@ -567,15 +564,15 @@ lookupProvider providerLookup bppId =
     Just v -> pure v
     Nothing -> throwError $ InternalError $ "BPP details not found for providerId:-" <> bppId
 
-getOffers :: SSR.SearchRequest -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [SQuote.Quote] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [OfferRes]
-getOffers searchRequest enableRideHailingOffers providerLookup quoteList0 language mbPaymentCharge = do
+getOffers :: SSR.SearchRequest -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [SQuote.Quote] -> HM.HashMap Text [DFareBreakup.FareBreakup] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [OfferRes]
+getOffers searchRequest enableRideHailingOffers providerLookup quoteList0 knownFareBreakups language mbPaymentCharge = do
   logDebug $ "search Request is : " <> show searchRequest
   let quoteList = case searchRequest.toLocation of
         Just _ -> sortByNearestDriverDistance quoteList0
         Nothing -> sortByEstimatedFare quoteList0
   logDebug $ "quotes are :-" <> show quoteList
   (bppDetailList, isValueAddNPList) <- unzip <$> forM quoteList (\q -> lookupProvider providerLookup q.providerId)
-  quoteEntities <- mkQuoteAPIEntitiesWithOffers searchRequest enableRideHailingOffers quoteList bppDetailList isValueAddNPList language mbPaymentCharge
+  quoteEntities <- mkQuoteAPIEntitiesWithOffers searchRequest enableRideHailingOffers quoteList knownFareBreakups bppDetailList isValueAddNPList language mbPaymentCharge
   let quotes = case searchRequest.toLocation of
         Just _ ->
           case searchRequest.riderPreferredOption of
@@ -591,18 +588,19 @@ mkQuoteAPIEntitiesWithOffers ::
   SSR.SearchRequest ->
   Bool ->
   [SQuote.Quote] ->
+  HM.HashMap Text [DFareBreakup.FareBreakup] ->
   [BppDetails] ->
   [Bool] ->
   Lang.Language ->
   Maybe PaymentCharge.PaymentChargeDetails ->
   Flow [QuoteAPIEntity]
-mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList bppDetailList isValueAddNPList language mbPaymentCharge = do
-  quotesWithBreakups <- forM quoteList $ \q -> (\fareBreakups -> (q, fareBreakups)) <$> SFareBreakupInfo.getFareBreakupsWithFallback q.id.getId DFareBreakup.QUOTE (pure [])
+mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFareBreakups bppDetailList isValueAddNPList language mbPaymentCharge = do
+  quotesWithBreakups <- forM quoteList $ \q -> (\fareBreakups -> (q, fareBreakups)) <$> knownOrStoredFareBreakups knownFareBreakups q.id.getId DFareBreakup.QUOTE
   let quoteEntitiesWithCtx =
         zip
           (zipWith3 (makeQuoteAPIEntity mbPaymentCharge) quoteList bppDetailList isValueAddNPList)
           ( quotesWithBreakups <&> \(q, fareBreakups) ->
-              let (mbBreakup, offerBaseAmount) = SOffer.offerFareCtx q.estimatedFare.amount fareBreakups
+              let (mbBreakup, offerBaseAmount) = SOffer.offerFareCtx q.fareSettlementType q.estimatedFare.amount fareBreakups
                   offerBasePrice = mkPrice (Just q.estimatedFare.currency) offerBaseAmount
                in (show q.vehicleServiceTierType, mbBreakup, offerBasePrice)
           )
@@ -627,12 +625,12 @@ mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList bppDeta
     mbOffer <- case Map.lookup productId offerMap of
       Nothing -> pure Nothing
       Just resp -> SOffer.mkCumulativeOfferRespWithLogics cumulativeLogics searchReq.merchantOperatingCityId resp [] mbBreakup Nothing
-    serviceTierName <- translateServiceTierText searchReq.merchantOperatingCityId language quoteEntity.serviceTierName
-    serviceTierShortDesc <- translateServiceTierText searchReq.merchantOperatingCityId language quoteEntity.serviceTierShortDesc
+    serviceTierName <- traverse (CQTranslations.findTextByKeyOrOpsText searchReq.merchantOperatingCityId language (ServiceTier_Name quoteEntity.vehicleVariant)) quoteEntity.serviceTierName
+    serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrOpsText searchReq.merchantOperatingCityId language (ServiceTier_ShortDescription quoteEntity.vehicleVariant)) quoteEntity.serviceTierShortDesc
     let grossOffer offer = let gross = Settlement.grossTotalTaxInclusive mbPaymentCharge offer.postOfferAmount in offer {SOffer.postOfferAmount = gross, SOffer.estimatedPostOfferAmount = gross}
         displayedOffers = case DTrip.tripCategoryToPricingPolicy <$> quoteEntity.tripCategory of
           Just DTrip.EstimateBased {} -> mbOffer
-          _ -> (\offers -> (offers {SOffer.offerListResp = map grossOffer offers.offerListResp} :: SOffer.CumulativeOfferResp)) <$> mbOffer
+          _ -> (\offers -> offers {CumulativeOfferResp.offerListResp = map grossOffer offers.offerListResp}) <$> mbOffer
     pure quoteEntity {customerOffers = displayedOffers, SharedLogic.Quote.serviceTierName = serviceTierName, SharedLogic.Quote.serviceTierShortDesc = serviceTierShortDesc}
 
 sortByNearestDriverDistance :: [SQuote.Quote] -> [SQuote.Quote]
@@ -658,13 +656,18 @@ offerCreationTime (OnRentalCab QuoteAPIEntity {createdAt}) = createdAt
 offerCreationTime (PublicTransport PublicTransportQuote {createdAt}) = createdAt
 offerCreationTime (OnMeterRide QuoteAPIEntity {createdAt}) = createdAt
 
-getEstimates :: SSR.SearchRequest -> Bool -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [DEstimate.Estimate] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [UEstimate.EstimateAPIEntity]
-getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLookup estimateList language mbPaymentCharge = do
+-- | Fare breakups the caller already holds (sync search), else the stored fare_breakup_info row.
+knownOrStoredFareBreakups :: HM.HashMap Text [DFareBreakup.FareBreakup] -> Text -> DFareBreakup.FareBreakupEntityType -> Flow [DFareBreakup.FareBreakup]
+knownOrStoredFareBreakups known entityId entityType =
+  maybe (SFareBreakupInfo.getFareBreakupsWithFallback entityId entityType (pure [])) pure (HM.lookup entityId known)
+
+getEstimates :: SSR.SearchRequest -> Bool -> Bool -> HM.HashMap Text (BppDetails, Bool) -> [DEstimate.Estimate] -> HM.HashMap Text [DFareBreakup.FareBreakup] -> Lang.Language -> Maybe PaymentCharge.PaymentChargeDetails -> Flow [UEstimate.EstimateAPIEntity]
+getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLookup estimateList knownFareBreakups language mbPaymentCharge = do
   let sortedEstimates = sortByEstimatedFare estimateList
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
   estimatesWithCtx <- forM sortedEstimates $ \e -> do
-    fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback e.id.getId DFareBreakup.ESTIMATE (pure [])
-    let (mbBreakup, offerBaseAmount) = SOffer.offerFareCtx e.estimatedFare.amount fareBreakups
+    fareBreakups <- knownOrStoredFareBreakups knownFareBreakups e.id.getId DFareBreakup.ESTIMATE
+    let (mbBreakup, offerBaseAmount) = SOffer.offerFareCtx e.fareSettlementType e.estimatedFare.amount fareBreakups
         offerBasePrice = mkPrice (Just e.estimatedFare.currency) offerBaseAmount
     pure (e, mbBreakup, offerBasePrice)
   let enableRideHailingOffers = maybe False (.enableRideHailingOffers) riderConfig
@@ -690,8 +693,8 @@ getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLooku
       Just resp -> SOffer.mkCumulativeOfferRespWithLogics cumulativeLogics searchRequest.merchantOperatingCityId resp [] mbBreakup Nothing
     (bppDetails, valueAddNP) <- lookupProvider providerLookup estimate.providerId
     apiEntity <- UEstimate.mkEstimateAPIEntity isReferredRide mbOffer mbPaymentCharge bppDetails valueAddNP estimate
-    serviceTierName <- translateServiceTierText searchRequest.merchantOperatingCityId language apiEntity.serviceTierName
-    serviceTierShortDesc <- translateServiceTierText searchRequest.merchantOperatingCityId language apiEntity.serviceTierShortDesc
+    serviceTierName <- traverse (CQTranslations.findTextByKeyOrOpsText searchRequest.merchantOperatingCityId language (ServiceTier_Name estimate.vehicleServiceTierType)) apiEntity.serviceTierName
+    serviceTierShortDesc <- traverse (CQTranslations.findTextByKeyOrOpsText searchRequest.merchantOperatingCityId language (ServiceTier_ShortDescription estimate.vehicleServiceTierType)) apiEntity.serviceTierShortDesc
     pure apiEntity {UEstimate.serviceTierName = serviceTierName, UEstimate.serviceTierShortDesc = serviceTierShortDesc}
   return . sortBy (compare `on` (.createdAt)) $ estimates
 

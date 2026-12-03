@@ -1,9 +1,8 @@
 imports:
   APISuccess: Kernel.Types.APISuccess
-  SharedCabAllocationEntityData: Tools.Notifications
   UTCTime: Kernel.Prelude
   Merchant: Domain.Types.Merchant
-  HighPrecMoney: Kernel.Types.Common
+  LatLong: Kernel.External.Maps.Types
 
 module: SharedCabInternal
 
@@ -14,30 +13,51 @@ types:
     routeCode: Text
     derive: "Show"
 
-  SharedCabDriverCallNumberResp:
-    driverNumber: Text
+  SharedCabNudgeStop:
+    code: Text
+    name: Text
+    point: LatLong
     derive: "Show"
 
-  # What rider-app needs to rebuild a session lost from Redis; agencyId (integrated_bpp_config.agency_key) is the city config both
-  # databases share.
-  SharedCabTrip:
-    id: Text
-    driverId: Text
+  SharedCabOnRouteCab:
     vehicleNumber: Text
-    agencyId: Text
+    nextIdx: Int
+    derive: "Show"
+
+  SharedCabNudgeRoute:
     routeCode: Text
-    capacity: Maybe Int
-    walkupCount: Int
-    startedAt: UTCTime
+    routeName: Text
+    stops: "[SharedCabNudgeStop]"
+    ahead: "[Int]"
+    onRoute: "[SharedCabOnRouteCab]"
+    derive: "Show"
+
+  SharedCabNudgeTunables:
+    minRiders: Int
+    maxLookups: Int
+    idleRadiusM: Int
+    mergeRadiusM: Int
+    maxOptions: Int
+    maxIdlePerRoute: Int
+    expiresAt: UTCTime
+    derive: "Show"
+
+  SharedCabDemandNudgeReq:
+    routes: "[SharedCabNudgeRoute]"
+    onRoutePlates: "[Text]"
+    tunables: SharedCabNudgeTunables
+    derive: "Show"
 
 apis:
   - POST:
-      endpoint: /sharedCabAllocationFCM
+      endpoint: /sharedCab/{merchantId}/demandNudge
       auth: NoAuth
+      params:
+        merchantId: Id Merchant
       headers:
         token: Text
       request:
-        type: SharedCabAllocationEntityData
+        type: SharedCabDemandNudgeReq
       response:
         type: APISuccess
   - POST:
@@ -47,37 +67,5 @@ apis:
         token: Text
       request:
         type: SharedCabCheckInReq
-      response:
-        type: APISuccess
-  - GET:
-      endpoint: /sharedCab/driver/{driverId}/callNumber
-      auth: NoAuth
-      params:
-        driverId: Text
-      headers:
-        token: Text
-      response:
-        type: SharedCabDriverCallNumberResp
-  - GET:
-      endpoint: /sharedCab/{merchantId}/trip/active
-      auth: NoAuth
-      params:
-        merchantId: Id Merchant
-      mandatoryQuery:
-        vehicleNumber: Text
-      headers:
-        token: Text
-      response:
-        type: "(Kernel.Prelude.Maybe API.Types.UI.SharedCabInternal.SharedCabTrip)"
-  - POST:
-      endpoint: /sharedCab/{merchantId}/trip/{tripId}/expire
-      auth: NoAuth
-      params:
-        merchantId: Id Merchant
-        tripId: Text
-      query:
-        - earnings: HighPrecMoney
-      headers:
-        token: Text
       response:
         type: APISuccess

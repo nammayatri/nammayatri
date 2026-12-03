@@ -6,7 +6,7 @@ cabal-version: 1.12
 
 name:           behavior-tracker
 version:        0.1.0.0
-description:    Behavior tracking library - records entity actions and builds behavior snapshots using sliding window counters
+description:    Behavior tracking library — city bt: SWC counters/snapshots plus campaign-scoped ij:bm: counters (Incentive Journey)
 homepage:       https://github.com/nammayatri/nammayatri#readme
 bug-reports:    https://github.com/nammayatri/nammayatri/issues
 author:         nammayatri
@@ -27,7 +27,13 @@ flag Local
 library
   exposed-modules:
       Lib.BehaviorTracker.Accumulator
+      Lib.BehaviorTracker.ActionTypes
       Lib.BehaviorTracker.BlockTracker
+      Lib.BehaviorTracker.CampaignCancel
+      Lib.BehaviorTracker.CampaignCounters
+      Lib.BehaviorTracker.CampaignNames
+      Lib.BehaviorTracker.CampaignOnline
+      Lib.BehaviorTracker.CampaignQuote
       Lib.BehaviorTracker.EventsWindow
       Lib.BehaviorTracker.EventsWindowSettings
       Lib.BehaviorTracker.Recorder
@@ -72,7 +78,7 @@ library
       TypeSynonymInstances
       UndecidableInstances
       OverloadedRecordDot
-  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror
   build-depends:
       aeson
     , base >=4.7 && <5
@@ -86,6 +92,6 @@ library
     , time
   default-language: Haskell2010
   if flag(Local)
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
   else
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O2 -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O2 -j4

@@ -47,7 +47,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import Lib.JourneyModule.Types (mkRouteDetail)
 import qualified SharedLogic.FRFSLiveTrip as FRFSLiveTrip
 import SharedLogic.FRFSUtils
-import SharedLogic.SharedCab (Refund, isSharedCabAgency, legAgencyGtfsId, refundAmounts)
+import SharedLogic.SharedCab.LegState (isSharedCabAgency, legAgencyGtfsId)
 import qualified Storage.CachedQueries.FRFSCancellationConfig as CQFRFSCancellationConfig
 import Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -555,8 +555,8 @@ verifyTicket _merchantId _merchantOperatingCity integratedBPPConfig _bapConfig e
   TicketPayload {..} <- CallAPI.verifyTicket integratedBPPConfig encryptedQrData
   return DTicketPayload {..}
 
-cancel :: (CoreMetrics m, CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r, HasMasterCloudForwarder r) => Merchant -> MerchantOperatingCity -> IntegratedBPPConfig -> BecknConfig -> Spec.CancellationType -> Maybe FRFSLiveTrip.LiveTripDecision -> DFRFSTicketBooking.FRFSTicketBooking -> Maybe Refund -> m DOnCancel.DOnCancel
-cancel _merchant merchantOperatingCity integratedBPPConfig bapConfig cancellationType mbLiveDecision booking mbSharedCabRefund = do
+cancel :: (CoreMetrics m, CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r, HasMasterCloudForwarder r) => Merchant -> MerchantOperatingCity -> IntegratedBPPConfig -> BecknConfig -> Spec.CancellationType -> Maybe FRFSLiveTrip.LiveTripDecision -> DFRFSTicketBooking.FRFSTicketBooking -> m DOnCancel.DOnCancel
+cancel _merchant merchantOperatingCity integratedBPPConfig bapConfig cancellationType mbLiveDecision booking = do
   bppOrderId <- booking.bppOrderId & fromMaybeM (InternalError "BPP Order Id Not Found")
   let orderStatus = case cancellationType of
         Spec.SOFT_CANCEL -> Spec.SOFT_CANCELLED
@@ -564,14 +564,12 @@ cancel _merchant merchantOperatingCity integratedBPPConfig bapConfig cancellatio
   let baseFare = fromMaybe booking.totalPrice.amount booking.overriddenAmount
       scheduledDepartureTime = fromMaybe booking.validTill booking.startTime
       tieredCharges departureTime = calculateCancellationCharges merchantOperatingCity.id booking.vehicleType baseFare departureTime
-  -- shared cab: the refund policy decided it (resolved by ExternalBPP.CallAPI.Cancel); never the tier table.
-  (charges, refund) <- case (mbSharedCabRefund, mbLiveDecision) of
-    (Just sharedCabRefund, _) -> pure (refundAmounts baseFare sharedCabRefund)
-    (Nothing, Just decision)
+  (charges, refund) <- case mbLiveDecision of
+    Just decision
       | not decision.canCancel -> throwError CancellationNotSupported
       | decision.fullRefund -> pure (0, baseFare)
       | otherwise -> tieredCharges decision.chargeAnchor
-    (Nothing, Nothing) -> tieredCharges scheduledDepartureTime
+    Nothing -> tieredCharges scheduledDepartureTime
   return $
     DOnCancel.DOnCancel
       { providerId = bapConfig.uniqueKeyId,
@@ -585,7 +583,8 @@ cancel _merchant merchantOperatingCity integratedBPPConfig bapConfig cancellatio
         baseFare = baseFare,
         cancellationCharges = Just charges,
         cancelledBy = Nothing,
-        cancellationTime = Nothing
+        cancellationTime = Nothing,
+        operatorCancellation = Nothing
       }
 
 calculateCancellationCharges ::

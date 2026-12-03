@@ -50,6 +50,7 @@ import Domain.Types.DriverPoolConfig
 import qualified Domain.Types.DriverStats as Fields
 import Domain.Types.EmptyDynamicParam
 import qualified Domain.Types.FarePolicy as DFP
+import qualified Domain.Types.FarePolicy as DFullFarePolicy (FullFarePolicyD (..))
 import qualified Domain.Types.FleetConfig as DFC
 import Domain.Types.GoHomeConfig (GoHomeConfig)
 import qualified Domain.Types.Location as DLoc
@@ -64,6 +65,7 @@ import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.TransporterConfig as DTR
 import qualified Domain.Types.VehicleServiceTier as VST
 -- import Domain.Types.VehicleCategory as DTV
+import qualified Environment
 import Kernel.Beam.Functions
 import qualified Kernel.External.GoogleTranslate.Types as Fields
 import qualified Kernel.External.Maps as EMaps
@@ -79,11 +81,13 @@ import qualified Kernel.Types.Beckn.Domain as Domain
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.BehaviorTracker.CampaignQuote as BTQuote
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.DriverCoins.Types as DCT
 import qualified Lib.DriverScore as LDS
 import qualified Lib.DriverScore.Types as LDST
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler.Environment
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
@@ -102,12 +106,15 @@ import SharedLogic.FarePolicy
 import SharedLogic.Finance.Wallet (addOfferHoldsForSearchTry, getScheduledRideMinBalanceIfShort)
 import SharedLogic.Finance.WalletAccount (isMinBalanceEnforced)
 import SharedLogic.GoogleTranslate
+import qualified SharedLogic.IncentiveJourney as SLJourney
+import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
 import qualified SharedLogic.MetricsLabels as SML
 import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.Ride (offerQuoteLockKeyWithCoolDown)
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import SharedLogic.Subscription.BillingModel (isExemptFromPostpaidDuesFlag)
 import qualified SharedLogic.Type as SLT
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.BapMetadata as CQSM
 import qualified Storage.CachedQueries.DomainDiscountConfig as CQDDC
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
@@ -132,7 +139,6 @@ import Tools.Maps as Maps
 import qualified Tools.Metrics as TM
 import qualified Tools.Notifications as Notify
 import TransactionLogs.Types (KeyConfig, TokenConfig)
-import Utils.Common.Cac.KeyNameConstants
 
 type LanguageDictionary = M.Map Maps.Language DSR.SearchRequest
 
@@ -166,7 +172,9 @@ sendSearchRequestToDrivers ::
     Redis.HedisFlow m r,
     Redis.HedisLTSFlowEnv r,
     BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
     CoreMetrics m,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     EventStreamFlow m r,
     HasPrettyLogger m r,
     ServiceFlow m r,
@@ -227,10 +235,12 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
     if any (isJust . (.driverPoolResult.fleetOwnerId)) driverPool
       then getCityFleetConfigs searchReq.merchantOperatingCityId
       else pure Map.empty
-  dispatchPool <- attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolConfig batchNumber transporterConfig coinConfigCache fleetConfigs driverPool
+  -- MG perks come from IJCampaign tags + CJM in-mem controls (no DI / pool snapshot).
+  localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
+  dispatchPool <- attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolConfig batchNumber transporterConfig coinConfigCache fleetConfigs localTime driverPool
   dynamicPickupMetrics <- fetchDynamicPickupMetrics driverPoolConfig searchReq dispatchPool
   languageDictionary <- foldM (addLanguageToDictionary transporterConfig searchReq) M.empty dispatchPool
-  searchRequestsForDrivers <- mapM (\dp -> buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs False driverPoolConfig.autoAssignMaxPickupDistance (M.lookup dp.driverPoolResult.driverId.getId dynamicPickupMetrics) dp) dispatchPool
+  searchRequestsForDrivers <- mapM (\dp -> buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs localTime False driverPoolConfig.autoAssignMaxPickupDistance (M.lookup dp.driverPoolResult.driverId.getId dynamicPickupMetrics) dp) dispatchPool
   let driverPoolZipSearchRequests = zip dispatchPool searchRequestsForDrivers
   (merchantLabel, cityLabel) <- SML.getMetricsLabels searchReq.providerId searchReq.merchantOperatingCityId
   let metricsDistanceBucketEdges = SML.distanceBucketEdges transporterConfig
@@ -246,9 +256,10 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
   -- block driver dispatch or add latency to the allocator.
   when (isJust searchReq.pickupZoneGateId) $
     fork "specialZoneQueueSkipForTimedOutDrivers" $ do
-      let timedOutQueueDrivers = filter (.pickupZone) unrespondedSRFDs
+      skipCheckAt <- getCurrentTime
+      let (_, timedOutQueueDrivers) = QSRD.partitionRespondable skipCheckAt (filter (.pickupZone) unrespondedSRFDs)
       forM_ timedOutQueueDrivers $ \srfd ->
-        SpecialZoneDriverDemand.handleQueueSkipIfApplicable searchReq.pickupZoneGateId (show searchTry.vehicleServiceTier) srfd.driverId searchReq.providerId (searchTry.id.getId <> ":" <> srfd.driverId.getId)
+        SpecialZoneDriverDemand.handleQueueSkipIfApplicable searchReq.pickupZoneGateId (show srfd.vehicleVariant) srfd.driverId searchReq.providerId (searchTry.id.getId <> ":" <> srfd.driverId.getId)
   let dispatchDriverIds = map (\dp -> dp.driverPoolResult.driverId.getId) dispatchPool
       reOfferedSRFDs = filter (\srfd -> srfd.driverId.getId `elem` dispatchDriverIds) unrespondedSRFDs
   unless (null reOfferedSRFDs) $
@@ -285,8 +296,22 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
   -- and reset each driver's idle clock, both surfaced in the POOLING dynamic-logic data.
   forM_ dispatchPool $ \dPoolRes -> do
     let personId = cast dPoolRes.driverPoolResult.driverId
+        -- Reuse pool driverTags (same source as MG perk resolution) — no Person KV/DB per dispatch.
+        ijMemberships = MgCampaign.extractIjCampaignMemberships dPoolRes.driverPoolResult.driverTags
     SDP.incrementSrdSentCount personId
     DriverIdleTime.resetIdleOnRequestSent personId
+    -- Each batch send counts as rrReceived (same searchTry in a later batch → +1 again).
+    -- Attribution: Lib.BehaviorTracker.CampaignQuote.quoteReceiveBump
+    let recvBump = BTQuote.quoteReceiveBump
+    SLJourney.bumpCampaignBehaviorMetricFromMemberships
+      personId
+      searchReq.providerId
+      searchReq.merchantOperatingCityId
+      transporterConfig.timeDiffFromUtc
+      recvBump.metric
+      1
+      recvBump.actionType
+      ijMemberships
 
   isValueAddNP <- CQVAN.isValueAddNP searchReq.bapId
   let isPrepaidEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
@@ -303,13 +328,14 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
     let holdOwnerId = fromMaybe dPoolRes.driverPoolResult.driverId.getId dPoolRes.driverPoolResult.fleetOwnerId
     addOfferHoldsForSearchTry transporterConfig isPrepaidEnabled holdOwnerId searchTry.id.getId searchTry.paymentInstrument searchTry.baseFare tripQuoteDetail.govtCharges tripQuoteDetail.tollCharges tripQuoteDetail.driverParkingCharge tripQuoteDetail.bufferedFare validTill
     let safetyCharges = maybe 0 DCC.charge $ find (\ac -> DCC.SAFETY_PLUS_CHARGES == ac.chargeCategory) tripQuoteDetail.conditionalCharges
-    farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory tripQuoteDetail.vehicleServiceTier searchReq.area tripQuoteDetail.estimateOrQuoteId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just (TransactionId (Id searchReq.transactionId))) searchReq.configInExperimentVersions searchReq.specialLocationName
+    farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory tripQuoteDetail.vehicleServiceTier searchReq.area tripQuoteDetail.estimateOrQuoteId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
     -- Scheduled rides: when this driver is short of the minimum balance, send that minimum so the app can guide them to recharge.
     mbScheduledRideMinWalletBalance <- getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime flagNow (getScheduledRideMinWalletFloorFromSnapshot tripQuoteDetail.estimateOrQuoteId) dPoolRes.driverPoolResult.driverId.getId
-    let entityData = (USRD.makeSearchRequestForDriverAPIEntity sReqFD translatedSearchReq searchTry bapMetadata dPoolRes.intelligentScores.rideRequestPopupDelayDuration dPoolRes.specialZoneExtraTip dPoolRes.keepHiddenForSeconds tripQuoteDetail.vehicleServiceTier needTranslation isValueAddNP useSilentFCMForForwardBatch tripQuoteDetail.driverPickUpCharge tripQuoteDetail.driverParkingCharge safetyCharges tripQuoteDetail.congestionCharges tripQuoteDetail.petCharges tripQuoteDetail.priorityCharges tripQuoteDetail.tollCharges tripQuoteDetail.govtCharges (Just farePolicy) transporterConfig.taxConfig.taxRegime mbRiderDetails transporterConfig.showRoutePerRequest tripQuoteDetail.luggageCharges) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance}
+    mbTierName <- USRD.translatedTierName language searchReq sReqFD
+    let entityData = (USRD.makeSearchRequestForDriverAPIEntity sReqFD translatedSearchReq searchTry bapMetadata dPoolRes.intelligentScores.rideRequestPopupDelayDuration dPoolRes.specialZoneExtraTip dPoolRes.keepHiddenForSeconds tripQuoteDetail.vehicleServiceTier needTranslation isValueAddNP useSilentFCMForForwardBatch tripQuoteDetail.driverPickUpCharge tripQuoteDetail.driverParkingCharge safetyCharges tripQuoteDetail.congestionCharges tripQuoteDetail.petCharges tripQuoteDetail.priorityCharges tripQuoteDetail.tollCharges tripQuoteDetail.govtCharges (Just farePolicy) transporterConfig.taxConfig.taxRegime mbRiderDetails transporterConfig.showRoutePerRequest tripQuoteDetail.luggageCharges) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
     Notify.cachePayloadForIOS sReqFD.clientDevice (USRD.mkSentEntityKey sReqFD.id) entityData entityData.searchRequestValidTill
     -- Notify.notifyOnNewSearchRequestAvailable searchReq.merchantOperatingCityId sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData
-    notificationData <- Notify.buildSendSearchRequestNotificationData searchTry.merchantOperatingCityId transporterConfig.timeDiffFromUtc sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData EmptyDynamicParam (Just searchTry.tripCategory)
+    notificationData <- Notify.buildSendSearchRequestNotificationData searchTry.merchantOperatingCityId transporterConfig.timeDiffFromUtc sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken dPoolRes.driverPoolResult.language entityData EmptyDynamicParam (Just searchTry.tripCategory)
     let otherMerchantIds = [Just (Id "840327a8-f17c-4d7c-8199-a583cfaadc5f"), Just (Id "7e6a2982-f8b5-4c67-b8af-bf41f1b4a2c9"), Just (Id "8c91f173-a0e3-4c5b-b3a1-2a58d00f29b2")] :: [Maybe (Id DM.Merchant)] -- Array Contents are : [Dev/Master , UAT , Prod]
     let fallBackCity =
           bool
@@ -386,8 +412,8 @@ getBaseFare searchTry searchReq farePolicy vehicleAge tripQuoteDetail transporte
   mbDomainDiscountPct <- CQDDC.resolveDomainDiscountPercentage searchReq.merchantOperatingCityId searchTry.emailDomain searchTry.businessEmailDomain searchTry.billingCategory farePolicy.vehicleServiceTier
   let farePolicy' =
         farePolicy
-          { DFP.businessDiscountPercentage = mbDomainDiscountPct <|> farePolicy.businessDiscountPercentage,
-            DFP.personalDiscountPercentage = mbDomainDiscountPct <|> farePolicy.personalDiscountPercentage
+          { DFullFarePolicy.businessDiscountPercentage = mbDomainDiscountPct <|> farePolicy.businessDiscountPercentage,
+            DFullFarePolicy.personalDiscountPercentage = mbDomainDiscountPct <|> farePolicy.personalDiscountPercentage
           } ::
           DFP.FullFarePolicy
   addOnCharges <- SAddOn.addOnChargesTotal searchTry.addOnData
@@ -464,12 +490,13 @@ buildSearchRequestForDriver ::
   Maybe (Id RiderDetails) ->
   M.Map DVST.ServiceTierType (Maybe Int) ->
   M.Map Text DFC.FleetConfig ->
+  UTCTime ->
   Bool ->
   Maybe Meters ->
   Maybe (Meters, Seconds) ->
   SDP.DriverPoolWithActualDistResult ->
   m SearchRequestForDriver
-buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber defaultValidTill transporterConfig riderId coinConfigCache fleetConfigs isAutoAccepted autoAssignMaxPickupDistance mbDynamicPickup dpwRes = do
+buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNumber defaultValidTill transporterConfig riderId coinConfigCache fleetConfigs localTime isAutoAccepted autoAssignMaxPickupDistance mbDynamicPickup dpwRes = do
   let currency = searchTry.currency
   guid <- generateGUID
   now <- getCurrentTime
@@ -488,12 +515,16 @@ buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum
 
   baseFare <- case tripQuoteDetail.tripCategory of
     DTC.Ambulance _ -> do
-      farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory dpRes.serviceTier searchReq.area searchTry.estimateId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just (TransactionId (Id searchReq.transactionId))) searchReq.configInExperimentVersions searchReq.specialLocationName
+      farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory dpRes.serviceTier searchReq.area searchTry.estimateId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
       getBaseFare searchTry searchReq farePolicy dpRes.vehicleAge tripQuoteDetail transporterConfig
     _ -> pure $ tripQuoteDetail.baseFare + additionalCharges
   deploymentVersion <- asks (.version)
   isFavourite <- maybe (pure Nothing) (\riderid -> findByRiderIdAndDriverId riderid (cast dpRes.driverId) <&> fmap (.favourite)) riderId
-  let fleetForbidsCancellation = fleetForbidsDriverCancellation (dpRes.fleetOwnerId >>= (`M.lookup` fleetConfigs))
+  mgSource <- MgCampaign.resolveMgPerkSourceFromDriverTags localTime dpRes.driverTags
+  let fleetForbidsCancellation =
+        case MgCampaign.mgForbidsDriverCancellation mgSource of
+          Just forbid -> forbid
+          Nothing -> fleetForbidsDriverCancellation (dpRes.fleetOwnerId >>= (`M.lookup` fleetConfigs))
       searchRequestForDriver =
         SearchRequestForDriver
           { id = guid,
@@ -681,6 +712,7 @@ attemptPriorityDirectAssign ::
   ( AcceptDynamicOfferFlow m r c,
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     TM.HasDriverSearchRequestResponseMetrics m r,
     EncFlow m r,
     Analytics.PublishesFleetAnalytics m,
@@ -698,20 +730,28 @@ attemptPriorityDirectAssign ::
   DTR.TransporterConfig ->
   Map.Map DVST.ServiceTierType (Maybe Int) ->
   Map.Map Text DFC.FleetConfig ->
+  UTCTime ->
   [SDP.DriverPoolWithActualDistResult] ->
   m [SDP.DriverPoolWithActualDistResult]
-attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolCfg batchNum transporterConfig coinConfigCache fleetConfigs batch = do
-  if null sortedPriority
+attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolCfg batchNum transporterConfig coinConfigCache fleetConfigs localTime batch = do
+  mgEligiblePriority <- filterM mgAllowsSilentAssignM sortedPriority
+  if null mgEligiblePriority
     then pure batch
     else do
       now <- getCurrentTime
       let validTill = fromIntegral driverPoolCfg.singleBatchProcessTime `addUTCTime` now
       quoteRespondCoolDown <- asks (.quoteRespondCoolDown)
-      assigned <- tryAssign validTill quoteRespondCoolDown sortedPriority
+      assigned <- tryAssign validTill quoteRespondCoolDown mgEligiblePriority
       -- On success return [] -- broadcasting the remainder would still notify for an already-taken ride.
       pure $ if assigned then [] else batch
   where
     tripQuoteDetailsHashMap = HashMap.fromList $ (\tqd -> (tqd.vehicleServiceTier, tqd)) <$> tripQuoteDetails
+    mgAllowsSilentAssignM dp = do
+      mgSource <- MgCampaign.resolveMgPerkSourceFromDriverTags localTime dp.driverPoolResult.driverTags
+      pure $
+        case mgSource of
+          MgCampaign.UseNoCampaign -> True
+          MgCampaign.CampaignMember {} -> isJust (MgCampaign.mgAutoAssignConfig mgSource)
     -- Closes over the outer args; only validTill, the cooldown, and the candidate list vary per call.
     tryAssign :: UTCTime -> Int -> [SDP.DriverPoolWithActualDistResult] -> m Bool
     tryAssign _ _ [] = pure False
@@ -728,6 +768,7 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             walletMinBalanceEnforced <- isMinBalanceEnforced transporterConfig
             let stillHasTierSelected = maybe False ((dp.driverPoolResult.serviceTier `elem`) . (.selectedServiceTiers)) mbFreshPoolData
                 stillHasAutoAcceptTierSelected = maybe False ((dp.driverPoolResult.serviceTier `elem`) . fromMaybe [] . (.selectedAutoAcceptTiers)) mbFreshPoolData
+            stillMgAllowsSilent <- mgAllowsSilentAssignM dp
             -- Deliberately NO dispatch-time wallet balance re-check here: the opt-in write gate
             -- (checkMinWalletBalance in postDriverUpdateServiceTiers) admits only sufficient
             -- balances and the debit-driven auto-revoke strips selections synchronously with
@@ -746,6 +787,7 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
                   maybe False (\d -> not d.blocked && d.enabled && not (fromMaybe False d.isDisabledReasonFlag) && isBillingEligible d && isWalletMinBalanceEligible walletMinBalanceEnforced now cityServiceTiers d && isDriverModeEligibleHelper d.mode d.active) mbFreshPoolData
                     && stillHasTierSelected
                     && stillHasAutoAcceptTierSelected
+                    && stillMgAllowsSilent
                 -- No LTS entry at all reads as on-ride/unavailable, never as eligible.
                 onRide = maybe True (.onRide) mbFreshPoolData
                 -- Post-ride cool-off: skip silent-assign only, broadcast unaffected.
@@ -763,7 +805,7 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             if onRide || inCoolOff || not isStillLive || not (null activeQuotes) || isJust mbActiveBooking
               then pure False
               else do
-                sReqFD <- buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs True driverPoolCfg.autoAssignMaxPickupDistance Nothing dp
+                sReqFD <- buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs localTime True driverPoolCfg.autoAssignMaxPickupDistance Nothing dp
                 -- Nested try: a failure after the SRFD row exists must retract it, otherwise the
                 -- driver can still poll and manually accept an offer this loop already abandoned.
                 assignResult :: Either SomeException [SearchRequestForDriver] <- C.try $ do
@@ -775,11 +817,24 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
                   respondedAt <- getCurrentTime
                   QSRD.updateDriverResponse (Just Accept) Inactive Nothing (Just respondedAt) (Just respondedAt) sReqFD.id
                   -- The same post-accept bundle respondQuote runs, so silent and manual accepts
-                  -- stay indistinguishable to analytics, funnel metrics and the score/pool counters.
+                  -- stay indistinguishable to analytics, funnel metrics, score/pool counters, and IJ rrAccepted.
                   Analytics.recordFleetOperatorAnalytics transporterConfig (Analytics.OfferAccepted driverId searchTry.id.getId)
                   cityLabel <- SML.getCityLabel searchReq.merchantOperatingCityId
                   TM.incrementDriverResponseCounter merchant.shortId.getShortId cityLabel (show sReqFD.vehicleServiceTier) (show sReqFD.batchNumber) (show Accept) (SML.driverSearchReqFunnelLabels (SML.distanceBucketEdges transporterConfig) sReqFD)
-                  SDP.recordQuoteResponseCounters searchReq.merchantOperatingCityId driverId Accept
+                  -- Accept: city bt: + campaign rrAccepted (same as respondQuote).
+                  -- Silent assign empties dispatchPool, so SRD rrReceived never runs — bump receive below.
+                  -- setInactiveBySTId + AlreadyAccepted block a later manual Accept bump.
+                  SLJourney.recordQuoteResponseAndCampaignMetrics
+                    merchant.id
+                    searchReq.merchantOperatingCityId
+                    transporterConfig.timeDiffFromUtc
+                    driverId
+                    Accept
+                  SLJourney.bumpCampaignSilentAssignMetrics
+                    driverId
+                    merchant.id
+                    searchReq.merchantOperatingCityId
+                    transporterConfig.timeDiffFromUtc
                   pure driverFCMPulledList
                 case assignResult of
                   Left err -> do
@@ -787,6 +842,8 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
                     QSRD.updateDriverResponse Nothing Inactive Nothing Nothing Nothing sReqFD.id
                     pure False
                   Right driverFCMPulledList -> do
+                    -- Retract any earlier-batch Active SRFDs so Nearby/Accept cannot re-accept this try.
+                    QSRD.setInactiveBySTId Nothing searchTry.id.getId
                     LDS.driverScoreEventHandler searchReq.merchantOperatingCityId $
                       LDST.OnDriverAcceptingSearchRequest
                         { merchantId = merchant.id,

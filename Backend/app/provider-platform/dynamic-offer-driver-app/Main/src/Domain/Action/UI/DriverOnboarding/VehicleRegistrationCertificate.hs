@@ -64,7 +64,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MorthVerification as MorthDomain
 import qualified Domain.Types.Person as Person
 import Domain.Types.RCValidationRules
-import qualified Domain.Types.Translations as Fields
+import Domain.Types.TranslationKeys (DocumentRejectReason (..), RcRuleFailure (..), TranslationKey (..), documentRejectReasonText)
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.VehicleCategory as DVC
@@ -81,6 +81,7 @@ import qualified Kernel.External.Verification.Types as VT
 import Kernel.Prelude hiding (find)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
+import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Documents as Documents
 import Kernel.Types.Error
@@ -90,7 +91,8 @@ import Kernel.Utils.Common
 import qualified Kernel.Utils.Predicates as P
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Kernel.Utils.Validation
-import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
 import qualified SharedLogic.Analytics as Analytics
 import SharedLogic.DriverOnboarding
@@ -101,10 +103,12 @@ import qualified SharedLogic.FleetDriverSettings as FDS
 import qualified SharedLogic.RCTakeoverVerification as RCTakeover
 import qualified SharedLogic.RCTransferNotice as RCTransferNotice
 import SharedLogic.Reminder.Helper (createReminder)
+import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Driver.OnBoarding as CQO
+import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
-import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as DIQuery
 import Storage.Queries.DriverRCAssociation (buildRcHM)
@@ -117,7 +121,6 @@ import qualified Storage.Queries.Image as ImageQuery
 import qualified Storage.Queries.MorthVerification as MorthQuery
 import qualified Storage.Queries.Person as Person
 import Storage.Queries.RCValidationRules
-import qualified Storage.Queries.TranslationsExtra as QTranslation
 import qualified Storage.Queries.Vehicle as VQuery
 import qualified Storage.Queries.VehicleDetails as CQVD
 import qualified Storage.Queries.VehicleRegistrationCertificate as RCQuery
@@ -341,9 +344,10 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
       Nothing ->
         Nothing <$ case req.vehicleDetails of
           Just vDetails@DriverVehicleDetails {..} -> do
+            merchantOpCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
             vehicleDetails <-
-              CQVD.findByMakeAndModelAndYear vehicleManufacturer vehicleModel vehicleModelYear
-                |<|>| CQVD.findByMakeAndModelAndYear vehicleManufacturer vehicleModel Nothing
+              CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel vehicleModelYear
+                |<|>| CQVD.findByMakeAndModelAndYearForCity merchantOpCity.country merchantOpCity.id vehicleManufacturer vehicleModel Nothing
             let mbVehicleVariant =
                   (vehicleDetails <&> (.vehicleVariant)) <|> transporterConfig.missingMappingFallbackVariant
             void $ onVerifyRCHandler person (buildRCVerificationResponse vehicleDetails vehicleColour vehicleManufacturer vehicleModel req.vehicleCategory req.vehicleClass) req.vehicleCategory mbAirConditioned req.imageId req.imageId2 mbVehicleVariant vehicleDoors vehicleSeatBelts req.dateOfRegistration vDetails.vehicleModelYear mbOxygen mbVentilator Nothing (Just imageExtractionValidation) (Just encryptedRC) req.imageId Nothing Nothing (not autoApproved)
@@ -509,7 +513,7 @@ mkMorthVerificationEntity person requestId docType documentNumber status issueDa
         updatedAt = now
       }
 
-onVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r) => Person.Person -> Maybe VerificationReqRecord -> VT.RCVerificationResponse -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Int -> Maybe Text -> Maybe VT.VerificationService -> Maybe DVC.VehicleCategory -> m AckResponse
+onVerifyRC :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)) => Person.Person -> Maybe VerificationReqRecord -> VT.RCVerificationResponse -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Int -> Maybe Text -> Maybe VT.VerificationService -> Maybe DVC.VehicleCategory -> m AckResponse
 onVerifyRC person mbVerificationReq rcVerificationResponse mbRemPriorityList mbImageExtractionValidation mbEncryptedRC imageId mbImageId2 mbRetryCnt mbReqStatus mbServiceName mbVehicleCategoryFromSyncRequest = do
   if maybe False (\req -> req.imageExtractionValidation == Domain.Skipped && compareRegistrationDates rcVerificationResponse.registrationDate req.issueDateOnDoc) mbVerificationReq
     then do
@@ -530,7 +534,7 @@ onVerifyRC person mbVerificationReq rcVerificationResponse mbRemPriorityList mbI
       void $ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirConditioned (maybe imageId (.documentImageId1) mbVerificationReq) mbImageId2' Nothing Nothing Nothing Nothing Nothing mbOxygen mbVentilator mbRemPriorityList mbImageExtractionValidation' mbEncryptedRC' imageId mbRetryCnt mbReqStatus False
       return Ack
 
-onVerifyRCHandler :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r) => Person.Person -> VT.RCVerificationResponse -> Maybe DVC.VehicleCategory -> Maybe Bool -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe DV.VehicleVariant -> Maybe Int -> Maybe Int -> Maybe UTCTime -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe Int -> Maybe Text -> Bool -> m ()
+onVerifyRCHandler :: (VerificationFlow m r, HasField "ttenTokenCacheExpiry" r Seconds, SchedulerFlow r, ServiceFlow m r, HasField "blackListedJobs" r [Text], HasSchemaName SchedulerJobT, EsqDBReplicaFlow m r, Redis.HedisLTSFlowEnv r, BeamFlow m r, Metrics.CoreMetrics m, HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)) => Person.Person -> VT.RCVerificationResponse -> Maybe DVC.VehicleCategory -> Maybe Bool -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe DV.VehicleVariant -> Maybe Int -> Maybe Int -> Maybe UTCTime -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe [VT.VerificationService] -> Maybe Domain.ImageExtractionValidation -> Maybe (EncryptedHashedField 'AsEncrypted Text) -> Id Image.Image -> Maybe Int -> Maybe Text -> Bool -> m ()
 onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirConditioned mbDocumentImageId mbDocumentImageId2 mbVehicleVariant mbVehicleDoors mbVehicleSeatBelts mbDateOfRegistration mbVehicleModelYear mbOxygen mbVentilator mbRemPriorityList mbImageExtractionValidation mbEncryptedRC imageId mbRetryCnt mbReqStatus' isDriverProvidedVehicleDetails = do
   let mbGrossVehicleWeight = rcVerificationResponse.grossVehicleWeight
       mbUnladdenWeight = rcVerificationResponse.unladdenWeight
@@ -542,7 +546,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
   let lang = fromMaybe ENGLISH person.language
   failures <- case rcValidationRules of
     Nothing -> pure []
-    Just rules -> validateRCResponse rcValidationReq rules lang
+    Just rules -> validateRCResponse person.merchantOperatingCityId rcValidationReq rules lang
   let mbReqStatus = if null failures then mbReqStatus' else Just "failed"
       rcInput = createRCInput mbVehicleCategory mbFleetOwnerId mbDocumentImageId mbDocumentImageId2 mbDateOfRegistration mbVehicleModelYear mbGrossVehicleWeight mbUnladdenWeight
       expiryFailures = getExpiryFailures transporterConfig rcInput now
@@ -557,7 +561,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
           ((Just <$>) . createVehicleRC nonTransportRejected person.merchantId person.merchantOperatingCityId rcInput vehicleVariant allFailures)
           (encrypt `mapM` rcVerificationResponse.registrationNumber)
       Nothing -> buildRC person.merchantId person.merchantOperatingCityId rcInput allFailures
-  if isNothing mbVehicleVariant && mbRemPriorityList /= Just [] && isJust mbRemPriorityList && ((mVehicleRC <&> (.verificationStatus)) == Just Documents.MANUAL_VERIFICATION_REQUIRED || join (mVehicleRC <&> (.reviewRequired)) == Just True)
+  if isNothing mbVehicleVariant && mbRemPriorityList /= Just [] && isJust mbRemPriorityList && (mVehicleRC <&> (.verificationStatus)) == Just Documents.MANUAL_VERIFICATION_REQUIRED
     then do
       flip (maybe (logError "imageExtrationValidation flag or encryptedRC or registrationNumber is null in onVerifyRCHandler. Not proceeding with alternate service providers !!!!!!!!!" >> initiateRCCreation transporterConfig mVehicleRC now mbFleetOwnerId allFailures)) ((,,,) <$> mbImageExtractionValidation <*> mbEncryptedRC <*> mbRemPriorityList <*> rcVerificationResponse.registrationNumber) $
         \(imageExtractionValidation, encryptedRC, remPriorityList, rcNum) -> do
@@ -624,7 +628,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
             | nonTransportRejected = Documents.INVALID
             | null failedRules = Documents.MANUAL_VERIFICATION_REQUIRED
             | otherwise = Documents.INVALID
-          computedRejectReason = if nonTransportRejected then Just "Non Transport vehicles are not allowed" else Nothing
+          computedRejectReason = if nonTransportRejected then Just (documentRejectReasonText NonTransportVehicle) else Nothing
       logInfo $ "createVehicleRC: Creating RC with verificationStatus=" <> show verificationStatus <> ", vehicleVariant=" <> show vehicleVariant <> ", failedRules=" <> show failedRules <> ", rejectReason=" <> show computedRejectReason <> ", registrationNumber=" <> show input.registrationNumber
       return $
         DVRC.VehicleRegistrationCertificate
@@ -666,6 +670,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
             vehicleDoors = mbVehicleDoors,
             vehicleSeatBelts = mbVehicleSeatBelts,
             rejectReason = computedRejectReason,
+            rejectReasonKey = show (DocumentReason_Text NonTransportVehicle) <$ computedRejectReason,
             createdAt = now,
             unencryptedCertificateNumber = input.registrationNumber,
             approved = Nothing,
@@ -780,8 +785,8 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
             logWarning $ "guardApprovedRCDataUnchanged: rejecting re-registration of approved RC " <> existingRC.id.getId <> " by driver " <> person.id.getId <> ", mismatched columns: " <> T.intercalate ", " mismatchedColumns
             throwError (RCDataMismatch $ T.intercalate ", " mismatchedColumns)
 
-validateRCResponse :: forall r m. (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => RCValidationReq -> RCValidationRules -> Language -> m [Text]
-validateRCResponse rc rule language = do
+validateRCResponse :: forall r m. (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> RCValidationReq -> RCValidationRules -> Language -> m [Text]
+validateRCResponse merchantOpCityId rc rule language = do
   now <- getCurrentTime
   let fuelValid = maybe True (\ft -> isNothing rule.fuelType || Kernel.Prelude.any (\ftRule -> ftRule `T.isInfixOf` ft) (map T.toLower $ fromMaybe [] rule.fuelType)) (T.toLower <$> rc.fuelType)
       vehicleClassValid = maybe True (\vc -> isNothing rule.vehicleClass || Kernel.Prelude.any (\vcRule -> vcRule `T.isInfixOf` vc) (map T.toLower $ fromMaybe [] rule.vehicleClass)) (T.toLower <$> rc.vehicleClass)
@@ -798,18 +803,18 @@ validateRCResponse rc rule language = do
       vehicleAgeValid = ((.getMonths) <$> vehicleAge) <= rule.maxVehicleAge
       failureKeysWithValues =
         catMaybes
-          [ if not fuelValid then Just ("InvalidFuelType", fromMaybe "" rc.fuelType) else Nothing,
-            if not vehicleClassValid then Just ("InvalidVehicleClass", fromMaybe "" rc.vehicleClass) else Nothing,
-            if not manufacturerValid then Just ("InvalidOEM", fromMaybe "" (rc.manufacturer <|> rc.model)) else Nothing,
-            if not vehicleAgeValid then Just ("InvalidManufacturingYear", maybe "" (T.take 7 . T.pack . show) rc.mYManufacturing) else Nothing
+          [ if not fuelValid then Just (InvalidFuelType, fromMaybe "" rc.fuelType) else Nothing,
+            if not vehicleClassValid then Just (InvalidVehicleClass, fromMaybe "" rc.vehicleClass) else Nothing,
+            if not manufacturerValid then Just (InvalidOEM, fromMaybe "" (rc.manufacturer <|> rc.model)) else Nothing,
+            if not vehicleAgeValid then Just (InvalidManufacturingYear, maybe "" (T.take 7 . T.pack . show) rc.mYManufacturing) else Nothing
           ]
   forM failureKeysWithValues $ \(messageKey, value) ->
-    resolveTranslations language messageKey value
+    resolveTranslations merchantOpCityId language messageKey value
 
-resolveTranslations :: forall r m. (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Language -> Text -> Text -> m Text
-resolveTranslations language messageKey value = do
-  mbTranslation <- getConfig (TranslationDimensions {merchantOperatingCityId = Nothing, messageKey = messageKey, language = Just language}) (Just (QTranslation.findByErrorAndLanguage messageKey language))
-  let translatedMessage = maybe messageKey (.message) mbTranslation
+resolveTranslations :: forall r m. (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> RcRuleFailure -> Text -> m Text
+resolveTranslations merchantOpCityId language messageKey value = do
+  mbTranslation <- CQTranslations.findTextByKey (Just merchantOpCityId) language (RcRule_Failure messageKey)
+  let translatedMessage = fromMaybe (show messageKey) mbTranslation
       placeholder = failureValuePlaceholder messageKey
       renderedMessage = maybe translatedMessage (\ph -> T.replace ph value translatedMessage) placeholder
   pure $
@@ -819,13 +824,16 @@ resolveTranslations language messageKey value = do
         Just ph | ph `T.isInfixOf` translatedMessage -> renderedMessage
         _ -> translatedMessage <> ": " <> value
 
-failureValuePlaceholder :: Text -> Maybe Text
+failureValuePlaceholder :: RcRuleFailure -> Maybe Text
 failureValuePlaceholder = \case
-  "InvalidFuelType" -> Just "{#fuelType#}"
-  "InvalidVehicleClass" -> Just "{#vehicleClass#}"
-  "InvalidOEM" -> Just "{#manufacturer#}"
-  "InvalidManufacturingYear" -> Just "{#year#}"
-  _ -> Nothing
+  InvalidFuelType -> Just "{#fuelType#}"
+  InvalidVehicleClass -> Just "{#vehicleClass#}"
+  InvalidOEM -> Just "{#manufacturer#}"
+  InvalidManufacturingYear -> Just "{#year#}"
+  FitnessCertificateExpired -> Nothing
+  InsuranceExpired -> Nothing
+  PermitExpired -> Nothing
+  PUCExpired -> Nothing
 
 compareRegistrationDates :: Maybe Text -> Maybe UTCTime -> Bool
 compareRegistrationDates actualDate providedDate =
@@ -982,7 +990,7 @@ endAllRCAssociationsAndRemoveVehicle transporterConfig driverId = do
     forM_ rcs $ \rc ->
       Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig rc.fleetOwnerId driverId
 
-removeVehicle :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Bool -> Id Person.Person -> m ()
+removeVehicle :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Bool -> Id Person.Person -> m ()
 removeVehicle isTaxiBoothRequest driverId = do
   isOnRide <- DIQuery.findByDriverIdActiveRide (cast driverId)
   when ((not isTaxiBoothRequest) && isJust isOnRide) $ throwError RCVehicleOnRide
@@ -991,12 +999,17 @@ removeVehicle isTaxiBoothRequest driverId = do
 -- | Put the driver OFFLINE when the linked vehicle/variant changes so they cannot
 -- keep taking rides on a plan that no longer matches. Throws RCVehicleOnRide if
 -- they currently have an active ride. No-ops if already offline.
+-- Uses 'processingChangeOnline' so a closed ONLINE session still counts campaign OnlineMinutes
+-- (same as DriverMode offline) and emits session analytics.
 forceDriverOffline ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
     Redis.HedisFlow m r,
-    Redis.HedisLTSFlowEnv r
+    Redis.HedisLTSFlowEnv r,
+    BeamFlow m r,
+    Metrics.CoreMetrics m,
+    HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   ) =>
   DTC.TransporterConfig ->
   Id Person.Person ->
@@ -1091,10 +1104,22 @@ validateRCActivation source appSupportsTakeoverPhoto driverInfo transporterConfi
         RCTakeover.withHolderUnlinkMark mbStaged . void $ deactivateFunc oldDriverId
         pure mbStaged
 
-    -- Same end state as deactivateRC: a previous holder left without a vehicle must not stay online.
+    -- Same end state as deactivateRC: a previous holder left without a vehicle must not stay online,
+    -- and must not keep an active RC link either. Deleting the vehicle row while the holder's link
+    -- stays active strands them: activating that RC is a no-op (RCAlreadyActive), so the vehicle is
+    -- never recreated, and deleting it is refused ("Deactivate Vehicle first to delete!").
     -- Taxi-booth requests skip removeVehicle's ride check, so a holder on a ride is not set OFFLINE here.
     removeVehicleAndGoOffline oldDriverId = do
+      -- Read the links before the vehicle goes: the analytics decrement needs each RC's fleet owner.
+      activeAssocs <- DAQuery.findAllActiveByDriverIds [oldDriverId]
       removeVehicle isTaxiBoothRequest oldDriverId
+      forM_ activeAssocs $ \assoc -> do
+        DAQuery.deactivateRCForDriver False oldDriverId assoc.rcId
+        logInfo $ "Deactivated RC link of previous vehicle holder: driverId=" <> oldDriverId.getId <> ", rcId=" <> assoc.rcId.getId <> ", takenForRcId=" <> rc.id.getId
+      when (transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics && not (null activeAssocs)) $ do
+        holderRcs <- RCQuery.findAllById (map (.rcId) activeAssocs)
+        forM_ holderRcs $ \holderRc ->
+          Analytics.decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig holderRc.fleetOwnerId oldDriverId
       isOnRide <- DIQuery.findByDriverIdActiveRide (cast oldDriverId)
       when (isNothing isOnRide) $ do
         offlineAt <- getCurrentTime

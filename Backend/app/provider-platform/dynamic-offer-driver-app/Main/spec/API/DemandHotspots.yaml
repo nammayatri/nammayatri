@@ -16,6 +16,7 @@ types:
     location: LatLong
     frequency: Int
     categories: [HotspotCategoryCount]
+    stopCode: Maybe Text
   HotspotCategoryCount:
     tripOption: Text
     isScheduled: Bool
@@ -25,5 +26,10 @@ apis:
   - GET:
       endpoint: /driver/demandHotspots
       auth: TokenAuth PROVIDER_TYPE
+      query:
+        sharedDemand: Bool
+        lat: Double
+        lon: Double
+        routeCodes: Text
       response:
         type: GetDemandHotspotsResp

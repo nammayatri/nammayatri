@@ -72,10 +72,12 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import qualified Lib.Payment.Wallet.Service as LoyaltyWalletSvc
 import qualified Lib.Payment.Wallet.Types as WalletSummary
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
+import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.BookingDepositLedger as BookingDepositLedger
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
+import qualified SharedLogic.FRFSRefundUpdate as FRFSRefundUpdate
 import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.Finance.Rails as FinanceRails
 import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
@@ -464,7 +466,9 @@ refundStatusHandler ::
     ServiceFlow m r,
     Finance.HasActorInfo m r,
     MonadMask m,
-    HasBAPMetrics m r
+    HasBAPMetrics m r,
+    CallFRFSBPP.BecknAPICallFlow m r,
+    HasRequestId r
   ) =>
   DOrder.PaymentOrder ->
   DOrder.PaymentServiceType ->
@@ -491,7 +495,9 @@ refundStatusHandler paymentOrder paymentServiceType = do
         EsqDBReplicaFlow m r,
         ServiceFlow m r,
         EncFlow m r,
-        HasBAPMetrics m r
+        HasBAPMetrics m r,
+        CallFRFSBPP.BecknAPICallFlow m r,
+        HasRequestId r
       ) =>
       DRefunds.Refunds ->
       m ()
@@ -525,6 +531,10 @@ refundStatusHandler paymentOrder paymentServiceType = do
                           then FRFSUtils.createCancellationReconEntries DFRFSTicketStatus.COUNTER_CANCELLED FRFSUtils.counterCancellationRefundTag booking bapConfig refund.refundAmount mRiderNumber fareParameters
                           else whenJust booking.refundAmount $ \bookingRefundAmount ->
                             FRFSUtils.createCancellationReconEntries DFRFSTicketStatus.CANCELLED FRFSUtils.cancellationRefundTag booking bapConfig bookingRefundAmount mRiderNumber fareParameters
+                        let updatedRefundAmount = case paymentOrder.effectAmount of
+                              Just effectAmount | effectAmount /= paymentOrder.amount -> effectAmount
+                              _ -> maybe refund.refundAmount abs booking.refundAmount
+                        FRFSRefundUpdate.sendRefundUpdateToBpp booking paymentOrder.id refund.arn updatedRefundAmount
                 FRFSUtils.markFRFSBookingPaymentStatus DFRFSTicketBookingPayment.REFUNDED "refund_success" mbBooking bookingPayment
               Payment.REFUND_FAILURE ->
                 FRFSUtils.markFRFSBookingPaymentStatus DFRFSTicketBookingPayment.REFUND_FAILED "refund_failure" mbBooking bookingPayment
@@ -646,7 +656,9 @@ initiateRefundWithPaymentStatusRespSync ::
     EncFlow m r,
     SchedulerFlow r,
     HasBAPMetrics m r,
-    HasField "blackListedJobs" r [Text]
+    HasField "blackListedJobs" r [Text],
+    CallFRFSBPP.BecknAPICallFlow m r,
+    HasRequestId r
   ) =>
   Id Person.Person ->
   Id DOrder.PaymentOrder ->
@@ -907,6 +919,7 @@ mkRidePaymentLedgerInfo rideFare gstAmount tollFare tollVatAmount parkingCharge 
 
 buildLedgerInfoFromBreakups ::
   Maybe Tax.RiderTaxRates ->
+  Maybe SL.FareSettlementType ->
   HighPrecMoney ->
   [DFareBreakup.FareBreakup] ->
   HighPrecMoney -> -- requestedDiscount (bookingDiscountAmount)
@@ -914,7 +927,7 @@ buildLedgerInfoFromBreakups ::
   HighPrecMoney -> -- applicationFeeAmount (platform commission + payment charge)
   FinanceCtx ->
   RidePaymentLedgerInfo
-buildLedgerInfoFromBreakups mbRiderTaxRates fare breakups discount cashback appFee ctx =
+buildLedgerInfoFromBreakups mbRiderTaxRates mbFareSettlementType fare allBreakups discount cashback appFee ctx =
   mkRidePaymentLedgerInfo
     (fare - snd lineSums.rideFare - sum [base + tax | (base, tax) <- [lineSums.toll, lineSums.parking, lineSums.airportEntryFee, lineSums.cancellationFee, lineSums.paymentCharge]] - appFee)
     (snd lineSums.rideFare)
@@ -934,6 +947,7 @@ buildLedgerInfoFromBreakups mbRiderTaxRates fare breakups discount cashback appF
     (RidePaymentFinance.gstRatesFromLines ((\fb -> (fb.description, fb.amount.amount)) <$> breakups))
     ctx
   where
+    breakups = FB.withoutBoothLines (SL.edcCollectsParking mbFareSettlementType) (.description) allBreakups
     breakupLines = (\fb -> FB.BreakupLine fb.description fb.amount.amount) <$> breakups
     lineSums = FB.componentLines breakupLines
 

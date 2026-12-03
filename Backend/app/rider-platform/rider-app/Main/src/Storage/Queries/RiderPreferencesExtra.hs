@@ -1,20 +1,15 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.RiderPreferencesExtra where
 
 import Domain.Types.Extra.RiderPreferences
 import Domain.Types.Person (Person)
 import Domain.Types.RiderPreferences (RiderPreferences (..))
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Sequelize as Se
 import qualified Storage.Beam.RiderPreferences as Beam
-import Storage.Queries.OrphanInstances.RiderPreferences
+import Storage.Queries.OrphanInstances.RiderPreferences ()
 
 -- Returns the LOCATION_PICKUP preference whose sourceGeohash matches the given hash.
 -- Fetches all LOCATION_PICKUP rows for the rider and filters in Haskell because the

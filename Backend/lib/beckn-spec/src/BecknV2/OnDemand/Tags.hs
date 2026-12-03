@@ -100,6 +100,7 @@ data BecknTagGroup
   | DEVICE_ID_INFO
   | DELIVERY
   | DRIVER_REACHED_DESTINATION_INFO
+  | RIDE_FARE_UPDATED_INFO
   | RETURN_TRIP_STARTED_INFO
   | ESTIMATED_END_TIME_RANGE
   | RIDE_DETAILS_INFO
@@ -149,6 +150,7 @@ instance CompleteTagGroup BecknTagGroup where
     FARE_PARAMETERS_IN_RATECARD_INFO -> (Just "Fare Parametes in RateCard information", Nothing)
     DELIVERY -> (Just "Delivery Information", Nothing)
     DRIVER_REACHED_DESTINATION_INFO -> (Just "Driver Reached Destination Information", Nothing)
+    RIDE_FARE_UPDATED_INFO -> (Just "Ride Fare Updated Information", Nothing)
     RETURN_TRIP_STARTED_INFO -> (Just "Return Trip Started Information", Nothing)
     FEATURE_LIST -> (Just "Feature List", Nothing)
     DISABILITY_VIS -> (Just "Visual Disability Information", Nothing)
@@ -398,9 +400,11 @@ data BecknTag
   | CANCELLATION_CHARGES
   | CANCELLATION_COLLECTION_MODE -- CANCELLATION_CONSEQUENCE: NextRideDues | ImmediateCapture (BPP consequence matrix)
   | CUSTOMER_CANCELLATION_NOTIFICATION_KEY -- CANCELLATION_CONSEQUENCE: BAP push-notification key from the matrix row
+  | CANCELLATION_FAULT_PARTY -- CANCELLATION_CONSEQUENCE: DriverAtFault | CustomerAtFault | SharedFault | NoFault (BPP fault verdict, driver cancels only)
   | TIP_OPTIONS
   | CONGESTION_CHARGE_PERCENTAGE
   | UPDATED_ESTIMATED_DISTANCE
+  | STOPS_VERSION
   | VEHICLE_AGE
   | -- INFO
     DISTANCE_TO_NEAREST_DRIVER_METER
@@ -418,10 +422,13 @@ data BecknTag
   | LUGGAGE_CHARGE
   | DRIVER_ALLOWANCE
   | AIRPORT_CONVENIENCE_FEE
+  | AIRPORT_ENTRY_FEE
+  | AIRPORT_PARKING_CHARGE
   | NUMBER_OF_LUGGAGE
   | NUMBER_OF_PASSENGERS
   | NUMBER_OF_CHECKIN_BAGS
   | NUMBER_OF_CABIN_BAGS
+  | RESCHEDULED_FROM_BOOKING_ID -- SEARCH_REQUEST_INFO: BPP booking id this search reschedules; the BPP retires it when the new booking is confirmed
   | -- ## Payment tags ##
     -- SETTLEMENT_TERMS
     SETTLEMENT_WINDOW
@@ -528,6 +535,7 @@ data BecknTag
   | DASHBOARD_USER
   | CUSTOMER_PHONE_NUMBER
   | CONSENT_TO_SHARE_MOBILE_NUMBER -- CUSTOMER_INFO: rider consented to share their real mobile number with the driver
+  | CUSTOMER_CALL_IDENTITY -- CUSTOMER_INFO: rider's per-person Twilio in-app call identity
   | USER_OS_TYPE
   | USER_OS_VERSION
   | USER_MODEL_NAME
@@ -555,6 +563,7 @@ data BecknTag
   | IS_ALREADY_FAVOURITE
   | FAVOURITE_COUNT
   | IS_SCHEDULED_RIDE_ACTIVATED -- scheduled ride activated at the BPP (UPCOMING -> NEW)
+  | DRIVER_CALL_IDENTITY -- DRIVER_DETAILS: driver's per-person Twilio in-app call identity
   | -- Driver arrived info tags
     ARRIVAL_TIME
   | -- Ride distance details tags
@@ -608,6 +617,8 @@ data BecknTag
   | INITIATED_AS
   | DRIVER_REACHED_DESTINATION
   | RETURN_TRIP_OTP
+  | FARE_COMPUTED_AT
+  | TOLL_PENDING_CONFIRMATION
   | RETURN_TRIP_STARTED_TIME
   | ESTIMATED_END_TIME_RANGE_START
   | ESTIMATED_END_TIME_RANGE_END
@@ -656,6 +667,7 @@ data BecknTag
   | ISSUED_BY_ADDRESS -- BPP_INVOICE_INFO: BPP / fleet formatted address
   | ISSUED_BY_GSTIN
   | ISSUED_BY_TAX_NO
+  | ISSUED_BY_LOGO_URL
   | SUPPLIER_NAME -- BPP_INVOICE_INFO: supplier (fleet/merchant) display name
   | SUPPLIER_ADDRESS -- BPP_INVOICE_INFO: supplier formatted address
   | SUPPLIER_GSTIN -- BPP_INVOICE_INFO: supplier GSTIN
@@ -691,6 +703,7 @@ instance CompleteTag BecknTag where
     NUMBER_OF_PASSENGERS -> (Just "Passenger Count", Nothing)
     NUMBER_OF_CHECKIN_BAGS -> (Just "Check-in Bag Count", Nothing)
     NUMBER_OF_CABIN_BAGS -> (Just "Cabin Bag Count", Nothing)
+    RESCHEDULED_FROM_BOOKING_ID -> (Just "Rescheduled From Booking Id", Nothing)
     DISTANCE_INFO_IN_M -> (Just "Distance Information In Meters", Nothing)
     DURATION_INFO_IN_S -> (Just "Duration Information In Seconds", Nothing)
     RETURN_TIME -> (Just "Return time in UTC", Nothing)
@@ -728,6 +741,8 @@ instance CompleteTag BecknTag where
     INITIATED_AS -> (Just "Delivery Initiated As", Nothing)
     DRIVER_REACHED_DESTINATION -> (Just "Destination Reached Time", Nothing)
     RETURN_TRIP_OTP -> (Just "Return Trip OTP", Nothing)
+    FARE_COMPUTED_AT -> (Just "Time the mid-ride fare was computed", Nothing)
+    TOLL_PENDING_CONFIRMATION -> (Just "Toll in the mid-ride fare is not confirmed yet", Nothing)
     RETURN_TRIP_STARTED_TIME -> (Just "Return Trip Started Time", Nothing)
     DISTANCE_TO_NEAREST_DRIVER_METER -> (Just "Distance To Nearest Driver In Meters", Nothing)
     ETA_TO_NEAREST_DRIVER_MIN -> (Just "Agent Duration to Pickup in Seconds", Nothing)
@@ -761,6 +776,7 @@ instance CompleteTag BecknTag where
     NUMBER_OF_PASSENGERS -> SEARCH_REQUEST_INFO
     NUMBER_OF_CHECKIN_BAGS -> SEARCH_REQUEST_INFO
     NUMBER_OF_CABIN_BAGS -> SEARCH_REQUEST_INFO
+    RESCHEDULED_FROM_BOOKING_ID -> SEARCH_REQUEST_INFO
     DRIVER_IDENTITY -> DRIVER_IDENTIFIER
     BUYER_FINDER_FEES_PERCENTAGE -> BAP_TERMS
     SETTLEMENT_AMOUNT -> BPP_TERMS
@@ -802,6 +818,7 @@ instance CompleteTag BecknTag where
     CUSTOMER_VEHICLE_CATEGORY -> CUSTOMER_INFO
     CUSTOMER_PHONE_NUMBER -> CUSTOMER_INFO
     CONSENT_TO_SHARE_MOBILE_NUMBER -> CUSTOMER_INFO
+    CUSTOMER_CALL_IDENTITY -> CUSTOMER_INFO
     DASHBOARD_USER -> CUSTOMER_INFO
     CUSTOMER_DISABILITY -> CUSTOMER_INFO
     CUSTOMER_NAMMA_TAGS -> CUSTOMER_INFO
@@ -824,6 +841,8 @@ instance CompleteTag BecknTag where
     RECEIVER_LOCATION_INSTRUCTIONS -> DELIVERY
     DRIVER_REACHED_DESTINATION -> DRIVER_REACHED_DESTINATION_INFO
     RETURN_TRIP_OTP -> DRIVER_REACHED_DESTINATION_INFO
+    FARE_COMPUTED_AT -> RIDE_FARE_UPDATED_INFO
+    TOLL_PENDING_CONFIRMATION -> RIDE_FARE_UPDATED_INFO
     RETURN_TRIP_STARTED_TIME -> RETURN_TRIP_STARTED_INFO
     DISTANCE_TO_NEAREST_DRIVER_METER -> GENERAL_INFO
     ETA_TO_NEAREST_DRIVER_MIN -> GENERAL_INFO
@@ -860,6 +879,7 @@ instance CompleteTag BecknTag where
     IS_ALREADY_FAVOURITE -> DRIVER_DETAILS
     FAVOURITE_COUNT -> DRIVER_DETAILS
     IS_SCHEDULED_RIDE_ACTIVATED -> DRIVER_DETAILS
+    DRIVER_CALL_IDENTITY -> DRIVER_DETAILS
     -- Ride distance details tags
     CHARGEABLE_DISTANCE -> RIDE_DISTANCE_DETAILS
     TRAVELED_DISTANCE -> RIDE_DISTANCE_DETAILS
@@ -898,6 +918,7 @@ instance CompleteTag BecknTag where
     -- Cancellation consequence tags (on_cancel, from the BPP consequence matrix)
     CANCELLATION_COLLECTION_MODE -> CANCELLATION_CONSEQUENCE
     CUSTOMER_CANCELLATION_NOTIFICATION_KEY -> CANCELLATION_CONSEQUENCE
+    CANCELLATION_FAULT_PARTY -> CANCELLATION_CONSEQUENCE
     OTHER_SELECT_ESTIMATES -> ESTIMATIONS
     MAX_ESTIMATED_DISTANCE -> ESTIMATIONS
     -- Forward batching tags
@@ -978,9 +999,12 @@ instance CompleteTag BecknTag where
     TIP_OPTIONS -> INFO
     CONGESTION_CHARGE_PERCENTAGE -> FARE_POLICY
     UPDATED_ESTIMATED_DISTANCE -> UPDATE_DETAILS
+    STOPS_VERSION -> UPDATE_DETAILS
     LUGGAGE_CHARGE -> FARE_POLICY
     DRIVER_ALLOWANCE -> FARE_POLICY
     AIRPORT_CONVENIENCE_FEE -> FARE_POLICY
+    AIRPORT_ENTRY_FEE -> FARE_POLICY
+    AIRPORT_PARKING_CHARGE -> FARE_POLICY
     NIGHT_SHIFT_CHARGE -> FARE_POLICY
     PER_HOUR_CHARGE -> FARE_POLICY
     PER_MINUTE_CHARGE -> FARE_POLICY
@@ -1046,6 +1070,7 @@ instance CompleteTag BecknTag where
     ISSUED_BY_ADDRESS -> BPP_INVOICE_INFO
     ISSUED_BY_GSTIN -> BPP_INVOICE_INFO
     ISSUED_BY_TAX_NO -> BPP_INVOICE_INFO
+    ISSUED_BY_LOGO_URL -> BPP_INVOICE_INFO
     SUPPLIER_NAME -> BPP_INVOICE_INFO
     SUPPLIER_ADDRESS -> BPP_INVOICE_INFO
     SUPPLIER_GSTIN -> BPP_INVOICE_INFO

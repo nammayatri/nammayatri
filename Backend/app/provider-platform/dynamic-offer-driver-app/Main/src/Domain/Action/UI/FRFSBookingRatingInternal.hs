@@ -1,10 +1,14 @@
 module Domain.Action.UI.FRFSBookingRatingInternal (postInternalFrfsBookingRating, getInternalFrfsBookingRating) where
 
 import qualified API.Types.UI.FRFSBookingRatingInternal as API
+import Data.List (nub, nubBy)
 import qualified Domain.Action.Beckn.Rating as BecknRating
+import qualified Domain.Action.Internal.FeedbackForm as DFeedbackForm
 import qualified Domain.Types.DriverStats as Fields
 import qualified Domain.Types.FRFSBookingRating as DFRFSBookingRating
+import qualified Domain.Types.FRFSFleetBadge as DFRFSFleetBadge
 import qualified Domain.Types.FRFSFleetStats as DFRFSFleetStats
+import Domain.Types.Feedback.FeedbackForm (BadgeMetadata (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -19,6 +23,7 @@ import qualified Storage.CachedQueries.Merchant as CQM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.FRFSBookingRating as QFRFSBookingRating
+import qualified Storage.Queries.FRFSFleetBadge as QFRFSFleetBadge
 import qualified Storage.Queries.FRFSFleetStats as QFRFSFleetStats
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
@@ -50,28 +55,43 @@ postInternalFrfsBookingRating mbApiKey req = do
           then throwError (PersonNotFound badgeToken)
           else logWarning $ "FRFS rating: badge token " <> badgeToken <> " did not resolve for booking " <> req.bookingId <> "; continuing with the fleet rating only."
       pure mbPerson
-  existing <- QFRFSBookingRating.findByBookingId req.bookingId
+  -- one submission per booking at a time, so each reads the chips and stars the previous one stored
+  Redis.withWaitAndLockRedis (mkBookingRatingLockKey req.bookingId) 10 5000 $ do
+    existing <- QFRFSBookingRating.findByBookingId req.bookingId
+    -- chips already counted for this booking: grows with every counted submit, so no chip is counted twice
+    let oldDriverBadges = existing >>= (.driverBadges)
+        newDriverBadges = if isJust mbDriver then countedBadges oldDriverBadges (map (.badgeKey) <$> req.driverBadges) else oldDriverBadges
+        oldFleetBadges = existing >>= (.fleetBadges)
+        newFleetBadges = if isJust req.gtfsId && isJust req.fleetNumber then countedBadges oldFleetBadges req.fleetBadges else oldFleetBadges
 
-  -- driver aggregate: only when the rider rated the driver (and a driver was resolved)
-  whenJust ((,) <$> req.driverRating <*> mbDriver) $ \(newDriver, driver) ->
-    Redis.withWaitAndLockRedis (mkDriverRatingLockKey driver.id) 10 5000 $ do
-      transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = driver.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound driver.merchantOperatingCityId.getId)
-      driverStats <- QDriverStats.findById driver.id >>= fromMaybeM DriverInfoNotFound
-      let (delta, shouldIncrement) = ratingDelta (existing >>= (.driverRatingValue)) newDriver
-      void $ BecknRating.calculateAverageRating driver.id merchant.minimumDriverRatesCount shouldIncrement delta driverStats.totalRatings driverStats.totalRatingScore transporterConfig req.bookingId
+    -- persist the per-booking record first (merge: keep a prior value if this submission omits it), so a failure
+    -- part-way through the aggregates below can only miss a count; a retry never counts the same star or chip twice
+    case existing of
+      Nothing -> do
+        row <- buildFRFSBookingRating merchantId mbDriver newDriverBadges newFleetBadges req
+        QFRFSBookingRating.create row
+      Just old -> QFRFSBookingRating.updateRating (req.driverRating <|> old.driverRatingValue) (req.fleetRating <|> old.fleetRatingValue) (req.feedbackDetails <|> old.feedbackDetails) newDriverBadges newFleetBadges old.id
 
-  -- bus/fleet aggregate: only when the rider rated the bus and we know which bus was boarded
-  whenJust ((,,) <$> req.fleetRating <*> req.gtfsId <*> req.fleetNumber) $ \(newFleet, gtfsId, fleetNumber) ->
-    Redis.withWaitAndLockRedis (mkFleetRatingLockKey gtfsId fleetNumber) 10 5000 $ do
-      let (delta, shouldIncrement) = ratingDelta (existing >>= (.fleetRatingValue)) newFleet
-      updateFleetRating merchantId (mbDriver <&> (.merchantOperatingCityId)) gtfsId fleetNumber delta shouldIncrement
+    -- driver aggregates: stars when the rider rated the driver, chip counts when chips came (and a driver was resolved)
+    whenJust mbDriver $ \driver ->
+      when (isJust req.driverRating || isJust req.driverBadges) $
+        Redis.withWaitAndLockRedis (mkDriverRatingLockKey driver.id) 10 5000 $ do
+          whenJust req.driverRating $ \newDriver -> do
+            transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = driver.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound driver.merchantOperatingCityId.getId)
+            driverStats <- QDriverStats.findById driver.id >>= fromMaybeM DriverInfoNotFound
+            let (delta, shouldIncrement) = ratingDelta (existing >>= (.driverRatingValue)) newDriver
+            void $ BecknRating.calculateAverageRating driver.id merchant.minimumDriverRatesCount shouldIncrement delta driverStats.totalRatings driverStats.totalRatingScore transporterConfig req.bookingId
+          updateDriverBadgeCounts driver (fromMaybe [] oldDriverBadges) (fromMaybe [] req.driverBadges)
 
-  -- persist the per-booking record (merge: keep a prior value if this submission omits it)
-  case existing of
-    Nothing -> do
-      row <- buildFRFSBookingRating merchantId mbDriver req
-      QFRFSBookingRating.create row
-    Just old -> QFRFSBookingRating.updateRating (req.driverRating <|> old.driverRatingValue) (req.fleetRating <|> old.fleetRatingValue) (req.feedbackDetails <|> old.feedbackDetails) old.id
+    -- bus/fleet aggregates: stars when the rider rated the bus, chip counts when chips came, only when we know which bus was boarded
+    whenJust ((,) <$> req.gtfsId <*> req.fleetNumber) $ \(gtfsId, fleetNumber) ->
+      when (isJust req.fleetRating || isJust req.fleetBadges) $
+        Redis.withWaitAndLockRedis (mkFleetRatingLockKey gtfsId fleetNumber) 10 5000 $ do
+          whenJust req.fleetRating $ \newFleet -> do
+            let (delta, shouldIncrement) = ratingDelta (existing >>= (.fleetRatingValue)) newFleet
+            updateFleetRating merchantId (mbDriver <&> (.merchantOperatingCityId)) gtfsId fleetNumber delta shouldIncrement
+          updateFleetBadgeCounts merchantId (mbDriver <&> (.merchantOperatingCityId)) gtfsId fleetNumber (fromMaybe [] oldFleetBadges) (fromMaybe [] newFleetBadges)
+
   pure Success
 
 getInternalFrfsBookingRating ::
@@ -103,6 +123,17 @@ getInternalFrfsBookingRating mbMerchantId mbDriverBadgeToken mbFleetNumber mbGtf
         fleetRatingCount = (.totalRatingCount) <$> mbFleet
       }
 
+-- | Adds to the ride-hailing FeedbackBadge running count per (driver, badge key), with the English badge text the
+-- rider app resolved. Like ride-hailing, counts only go up; a key this booking already sent is not counted again.
+updateDriverBadgeCounts :: DP.Person -> [Text] -> [BadgeMetadata] -> Environment.Flow ()
+updateDriverBadgeCounts driver oldKeys newBadges =
+  DFeedbackForm.updateFeedbackBadgeWithKeys (nubBy (\badge otherBadge -> badge.badgeKey == otherBadge.badgeKey) (filter (\badge -> badge.badgeKey `notElem` oldKeys) newBadges)) driver.id (Just driver.merchantId) driver.merchantOperatingCityId
+
+countedBadges :: Maybe [Text] -> Maybe [Text] -> Maybe [Text]
+countedBadges mbOld mbNew = case nub (fromMaybe [] mbOld <> fromMaybe [] mbNew) of
+  [] -> Nothing
+  badgeKeys -> Just badgeKeys
+
 -- | Delta and count-increment for a running (sum, count) aggregate: a first rating adds its
 -- full value and bumps the count; a re-rating adds only (new - old) and leaves the count.
 ratingDelta :: Maybe Int -> Int -> (Int, Bool)
@@ -116,11 +147,14 @@ validateRatingRange = maybe (pure ()) $ \v -> unless (v >= 1 && v <= 5) $ throwE
 mkDriverRatingLockKey :: Id DP.Person -> Text
 mkDriverRatingLockKey driverId = "FRFS:DriverRating:DriverId-" <> driverId.getId
 
+mkBookingRatingLockKey :: Text -> Text
+mkBookingRatingLockKey bookingId = "FRFS:BookingRating:BookingId-" <> bookingId
+
 mkFleetRatingLockKey :: Text -> Text -> Text
 mkFleetRatingLockKey gtfsId fleetNumber = "FRFS:FleetRating:" <> gtfsId <> ":" <> fleetNumber
 
-buildFRFSBookingRating :: Id DM.Merchant -> Maybe DP.Person -> API.FRFSBookingRatingReq -> Environment.Flow DFRFSBookingRating.FRFSBookingRating
-buildFRFSBookingRating merchantId mbDriver req = do
+buildFRFSBookingRating :: Id DM.Merchant -> Maybe DP.Person -> Maybe [Text] -> Maybe [Text] -> API.FRFSBookingRatingReq -> Environment.Flow DFRFSBookingRating.FRFSBookingRating
+buildFRFSBookingRating merchantId mbDriver driverBadges fleetBadges req = do
   ratingId <- generateGUID
   now <- getCurrentTime
   pure
@@ -133,6 +167,8 @@ buildFRFSBookingRating merchantId mbDriver req = do
         driverRatingValue = req.driverRating,
         fleetRatingValue = req.fleetRating,
         feedbackDetails = req.feedbackDetails,
+        driverBadges = driverBadges,
+        fleetBadges = fleetBadges,
         merchantId = Just merchantId,
         merchantOperatingCityId = mbDriver <&> (.merchantOperatingCityId),
         createdAt = now,
@@ -165,6 +201,29 @@ updateFleetRating merchantId mbMerchantOperatingCityId gtfsId fleetNumber delta 
             createdAt = now,
             updatedAt = now
           }
+
+-- | The vehicle counterpart of updateDriverBadgeCounts, one FRFSFleetBadge row per (bus, badge key); counts only go up.
+updateFleetBadgeCounts :: Id DM.Merchant -> Maybe (Id DMOC.MerchantOperatingCity) -> Text -> Text -> [Text] -> [Text] -> Environment.Flow ()
+updateFleetBadgeCounts merchantId mbMerchantOperatingCityId gtfsId fleetNumber oldKeys newKeys = do
+  forM_ (filter (`notElem` oldKeys) newKeys) $ \badgeKey -> do
+    mbFleetBadge <- QFRFSFleetBadge.findByGtfsIdAndFleetNumberAndBadgeKey gtfsId fleetNumber badgeKey
+    case mbFleetBadge of
+      Just fleetBadge -> QFRFSFleetBadge.updateBadgeCount (fleetBadge.badgeCount + 1) fleetBadge.id
+      Nothing -> do
+        fleetBadgeId <- generateGUID
+        now <- getCurrentTime
+        QFRFSFleetBadge.create
+          DFRFSFleetBadge.FRFSFleetBadge
+            { id = fleetBadgeId,
+              gtfsId = gtfsId,
+              fleetNumber = fleetNumber,
+              badgeKey = badgeKey,
+              badgeCount = 1,
+              merchantId = Just merchantId,
+              merchantOperatingCityId = mbMerchantOperatingCityId,
+              createdAt = now,
+              updatedAt = now
+            }
 
 mkFleetRating :: Int -> Int -> Maybe Centesimal
 mkFleetRating score count

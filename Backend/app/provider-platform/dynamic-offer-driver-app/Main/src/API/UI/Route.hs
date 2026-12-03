@@ -26,6 +26,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as Person
 import Environment
 import qualified Kernel.External.Maps as Maps
+import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
@@ -48,9 +49,20 @@ type API =
       :> TokenAuth
       :> ReqBody '[JSON] Maps.GetRoutesReq
       :> Post '[JSON] Maps.GetRoutesResp
+    -- @POST /ui/navigation/route@: OSRM's route with every turn step, for the driver app's in-app navigation.
+    :<|> "navigation"
+      :> "route"
+      :> TokenAuth
+      :> ReqBody '[JSON] DRoute.NavigationRouteReq
+      :> Post '[JSON] OSRM.NavigationRouteResp
+    -- @GET /ui/navigation/tiles@: the navigation map's tiles file and the CDN signature that lets the app read it.
+    :<|> "navigation"
+      :> "tiles"
+      :> TokenAuth
+      :> Get '[JSON] DRoute.NavigationTilesResp
 
 handler :: FlowServer API
-handler = getRoute :<|> getPickupRoute :<|> getTripRoute
+handler = getRoute :<|> getPickupRoute :<|> getTripRoute :<|> getNavigationRoute :<|> getNavigationTiles
 
 getRoute :: (Id Person.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maps.GetRoutesReq -> FlowHandler Maps.GetRoutesResp
 getRoute (personId, merchantId, merchantOpCityId) = withFlowHandlerAPI . withPersonIdLogTag personId . DRoute.getRoutes (personId, merchantId, merchantOpCityId) (Just personId.getId)
@@ -60,3 +72,9 @@ getPickupRoute (personId, merchantId, merchantOpCityId) = withFlowHandlerAPI . w
 
 getTripRoute :: (Id Person.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maps.GetRoutesReq -> FlowHandler Maps.GetRoutesResp
 getTripRoute (personId, merchantId, merchantOpCityId) = withFlowHandlerAPI . withPersonIdLogTag personId . DRoute.getTripRoutes (personId, merchantId, merchantOpCityId) (Just personId.getId)
+
+getNavigationRoute :: (Id Person.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> DRoute.NavigationRouteReq -> FlowHandler OSRM.NavigationRouteResp
+getNavigationRoute auth@(personId, _, _) = withFlowHandlerAPI . withPersonIdLogTag personId . DRoute.getNavigationRoute auth
+
+getNavigationTiles :: (Id Person.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> FlowHandler DRoute.NavigationTilesResp
+getNavigationTiles (personId, _, _) = withFlowHandlerAPI . withPersonIdLogTag personId $ DRoute.getNavigationTiles personId

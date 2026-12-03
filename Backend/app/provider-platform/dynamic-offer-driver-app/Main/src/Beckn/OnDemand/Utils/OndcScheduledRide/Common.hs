@@ -433,7 +433,7 @@ remapBreakupTitle title
   | title == show Enums.TOTAL_FARE = Nothing
   | title == show Enums.BASE_FARE = Just "BASE_FARE"
   | title `elem` [show Enums.DISTANCE_FARE, show Enums.DEAD_KILOMETER_FARE, show Enums.TIME_BASED_FARE] = Just "DISTANCE_FARE"
-  | title `elem` [show Enums.PARKING_CHARGE, show Enums.PARKING_CHARGES, show Enums.AIRPORT_ENTRY_FEE] = Just "PARKING_CHARGES"
+  | title `elem` [show Enums.PARKING_CHARGE, show Enums.PARKING_CHARGES, show Enums.AIRPORT_PARKING_CHARGE, show Enums.AIRPORT_ENTRY_FEE] = Just "PARKING_CHARGES"
   | title `elem` [show Enums.WAITING_OR_PICKUP_CHARGES, show Enums.WAITING_CHARGES] = Just "WAITING_CHARGES"
   | title `elem` [show Enums.NIGHT_SHIFT_CHARGE, show Enums.NIGHT_CHARGES] = Just "NIGHT_CHARGES"
   | title == show Enums.TOLL_CHARGES = Just "TOLL_CHARGES"

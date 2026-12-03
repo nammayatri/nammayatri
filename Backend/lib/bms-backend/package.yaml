@@ -79,7 +79,9 @@ library:
   source-dirs:
     - src
   exposed-modules:
+    - Lib.BmsBackend.API.Attendance
     - Lib.BmsBackend.API.Events
+    - Lib.BmsBackend.API.Inspections
     - Lib.BmsBackend.Flow
     - Lib.BmsBackend.Types
   ghc-options:
@@ -88,14 +90,11 @@ library:
     - -Widentities
     - -fhide-source-paths
     - -Werror
-    - -Wwarn=ambiguous-fields
   when:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -104,9 +103,7 @@ library:
           - -j4
       else:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O2
           - -j4
   dependencies:

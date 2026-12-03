@@ -336,7 +336,9 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
           xyneTicketBody = Nothing,
           xyneSenderName = Nothing,
           xyneExternalId = Nothing,
-          xyneBotLabel = Nothing
+          xyneBotLabel = Nothing,
+          xyneCustomerRating = Nothing,
+          xyneAirportType = Nothing
         }
 
     makeVerifyDLHitsCountKey :: Text -> Text
@@ -560,6 +562,7 @@ createDL merchantId configs driverId covDetails name dob id imageId1 imageId2 na
       failedRules = [],
       dateOfIssue,
       rejectReason = Nothing,
+      rejectReasonKey = Nothing,
       vehicleCategory,
       consent = True,
       createdAt = now,

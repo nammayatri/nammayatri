@@ -1,8 +1,6 @@
 {-# LANGUAGE DeriveDataTypeable #-}
-{-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
-{-# OPTIONS_GHC -fno-warn-unused-binds -fno-warn-unused-imports #-}
+{-# OPTIONS_GHC -fno-warn-unused-binds #-}
 
 module BecknV2.FRFS.Types
   ( Ack (..),
@@ -69,6 +67,8 @@ module BecknV2.FRFS.Types
     TagGroup (..),
     Time (..),
     TimeRange (..),
+    UpdateReq (..),
+    UpdateReqMessage (..),
     Vehicle (..),
   )
 where
@@ -77,16 +77,11 @@ import Data.Aeson (FromJSON (..), ToJSON (..), Value, genericParseJSON, genericT
 import qualified Data.Aeson as A
 import Data.Aeson.Types (Options (..), defaultOptions)
 import qualified Data.Aeson.Types as A
-import qualified Data.Char as Char
 import Data.Data (Data)
-import Data.List (lookup)
-import qualified Data.Map as Map
 import Data.Maybe (fromMaybe)
-import Data.Set (Set)
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Time
-import Data.UUID (UUID)
+import Data.Time (UTCTime)
 import GHC.Generics (Generic)
 import Kernel.Types.TimeRFC339 hiding (Domain)
 import Prelude
@@ -287,6 +282,60 @@ optionsCancelReqMessage =
       [ ("cancelReqMessageCancellationReasonId", "cancellation_reason_id"),
         ("cancelReqMessageDescriptor", "descriptor"),
         ("cancelReqMessageOrderId", "order_id")
+      ]
+
+-- |
+data UpdateReq = UpdateReq
+  { -- |
+    updateReqContext :: Context,
+    -- |
+    updateReqMessage :: UpdateReqMessage
+  }
+  deriving (Show, Eq, Generic, Data)
+
+instance FromJSON UpdateReq where
+  parseJSON = genericParseJSON optionsUpdateReq
+
+instance ToJSON UpdateReq where
+  toJSON = genericToJSON optionsUpdateReq
+
+optionsUpdateReq :: Options
+optionsUpdateReq =
+  defaultOptions
+    { omitNothingFields = True,
+      fieldLabelModifier = \s -> fromMaybe ("did not find JSON field name for " ++ show s) $ lookup s table
+    }
+  where
+    table =
+      [ ("updateReqContext", "context"),
+        ("updateReqMessage", "message")
+      ]
+
+-- |
+data UpdateReqMessage = UpdateReqMessage
+  { -- | Comma separated paths of the order objects being updated, e.g. "order.payments"
+    updateReqMessageUpdateTarget :: Text,
+    -- |
+    updateReqMessageOrder :: Order
+  }
+  deriving (Show, Eq, Generic, Data)
+
+instance FromJSON UpdateReqMessage where
+  parseJSON = genericParseJSON optionsUpdateReqMessage
+
+instance ToJSON UpdateReqMessage where
+  toJSON = genericToJSON optionsUpdateReqMessage
+
+optionsUpdateReqMessage :: Options
+optionsUpdateReqMessage =
+  defaultOptions
+    { omitNothingFields = True,
+      fieldLabelModifier = \s -> fromMaybe ("did not find JSON field name for " ++ show s) $ lookup s table
+    }
+  where
+    table =
+      [ ("updateReqMessageUpdateTarget", "update_target"),
+        ("updateReqMessageOrder", "order")
       ]
 
 -- | Describes a cancellation event

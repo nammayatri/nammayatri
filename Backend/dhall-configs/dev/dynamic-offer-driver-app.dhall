@@ -361,6 +361,8 @@ let AllocatorJobType =
       | ProcessEndRideFinance
       | WalletIntegrityCheck
       | ChargeWalletPenalty
+      | MaterialiseSharedRuns
+      | JudgeBehaviour
       >
 
 let jobRetryOnExceptionMapx =
@@ -478,6 +480,7 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.CheckBetterDriverSearchProximity
         , mapValue = True
         }
+      , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -487,27 +490,6 @@ let LocationTrackingeServiceConfig =
       }
 
 let VocaliticsConfig = { url = "http://0.0.0.0:8000/", token = "secret-key" }
-
-let cacConfig =
-      { host = "http://localhost:${mockServerPort}"
-      , interval = 10
-      , tenant = "test"
-      , retryConnection = False
-      , cacExpTime = +86400
-      , enablePolling = True
-      , enableCac = False
-      }
-
-let cacTenants = [ "dev", "test" ]
-
-let superPositionConfig =
-      { host = "http://localhost:${mockServerPort}"
-      , interval = 10
-      , tenants = [ "dev", "test" ]
-      , retryConnection = False
-      , enablePolling = True
-      , enableSuperPosition = False
-      }
 
 let maxMessages
     : Text
@@ -601,6 +583,15 @@ let rideEventsPublisherCfg =
             else  None { kafkaTopic : Text }
         }
 
+let ijBehaviorTickRedisCfg =
+      { streamPrefix = "ij_behavior_tick_stream_", shardCount = +10 }
+
+let ijBehaviorTickPublisherCfg =
+      Some
+        { redisConfig = Some ijBehaviorTickRedisCfg
+        , kafkaConfig = None { kafkaTopic : Text }
+        }
+
 let dashboardLoginRateLimitOptions =
       { limit = +100, limitResetTimeInSec = +600 }
 
@@ -640,6 +631,7 @@ in  { esqDBCfg
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
     , internalAuthAPIKey = "ae288466-2add-11ee-be56-0242ac120002"
+    , internalAuthAPIOldKeys = [] : List Text
     , exotelToken = sec.exotelToken
     , kafkaClickhouseCfg
     , driverClickhouseCfg
@@ -708,6 +700,7 @@ in  { esqDBCfg
     , driverQuoteExpirationSeconds = +60
     , driverUnlockDelay = +2
     , dashboardToken = sec.dashboardToken
+    , issueLookupToken = Some sec.issueLookupToken
     , cloudSwitchPassword = sec.cloudSwitchPassword
     , cacheConfig
     , metricsSearchDurationTimeout = +45
@@ -732,7 +725,10 @@ in  { esqDBCfg
     , eventStreamMap = eventStreamMappings
     , kvConfigUpdateFrequency
     , locationTrackingServiceKey = sec.locationTrackingServiceKey
+    , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
+    , exotelCallbackKeys = [] : List Text
+    , enforceSecurityChecks = True
     , schedulerSetName = "Scheduled_Jobs"
     , schedulerType = common.schedulerType.RedisBased
     , ltsCfg = LocationTrackingeServiceConfig
@@ -740,10 +736,7 @@ in  { esqDBCfg
     , incomingAPIResponseTimeout = +15
     , internalEndPointMap = common.internalEndPointMap
     , _version = "2.1.0"
-    , cacConfig
     , tsServiceConfig
-    , cacTenants
-    , superPositionConfig
     , maxStraightLineRectificationThreshold = +800
     , singleBatchProcessingTempDelay = +2
     , ondcTokenMap = sec.ondcTokenMap
@@ -777,9 +770,12 @@ in  { esqDBCfg
     , bulkRcPlaceholderImagePath =
         "driver-onboarding/bulk-upload/rc-placeholder.jpg"
     , masterCloudProxyConfig =
-      { masterUrl = None Text, masterSecret = Some "123" }
+      { masterUrl = None Text, masterSecret = None Text }
     , enableLtsPoolDataForPooling = True
     , rideEventsPublisherCfg
+    , ijBehaviorTickPublisherCfg
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"
     , xyneWebhookBearerToken = "<XYNE_WEBHOOK_BEARER_TOKEN>"
+    , navigationTilesCfg = Some
+      { keyName = "disha-tiles-key2", key = sec.navigationTilesKey }
     }

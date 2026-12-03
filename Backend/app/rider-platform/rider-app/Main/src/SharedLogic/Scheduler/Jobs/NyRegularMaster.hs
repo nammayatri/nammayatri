@@ -1,5 +1,3 @@
-{-# LANGUAGE FlexibleContexts #-}
-
 module SharedLogic.Scheduler.Jobs.NyRegularMaster where
 
 import qualified Data.Time as Time

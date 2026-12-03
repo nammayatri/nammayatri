@@ -105,10 +105,13 @@ data FulfillmentState
   | EDIT_LOCATION -- Custom type only used for on-us transaction
   | ADD_STOP -- Custom type only used for on-us transaction
   | EDIT_STOP -- Custom type only used for on-us transaction
+  | UPDATE_STOPS
+  | STOPS_UPDATED
   | CHANGE_SERVICE_TIER -- Custom type only used for on-us transaction
   | ADD_BAGGAGE -- Custom type only used for on-us transaction
   | DRIVER_REACHED_DESTINATION
   | DRIVER_NEAR_PICKUP -- Custom on-us state: driver within the pickup radius; tells the rider without starting waiting charges
+  | RIDE_FARE_UPDATED -- Custom on-us state: driver checked the fare mid-ride (collect payment); carries the fare the rider would pay if the ride ended now. The ride is NOT ended.
   | RETURN_TRIP_STARTED
   | AWAITING_REALLOCATION -- Custom on-us state: BPP reallocating (driver detached, re-search in progress)
   deriving (Show, Eq, Generic, ToJSON, FromJSON)
@@ -248,6 +251,7 @@ data QuoteBreakupTitle
     RIDE_CANCELLATION_CHARGES
   | RIDE_CANCELLATION_TAX
   | AIRPORT_ENTRY_FEE
+  | AIRPORT_PARKING_CHARGE
   | RIDE_FARE_TAX
   | RIDE_FARE_CGST
   | RIDE_FARE_SGST
@@ -267,6 +271,11 @@ data QuoteBreakupTitle
   | AIRPORT_ENTRY_FEE_SGST
   | AIRPORT_ENTRY_FEE_IGST
   | AIRPORT_ENTRY_FEE_VAT
+  | AIRPORT_PARKING_CHARGE_TAX
+  | AIRPORT_PARKING_CHARGE_CGST
+  | AIRPORT_PARKING_CHARGE_SGST
+  | AIRPORT_PARKING_CHARGE_IGST
+  | AIRPORT_PARKING_CHARGE_VAT
   | PLATFORM_FEE_CGST
   | PLATFORM_FEE_SGST
   | PLATFORM_FEE_IGST
@@ -365,6 +374,16 @@ instance Read SafetyReasonCode where
     "DEVIATION" -> [(DEVIATION, "")]
     "RIDE_STOPPAGE" -> [(RIDE_STOPPAGE, "")]
     _ -> []
+
+-- | Why the provider refused a destination edit; sent as the on_update error code so the
+-- consumer side can word it for the rider.
+data EditDestinationError
+  = DRIVER_HAS_UPCOMING_RIDE
+  | DECLINED_BY_DRIVER
+  | UNANSWERED_BY_DRIVER
+  | NOT_POSSIBLE_NOW
+  | TOLL_NOT_ALLOWED
+  deriving (Show, Read, Eq, Ord, Generic, Bounded, Enum)
 
 data TLMethod
   = HttpGet

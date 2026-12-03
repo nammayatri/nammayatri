@@ -30,6 +30,7 @@ import qualified Domain.Types.FarePolicy as DFarePolicy
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
+import qualified Domain.Types.MerchantPaymentMethod as MerchantPaymentMethodD (MerchantPaymentMethodD (..))
 import qualified Domain.Types.Quote as DQ
 import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.SearchRequest as DSR
@@ -104,6 +105,7 @@ data InitReq = InitReq
     isInsured :: Maybe Bool,
     insuredAmount :: Maybe Text,
     paymentMode :: Maybe DMPM.PaymentMode,
+    paymentStatus :: Maybe Text, -- payment.status as sent by the BAP at init; stored on the booking and echoed back
     displayBookingId :: Maybe Text,
     riderGender :: Maybe Text,
     discountAmount :: Maybe HighPrecMoney,
@@ -265,6 +267,7 @@ handler merchantId req validatedReq = do
           displayBookingId = req.displayBookingId,
           discountAmount = req.discountAmount,
           paymentChargeDetails = req.paymentChargeDetails,
+          paymentStatus = req.paymentStatus,
           initialStatus = initialStatus',
           riderId = riderId',
           riderName = riderName'
@@ -273,8 +276,10 @@ handler merchantId req validatedReq = do
       mbPaymentMethod <- forM req.paymentMethodInfo $ \paymentMethodInfo -> do
         allPaymentMethods <-
           CQMPM.findAllByMerchantOpCityId merchantOpCityId
-        let mbPaymentMethod = find (compareMerchantPaymentMethod paymentMethodInfo) allPaymentMethods
-        mbPaymentMethod & fromMaybeM (InvalidRequest "Payment method not allowed")
+        let mbPaymentMethod = find (compareMerchantPaymentMethod (DMPM.bookablePaymentMethodInfo paymentMethodInfo)) allPaymentMethods
+        paymentMethod <- mbPaymentMethod & fromMaybeM (InvalidRequest "Payment method not allowed")
+        -- Keep the requested instrument: Online books against the UPI method but stays Online on the booking.
+        pure paymentMethod {MerchantPaymentMethodD.paymentInstrument = paymentMethodInfo.paymentInstrument}
       pure (mbPaymentMethod, Nothing) -- TODO : Remove paymentUrl from here altogether
 
 -- | Formerly-closure-captured inputs of buildBooking, so both Beckn init and the
@@ -292,6 +297,7 @@ data BuildBookingReq = BuildBookingReq
     displayBookingId :: Maybe Text,
     discountAmount :: Maybe HighPrecMoney,
     paymentChargeDetails :: Maybe PaymentChargeDetails,
+    paymentStatus :: Maybe Text, -- payment.status the BAP sent (Nothing => NOT_PAID on the wire)
     initialStatus :: DRB.BookingStatus,
     riderId :: Maybe (Id DRD.RiderDetails),
     riderName :: Maybe Text
@@ -353,6 +359,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
 
   mbSpecialLocation <- maybe (pure Nothing) (QSpecialLocation.findById . Id) (searchRequest.area >>= SL.pickupSpecialZoneIdFromArea)
   let fareSettlementType = mbSpecialLocation >>= (.fareSettlementType)
+      isSpotRide = (\fp -> fp.isDerived == Just True) <$> mbFarePolicy
   let bapUri = showBaseUrl searchRequest.bapUri
       displayBookingId = bArgs.displayBookingId
   (initiatedAs, senderDetails, receiverDetails) <- do
@@ -418,6 +425,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         toLocGeohash = searchRequest.toLocGeohash,
         hasStops = searchRequest.hasStops,
         isReferredRide = searchRequest.driverIdForSearch $> True,
+        isSpotRide = isSpotRide,
         dynamicPricingLogicVersion = searchRequest.dynamicPricingLogicVersion,
         parcelType = searchRequest.parcelType,
         parcelQuantity = searchRequest.parcelQuantity,
@@ -427,6 +435,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         cancellationDuesCommission = cancellationDuesCommission,
         cancellationDuesCommissionTaxBreakup = FC.calculateCancellationDuesCommissionTax searchRequest.customerCancellationDuesCommissionTaxBreakup driverQuote.fareParams,
         paymentCharge = chargeRes.paymentCharge,
+        paymentStatus = bArgs.paymentStatus,
         paymentChargeBearer = chargeRes.paymentChargeBearer,
         paymentChargeDetails = bArgs.paymentChargeDetails,
         taxRates = (\tc -> driverTaxRates tc (mbFarePolicy >>= (.rideTaxConfig)) (mbFarePolicy >>= (.tollTaxConfig)) (mbFarePolicy >>= (.parkingTaxConfig)) (mbFarePolicy >>= (.commissionTaxConfig)) bArgs.paymentChargeDetails) <$> mbTransporterConfig,
@@ -434,6 +443,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         insuredAmount = bArgs.insuredAmount,
         addOnData = addOnData,
         exotelDeclinedCallStatusReceivingTime = Nothing,
+        riderCallIdentity = Nothing,
         numberOfLuggages = searchRequest.numberOfLuggages,
         numberOfCheckInBags = searchRequest.numberOfCheckInBags,
         numberOfCabinBags = searchRequest.numberOfCabinBags,
@@ -447,6 +457,10 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         ledgerWriteMode = Nothing,
         financeInvoiceId = Nothing,
         discountAmount = mbClampedDiscount,
+        -- a Beckn booking is never a shared-route run; the materialiser sets these on the runs it creates
+        tripId = Nothing,
+        routeCode = Nothing,
+        integratedBppConfigId = Nothing,
         ..
       }
 

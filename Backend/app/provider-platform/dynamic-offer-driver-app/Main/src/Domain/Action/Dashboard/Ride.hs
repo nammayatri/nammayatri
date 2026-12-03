@@ -25,6 +25,7 @@ module Domain.Action.Dashboard.Ride
     mkLocationFromLocationMapping,
     ticketRideList,
     fareBreakUp,
+    rideFinanceInfo,
     getNearby,
   )
 where
@@ -32,16 +33,23 @@ where
 import qualified API.Types.Dashboard.RideBooking.Ride as Common
 import qualified "this" API.Types.ProviderPlatform.Management.Ride as Common
 import qualified "this" API.Types.ProviderPlatform.Management.Ride as MGMT
+import qualified "this" API.Types.ProviderPlatform.Management.Ride as RideListItem (RideListItem (..))
 import qualified Beckn.ACL.Common as BecknACL
+import BecknV2.OnDemand.FareBreakup.SubItems (FareUIComponentType (Deduction), FareUISubItem (..))
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
+import Control.Applicative ((<|>))
 import Data.Coerce (coerce)
 import Data.Either.Extra (mapLeft)
 import qualified Data.HashMap.Strict as HM
+import Data.List (nub, sortOn)
 import qualified Data.Text as T
 import qualified Data.Time as Time
 import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Action.Dashboard.Fleet.Access as FleetAccess
 import qualified Domain.Action.UI.DemandHotspots as DH
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
+import Domain.Action.UI.Ride.Common (rentalNextAndLastStop)
+import qualified Domain.Action.UI.Ride.Common as DRideCommon
 import qualified Domain.Action.UI.Ride.EndRide as EHandler
 import Domain.Action.UI.Ride.StartRide as SRide
 import qualified Domain.Types as DTC
@@ -49,12 +57,15 @@ import qualified Domain.Types.BapMetadata as Fields
 import Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as DBCReason
 import qualified Domain.Types.BookingUpdateRequest as DBUR
+import qualified Domain.Types.CancellationDuesDetails as DCDD
 import qualified Domain.Types.CancellationReason as DCReason
 import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.DriverQuote as Fields
 import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
+import Domain.Types.Extra.TransporterConfig (FareBreakupNode)
 import qualified Domain.Types.FareParameters as DFP
+import qualified Domain.Types.FarePolicy.Common as DFPC
 import qualified Domain.Types.Feedback as Fields
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.LocationMapping as Fields
@@ -65,6 +76,9 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as Fields
 import qualified Domain.Types.StopInformation as DSI
+import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKeys (EarningsLabel (Adjustments), TranslationKey (..))
+import qualified Domain.Types.TransporterConfig as DTConf
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleRegistrationCertificate as Fields
 import Environment
@@ -74,6 +88,7 @@ import Kernel.External.Encryption (DbHash, decrypt, getDbHash)
 import Kernel.External.Maps.HasCoordinates
 import qualified Kernel.External.Maps.Types as KEMT
 import qualified Kernel.External.Ticket.Interface.Types as Ticket
+import Kernel.External.Types (Language (ENGLISH))
 import Kernel.Prelude
 import Kernel.Storage.ClickhouseV2 as CH
 import Kernel.Storage.Esqueleto (EsqDBReplicaFlow, Transactionable)
@@ -99,10 +114,12 @@ import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Safety.Domain.Types.Sos as Fields
 import qualified Safety.Storage.Queries.Sos as QSafetySos
+import qualified SharedLogic.CancellationDues as SCD
 import SharedLogic.DriverFleetOperatorAssociation (checkFleetDriverAndDriverOperatorAssociation)
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
+import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.Finance.Prepaid as FinancePrepaid
 import qualified SharedLogic.Finance.Wallet as FinanceWallet
 import SharedLogic.Merchant (findMerchantByShortId)
@@ -112,12 +129,14 @@ import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.BapMetadata as CQBapMetadata
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.Clickhouse.BppTransactionJoin as BppT
 import qualified Storage.Clickhouse.DriverEdaKafka as CHDriverEda
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.BookingCancellationReason as QBCReason
 import qualified Storage.Queries.BookingUpdateRequest as QBUR
+import qualified Storage.Queries.CancellationDuesDetails as QCDD
 import qualified Storage.Queries.DriverQuote as DQ
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
 import qualified Storage.Queries.FareParameters as SQFP
@@ -321,7 +340,7 @@ getRideListUtil isDashboardRequest merchantShortId opCity _mbBookingStatus mbCur
         rideListItems' =
           if shouldShowCustomerInfo
             then rideListItems
-            else map (\item -> (item {MGMT.customerName = Nothing, MGMT.customerPhoneNo = ""} :: Common.RideListItem)) rideListItems
+            else map (\item -> (item {RideListItem.customerName = Nothing, RideListItem.customerPhoneNo = ""} :: Common.RideListItem)) rideListItems
     let count = length rideListItems'
     -- should we consider filters in totalCount, e.g. count all canceled rides?
     -- totalCount <- runInReplica $ QRide.countRides merchant.id
@@ -522,6 +541,47 @@ getRideSpecialLocations booking ride = do
       specialLocationOf =<< ride.tripEndPos
     )
 
+getPickupEdits :: (CacheFlow m r, EsqDBFlow m r) => Id SRB.Booking -> m [Common.PickupEditInfo]
+getPickupEdits bookingId = do
+  pickupMappings <- sortOn (.createdAt) <$> QLM.findAllByEntityIdAndOrder bookingId.getId 0
+  pickupLocations <- forM pickupMappings $ \mapping -> (mapping.createdAt,) <$> QL.findById mapping.locationId
+  pure
+    [ Common.PickupEditInfo
+        { editedAt = editedAt,
+          previousPickupLocation = mkLocationAPIEntity <$> previousPickup,
+          newPickupLocation = mkLocationAPIEntity <$> newPickup
+        }
+      | ((_, previousPickup), (editedAt, newPickup)) <- zip pickupLocations (drop 1 pickupLocations)
+    ]
+
+getDestinationEdits :: (CacheFlow m r, EsqDBFlow m r) => Id SRB.Booking -> Currency -> m [Common.DestinationEditInfo]
+getDestinationEdits bookingId currency = do
+  updateRequests <- runInReplica $ QBUR.findAllByBookingId Nothing Nothing bookingId
+  forM updateRequests $ \updateRequest -> do
+    previousDrop <- mkLocationFromLocationMapping updateRequest.id.getId 1
+    newDrop <- mkLocationFromLocationMapping updateRequest.id.getId 2
+    pure
+      Common.DestinationEditInfo
+        { bookingUpdateRequestId = updateRequest.id.getId,
+          status = T.pack (show updateRequest.status),
+          createdAt = updateRequest.createdAt,
+          validTill = updateRequest.validTill,
+          previousDropLocation = mkLocationAPIEntity <$> previousDrop,
+          newDropLocation = mkLocationAPIEntity <$> newDrop,
+          driverLocationAtEdit = KEMT.LatLong <$> updateRequest.currentPointLat <*> updateRequest.currentPointLon,
+          oldEstimatedDistance = highPrecMetersToMeters <$> updateRequest.oldEstimatedDistance,
+          estimatedDistance = highPrecMetersToMeters <$> updateRequest.estimatedDistance,
+          oldMaxEstimatedDistance = highPrecMetersToMeters <$> updateRequest.oldMaxEstimatedDistance,
+          maxEstimatedDistance = highPrecMetersToMeters <$> updateRequest.maxEstimatedDistance,
+          oldEstimatedFare = PriceAPIEntity updateRequest.oldEstimatedFare currency,
+          estimatedFare = PriceAPIEntity updateRequest.estimatedFare currency,
+          estimatedDuration = updateRequest.estimatedDuration,
+          snapToRoadFailed = updateRequest.snapToRoadFailed,
+          oldFareParamsId = updateRequest.oldFareParamsId.getId,
+          fareParamsId = updateRequest.fareParamsId.getId,
+          farePolicyId = updateRequest.farePolicyId.getId
+        }
+
 findSpecialLocationName :: [(SL.SpecialLocation, [[[KEMT.LatLong]]])] -> Id DMOC.MerchantOperatingCity -> KEMT.LatLong -> Maybe Text
 findSpecialLocationName specialLocations merchantOpCityId point =
   listToMaybe
@@ -570,16 +630,16 @@ ticketRideList merchantShortId opCity mbRideShortId countryCode mbPhoneNumber _ 
   case (mbShortId, mbPhoneNumber) of
     (Just shortId, _) -> do
       ride <- QRide.findRideByRideShortId shortId >>= fromMaybeM (InvalidRequest "Ride ShortId Not Found")
-      rideDetail <- rideInfo merchant.id merchantOpCityId (cast ride.id) Nothing []
+      rideDetail <- rideInfo merchant.id merchantOpCityId Nothing (cast ride.id) Nothing []
       let ticketRideDetail = makeRequiredRideDetail ride.driverId (ride, rideDetail)
       return Common.TicketRideListRes {rides = [ticketRideDetail]}
     (Nothing, Just number) -> do
       no <- getDbHash number
       let code = fromMaybe "+91" countryCode
       person <- runInReplica $ QPerson.findByMobileNumberAndMerchantAndRole code no merchant.id DP.DRIVER >>= fromMaybeM (PersonWithPhoneNotFound number)
-      ridesAndBooking <- QRide.findAllByDriverId person.id (Just totalRides) (Just 0) Nothing [] Nothing Nothing
+      ridesAndBooking <- QRide.findAllByDriverId person.id (Just totalRides) (Just 0) Nothing [] Nothing Nothing 19800
       let lastNRides = map fst ridesAndBooking
-      ridesDetail <- mapM (\ride -> rideInfo merchant.id merchantOpCityId (cast ride.id) Nothing []) lastNRides
+      ridesDetail <- mapM (\ride -> rideInfo merchant.id merchantOpCityId Nothing (cast ride.id) Nothing []) lastNRides
       let rdList = zipWith (curry (makeRequiredRideDetail person.id)) lastNRides ridesDetail
       return Common.TicketRideListRes {rides = rdList}
     (Nothing, Nothing) -> throwError $ InvalidRequest "Ride Short Id or Phone Number Not Received"
@@ -670,11 +730,12 @@ rideInfo ::
   ) =>
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
+  Maybe Language ->
   Id Common.Ride ->
   Maybe Bool ->
   [Common.RideDetailGroup] ->
   m Common.RideInfoRes
-rideInfo merchantId merchantOpCityId reqRideId mbFinanceData detailGroups = do
+rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGroups = do
   let hasGroup = (`elem` detailGroups)
   let rideId = cast @Common.Ride @DRide.Ride reqRideId
   ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
@@ -706,8 +767,8 @@ rideInfo merchantId merchantOpCityId reqRideId mbFinanceData detailGroups = do
   customerPhoneNo <- decrypt riderDetails.mobileNumber
   driverPhoneNo <- mapM decrypt rideDetails.driverNumber
   (nextStopLoc, lastStopLoc) <- case booking.tripCategory of
-    DTC.Rental _ -> calculateLocations booking.id booking.stopLocationId
-    DTC.IntercityRental _ _ -> calculateLocations booking.id booking.stopLocationId
+    DTC.Rental _ -> rentalNextAndLastStop ride booking
+    DTC.IntercityRental _ _ -> rentalNextAndLastStop ride booking
     _ -> return (Nothing, Nothing)
   now <- getCurrentTime
   let firstDate = addUTCTime (intToNominalDiffTime (-300)) ride.createdAt
@@ -834,12 +895,25 @@ rideInfo merchantId merchantOpCityId reqRideId mbFinanceData detailGroups = do
 
   feedbacks <- runInReplica $ QFeedback.findFeedbackFromRatings [ride.id]
   let mbFeedback = listToMaybe feedbacks
+  -- With no reader's language (the issue flow, the ticket ride list) the stored texts are shown as
+  -- stored; a badge without a key is the text the rider platform sent.
+  translatedTierName <- DRideCommon.translatedTierName mbLanguage booking
+  translatedBadges <- forM feedbacks $ \feedback -> case (,) <$> mbLanguage <*> feedback.badgeKey of
+    Just (language, badgeKey) -> CQTranslations.findTranslatedText (Just merchantOpCityId) language (FeedbackBadge_Name badgeKey) feedback.badge
+    Nothing -> pure (textAsReceived feedback.badge)
   mbBapName <- if hasGroup Common.BUYER_APP then getBapName booking.bapId else pure Nothing
   mbPaymentCollectedBy <- if hasGroup Common.PAYMENT then getPaymentCollectedBy booking else pure Nothing
   (mbFleetOwnerName, mbFleetName, mbFleetOwnerPhoneNo) <- if hasGroup Common.FLEET_INFO then getFleetOwnerContact ride.fleetOwnerId else pure (Nothing, Nothing, Nothing)
   mbSos <- if hasGroup Common.SAFETY then maybe (pure Nothing) QSafetySos.findById ride.sosId else pure Nothing
   (mbPlannedPickupSpecialLocation, mbPlannedDropSpecialLocation, mbActualPickupSpecialLocation, mbActualDropSpecialLocation) <-
     if hasGroup Common.SPECIAL_LOCATIONS then getRideSpecialLocations booking ride else pure (Nothing, Nothing, Nothing, Nothing)
+  (mbPickupEdits, mbDestinationEdits) <-
+    if booking.isPickupOrDestinationEdited == Just True
+      then do
+        pickupEdits <- getPickupEdits booking.id
+        destinationEdits <- getDestinationEdits booking.id ride.currency
+        pure (mfilter (not . null) (Just pickupEdits), mfilter (not . null) (Just destinationEdits))
+      else pure (Nothing, Nothing)
   let inGroup :: Common.RideDetailGroup -> Maybe a -> Maybe a
       inGroup group value = if hasGroup group then value else Nothing
 
@@ -899,7 +973,7 @@ rideInfo merchantId merchantOpCityId reqRideId mbFinanceData detailGroups = do
         vehicleVariant = rideDetails.vehicleVariant,
         nextStopLocation = mkLocationAPIEntity <$> nextStopLoc,
         lastStopLocation = mkLocationAPIEntity <$> lastStopLoc,
-        vehicleServiceTierName = booking.vehicleServiceTierName,
+        vehicleServiceTierName = translatedTierName,
         endOtp = ride.endOtp,
         mbDefaultServiceTierName = rideDetails.defaultServiceTierName,
         rideCity = Just $ show city.city,
@@ -935,7 +1009,7 @@ rideInfo merchantId merchantOpCityId reqRideId mbFinanceData detailGroups = do
         paymentReferenceInternal,
         walletTransactions,
         invoiceIds,
-        badge = map (.badge) feedbacks,
+        badge = translatedBadges,
         rating = mbFeedback >>= (.rating),
         estimatedTollInfo = mkTollInfoEntities ride.estimatedTollIds ride.estimatedTollNames,
         actualTollInfo = mkTollInfoEntities ride.tollIds ride.tollNames,
@@ -959,7 +1033,9 @@ rideInfo merchantId merchantOpCityId reqRideId mbFinanceData detailGroups = do
         recomputeReason = ride.recomputeReason,
         passedThroughDestination = ride.passedThroughDestination,
         finalFarePolicyId = (.getId) <$> ride.finalFarePolicyId,
-        estimatedStaticDuration = booking.estimatedStaticDuration
+        estimatedStaticDuration = booking.estimatedStaticDuration,
+        pickupEdits = mbPickupEdits,
+        destinationEdits = mbDestinationEdits
       }
 
 mkTollInfoEntities :: Maybe [Text] -> Maybe [Text] -> Maybe [Common.TollInfoAPIEntity]
@@ -995,24 +1071,6 @@ castTripCategory = \case
   DTC.CrossCity _ _ -> Common.CrossCity
   DTC.Ambulance _ -> Common.Ambulance
   _ -> Common.OneWay
-
-calculateLocations ::
-  ( CacheFlow m r,
-    EsqDBFlow m r
-  ) =>
-  Id SRB.Booking ->
-  Maybe (Id DLoc.Location) ->
-  m (Maybe DLoc.Location, Maybe DLoc.Location)
-calculateLocations bookingId stopLocationId = do
-  maxOrder <- QLM.maxOrderByEntity bookingId.getId
-  case stopLocationId of
-    Nothing -> do
-      lastLoc <- if maxOrder == 0 then pure Nothing else mkLocationFromLocationMapping bookingId.getId maxOrder
-      return (Nothing, lastLoc)
-    Just nextStopId -> do
-      nextLoc <- QL.findById nextStopId
-      lastLoc <- mkLocationFromLocationMapping bookingId.getId (maxOrder - 1)
-      return (nextLoc, lastLoc)
 
 mkLocationAPIEntity :: DLoc.Location -> Common.LocationAPIEntity
 mkLocationAPIEntity loc@DLoc.Location {..} = do
@@ -1199,16 +1257,87 @@ fareBreakUp merchantShortId opCity reqRideId = do
   actualFareBreakUp <- case ride.fareParametersId of
     Just fareParamsId -> runInReplica $ SQFP.findById fareParamsId
     Nothing -> pure Nothing
+  -- The policy the ride was priced with, as snapshotted at quote time. It is cached, not
+  -- stored, so both fields are absent once that snapshot has expired.
+  mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
+  mbRideDetails <- runInReplica $ QRideDetails.findById rideId
+  let mbWaitingChargeInfo = mbFarePolicy >>= DRideCommon.getWaitingChargeInfo booking.estimatedDistance (mbRideDetails >>= (.vehicleAge))
   return
     Common.FareBreakUpRes
-      { estimatedFareBreakUp = Just $ buildFareBreakUp booking.discountAmount booking.fareParams,
+      { estimatedFareBreakUp = Just $ buildFareBreakUp mbWaitingChargeInfo booking.discountAmount booking.fareParams,
         actualFareBreakUp = case actualFareBreakUp of
-          Just fareParams -> Just $ buildFareBreakUp ride.discountAmount fareParams
+          Just fareParams -> Just $ buildFareBreakUp mbWaitingChargeInfo ride.discountAmount fareParams
           Nothing -> Nothing
       }
 
-buildFareBreakUp :: Maybe HighPrecMoney -> DFP.FareParameters -> Common.FareBreakUp
-buildFareBreakUp mbDiscount DFP.FareParameters {..} = do
+-- | The ride's gross / net fares and cash / online amounts, and its charges grouped for the fare breakup.
+-- The ride must already be checked to belong to the dashboard's merchant and city.
+rideFinanceInfo :: Maybe Language -> DRide.Ride -> Flow Common.RideFinanceInfoRes
+rideFinanceInfo mbLanguage ride = do
+  booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+  finalFareParams <- maybe (pure Nothing) (runInReplica . SQFP.findById) ride.fareParametersId
+  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing
+  mbCancellationDues <- if isJust ride.cancellationChargesOnCancel then runInReplica (QCDD.findByRideId ride.id) else pure Nothing
+  -- A city without a groups config gets no charges at all, so the dashboard can keep its own fare table.
+  charges <- maybe (pure []) (chargeGroups (fromMaybe ENGLISH mbLanguage) booking ride finalFareParams mbCancellationDues mbTransporterConfig) (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsDashboardConfig))
+  -- Net, cash and online are worked out by the driver app's own function, so they always match what the driver sees.
+  let amounts = DRideCommon.computeRideAmounts (fromMaybe Tax.GST (mbTransporterConfig >>= (.taxConfig.taxRegime))) finalFareParams mbCancellationDues booking ride
+      price cur amt = PriceAPIEntity amt cur
+      -- Gross is what the customer is charged: the fare before discount minus the discount.
+      gross cur fareAmount mbDiscount = price cur (fareAmount - fromMaybe 0 mbDiscount)
+  pure
+    Common.RideFinanceInfoRes
+      { fare =
+          Common.RideFinanceInfoFare
+            { fareBeforeDiscountEstimated = price booking.currency booking.estimatedFare,
+              discountEstimated = price booking.currency <$> booking.discountAmount,
+              grossEstimated = gross booking.currency booking.estimatedFare booking.discountAmount,
+              fareBeforeDiscountActual = price ride.currency <$> ride.fare,
+              discountActual = price ride.currency <$> ride.discountAmount,
+              grossActual = (\actualFare -> gross ride.currency actualFare ride.discountAmount) <$> ride.fare,
+              netEstimated = price booking.currency amounts.estimatedBaseFareV2,
+              netActual = price ride.currency <$> (amounts.computedFareNet <|> amounts.cancellationCompensationNet),
+              amountToCollectInCash = price ride.currency <$> amounts.mbAmountToCollectInCash,
+              amountToBeSettledOnline = price ride.currency <$> amounts.mbAmountToBeSettledOnline
+            },
+        charges
+      }
+
+-- | The groups of the driver app's earnings card for "fare paid by customer", grouped by the dashboard's config:
+-- estimated from the booking alone, actual from the ride once it has a final fare. The buyer discount is put,
+-- unchanged, in an adjustments group of its own.
+chargeGroups :: Language -> SRB.Booking -> DRide.Ride -> Maybe DFP.FareParameters -> Maybe DCDD.CancellationDuesDetails -> Maybe DTConf.TransporterConfig -> [FareBreakupNode] -> Flow [Common.RideFinanceInfoChargeGroup]
+chargeGroups language booking ride finalFareParams mbCancellationDues mbTransporterConfig groupsConfig = do
+  labels <- DRideCommon.fetchEarningsLabels ride.merchantOperatingCityId language
+  mbFullFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
+  adjustmentsTitle <- CQTranslations.findTextByKey (Just ride.merchantOperatingCityId) language (Earnings_Label Adjustments)
+  let mbTaxRates = DRideCommon.rideDriverTaxRates booking mbFullFarePolicy mbTransporterConfig
+      (customerBearsCharge, driverBearsCharge) = DRideCommon.paymentChargeBearers ride.paymentChargeBearer
+  estimatedEarnings <- DRideCommon.buildBookingEarnings language labels booking (Just groupsConfig) mbTaxRates
+  mbActualEarnings <-
+    if isJust ride.fare
+      then Just <$> DRideCommon.buildRideEarnings language labels booking ride booking.fareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDues) customerBearsCharge driverBearsCharge (Just groupsConfig) mbTaxRates Nothing
+      else pure Nothing
+  let farePaidGroups earnings = maybe [] (concatMap (inAdjustments (Just (fromMaybe "Adjustments" adjustmentsTitle))) . (.subItems)) (find ((== "FARE_PAID_BY_CUSTOMER") . (.title)) earnings.fareBreakup)
+  pure
+    [ Common.RideFinanceInfoChargeGroup {key, title = titleOf key mbEstimated mbActual, estimated = amountOf <$> mbEstimated, actual = amountOf <$> mbActual, rows}
+      | (key, mbEstimated, mbActual) <- pairByKey (farePaidGroups estimatedEarnings) (foldMap farePaidGroups mbActualEarnings),
+        let rows = [Common.RideFinanceInfoChargeRow {key = rowKey, title = titleOf rowKey mbEstimatedRow mbActualRow, estimated = amountOf <$> mbEstimatedRow, actual = amountOf <$> mbActualRow} | (rowKey, mbEstimatedRow, mbActualRow) <- pairByKey (foldMap (.subItems) mbEstimated) (foldMap (.subItems) mbActual)]
+    ]
+  where
+    inAdjustments title item
+      | item.title == "BUYER_DISCOUNT" = [FareUISubItem {title = "ADJUSTMENTS", price = item.price, uiTranslation = title, _type = item._type, subItems = [item]}]
+      | otherwise = [item]
+    -- Each key with its estimated and actual line, in the order the lines come.
+    pairByKey estimatedLines actualLines = [(key, lineOf key estimatedLines, lineOf key actualLines) | key <- nub (map (.title) (estimatedLines <> actualLines))]
+    lineOf key = find ((== key) . (.title))
+    -- The card shows deductions as positive amounts.
+    amountOf line = PriceAPIEntity (if line._type == Deduction then negate line.price.amount else line.price.amount) line.price.currency
+    -- The label the earnings card read, else the key.
+    titleOf key mbEstimated mbActual = textAsReceived (fromMaybe key ((mbActual <|> mbEstimated) >>= (.uiTranslation)))
+
+buildFareBreakUp :: Maybe DFPC.WaitingChargeInfo -> Maybe HighPrecMoney -> DFP.FareParameters -> Common.FareBreakUp
+buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
   Common.FareBreakUp
     { fareParametersDetails = buildFareParametersDetails fareParametersDetails,
       driverSelectedFare = roundToIntegral <$> driverSelectedFare,
@@ -1235,6 +1364,13 @@ buildFareBreakUp mbDiscount DFP.FareParameters {..} = do
       tollFareTaxWithCurrency = flip PriceAPIEntity currency <$> tollFareTax,
       discountWithCurrency = flip PriceAPIEntity currency <$> mbDiscount,
       negotiatedFareDeltaWithCurrency = flip PriceAPIEntity currency <$> negotiatedFareDelta,
+      -- How the waiting charge is priced. The rate is absent for a flat (constant) waiting
+      -- charge, which has no per-minute rate.
+      waitingChargePerMin =
+        mbWaitingChargeInfo >>= \info -> case info.waitingCharge of
+          DFPC.PerMinuteWaitingCharge rate -> Just rate
+          DFPC.ConstantWaitingCharge _ -> Nothing,
+      freeWaitingTimeInMinutes = mbWaitingChargeInfo <&> (.freeWaitingTime.getMinutes),
       ..
     }
 

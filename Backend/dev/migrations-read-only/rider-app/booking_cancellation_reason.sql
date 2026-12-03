@@ -20,3 +20,8 @@ ALTER TABLE atlas_app.booking_cancellation_reason ADD PRIMARY KEY ( booking_id);
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.booking_cancellation_reason ADD COLUMN rider_id character varying(36) ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.booking_cancellation_reason ADD COLUMN fault_party character varying(255) ;

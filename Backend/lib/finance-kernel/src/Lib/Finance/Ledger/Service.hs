@@ -12,7 +12,6 @@
 
   All generic operations (status, voiding, querying, summing) are here.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module Lib.Finance.Ledger.Service
   ( -- * Create operations
@@ -232,6 +231,7 @@ createEntry input = do
             toStartingBalance = Nothing,
             toEndingBalance = Nothing,
             settlementStatus = input.settlementStatus,
+            isOnline = input.isOnline,
             settlementId = Nothing,
             settlementTimestamp = Nothing,
             timestamp = now,
@@ -257,17 +257,19 @@ createEntry input = do
 -- LAW 1: Credits = Debits (fromAccount debited, toAccount credited)
 -- | Negative-balance posting gate: a violation exists only when this posting would
 --   DECREASE the account's balance below zero and the account's class config forbids
---   it. Restoring an already-negative balance toward zero is always allowed.
+--   it. Restoring an already-negative balance toward zero is always allowed. The config is
+--   the one of the city the entry is posted in.
 balanceViolation ::
   (BeamFlow.BeamFlow m r) =>
+  Text ->
   Account ->
   HighPrecMoney ->
   HighPrecMoney ->
   m (Maybe FinanceError)
-balanceViolation account startBal endBal
+balanceViolation merchantOperatingCityId account startBal endBal
   | endBal >= 0 || endBal >= startBal = pure Nothing
   | otherwise = do
-    cfg <- AccountConfig.getAccountConfigForAccount account
+    cfg <- AccountConfig.getAccountConfigForAccount merchantOperatingCityId account
     pure $
       if cfg.allowNegativeBalance
         then Nothing
@@ -338,9 +340,9 @@ postNewEntryWithBalances actorInfo input = do
         if input.entryType `elem` [Reversal, Adjustment]
           then pure Nothing
           else
-            balanceViolation fromAccount fromStartBal fromEndBal >>= \case
+            balanceViolation input.merchantOperatingCityId fromAccount fromStartBal fromEndBal >>= \case
               Just err -> pure (Just err)
-              Nothing -> balanceViolation toAccount toStartBal toEndBal
+              Nothing -> balanceViolation input.merchantOperatingCityId toAccount toStartBal toEndBal
       case mbViolation of
         Just err -> pure (Left err)
         Nothing -> createEntryWithBalances actorInfo input entryId now fromStartBal fromEndBal toStartBal toEndBal
@@ -384,6 +386,7 @@ createEntryWithBalances actorInfo input entryId now fromStartBal fromEndBal toSt
             toStartingBalance = Just toStartBal,
             toEndingBalance = Just toEndBal,
             settlementStatus = input.settlementStatus,
+            isOnline = input.isOnline,
             settlementId = Nothing,
             settlementTimestamp = Nothing,
             timestamp = now,
@@ -525,6 +528,7 @@ createReversal originalId reason = do
                 entityReferenceId = original.entityReferenceId,
                 entityReferenceType = original.entityReferenceType,
                 reversalOf = Just originalId,
+                isOnline = original.isOnline,
                 reversedBy = Nothing,
                 voidReason = Nothing,
                 settledAt = Just now,
@@ -1276,7 +1280,7 @@ payoutEligibility ::
 payoutEligibility withEntries alwaysRedeemableRefs accountId walletBalance cutoff now = do
   unsettledAbove <- findUnsettledByAccountAfterTime accountId cutoff now
   redeemableBelow <- if withEntries then findUnsettledByAccountBeforeTime accountId cutoff else pure []
-  let (redeemableAbove, heldAbove) = partition (\e -> e.referenceType `elem` alwaysRedeemableRefs) unsettledAbove
+  let (redeemableAbove, heldAbove) = partition (\e -> e.referenceType `elem` alwaysRedeemableRefs || (entryNetForAccount accountId e < 0 && e.settlementStatus /= Just EXTERNAL_PENDING)) unsettledAbove
       netAbove = sum (map (entryNetForAccount accountId) heldAbove)
       nonRedeemableBalance = max 0 (min walletBalance netAbove)
   pure

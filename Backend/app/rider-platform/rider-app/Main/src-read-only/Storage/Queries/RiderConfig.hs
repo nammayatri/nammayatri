@@ -4,6 +4,7 @@
 
 module Storage.Queries.RiderConfig where
 
+import qualified AppAttestation.Domain.Types.AppAttestationConfig
 import qualified Data.Aeson
 import qualified Data.Text
 import qualified Domain.Types.Extra.RiderPreferences
@@ -45,6 +46,31 @@ findExotelAppletMappingByMOCID ::
   m (Maybe Domain.Types.RiderConfig.RiderConfig)
 findExotelAppletMappingByMOCID merchantOperatingCityId = do findOneWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
 
+updateAppAttestationConfig ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe AppAttestation.Domain.Types.AppAttestationConfig.AppAttestationConfig ->
+  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.appAttestationConfig (appAttestationConfig >>= Just . Data.Aeson.toJSON),
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
+
+updateCallingConfig ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ()))
+updateCallingConfig enableShareNumberWithDriver pushConsentToBpp merchantOperatingCityId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.enableShareNumberWithDriver enableShareNumberWithDriver,
+      Se.Set Beam.pushConsentToBpp pushConsentToBpp,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
+
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m (Maybe Domain.Types.RiderConfig.RiderConfig)
 findByPrimaryKey merchantOperatingCityId = do findOneWithKV [Se.And [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]]
 
@@ -54,7 +80,9 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
   updateWithKV
     [ Se.Set Beam.allowMultipleOpenMeterRides (Just allowMultipleOpenMeterRides),
       Se.Set Beam.alwaysAllowedNotificationCategories (Just (map show alwaysAllowedNotificationCategories)),
+      Se.Set Beam.appAttestationConfig (appAttestationConfig >>= Just . Data.Aeson.toJSON),
       Se.Set Beam.appUrl appUrl,
+      Se.Set Beam.autoFavouriteDriverOnFiveStarRating (Just autoFavouriteDriverOnFiveStarRating),
       Se.Set Beam.autoSendBookingDetailsViaWhatsapp autoSendBookingDetailsViaWhatsapp,
       Se.Set Beam.autoUnblockSafetyCenterAfterDays autoUnblockSafetyCenterAfterDays,
       Se.Set Beam.avgSpeedInKmPerHr (Just avgSpeedInKmPerHr),
@@ -104,7 +132,9 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.domainRouteCalculationEnabledModes domainRouteCalculationEnabledModes,
       Se.Set Beam.driverReferredSearchReqExpiry driverReferredSearchReqExpiry,
       Se.Set Beam.duesExcludedPaymentPurposes duesExcludedPaymentPurposes,
+      Se.Set Beam.dynamicLinkTagValidityHours dynamicLinkTagValidityHours,
       Se.Set Beam.dynamicLogicUpdatePassword (Just dynamicLogicUpdatePassword),
+      Se.Set Beam.earlyRideEndSafetyCheckThreshold earlyRideEndSafetyCheckThreshold,
       Se.Set Beam.emailBusinessVerificationConfig emailBusinessVerificationConfig,
       Se.Set Beam.emailMagicLinkConfig emailMagicLinkConfig,
       Se.Set Beam.emailOtpConfig emailOtpConfig,
@@ -125,6 +155,8 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.enableMultiModalForAllUsers enableMultiModalForAllUsers,
       Se.Set Beam.enableOnlinePaymentRide enableOnlinePaymentRide,
       Se.Set Beam.enablePaymentRefunds enablePaymentRefunds,
+      Se.Set Beam.enablePersonCallIdentity enablePersonCallIdentity,
+      Se.Set Beam.enableRentalStopUpdates enableRentalStopUpdates,
       Se.Set Beam.enableRewardsManagement (Just enableRewardsManagement),
       Se.Set Beam.enableRideEndOffers (Just enableRideEndOffers),
       Se.Set Beam.enableRideHailingOffers (Just enableRideHailingOffers),
@@ -156,7 +188,6 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.includeVehiclesWithNoEta includeVehiclesWithNoEta,
       Se.Set Beam.initiateFirstMultimodalJourney (Just initiateFirstMultimodalJourney),
       Se.Set Beam.intercitySearchLocations intercitySearchLocations,
-      Se.Set Beam.invoiceConfig (invoiceConfig >>= Just . Data.Aeson.toJSON),
       Se.Set Beam.invoiceEmailEnabled invoiceEmailEnabled,
       Se.Set Beam.invoiceLogoUrl invoiceLogoUrl,
       Se.Set Beam.isAvoidToll isAvoidToll,
@@ -244,6 +275,7 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
       Se.Set Beam.sharedCabConfig (sharedCabConfig >>= Just . Data.Aeson.toJSON),
       Se.Set Beam.silentReallocationWindowSeconds silentReallocationWindowSeconds,
       Se.Set Beam.singleModeWalkSpeed singleModeWalkSpeed,
+      Se.Set Beam.smsOtpAllowedCountryCodes smsOtpAllowedCountryCodes,
       Se.Set Beam.sosTrackingLink sosTrackingLink,
       Se.Set Beam.sourceOfServiceTier (Just sourceOfServiceTier),
       Se.Set Beam.specialLocationTierOrderConfig (specialLocationTierOrderConfig >>= Just . Data.Aeson.toJSON),
@@ -291,7 +323,9 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Domain.Types.RiderConfig.RiderConfig
           { allowMultipleOpenMeterRides = fromMaybe False allowMultipleOpenMeterRides,
             alwaysAllowedNotificationCategories = fromMaybe [Domain.Types.Extra.RiderPreferences.RIDE_RELATED, Domain.Types.Extra.RiderPreferences.SAFETY] (alwaysAllowedNotificationCategories >>= traverse (readMaybe . Data.Text.unpack)),
+            appAttestationConfig = appAttestationConfig >>= Kernel.Utils.JSON.valueToMaybe,
             appUrl = appUrl,
+            autoFavouriteDriverOnFiveStarRating = fromMaybe False autoFavouriteDriverOnFiveStarRating,
             autoSendBookingDetailsViaWhatsapp = autoSendBookingDetailsViaWhatsapp,
             autoUnblockSafetyCenterAfterDays = autoUnblockSafetyCenterAfterDays,
             avgSpeedInKmPerHr = fromMaybe 20 avgSpeedInKmPerHr,
@@ -341,7 +375,9 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             domainRouteCalculationEnabledModes = domainRouteCalculationEnabledModes,
             driverReferredSearchReqExpiry = driverReferredSearchReqExpiry,
             duesExcludedPaymentPurposes = duesExcludedPaymentPurposes,
+            dynamicLinkTagValidityHours = dynamicLinkTagValidityHours,
             dynamicLogicUpdatePassword = fromMaybe "dummy-password" dynamicLogicUpdatePassword,
+            earlyRideEndSafetyCheckThreshold = earlyRideEndSafetyCheckThreshold,
             emailBusinessVerificationConfig = emailBusinessVerificationConfig,
             emailMagicLinkConfig = emailMagicLinkConfig,
             emailOtpConfig = emailOtpConfig,
@@ -362,6 +398,8 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             enableMultiModalForAllUsers = enableMultiModalForAllUsers,
             enableOnlinePaymentRide = enableOnlinePaymentRide,
             enablePaymentRefunds = enablePaymentRefunds,
+            enablePersonCallIdentity = enablePersonCallIdentity,
+            enableRentalStopUpdates = enableRentalStopUpdates,
             enableRewardsManagement = fromMaybe False enableRewardsManagement,
             enableRideEndOffers = fromMaybe False enableRideEndOffers,
             enableRideHailingOffers = fromMaybe False enableRideHailingOffers,
@@ -393,7 +431,6 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             includeVehiclesWithNoEta = includeVehiclesWithNoEta,
             initiateFirstMultimodalJourney = fromMaybe False initiateFirstMultimodalJourney,
             intercitySearchLocations = intercitySearchLocations,
-            invoiceConfig = invoiceConfig >>= Kernel.Utils.JSON.valueToMaybe,
             invoiceEmailEnabled = invoiceEmailEnabled,
             invoiceLogoUrl = invoiceLogoUrl,
             isAvoidToll = isAvoidToll,
@@ -482,6 +519,7 @@ instance FromTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
             sharedCabConfig = sharedCabConfig >>= Kernel.Utils.JSON.valueToMaybe,
             silentReallocationWindowSeconds = silentReallocationWindowSeconds,
             singleModeWalkSpeed = singleModeWalkSpeed,
+            smsOtpAllowedCountryCodes = smsOtpAllowedCountryCodes,
             sosTrackingLink = sosTrackingLink,
             sourceOfServiceTier = fromMaybe Domain.Types.RiderConfig.NANDI sourceOfServiceTier,
             specialLocationTierOrderConfig = specialLocationTierOrderConfig >>= Kernel.Utils.JSON.valueToMaybe,
@@ -525,7 +563,9 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
     Beam.RiderConfigT
       { Beam.allowMultipleOpenMeterRides = Just allowMultipleOpenMeterRides,
         Beam.alwaysAllowedNotificationCategories = Just (map show alwaysAllowedNotificationCategories),
+        Beam.appAttestationConfig = appAttestationConfig >>= Just . Data.Aeson.toJSON,
         Beam.appUrl = appUrl,
+        Beam.autoFavouriteDriverOnFiveStarRating = Just autoFavouriteDriverOnFiveStarRating,
         Beam.autoSendBookingDetailsViaWhatsapp = autoSendBookingDetailsViaWhatsapp,
         Beam.autoUnblockSafetyCenterAfterDays = autoUnblockSafetyCenterAfterDays,
         Beam.avgSpeedInKmPerHr = Just avgSpeedInKmPerHr,
@@ -575,7 +615,9 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.domainRouteCalculationEnabledModes = domainRouteCalculationEnabledModes,
         Beam.driverReferredSearchReqExpiry = driverReferredSearchReqExpiry,
         Beam.duesExcludedPaymentPurposes = duesExcludedPaymentPurposes,
+        Beam.dynamicLinkTagValidityHours = dynamicLinkTagValidityHours,
         Beam.dynamicLogicUpdatePassword = Just dynamicLogicUpdatePassword,
+        Beam.earlyRideEndSafetyCheckThreshold = earlyRideEndSafetyCheckThreshold,
         Beam.emailBusinessVerificationConfig = emailBusinessVerificationConfig,
         Beam.emailMagicLinkConfig = emailMagicLinkConfig,
         Beam.emailOtpConfig = emailOtpConfig,
@@ -596,6 +638,8 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.enableMultiModalForAllUsers = enableMultiModalForAllUsers,
         Beam.enableOnlinePaymentRide = enableOnlinePaymentRide,
         Beam.enablePaymentRefunds = enablePaymentRefunds,
+        Beam.enablePersonCallIdentity = enablePersonCallIdentity,
+        Beam.enableRentalStopUpdates = enableRentalStopUpdates,
         Beam.enableRewardsManagement = Just enableRewardsManagement,
         Beam.enableRideEndOffers = Just enableRideEndOffers,
         Beam.enableRideHailingOffers = Just enableRideHailingOffers,
@@ -627,7 +671,6 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.includeVehiclesWithNoEta = includeVehiclesWithNoEta,
         Beam.initiateFirstMultimodalJourney = Just initiateFirstMultimodalJourney,
         Beam.intercitySearchLocations = intercitySearchLocations,
-        Beam.invoiceConfig = invoiceConfig >>= Just . Data.Aeson.toJSON,
         Beam.invoiceEmailEnabled = invoiceEmailEnabled,
         Beam.invoiceLogoUrl = invoiceLogoUrl,
         Beam.isAvoidToll = isAvoidToll,
@@ -716,6 +759,7 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
         Beam.sharedCabConfig = sharedCabConfig >>= Just . Data.Aeson.toJSON,
         Beam.silentReallocationWindowSeconds = silentReallocationWindowSeconds,
         Beam.singleModeWalkSpeed = singleModeWalkSpeed,
+        Beam.smsOtpAllowedCountryCodes = smsOtpAllowedCountryCodes,
         Beam.sosTrackingLink = sosTrackingLink,
         Beam.sourceOfServiceTier = Just sourceOfServiceTier,
         Beam.specialLocationTierOrderConfig = specialLocationTierOrderConfig >>= Just . Data.Aeson.toJSON,

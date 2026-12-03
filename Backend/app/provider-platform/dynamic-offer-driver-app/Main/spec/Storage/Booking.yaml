@@ -34,7 +34,7 @@ Booking:
   derives: "Generic,Show,FromJSON,ToJSON"
   types:
     BookingStatus:
-      enum: "NEW,TRIP_ASSIGNED,COMPLETED,CANCELLED,REALLOCATED"
+      enum: "NEW,TRIP_ASSIGNED,COMPLETED,CANCELLED,REALLOCATED,RESCHEDULED"
       derive: "HttpInstance"
     BookingType:
       enum: "SpecialZoneBooking,NormalBooking"
@@ -107,7 +107,14 @@ Booking:
     parcelQuantity: Maybe Int
     initiatedAs: Maybe TripParty
     isReferredRide: Maybe Bool
+    isSpotRide: Maybe Bool
     isSafetyPlus : Bool
+    # A shared-route run (trip category SharedRoute) is a booking the materialiser creates from a GTFS trip, not a rider's
+    # search: the trip it materialises, its route, and the feed's integrated bpp config (the rider platform's row has the same
+    # id). The ride copies all three when a driver is assigned. Nothing on every other booking.
+    tripId: Maybe Text
+    routeCode: Maybe Text
+    integratedBppConfigId: Maybe Text
     isPetRide: Bool
     preferenceMatchScore: Maybe Double
     configInExperimentVersions: "[ConfigVersionMap]"
@@ -127,6 +134,7 @@ Booking:
     cancellationDuesCommission: Maybe HighPrecMoney
     cancellationDuesCommissionTaxBreakup: Maybe TaxBreakup
     paymentCharge: Maybe HighPrecMoney
+    paymentStatus: Maybe Text # Payment status as last sent by the BAP (init / confirm / PAYMENT_COMPLETED update); echoed back in on_init, on_confirm, on_status, on_update, on_cancel. Nothing = NOT_PAID
     paymentChargeBearer: Maybe Text
     discountAmount: Maybe HighPrecMoney
     displayBookingId: Maybe Text
@@ -141,6 +149,7 @@ Booking:
     addOnData: "[AddOnData]"
     paymentChargeDetails: Maybe PaymentChargeDetails
     taxRates: Maybe DriverTaxRates
+    riderCallIdentity: Maybe Text
 
   excludedFields:
     - merchantId
@@ -306,6 +315,14 @@ Booking:
     updateTaxRates:
       kvFunction: updateOneWithKV
       params: [taxRates]
+      where: id
+    updateRiderCallIdentity:
+      kvFunction: updateOneWithKV
+      params: [riderCallIdentity]
+      where: id
+    updatePaymentStatus:
+      kvFunction: updateOneWithKV
+      params: [paymentStatus]
       where: id
 
   constraints:

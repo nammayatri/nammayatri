@@ -50,7 +50,6 @@ import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions as B
 import Kernel.External.Encryption (decrypt, encrypt, getDbHash)
 import Kernel.Sms.Config
-import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Tools.Metrics.CoreMetrics.Types as Fields
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.City as City
@@ -61,6 +60,7 @@ import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Kernel.Utils.Validation
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import SMS.OtpCountryRestriction (validateSmsOtpCountryCode)
 import qualified SharedLogic.Allocator.Jobs.AggregatedCommissionInvoiceCreation.AggregatedCommissionInvoiceCreation as AggCommSched
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.DriverFleetOperatorAssociation as SA
@@ -239,7 +239,7 @@ sendFleetOnboardingSms fleetOwnerId merchantOperatingCityId = do
           phoneNumber = countryCode <> mobileNumber
           sender = smsCfg.sender
       (mbSender, message, templateId, messageType) <-
-        MessageBuilder.buildOnboardingMessage merchantOperatingCityId $
+        MessageBuilder.buildOnboardingMessage merchantOperatingCityId fleetOwner.language $
           MessageBuilder.BuildOnboardingMessageReq {}
       Sms.sendSMS merchant.id merchantOperatingCityId (Sms.SendSMSReq message phoneNumber (fromMaybe sender mbSender) templateId messageType) >>= Sms.checkSmsResult
 
@@ -472,6 +472,8 @@ fleetOwnerLogin merchantShortId opCity _mbRequestorId enabled mbDashboardPersonI
   let merchantOpCityId = merchantOpCity.id
   mobileNumberHash <- getDbHash mobileNumber
   mbPerson <- QP.findByMobileNumberAndMerchantAndRoles req.mobileCountryCode mobileNumberHash merchant.id [DP.FLEET_OWNER, DP.FLEET_BUSINESS, DP.OPERATOR]
+  when (isNothing (mbPerson >>= (.useFakeOtp))) $
+    validateSmsOtpCountryCode transporterConfig.smsOtpAllowedCountryCodes countryCode
   fleetOwnerPerson <- case mbPerson of
     Just existingPerson -> pure existingPerson
     Nothing -> do
@@ -489,7 +491,7 @@ fleetOwnerLogin merchantShortId opCity _mbRequestorId enabled mbDashboardPersonI
     withLogTag ("mobileNumber" <> req.mobileNumber) $
       do
         (mbSender, message, templateId, messageType) <-
-          MessageBuilder.buildSendOTPMessage merchantOpCityId $
+          MessageBuilder.buildSendOTPMessage merchantOpCityId fleetOwnerPerson.language $
             MessageBuilder.BuildSendOTPMessageReq
               { otp = otpCode,
                 hash = otpHash
@@ -497,11 +499,7 @@ fleetOwnerLogin merchantShortId opCity _mbRequestorId enabled mbDashboardPersonI
         let sender = fromMaybe smsCfg.sender mbSender
         Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq message phoneNumber sender templateId messageType)
           >>= Sms.checkSmsResult
-  let key = makeMobileNumberOtpKey mobileNumber
-  expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-  void $ Redis.setExp key otp expTime
-  -- A freshly issued OTP gets a fresh attempt budget.
-  Redis.del $ DRegistration.otpAttemptsKey key
+  DRegistration.storeFleetOwnerOtp fleetOwnerOtpKeysV2 countryCode mobileNumber otp
   pure $ Common.FleetOwnerLoginResV2 {personId = cast @DP.Person @Common.Person personId}
 
 buildFleetOwnerAuthReq ::
@@ -565,11 +563,20 @@ fleetOwnerVerify ::
   Common.FleetOwnerVerifyReqV2 ->
   Flow APISuccess
 fleetOwnerVerify merchantShortId opCity req = do
-  let h = DRegistration.FleetOwnerVerifyHandle {mkMobileNumberOtpKey = makeMobileNumberOtpKey}
-  DRegistration.fleetOwnerVerifyHandler h $ mkFleetOwnerVerifyReq merchantShortId opCity req
+  DRegistration.fleetOwnerVerifyHandler fleetOwnerOtpKeysV2 $ mkFleetOwnerVerifyReq merchantShortId opCity req
 
-makeMobileNumberOtpKey :: Text -> Text
-makeMobileNumberOtpKey mobileNumber = "MobileNumberOtp:V2:mobileNumber-" <> mobileNumber
+fleetOwnerOtpKeysV2 :: DRegistration.FleetOwnerOtpKeys
+fleetOwnerOtpKeysV2 =
+  DRegistration.FleetOwnerOtpKeys
+    { DRegistration.mkMobileNumberOtpKey = makeMobileNumberOtpKey,
+      DRegistration.mkLegacyMobileNumberOtpKey = makeLegacyMobileNumberOtpKey
+    }
+
+makeMobileNumberOtpKey :: Text -> Text -> Text
+makeMobileNumberOtpKey countryCode mobileNumber = "MobileNumberOtp:V2:mobileNumber-" <> DRegistration.normalizeCountryCode countryCode <> "-" <> mobileNumber
+
+makeLegacyMobileNumberOtpKey :: Text -> Text
+makeLegacyMobileNumberOtpKey mobileNumber = "MobileNumberOtp:V2:mobileNumber-" <> mobileNumber
 
 makeMobileNumberHitsCountKey :: Text -> Text
 makeMobileNumberHitsCountKey mobileNumber = "MobileNumberOtp:V2:mobileNumberHits-" <> mobileNumber <> ":hitsCount"

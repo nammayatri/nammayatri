@@ -20,6 +20,15 @@ extra-source-files:
     test/resources/golden/cancel-after-register.json
     test/resources/golden/cancel-mid-search.json
     test/resources/golden/driver-not-found.json
+    test/resources/golden/fav-add-from-list.json
+    test/resources/golden/fav-hi-then-quick-ride.json
+    test/resources/golden/fav-name-with-status-word.json
+    test/resources/golden/fav-nudge-no-favourites.json
+    test/resources/golden/fav-pick-drop.json
+    test/resources/golden/fav-pick-pickup.json
+    test/resources/golden/fav-replace.json
+    test/resources/golden/fav-save-from-confirm.json
+    test/resources/golden/fav-share-new-location.json
     test/resources/golden/flexi-happy-path.json
     test/resources/golden/help-support-more.json
     test/resources/golden/language-switch.json
@@ -49,6 +58,7 @@ library
       WhatsappBot.Engine
       WhatsappBot.Env
       WhatsappBot.Flow.Booking
+      WhatsappBot.Flow.Favourites
       WhatsappBot.Handles
       WhatsappBot.I18n
       WhatsappBot.I18n.Build
@@ -100,7 +110,7 @@ library
       TypeSynonymInstances
       UndecidableInstances
       OverloadedRecordDot
-  ghc-options: -Wall -Wcompat -Werror -Widentities -Wunused-imports -Wwarn=ambiguous-fields -fwrite-ide-info -hiedir=.hie -Wincomplete-uni-patterns
+  ghc-options: -Wall -Wcompat -Werror -Widentities -Wunused-imports -fwrite-ide-info -hiedir=.hie -Wincomplete-uni-patterns
   build-depends:
       aeson
     , base >=4.7 && <5
@@ -114,7 +124,7 @@ library
     , unordered-containers
   default-language: Haskell2010
   if flag(Local)
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
   else
     ghc-options: -O2 -j4
 
@@ -164,7 +174,7 @@ test-suite whatsapp-bot-tests
       TypeSynonymInstances
       UndecidableInstances
       OverloadedRecordDot
-  ghc-options: -Wall -Wcompat -Werror -Widentities -Wunused-imports -Wwarn=ambiguous-fields -fwrite-ide-info -hiedir=.hie -threaded -rtsopts "-with-rtsopts=-N" -Wincomplete-uni-patterns
+  ghc-options: -Wall -Wcompat -Werror -Widentities -Wunused-imports -fwrite-ide-info -hiedir=.hie -threaded -rtsopts "-with-rtsopts=-N" -Wincomplete-uni-patterns
   build-depends:
       aeson
     , base >=4.7 && <5
@@ -182,6 +192,6 @@ test-suite whatsapp-bot-tests
     , whatsapp-bot
   default-language: Haskell2010
   if flag(Local)
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O0 -j4
   else
     ghc-options: -O2 -j4

@@ -24,7 +24,9 @@ import qualified Domain.Types.FRFSQuoteCategory as Fields
 import Domain.Types.FRFSQuoteCategoryType
 import Domain.Types.FRFSRouteDetails
 import qualified Domain.Types.FRFSSearch as Fields
+import qualified Domain.Types.FRFSTicket as DFRFSTicket
 import qualified Domain.Types.FRFSTicketBooking as DFRFSBooking
+import qualified Domain.Types.FRFSTicketBookingPayment as DFRFSTicketBookingPayment
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSBooking
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
@@ -49,6 +51,8 @@ import Kernel.External.Maps.Google.MapsClient.Types as Maps
 import Kernel.External.Maps.Types
 import qualified Kernel.External.MultiModal.Interface as KMultiModal
 import Kernel.External.MultiModal.Interface.Types as MultiModalTypes
+import qualified Kernel.External.MultiModal.Interface.Types as MultiModalLeg (MultiModalLeg (..))
+import qualified Kernel.External.MultiModal.Interface.Types as MultiModalRoute (MultiModalRoute (..))
 import Kernel.External.Types (ServiceFlow)
 import qualified Kernel.Prelude as KP
 import Kernel.Storage.Clickhouse.Config
@@ -85,6 +89,9 @@ import qualified Lib.JourneyModule.State.Utils as JMStateUtils
 import qualified Lib.JourneyModule.Types as JL
 import Lib.JourneyModule.Utils
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
+import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
+import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
+import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import Lib.Queries.SpecialLocation as QSpecialLocation
 import qualified Lib.Types.GateInfoExtra as GD
 import qualified SharedLogic.FRFSPassConfirm as FRFSPassConfirm
@@ -93,7 +100,6 @@ import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import SharedLogic.Offer as SOffer
 import SharedLogic.Search
-import qualified SharedLogic.SharedCab as SharedCab
 import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as QMerchOpCity
 import qualified Storage.CachedQueries.Merchant.MultiModalBus as CQMMB
@@ -104,7 +110,9 @@ import qualified Storage.Queries.BookingUpdateRequest as QBUR
 import qualified Storage.Queries.FRFSQuote as QFRFSQuote
 import qualified Storage.Queries.FRFSQuoteCategory as QFRFSQuoteCategory
 import qualified Storage.Queries.FRFSSearch as QFRFSSearch
+import qualified Storage.Queries.FRFSTicket as QFRFSTicket
 import qualified Storage.Queries.FRFSTicketBooking as QTBooking
+import qualified Storage.Queries.FRFSTicketBookingPayment as QFRFSTicketBookingPayment
 import qualified Storage.Queries.Journey as QJourney
 import qualified Storage.Queries.JourneyExtra as QJourneyExtra
 import qualified Storage.Queries.JourneyLeg as QJourneyLeg
@@ -119,10 +127,9 @@ import qualified Tools.MultiModal as TMultiModal
 filterTransitRoutes :: (CoreMetrics m, MonadFlow m, MonadReader r m, CacheFlow m r, EsqDBFlow m r, Hedis.HedisLTSFlowEnv r, HasShortDurationRetryCfg r c) => Domain.Types.RiderConfig.RiderConfig -> [MultiModalRoute] -> m [MultiModalRoute]
 filterTransitRoutes riderConfig = filterM keepRoute
   where
-    keepRoute route =
-      SharedCab.filterCabLegs riderConfig.merchantOperatingCityId (filter (\leg -> leg.mode == MultiModalTypes.Bus) route.legs) >>= \case
-        Just busLegs | riderConfig.enableBusFiltering == Just True -> filterBusRoutes busLegs
-        mbBusLegs -> return (isJust mbBusLegs)
+    keepRoute route
+      | riderConfig.enableBusFiltering == Just True = filterBusRoutes (filter (\leg -> leg.mode == MultiModalTypes.Bus) route.legs)
+      | otherwise = return True
 
     filterBusRoutes :: (CoreMetrics m, MonadFlow m, MonadReader r m, CacheFlow m r, EsqDBFlow m r, Hedis.HedisLTSFlowEnv r, HasShortDurationRetryCfg r c) => [MultiModalLeg] -> m Bool
     filterBusRoutes busLegs = do
@@ -508,13 +515,13 @@ getMultiModalTransitOptions userPreferences merchantId merchantOperatingCityId r
     -- Process a route to convert walk legs that exceed maximum distance to taxi
     processRoute :: Meters -> MultiModalRoute -> MultiModalRoute
     processRoute maxWalkDistance route =
-      route {legs = map (processLeg maxWalkDistance) route.legs}
+      route {MultiModalRoute.legs = map (processLeg maxWalkDistance) route.legs}
 
     -- Process a leg to check if walk mode needs to be converted to taxi
     processLeg :: Meters -> MultiModalLeg -> MultiModalLeg
     processLeg maxWalkDistance leg =
       if leg.mode == MultiModalTypes.Walk && distanceToMeters leg.distance > maxWalkDistance
-        then leg {mode = MultiModalTypes.Unspecified} -- Use Unspecified to represent Taxi (similar to init function)
+        then leg {MultiModalLeg.mode = MultiModalTypes.Unspecified} -- Use Unspecified to represent Taxi (similar to init function)
         else leg
 
     extractOptionFromRoute :: MultiModalRoute -> APITypes.MultimodalTransitOptionData
@@ -1101,7 +1108,7 @@ softCancelLeg ::
   Maybe (Id DEstimate.Estimate) ->
   m ()
 softCancelLeg journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId = do
-  cancelLegUtil Nothing journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.SOFT_CANCEL
+  cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.SOFT_CANCEL
 
 cancelLeg ::
   ( CacheFlow m r,
@@ -1118,23 +1125,7 @@ cancelLeg ::
   Maybe (Id DEstimate.Estimate) ->
   m ()
 cancelLeg journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId = do
-  cancelLegUtil Nothing journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.CONFIRM_CANCEL
-
--- | A shared-cab leg's cancel (soft or confirm) with the refund its policy guard decided.
-cancelLegWithRefund ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    EsqDBReplicaFlow m r,
-    EncFlow m r,
-    Monad m,
-    m ~ Kernel.Types.Flow.FlowR AppEnv
-  ) =>
-  Maybe SharedCab.Refund ->
-  Spec.CancellationType ->
-  DJourneyLeg.JourneyLeg ->
-  m ()
-cancelLegWithRefund mbRefund cancellationType journeyLeg =
-  cancelLegUtil mbRefund journeyLeg (SCR.CancellationReasonCode "") False Nothing cancellationType
+  cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.CONFIRM_CANCEL
 
 cancelLegUtil ::
   ( CacheFlow m r,
@@ -1145,14 +1136,13 @@ cancelLegUtil ::
     m ~ Kernel.Types.Flow.FlowR AppEnv,
     r ~ AppEnv
   ) =>
-  Maybe SharedCab.Refund ->
   DJourneyLeg.JourneyLeg ->
   SCR.CancellationReasonCode ->
   Bool ->
   Maybe (Id DEstimate.Estimate) ->
   Spec.CancellationType ->
   m ()
-cancelLegUtil mbRefund journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId cancellationType = do
+cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId cancellationType = do
   whenJust journeyLeg.legSearchId $ \searchId -> do
     case journeyLeg.mode of
       DTrip.Taxi ->
@@ -1189,7 +1179,7 @@ cancelLegUtil mbRefund journeyLeg cancellationReasonCode shouldUpdateJourneyStat
                 cancellationType
               }
       DTrip.Bus -> cancelBus searchId
-      DTrip.SharedCab -> CFRFS.cancelWithRefund mbRefund (Id searchId) cancellationType
+      DTrip.SharedCab -> CFRFS.cancel (Id searchId) cancellationType
   when shouldUpdateJourneyStatus $ do
     journey <- getJourney journeyLeg.journeyId
     updatedLegStatus <- getAllLegsStatus journey Nothing
@@ -1711,8 +1701,7 @@ generateJourneyStatusResponse journey legs = do
               userPosition = legData.userPosition,
               vehiclePositions = legData.vehiclePositions,
               mode = legData.mode,
-              fleetNo = legData.fleetNo,
-              sharedCab = legData.sharedCab
+              fleetNo = legData.fleetNo
             }
 
 markLegStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe JL.JourneyLegStatus -> Maybe JMState.TrackingStatus -> DJourneyLeg.JourneyLeg -> Maybe Int -> UTCTime -> m ()
@@ -1840,3 +1829,87 @@ getLegTierOptions ::
   Bool ->
   m [DRouteDetails.AvailableRoutesByTier]
 getLegTierOptions journeyLeg enableSuburbanRoundTrip = getLegTierOptionsUtil journeyLeg enableSuburbanRoundTrip
+
+buildPastTicketSummary :: DJourney.Journey -> Flow (Maybe APITypes.PastTicketSummary)
+buildPastTicketSummary journey = do
+  journeyLegs <- sortOn (.sequenceNumber) <$> QJourneyLeg.getJourneyLegs journey.id
+  legs <- forM journeyLegs $ \journeyLeg -> do
+    mbBooking <-
+      if DTrip.isFrfsTransitMode journeyLeg.mode
+        then maybe (pure Nothing) (QTBooking.findBySearchId . Id) journeyLeg.legSearchId
+        else pure Nothing
+    validities <- maybe (pure []) (\booking -> map (.validTill) <$> QFRFSTicket.findAllByTicketBookingId booking.id) mbBooking
+    pure (journeyLeg, mbBooking, validities)
+  let bookings = [booking | (_, Just booking, _) <- legs]
+      transitStops = mapMaybe (\(journeyLeg, mbBooking, _) -> legStops journeyLeg mbBooking) legs
+      fares = map bookingFare bookings
+  bookingPayments <- concat <$> mapM (QFRFSTicketBookingPayment.findAllTBPByBookingId . (.id)) bookings
+  paymentOrders <- mapMaybeM QPaymentOrder.findById (ordNub $ map (.paymentOrderId) bookingPayments)
+  refunds <- concat <$> mapM (HQRefunds.findAllByOrderId . (.shortId)) paymentOrders
+  pure $
+    if null legs
+      then Nothing
+      else
+        Just
+          APITypes.PastTicketSummary
+            { journeyId = journey.id,
+              journeyStatus = journey.status,
+              startTime = (KP.listToMaybe bookings >>= (.startTime)) <|> journey.startTime,
+              createdAt = journey.createdAt,
+              isSingleMode = journey.isSingleMode,
+              validUntil = KP.maximumMay (concat [validities | (_, _, validities) <- legs]),
+              paymentOrderShortId = journey.paymentOrderShortId,
+              fromStopName = KP.listToMaybe transitStops >>= fst,
+              toStopName = KP.lastMay transitStops >>= snd,
+              farePaid = case fares of
+                [] -> Nothing
+                (_, currency) : _ -> Just PriceAPIEntity {amount = sum (map fst fares), currency},
+              passApplied = any (\booking -> booking.overrideType == Just DFRFSBooking.PassOverride) bookings,
+              legs = map (\(journeyLeg, mbBooking, _) -> legSummary journeyLeg mbBooking) legs,
+              refunds = map refundInfo refunds
+            }
+  where
+    refundInfo refund = JL.LegRefundInfo {id = refund.id, amount = refund.refundAmount, status = refund.status, arn = refund.arn, completedAt = refund.completedAt, updatedAt = refund.updatedAt, createdAt = refund.createdAt}
+
+    bookingFare booking = case (booking.overrideType, booking.overriddenAmount) of
+      (Just DFRFSBooking.PassOverride, Just overridden) -> (overridden, booking.totalPrice.currency)
+      _ -> (booking.totalPrice.amount, booking.totalPrice.currency)
+
+    fromName route mbBooking = route.fromStopName <|> (mbBooking >>= (.fromStationName))
+    toName route mbBooking = route.toStopName <|> (mbBooking >>= (.toStationName))
+
+    legStops journeyLeg mbBooking
+      | DTrip.isFrfsTransitMode journeyLeg.mode = (\firstRoute lastRoute -> (fromName firstRoute mbBooking, toName lastRoute mbBooking)) <$> KP.listToMaybe journeyLeg.routeDetails <*> KP.lastMay journeyLeg.routeDetails
+      | otherwise = Nothing
+
+    serviceTierType mbBooking = do
+      booking <- mbBooking
+      routeStations <- decodeFromText =<< booking.routeStationsJson :: Maybe [APITypes.FRFSRouteStationsAPI]
+      (._type) <$> KP.listToMaybe (mapMaybe (.vehicleServiceTier) routeStations)
+
+    legSummary journeyLeg mbBooking =
+      let order = journeyLeg.sequenceNumber
+          firstRoute = KP.listToMaybe journeyLeg.routeDetails
+       in case journeyLeg.mode of
+            DTrip.Metro ->
+              APITypes.MetroLeg
+                APITypes.MetroTicketLegSummary
+                  { order,
+                    routes = map (\route -> APITypes.MetroTicketRouteSummary {lineColor = route.routeColorName, lineColorCode = route.routeColorCode}) journeyLeg.routeDetails
+                  }
+            DTrip.Subway ->
+              APITypes.SubwayLeg
+                APITypes.SubwayTicketLegSummary
+                  { order,
+                    trainNumber = (firstRoute >>= (.routeShortName)) <|> (mbBooking >>= (.routeName)),
+                    serviceTierType = serviceTierType mbBooking
+                  }
+            DTrip.Walk -> APITypes.WalkLeg APITypes.WalkTicketLegSummary {order}
+            DTrip.Taxi -> APITypes.TaxiLeg APITypes.TaxiTicketLegSummary {order}
+            _ ->
+              APITypes.BusLeg
+                APITypes.BusTicketLegSummary
+                  { order,
+                    routeName = (firstRoute >>= (.routeShortName)) <|> (mbBooking >>= (.routeName)),
+                    serviceTierType = serviceTierType mbBooking
+                  }

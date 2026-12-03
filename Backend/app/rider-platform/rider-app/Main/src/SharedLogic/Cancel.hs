@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module SharedLogic.Cancel where
 
 import qualified Beckn.ACL.Cancel as CACL

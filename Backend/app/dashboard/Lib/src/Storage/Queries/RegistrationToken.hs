@@ -19,6 +19,7 @@ import Domain.Types.Person
 import Domain.Types.RegistrationToken
 import Kernel.Beam.Functions
 import Kernel.Prelude
+import Kernel.Types.Beckn.City (City (..))
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Sequelize as Se
@@ -42,6 +43,9 @@ findAllByPersonId personId =
 deleteAllByPersonId :: BeamFlow m r => Id Person -> m ()
 deleteAllByPersonId personId = deleteWithKV [Se.Is BeamRT.personId $ Se.Eq $ getId personId]
 
+deleteByToken :: BeamFlow m r => RegToken -> m ()
+deleteByToken token = deleteWithKV [Se.Is BeamRT.token $ Se.Eq token]
+
 updateEnabledStatusByPersonId :: BeamFlow m r => Id Person -> Bool -> m ()
 updateEnabledStatusByPersonId personId enabled =
   updateWithKV
@@ -53,6 +57,8 @@ deleteById registrationTokenId = deleteWithKV [Se.Is BeamRT.id $ Se.Eq $ getId r
 
 instance FromTType' BeamRT.RegistrationToken RegistrationToken where
   fromTType' BeamRT.RegistrationTokenT {..} = do
+    -- Legacy merchantId / operatingCity columns are intentionally ignored: the
+    -- token is identity-only and no longer carries scope.
     return $
       Just
         RegistrationToken
@@ -65,6 +71,15 @@ instance ToTType' BeamRT.RegistrationToken RegistrationToken where
   toTType' RegistrationToken {..} =
     BeamRT.RegistrationTokenT
       { id = getId id,
+        token = token,
         personId = getId personId,
-        ..
+        createdAt = createdAt,
+        enabled = enabled,
+        -- Backward-compat sentinels so pre-refactor pods can still deserialize
+        -- these columns (they expect NOT NULL) while both binaries coexist
+        -- during a rolling deploy. Always @Just@ -- never Nothing/NULL -- or the
+        -- old pods crash on read. Empty merchant id + "AnyCity" round-trip on
+        -- both the KV (JSON) and Postgres (read) paths of the old code.
+        merchantId = Just "",
+        operatingCity = Just (City "AnyCity")
       }

@@ -1,5 +1,3 @@
-{-# LANGUAGE TemplateHaskell #-}
-
 module Domain.Types.InitiatedBy (InitiatedBy (..)) where
 
 import Data.Aeson

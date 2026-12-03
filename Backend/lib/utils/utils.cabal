@@ -28,12 +28,6 @@ library
   exposed-modules:
       Tools.DynamicLogic
       Tools.SharedRedisKeys
-      Utils.Common.Cac.ContextConstants
-      Utils.Common.Cac.KeyNameConstants
-      Utils.Common.Cac.PrefixConstants
-      Utils.Common.Cac.UtilsConstants
-      Utils.Common.Cac.UtilsTH
-      Utils.Common.CacUtils
       Utils.Common.CrossCloudProxy
       Utils.Common.Events
       Utils.Common.JWT.Config
@@ -109,7 +103,6 @@ library
     , extra
     , generic-lens
     , geohash ==1.0.1
-    , haskell-cac
     , hedis
     , hspec
     , http-client
@@ -157,9 +150,9 @@ library
     , yudhishthira
   default-language: Haskell2010
   if flag(Local)
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
   else
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O2 -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O2 -j4
 
 test-suite utils-rate-limit-test
   type: exitcode-stdio-1.0
@@ -204,7 +197,7 @@ test-suite utils-rate-limit-test
       PackageImports
       TemplateHaskell
       OverloadedRecordDot
-  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -threaded -Wno-ambiguous-fields
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -threaded
   build-depends:
       JuicyPixels
     , JuicyPixels-extra

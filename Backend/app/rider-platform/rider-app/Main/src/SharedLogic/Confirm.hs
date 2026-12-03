@@ -17,6 +17,7 @@ module SharedLogic.Confirm where
 import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import qualified BecknV2.OnDemand.Utils.Common as BecknUtils
+import Control.Applicative ((<|>))
 import Control.Monad.Extra (anyM, maybeM)
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Map as M
@@ -76,6 +77,7 @@ import SharedLogic.JobScheduler
 import SharedLogic.MerchantPaymentMethod
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.Settlement as Settlement
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Exophone as CQExophone
@@ -226,9 +228,20 @@ confirm DConfirmReq {..} = do
     when (isNothing paymentMethodId) $ throwError PaymentMethodRequired
     whenJust paymentMethodId $ \pmId ->
       SPayment.updateDefaultPersonPaymentMethodId person pmId -- Make payment method as default payment method for customer
+      -- Rescheduling (static quotes only): this confirm is the rider's accept, so it gets the
+      -- authoritative check. The new booking replaces the old one the way a better-driver swap does
+      -- (past the active-booking check, recorded in supersededByBookingId); the old booking stays live
+      -- until on_confirm retires it.
+  mbRescheduleSource <- case searchRequest.rescheduledFromBookingId of
+    Nothing -> pure Nothing
+    Just oldBookingId -> Just <$> (SReschedule.findActiveRescheduleSource searchRequest >>= fromMaybeM (RescheduleBookingNotActive $ "booking " <> oldBookingId <> " is no longer live"))
+  whenJust mbRescheduleSource $ \oldBooking -> do
+    SReschedule.validateRescheduleAccept personId merchant searchRequest oldBooking quote.providerId quote.vehicleServiceTierType quote.tripCategory
+    SReschedule.acquireRescheduleLock searchRequest oldBooking
+  let mbReplacedBooking = mbBetterDriverSwapDetails <|> ((\oldBooking -> BetterDriverSwapDetails {oldBookingId = oldBooking.id}) <$> mbRescheduleSource)
   activeBooking <- QRideB.findLatestSelfAndPartyBookingByRiderId personId --This query also checks for booking parties
   case activeBooking of
-    Just booking | isNothing mbBetterDriverSwapDetails && not (isMeterRide quote.quoteDetails) -> DQuote.processActiveBooking booking searchRequest.isDashboardRequest OnConfirm
+    Just booking | isNothing mbReplacedBooking && not (isMeterRide quote.quoteDetails) -> DQuote.processActiveBooking booking searchRequest.isDashboardRequest OnConfirm
     _ -> pure ()
 
   existingBookingForQuote <- QRideB.findByQuoteId (Just quote.id)
@@ -253,12 +266,13 @@ confirm DConfirmReq {..} = do
             DSReq.numberOfCheckInBags = maybe searchRequest.numberOfCheckInBags Just numberOfCheckInBags,
             DSReq.numberOfCabinBags = maybe searchRequest.numberOfCabinBags Just numberOfCabinBags
           }
-  (booking0, bookingParties) <- buildBooking merchant personId searchRequestWithLuggage bppQuoteId quote fromLocation mbToLocation exophone now Nothing paymentMethodId paymentInstrument isScheduled searchRequest.disabilityTag searchRequest.configInExperimentVersions person.paymentMode dashboardAgentId requiresPaymentBeforeConfirm driverPreference mbOneShotDetails supportsBookingDeposit
+  (builtBooking, bookingParties) <- buildBooking merchant personId searchRequestWithLuggage bppQuoteId quote fromLocation mbToLocation exophone now Nothing paymentMethodId paymentInstrument isScheduled searchRequest.disabilityTag searchRequest.configInExperimentVersions person.paymentMode dashboardAgentId requiresPaymentBeforeConfirm driverPreference mbOneShotDetails supportsBookingDeposit
+  let booking0 = maybe builtBooking (`SReschedule.forReplacementOf` builtBooking) mbRescheduleSource
   mbBookingOfferEntity <-
     case booking0.selectedOfferId of
       Just offerId -> do
         fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback quote.id.getId DFareBreakup.QUOTE (pure [])
-        let (fareCtx, offerBaseAmount) = SOffer.offerFareCtx booking0.estimatedTotalFare.amount fareBreakups
+        let (fareCtx, offerBaseAmount) = SOffer.offerFareCtx booking0.fareSettlementType booking0.estimatedTotalFare.amount fareBreakups
             offerBasePrice = mkPrice (Just booking0.estimatedTotalFare.currency) offerBaseAmount
         mbOfferDetails <- SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId person.id merchantOperatingCityId DOrder.RideHailing (show quote.vehicleServiceTierType) offerBasePrice offerId fareCtx Nothing (Just booking0) (Just searchRequest)
         case mbOfferDetails of
@@ -303,10 +317,12 @@ confirm DConfirmReq {..} = do
   checkIfActiveRidePresentForParties bookingParties
   void $ QRideB.createBooking booking0
   void $ QBPL.createMany bookingParties
-  whenJust mbBetterDriverSwapDetails $ \swapDetails ->
+  whenJust mbReplacedBooking $ \swapDetails ->
     QRideB.updateSupersededByBookingId swapDetails.oldBookingId (Just booking0.id)
   needsFeePayment <- case booking0.bookingDepositAmount of
     Nothing -> pure False
+    -- Reschedule: the old booking's deposit is moved onto this booking on on_confirm.
+    Just _ | isJust mbRescheduleSource -> pure False
     Just fee -> do
       res <- withTryCatch "confirm:reserveBookingDeposit" $ BookingDeposit.reserveBookingDeposit booking0 fee
       case res of
@@ -633,6 +649,7 @@ buildBooking merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exo
           supplierTaxNo = Nothing,
           issuedByGstin = Nothing,
           issuedByTaxNo = Nothing,
+          issuedByLogoUrl = Nothing,
           supplierId = Nothing,
           -- Both are filled in later, once a driver is assigned (eligibility roll / swap link).
           eligibleForBetterDriverSearch = Nothing,

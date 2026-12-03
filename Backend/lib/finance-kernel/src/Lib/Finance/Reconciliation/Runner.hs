@@ -12,7 +12,6 @@
   keeps the framework in finance-kernel where both apps can consume it,
   without dragging AllocatorJobType or other app-specific typeclasses in.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module Lib.Finance.Reconciliation.Runner
   ( -- * Run one chunk
@@ -28,13 +27,17 @@ module Lib.Finance.Reconciliation.Runner
     chunkIsSafe,
     latestClosedChunkEnd,
     retryPadSeconds,
+
+    -- * Totals over entries
+    EntryTotals (..),
+    entryTotals,
   )
 where
 
 import qualified Data.HashMap.Strict as HM
 import qualified Data.HashSet as HS
 import Data.List (partition)
-import Data.Time (addUTCTime, diffUTCTime)
+import Data.Time (TimeZone (..), addUTCTime, diffUTCTime, localDay, utcToLocalTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
@@ -60,6 +63,8 @@ data RunOutcome
   | -- | The chunk has not yet cleared its recipe's settlement buffer.
     --   Re-run at the given wall-clock time (@chunk.to + buffer + pad@).
     AwaitingSafeWindow UTCTime
+  | -- | Another run of this 'PerSourcePerDay' recipe holds its lock; retry at the given time.
+    Busy UTCTime
   deriving (Show)
 
 -- ─── Chunk planning ────────────────────────────────────────────────────────
@@ -132,39 +137,50 @@ runNextChunk recipe input = do
           <> show nextCheck
       pure $ AwaitingSafeWindow nextCheck
     else do
-      -- Redis lock per (spec, merchant, city, chunk) prevents two
-      -- concurrent runs from double-writing a summary row for the same
-      -- window. TTL is generous enough that any single legitimate chunk
+      -- Redis lock per (spec, merchant, city, chunk), or per (spec, merchant,
+      -- city) for 'PerSourcePerDay', prevents two concurrent runs from
+      -- double-writing the same entries. TTL is generous enough that any single legitimate chunk
       -- finishes well inside it; a dead lock expires and the next
       -- attempt takes it.
-      let lockKey = chunkLockKey recipe.spec input.scope chunk
-          lockTtlSeconds = 1800 :: Int
+      let lockKey = runLockKey recipe.spec input.scope chunk
+          -- A per-day run checks every live source, so its lock must outlast a slow full pass.
+          lockTtlSeconds = case recipe.entryKeying of
+            PerSource -> 1800 :: Int
+            PerSourcePerDay -> 4 * 3600
       lockResult <-
         Hedis.whenWithLockRedisAndReturnValue lockKey lockTtlSeconds $
           processChunkByRange recipe input.scope chunk
       case lockResult of
-        Left () -> do
-          -- Lock held by another runner. The scheduler will drive the next
-          -- chunk on its next fire; treat this one as done for the job.
-          logWarning $
-            "Recon " <> specKey recipe.spec
-              <> ": chunk "
-              <> show chunk
-              <> " locked; skipping."
-          pure Finished
+        Left () -> case recipe.entryKeying of
+          PerSource -> do
+            -- Lock held by another runner. The scheduler will drive the next
+            -- chunk on its next fire; treat this one as done for the job.
+            logWarning $
+              "Recon " <> specKey recipe.spec
+                <> ": chunk "
+                <> show chunk
+                <> " locked; skipping."
+            pure Finished
+          PerSourcePerDay -> do
+            logWarning $
+              "Recon " <> specKey recipe.spec
+                <> ": another run holds the lock; retrying chunk "
+                <> show chunk
+                <> " shortly."
+            pure $ Busy (addUTCTime 120 now)
         Right () -> pure Finished
   where
-    chunkLockKey spec scope chunk =
+    -- Every chunk of a per-day recipe writes the same keys, so its runs take turns per city.
+    runLockKey spec scope chunk =
       "ReconChunkLock:"
         <> specKey spec
         <> "|"
         <> scope.merchantId
         <> "|"
         <> scope.merchantOperatingCityId
-        <> "|"
-        <> show chunk.from
-        <> "|"
-        <> show chunk.to
+        <> case recipe.entryKeying of
+          PerSource -> "|" <> show chunk.from <> "|" <> show chunk.to
+          PerSourcePerDay -> ""
 
 -- ─── Source-scoped reconciliation (event-driven) ──────────────────────────
 
@@ -260,18 +276,14 @@ processChunkCore recipe scope chunk sources orphanTargets = do
   let sourceEntries = case recipe.grouping of
         Individual -> buildIndividualEntries recipe sourceRecordCtx sources targetIx
         GroupByTargetKey -> buildGroupedEntries recipe sourceRecordCtx sources targetIx
-      sourceRecordCtx = EntryCtx recipe.spec scope summaryId chunk now
+      sourceRecordCtx = EntryCtx recipe.spec scope summaryId chunk now recipe.entryKeying
       orphanEntries = map (mkOrphanEntry recipe sourceRecordCtx) orphanTargets
 
   let entries = sourceEntries <> orphanEntries
       summary = buildSummary recipe.spec scope summaryId chunk entries now
-  -- Order matters: upsert entries first (idempotent by natural key), then
-  -- write the summary. A crash between the two is recoverable — the next
-  -- run's upsert is a no-op and the summary write proceeds. The reverse
-  -- order would leave a summary claiming N entries with zero rows behind
-  -- it after a crash.
-  QReconEntryExtra.upsertReconEntries entries
+  -- Summary first: upserted entries keep their first summaryId, so it must already exist.
   QReconSummary.create summary
+  QReconEntryExtra.upsertReconEntries entries
 
   -- Post-persist: sync each source-driven entry's status back to the source
   -- entity's own reconciliationStatus JSON map. Entries are matched to their
@@ -300,8 +312,16 @@ data EntryCtx = EntryCtx
     ctxScope :: MerchantScope,
     ctxSummaryId :: KTI.Id DRS.ReconciliationSummary,
     ctxChunk :: DateRange,
-    ctxNow :: UTCTime
+    ctxNow :: UTCTime,
+    ctxEntryKeying :: EntryKeying
   }
+
+-- | Natural key of a source-derived entry: the source pk, plus the chunk's
+--   IST day for 'PerSourcePerDay' recipes.
+sourceEntryKey :: EntryCtx -> SourceRecord -> Text
+sourceEntryKey ctx s = case ctx.ctxEntryKeying of
+  PerSource -> s.srcId
+  PerSourcePerDay -> s.srcId <> ":" <> show (localDay (utcToLocalTime (TimeZone 330 False "IST") ctx.ctxChunk.from))
 
 buildIndividualEntries ::
   Recipe m ->
@@ -403,7 +423,7 @@ mkEntry ctx s tgts groupKey groupSrcTotal groupTgtAmount result =
           timestamp = ctx.ctxNow,
           createdAt = ctx.ctxNow,
           updatedAt = ctx.ctxNow,
-          entryKey = s.srcId, -- source-derived: natural key is the source pk
+          entryKey = sourceEntryKey ctx s,
           firstSeenAt = ctx.ctxNow, -- overwritten by upsert on conflict
           sourceLifecycle = s.srcLifecycle,
           resolvedAt = Nothing, -- computed on the upsert boundary
@@ -487,25 +507,7 @@ buildSummary ::
   UTCTime ->
   DRS.ReconciliationSummary
 buildSummary spec scope summaryId chunk entries now =
-  let total = length entries
-      matched = length [e | e <- entries, e.reconStatus == MATCHED]
-      -- AWAITING_SETTLEMENT is neither matched nor a discrepancy — it's
-      -- a "come back later" verdict. It drops out of both the break count
-      -- and the match-rate denominator so short-lived in-flight rows don't
-      -- deflate the ratio the ops dashboard shows.
-      awaiting = length [e | e <- entries, e.reconStatus == AWAITING_SETTLEMENT]
-      terminal = total - awaiting
-      discrep = terminal - matched
-      sourceTotal = sum (map (.expectedAmount) entries)
-      targetTotal = sum (map (.actualAmount) entries)
-      variance = sourceTotal - targetTotal
-      -- Dispute amount excludes in-flight entries: their variance is
-      -- expected to resolve on the sweep, not to represent a real gap.
-      disputeTotal = sum [abs e.variance | e <- entries, e.reconStatus /= AWAITING_SETTLEMENT]
-      matchRate =
-        if terminal > 0
-          then show ((fromIntegral matched * 100 / fromIntegral terminal) :: Double) <> "%"
-          else "0%"
+  let totals = entryTotals entries
    in DRS.ReconciliationSummary
         { id = summaryId,
           domain = spec.domain,
@@ -514,16 +516,62 @@ buildSummary spec scope summaryId chunk entries now =
           reconciliationDate = chunk.from,
           merchantId = scope.merchantId,
           merchantOperatingCityId = scope.merchantOperatingCityId,
-          totalRecords = total,
-          matchedRecords = matched,
-          totalDiscrepancies = discrep,
-          sourceTotal = sourceTotal,
-          targetTotal = targetTotal,
-          varianceAmount = variance,
-          disputeAmountTotal = disputeTotal,
-          matchRate = matchRate,
+          totalRecords = totals.totalRecords,
+          matchedRecords = totals.matchedRecords,
+          totalDiscrepancies = totals.totalDiscrepancies,
+          sourceTotal = totals.sourceTotal,
+          targetTotal = totals.targetTotal,
+          varianceAmount = totals.varianceAmount,
+          disputeAmountTotal = totals.disputeAmountTotal,
+          matchRate = totals.matchRate,
           status = DRS.COMPLETED,
           errorMessage = Nothing,
           createdAt = now,
           updatedAt = now
+        }
+
+-- | Totals shared by 'buildSummary' and the dashboard. Counts are per entry; a
+--   'GroupByTargetKey' group's target and dispute are counted once.
+data EntryTotals = EntryTotals
+  { totalRecords :: Int,
+    matchedRecords :: Int,
+    totalDiscrepancies :: Int,
+    sourceTotal :: KTC.HighPrecMoney,
+    targetTotal :: KTC.HighPrecMoney,
+    varianceAmount :: KTC.HighPrecMoney,
+    disputeAmountTotal :: KTC.HighPrecMoney,
+    matchRate :: Text
+  }
+
+entryTotals :: [DRE.ReconciliationEntry] -> EntryTotals
+entryTotals entries =
+  let matched = length [e | e <- entries, e.reconStatus == MATCHED]
+      -- AWAITING_SETTLEMENT is a "come back later" verdict: it stays out of the
+      -- break count, the match-rate denominator and the dispute amount.
+      isDecided e = e.reconStatus /= AWAITING_SETTLEMENT
+      terminal = length (filter isDecided entries)
+      (grouped, individual) = partition (isJust . (.groupTargetAmount)) entries
+      groups =
+        HM.elems $
+          HM.fromListWith
+            (\(tgt, a) (_, b) -> (tgt, a <> b))
+            [(e.groupTargetKey, (fromMaybe 0 e.groupTargetAmount, [e])) | e <- grouped]
+      groupVariance (tgt, members) = sum (map (.expectedAmount) members) - tgt
+      srcTotal = sum (map (.expectedAmount) entries)
+      tgtTotal = sum (map (.actualAmount) individual) + sum (map fst groups)
+      disputeTotal =
+        sum [abs e.variance | e <- individual, isDecided e]
+          + sum [abs (groupVariance g) | g@(_, members) <- groups, all isDecided members]
+   in EntryTotals
+        { totalRecords = length entries,
+          matchedRecords = matched,
+          totalDiscrepancies = terminal - matched,
+          sourceTotal = srcTotal,
+          targetTotal = tgtTotal,
+          varianceAmount = srcTotal - tgtTotal,
+          disputeAmountTotal = disputeTotal,
+          matchRate =
+            if terminal > 0
+              then show ((fromIntegral matched * 100 / fromIntegral terminal) :: Double) <> "%"
+              else "0%"
         }

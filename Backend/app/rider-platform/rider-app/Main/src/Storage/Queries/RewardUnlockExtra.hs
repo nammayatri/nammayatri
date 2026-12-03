@@ -1,6 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.RewardUnlockExtra
   ( findByCampaignCohortAndCode,
     createNextUnlock,
@@ -13,7 +10,6 @@ module Storage.Queries.RewardUnlockExtra
   )
 where
 
-import Control.Exception (SomeException)
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RewardCampaign as DRCmp
 import qualified Domain.Types.RewardCohort as DRC

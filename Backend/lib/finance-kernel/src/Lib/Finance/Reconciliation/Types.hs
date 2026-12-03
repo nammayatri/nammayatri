@@ -10,7 +10,6 @@
   (reconciliation_domain, reconciliation_data_source) must stay in lockstep
   with the Domain and DataSource constructors below.
 -}
-{-# LANGUAGE TemplateHaskell #-}
 
 module Lib.Finance.Reconciliation.Types
   ( -- * Recipe identity
@@ -35,14 +34,17 @@ module Lib.Finance.Reconciliation.Types
     ChunkPlan (..),
     chunkDuration,
     GroupingStrategy (..),
+    EntryKeying (..),
   )
 where
 
+import Data.Aeson (eitherDecode, encode)
 import qualified Data.Aeson as A
 import qualified Data.Text as T
 import Data.Time (nominalDay, secondsToNominalDiffTime)
 import Kernel.Prelude
 import qualified Kernel.Types.Common as KTC
+import Kernel.Utils.TH (mkHttpInstancesForListOfEnums)
 import qualified Tools.Beam.UtilsTH
 import Web.HttpApiData (FromHttpApiData (..), ToHttpApiData (..))
 
@@ -143,6 +145,9 @@ data ReconciliationStatus
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ReconciliationStatus)
+
+-- The dashboard list filter takes these as a JSON array query param.
+$(mkHttpInstancesForListOfEnums ''ReconciliationStatus)
 
 data ReconResult = ReconResult
   { reconStatus :: ReconciliationStatus,
@@ -268,4 +273,12 @@ data GroupingStrategy
     --   group total is captured on each entry via group_source_total /
     --   group_target_amount.
     GroupByTargetKey
+  deriving (Eq, Show)
+
+-- | How the runner keys a recipe's source-derived entries.
+data EntryKeying
+  = -- | One entry per source, re-checked by the sweep while it is open.
+    PerSource
+  | -- | One entry per source per IST day, kept as that day's snapshot; the sweep skips these recipes.
+    PerSourcePerDay
   deriving (Eq, Show)

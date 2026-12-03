@@ -25,6 +25,7 @@ import qualified Beckn.Types.Core.Taxi.API.Confirm as Confirm
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Utils.Context as ContextV2
 import qualified Domain.Action.Beckn.Confirm as DConfirm
+import qualified Domain.Action.UI.Ride.CancelRide.Internal as CancelRideInternal
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.Common as DTC
 import qualified Domain.Types.Merchant as DM
@@ -83,7 +84,7 @@ confirm transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandler
         bppId = context.contextBppId
         txnId = Just transactionId
     bapId <- Utils.getContextBapId context
-    callbackUrl <- Utils.getContextBapUri context
+    mbRequestBapUri <- Utils.getRequestCallbackBapUri context
     bppUri <- Utils.getContextBppUri context
     msgId <- Utils.getMessageId context
     city <- Utils.getContextCity context
@@ -129,7 +130,13 @@ confirm transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandler
             Nothing -> do
               fork "on_confirm on-us" $ do
                 handle (errHandler dConfirmRes transporter Nothing) $ do
-                  callOnConfirm dConfirmRes msgId txnId bapId callbackUrl bppId bppUri city country isValueAddNP transporterConfig
+                  callOnConfirm dConfirmRes msgId txnId bapId mbRequestBapUri bppId bppUri city country isValueAddNP transporterConfig
+                  -- Rider reschedule: the BAP has the new booking, so the one it replaces is retired now. Its
+                  -- failure must not reach errHandler, which would cancel the new booking.
+                  whenJust dConfirmRes.rescheduledFromBookingId $ \oldBookingId ->
+                    withTryCatch "reschedule: retire replaced booking" (CancelRideInternal.retireRescheduledBooking transporter oldBookingId) >>= \case
+                      Left err -> logError $ "RESCHEDULE_RETIRE_FAILED: booking " <> oldBookingId <> " replaced by " <> dConfirmRes.booking.id.getId <> ": " <> show err
+                      Right () -> pure ()
     pure Ack
   where
     isMeterRide = \case
@@ -141,7 +148,8 @@ confirm transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandler
       | Just ExternalAPICallError {} <- fromException @ExternalAPICallError exc = SBooking.cancelBooking dConfirmRes.booking mbDriver transporter
       | otherwise = throwM exc
 
-    callOnConfirm dConfirmRes msgId txnId bapId callbackUrl bppId bppUri city country isValueAddNP transporterConfig = do
+    callOnConfirm dConfirmRes msgId txnId bapId mbRequestBapUri bppId bppUri city country isValueAddNP transporterConfig = do
+      callbackUrl <- Utils.getBookingBapUri mbRequestBapUri dConfirmRes.booking
       context <- ContextV2.buildContextV2 Context.CONFIRM Context.MOBILITY msgId txnId bapId callbackUrl bppId bppUri city country (Just "PT2M")
       let vehicleCategory = Utils.mapServiceTierToCategory dConfirmRes.booking.vehicleServiceTier
       becknConfig <- QBC.findByMerchantIdDomainAndVehicle dConfirmRes.transporter.id (show Context.MOBILITY) vehicleCategory >>= fromMaybeM (InternalError "Beckn Config not found")

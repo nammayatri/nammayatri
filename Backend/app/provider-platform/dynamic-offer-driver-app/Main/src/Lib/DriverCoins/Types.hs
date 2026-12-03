@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# OPTIONS_GHC -Wno-incomplete-record-updates #-}
 
 module Lib.DriverCoins.Types
   ( DriverCoinsEventType (..),
@@ -47,7 +46,7 @@ data CancellationType
 
 data DriverCoinsEventType
   = Rating {ratingValue :: Int, ride :: Ride}
-  | EndRide {isDisabled :: Bool, coinsRewardedOnGoldTierRide :: Maybe Int, ride :: Ride, metroRideType :: DCoins.MetroRideType, tripCategoryType :: DCoins.TripCategoryType}
+  | EndRide {isDisabled :: Bool, coinsRewardedOnGoldTierRide :: Maybe Int, ride :: Ride, metroRideType :: DCoins.MetroRideType, tripCategoryType :: DCoins.TripCategoryType, isSpotDerived :: Bool}
   | Cancellation {rideStartTime :: UTCTime, intialDisToPickup :: Maybe Meters, cancellationDisToPickup :: Maybe Meters, cancelledBy :: CancellationType, cancellationReason :: CancellationReasonCode, consequenceCoins :: Maybe (Int, Maybe Int), consequenceRowId :: Maybe Text}
   | DriverToCustomerReferral {ride :: Ride}
   | CustomerToDriverReferral

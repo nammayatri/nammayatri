@@ -1,6 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.FleetBadgeExtra where
 
 import Data.Either
@@ -9,17 +6,14 @@ import qualified Database.Beam as B
 import Domain.Types.FleetBadge
 import Domain.Types.FleetBadgeType
 import Domain.Types.MerchantOperatingCity
-import Domain.Types.Person
 import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.FleetBadge as BeamFB
-import Storage.Queries.OrphanInstances.FleetBadge
+import Storage.Queries.OrphanInstances.FleetBadge ()
 
 findAllMatchingBadges :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Text -> Maybe Integer -> Maybe Integer -> Id MerchantOperatingCity -> Text -> Maybe FleetBadgeType -> m [FleetBadge]
 findAllMatchingBadges mbSearchStr (Just limitVal) (Just offsetVal) (Id merchantOperatingCityId') fleetOwnerId' mbBadgeType = do

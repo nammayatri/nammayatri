@@ -24,6 +24,7 @@ import Data.List (groupBy, nub, sortOn, (\\))
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Capability as DCap
+import qualified Domain.Types.Capability as DC
 import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.DeletedUser as DDU
 import qualified Domain.Types.Entity as DE
@@ -72,7 +73,7 @@ import qualified Storage.Queries.Transaction as QT
 -- export list, so it re-exports only what it defines, not what it imports.
 
 import qualified Tools.Auth.ApiAuth as ApiAuth
-import Tools.Auth.Capability (isSuperAdmin)
+import Tools.Auth.Capability (adminTierOf, isSuperAdmin)
 import qualified Tools.Auth.Common as Auth
 import Tools.Auth.Dashboard
 import Tools.Auth.Merchant
@@ -365,6 +366,28 @@ assertMayGrantAccessToMerchant tokenInfo targetMerchantId =
     callerAccess <- QAccess.findByPersonIdAndMerchantId tokenInfo.personId targetMerchantId
     when (null callerAccess) $ throwError AccessDenied
 
+-- | Gate for every admin action on an existing person (credentials, contact details, 2FA, role,
+-- enabled status, delete). The route only proves the caller is DASHBOARD_ADMIN of *some*
+-- merchant, so without this any admin could take over any account, SUPER_ADMIN included.
+-- A non-SUPER_ADMIN caller must hold access to every merchant the target is provisioned on, and
+-- may not act on a SUPER_ADMIN or an admin-tier target. Nobody uses these on themselves; the
+-- self-service endpoints (which check the old password etc.) exist for that.
+assertMayManagePerson :: BeamFlow m r => TokenInfo -> SP.Person -> m ()
+assertMayManagePerson tokenInfo target = do
+  when (tokenInfo.personId == target.id) $
+    throwError $ InvalidRequest "Use the self-service endpoint to change your own account"
+  unlessM (isSuperAdmin tokenInfo.personId) $ do
+    targetIsSuperAdmin <- isSuperAdmin target.id
+    when targetIsSuperAdmin $ throwError AccessDenied
+    targetRole <- QRole.findById target.roleId >>= fromMaybeM (RoleDoesNotExist target.roleId.getId)
+    DCap.guardAdminMutation tokenInfo.personId targetRole.dashboardAccessType
+    -- Same rule as 'assertMayGrantAccessToMerchant' per merchant, but with the caller's access
+    -- fetched once rather than one query (plus a super-admin re-check) per target merchant.
+    targetMerchants <- policyMerchantsForPerson tokenInfo target
+    callerMerchants <- map (.merchantId) <$> QAccess.findAllMerchantAccessByPersonId tokenInfo.personId
+    when (null targetMerchants || any (`notElem` callerMerchants) targetMerchants) $
+      throwError AccessDenied
+
 -- | Record an admin-initiated mutation against another person. Mirrors the shape deletePerson
 -- already uses: who did it (requestorId), to whom (request), and when. The target's id is the
 -- only payload — request bodies here carry credentials and must never reach the audit log.
@@ -614,6 +637,7 @@ assignRole tokenInfo personId roleId = do
   -- reassigns their own role.
   when (tokenInfo.personId == personId) $
     throwError $ InvalidRequest "Cannot change your own role"
+  assertMayManagePerson tokenInfo person
   DCap.guardAdminMutation tokenInfo.personId newRole.dashboardAccessType
   DCap.guardAdminMutation tokenInfo.personId oldRole.dashboardAccessType
   QP.updatePersonRole personId newRole
@@ -980,7 +1004,8 @@ changePasswordByAdmin ::
   ChangePasswordByAdminReq ->
   m APISuccess
 changePasswordByAdmin tokenInfo personId req = do
-  void $ QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  target <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  assertMayManagePerson tokenInfo target
   enforceStrongPasswordPolicy <- asks (.enforceStrongPasswordPolicy)
   when enforceStrongPasswordPolicy $
     validateStrongPassword req.newPassword
@@ -1000,6 +1025,10 @@ changeMobileNumberByAdmin ::
   ChangeMobileNumberByAdminReq ->
   m APISuccess
 changeMobileNumberByAdmin tokenInfo personId req = do
+  -- Authorize before the duplicate-number probe below, which would otherwise tell any caller
+  -- whether a number is registered.
+  target <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  assertMayManagePerson tokenInfo target
   runRequestValidation validateChangeMobileNumberReq req
   mobileDbHash <- getDbHash req.newMobileNumber
   result <- QP.findByIdWithRoleAndCheckMobileHash personId (Just mobileDbHash)
@@ -1024,9 +1053,7 @@ changeEnabledStatus tokenInfo personId req = do
   -- One token per person: enabling/disabling is person-scoped (the token no
   -- longer has a merchant/city dimension)
   targetPerson <- B.runInReplica $ QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  case targetPerson.merchantId of
-    Just targetMerchantId -> assertMayGrantAccessToMerchant tokenInfo targetMerchantId
-    Nothing -> unlessM (isSuperAdmin tokenInfo.personId) $ throwError AccessDenied
+  assertMayManagePerson tokenInfo targetPerson
   Auth.cleanCachedTokens personId
   QReg.updateEnabledStatusByPersonId personId req.enabled
   pure Success
@@ -1042,6 +1069,7 @@ changeEmailByAdmin tokenInfo personId req = do
   -- whether an address is already registered, so running it for an unauthorized caller would turn
   -- this endpoint into an account-enumeration oracle over the whole person table.
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  assertMayManagePerson tokenInfo person
   runRequestValidation validateChangeEmailReq req
   let newEmail = T.toLower req.newEmail
   mbExistingPerson <- QP.findByEmail newEmail
@@ -1072,6 +1100,7 @@ deletePerson ::
   m APISuccess
 deletePerson tokenInfo personId mbDeleteReason = do
   person <- B.runInReplica $ QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  assertMayManagePerson tokenInfo person
   -- Audit log: record who deleted which user before the deletion happens
   recordAdminActionOnPerson DT.DashboardUserDelete tokenInfo personId
   -- Snapshot the user into deleted_user (tombstone) before removing them, so the
@@ -1313,6 +1342,9 @@ bulkUpsert tokenInfo merchantShortId req = do
     unless (isAdmin || r.id `elem` allowedRoleIds) $
       throwError (InvalidRequest $ rowTag <> "role " <> r.name <> " is not assignable by your account")
     pure r
+  -- Same tier rule as createPerson/assignRole: only a SUPER_ADMIN hands out an admin-tier role.
+  forM_ (nubOrd (map (.dashboardAccessType) rowRoles)) $ DCap.guardAdminMutation actorPersonId
+  actorIsSuperAdmin <- isSuperAdmin actorPersonId
   -- HashSet dedup: O(N) vs Data.List.nub's O(N^2).
   let phoneKeys = mapMaybe (\p -> (,) <$> p.mobileCountryCode <*> p.mobileNumber) persons
       emails = mapMaybe (.email) persons
@@ -1342,7 +1374,7 @@ bulkUpsert tokenInfo merchantShortId req = do
           requestedEntities <- QEntity.findAllByIds (Id <$> requestedEntityIds)
           let entityById = M.fromList [(e.id.getId, e) | e <- requestedEntities]
           builtOps <- forM (zip3 [0 :: Int ..] (zip persons rowRoles) (zip encryptedTokenNos encryptedVpas)) $ \(idx, (p, role), (mbTokenEnc, mbVpaEnc)) ->
-            resolvePersonOp merchant role conflicts entityById req.operatingCity now idx p mbTokenEnc mbVpaEnc
+            resolvePersonOp tokenInfo actorIsSuperAdmin merchant role conflicts entityById req.operatingCity now idx p mbTokenEnc mbVpaEnc
           -- Held grants, loaded once: they decide which retired depots are re-sends rather than new
           -- attachments, and the sync below reuses them instead of re-querying.
           heldGrants <- QEntityAccess.findAllByPersonIdsAndMerchantId (opPersonId <$> builtOps) merchant.id
@@ -1378,6 +1410,8 @@ bulkUpsert tokenInfo merchantShortId req = do
 
 resolvePersonOp ::
   (BeamFlow m r, EncFlow m r) =>
+  TokenInfo ->
+  Bool ->
   DMerchant.Merchant ->
   DRole.Role ->
   M.Map DbHash [Id DPT.Person] ->
@@ -1389,7 +1423,7 @@ resolvePersonOp ::
   Maybe (EncryptedHashedField 'AsEncrypted Text) ->
   Maybe (EncryptedHashedField 'AsEncrypted Text) ->
   m PersonOp
-resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncrypted mbVpaEncrypted = do
+resolvePersonOp tokenInfo actorIsSuperAdmin merchant role conflicts entityById reqCity now idx p mbTokenEncrypted mbVpaEncrypted = do
   let rowTag = "Row " <> T.pack (show idx) <> ": "
       require label = fromMaybeM (InvalidRequest $ rowTag <> label <> " is missing or blank")
   mobileNumber <- require "mobileNumber" p.mobileNumber
@@ -1413,6 +1447,15 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
               rowTag <> "mobileNumber " <> mobileNumber
                 <> " is already registered under a different merchant"
           )
+      -- An update rewrites role, email and tokenNo, so it gets assignRole's guards: never your own
+      -- account, and an administrator's (admin-tier role or admin tier) only by a SUPER_ADMIN.
+      when (existing.id == tokenInfo.personId) $
+        throwError (InvalidRequest (rowTag <> "cannot modify your own account"))
+      unless actorIsSuperAdmin $ do
+        oldRole <- QRole.findById existing.roleId >>= fromMaybeM (RoleDoesNotExist existing.roleId.getId)
+        targetTier <- adminTierOf existing.id
+        when (isAdminTier oldRole.dashboardAccessType || targetTier /= DC.userTier) $
+          throwError (InvalidRequest (rowTag <> "only a super admin can modify an administrator account"))
       whenJust p.email $ \email -> do
         mbEmailOwner <- QP.findByEmail email
         whenJust mbEmailOwner $ \owner ->
@@ -1420,6 +1463,9 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
             throwError (InvalidRequest (rowTag <> "email " <> email <> " is registered to a different person"))
       whenJust mbTokenEncrypted $ \tokenEnc ->
         QP.requireTokenNoFree conflicts tokenEnc.hash (Just existing.id) rowTag
+      when (isAdminTier role.dashboardAccessType) $ do
+        decExisting <- decrypt existing
+        assertAdminEmailDomainForPerson tokenInfo existing role (maybe decExisting.email Just p.email)
       encryptedEmail <- forM p.email encrypt
       let updated =
             existing
@@ -1440,6 +1486,7 @@ resolvePersonOp merchant role conflicts entityById reqCity now idx p mbTokenEncr
         mbEmailOwner <- QP.findByEmail email
         whenJust mbEmailOwner $ \_ ->
           throwError (InvalidRequest (rowTag <> "email " <> email <> " is already registered"))
+      assertAdminEmailDomain merchant.id role p.email
       whenJust mbTokenEncrypted $ \tokenEnc ->
         QP.requireTokenNoFree conflicts tokenEnc.hash Nothing rowTag
       personId <- generateGUID

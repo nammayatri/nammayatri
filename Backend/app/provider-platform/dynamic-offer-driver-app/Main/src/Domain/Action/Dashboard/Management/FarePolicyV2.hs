@@ -58,6 +58,7 @@ import Domain.Types.Common (TripCategory (..))
 import qualified Domain.Types.ConditionalCharges as DTAC
 import Domain.Types.Extra.ConditionalCharges (ConditionalChargesCategories (..))
 import qualified Domain.Types.FareAlertSubscription as DFAS
+import qualified Domain.Types.FarePolicy as DFarePolicy (FarePolicyD (..))
 import qualified Domain.Types.FarePolicy as FarePolicyD
 import qualified Domain.Types.FarePolicy.Common as DFPC
 import qualified Domain.Types.FarePolicy.DriverExtraFeeBounds as DDriverExtraFeeBounds
@@ -87,8 +88,8 @@ import qualified SharedLogic.FareCalculator as SFC
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
-import qualified Storage.Cac.FarePolicy as CQFP
 import qualified Storage.CachedQueries.CancellationFarePolicy as CQCFP
+import qualified Storage.CachedQueries.FarePolicy as CQFP
 import qualified Storage.CachedQueries.FareProduct as CQFProduct
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
@@ -159,7 +160,7 @@ getFarePolicyV2List merchantShortId opCity mbTripCategory mbArea mbServiceTier m
   pure $ Common.FPV2ProductListRes {fareProducts = catMaybes items}
   where
     mkItem tierName fp = do
-      mbPolicy <- CQFP.findById Nothing fp.farePolicyId
+      mbPolicy <- CQFP.findFarePolicyFromDB fp.farePolicyId
       case mbPolicy of
         Nothing -> do
           -- a dangling farePolicyId must be visible, never silently dropped
@@ -215,7 +216,7 @@ getFarePolicyV2Policy :: ShortId DM.Merchant -> Context.City -> Id DCommon.FareP
 getFarePolicyV2Policy merchantShortId opCity reqFarePolicyId = do
   (_, merchantOpCity) <- resolveCity merchantShortId opCity
   let farePolicyId :: Id FarePolicyD.FarePolicy = cast reqFarePolicyId
-  policy <- CQFP.findById Nothing farePolicyId >>= fromMaybeM (InvalidRequest $ "Fare policy not found: " <> farePolicyId.getId)
+  policy <- CQFP.findFarePolicyFromDB farePolicyId >>= fromMaybeM (InvalidRequest $ "Fare policy not found: " <> farePolicyId.getId)
   checkCityScope merchantOpCity.id policy
   mbCancellation <- maybe (pure Nothing) CQCFP.findById policy.cancellationFarePolicyId
   pure
@@ -286,7 +287,7 @@ prepareReplace ::
   Common.FPV2Policy ->
   Flow ([Common.FPV2ValidationIssue], [Common.FPV2FieldDiff], Flow ())
 prepareReplace merchantOpCity transporterConfig farePolicyId requestedPolicy = do
-  old <- CQFP.findById Nothing farePolicyId >>= fromMaybeM (InvalidRequest $ "Fare policy not found: " <> farePolicyId.getId)
+  old <- CQFP.findFarePolicyFromDB farePolicyId >>= fromMaybeM (InvalidRequest $ "Fare policy not found: " <> farePolicyId.getId)
   checkCityScope merchantOpCity.id old
   oldCancellation <- maybe (pure Nothing) CQCFP.findById old.cancellationFarePolicyId
   now <- getCurrentTime
@@ -389,7 +390,7 @@ postFarePolicyV2Preview merchantShortId opCity req = do
   now <- getCurrentTime
   (domainPolicy, mbCancellation, serviceTier, tripCategory) <- case (req.farePolicyId, req.policy) of
     (Just fpId, _) -> do
-      policy <- CQFP.findById Nothing (cast fpId) >>= fromMaybeM (InvalidRequest $ "Fare policy not found: " <> fpId.getId)
+      policy <- CQFP.findFarePolicyFromDB (cast fpId) >>= fromMaybeM (InvalidRequest $ "Fare policy not found: " <> fpId.getId)
       checkCityScope merchantOpCity.id policy
       mbCanc <- maybe (pure Nothing) CQCFP.findById policy.cancellationFarePolicyId
       refs <- CQFProduct.findAllFareProductByFarePolicyId policy.id
@@ -472,8 +473,7 @@ postFarePolicyV2Preview merchantShortId opCity req = do
           _ -> 0
         breakup = SFC.mkFareParamsBreakups True identity Common.FPV2FareBreakupItem fareParams
         chargeRes = SFC.finalisePaymentCharge mbPaymentChargeDetails totalFare (fromMaybe 0 fareParams.paymentProcessingFee + fromMaybe 0 fareParams.paymentProcessingFeeTax) req.discountAmount fareParams
-        componentTax = sum (catMaybes [fareParams.govtCharges, fareParams.tollFareTax, fareParams.parkingChargeTax, fareParams.cancellationDuesTax])
-        airportEntryFeeWithTax = fromMaybe 0 fareParams.airportEntryFee + fromMaybe 0 fareParams.airportEntryFeeTax
+        componentTax = sum (catMaybes ([fareParams.govtCharges, fareParams.tollFareTax, fareParams.cancellationDuesTax] <> if SL.edcCollectsParking fareParams.fareSettlementType then [] else [fareParams.parkingChargeTax, fareParams.airportEntryFeeTax]))
         taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
         mbBearer = (.bearer) <$> mbPaymentChargeDetails
         customerCharge = if mbBearer == Just PAYMENT_CUSTOMER then fromMaybe 0 chargeRes.paymentCharge else 0
@@ -489,13 +489,12 @@ postFarePolicyV2Preview merchantShortId opCity req = do
           breakup = breakup,
           riderTotalFare = max 0 (chargeRes.adjustedFare - fromMaybe 0 req.discountAmount),
           riderAdditions = previewLines [(show Enums.PAYMENT_CHARGE, chargeRes.adjustedFareParams.paymentProcessingFee), (show Enums.PAYMENT_CHARGE_TAX, chargeRes.adjustedFareParams.paymentProcessingFeeTax)],
-          netEarnings = Settlement.netTotalTaxInclusive taxRegime commission chargeRes.paymentCharge mbBearer componentTax airportEntryFeeWithTax (chargeRes.adjustedFare - customerCharge),
+          netEarnings = Settlement.netTotalTaxInclusive taxRegime commission chargeRes.paymentCharge mbBearer componentTax (chargeRes.adjustedFare - customerCharge),
           driverDeductions =
             previewLines
               [ (show Enums.COMMISSION, commission),
                 (show Enums.PAYMENT_CHARGE, if mbBearer == Just PAYMENT_DRIVER then chargeRes.paymentCharge else Nothing),
-                (show Enums.TAX, if taxRegime == Tax.GST then Just componentTax else Nothing),
-                (show Enums.AIRPORT_ENTRY_FEE, Just airportEntryFeeWithTax)
+                (show Enums.TAX, if taxRegime == Tax.GST then Just componentTax else Nothing)
               ]
         }
   pure $ Common.FPV2PreviewRes {trips = trips}
@@ -529,13 +528,13 @@ postFarePolicyV2ProductCreate merchantShortId opCity req = do
       mbCancellationId <- upsertInlineCancellation merchantOpCity Nothing apiPolicy.cancellationFarePolicy now
       fromApiPolicy (NewPolicyCtx newPolicyId merchantOpCity.currency merchantOpCity.distanceUnit merchant.id merchantOpCity.id) mbCancellationId now apiPolicy
     (Just sourceId, Nothing) -> do
-      source <- CQFP.findById Nothing (cast sourceId) >>= fromMaybeM (InvalidRequest $ "Source fare policy not found: " <> sourceId.getId)
+      source <- CQFP.findFarePolicyFromDB (cast sourceId) >>= fromMaybeM (InvalidRequest $ "Source fare policy not found: " <> sourceId.getId)
       -- a legacy source may predate validation; refuse to propagate an invalid
       -- template into a new combo (same bar as the inline-policy path)
       let cloneIssues = validatePolicy transporterConfig (toApiPolicy source Nothing)
       unless (null cloneIssues) $
         throwError (InvalidRequest $ "Source policy invalid, fix it before cloning: " <> T.intercalate "; " (map (\i -> i.field <> ": " <> i.message) cloneIssues))
-      pure $ (source :: FarePolicyD.FarePolicy) {FarePolicyD.id = newPolicyId, FarePolicyD.merchantId = Just merchant.id, FarePolicyD.merchantOperatingCityId = Just merchantOpCity.id, FarePolicyD.createdAt = now, FarePolicyD.updatedAt = now}
+      pure $ (source :: FarePolicyD.FarePolicy) {DFarePolicy.id = newPolicyId, DFarePolicy.merchantId = Just merchant.id, DFarePolicy.merchantOperatingCityId = Just merchantOpCity.id, DFarePolicy.createdAt = now, DFarePolicy.updatedAt = now}
     (Nothing, Nothing) -> throwError (InvalidRequest "either sourceFarePolicyId or an inline policy is required")
   -- the variant must be able to price the trip category: a Progressive policy
   -- bound to a Rental combo (say, cloned from a OneWay donor) misprices or
@@ -622,10 +621,10 @@ postFarePolicyV2ProductUpdate merchantShortId opCity reqFareProductId req = do
         if length boundProducts <= 1
           then pure Nothing
           else do
-            source <- CQFP.findById Nothing fareProduct.farePolicyId >>= fromMaybeM (InvalidRequest $ "Fare policy not found: " <> fareProduct.farePolicyId.getId)
+            source <- CQFP.findFarePolicyFromDB fareProduct.farePolicyId >>= fromMaybeM (InvalidRequest $ "Fare policy not found: " <> fareProduct.farePolicyId.getId)
             now <- getCurrentTime
             clonePolicyId <- generateGUID
-            let clone = (source :: FarePolicyD.FarePolicy) {FarePolicyD.id = clonePolicyId, FarePolicyD.createdAt = now, FarePolicyD.updatedAt = now}
+            let clone = (source :: FarePolicyD.FarePolicy) {DFarePolicy.id = clonePolicyId, DFarePolicy.createdAt = now, DFarePolicy.updatedAt = now}
             CQFP.create clone
             writeAmbulanceSlabs clone
             sourceCharges <- QCC.findAllByFp source.id.getId
@@ -1573,6 +1572,8 @@ toApiChargeComponent = \case
   FarePolicyD.GovtChargesComponent -> Common.GovtChargesComponent
   FarePolicyD.PersonalDiscountComponent -> Common.PersonalDiscountComponent
   FarePolicyD.BusinessDiscountComponent -> Common.BusinessDiscountComponent
+  FarePolicyD.AirportEntryFeeComponent -> Common.AirportEntryFeeComponent
+  FarePolicyD.AirportEntryFeeTaxComponent -> Common.AirportEntryFeeTaxComponent
 
 fromApiChargeComponent :: Common.FPV2FareChargeComponent -> FarePolicyD.FareChargeComponent
 fromApiChargeComponent = \case
@@ -1626,3 +1627,5 @@ fromApiChargeComponent = \case
   Common.GovtChargesComponent -> FarePolicyD.GovtChargesComponent
   Common.PersonalDiscountComponent -> FarePolicyD.PersonalDiscountComponent
   Common.BusinessDiscountComponent -> FarePolicyD.BusinessDiscountComponent
+  Common.AirportEntryFeeComponent -> FarePolicyD.AirportEntryFeeComponent
+  Common.AirportEntryFeeTaxComponent -> FarePolicyD.AirportEntryFeeTaxComponent

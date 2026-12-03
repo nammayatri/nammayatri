@@ -69,5 +69,6 @@ clearCache merchantOperatingCityId = do
 
 updateByPrimaryKey :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => RiderConfig -> m ()
 updateByPrimaryKey riderConfig = do
-  Queries.updateByPrimaryKey riderConfig
+  stored <- Queries.findByMerchantOperatingCityId riderConfig.merchantOperatingCityId
+  Queries.updateByPrimaryKey riderConfig {appAttestationConfig = maybe riderConfig.appAttestationConfig (.appAttestationConfig) stored}
   clearCache riderConfig.merchantOperatingCityId

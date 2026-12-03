@@ -59,6 +59,7 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder as Fields
 import Lib.Payment.Domain.Types.Refunds (Refunds (..))
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
+import SMS.OtpCountryRestriction (validateSmsOtpCountryCode)
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.TicketRule.Apply as TicketRule
@@ -675,8 +676,11 @@ getTicketBookingsV2 (mbPersonId, merchantId_) mbLimit mbOffset mbStatus = do
           }
 
 getTicketBookingsDetails :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> Environment.Flow API.Types.UI.TicketService.TicketBookingDetails
-getTicketBookingsDetails (_mbPersonId, merchantId') shortId_ = do
+getTicketBookingsDetails (mbPersonId, merchantId') shortId_ = do
   ticketBooking <- QTB.findByShortId shortId_ >>= fromMaybeM (TicketBookingNotFound shortId_.getShortId)
+  -- A rider (Just) sees only their own booking; the dashboard passes Nothing.
+  whenJust mbPersonId $ \callerId ->
+    unless (ticketBooking.personId == callerId) $ throwError (TicketBookingNotFound shortId_.getShortId)
   ticketBookingServices <- QTicketBookingService.findAllByBookingId ticketBooking.id
   services <- mapM mkTicketBookingServiceDetails ticketBookingServices
   mkTicketBookingDetails ticketBooking services
@@ -793,6 +797,11 @@ getTicketBookingsDetails (_mbPersonId, merchantId') shortId_ = do
             ..
           }
 
+-- | Ticket back-office operations are shared with the ticket dashboard, which calls them with no
+-- person; the rider routes pass the caller's id, and a rider may not run them.
+ticketDashboardOnly :: Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) -> Environment.Flow ()
+ticketDashboardOnly mbPersonId = when (isJust mbPersonId) $ throwError AccessDenied
+
 getTicketPlaceBookings ::
   (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
   Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
@@ -800,7 +809,9 @@ getTicketPlaceBookings ::
   Maybe Int ->
   Domain.Types.TicketBooking.BookingStatus ->
   Environment.Flow API.Types.UI.TicketService.TicketPlaceBookingList
-getTicketPlaceBookings (_mbPersonId, _merchantId') placeId mbLimit mbOffset bookingStatus = do
+getTicketPlaceBookings (mbPersonId, _merchantId') placeId mbLimit mbOffset bookingStatus = do
+  -- Every customer's name and phone at the place.
+  ticketDashboardOnly mbPersonId
   ticketBookings <- QTBExtra.findAllByTicketPlaceIdAndStatus mbLimit mbOffset placeId bookingStatus
   ticketBookingDetailList <- mapM getBookingDetailsById ticketBookings
   let summary = Common.Summary {totalCount = 10000, count = length ticketBookingDetailList}
@@ -894,7 +905,9 @@ getTicketPlaceBookings (_mbPersonId, _merchantId') placeId mbLimit mbOffset book
               }
 
 postTicketBookingsVerify :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService -> Maybe Text -> Maybe Text -> Environment.Flow API.Types.UI.TicketService.TicketServiceVerificationResp
-postTicketBookingsVerify _ = processBookingService
+postTicketBookingsVerify (mbPersonId, _) ticketServiceId_ bookingServiceShortId_ mbFleetOwnerId_ mbVehicleId_ = do
+  ticketDashboardOnly mbPersonId
+  processBookingService ticketServiceId_ bookingServiceShortId_ mbFleetOwnerId_ mbVehicleId_
   where
     processBookingService :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService -> Maybe Text -> Maybe Text -> Environment.Flow API.Types.UI.TicketService.TicketServiceVerificationResp
     processBookingService ticketServiceId bookingServiceShortId mbFleetOwnerId mbVehicleId = do
@@ -1062,7 +1075,9 @@ postTicketBookingsVerifyV2 ::
   Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService ->
   API.Types.UI.TicketService.TicketServiceVerificationReq ->
   Environment.Flow API.Types.UI.TicketService.TicketServiceVerificationResp
-postTicketBookingsVerifyV2 _ = processBookingService
+postTicketBookingsVerifyV2 (mbPersonId, _) ticketServiceId_ bookingServiceShortId_ req_ = do
+  ticketDashboardOnly mbPersonId
+  processBookingService ticketServiceId_ bookingServiceShortId_ req_
   where
     processBookingService :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService -> API.Types.UI.TicketService.TicketServiceVerificationReq -> Environment.Flow API.Types.UI.TicketService.TicketServiceVerificationResp
     processBookingService ticketServiceId bookingServiceShortId req = do
@@ -1659,7 +1674,8 @@ postTicketBookingsCashCollect (mbPersonId, merchantId) _shortId@(Kernel.Types.Id
       QTSM.updateBlockedSeats (seatManagement.blocked - tbsc.bookedSeats) serviceCatId visitDate
 
 postTicketBookingsUpdateSeats :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> API.Types.UI.TicketService.TicketBookingUpdateSeatsReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess
-postTicketBookingsUpdateSeats _ TicketBookingUpdateSeatsReq {..} = do
+postTicketBookingsUpdateSeats (mbPersonId, _) TicketBookingUpdateSeatsReq {..} = do
+  ticketDashboardOnly mbPersonId
   -- TODO: Here we need to make redis compatible update
   mbSeatM <- QTSM.findByTicketServiceCategoryIdAndDate categoryId date
   tBookingSC <- QSC.findById categoryId >>= fromMaybeM (InvalidRequest "TicketBookingServiceCategory not found")
@@ -1685,7 +1701,8 @@ postTicketBookingsUpdateSeats _ TicketBookingUpdateSeatsReq {..} = do
   pure Kernel.Types.APISuccess.Success
 
 postTicketServiceCancel :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> API.Types.UI.TicketService.TicketServiceCancelReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess
-postTicketServiceCancel (_mbPersonId, merchantId) req = do
+postTicketServiceCancel (mbPersonId, merchantId) req = do
+  ticketDashboardOnly mbPersonId
   now <- getCurrentTime
   bHoursRes <- QBH.findById req.businessHourId >>= fromMaybeM (BusinessHourNotFound req.businessHourId.getId)
   fork "cancel and refund:" $ do
@@ -1777,7 +1794,7 @@ postTicketServiceCancel (_mbPersonId, merchantId) req = do
       case mobileNumber of
         Just mNumber -> do
           let phoneNumber = countryCode <> mNumber
-          buildSmsReq <- MessageBuilder.buildTicketBookingCancelled merchantOperatingCityId $ MessageBuilder.BuildTicketBookingCancelledMessageReq {personName = fromMaybe "" person.firstName, categoryName = categoryName}
+          buildSmsReq <- MessageBuilder.buildTicketBookingCancelled merchantOperatingCityId person.language $ MessageBuilder.BuildTicketBookingCancelledMessageReq {personName = fromMaybe "" person.firstName, categoryName = categoryName}
           Sms.sendSMS person.merchantId merchantOperatingCityId (buildSmsReq phoneNumber)
             >>= Sms.checkSmsResult
         _ -> logDebug $ "Could n't send Ticket Booking Cancellation SMS : " <> person.id.getId
@@ -1789,6 +1806,8 @@ postTicketBookingCancel (mbPersonId, merchantId) req = do
   person <- QP.findById personId >>= fromMaybeM (InvalidRequest "Person not found")
   executeNLockOperations lockKeys $ do
     ticketBooking <- QTB.findByShortId req.ticketBookingShortId >>= fromMaybeM (TicketBookingNotFound req.ticketBookingShortId.getShortId)
+    -- Only the rider who booked may cancel; anyone else sees the booking as missing.
+    unless (ticketBooking.personId == personId) $ throwError (TicketBookingNotFound req.ticketBookingShortId.getShortId)
     ticketBookingServices <- QTicketBookingService.findByShortIds $ (.shortId) <$> req.ticketBookingServices
     ticketService <- QTicketService.findByIds $ (.ticketServiceId) <$> ticketBookingServices
     ticketBookingServiceCategory <- QTBSC.findByIds $ concatMap (\serviceReq -> (.id) <$> serviceReq.serviceCategory) req.ticketBookingServices
@@ -2243,6 +2262,9 @@ postTicketDashboardLoginAuth merchant req = do
   let useFakeOtpM = (show <$> useFakeSms smsCfg) <|> person.useFakeOtp
       countryCode = req.mobileCountryCode
       phoneNumber = countryCode <> req.mobileNumber
+  when (isNothing person.useFakeOtp) $ do
+    mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
+    validateSmsOtpCountryCode (mbRiderConfig >>= (.smsOtpAllowedCountryCodes)) countryCode
   if not person.blocked
     then do
       otp <- maybe generateOTPCode return useFakeOtpM
@@ -2253,6 +2275,7 @@ postTicketDashboardLoginAuth merchant req = do
           buildSmsRes <-
             MessageBuilder.buildSendOTPMessage
               merchantOperatingCityId
+              person.language
               MessageBuilder.BuildSendOTPMessageReq
                 { otp = otpCode,
                   hash = otpHash
@@ -2322,6 +2345,8 @@ postTicketDashboardSendVerifyOtp merchant req = do
               ( MerchantOperatingCityNotFound $
                   "merchantId: " <> merchant.id.getId <> " ,city: " <> show merchant.defaultCity
               )
+      mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
+      validateSmsOtpCountryCode (mbRiderConfig >>= (.smsOtpAllowedCountryCodes)) req.mobileCountryCode
       let useFakeOtpM = (show <$> useFakeSms smsCfg)
       otp <- maybe generateOTPCode return useFakeOtpM
       whenNothing_ useFakeOtpM $ do
@@ -2331,6 +2356,7 @@ postTicketDashboardSendVerifyOtp merchant req = do
           buildSmsRes <-
             MessageBuilder.buildSendOTPMessage
               merchantOperatingCityId
+              Nothing
               MessageBuilder.BuildSendOTPMessageReq
                 { otp = otpCode,
                   hash = otpHash

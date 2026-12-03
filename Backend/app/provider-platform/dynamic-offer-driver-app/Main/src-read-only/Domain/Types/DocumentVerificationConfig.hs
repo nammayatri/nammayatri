@@ -17,7 +17,8 @@ import Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data DocumentVerificationConfig = DocumentVerificationConfig
-  { allowLicenseTransfer :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+  { aiImageVerificationEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    allowLicenseTransfer :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowNonTransportVehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     applicableTo :: Domain.Types.DocumentVerificationConfig.DocumentApplicableType,
     checkExpiry :: Kernel.Prelude.Bool,
@@ -140,7 +141,7 @@ data DocumentType
   | LegalEntityCompanyDetails
   | TermsAndConditions
   | LedgerAdjustmentProof
-  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 data FieldInfo = FieldInfo
   { _type :: Domain.Types.DocumentVerificationConfig.FieldType,

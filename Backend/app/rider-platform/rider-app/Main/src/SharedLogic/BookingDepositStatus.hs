@@ -45,10 +45,10 @@ depositDisplayStatus bookingStatus ledger rows (inFlight, attemptFailed)
       | ledger.everHeld = API.RETURNED_TO_WALLET
       | otherwise = API.NOT_PAID
 
--- | Reallocated bookings are skipped: the rekey moved their hold and rows to the new booking.
+-- | Reallocated and rescheduled bookings are skipped: the rekey moved their hold and rows to the new booking.
 withBookingDeposit :: DRB.Booking -> SRB.BookingAPIEntity -> Flow SRB.BookingAPIEntity
 withBookingDeposit booking entity = case booking.bookingDepositAmount of
-  Just amount | booking.status /= DRB.REALLOCATED -> do
+  Just amount | booking.status `notElem` DRB.replacedBookingStatuses -> do
     entries <- Ledger.getEntriesByReference BookingDeposit.bookingDepositHoldRefType booking.id.getId
     rows <- QBookingPayment.findAllByBookingIdAndServiceType booking.id DOrder.BookingDeposit
     let ledger =

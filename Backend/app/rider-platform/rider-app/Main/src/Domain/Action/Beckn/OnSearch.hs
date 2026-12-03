@@ -46,6 +46,7 @@ import qualified Beckn.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified Data.Aeson
+import qualified Data.HashMap.Strict as HM
 import Data.List (sortBy)
 import Data.Maybe ()
 import Data.Ord (comparing)
@@ -137,7 +138,10 @@ data OnSearchResult = OnSearchResult
   { searchRequest :: SearchRequest,
     estimates :: [DEstimate.Estimate],
     quotes :: [DQuote.Quote],
-    riderConfig :: Maybe DRiderConfig.RiderConfig
+    riderConfig :: Maybe DRiderConfig.RiderConfig,
+    -- | Fare breakups of every estimate and quote above, keyed by entity id: the same rows this
+    -- on_search just wrote, so the sync path can build the response without reading them back.
+    fareBreakupsByEntityId :: HM.HashMap Text [DFareBreakup.FareBreakup]
   }
 
 data ProviderInfo = ProviderInfo
@@ -385,10 +389,13 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
       Redis.withWaitAndLockRedis lockKey 5 50000 $ do
         QEstimate.createMany estimates
         QQuote.createMany quotes
+        -- Estimate and quote ids were just made by generateGUID above, so no fare_breakup_info row can
+        -- exist for them yet: create directly instead of upsert (no per-entity lock, no lookup that
+        -- always misses KV and falls through to Postgres). This block already holds estimateBuildLock.
         forM_ (zip estimates preferredEstimatesInfo) $ \(estimate, estimateInfo) ->
-          whenJust estimateInfo.fareBreakups $ \items -> SFareBreakupInfo.upsertFareBreakupInfo estimate.id.getId DFareBreakup.ESTIMATE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+          whenJust estimateInfo.fareBreakups $ \items -> SFareBreakupInfo.createFareBreakupInfoRow estimate.id.getId DFareBreakup.ESTIMATE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
         forM_ (zip quotes preferredQuotesInfo) $ \(quote, quoteInfo) ->
-          whenJust quoteInfo.fareBreakups $ \items -> SFareBreakupInfo.upsertFareBreakupInfo quote.id.getId DFareBreakup.QUOTE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+          whenJust quoteInfo.fareBreakups $ \items -> SFareBreakupInfo.createFareBreakupInfoRow quote.id.getId DFareBreakup.QUOTE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
         -- Same reason as the guard in Domain.Action.UI.Search: a pending booking fee is the
         -- rider's only route back to the pay-fee screen and nothing re-derives it. on_search
         -- fires for every search, including one made while a fee is owed, so clearing
@@ -418,7 +425,11 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
           when shouldAutoSelectFinal $ autoSelectEstimate searchRequest.riderId requiredEstimate.id
 
       Metrics.finishSearchMetrics merchant.name transactionId
-      pure $ Just OnSearchResult {searchRequest, estimates, quotes, riderConfig}
+      let fareBreakupsByEntityId =
+            HM.fromList $
+              [(e.id.getId, SFareBreakupInfo.fareBreakupsFromItems e.id.getId DFareBreakup.ESTIMATE info.fareBreakups) | (e, info) <- zip estimates preferredEstimatesInfo]
+                <> [(q.id.getId, SFareBreakupInfo.fareBreakupsFromItems q.id.getId DFareBreakup.QUOTE info.fareBreakups) | (q, info) <- zip quotes preferredQuotesInfo]
+      pure $ Just OnSearchResult {searchRequest, estimates, quotes, riderConfig, fareBreakupsByEntityId}
   where
     isReservedRideSearch :: DSearchReq.SearchRequest -> Bool
     isReservedRideSearch searchReq =

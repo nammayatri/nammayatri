@@ -25,6 +25,7 @@ upsert cancellationReason = do
         [ Se.Set BeamBCR.bookingId (getId cancellationReason.bookingId),
           Se.Set BeamBCR.rideId (getId <$> cancellationReason.rideId),
           Se.Set BeamBCR.source cancellationReason.source,
+          Se.Set BeamBCR.faultParty cancellationReason.faultParty,
           Se.Set BeamBCR.reasonCode cancellationReason.reasonCode,
           Se.Set BeamBCR.reasonStage cancellationReason.reasonStage,
           Se.Set BeamBCR.additionalInfo cancellationReason.additionalInfo

@@ -7,7 +7,7 @@ import qualified Domain.Types.FRFSTicketBookingStatus as FTBooking
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import Domain.Types.Merchant as Merchant
 import Kernel.External.Encryption
-import Kernel.External.Types (SchedulerFlow)
+import Kernel.External.Types (Language, SchedulerFlow)
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -45,7 +45,7 @@ onCancelCore ::
   Merchant ->
   Booking.FRFSTicketBooking ->
   DOnCancel ->
-  m (Maybe (Maybe Text, Maybe Text, FRFSUtils.FRFSFareParameters))
+  m (Maybe (Maybe Text, Maybe Text, Maybe Language, FRFSUtils.FRFSFareParameters))
 onCancelCore merchant booking' dOnCancel = do
   let booking = booking' {Booking.bppOrderId = Just dOnCancel.bppOrderId}
   let refundAmount = fromMaybe (negate dOnCancel.baseFare) dOnCancel.refundAmount
@@ -55,7 +55,7 @@ onCancelCore merchant booking' dOnCancel = do
       void $ QTBooking.updateRefundCancellationChargesAndIsCancellableByBookingId (Just refundAmount) (Just cancellationCharges) (Just True) booking.id
       return Nothing
     Spec.CANCELLED -> do
-      sideEffectData <- FRFSCancel.handleCancelledStatus merchant booking refundAmount cancellationCharges dOnCancel.messageId (isCounterCancellation dOnCancel)
+      sideEffectData <- FRFSCancel.handleCancelledStatus merchant booking refundAmount cancellationCharges dOnCancel.messageId (cancelModeOf dOnCancel)
       return (Just sideEffectData)
     Spec.CANCEL_INITIATED -> do
       void $ FRFSUtils.markFRFSBookingStatus FTBooking.CANCEL_INITIATED "cancel_initiated" booking

@@ -139,6 +139,7 @@ dependencies:
   - config-pilot
   - behavior-tracker
   - incentive-journey
+  - permit
   - behavior-engine
   - consequence-engine
   - communication-engine
@@ -164,14 +165,11 @@ library:
     - -Widentities
     - -fhide-source-paths
     - -Werror
-    - -Wwarn=ambiguous-fields
   when:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -180,14 +178,11 @@ library:
           - -j4
       else:
         ghc-options:
-          - -Wno-ambiguous-fields
           - -Wno-incomplete-uni-patterns
-          - -Wno-incomplete-record-updates
           - -O2
           - -j4
   dependencies:
     - mobility-core
-    - haskell-cac
     - beckn-spec
     - location-updates
     - special-zone-a
@@ -199,8 +194,6 @@ library:
     - utils
     - external
     - dashcam
-  extra-libraries:
-    - cac_client
 
 executables:
   dynamic-offer-driver-app-exe:
@@ -215,9 +208,7 @@ executables:
       - condition: flag(Local)
         then:
           ghc-options:
-            - -Wno-ambiguous-fields
             - -Wno-incomplete-uni-patterns
-            - -Wno-incomplete-record-updates
             - -O0
             - -funfolding-use-threshold20
             - -fno-cse
@@ -226,19 +217,14 @@ executables:
             - -j4
         else:
           ghc-options:
-            - -Wno-ambiguous-fields
             - -Wno-incomplete-uni-patterns
-            - -Wno-incomplete-record-updates
             - -O2
             - -j4
     dependencies:
       - dynamic-offer-driver-app
       - mobility-core
-      - haskell-cac
       - beckn-spec
       - beckn-services
-    extra-libraries:
-      - cac_client
 
 tests:
   driver-app-test:
@@ -248,13 +234,10 @@ tests:
       - -threaded
       - -rtsopts
       - -with-rtsopts=-N
-      - -Wno-ambiguous-fields
       - -Wno-incomplete-uni-patterns
-      - -Wno-incomplete-record-updates
     dependencies:
       - dynamic-offer-driver-app
       - mobility-core
-      - haskell-cac
       - beckn-spec
       - beckn-services
       - aeson
@@ -262,5 +245,3 @@ tests:
       - tasty-hunit
       - text
       - bytestring
-    extra-libraries:
-      - cac_client

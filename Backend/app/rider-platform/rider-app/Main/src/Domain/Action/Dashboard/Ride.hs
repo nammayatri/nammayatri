@@ -49,6 +49,7 @@ import Domain.Action.Dashboard.Route (mkGetLocation)
 import qualified Domain.Action.UI.EstimateBP as EstimateBP
 import qualified Domain.Types.Booking as DB
 import qualified Domain.Types.Booking as DTB
+import qualified Domain.Types.Booking.API as DBookingAPI
 import qualified Domain.Types.BookingCancellationReason as DBCReason
 import qualified Domain.Types.BookingStatus as DTB
 import Domain.Types.CancellationReason
@@ -64,13 +65,15 @@ import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.SearchRequest as Fields
+import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import Kernel.Beam.Functions as B
 import Kernel.External.Encryption
 import qualified Kernel.External.Maps as Maps
 import qualified Kernel.External.Payment.Interface.Types as PaymentInterface
 import qualified Kernel.External.Ticket.Interface.Types as Ticket
-import Kernel.External.Types (SchedulerFlow, ServiceFlow)
+import Kernel.External.Types (Language, SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto hiding (count, isNothing, on)
 import qualified Kernel.Storage.Hedis as Hedis
@@ -106,6 +109,7 @@ import qualified SharedLogic.Ride
 import Storage.CachedQueries.Merchant (findByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingCancellationReason as QBCReason
 import qualified Storage.Queries.BookingPartiesLink as QBPL
@@ -342,7 +346,7 @@ getRideKaptureList merchantShortId _ mbRideShortId countryCode mbPhoneNumber _ =
   let rideItem = DL.sortBy (\a b -> compare b.ride.createdAt a.ride.createdAt) rideItems
   let lastNRides = map (.ride) rideItem
       lastNBookingStatus = map (.bookingStatus) rideItem
-  ridesDetail <- mapM (\ride -> rideInfo merchant.id (cast ride.id)) lastNRides
+  ridesDetail <- mapM (\ride -> rideInfo merchant.id Nothing (cast ride.id)) lastNRides
   let rdList = map (makeRequiredRideDetail personId) (zip3 lastNRides ridesDetail lastNBookingStatus)
   return Common.TicketRideListRes {rides = rdList}
   where
@@ -389,14 +393,17 @@ getRideKaptureList merchantShortId _ mbRideShortId countryCode mbPhoneNumber _ =
 getRideInfo ::
   ShortId DM.Merchant ->
   Context.City ->
+  Maybe Language ->
   Id Common.Ride ->
   Flow Common.RideInfoRes
-getRideInfo merchantShortId _ rideId = do
+getRideInfo merchantShortId _ mbDashboardLanguage rideId = do
   merchant <- findMerchantByShortId merchantShortId
-  rideInfo merchant.id rideId
+  rideInfo merchant.id mbDashboardLanguage rideId
 
-rideInfo :: Id DM.Merchant -> Id Common.Ride -> Flow Common.RideInfoRes
-rideInfo merchantId reqRideId = do
+-- | The tier name and the offer title are in the given language, as stored when there is none (the
+-- issue flow, the ticket ride list).
+rideInfo :: Id DM.Merchant -> Maybe Language -> Id Common.Ride -> Flow Common.RideInfoRes
+rideInfo merchantId mbLanguage reqRideId = do
   let rideId = cast @Common.Ride @DRide.Ride reqRideId
   ride <- B.runInReplica $ QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- B.runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
@@ -414,7 +421,10 @@ rideInfo merchantId reqRideId = do
   fareBreakup <- SFareBreakdown.getRideFareRows breakdown ride
   unless (merchantId == booking.merchantId) $ throwError (RideDoesNotExist rideId.getId)
   person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
-  mbOfferInfo <- getRideOfferInfo booking ride person
+  mbOfferInfo <- getRideOfferInfo mbLanguage booking ride person
+  translatedTierName <- forM booking.serviceTierName $ \tierName -> case mbLanguage of
+    Just language -> CQTranslations.findTranslatedTextOrOpsText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) tierName
+    Nothing -> pure (textAsReceived tierName)
   mbBCReason <-
     if ride.status == DRide.CANCELLED
       then B.runInReplica $ QBCReason.findByRideBookingId booking.id
@@ -440,6 +450,10 @@ rideInfo merchantId reqRideId = do
   let fareProductType = mkFareProductType booking.bookingDetails
   mbSos <- SafetyCQSos.findByRideId (cast ride.id)
   let mbSosId = (cast @SafetyDSos.Sos @Dashboard.Common.Sos . (.id)) <$> mbSos
+  -- The card the ride was charged to, found the same way as for the rider's own booking screen. A cash ride has
+  -- no payment order, so no card.
+  mbPaymentOrder <- B.runInReplica $ QPaymentOrder.findByDomainEntityId ride.id.getId
+  mbCardInfo <- B.runInReplica $ DBookingAPI.getOrderCardInfo mbPaymentOrder
   pure
     Common.RideInfoRes
       { rideId = reqRideId,
@@ -457,7 +471,7 @@ rideInfo merchantId reqRideId = do
         vehicleNo = ride.vehicleNumber,
         vehicleModel = ride.vehicleModel,
         vehicleVariant = ride.vehicleVariant,
-        vehicleServiceTierName = booking.serviceTierName,
+        vehicleServiceTierName = translatedTierName,
         rideBookingTime = booking.createdAt,
         actualDriverArrivalTime = ride.driverArrivalTime,
         rideStartTime = ride.rideStartTime,
@@ -499,11 +513,14 @@ rideInfo merchantId reqRideId = do
         rideDistanceSaved = mbSearchRequest >>= (.betterPointRideDistanceSaved),
         specialLocationTag = booking.specialLocationTag,
         specialLocationName = booking.specialLocationName,
-        isScheduled = booking.isScheduled
+        isScheduled = booking.isScheduled,
+        customerId = Just (cast booking.riderId),
+        paymentStatus = Just ride.paymentStatus,
+        cardInfo = (\card -> Common.RideCardDetails {cardBrand = card.cardBrand, cardType = card.cardType, cardLastFourDigits = card.cardLastFourDigits}) <$> mbCardInfo
       }
 
-getRideOfferInfo :: DB.Booking -> DRide.Ride -> DP.Person -> Flow (Maybe Common.RideOfferInfo)
-getRideOfferInfo booking ride person =
+getRideOfferInfo :: Maybe Language -> DB.Booking -> DRide.Ride -> DP.Person -> Flow (Maybe Common.RideOfferInfo)
+getRideOfferInfo mbLanguage booking ride person =
   forM booking.selectedOfferId $ \selectedOfferId -> B.runInReplica $ do
     mbBookingOffer <- QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
     mbRideOffer <-
@@ -517,11 +534,14 @@ getRideOfferInfo booking ride person =
         | rideOffer.payoutAmount > 0 -> cashbackOfferStatus (isJust person.payoutVpa) <$> RidePaymentFinance.findCashbackPayoutEntries ride.id.getId
         | otherwise -> (,Nothing) <$> getDiscountOfferStatus ride.id rideOffer.offerId
     let mbOffer = listToMaybe $ catMaybes [mbRideOffer, mbBookingOffer]
+    translatedOfferTitle <- fmap join . forM mbOffer $ \offer -> case mbLanguage of
+      Just _ -> CQTranslations.findOptionalTranslatedText booking.merchantOperatingCityId mbLanguage (Offer_Title offer.offerId) offer.offerTitle
+      Nothing -> pure (textAsReceived <$> offer.offerTitle)
     pure
       Common.RideOfferInfo
         { offerId = maybe selectedOfferId (.offerId) mbOffer,
           offerCode = mbOffer <&> (.offerCode),
-          offerTitle = mbOffer >>= (.offerTitle),
+          offerTitle = translatedOfferTitle,
           status = offerStatus,
           currency = booking.estimatedFare.currency,
           discountAmount = mbRideOffer <&> (.discountAmount),
@@ -584,6 +604,9 @@ mkEntityType = \case
   DFareBreakup.INITIAL_BOOKING -> Common.INITIAL_BOOKING
   DFareBreakup.ESTIMATE -> Common.ESTIMATE
   DFareBreakup.QUOTE -> Common.QUOTE
+  -- Mid-ride collect-payment snapshot; these screens only read RIDE/BOOKING rows, so it never reaches here.
+  -- Mapped to RIDE (ride-level fare lines) rather than widening the dashboard/issue API enums.
+  DFareBreakup.COLLECTED_FARE -> Common.RIDE
 
 mkFareProductType :: DTB.BookingDetails -> FareProductType
 mkFareProductType bookingDetails = case bookingDetails of
@@ -659,6 +682,7 @@ buildBookingCancellationReason booking mbRideId = do
         reasonStage = Nothing,
         additionalInfo = Nothing,
         driverCancellationLocation = Nothing,
+        faultParty = Nothing,
         driverDistToPickup = Nothing,
         riderId = Just booking.riderId,
         createdAt = now,
@@ -794,7 +818,7 @@ postRidePayoutOfferSync merchantShortId _ _mbRequestorId req = withDynamicLogLev
               person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
               totalFare <- ride.totalFare & fromMaybeM (RideFieldNotPresent "totalFare")
               breakups <- QFareBreakup.findAllByEntityIdAndEntityType ride.id.getId DFareBreakup.RIDE
-              let (fareCtx, discountApplicableFareAmountTaxIncl) = SOffer.offerFareCtx totalFare.amount breakups
+              let (fareCtx, discountApplicableFareAmountTaxIncl) = SOffer.offerFareCtx booking.fareSettlementType totalFare.amount breakups
                   offerBasePrice = mkPrice (Just totalFare.currency) discountApplicableFareAmountTaxIncl
               offerStatsInput <- SPayment.buildOfferStatsInput person
               mbRideOfferEntity <- SOffer.processRideOffer (Just offerStatsInput) booking person ride offerBasePrice fareCtx

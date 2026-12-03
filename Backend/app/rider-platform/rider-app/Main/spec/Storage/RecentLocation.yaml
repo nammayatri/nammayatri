@@ -54,7 +54,6 @@ RecentLocation:
 
   extraOperations:
     - EXTRA_QUERY_FILE
-    - EXTRA_DOMAIN_TYPE_FILE
 
   constraints:
     id: PrimaryKey

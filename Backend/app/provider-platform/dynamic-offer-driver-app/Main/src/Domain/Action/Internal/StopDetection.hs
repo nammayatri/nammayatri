@@ -3,10 +3,10 @@ module Domain.Action.Internal.StopDetection where
 import qualified BecknV2.OnDemand.Enums as Enums
 import Data.OpenApi (ToSchema)
 import qualified Domain.Types.Booking as Fields
-import qualified Domain.Types.MerchantPushNotification as Fields
 import qualified Domain.Types.Person as DP
 import Domain.Types.Ride
 import qualified Domain.Types.Ride as DRide
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.Trip as DTC
 import qualified Domain.Types.VehicleServiceTier as Fields
 import Environment
@@ -60,7 +60,7 @@ stopDetection StopDetectionReq {..} = do
         let condition = sendNotificationCondition threshold suppressCount currStopCount
         case ride.status of
           NEW -> do
-            mbMerchantPN <- CPN.findMatchingMerchantPN booking.merchantOperatingCityId "STOP_DETECTION_KEY" Nothing Nothing driver.language Nothing
+            mbMerchantPN <- CPN.findMatchingMerchantPNByKey booking.merchantOperatingCityId DriverPush_Ride_StopDetected Nothing Nothing driver.language Nothing
             case (condition, mbMerchantPN) of
               (True, Just merchantPN) -> do
                 sendStopDetectionAlert booking.merchantOperatingCityId merchantPN driver
@@ -72,6 +72,8 @@ stopDetection StopDetectionReq {..} = do
                 DTC.Rental _ -> logDebug $ "Skipping safety alert for rental ride with id" <> rideId.getId
                 DTC.IntercityRental _ _ -> logDebug $ "Skipping safety alert for rental ride with id" <> rideId.getId
                 DTC.InterCity _ _ -> logDebug $ "Skipping safety alert for intercity ride with id" <> rideId.getId
+                -- a run halts at every stop by design, and there is no BAP booking to alert
+                DTC.SharedRoute _ -> logDebug $ "Skipping safety alert for shared route run with id" <> rideId.getId
                 _ -> BP.sendSafetyAlertToBAP booking ride Enums.RIDE_STOPPAGE driver vehicle
               _ -> logDebug $ "Either condition not met or no merchant PN for driver with id" <> driverId.getId
           _ -> logDebug $ "Ride status for rideId:" <> rideId.getId
@@ -81,7 +83,7 @@ stopDetection StopDetectionReq {..} = do
   where
     sendNotificationCondition threshold suppressCount currStopCount = (currStopCount >= threshold) && (((currStopCount - threshold) `mod` suppressCount) == 0)
     sendStopDetectionAlert merchantOperatingCityId merchantPN driver = do
-      Notify.driverStopDetectionAlert merchantOperatingCityId Notification.DRIVER_STOP_DETECTED merchantPN.title merchantPN.body driver driver.deviceToken
+      Notify.driverStopDetectionAlert merchantOperatingCityId Notification.DRIVER_STOP_DETECTED (Notify.pushContentOfRow merchantPN []) driver driver.deviceToken
       logDebug $ "Successfully sent notification of Stopdetected to driverId" <> driverId.getId
 
 mkStopCountRedisKey :: Text -> Text

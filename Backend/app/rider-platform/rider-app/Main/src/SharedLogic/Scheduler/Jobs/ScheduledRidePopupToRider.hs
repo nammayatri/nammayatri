@@ -40,13 +40,10 @@ sendScheduledRidePopupToRider Job {id, jobInfo} = withLogTag ("JobId-" <> id.get
   let jobData = jobInfo.jobData
       bookingId = jobData.bookingId
   booking <- runInReplica $ QBooking.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
-  case booking.status of
-    DTB.CANCELLED -> terminateJob
-    DTB.REALLOCATED -> terminateJob
-    _ -> do
-      let title = "Scheduled Ride Reminder"
-          body = "Your scheduled ride is about to start. Please be ready for the ride."
-      void $ notifyAboutScheduledRide booking title body
+  if booking.status `elem` (DTB.CANCELLED : Fields.replacedBookingStatuses)
+    then terminateJob
+    else do
+      void $ notifyAboutScheduledRide booking
       return Complete
   where
     terminateJob = return $ Terminate "Job Terminated because this booking is cancelled or reallocated"

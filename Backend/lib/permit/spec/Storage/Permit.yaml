@@ -1,0 +1,328 @@
+imports:
+  Merchant: Lib.Permit.Domain.Types.Common
+  MerchantOperatingCity: Lib.Permit.Domain.Types.Common
+  Day: Data.Time
+  EncryptedHashedField: Kernel.External.Encryption
+  DbHash: Kernel.External.Encryption
+  PermitType: Lib.Permit.Types
+  PermitRuleStage: Lib.Permit.Types
+  PermitRuleOutcome: Lib.Permit.Types
+  EmergencyContact: Lib.Permit.Types
+  PermitDocumentType: Lib.Permit.Domain.Types.PermitApplicationDocument
+  Value: Data.Aeson
+
+PermitApplicant:
+  tableName: permit_applicant
+
+  fields:
+    id: Id PermitApplicant
+    mobileCountryCode: Text
+    mobileNumber: EncryptedHashedField e Text
+    merchantId: Id Merchant
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+
+  excludedFields: [merchantId, merchantOperatingCityId]
+  beamInstance: MakeTableInstancesGenericSchema
+  defaultQueryTypeConstraint: "(Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r)"
+
+PermitApplication:
+  tableName: permit_application
+
+  types:
+    PermitStatus:
+      enum: "DRAFT, SUBMITTED, AWAITING_DC, APPROVED, REJECTED, CHECKPOINT_REJECTED, WITHDRAWN"
+      derive: "HttpInstance"
+    ApprovalLevel:
+      enum: "STANDARD, DC"
+
+  fields:
+    id: Id PermitApplication
+    referenceNo: Text
+    permitType: PermitType
+    applicantId: Id PermitApplicant
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    status: PermitStatus
+    # Permit-type specific details as JSON, encrypted as one value.
+    details: EncryptedHashedField e Text
+    validFrom: UTCTime
+    validTill: UTCTime
+    permitDate: Day
+    # Each permit type decides what these mean. For PICNIC: vehicle and driving licence.
+    primaryConflictHash: Maybe Text
+    secondaryConflictHash: Maybe Text
+    approvalLevel: ApprovalLevel
+    consentAt: Maybe UTCTime
+    submittedAt: Maybe UTCTime
+    decisionReason: Maybe Text
+    decidedById: Maybe Text
+    decidedByName: Maybe Text
+    decidedAt: Maybe UTCTime
+    qrToken: Maybe (EncryptedHashedField e Text)
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+    applicantId: SecondaryKey
+    referenceNo: "!SecondaryKey"
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+    findByReferenceNo:
+      kvFunction: findOneWithKV
+      where: referenceNo
+    findAllByApplicantId:
+      kvFunction: findAllWithOptionsKV
+      where: applicantId
+      orderBy:
+        field: createdAt
+        order: desc
+
+  beamFields:
+    qrToken:
+      qrTokenEncrypted: Maybe Text
+      qrTokenHash: Maybe DbHash
+
+  fromTType:
+    qrToken: EncryptedHashed <$> (Encrypted <$> qrTokenEncrypted) <*> qrTokenHash|E
+
+  toTType:
+    qrTokenEncrypted: (qrToken <&> unEncrypted . (.encrypted))|E
+    qrTokenHash: (qrToken <&> (.hash))|E
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+    - GENERATE_INDEXES
+
+  extraIndexes:
+    - columns: [merchantOperatingCityId, permitType, status, permitDate]
+
+  excludedFields: [merchantId, merchantOperatingCityId]
+  beamInstance: MakeTableInstancesGenericSchema
+  defaultQueryTypeConstraint: "(Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r)"
+
+PermitApplicationDocument:
+  tableName: permit_application_document
+
+  types:
+    PermitDocumentType:
+      enum: "RC, INSURANCE, PUC, ROAD_TAX, FITNESS, VEHICLE_PERMIT, SPEED_LIMITER, DRIVING_LICENCE, CHALLAN_STATUS, APPLICANT_AADHAAR, DRIVER_AADHAAR"
+      derive: "HttpInstance"
+
+  fields:
+    id: Id PermitApplicationDocument
+    applicationId: Id PermitApplication
+    documentType: PermitDocumentType
+    s3Path: Text
+    contentType: Text
+    sizeBytes: Int
+    fileHash: Text
+    validUntil: Maybe Day
+    lifetime: Bool
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+    applicationId: SecondaryKey
+
+  queries:
+    findAllByApplicationId:
+      kvFunction: findAllWithKV
+      where: applicationId
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+    - GENERATE_INDEXES
+
+  extraIndexes:
+    - columns: [applicationId, documentType]
+      unique: true
+
+  excludedFields: [merchantId, merchantOperatingCityId]
+  beamInstance: MakeTableInstancesGenericSchema
+  defaultQueryTypeConstraint: "(Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r)"
+
+PermitApplicationEvent:
+  tableName: permit_application_event
+
+  types:
+    PermitActorType:
+      enum: "APPLICANT, OFFICIAL"
+
+  fields:
+    id: Id PermitApplicationEvent
+    applicationId: Id PermitApplication
+    actorType: PermitActorType
+    actorId: Text
+    actorName: Maybe Text
+    action: Text
+    reason: Maybe Text
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+    applicationId: SecondaryKey
+
+  queries:
+    findAllByApplicationId:
+      kvFunction: findAllWithOptionsKV
+      where: applicationId
+      orderBy:
+        field: createdAt
+        order: asc
+
+  excludedFields: [merchantId, merchantOperatingCityId]
+  beamInstance: MakeTableInstancesGenericSchema
+  defaultQueryTypeConstraint: "(Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r)"
+
+PermitConfig:
+  tableName: permit_config
+  derives: "Generic,Show,Eq,ToJSON,FromJSON"
+
+  fields:
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    permitType: PermitType
+    enabled: Bool
+    referencePrefix: Text
+    rejectionReasons: "[Text]"
+    emergencyContacts: "[EmergencyContact]"
+    maxResubmissions: Int
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    merchantOperatingCityId: PrimaryKey
+    permitType: PrimaryKey
+
+  beamType:
+    emergencyContacts: Value
+
+  toTType:
+    emergencyContacts: Kernel.Prelude.toJSON emergencyContacts|E
+
+  fromTType:
+    emergencyContacts: fromMaybe [] (Kernel.Utils.JSON.valueToMaybe emergencyContacts)|E
+
+  sqlType:
+    rejectionReasons: text[]
+    emergencyContacts: json
+
+  default:
+    enabled: "false"
+    referencePrefix: "'PMT'"
+    rejectionReasons: "'{}'"
+    emergencyContacts: "'[]'"
+    maxResubmissions: "0"
+
+  queries:
+    findByMerchantOpCityIdAndPermitType:
+      kvFunction: findOneWithKV
+      where:
+        and: [merchantOperatingCityId, permitType]
+
+  excludedFields: [merchantId, merchantOperatingCityId]
+  beamInstance: MakeTableInstancesGenericSchema
+  defaultQueryTypeConstraint: "(Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r)"
+
+PermitDocumentConfig:
+  tableName: permit_document_config
+  derives: "Generic,Show,Eq,ToJSON,FromJSON"
+
+  fields:
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    permitType: PermitType
+    documentType: PermitDocumentType
+    isMandatory: Bool
+    checkExpiry: Bool
+    lifetimeAllowed: Bool
+    displayOrder: Int
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    merchantOperatingCityId: PrimaryKey
+    permitType: PrimaryKey
+    documentType: PrimaryKey
+
+  default:
+    isMandatory: "true"
+    checkExpiry: "true"
+    lifetimeAllowed: "false"
+    displayOrder: "0"
+
+  queries:
+    findAllByMerchantOpCityIdAndPermitType:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantOperatingCityId, permitType]
+
+  excludedFields: [merchantId, merchantOperatingCityId]
+  beamInstance: MakeTableInstancesGenericSchema
+  defaultQueryTypeConstraint: "(Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r)"
+
+PermitRule:
+  tableName: permit_rule
+  derives: "Generic,Show,Eq,ToJSON,FromJSON"
+
+  fields:
+    id: Id PermitRule
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    permitType: PermitType
+    code: Text
+    stages: "[PermitRuleStage]"
+    conditions: Value
+    outcome: PermitRuleOutcome
+    outcomeValue: Maybe Text
+    clause: Maybe Text
+    priority: Int
+    enabled: Bool
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+
+  sqlType:
+    stages: text[]
+    conditions: json
+
+  default:
+    priority: "0"
+    enabled: "true"
+
+  queries:
+    findAllByMerchantOpCityIdAndPermitType:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantOperatingCityId, permitType]
+
+  extraOperations:
+    - GENERATE_INDEXES
+
+  extraIndexes:
+    - columns: [merchantOperatingCityId, permitType, code]
+      unique: true
+
+  excludedFields: [merchantId, merchantOperatingCityId]
+  beamInstance: MakeTableInstancesGenericSchema
+  defaultQueryTypeConstraint: "(Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r)"

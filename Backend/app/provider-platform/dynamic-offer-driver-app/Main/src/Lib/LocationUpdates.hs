@@ -22,6 +22,7 @@ module Lib.LocationUpdates
     editDestinationSnapEntityIdSuffix,
     approxRouteEntityIdSuffix,
     snapToRoadReqPoints,
+    withoutPreviousBatchSegment,
   )
 where
 
@@ -37,6 +38,7 @@ import qualified Domain.Types.MerchantPushNotification as Fields
 import Domain.Types.Person
 import Domain.Types.Ride
 import qualified Domain.Types.RideRoute as RI
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import Domain.Types.TransporterConfig
 import qualified Domain.Types.Trip as Trip
 import Environment (RideEventsPublisherCfg)
@@ -61,6 +63,7 @@ import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified SharedLogic.CallBAP as BP
 import SharedLogic.CallBAPInternal (AppBackendBapInternal)
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
+import qualified SharedLogic.GpsDetectedTolls as GpsDetectedTolls
 import SharedLogic.Ride
 import Storage.Beam.Toll ()
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
@@ -257,16 +260,38 @@ updateTollRouteDeviation _ _ Nothing _ _ = do
   return (False, False)
 updateTollRouteDeviation merchantOpCityId driverId (Just ride) batchWaypoints mbPreviousRouteSegment = do
   let driverDeviatedToTollRoute = fromMaybe False ride.driverDeviatedToTollRoute
-  isTollPresentOnCurrentRoute <-
-    isJust
-      <$> TollsDetector.getTollInfoOnRoute
-        merchantOpCityId.getId
-        (Just $ TollsDetector.TollTracking TollsDetector.TollTrackingDeviation driverId.getId)
-        mbPreviousRouteSegment
-        batchWaypoints
+  mbTollInfoOnCurrentRoute <-
+    TollsDetector.getTollInfoOnRoute
+      merchantOpCityId.getId
+      (Just $ TollsDetector.TollTracking TollsDetector.TollTrackingDeviation driverId.getId)
+      mbPreviousRouteSegment
+      (withoutPreviousBatchSegment mbPreviousRouteSegment batchWaypoints)
+  let isTollPresentOnCurrentRoute = isJust mbTollInfoOnCurrentRoute
+  -- Collect payment: keep the tolls found on the driven route, not just the flag. Mid-ride the
+  -- ride's own toll fields stay empty until end ride, so this is what lets the collect-payment
+  -- preview bill a toll the driver has already crossed. End ride does not read it.
+  -- Failures are swallowed: an exception here would abort the batch and flag the ride's distance
+  -- calculation as failed, which changes what end ride bills. Not forked, since it read-modify-writes.
+  whenJust mbTollInfoOnCurrentRoute $ \tollInfo ->
+    withTryCatch "recordGpsDetectedTolls" (GpsDetectedTolls.recordGpsDetectedTolls merchantOpCityId ride.id tollInfo)
+      >>= either (\e -> logError $ "recordGpsDetectedTolls failed for ride " <> ride.id.getId <> ": " <> show e) pure
   when (isTollPresentOnCurrentRoute && not driverDeviatedToTollRoute) $ do
     QRide.updateDriverDeviatedToTollRoute ride.id isTollPresentOnCurrentRoute
   return (driverDeviatedToTollRoute, isTollPresentOnCurrentRoute)
+
+-- | The batch the per-batch toll check scans, without the segment it already scanned last batch.
+--
+-- Each batch reaches the deviation checks with the previous batch's last two points in front of it,
+-- so route checks see a continuous line. The segment between those two points was the last segment
+-- of the previous batch, so scanning it again counts a toll crossed on it twice (two toll-crossed
+-- pushes, and the collect-payment preview billing the toll twice). Dropping the first point keeps the
+-- segment that joins the two batches, which no batch has scanned yet; the previous segment is still
+-- passed to the detector separately, where polygon start gates need it.
+-- Anything that does not start with the previous segment (the first batch of a ride) is returned as is.
+withoutPreviousBatchSegment :: Maybe LineSegment -> [LatLong] -> [LatLong]
+withoutPreviousBatchSegment (Just (LineSegment segStart segEnd)) (p1 : rest@(p2 : _))
+  | p1 == segStart && p2 == segEnd = rest
+withoutPreviousBatchSegment _ waypoints = waypoints
 
 getTravelledDistanceAndTollInfo :: LocationUpdateFlow m r c => Id DMOC.MerchantOperatingCity -> Maybe Ride -> Meters -> Maybe TollsDetector.TollInfo -> m (Meters, Maybe TollsDetector.TollInfo)
 getTravelledDistanceAndTollInfo _ Nothing _ estimatedTollInfo = do
@@ -340,9 +365,9 @@ buildRideInterpolationHandler merchantId merchantOpCityId rideId isEndRide mbBat
       snapToRoad'
       ( \driverId -> do
           person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-          mbMerchantPN <- CPN.findMatchingMerchantPN merchantOpCityId "TOLL_CROSSED" Nothing Nothing person.language Nothing
+          mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Ride_TollCrossed Nothing Nothing person.language Nothing
           whenJust mbMerchantPN $ \merchantPN -> do
-            let entityData = TN.NotifReq {entityId = person.id.getId, title = merchantPN.title, message = merchantPN.body}
+            let entityData = TN.mkNotifReq person.id.getId (TN.pushContentOfRow merchantPN [])
             TN.notifyDriverOnEvents person.merchantOperatingCityId person.id person.deviceToken entityData merchantPN.fcmNotificationType
       )
       ( \driverId -> do

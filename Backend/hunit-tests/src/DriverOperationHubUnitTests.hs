@@ -1,6 +1,3 @@
-{-# LANGUAGE DuplicateRecordFields #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module DriverOperationHubUnitTests where
 
 -- Imports for the real function and types

@@ -1,18 +1,13 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Lib.Finance.Storage.Queries.PgPayoutSettlementReportExtra where
 
-import qualified Data.Time as Time
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Lib.Finance.Domain.Types.PgPayoutSettlementReport as Domain
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Beam.PgPayoutSettlementReport as Beam
-import Lib.Finance.Storage.Queries.OrphanInstances.PgPayoutSettlementReport
+import Lib.Finance.Storage.Queries.OrphanInstances.PgPayoutSettlementReport ()
 import qualified Sequelize as Se
 
 findByPayoutRequestIds ::

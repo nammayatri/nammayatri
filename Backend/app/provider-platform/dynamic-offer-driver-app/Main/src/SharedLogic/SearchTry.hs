@@ -56,6 +56,7 @@ import SharedLogic.Allocator
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.Booking as SBooking
 import SharedLogic.DriverPool (getBatchingMode, getNextBatchScheduleTime)
+import SharedLogic.DriverPool.Config (getDriverPoolConfig)
 import SharedLogic.DriverPool.Types
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.FarePolicy
@@ -65,7 +66,6 @@ import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.Pricing
 import SharedLogic.ScheduledRideTopDrivers (topDriversLeadTime)
 import qualified SharedLogic.Type as SLT
-import Storage.Cac.DriverPoolConfig (getDriverPoolConfig)
 import qualified Storage.CachedQueries.SystemConfigs.LeanFlow as CQLF
 import qualified Storage.CachedQueries.VehicleServiceTier as CQDVST
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
@@ -79,7 +79,12 @@ import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
 import qualified Tools.SharedRedisKeys as SharedRedisKeys
 import TransactionLogs.Types
-import Utils.Common.Cac.KeyNameConstants
+
+-- | Earliest a scheduled search is first dispatched, in seconds. A rider reschedule waits longer: its old
+-- driver, the search's dedicated driver, is freed only once the BAP has acked on_confirm and must be
+-- free when the first round runs.
+firstScheduledDispatchIn :: DSR.SearchRequest -> NominalDiffTime
+firstScheduledDispatchIn searchReq = if isJust searchReq.rescheduledFromBookingId then 5 else 2
 
 getNextScheduleTime ::
   ( MonadFlow m,
@@ -111,18 +116,16 @@ getNextScheduleTime driverPoolConfig searchRequest now = do
             [] -> do
               void $ Redis.withCrossAppRedis $ Redis.del scheduleSearchKey
               return Nothing
-            (next : _) -> return $ Just $ max 2 (searchRequest.startTime `diffUTCTime` (next `addUTCTime` now))
-        else return $ Just $ max 2 (searchRequest.startTime `diffUTCTime` (scheduleTryTime `addUTCTime` now))
+            (next : _) -> return $ Just $ max (firstScheduledDispatchIn searchRequest) (searchRequest.startTime `diffUTCTime` (next `addUTCTime` now))
+        else return $ Just $ max (firstScheduledDispatchIn searchRequest) (searchRequest.startTime `diffUTCTime` (scheduleTryTime `addUTCTime` now))
   where
     scheduleSearchKey = "ScheduleSearch-" <> searchRequest.id.getId
     setKey scheduleTryTimes = Redis.withCrossAppRedis $ Redis.setExp scheduleSearchKey scheduleTryTimes 432000
     getKey = Redis.withCrossAppRedis $ Redis.safeGet scheduleSearchKey
 
--- | Radius of a stand-by better-driver search: the city's proximity abort radius
--- (betterDriverProximityAbortRadiusMeters), the same for every batch. A search only runs while
--- the assigned driver is outside that radius, so every driver found inside it is closer to the
--- pickup. Nothing for normal searches, or if the booking or the radius is missing (caller then
--- falls back to the normal radius).
+-- | Radius of a stand-by better-driver search: betterDriverSearchMaxRadiusMeters, the same for
+-- every batch. Nothing for normal searches, or if the booking or the radius is missing (caller
+-- then falls back to the normal radius).
 computeBetterDriverSearchRadiusOverride ::
   ( EncFlow m r,
     EsqDBReplicaFlow m r,
@@ -146,7 +149,7 @@ computeBetterDriverSearchRadiusOverride searchTry
           Nothing -> pure Nothing
           Just booking -> do
             mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-            pure $ highPrecMetersToMeters <$> (mbTransporterConfig >>= (.betterDriverProximityAbortRadiusMeters))
+            pure $ highPrecMetersToMeters <$> (mbTransporterConfig >>= (.betterDriverSearchMaxRadiusMeters))
 
 initiateDriverSearchBatch ::
   ( EncFlow m r,
@@ -187,7 +190,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
   withTryCatch
     "initiateDriverSearchBatch"
     ( do
-        driverPoolConfigFetched <- getDriverPoolConfig searchReq.merchantOperatingCityId searchTry.vehicleServiceTier searchTry.tripCategory (fromMaybe SL.Default searchReq.area) searchReq.estimatedDistance searchTry.searchRepeatType searchTry.searchRepeatCounter (Just (TransactionId (Id searchReq.transactionId))) searchReq
+        driverPoolConfigFetched <- getDriverPoolConfig searchReq.merchantOperatingCityId searchTry.vehicleServiceTier searchTry.tripCategory (fromMaybe SL.Default searchReq.area) searchReq.estimatedDistance searchTry.searchRepeatType searchTry.searchRepeatCounter searchReq
         mbSearchRadiusOverride <- computeBetterDriverSearchRadiusOverride searchTry
         let driverPoolConfig = maybe driverPoolConfigFetched (\radius -> driverPoolConfigFetched {maxRadiusOfSearch = min radius driverPoolConfigFetched.maxRadiusOfSearch}) mbSearchRadiusOverride
         goHomeCfg <- getConfig (GoHomeConfigDimensions {merchantOperatingCityId = searchReq.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (InvalidRequest $ "GoHome Config not found for MerchantOperatingCity: " <> searchReq.merchantOperatingCityId.getId)
@@ -254,7 +257,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
         mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = searchReq.merchantOperatingCityId.getId}) Nothing
         whenJust mbTransporterConfig $ \transporterConfig ->
           whenJust (topDriversLeadTime transporterConfig driverPoolConfig.scheduleTryTimes) $ \leadTime -> do
-            let firstRunIn = 2
+            let firstRunIn = firstScheduledDispatchIn searchReq
                 secondRunIn = diffUTCTime searchReq.startTime now - leadTime
                 pickupFarEnoughForSecondRun = diffUTCTime searchReq.startTime now > 3600
                 jobData =
@@ -292,7 +295,6 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
           searchReq.estimatedDistance
           searchRepeatType
           searchRepeatCounter
-          (Just (TransactionId (Id searchReq.transactionId)))
           searchReq
       pure $ Just (getBatchingMode driverPoolConfig)
 
@@ -486,7 +488,7 @@ buildTripQuoteDetail searchReq tripCategory vehicleServiceTier mbVehicleServiceT
       (Just parkingCharge, Just tollCharges', Just charge, Just minFee, Just maxFee, Just stepFee, Just defaultStepFee) ->
         return (Just parkingCharge, Just tollCharges', Just charge, Just minFee, Just maxFee, Just stepFee, Just defaultStepFee, mbDriverCancellationNotAllowed)
       _ -> do
-        farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ getCoordinates searchReq.fromLocation) (Just . getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripCategory vehicleServiceTier searchReq.area estimateOrQuoteId Nothing isDashboardRequest searchReq.dynamicPricingLogicVersion (Just (TransactionId (Id searchReq.transactionId))) searchReq.configInExperimentVersions searchReq.specialLocationName
+        farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ getCoordinates searchReq.fromLocation) (Just . getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripCategory vehicleServiceTier searchReq.area estimateOrQuoteId Nothing isDashboardRequest searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
         let mbDriverExtraFeeBounds = DFP.findDriverExtraFeeBoundsByDistance (fromMaybe 0 searchReq.estimatedDistance) <$> farePolicy.driverExtraFeeBounds
             -- Parking already EDC-collected at the booth for these settlement types isn't the
             -- driver's cash to hold - don't factor it into the driver's cash-wallet eligibility check.
@@ -504,7 +506,7 @@ buildTripQuoteDetail searchReq tripCategory vehicleServiceTier mbVehicleServiceT
           )
   (luggageFareAdjustment, luggageCharges) <-
     luggageQuoteCharges searchReq mbVehicleServiceTierItem mbEstimateFarePolicy mbEstimateFareParams $
-      getFarePolicyByEstOrQuoteId Nothing (Just $ getCoordinates searchReq.fromLocation) (Just . getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripCategory vehicleServiceTier searchReq.area estimateOrQuoteId Nothing isDashboardRequest searchReq.dynamicPricingLogicVersion (Just (TransactionId (Id searchReq.transactionId))) searchReq.configInExperimentVersions searchReq.specialLocationName
+      getFarePolicyByEstOrQuoteId Nothing (Just $ getCoordinates searchReq.fromLocation) (Just . getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripCategory vehicleServiceTier searchReq.area estimateOrQuoteId Nothing isDashboardRequest searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
   return $ TripQuoteDetail {baseFare = baseFare + luggageFareAdjustment, ..}
 
 -- The stored bags price the booking: the excess charge replaces the estimate's plain luggage charge.

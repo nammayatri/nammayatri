@@ -4,6 +4,7 @@ module API.Types.UI.MultimodalConfirm where
 
 import qualified API.Types.UI.FRFSTicketService
 import qualified BecknV2.FRFS.Enums
+import Data.Aeson
 import qualified Data.Aeson
 import qualified Data.Int
 import Data.OpenApi (ToSchema)
@@ -12,6 +13,7 @@ import qualified Domain.Types.Estimate
 import qualified Domain.Types.FRFSQuote
 import qualified Domain.Types.FRFSQuoteCategoryType
 import qualified Domain.Types.FRFSTicketBookingStatus
+import qualified Domain.Types.FeedbackForm
 import qualified Domain.Types.IntegratedBPPConfig
 import qualified Domain.Types.Journey
 import qualified Domain.Types.JourneyLeg
@@ -33,6 +35,7 @@ import qualified Kernel.External.Payment.Juspay.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
+import Kernel.Utils.TH
 import qualified Lib.JourneyLeg.Types
 import qualified Lib.JourneyModule.State.Types
 import qualified Lib.JourneyModule.Types
@@ -41,7 +44,6 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder
 import Servant
 import qualified SharedLogic.External.Nandi.Types
 import qualified SharedLogic.Offer
-import qualified SharedLogic.SharedCab.LegState
 import qualified Storage.CachedQueries.Merchant.MultiModalBus
 import Tools.Auth
 
@@ -63,6 +65,10 @@ data AvailableRoute = AvailableRoute
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data BlockedVehiclesResp = BlockedVehiclesResp {blockedVehicleNumbers :: [Kernel.Prelude.Text]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data BusTicketLegSummary = BusTicketLegSummary {order :: Kernel.Prelude.Int, routeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text, serviceTierType :: Kernel.Prelude.Maybe BecknV2.FRFS.Enums.ServiceTierType}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -225,7 +231,6 @@ data LegStatus = LegStatus
     fleetNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     legOrder :: Kernel.Prelude.Int,
     mode :: Domain.Types.Trip.MultimodalTravelMode,
-    sharedCab :: Kernel.Prelude.Maybe SharedLogic.SharedCab.LegState.SharedCabLegStatus,
     status :: Lib.JourneyLeg.Types.JourneyLegStatus,
     subLegOrder :: Kernel.Prelude.Int,
     trackingStatus :: Lib.JourneyModule.State.Types.TrackingStatus,
@@ -254,6 +259,18 @@ data LiveVehicleInfo = LiveVehicleInfo
     vehicleTagNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     vehicleVariant :: Kernel.Prelude.Maybe BecknV2.FRFS.Enums.BusVehicleVariant
   }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data MetroTicketLegSummary = MetroTicketLegSummary {order :: Kernel.Prelude.Int, routes :: [MetroTicketRouteSummary]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data MetroTicketRouteSummary = MetroTicketRouteSummary {lineColor :: Kernel.Prelude.Maybe Kernel.Prelude.Text, lineColorCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data MultimodalBookingListRes = MultimodalBookingListRes {live :: [JourneyInfoResp], nextCursor :: Kernel.Prelude.Maybe Kernel.Prelude.Text, past :: [PastTicketSummary], upcoming :: [JourneyInfoResp]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -318,6 +335,24 @@ data PassingVehicleInfo = PassingVehicleInfo
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PastTicketSummary = PastTicketSummary
+  { createdAt :: Kernel.Prelude.UTCTime,
+    farePaid :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    fromStopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    isSingleMode :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    journeyId :: Kernel.Types.Id.Id Domain.Types.Journey.Journey,
+    journeyStatus :: Domain.Types.Journey.JourneyStatus,
+    legs :: [TicketLegSummary],
+    passApplied :: Kernel.Prelude.Bool,
+    paymentOrderShortId :: Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder),
+    refunds :: [Lib.JourneyModule.Types.LegRefundInfo],
+    startTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    toStopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    validUntil :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data PaymentFareUpdate = PaymentFareUpdate
   { category :: Domain.Types.FRFSQuoteCategoryType.FRFSQuoteCategoryType,
     journeyLegOrder :: Kernel.Prelude.Int,
@@ -346,6 +381,7 @@ data PublicTransportData = PublicTransportData
 
 data RateMultiModelTravelModes = RateMultiModelTravelModes
   { driverRating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    feedbackAnswers :: Kernel.Prelude.Maybe [Domain.Types.FeedbackForm.FeedbackAnswer],
     fleetRating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     isExperienceGood :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     legOrder :: Kernel.Prelude.Int,
@@ -452,6 +488,10 @@ data StationAPIEntity = StationAPIEntity {stopCode :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data SubwayTicketLegSummary = SubwayTicketLegSummary {order :: Kernel.Prelude.Int, serviceTierType :: Kernel.Prelude.Maybe BecknV2.FRFS.Enums.ServiceTierType, trainNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data SwitchFRFSTierReq = SwitchFRFSTierReq {quoteId :: Kernel.Types.Id.Id Domain.Types.FRFSQuote.FRFSQuote}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -483,6 +523,25 @@ data SwitchRouteReq = SwitchRouteReq
 data SwitchTaxiReq = SwitchTaxiReq {estimateId :: Kernel.Types.Id.Id Domain.Types.Estimate.Estimate}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TaxiTicketLegSummary = TaxiTicketLegSummary {order :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TicketLegSummary
+  = BusLeg BusTicketLegSummary
+  | MetroLeg MetroTicketLegSummary
+  | SubwayLeg SubwayTicketLegSummary
+  | WalkLeg WalkTicketLegSummary
+  | TaxiLeg TaxiTicketLegSummary
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data TicketListScope
+  = CURRENT
+  | PAST
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
 data TowerInfo = TowerInfo
   { areaCode :: Kernel.Prelude.Int,
@@ -551,3 +610,9 @@ data UpdatePaymentOrderReq = UpdatePaymentOrderReq {childTicketQuantity :: Kerne
 data UpdatePaymentOrderResp = UpdatePaymentOrderResp {sdkPayload :: Kernel.Prelude.Maybe Kernel.External.Payment.Juspay.Types.SDKPayloadDetails}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data WalkTicketLegSummary = WalkTicketLegSummary {order :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+$(mkHttpInstancesForEnum ''TicketListScope)

@@ -44,6 +44,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Scheduler
 import SharedLogic.Allocator
+import qualified SharedLogic.Booking as SBooking
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantMessage as CMM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
@@ -87,7 +88,7 @@ sendScheduledRideNotificationsToDriver Job {id, jobInfo} = withLogTag ("JobId-" 
   let isNotificationRequired = not onlyIfOffline || (driverInfo.mode /= Just DInfo.ONLINE)
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantDoesNotExist merchantId.getId)
   now <- getCurrentTime
-  if booking.status `elem` [DB.CANCELLED, DB.REALLOCATED]
+  if booking.status `elem` (DB.CANCELLED : SBooking.replacedBookingStatuses)
     then return Complete
     else do
       when isNotificationRequired do
@@ -176,19 +177,15 @@ sendCommunicationToDriver SendCommunicationToDriverReq {..} = do
     SMS -> do
       smsCfg <- asks (.smsCfg)
       messageKey <- A.decode (A.encode notificationKey) & fromMaybeM (InvalidRequest "Invalid message key for SMS")
-      merchantMessage <- CMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCityId messageKey Nothing Nothing >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId notificationKey)
+      merchantMessage <- CMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCityId messageKey driver.language Nothing Nothing >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId notificationKey)
       let sender = fromMaybe smsCfg.sender merchantMessage.senderHeader
           (_, messageBody) = messageTransformer ("", merchantMessage.message)
-      Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq messageBody phoneNumber sender merchantMessage.templateId merchantMessage.messageType) >>= Sms.checkSmsResult
+      Sms.sendSMS merchant.id merchantOpCityId (Sms.SendSMSReq (Sms.prebuiltSmsBody messageBody) phoneNumber sender merchantMessage.templateId merchantMessage.messageType) >>= Sms.checkSmsResult
     _ -> pure () -- WHATSAPP or Other Notifications can be implemented here
   where
     generateReq notifTitle notifBody = do
       let (title, message) = messageTransformer (notifTitle, notifBody)
-      NotifReq
-        { title = title,
-          message = message,
-          entityId = fromMaybe driverId.getId entityId
-        }
+      mkNotifReq (fromMaybe driverId.getId entityId) (prebuiltPushContent title message)
 
     buildCallStatus callStatusId exotelResponse = do
       now <- getCurrentTime

@@ -1,6 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.RideDetailsExtra where
 
 import qualified Database.Beam as B
@@ -8,15 +5,13 @@ import qualified Domain.Types.Ride
 import qualified Domain.Types.RideDetails
 import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Sequelize as Se
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.RideDetails as Beam
-import Storage.Queries.OrphanInstances.RideDetails
+import Storage.Queries.OrphanInstances.RideDetails ()
 
 -- Extra code goes here --
 

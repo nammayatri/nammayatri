@@ -36,10 +36,11 @@ import Environment
 import Kernel.External.Call.Exotel.Types (ExotelCallStatus)
 import Kernel.Prelude
 import Kernel.Types.Common
+import Kernel.Types.Error (AuthError (AuthBlocked), GenericError (InvalidRequest))
 import Kernel.Types.Id
 import Kernel.Types.Version (DeviceType (..))
 import Kernel.Utils.Common
-import Servant
+import Servant hiding (throwError)
 import Storage.Beam.SystemConfigs ()
 import Tools.Auth
 import Tools.FlowHandling (withFlowHandlerAPIPersonId)
@@ -102,6 +103,7 @@ type FrontendBasedCallAPI =
     :> "call"
     :> ( "driver"
            :> "number"
+           :> QueryParam "key" Text
            :> MandatoryQueryParam "CallSid" Text
            :> MandatoryQueryParam "CallFrom" Text
            :> MandatoryQueryParam "CallTo" Text
@@ -110,6 +112,7 @@ type FrontendBasedCallAPI =
            :> MandatoryQueryParam "To" Text
            :> Get '[JSON] DCall.GetDriverMobileNumberResp
            :<|> "statusCallback"
+             :> QueryParam "key" Text
              :> MandatoryQueryParam "CallSid" Text
              :> MandatoryQueryParam "DialCallStatus" ExotelCallStatus
              :> QueryParam "RecordingUrl" Text
@@ -119,6 +122,7 @@ type FrontendBasedCallAPI =
            :<|> "alternate"
              :> "driver"
              :> "number"
+             :> QueryParam "key" Text
              :> MandatoryQueryParam "CallSid" Text
              :> MandatoryQueryParam "CallFrom" Text
              :> MandatoryQueryParam "CallTo" Text
@@ -132,7 +136,8 @@ type SDKBasedCallAPI =
   "call"
     :> "twillio"
     :> ( "accessToken"
-           :> MandatoryQueryParam "bapRideId" (Id SRide.Ride)
+           :> Header "token" RegToken
+           :> QueryParam "bapRideId" (Id SRide.Ride)
            :> MandatoryQueryParam "user" DCall.EntityType
            :> MandatoryQueryParam "deviceType" DeviceType
            :> Get '[JSON] Kernel.Prelude.Text
@@ -159,14 +164,33 @@ initiateCallToSupport bookingId (personId, _) = withFlowHandlerAPIPersonId perso
 callStatusCallback :: DCall.CallCallbackReq -> FlowHandler DCall.CallCallbackRes
 callStatusCallback = withFlowHandlerAPI . DCall.callStatusCallback
 
-directCallStatusCallback :: Text -> ExotelCallStatus -> Maybe Text -> Maybe Int -> Maybe Int -> FlowHandler DCall.CallCallbackRes
-directCallStatusCallback callSid dialCallStatus_ recordingUrl_ duration = withFlowHandlerAPI . DCall.directCallStatusCallback callSid dialCallStatus_ recordingUrl_ duration
+directCallStatusCallback :: Maybe Text -> Text -> ExotelCallStatus -> Maybe Text -> Maybe Int -> Maybe Int -> FlowHandler DCall.CallCallbackRes
+directCallStatusCallback mbKey callSid dialCallStatus_ recordingUrl_ duration callDuration = withFlowHandlerAPI $ do
+  checkExotelKey "exotelStatusCallback" mbKey
+  DCall.directCallStatusCallback callSid dialCallStatus_ recordingUrl_ duration callDuration
 
-getDriverMobileNumber :: Text -> Text -> Text -> Maybe Text -> ExotelCallStatus -> Text -> FlowHandler DCall.GetDriverMobileNumberResp
-getDriverMobileNumber callSid callFrom_ callTo_ dtmfNumber exotelCallStatus = withFlowHandlerAPI . DCall.getDriverMobileNumber DCall.BothNumber callSid callFrom_ callTo_ dtmfNumber exotelCallStatus
+getDriverMobileNumber :: Maybe Text -> Text -> Text -> Text -> Maybe Text -> ExotelCallStatus -> Text -> FlowHandler DCall.GetDriverMobileNumberResp
+getDriverMobileNumber mbKey callSid callFrom_ callTo_ dtmfNumber exotelCallStatus to_ = withFlowHandlerAPI $ do
+  checkExotelKey "exotelDriverNumber" mbKey
+  DCall.getDriverMobileNumber DCall.BothNumber callSid callFrom_ callTo_ dtmfNumber exotelCallStatus to_
 
-getDriverAlternateNumber :: Text -> Text -> Text -> Maybe Text -> ExotelCallStatus -> Text -> FlowHandler DCall.GetDriverMobileNumberResp
-getDriverAlternateNumber callSid callFrom_ callTo_ dtmfNumber exotelCallStatus = withFlowHandlerAPI . DCall.getDriverMobileNumber DCall.AlternateNumber callSid callFrom_ callTo_ dtmfNumber exotelCallStatus
+getDriverAlternateNumber :: Maybe Text -> Text -> Text -> Text -> Maybe Text -> ExotelCallStatus -> Text -> FlowHandler DCall.GetDriverMobileNumberResp
+getDriverAlternateNumber mbKey callSid callFrom_ callTo_ dtmfNumber exotelCallStatus to_ = withFlowHandlerAPI $ do
+  checkExotelKey "exotelDriverAlternateNumber" mbKey
+  DCall.getDriverMobileNumber DCall.AlternateNumber callSid callFrom_ callTo_ dtmfNumber exotelCallStatus to_
+
+-- | Exotel calls these URLs during a masked call (two of them return the driver's or rider's real number), so the
+-- key put in the URL configured in the Exotel flow is what tells Exotel apart from anyone else.
+-- Rejected only while enforceSecurityChecks is on; with it off a missing key is logged, so the key can be added
+-- to the Exotel flows before the check is switched on.
+checkExotelKey :: Text -> Maybe Text -> Flow ()
+checkExotelKey routeName mbKey = do
+  keys <- asks (.exotelCallbackKeys)
+  unless (maybe False (`elem` keys) mbKey) $ do
+    enforce <- asks (.enforceSecurityChecks)
+    if enforce
+      then throwError $ AuthBlocked "Invalid exotel callback key"
+      else logWarning $ "Exotel callback without a valid key on " <> routeName
 
 getCallStatus :: Id CallStatus -> (Id Person.Person, Id Merchant.Merchant) -> FlowHandler DCall.GetCallStatusRes
 getCallStatus callStatusId (personId, _) = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DCall.getCallStatus callStatusId
@@ -174,8 +198,14 @@ getCallStatus callStatusId (personId, _) = withFlowHandlerAPIPersonId personId .
 sdkBasedCallHandler :: FlowServer SDKBasedCallAPI
 sdkBasedCallHandler = getCallTwillioAccessToken :<|> getCallTwillioConnectedEntityTwiml
 
-getCallTwillioAccessToken :: Id SRide.Ride -> DCall.EntityType -> DeviceType -> FlowHandler Text
-getCallTwillioAccessToken rideId entity deviceType = withFlowHandlerAPI $ DCall.getCallTwillioAccessToken rideId entity deviceType
+-- | The login token is checked only when no ride id is given (registering outside a ride); with a
+-- ride id the endpoint behaves as before.
+getCallTwillioAccessToken :: Maybe RegToken -> Maybe (Id SRide.Ride) -> DCall.EntityType -> DeviceType -> FlowHandler Text
+getCallTwillioAccessToken mbToken mbRideId entity deviceType = withFlowHandlerAPI $ do
+  mbCaller <- case mbRideId of
+    Just _ -> pure Nothing
+    Nothing -> Just <$> (mbToken & fromMaybeM (InvalidRequest "token is required when bapRideId is not given") >>= verifyPerson)
+  DCall.getCallTwillioAccessToken mbRideId mbCaller entity deviceType
 
 getCallTwillioConnectedEntityTwiml :: Id SRide.Ride -> DCall.EntityType -> FlowHandler Text
 getCallTwillioConnectedEntityTwiml rideId entity = withFlowHandlerAPI $ DCall.getCallTwillioConnectedEntityTwiml rideId entity

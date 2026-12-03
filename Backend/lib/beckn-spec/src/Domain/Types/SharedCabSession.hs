@@ -66,22 +66,10 @@ data SharedCabRoute = SharedCabRoute
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
--- | A rider the driver has not yet accepted or declined: the accept sheet's content.
-data PendingOffer = PendingOffer
-  { bookingId :: Text,
-    firstName :: Text,
-    seats :: Int,
-    fare :: HighPrecMoney,
-    boardStop :: Text,
-    dropStop :: Text,
-    minutesAway :: Maybe Int,
-    offerExpiresAt :: UTCTime,
-    riderRating :: Maybe Double,
-    boardStopAddress :: Maybe Text,
-    dropStopAddress :: Maybe Text,
-    distanceMeters :: Maybe Int,
-    boardStopCode :: Text,
-    dropStopCode :: Text
+data NextStop = NextStop
+  { code :: Text,
+    name :: Text,
+    etaSec :: Maybe Int
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -90,7 +78,8 @@ data SessionRoute = SessionRoute
     name :: Text,
     direction :: Text,
     nextStops :: [Text],
-    nextStopCodes :: [Text]
+    nextStopCodes :: [Text],
+    nextStopEtas :: Maybe [NextStop]
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -120,22 +109,6 @@ data SharedCabRider = SharedCabRider
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
-data DemandAtStop = DemandAtStop
-  { stopCode :: Text,
-    stopName :: Text,
-    waiting :: Int,
-    searching :: Int,
-    windowMin :: Int
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
-
--- | rider-app's open "are you still on the route?" question; `deadlineSec` is the whole seconds left before the off-route pause.
-data SessionCheckIn = SessionCheckIn
-  { checkInId :: Text,
-    deadlineSec :: Int
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
-
 data SharedCabSession = SharedCabSession
   { route :: SessionRoute,
     -- | The driver-app run (vehicle_trip id) the session is on.
@@ -151,35 +124,27 @@ data SharedCabSession = SharedCabSession
     available :: Int,
     version :: Int,
     riders :: [SharedCabRider],
-    pendingOffers :: [PendingOffer],
     -- | The route's stops in order, its encoded shape and the cab's latest position, for the driver's map.
     stops :: [SessionStop],
     shapePolyline :: Maybe Text,
     vehicle :: Maybe LatLong,
-    demandAhead :: [DemandAtStop],
-    tripEarnings :: Maybe HighPrecMoney,
-    checkIn :: Maybe SessionCheckIn
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
-
--- | Demand at one stop of the requested routes; a rider counts at one stop only.
-data StopDemandCount = StopDemandCount
-  { stopCode :: Text,
-    waiting :: Maybe Int,
-    searching :: Maybe Int
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
-
--- | `publicTransportVersion` tells the driver app when its cached route data is stale.
-data SharedCabDemandResp = SharedCabDemandResp
-  { publicTransportVersion :: Maybe Text,
-    stops :: [StopDemandCount]
+    tripEarnings :: Maybe HighPrecMoney
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
 -- | The feed's routes for the driver app's local cache; nothing here changes between feed versions.
+data SharedCabStop = SharedCabStop
+  { code :: Text,
+    name :: Text,
+    lat :: Double,
+    lon :: Double,
+    address :: Maybe Text
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
+
 data SharedCabRouteDataResp = SharedCabRouteDataResp
   { publicTransportVersion :: Maybe Text,
-    routes :: [SharedCabRoute]
+    routes :: [SharedCabRoute],
+    stops :: [SharedCabStop]
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)

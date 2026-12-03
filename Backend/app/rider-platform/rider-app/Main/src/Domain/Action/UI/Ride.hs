@@ -50,6 +50,7 @@ import qualified Domain.Types.Ride as SRide
 import Domain.Types.RideStatus
 import qualified Domain.Types.RideStatus as SRide
 import Environment
+import qualified FileManagement.Common.UI.File as FCommon
 import Kernel.Beam.Functions as B
 import Kernel.External.Encryption
 import qualified Kernel.External.Maps as Maps
@@ -105,8 +106,17 @@ data EditLocationResp = EditLocationResp
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
+-- | Only a driver's profile photo can be read here: the ride carries the key the driver app wrote for it,
+-- <prefix>/driver-profile-picture/driver-<id>/..., so any other key in the bucket is refused. Refused only while
+-- enforceSecurityChecks is on; with it off any key is read as before.
 getDriverPhoto :: Text -> Flow Text
-getDriverPhoto filePath = S3.get $ Text.unpack filePath
+getDriverPhoto filePath = do
+  enforce <- asks (.enforceSecurityChecks)
+  when (enforce && not (isDriverProfilePhotoKey filePath)) $ throwError AccessDenied
+  S3.get $ Text.unpack filePath
+  where
+    isDriverProfilePhotoKey path =
+      FCommon.isPlainKey path && not (".." `Text.isInfixOf` path) && "driver-profile-picture/driver-" `Text.isInfixOf` path
 
 getRideStatus ::
   ( CacheFlow m r,

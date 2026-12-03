@@ -1,6 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.OperationHubRequestsExtra where
 
 import qualified Data.Text as T
@@ -13,15 +10,14 @@ import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime, logError)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, logError)
 import qualified Sequelize as Se
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.OperationHub as BeamOH
 import qualified Storage.Beam.OperationHubRequests as BeamOHR
 import qualified Storage.Beam.Person as BeamP
-import Storage.Queries.OrphanInstances.OperationHub ()
+import Storage.Queries.OperationHub ()
 import Storage.Queries.OrphanInstances.OperationHubRequests ()
 import Storage.Queries.OrphanInstances.Person ()
 

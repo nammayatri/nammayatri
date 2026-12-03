@@ -54,11 +54,13 @@ data AccountClass = AccountClass
   }
   deriving (Eq, Show, Generic)
 
-classOfAccount :: Account -> AccountClass
-classOfAccount acc =
+-- | An account has no city of its own (one wallet serves a driver in every city): the
+--   caller passes the city of the operation, which picks the city's config row.
+classOfAccount :: Text -> Account -> AccountClass
+classOfAccount merchantOperatingCityId acc =
   AccountClass
     { merchantId = acc.merchantId,
-      merchantOperatingCityId = acc.merchantOperatingCityId,
+      merchantOperatingCityId,
       accountType = acc.accountType,
       counterpartyType = acc.counterpartyType,
       subLedger = acc.subLedger
@@ -126,8 +128,8 @@ getAccountConfig cls = do
   rows <- getMerchantRows cls.merchantId
   pure $ maybe defaultAccountConfig toResolved (resolveRow cls rows)
 
-getAccountConfigForAccount :: (BeamFlow.BeamFlow m r) => Account -> m ResolvedAccountConfig
-getAccountConfigForAccount = getAccountConfig . classOfAccount
+getAccountConfigForAccount :: (BeamFlow.BeamFlow m r) => Text -> Account -> m ResolvedAccountConfig
+getAccountConfigForAccount merchantOperatingCityId = getAccountConfig . classOfAccount merchantOperatingCityId
 
 getMerchantRows :: (BeamFlow.BeamFlow m r) => Text -> m [FinanceAccountConfig]
 getMerchantRows merchantId =

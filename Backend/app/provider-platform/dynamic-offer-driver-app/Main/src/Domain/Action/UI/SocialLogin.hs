@@ -237,7 +237,7 @@ postAuthEmailV2 mbXForwardedFor req = do
   checkSlidingWindowLimit ("SocialLogin:EmailAuthHits:" <> merchant.id.getId <> ":" <> show emailHash)
   SSL.findAccountByTrustedEmail merchant.id SP.DRIVER (Just req.email) >>= \case
     Just person -> do
-      authRes <- DR.auth False (emailAuthReq merchant req (fromMaybe req.email person.email)) Nothing Nothing Nothing Nothing Nothing Nothing Nothing mbXForwardedFor
+      authRes <- DR.auth False (emailAuthReq merchant req (fromMaybe req.email person.email)) Nothing Nothing Nothing Nothing Nothing Nothing Nothing mbXForwardedFor Nothing
       pure SL.EmailAuthV2Res {authId = authRes.authId.getId, attempts = authRes.attempts}
     Nothing -> do
       merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id req.merchantOperatingCity >>= fromMaybeM (MerchantOperatingCityNotFound $ show req.merchantOperatingCity)
@@ -258,7 +258,7 @@ postAuthEmailV2 mbXForwardedFor req = do
       otpHash <- getDbHash otp
       Redis.setExp (pendingEmailAuthKey authId) PendingEmailAuth {pendingMerchantId = merchant.id, pendingEmail = req.email, pendingOtpHash = otpHash, pendingMaxAttempts = sessionCfg.attempts} (sessionCfg.authExpiry * 60)
       when (isNothing mbFakeOtp) $
-        SOTP.sendOTP SOTP.EMAIL otp (Id authId) merchant.id merchantOpCity.id Nothing Nothing (Just req.email) Nothing
+        SOTP.sendOTP SOTP.EMAIL otp (Id authId) merchant.id merchantOpCity.id transporterConfig Nothing Nothing Nothing (Just req.email) Nothing
       pure SL.EmailAuthV2Res {authId, attempts = sessionCfg.attempts}
 
 emailAuthReq :: Domain.Types.Merchant.Merchant -> SL.EmailAuthV2Req -> Text -> DR.AuthReq

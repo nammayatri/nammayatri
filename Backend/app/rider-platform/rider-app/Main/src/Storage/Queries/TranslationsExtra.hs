@@ -1,24 +1,24 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.TranslationsExtra where
 
 import qualified Domain.Types.MerchantOperatingCity as DMerchantOperatingCity
 import qualified Domain.Types.Translations
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import qualified Kernel.External.Types as Lang
 import Kernel.Prelude
-import Kernel.Storage.InMem as IM
-import Kernel.Types.Error
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Sequelize as Se
 import qualified Storage.Beam.Translations as Beam
-import Storage.Queries.OrphanInstances.Translations
+import Storage.Queries.OrphanInstances.Translations ()
 
 findAllByMessageKey :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> m [Domain.Types.Translations.Translations]
 findAllByMessageKey messageKey = findAllWithKV [Se.Is Beam.messageKey $ Se.Eq messageKey]
+
+-- | Every row stored under any of the names, whatever its city: the dashboard reads a domain's
+-- keys and their legacy names in one go and sorts out the city afterwards.
+findAllByMessageKeys :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Text] -> m [Domain.Types.Translations.Translations]
+findAllByMessageKeys [] = pure []
+findAllByMessageKeys keys = findAllWithKV [Se.Is Beam.messageKey $ Se.In keys]
 
 findAllByMerchantOperatingCityId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.Translations.Translations]
 findAllByMerchantOperatingCityId merchantOperatingCityId = findAllWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Just $ getId merchantOperatingCityId)]

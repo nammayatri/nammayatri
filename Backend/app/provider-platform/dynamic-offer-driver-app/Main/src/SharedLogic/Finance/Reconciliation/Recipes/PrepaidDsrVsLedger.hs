@@ -18,7 +18,6 @@
   expected/actual; Cancelled → cust-total / driver-penalty; else → gross
   + toll + parking).
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module SharedLogic.Finance.Reconciliation.Recipes.PrepaidDsrVsLedger
   ( recipe,
@@ -119,6 +118,7 @@ recipe =
       -- Internal-only recon: ledger posts happen inline with the booking.
       settlementBuffer = nominalDay,
       grouping = ReconT.Individual,
+      entryKeying = ReconT.PerSource,
       fetchSourceChunk = fetchSources,
       fetchTargetsById = fetchTargets,
       -- Sweep re-fetch not yet implemented: internal recon on completed
@@ -380,6 +380,7 @@ determineMode Nothing (Just (MP.Wallet _)) = Just ONLINE
 determineMode Nothing (Just MP.UPI) = Just ONLINE
 determineMode Nothing (Just MP.BoothOnline) = Just ONLINE
 determineMode Nothing (Just MP.NetBanking) = Just ONLINE
+determineMode Nothing (Just MP.Online) = Just ONLINE
 determineMode _ _ = Nothing
 
 pickExpectedStored :: ExpectedComponents -> KTC.HighPrecMoney

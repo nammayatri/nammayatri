@@ -24,6 +24,7 @@ import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantServiceConfig as DEMSC
 import qualified Domain.Types.Person as DP
+import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification.FCM.Types as FCM
@@ -219,7 +220,7 @@ findWalletPayoutAmount ctx params = do
   -- The per-day payout cap is enforced by the kernel (finance_account_config
   -- maxTransferOutPerDay, instant transfers only) inside initiateTransferOut; the
   -- cutoff and minimum come from the same class config via the breakdown.
-  pb <- computePayoutableBalance counterparty ctx.driverId.getId
+  pb <- computePayoutableBalance counterparty ctx.mocId.getId ctx.driverId.getId
   let eligibility = pb.eligibility
       payoutableBalance = pb.payoutableBalance
       minimumPayoutAmount = fromMaybe pb.classConfig.minTransferOutAmount params.mbMinimumPayoutOverride
@@ -315,7 +316,7 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
             amount = netAmount,
             currency = ctx.transporterConfig.currency,
             payoutFee = if fee > 0 then Just fee else Nothing,
-            transferAmount = Just merchantTransferAmount,
+            transferAmount = Just (min netAmount merchantTransferAmount),
             merchantId = ctx.merchantId.getId,
             merchantOpCityId = ctx.mocId.getId,
             city = show merchantOperatingCity.city,
@@ -354,7 +355,9 @@ initiateWalletPayoutWith ctx payoutableBalance payoutType coverageFrom coverageT
             d2dReferralEarnings = Nothing,
             dailyStatsId = Nothing
           }
-      initiatedPush = Notify.sendNotificationToDriver ctx.person.merchantOperatingCityId FCM.SHOW Nothing FCM.PAYOUT_INITIATED "Payout Initiated" ("Your payout of " <> show netAmount <> " has been initiated." <> if fee > 0 then " (Fee: " <> show fee <> ")" else "") ctx.person ctx.person.deviceToken
+      initiatedPush = do
+        content <- Notify.buildMerchantPNContentWithFallback ctx.person.merchantOperatingCityId ctx.person.language (if fee > 0 then DriverPush_Payout_InitiatedWithFee else DriverPush_Payout_Initiated) [("amount", show netAmount), ("fee", show fee)] ("Payout Initiated", "Your payout of " <> show netAmount <> " has been initiated." <> if fee > 0 then " (Fee: " <> show fee <> ")" else "")
+        Notify.sendNotificationToDriver ctx.person.merchantOperatingCityId FCM.SHOW Nothing FCM.PAYOUT_INITIATED content ctx.person ctx.person.deviceToken
 
   if netAmount <= 0.0
     then pure Nothing

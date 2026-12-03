@@ -18,6 +18,7 @@ import BecknV2.OnDemand.Settlement (EstimateOfferDiscount (EstimateOfferDiscount
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified Data.HashMap.Strict as HM
 import qualified Domain.Action.UI.DriverReferral as DUR
+import qualified Domain.Action.UI.Ride.CancelRide.Internal as CancelRideInternal
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import Domain.Types
 import Domain.Types.Booking as DRB
@@ -91,8 +92,10 @@ data DConfirmReq = DConfirmReq
     mbRiderName :: Maybe Text,
     nightSafetyCheck :: Bool,
     consentToShareMobileNumber :: Maybe Bool,
+    customerCallIdentity :: Maybe Text,
     enableFrequentLocationUpdates :: Bool,
     paymentId :: Maybe Text,
+    paymentStatus :: Maybe Text, -- payment.status as sent by the BAP; echoed back in on_* callbacks
     enableOtpLessRide :: Bool,
     driverPreference :: Maybe [Text],
     customerDiscountAmount :: Maybe HighPrecMoney,
@@ -121,7 +124,9 @@ data DConfirmResp = DConfirmResp
     paymentId :: Maybe Text,
     paymentMethodInfo :: Maybe DMPM.PaymentMethodInfo,
     isAlreadyFav :: Maybe Bool,
-    favCount :: Maybe Int
+    favCount :: Maybe Int,
+    -- | Rider reschedule: the booking the confirmed one replaces, retired once on_confirm is acked.
+    rescheduledFromBookingId :: Maybe Text
   }
 
 data RideInfo = RideInfo
@@ -140,6 +145,7 @@ handler merchant req validatedQuote = do
   unless isNewRider $ do
     QRD.updateNightSafetyChecks req.nightSafetyCheck storedRiderDetails.id
     whenJust req.consentToShareMobileNumber $ \consent -> QRD.updateConsentToShareMobileNumber (Just consent) storedRiderDetails.id
+  whenJust req.customerCallIdentity $ \callIdentity -> QRB.updateRiderCallIdentity (Just callIdentity) booking.id
   let riderDetails = storedRiderDetails {DRD.consentToShareMobileNumber = maybe storedRiderDetails.consentToShareMobileNumber Just req.consentToShareMobileNumber}
 
   case validatedQuote of
@@ -219,7 +225,10 @@ handler merchant req validatedQuote = do
 
     handleStaticOfferFlow isNewRider quote booking riderDetails = do
       updateBookingDetails isNewRider booking riderDetails
-      searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+      searchReq0 <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+      -- Rider reschedule: the booking this one replaces is checked and its driver becomes this search's
+      -- dedicated driver. It is retired only once the BAP has acked on_confirm (API.Beckn.Confirm).
+      searchReq <- CancelRideInternal.prepareRescheduledBooking searchReq0
       let mbDriverExtraFeeBounds = ((,) <$> searchReq.estimatedDistance <*> (join $ (.driverExtraFeeBounds) <$> quote.farePolicy)) <&> \(dist, driverExtraFeeBounds) -> DFP.findDriverExtraFeeBoundsByDistance dist driverExtraFeeBounds
           driverPickUpCharge = join $ USRD.extractDriverPickupCharges <$> ((.farePolicyDetails) <$> quote.farePolicy)
           driverParkingCharge = join $ (.parkingCharge) <$> quote.farePolicy
@@ -257,7 +266,8 @@ handler merchant req validatedQuote = do
       -- through that flow's StartRide. SETNX-idempotent on bookingId.
       fork "specialZoneDemandDecrementOnStaticConfirm" $
         SpecialZoneDriverDemand.runDemandDecrementForBooking uBooking.id.getId uBooking.pickupGateId (show $ DV.castServiceTierToVariant uBooking.vehicleServiceTier)
-      mkDConfirmResp Nothing uBooking riderDetails paymentMethodInfo
+      resp <- mkDConfirmResp Nothing uBooking riderDetails paymentMethodInfo
+      pure resp {rescheduledFromBookingId = searchReq.rescheduledFromBookingId}
 
     updateBookingDetails isNewRider booking riderDetails = do
       when isNewRider $ QRD.create riderDetails
@@ -267,6 +277,7 @@ handler merchant req validatedQuote = do
         whenJust req.toAddress $ \toAddress -> QL.updateAddress toLocation.id toAddress
       whenJust req.mbRiderName $ QRB.updateRiderName booking.id
       whenJust req.paymentId $ QRB.updatePaymentId booking.id
+      whenJust req.paymentStatus $ \status -> QRB.updatePaymentStatus (Just status) booking.id
       whenJust req.customerDiscountAmount $ QRB.updateDiscountAmount booking.id
       whenJust req.customerLanguage $ QRB.updateCustomerLanguage booking.id
       when (req.bookingDepositSecured /= booking.bookingDeposit) $
@@ -311,7 +322,8 @@ handler merchant req validatedQuote = do
             paymentId = req.paymentId,
             paymentMethodInfo,
             isAlreadyFav = isFav,
-            favCount = mDriverStats <&> (.favRiderCount)
+            favCount = mDriverStats <&> (.favRiderCount),
+            rescheduledFromBookingId = Nothing
           }
 
 validateRequest ::
@@ -390,6 +402,8 @@ validateRequest subscriber transporterId req now transporterConfig = do
     -- handling as Rental's static-offer branch above (EasyBooking is QuoteBased just like it).
     -- RideOtp mode deliberately not handled yet (never produced at dispatch, see Search.hs).
     EasyBooking OnDemandStaticOffer -> getStaticQuoteDetails booking transporter
+    -- runs are created by the shared-run materialiser, never confirmed over Beckn
+    SharedRoute _ -> throwError . InvalidRequest $ "SharedRoute bookings are not confirmed over Beckn: " <> show booking.tripCategory
     _ -> throwError . InvalidRequest $ "UNSUPPORTED TYPE CATEGORY" <> show booking.tripCategory
   where
     getDriverQuoteDetails booking transporter = do

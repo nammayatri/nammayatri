@@ -19,16 +19,28 @@ data Account = Account
     description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account,
     merchantId :: Kernel.Prelude.Text,
-    merchantOperatingCityId :: Kernel.Prelude.Text,
     status :: Lib.Finance.Domain.Types.Account.AccountStatus,
     subLedger :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     updatedAt :: Kernel.Prelude.UTCTime
   }
   deriving (Generic)
 
-data AccountStatus = Active | Suspended | Closed deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data AccountStatus
+  = Active
+  | Suspended
+  | Closed
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data AccountType = Asset | Liability | Revenue | Expense | External | RideCredit | Control | PayoutLiability deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data AccountType
+  = Asset
+  | Liability
+  | Revenue
+  | Expense
+  | External
+  | RideCredit
+  | Control
+  | PayoutLiability
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data CounterpartyType
   = BUYER
