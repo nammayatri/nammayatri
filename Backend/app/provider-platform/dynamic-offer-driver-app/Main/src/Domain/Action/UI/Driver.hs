@@ -291,6 +291,7 @@ import qualified SharedLogic.BetterDriverSwap as BetterDriverSwap
 import SharedLogic.Booking
 import SharedLogic.CallBAP (sendRideAssignedUpdateToBAP)
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
+import qualified SharedLogic.ClientFeatures as SClientFeatures
 import qualified SharedLogic.DeleteDriver as DeleteDriverOnCheck
 import qualified SharedLogic.DriverFee as SLDriverFee
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
@@ -1667,9 +1668,10 @@ updateDriver ::
   Maybe Version ->
   Maybe Text ->
   Maybe Text ->
+  Maybe Text ->
   UpdateDriverReq ->
   m UpdateDriverRes
-updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice req = do
+updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures req = do
   transporterConfig' <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   let validateFn = if transporterConfig'.isStrongNameCheckRequired then validateUpdateDriverReq else validateUpdateDriverReqWithLooseCheck
   runRequestValidation validateFn req
@@ -1685,6 +1687,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
                DP.clientSdkVersion = mbClientVersion <|> person.clientSdkVersion,
                DP.clientBundleVersion = mbBundleVersion <|> person.clientBundleVersion,
                DP.reactBundleVersion = mbReactBundleVersion <|> person.reactBundleVersion,
+               DP.clientFeatures = (SClientFeatures.parseClientFeatures <$> mbClientFeatures) <|> person.clientFeatures,
                DP.clientConfigVersion = mbConfigVersion <|> person.clientConfigVersion,
                DP.clientDevice = getDeviceFromText mbDevice <|> person.clientDevice,
                DP.backendConfigVersion = person.backendConfigVersion,
@@ -2155,11 +2158,11 @@ offerQuoteLockKey driverId = "Driver:OfferQuote:DriverId-" <> driverId.getId
 offerQuote :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Text -> DriverOfferReq -> Flow APISuccess
 offerQuote (driverId, merchantId, merchantOpCityId) clientId DriverOfferReq {..} = do
   let response = Accept
-  void $ respondQuote (driverId, merchantId, merchantOpCityId) clientId Nothing Nothing Nothing Nothing Nothing DriverRespondReq {searchRequestId = Nothing, searchTryId = Just searchRequestId, notificationSource = Nothing, renderedAt = Nothing, respondedAt = Nothing, ..}
+  void $ respondQuote (driverId, merchantId, merchantOpCityId) clientId Nothing Nothing Nothing Nothing Nothing Nothing DriverRespondReq {searchRequestId = Nothing, searchTryId = Just searchRequestId, notificationSource = Nothing, renderedAt = Nothing, respondedAt = Nothing, ..}
   pure Success
 
-respondQuote :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Text -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> DriverRespondReq -> Flow DriverRespondRes
-respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice req = do
+respondQuote :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Text -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> Maybe Text -> DriverRespondReq -> Flow DriverRespondRes
+respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures req = do
   searchTryId <- req.searchRequestId <|> req.searchTryId & fromMaybeM (InvalidRequest "searchTryId field is not present.")
   searchTry <- QST.findById searchTryId >>= fromMaybeM (SearchTryNotFound searchTryId.getId)
   mSReqFD <- QSRD.findByDriverAndSearchTryId driverId searchTry.id
@@ -2202,6 +2205,8 @@ respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion m
                   throwError RideRequestAlreadyAccepted
             merchant <- CQM.findById searchReq.providerId >>= fromMaybeM (MerchantDoesNotExist searchReq.providerId.getId)
             driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+            -- Saved on accept, before the ride exists, so a stop change on it sees what this app supports.
+            SClientFeatures.saveClientFeatures driver mbClientFeatures
             driverInfo <- QDriverInformation.findById (cast driverId) >>= fromMaybeM DriverInfoNotFound
             throwErrorOnRide transporterConfig.includeDriverCurrentlyOnRide driverInfo sReqFD.isForwardRequest
             when (sReqFD.response == Just Reject) $ do

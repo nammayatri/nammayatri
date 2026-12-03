@@ -17,9 +17,10 @@ respondQuote ::
   Maybe Version ->
   Maybe Text ->
   Maybe Text ->
+  Maybe Text ->
   DDriver.DriverRespondReq ->
   Flow DDriver.DriverRespondRes
-respondQuote token clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice request = do
+respondQuote token clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures request = do
   regToken <- fromMaybeM AccessDenied token
   (personId, driverId, merchantOpCityId) <- verifyPerson regToken
   DDriver.respondQuote
@@ -30,4 +31,5 @@ respondQuote token clientId mbBundleVersion mbClientVersion mbConfigVersion mbRe
     mbConfigVersion
     mbReactBundleVersion
     mbDevice
+    mbClientFeatures
     request

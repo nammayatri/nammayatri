@@ -1398,9 +1398,4 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN app_attestation
 
 ------- SQL updates -------
 
-ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN min_driver_app_version_for_stop_edits text ;
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN max_stops_on_one_way_ride integer ;
-
-
-------- SQL updates -------
-

@@ -287,7 +287,6 @@ data TransporterConfig = TransporterConfig
     metricsDistanceBucketsKm :: Kernel.Prelude.Maybe [Kernel.Prelude.Int],
     minBaseFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     minDistanceForStopFcm :: Kernel.Types.Common.HighPrecMeters,
-    minDriverAppVersionForStopEdits :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     minLocationAccuracy :: Kernel.Prelude.Double,
     minRidesForCancellationScore :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidesToUnlist :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

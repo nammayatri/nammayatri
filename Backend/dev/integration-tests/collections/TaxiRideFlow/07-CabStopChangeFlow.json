@@ -759,6 +759,10 @@
           {
             "key": "token",
             "value": "{{driver_token}}"
+          },
+          {
+            "key": "x-client-features",
+            "value": "STOP_EDITS"
           }
         ],
         "body": {
@@ -895,6 +899,202 @@
               "value": "true"
             }
           ]
+        }
+      }
+    },
+    {
+      "name": "Driver App Without STOP_EDITS (Profile Update)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// An empty x-client-features clears the features saved for this driver, as an app without stop edits would.",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          },
+          {
+            "key": "x-client-features",
+            "value": ""
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/profile",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "profile"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      }
+    },
+    {
+      "name": "Add Stop With An Outdated Driver App (Rejected)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Stops along origin -> destination (40% and 70%), well away from the driver's 900m arrived-stop radius.",
+              "var oLat = Number(pm.environment.get('origin_lat')), oLon = Number(pm.environment.get('origin_lon'));",
+              "var dLat = Number(pm.environment.get('dest_lat')), dLon = Number(pm.environment.get('dest_lon'));",
+              "pm.environment.set('_stop1_lat', (oLat + (dLat - oLat) * 0.4).toFixed(6)); pm.environment.set('_stop1_lon', (oLon + (dLon - oLon) * 0.4).toFixed(6));",
+              "pm.environment.set('_stop2_lat', (oLat + (dLat - oLat) * 0.7).toFixed(6)); pm.environment.set('_stop2_lon', (oLon + (dLon - oLon) * 0.7).toFixed(6));",
+              "pm.environment.set('_seen_driver_bur_ids', '[]');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_outdated', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/addStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "addStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop1_lat}},\n    \"lon\": {{_stop1_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 1\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview Refused (Driver App Outdated)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// The driver's app declared no STOP_EDITS (x-client-features), so the BPP refuses the change at the preview.",
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_poll_outdated') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.errorObj || d.bookingUpdateRequestDetails.estimatedFare != null)) && n < 15) {",
+              "  pm.collectionVariables.set('_poll_outdated', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return;",
+              "}",
+              "pm.collectionVariables.set('_poll_outdated', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('preview error:', JSON.stringify(bur.errorObj), 'fare:', bur.estimatedFare);",
+              "pm.test('BPP refused the change at preview', function () { pm.expect(bur.errorObj).to.be.ok; pm.expect(bur.estimatedFare == null).to.eql(true); });",
+              "pm.test('Refused because the driver app is outdated', function () { pm.expect(JSON.stringify(bur.errorObj)).to.match(/DRIVER_APP_OUTDATED|can't take stop changes/i); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_outdated}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_outdated}}",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Driver App Declares STOP_EDITS (Profile Update)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// The app declares stop edits again, so the stop changes below reach the driver.",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          },
+          {
+            "key": "x-client-features",
+            "value": "STOP_EDITS"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/profile",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "profile"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
         }
       }
     },
