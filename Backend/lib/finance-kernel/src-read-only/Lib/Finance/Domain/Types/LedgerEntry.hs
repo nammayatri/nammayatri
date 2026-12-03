@@ -80,6 +80,7 @@ data SettlementStatus
   | PROCESSING
   | PAID_OUT
   | EXTERNAL_PENDING
+  | FORFEITED
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''EntityReferenceType)

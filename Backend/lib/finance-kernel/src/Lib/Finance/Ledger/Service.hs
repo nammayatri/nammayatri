@@ -21,6 +21,7 @@ module Lib.Finance.Ledger.Service
     balanceUpdateFailedVoidReason,
     entryMovedMoney,
     createReversal,
+    createReversalWith,
 
     -- * Status management
     updateEntryStatus,
@@ -29,6 +30,8 @@ module Lib.Finance.Ledger.Service
     voidEntry,
     markEntriesAsPaidOut,
     markEntriesAsClaimed,
+    markEntriesAsForfeited,
+    mergeEntryMetadata,
 
     -- * Query by ID/reference
     getEntry,
@@ -68,6 +71,9 @@ module Lib.Finance.Ledger.Service
     -- * Settlement reservation (Option A — DB-level in-flight guard)
     markEntriesAsProcessing,
     markEntriesAsUnsettled,
+    releaseFailedPayoutEntries,
+    forfeitEntry,
+    cashbackForfeitReason,
     releaseExternalPendingByReferenceIds,
 
     -- * Input types (re-export from Interface)
@@ -500,7 +506,18 @@ createReversal ::
   Id LedgerEntry -> -- Entry to reverse
   Text -> -- Reason for reversal
   m (Either FinanceError LedgerEntry)
-createReversal originalId reason = do
+createReversal originalId reason = createReversalWith originalId reason Nothing
+
+-- | 'createReversal' that also stamps the reversal row's settlement fields at insert, so a
+--   payout never sees the reversal as unsettled money (e.g. a forfeited cashback's reversal).
+--   When the reversal already exists, it is returned as it is.
+createReversalWith ::
+  (BeamFlow.BeamFlow m r, HasActorInfo m r) =>
+  Id LedgerEntry -> -- Entry to reverse
+  Text -> -- Reason for reversal
+  Maybe (SettlementStatus, Text) -> -- settlement status and settlement id for the reversal row
+  m (Either FinanceError LedgerEntry)
+createReversalWith originalId reason mbSettlement = do
   actorInfo <- asks (.actorInfo)
   mbOriginal <- withMasterReads (QLedger.findById originalId)
 
@@ -540,6 +557,7 @@ createReversal originalId reason = do
                         payoutOrderId = Nothing,
                         d2cReferralEarnings = Nothing,
                         d2dReferralEarnings = Nothing,
+                        cashbackRedeemBy = Nothing,
                         dailyStatsId = Nothing
                       },
                 reconciliationStatus = original.reconciliationStatus,
@@ -547,9 +565,9 @@ createReversal originalId reason = do
                 fromEndingBalance = Nothing,
                 toStartingBalance = Nothing,
                 toEndingBalance = Nothing,
-                settlementStatus = Nothing,
-                settlementId = Nothing,
-                settlementTimestamp = Nothing,
+                settlementStatus = fst <$> mbSettlement,
+                settlementId = snd <$> mbSettlement,
+                settlementTimestamp = now <$ mbSettlement,
                 timestamp = now,
                 merchantId = original.merchantId,
                 merchantOperatingCityId = original.merchantOperatingCityId,
@@ -686,6 +704,7 @@ mergeLedgerEntryMetadata new old =
       payoutOrderId = new.payoutOrderId <|> old.payoutOrderId,
       d2cReferralEarnings = new.d2cReferralEarnings <|> old.d2cReferralEarnings,
       d2dReferralEarnings = new.d2dReferralEarnings <|> old.d2dReferralEarnings,
+      cashbackRedeemBy = new.cashbackRedeemBy <|> old.cashbackRedeemBy,
       dailyStatsId = new.dailyStatsId <|> old.dailyStatsId
     }
 
@@ -1335,6 +1354,96 @@ markEntriesAsClaimed entryIds = do
     ]
     [Se.Is BeamLE.id $ Se.In (map (.getId) entryIds)]
   auditBatchSettlementUpdates actorInfo StatusChanged beforeEntries
+
+-- | Mark entries as FORFEITED: money that is no longer owed and must never be paid out
+--   (an offer cashback past its redeem deadline, after its reversal is posted). Only flips
+--   entries that are still UNSETTLED / NULL, so an in-flight or paid-out entry is never touched.
+markEntriesAsForfeited ::
+  (BeamFlow.BeamFlow m r, HasActorInfo m r) =>
+  [Id LedgerEntry] ->
+  Text -> -- settlement id (what forfeited it)
+  m ()
+markEntriesAsForfeited [] _ = pure ()
+markEntriesAsForfeited entryIds settlementId = do
+  actorInfo <- asks (.actorInfo)
+  beforeEntries <- QLedgerExtra.findByIds entryIds
+  now <- getCurrentTime
+  updateWithKV
+    [ Se.Set BeamLE.settlementStatus (Just FORFEITED),
+      Se.Set BeamLE.settlementId (Just settlementId),
+      Se.Set BeamLE.settlementTimestamp (Just now),
+      Se.Set BeamLE.updatedAt now
+    ]
+    [ Se.And
+        [ Se.Is BeamLE.id $ Se.In (map (.getId) entryIds),
+          Se.Or
+            [ Se.Is BeamLE.settlementStatus $ Se.Eq Nothing,
+              Se.Is BeamLE.settlementStatus $ Se.Eq (Just UNSETTLED)
+            ]
+        ]
+    ]
+  auditBatchSettlementUpdates actorInfo StatusChanged beforeEntries
+
+cashbackForfeitReason :: Text
+cashbackForfeitReason = "OFFER_CASHBACK_EXPIRED"
+
+-- | Forfeit a posted cashback leg: a reversal born FORFEITED (so no payout nets it), then mark
+--   the leg. Safe to repeat.
+forfeitEntry ::
+  (BeamFlow.BeamFlow m r, HasActorInfo m r) =>
+  LedgerEntry ->
+  m (Either FinanceError ())
+forfeitEntry entry = do
+  let settlementId = "cashback-expiry:" <> entry.referenceId
+  createReversalWith entry.id cashbackForfeitReason (Just (FORFEITED, settlementId)) >>= \case
+    Left err -> pure (Left err)
+    Right reversal -> Right <$> markEntriesAsForfeited [entry.id, reversal.id] settlementId
+
+-- | Release a failed payout's entries to UNSETTLED, then forfeit cashback legs past their redeem
+--   deadline: no payout sends them, and the expiry job may have stopped checking.
+releaseFailedPayoutEntries ::
+  (BeamFlow.BeamFlow m r, HasActorInfo m r) =>
+  [Id LedgerEntry] ->
+  m ()
+releaseFailedPayoutEntries [] = pure ()
+releaseFailedPayoutEntries entryIds = do
+  markEntriesAsUnsettled entryIds
+  now <- getCurrentTime
+  entries <- QLedgerExtra.findByIds entryIds
+  forM_ (filter (isPastRedeemDeadline now) entries) $ \entry ->
+    forfeitEntry entry >>= \case
+      Left err -> logError $ "Could not forfeit expired cashback entry " <> entry.id.getId <> " after a failed payout: " <> show err
+      Right () -> logInfo $ "Forfeited expired cashback entry " <> entry.id.getId <> " after a failed payout"
+  where
+    isPastRedeemDeadline now entry =
+      entry.status == SETTLED
+        && entry.settlementStatus == Just UNSETTLED
+        && isNothing entry.reversalOf
+        && maybe False (<= now) (entry.metadataV2 >>= (.cashbackRedeemBy))
+
+-- | Merge metadata into an entry: fields set in the given metadata win, the rest are kept.
+--   Writes only the metadata column, so a concurrent payout reservation is not overwritten.
+mergeEntryMetadata ::
+  (BeamFlow.BeamFlow m r, HasActorInfo m r) =>
+  Id LedgerEntry ->
+  LedgerEntryMetadata ->
+  m ()
+mergeEntryMetadata entryId metadata = do
+  actorInfo <- asks (.actorInfo)
+  mbEntry <- QLedger.findById entryId
+  forM_ mbEntry $ \entry -> do
+    let mergedMetadata = mergeMaybeLedgerEntryMetadata (Just metadata) entry.metadataV2
+    when (mergedMetadata /= entry.metadataV2) $ do
+      now <- getCurrentTime
+      updateWithKV
+        [ Se.Set BeamLE.metadataV2 (Aeson.toJSON <$> mergedMetadata),
+          Se.Set BeamLE.updatedBy (Just actorInfo.actorType),
+          Se.Set BeamLE.updatedById actorInfo.actorId,
+          Se.Set BeamLE.updatedAt now
+        ]
+        [Se.Is BeamLE.id $ Se.Eq entryId.getId]
+      mbAfter <- QLedger.findById entryId
+      forM_ mbAfter $ \after -> auditLedgerUpdate actorInfo Updated entry after
 
 -- | Reserve a batch of ledger entries for an in-flight payout.
 --   Sets settlementStatus = PROCESSING (so subsequent eligibility queries
