@@ -520,8 +520,8 @@ timeWindowRevenue from to places = do
     zones <- timeWindowServicesOf place
     forM zones $ \zone -> do
       paid <- filter ((/= DTB.Pending) . (.status)) <$> QTBS.findTimeWindowCandidatesByServiceId zone.id [from .. to]
-      -- shortcut: one booking lookup per paid booking in the range; aggregate in SQL if ranges get large.
-      methods <- Map.fromList <$> mapM (\bid -> (bid,) . (>>= (.paymentMethod)) <$> QTB.findById bid) (nub ((.ticketBookingId) <$> paid))
+      bookings <- if null paid then pure [] else QTB.findByIds (nub ((.ticketBookingId) <$> paid))
+      let methods = Map.fromList [(b.id, b.paymentMethod) | b <- bookings]
       let total rows = sum ((.amount.amount) <$> rows)
           cash = filter (\r -> Map.lookup r.ticketBookingId methods == Just (Just DTTB.CASH)) paid
       pure

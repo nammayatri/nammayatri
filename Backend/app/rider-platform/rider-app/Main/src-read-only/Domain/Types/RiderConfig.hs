@@ -188,7 +188,7 @@ data RiderConfig = RiderConfig
     nyRegularSubscriptionBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     offerListCacheVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     openMeterMaxIdleHours :: Kernel.Prelude.Int,
-    parkingConfig :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    parkingConfig :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ParkingConfig,
     passExpiryReminderBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     passExpiryReminderDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     passExpiryReminderNextRunLocalTime :: Kernel.Prelude.Maybe Data.Time.TimeOfDay,
@@ -308,6 +308,9 @@ data ExternalSOSTriggerSource
   = FRONTEND
   | DASHBOARD
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+data ParkingConfig = ParkingConfig {advanceBookingMaxDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int, holdSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data PassExtraConfig = PassExtraConfig {profilePhotoRefill :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, profilePhotoRefillMaxSdkVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)

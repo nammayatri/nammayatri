@@ -14,6 +14,13 @@ import Storage.Queries.OrphanInstances.TicketBookingService ()
 
 -- Extra code goes here --
 
+findAllByParentBookingServiceIds ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  [Id.Id DTBS.TicketBookingService] ->
+  m [DTBS.TicketBookingService]
+findAllByParentBookingServiceIds parentIds =
+  findAllWithKV [Se.Is BeamR.parentBookingServiceId $ Se.In (Just . Id.getId <$> parentIds)]
+
 findByIds ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Id.Id DTBS.TicketBookingService] ->

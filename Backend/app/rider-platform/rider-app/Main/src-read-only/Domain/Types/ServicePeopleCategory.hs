@@ -11,13 +11,14 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.TimeBound
 import qualified SharedLogic.TicketRule.Core
+import qualified SharedLogic.TimeWindowBooking
 import qualified Tools.Beam.UtilsTH
 import qualified Tools.Payment
 
 data ServicePeopleCategory = ServicePeopleCategory
   { cancellationCharges :: Kernel.Prelude.Maybe [Domain.Types.ServicePeopleCategory.CancellationCharge],
     description :: Kernel.Prelude.Text,
-    durationTariff :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    durationTariff :: Kernel.Prelude.Maybe SharedLogic.TimeWindowBooking.DurationTariff,
     iconUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory,
     isClosed :: Kernel.Prelude.Bool,

@@ -75,6 +75,10 @@ RiderConfig:
       enum: "STRAIGHT_LINE,MAPS"
     ExternalSOSFlow:
       enum: "ERSS,GJ112,Trinity"
+    ParkingConfig:
+      derive: "Eq"
+      advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)
+      holdSeconds: Maybe Int # how long an unpaid parking booking holds its space; null = 300
     SharedCabConfig:
       derive: "Eq"
       enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig
@@ -246,7 +250,7 @@ RiderConfig:
     qrTicketRestrictionStartTime: Maybe TimeOfDay
     qrTicketRestrictionEndTime: Maybe TimeOfDay
     ticketingPermissionConfig: Maybe Value
-    parkingConfig: Maybe Value
+    parkingConfig: "Maybe ParkingConfig" # a missing field takes the code default
     userServiceTierOrderConfig: "[VehicleServiceTierOrderConfig]"
     defaultServiceTierOrderConfig: "[ServiceTierType]"
     specialLocationTierOrderConfig: "Maybe [SpecialLocationTierOrderConfig]"
@@ -420,6 +424,7 @@ RiderConfig:
     studentPassVerifyConfig: Maybe Value
     passExtraConfig: Maybe Value
     sharedCabConfig: Maybe Value
+    parkingConfig: Maybe Value
     fareCacheRentalsConfig : Maybe Value
     fareCacheInterCitySearchLocations : Maybe Value
     userServiceTierOrderConfig: Maybe Value
@@ -494,6 +499,7 @@ RiderConfig:
     studentPassVerifyConfig: studentPassVerifyConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     passExtraConfig: passExtraConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     sharedCabConfig: sharedCabConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    parkingConfig: parkingConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     fareCacheRentalsConfig : fareCacheRentalsConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Kernel.Utils.JSON.valueToMaybe|E
     userServiceTierOrderConfig: fromMaybe [] (userServiceTierOrderConfig >>= Kernel.Utils.JSON.valueToMaybe)|E
@@ -560,6 +566,7 @@ RiderConfig:
     studentPassVerifyConfig: studentPassVerifyConfig >>= Just . Data.Aeson.toJSON|E
     passExtraConfig: passExtraConfig >>= Just . Data.Aeson.toJSON|E
     sharedCabConfig: sharedCabConfig >>= Just . Data.Aeson.toJSON|E
+    parkingConfig: parkingConfig >>= Just . Data.Aeson.toJSON|E
     fareCacheRentalsConfig : fareCacheRentalsConfig >>= Just . Data.Aeson.toJSON|E
     fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Just . Data.Aeson.toJSON|E
     userServiceTierOrderConfig: (Just . Data.Aeson.toJSON)|I

@@ -4,7 +4,6 @@ import qualified API.Types.Dashboard.AppManagement.Tickets as Tickets
 import qualified AWS.S3 as S3
 import Control.Applicative ((<|>))
 import Control.Monad.Extra (concatMapM)
-import qualified Data.Aeson as A
 import Data.List (nubBy)
 import qualified Data.Map as Map
 import qualified Data.Text as T
@@ -544,12 +543,10 @@ validateParkingService :: DTicketService.TicketService -> Environment.Flow ()
 validateParkingService svc = when (svc.bookingMode == DTicketService.TimeWindow) $ do
   whenJust svc.maxDurationMinutes $ \m -> unless (m > 0) $ throwError $ InvalidRequest "maxDurationMinutes must be positive"
 
--- | A duration tariff, when given, must be one the booking flow can read.
+-- | A duration tariff's shape is checked when the request is parsed; its amounts and rates must not be negative.
 validateDurationTariff :: ServicePeopleCategoryDetails -> Environment.Flow ()
-validateDurationTariff spc = case (A.fromJSON <$> spc.durationTariff :: Maybe (A.Result TWB.DurationTariff)) of
-  Just (A.Error e) -> throwError $ InvalidRequest $ "Invalid durationTariff for " <> spc.name <> ": " <> T.pack e
-  Just (A.Success tariff) | hasNegative tariff -> throwError $ InvalidRequest $ "Invalid durationTariff for " <> spc.name <> ": amounts and rates can't be negative"
-  _ -> pure ()
+validateDurationTariff spc = whenJust spc.durationTariff $ \tariff ->
+  when (hasNegative tariff) $ throwError $ InvalidRequest $ "Invalid durationTariff for " <> spc.name <> ": amounts and rates can't be negative"
   where
     hasNegative = \case
       TWB.FlatTariff amount -> amount < 0
