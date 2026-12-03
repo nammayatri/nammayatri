@@ -358,7 +358,7 @@ cancelOne operatorCancellation booking = do
             canReschedule = False,
             rescheduleDenyReason = Nothing
           }
-  mbSideEffectData <- CallExternalBPP.cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL (CallExternalBPP.OperatorInitiated operatorCancellation) False (Just decision) Nothing booking
+  mbSideEffectData <- CallExternalBPP.cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL (CallExternalBPP.OperatorInitiated operatorCancellation) False (Just decision) booking
   whenJust mbSideEffectData $ \(_, _, _, _, updatedBooking) -> do
     void . withTryCatch "frfsTripCancel:cancelJourney" $ FRFSCancelJourney.cancelJourneyIfOnlyTransitLeg updatedBooking.searchId.getId
     let (pnKey, whatsappKey) = operatorCancelMessageKeys (bookingPaymentMode updatedBooking)

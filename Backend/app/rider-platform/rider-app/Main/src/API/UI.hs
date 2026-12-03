@@ -48,7 +48,6 @@ import qualified API.Action.UI.RideFeedback as RideFeedback
 import qualified API.Action.UI.RidePayment as RidePayment
 import qualified API.Action.UI.RiderLocation as RiderLocation
 import qualified API.Action.UI.RiderPreferences as RiderPreferences
-import qualified API.Action.UI.SharedCab as SharedCab
 import qualified API.Action.UI.SocialLogin as SocialLogin
 import qualified API.Action.UI.Sos as SosApi
 import qualified API.Action.UI.SupportBot as SupportBot
@@ -194,7 +193,6 @@ type API =
            :<|> NearbyDrivers.API
            :<|> NearbyBuses.API
            :<|> NearestRoad.API
-           :<|> SharedCab.API
            :<|> Places.API
            :<|> CRIS.API
            :<|> SupportBot.API
@@ -339,7 +337,6 @@ handler =
     :<|> NearbyDrivers.handler
     :<|> NearbyBuses.handler
     :<|> NearestRoad.handler
-    :<|> SharedCab.handler
     :<|> Places.handler
     :<|> CRIS.handler
     :<|> SupportBot.handler

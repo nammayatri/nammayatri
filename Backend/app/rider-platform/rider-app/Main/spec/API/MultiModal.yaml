@@ -56,7 +56,6 @@ imports:
   CumulativeOfferResp: SharedLogic.Offer
   BusStopETA: Storage.CachedQueries.Merchant.MultiModalBus
   WaybillStatus: SharedLogic.External.Nandi.Types
-  SharedCabLegStatus: SharedLogic.SharedCab.LegState
   LegRefundInfo: Lib.JourneyModule.Types
   Integer: EulerHS.Prelude
 
@@ -171,7 +170,6 @@ types:
     userPosition: Maybe LatLong
     mode: MultimodalTravelMode
     fleetNo: Maybe Text
-    sharedCab: Maybe SharedCabLegStatus
 
   JourneyStatusResp:
     journeyStatus: Domain.Types.Journey.JourneyStatus

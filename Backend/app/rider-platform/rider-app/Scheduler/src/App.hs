@@ -80,10 +80,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
 import "rider-app" SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
 import "rider-app" SharedLogic.Scheduler.Jobs.SettlementReportIngestion
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabAllocationTick
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDegradedSweep
 import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabSessionExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.UnblockCustomer
 import "rider-app" SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
@@ -168,9 +165,6 @@ schedulerHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env reconcileRewardInflight
           & putJobHandlerInListWrapper flowRt env bookingDepositExpiryJob
           & putJobHandlerInListWrapper flowRt env handleSendLegalPolicyNotification
-          & putJobHandlerInListWrapper flowRt env sharedCabAllocationTick
-          & putJobHandlerInListWrapper flowRt env sharedCabSessionExpiry
-          & putJobHandlerInListWrapper flowRt env sharedCabDegradedSweep
           & putJobHandlerInListWrapper flowRt env sharedCabDemandNudge
     }
 

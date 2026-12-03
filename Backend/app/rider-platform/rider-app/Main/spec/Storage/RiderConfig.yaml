@@ -75,47 +75,12 @@ RiderConfig:
       enum: "STRAIGHT_LINE,MAPS"
     ExternalSOSFlow:
       enum: "ERSS,GJ112,Trinity"
-    SharedCabCallMode:
-      enum: "MASKED,DIRECT"
     SharedCabConfig:
       derive: "Eq"
       enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig
-      allocationWindowSec: Maybe Int
-      atStopRadiusM: Maybe Int
-      arrivingSoonRadiusM: Maybe Int # rider's "arriving soon" push when the allocated cab is within this of the board stop; null = 100
-      onTheWayM: Maybe Int # rider's "on the way" push once the allocated cab has moved this far since the rider was told of it; null = 500
-      standTimerSec: Maybe Int
-      movingTimerSec: Maybe Int
-      maxAttempts: Maybe Int
-      maxNoShows: Maybe Int
-      fallbackAfterSec: Maybe Int
-      findingTimeoutSec: Maybe Int
-      tickSec: Maybe Int
       ltsMaxAgeSec: Maybe Int
-      autoEndAfterDropSec: Maybe Int
-      degradedTimeoutSec: Maybe Int
-      offRouteSec: Maybe Int
-      checkInLeadSec: Maybe Int # seconds before the off-route pause the driver is asked to confirm the route; 0 = off, null = 60
-      boardProximityM: Maybe Int
-      boardAttemptsPer10Min: Maybe Int
-      noLocationSpotBookingsPerVehiclePerDay: Maybe Int
-      maxCabSpeedMps: Maybe Int
-      callEnabled: Maybe Bool # masked rider/driver call; null or Just False is off
-      callMode: Maybe SharedCabCallMode # with calls on, MASKED dials the ExoPhone, DIRECT each other's own number; null = MASKED
-      chatEnabled: Maybe Bool # per-booking rider/driver chat; null or Just False is off
-      driverAcceptEnabled: Maybe Bool # a driver accepts or declines each newly allocated rider; null or Just False is off
-      offerTimeoutSec: Maybe Int
-      offerRetryTimeoutSec: Maybe Int
-      interestWindowSec: Maybe Int
-      demandStopsPerRoute: Maybe Int
-      maxDemandRoutes: Maybe Int
       nearbyDemandRadiusM: Maybe Int
       maxNearbyDemandStands: Maybe Int
-      pickEnabled: Maybe Bool # the rider picks a specific cab; null or Just False is off
-      maxSkipsAndCancels: Maybe Int # rider skips, and separately rider cancels, allowed per search; null = 15
-      skipCancelCountTtlSec: Maybe Int # seconds a search's skip and cancel counts last; null = 18000 (5 h)
-      skipMinEtaSec: Maybe Int # the assigned cab's ETA to the board stop must be over this for the rider to skip it; null = 120
-      riderSkipTtlSec: Maybe Int # seconds a cab the rider skipped stays excluded once the booking is in fallback; null = 120
       demandNudgeEnabled: Maybe Bool
       nudgeIntervalSec: Maybe Int
       nudgeWindowSec: Maybe Int

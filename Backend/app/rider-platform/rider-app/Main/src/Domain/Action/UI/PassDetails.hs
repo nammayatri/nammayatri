@@ -61,7 +61,7 @@ import qualified Kernel.Utils.Common as Utils
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified SharedLogic.External.Nandi.Types as Fields
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.SharedCab as SharedCab
+import qualified SharedLogic.SharedCab.WalkUp as SharedCab
 import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest

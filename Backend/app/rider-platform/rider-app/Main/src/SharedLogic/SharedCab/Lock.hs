@@ -4,7 +4,6 @@ module SharedLogic.SharedCab.Lock
   ( shared,
     withOwnedLock,
     waitUntil,
-    tryWithOwnedLock,
     acquireOwned,
     releaseOwned,
   )
@@ -47,13 +46,6 @@ waitUntil clock deadline tryAcquire pause = go
       tryAcquire >>= \case
         True -> pure True
         False -> clock >>= \now -> if now >= deadline then pure False else pause >> go
-
--- | Nothing when another holder has the lock.
-tryWithOwnedLock :: (Redis.HedisFlow m r, MonadFlow m, MonadMask m) => Text -> Int -> m a -> m (Maybe a)
-tryWithOwnedLock key ttlSec action = do
-  owner <- generateGUIDText
-  acquired <- acquire key ttlSec owner
-  if acquired then (Just <$> action) `finally` release key owner else pure Nothing
 
 acquire :: (Redis.HedisFlow m r, MonadFlow m) => Text -> Int -> Text -> m Bool
 acquire key ttlSec owner = (== Right RawRedis.Ok) <$> onLockKey key (\k -> acquireOwned k ttlSec owner)

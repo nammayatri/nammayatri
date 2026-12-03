@@ -42,8 +42,7 @@ instance JT.JourneyLeg WalkLegRequest m where
             mode = DTrip.Walk,
             fleetNo = Nothing,
             serviceTierType = Nothing,
-            merchantOperatingCityId = req.journeyLeg.merchantOperatingCityId,
-            sharedCab = Nothing
+            merchantOperatingCityId = req.journeyLeg.merchantOperatingCityId
           }
   getState _ = throwError (InternalError "Not supported")
 

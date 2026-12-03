@@ -1547,13 +1547,6 @@ notifyOnNewMessage ::
   m ()
 notifyOnNewMessage booking message = notifyChatMessage booking.riderId message ()
 
--- | What the rider app routes a cab chat tap on: the booking is the chat channel, the journey is the one to open.
-data SharedCabChatEntityData = SharedCabChatEntityData
-  { sharedCabBookingId :: T.Text,
-    journeyId :: Maybe T.Text
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON)
-
 -- | The driver's chat message as a CHAT_MESSAGE push; `entityData` rides in the notification's entity data.
 notifyChatMessage ::
   ( ServiceFlow m r,
