@@ -653,7 +653,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         drunkAndDriveViolationCount,
         onboardingAs = castOnboardingAs <$> info.onboardingAs,
         fleetType = DRegV2.castFleetTypeToDomain <$> driverFleetType,
-        companyOwnership = Just (DCommon.castDriverCompanyOwnership (QFleetDriver.driverCompanyOwnership mbActiveFda)),
+        companyOwnership = Just (DCommon.castDriverCompanyOwnership (QFleetDriver.displayCompanyOwnership info.onboardingAs (mbActiveFda <|> listToMaybe liveFdas))),
         activeFleetInfo,
         recentFleetInfo,
         lastEndedFleetInfo,

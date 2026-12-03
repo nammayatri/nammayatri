@@ -65,6 +65,13 @@ fleetConsentGiven fda = fda.consentGiven <|> (if fda.isActive then Just True els
 driverCompanyOwnership :: Maybe FleetDriverAssociation -> DFO.CompanyOwnership
 driverCompanyOwnership = maybe DFO.NoCompany (fromMaybe DFO.FleetOwned . (.companyOwnership))
 
+-- | Display only (finance reads the active link, 'driverCompanyOwnership'): the active link, else the pending one;
+--   a fleet driver with neither shows a fleet, as his onboarding type did.
+displayCompanyOwnership :: Maybe OnboardingAs -> Maybe FleetDriverAssociation -> DFO.CompanyOwnership
+displayCompanyOwnership onboardingAs mbActiveOrPendingLink
+  | isNothing mbActiveOrPendingLink && onboardingAs == Just FLEET_DRIVER = DFO.FleetOwned
+  | otherwise = driverCompanyOwnership mbActiveOrPendingLink
+
 findDriverFleetType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DriverInformation -> m (Maybe DFO.FleetType)
 findDriverFleetType driverInfo
   | driverInfo.onboardingAs /= Just FLEET_DRIVER = pure Nothing

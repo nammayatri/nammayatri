@@ -11,9 +11,9 @@ End-to-end check of the rental fleet ("Rent a cab") flow on **BRIDGE_FINLAND_PAR
 | 07–09 | A new driver signs up and onboards as self-employed | 200s |
 | 06 | Driver fleet list with `fleetType="RENTAL_FLEET"` | the rental fleet is listed, every row is `RENTAL_FLEET` |
 | 10 | Driver asks to join (`POST /ui/driver/linkToFleet`) | 200 |
-| 11 | Driver profile | `FLEET_DRIVER`, `fleetType = RENTAL_FLEET`, `companyOwnership = NoCompany` (no active link yet), pending `fleetRequest` with `requestedBy = Driver` |
+| 11 | Driver profile | `FLEET_DRIVER`, `fleetType = RENTAL_FLEET`, `companyOwnership = DriverOwned` (read off the pending rental link), pending `fleetRequest` with `requestedBy = Driver` |
 | 12 | `/ui/onboarding/configs` | no `Vehicle` documents for a rental driver |
-| 13 | Fleet: `driver/list?consentPending=true` | driver listed as pending, `requestedBy = Driver`, `companyOwnership = NoCompany` |
+| 13 | Fleet: `driver/list?consentPending=true` | driver listed as pending, `requestedBy = Driver`, `companyOwnership = DriverOwned` |
 | 14–16 | Fleet rejects with a reason | driver back to `INDIVIDUAL` / `NoCompany`, no fleet type; onboarding status has no `recentFleetInfo` (a rejection ends the link; the reason goes out only in the push) |
 | 17–20 | Driver asks again, fleet accepts | active rental fleet link with `requestedBy = Driver`, `fleetType = RENTAL_FLEET`, still `DriverOwned`; nothing left pending |
 

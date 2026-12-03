@@ -504,7 +504,7 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
         docsVerificationStatusUpdatedAt = fromMaybe driverInformation.createdAt driverInformation.docsVerificationStatusUpdatedAt,
         approved = driverInformation.approved,
         onboardingAs = castOnboardingAs <$> driverInformation.onboardingAs,
-        companyOwnership = Just (DCommon.castDriverCompanyOwnership (QFDA.driverCompanyOwnership (mfilter (QFDA.isActiveFleetAssociation now) mbFda))),
+        companyOwnership = Just (DCommon.castDriverCompanyOwnership (QFDA.displayCompanyOwnership driverInformation.onboardingAs (mfilter (\fda -> maybe False (> now) fda.associatedTill) mbFda))),
         recentFleetInfo = mbRecentFleetInfo,
         hasActiveRc = HS.member person.id driversWithActiveRc,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInformation.disabledReasonFlag,

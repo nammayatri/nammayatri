@@ -2081,7 +2081,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
             Just _ -> Just DriverInfo.FLEET_DRIVER
             Nothing -> driverInfo.onboardingAs <|> merchantConfig.defaultOnboardingAs,
           fleetType,
-          companyOwnership = QFDA.driverCompanyOwnership mbActiveFda,
+          companyOwnership = QFDA.displayCompanyOwnership driverInfo.onboardingAs (mbActiveFda <|> mbInactiveFda),
           subscriptionCreditBalance = subsCreditBalance,
           operatorInfo = operatorInfo,
           pan = panDec,
