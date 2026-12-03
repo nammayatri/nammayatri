@@ -1,6 +1,8 @@
 module Lib.Finance.Settlement.Sources.SFTP
   ( fetchSettlementFile,
     SftpFetchMeta (..),
+    FetchPayload (..),
+    sliceCsvPayload,
   )
 where
 
@@ -26,6 +28,8 @@ import Kernel.Utils.Logging (logDebug)
 import Kernel.Utils.Servant.Client (HasRequestId)
 import Lib.Finance.Domain.Types.SettlementFileInfo (SettlementFileInfo (..), SettlementFileStatus (..))
 import Lib.Finance.Settlement.ParserTypeMap (parserMapAcceptsRemoteName, resolveSplitCustomerType)
+import Lib.Finance.Settlement.S3Handle (SettlementS3Handle (..))
+import Lib.Finance.Settlement.Types (FetchError (..))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.SettlementFileInfo as QSFI
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeFile)
@@ -47,6 +51,16 @@ data SftpFetchMeta = SftpFetchMeta
   }
   deriving stock (Show, Generic)
 
+data FetchPayload
+  = FreshBytes LBS.ByteString SftpFetchMeta
+  | ResumeFromS3 SftpFetchMeta
+  deriving stock (Show, Generic)
+
+data DiscoveryResult
+  = NewFileDiscovered Text
+  | RevivedTracker SettlementFileInfo Text
+  deriving stock (Generic)
+
 fetchSettlementFile ::
   ( BeamFlow m r,
     EncFlow m r,
@@ -56,52 +70,62 @@ fetchSettlementFile ::
     HasRequestId r,
     MonadReader r m
   ) =>
+  Maybe (SettlementS3Handle m) ->
   Text ->
   Text ->
   Text ->
   Maybe SettlementParserTypeMap ->
   SFTPConfig ->
-  m (Either Text (LBS.ByteString, SftpFetchMeta, SplitSettlementCustomerType))
-fetchSettlementFile merchantId merchantOperatingCityId paymentGatewayName mbParserTypeMap config = do
-  pendingRows <-
-    QSFI.findAllByPaymentGatewayMerchantCityAndStatus
+  Int -> -- absolute max retry count (from merchant's TransporterConfig)
+  m (Either FetchError (LBS.ByteString, SftpFetchMeta, SplitSettlementCustomerType))
+fetchSettlementFile mbS3Handle merchantId merchantOperatingCityId paymentGatewayName mbParserTypeMap config absoluteMax = do
+  resumeRows <-
+    QSFI.findAllByPaymentGatewayMerchantCityAndStatuses
       paymentGatewayName
       merchantId
       merchantOperatingCityId
-      PENDING
-  case List.sortOn (.fileName) pendingRows of
+      [LANDED, IN_PROGRESS, PENDING, TRANSIENT_FAILED]
+  case List.sortOn (.fileName) resumeRows of
     (row : _) -> do
       logInfo $
-        "fetchSettlementFile: PENDING resume fast-path file=" <> row.fileName
+        "fetchSettlementFile: resume fast-path file=" <> row.fileName
           <> " trackedFileId="
           <> Kernel.Types.Id.getId row.id
           <> " lastProcessedIndex="
           <> T.pack (show row.lastProcessedIndex)
+          <> " s3Key="
+          <> show row.s3Key
       case guardRemoteName row.fileName of
-        Left err -> pure $ Left err
+        Left err -> pure $ Left $ FetchFailedOnTracker row.id err
         Right norm ->
           downloadAndSlice
+            mbS3Handle
+            merchantId
+            merchantOperatingCityId
+            paymentGatewayName
             config
             mbParserTypeMap
             norm
             row.id
+            row.s3Key
             (row.lastProcessedIndex + 1)
             config.csvChunkRowLimit
     [] -> do
-      logInfo "fetchSettlementFile: no PENDING resume; running DFS fresh-discovery"
+      logInfo "fetchSettlementFile: no resumable files; running DFS fresh-discovery"
       freshDiscovery
   where
     freshDiscovery = do
-      eFile <- findFirstUnprocessedRemoteFile config paymentGatewayName mbParserTypeMap
+      eFile <- findFirstUnprocessedRemoteFile config merchantId merchantOperatingCityId paymentGatewayName mbParserTypeMap absoluteMax
       case eFile of
-        Left err -> pure $ Left err
+        Left err -> pure $ Left $ FetchFailed err
         Right Nothing ->
           pure $
-            Left
-              "No SFTP file to ingest: DFS found no parserTypeMap-matching file that is not already tracked in settlement_file_info"
-        Right (Just relPath) ->
+            Left $
+              FetchNothingAvailable
+                "No SFTP file to ingest: DFS found no parserTypeMap-matching file that is not already tracked in settlement_file_info"
+        Right (Just (NewFileDiscovered relPath)) ->
           case guardRemoteName relPath of
-            Left err -> pure $ Left err
+            Left err -> pure $ Left $ FetchFailed err
             Right norm -> do
               now <- getCurrentTime
               newId <- generateGUID
@@ -111,8 +135,10 @@ fetchSettlementFile merchantId merchantOperatingCityId paymentGatewayName mbPars
                       { id = sfId,
                         paymentGatewayName,
                         fileName = norm,
-                        status = PENDING,
+                        s3Key = Nothing,
+                        status = LANDED,
                         lastProcessedIndex = -1,
+                        retryCount = Just 0,
                         merchantId,
                         merchantOperatingCityId,
                         createdAt = now,
@@ -120,11 +146,36 @@ fetchSettlementFile merchantId merchantOperatingCityId paymentGatewayName mbPars
                       }
               QSFI.create row
               logInfo $
-                "fetchSettlementFile: fresh-discovery created PENDING row trackedFileId="
+                "fetchSettlementFile: fresh-discovery created LANDED row trackedFileId="
                   <> Kernel.Types.Id.getId sfId
                   <> " fileName="
                   <> norm
-              downloadAndSlice config mbParserTypeMap norm sfId 0 config.csvChunkRowLimit
+              downloadAndSlice mbS3Handle merchantId merchantOperatingCityId paymentGatewayName config mbParserTypeMap norm sfId Nothing 0 config.csvChunkRowLimit
+        Right (Just (RevivedTracker existingRow relPath)) ->
+          case guardRemoteName relPath of
+            Left err -> pure $ Left $ FetchFailedOnTracker existingRow.id err
+            Right norm -> do
+              logInfo $
+                "fetchSettlementFile: fresh-discovery resuming revived FAILED tracker trackedFileId="
+                  <> Kernel.Types.Id.getId existingRow.id
+                  <> " fileName="
+                  <> norm
+                  <> " lastProcessedIndex="
+                  <> T.pack (show existingRow.lastProcessedIndex)
+                  <> " s3Key="
+                  <> T.pack (show existingRow.s3Key)
+              downloadAndSlice
+                mbS3Handle
+                merchantId
+                merchantOperatingCityId
+                paymentGatewayName
+                config
+                mbParserTypeMap
+                norm
+                existingRow.id
+                existingRow.s3Key
+                (existingRow.lastProcessedIndex + 1)
+                config.csvChunkRowLimit
 
 downloadAndSlice ::
   ( EncFlow m r,
@@ -132,26 +183,80 @@ downloadAndSlice ::
     CoreMetrics m,
     L.MonadFlow m,
     HasRequestId r,
-    MonadReader r m
+    MonadReader r m,
+    BeamFlow m r
   ) =>
+  Maybe (SettlementS3Handle m) ->
+  Text ->
+  Text ->
+  Text ->
   SFTPConfig ->
   Maybe SettlementParserTypeMap ->
   Text ->
   Id SettlementFileInfo ->
+  Maybe Text ->
   Int ->
   Maybe Int ->
-  m (Either Text (LBS.ByteString, SftpFetchMeta, SplitSettlementCustomerType))
-downloadAndSlice cfg mbParserTypeMap remoteFile infoId startRow chunkLimit = do
+  m (Either FetchError (LBS.ByteString, SftpFetchMeta, SplitSettlementCustomerType))
+downloadAndSlice mbS3Handle merchantId merchantOperatingCityId paymentGatewayName cfg mbParserTypeMap remoteFile infoId mbExistingS3Key startRow chunkLimit = do
+  case (mbS3Handle, mbExistingS3Key) of
+    (Just _, Just _) -> do
+      let splitTy = resolveSplitCustomerType mbParserTypeMap remoteFile
+          meta =
+            SftpFetchMeta
+              { trackedFileId = infoId,
+                firstDataRowIndex = startRow,
+                dataRowsDelivered = 0,
+                atomicPull = False
+              }
+      pure $ Right (LBS.empty, meta, splitTy)
+    _ -> downloadAndSliceFromRemote mbS3Handle merchantId merchantOperatingCityId paymentGatewayName cfg mbParserTypeMap remoteFile infoId mbExistingS3Key startRow chunkLimit
+
+downloadAndSliceFromRemote ::
+  ( EncFlow m r,
+    MonadIO m,
+    CoreMetrics m,
+    L.MonadFlow m,
+    HasRequestId r,
+    MonadReader r m,
+    BeamFlow m r
+  ) =>
+  Maybe (SettlementS3Handle m) ->
+  Text ->
+  Text ->
+  Text ->
+  SFTPConfig ->
+  Maybe SettlementParserTypeMap ->
+  Text ->
+  Id SettlementFileInfo ->
+  Maybe Text ->
+  Int ->
+  Maybe Int ->
+  m (Either FetchError (LBS.ByteString, SftpFetchMeta, SplitSettlementCustomerType))
+downloadAndSliceFromRemote mbS3Handle merchantId merchantOperatingCityId paymentGatewayName cfg mbParserTypeMap remoteFile infoId mbExistingS3Key startRow chunkLimit = do
   eBytes <- downloadRemoteBytes cfg remoteFile
   case eBytes of
-    Left err -> pure $ Left err
+    Left err -> pure $ Left $ FetchFailedOnTracker infoId err
     Right bytes -> do
-      let csvBytes =
-            if ".zip" `List.isSuffixOf` map Char.toLower (T.unpack remoteFile)
+      let fromCache = isJust mbExistingS3Key
+          csvBytes =
+            if not fromCache && ".zip" `List.isSuffixOf` map Char.toLower (T.unpack remoteFile)
               then unzipFirstCsv bytes
               else bytes
+      case (mbS3Handle, mbExistingS3Key) of
+        (Just s3h, Nothing) -> do
+          let scopedUploadName =
+                paymentGatewayName <> "/"
+                  <> merchantId
+                  <> "/"
+                  <> merchantOperatingCityId
+                  <> "/"
+                  <> remoteFile
+          key <- s3h.uploadCsv scopedUploadName csvBytes
+          QSFI.updateS3Key (Just key) infoId
+        _ -> pure ()
       case sliceCsvPayload startRow chunkLimit csvBytes of
-        Left err -> pure $ Left err
+        Left err -> pure $ Left $ FetchFailedOnTracker infoId err
         Right (sliced, nData) -> do
           let splitTy = resolveSplitCustomerType mbParserTypeMap remoteFile
               meta =
@@ -161,16 +266,7 @@ downloadAndSlice cfg mbParserTypeMap remoteFile infoId startRow chunkLimit = do
                     dataRowsDelivered = nData,
                     atomicPull = False
                   }
-          logDebug $
-            "downloadAndSlice: file=" <> show remoteFile
-              <> " startRow="
-              <> show startRow
-              <> " chunkLimit="
-              <> show chunkLimit
-              <> " nData="
-              <> show nData
-              <> " splitTy="
-              <> show splitTy
+          logDebug $ "downloadAndSlice: file=" <> remoteFile <> " startRow=" <> show startRow <> " rowsDelivered=" <> show nData
           pure $ Right (sliced, meta, splitTy)
 
 -- | DFS through the remote SFTP tree, returning the *first* file path that:
@@ -194,10 +290,13 @@ findFirstUnprocessedRemoteFile ::
     MonadReader r m
   ) =>
   SFTPConfig ->
+  Text -> -- merchantId
+  Text -> -- merchantOperatingCityId
   Text -> -- paymentGatewayName
   Maybe SettlementParserTypeMap ->
-  m (Either Text (Maybe Text))
-findFirstUnprocessedRemoteFile cfg paymentGatewayName mbParserTypeMap = do
+  Int -> -- absolute max retry count (from merchant's TransporterConfig)
+  m (Either Text (Maybe DiscoveryResult))
+findFirstUnprocessedRemoteFile cfg merchantId merchantOperatingCityId paymentGatewayName mbParserTypeMap absoluteMax = do
   let initialDir = case cfg.remotePath of
         Just p
           | not (T.null p) ->
@@ -207,22 +306,17 @@ findFirstUnprocessedRemoteFile cfg paymentGatewayName mbParserTypeMap = do
   logDebug $ "findFirstUnprocessedRemoteFile: initialDir=" <> show initialDir
   eFirst <- runSftpListBatch cfg [initialDir]
   case eFirst of
-    Left err -> do
-      logDebug $ "findFirstUnprocessedRemoteFile: initial listing failed: " <> err
-      pure $ Left err
-    Right [] -> do
-      logDebug "findFirstUnprocessedRemoteFile: initial listing returned no blocks"
-      pure $ Right Nothing
+    Left err -> pure $ Left err
+    Right [] -> pure $ Right Nothing
     Right ((rootAbs, rootEntries) : _) -> do
-      logDebug $
-        "findFirstUnprocessedRemoteFile: rootAbs=" <> show rootAbs
-          <> " rootEntries="
-          <> show (length rootEntries)
       eFound <-
         dfsFindUnprocessed
           cfg
+          merchantId
+          merchantOperatingCityId
           paymentGatewayName
           mbParserTypeMap
+          absoluteMax
           rootAbs
           rootAbs
           rootEntries
@@ -231,8 +325,7 @@ findFirstUnprocessedRemoteFile cfg paymentGatewayName mbParserTypeMap = do
         Right Nothing -> do
           logInfo "findFirstUnprocessedRemoteFile: DFS exhausted, no unprocessed file found"
           pure $ Right Nothing
-        Right (Just absPath) ->
-          pure $ Right (Just (T.pack (relativizeTo rootAbs absPath)))
+        Right (Just dr) -> pure $ Right (Just dr)
 
 -- | Pure DFS step. Files in @entries@ are checked first (sorted alphabetically);
 -- if none qualifies, subdirectories are descended in the same order. Each
@@ -248,12 +341,15 @@ dfsFindUnprocessed ::
   ) =>
   SFTPConfig ->
   Text ->
+  Text ->
+  Text ->
   Maybe SettlementParserTypeMap ->
+  Int -> -- absolute max retry count (from merchant's TransporterConfig, via pipeline)
   String -> -- rootAbs (kept across recursion for relativization)
   String -> -- currentAbs
   [(Bool, String)] ->
-  m (Either Text (Maybe String))
-dfsFindUnprocessed cfg gw mbMap rootAbs currentAbs entries =
+  m (Either Text (Maybe DiscoveryResult))
+dfsFindUnprocessed cfg merchantId merchantOperatingCityId gw mbMap absoluteMax rootAbs currentAbs entries =
   go (List.sort entries)
   where
     -- (False, _) sorts before (True, _) → files checked before subdirs descended.
@@ -266,19 +362,24 @@ dfsFindUnprocessed cfg gw mbMap rootAbs currentAbs entries =
       if matchesSettlementSuffix name && parserMapAcceptsRemoteName mbMap (T.pack name)
         then do
           let relPath = T.pack (relativizeTo rootAbs absPath)
-          mbExisting <- QSFI.findByPaymentGatewayNameAndFileName gw relPath
+          mbExisting <- QSFI.findByMerchantCityGatewayAndFileName merchantId merchantOperatingCityId gw relPath
           case mbExisting of
-            Just r -> do
-              logDebug $
-                "dfsFindUnprocessed: tracked, skipping. file=" <> relPath
-                  <> " existingId="
-                  <> Kernel.Types.Id.getId r.id
-                  <> " existingStatus="
-                  <> T.pack (show r.status)
-              go rest
+            Just row
+              | row.status == FAILED -> do
+                let cumulative = fromMaybe 0 row.retryCount
+                if cumulative < absoluteMax
+                  then do
+                    logInfo $ "dfsFindUnprocessed: resetting FAILED file for retry (cumulative=" <> show cumulative <> "/" <> T.pack (show absoluteMax) <> "), trackedFileId=" <> Kernel.Types.Id.getId row.id <> " file=" <> relPath
+                    QSFI.updateStatusAndRetryCount LANDED (Just cumulative) row.id
+                    let revived = row {status = LANDED, retryCount = Just cumulative}
+                    pure $ Right (Just (RevivedTracker revived relPath))
+                  else do
+                    logInfo $ "dfsFindUnprocessed: FAILED file exceeded absolute retry cap (" <> T.pack (show absoluteMax) <> "), skipping permanently, file=" <> relPath
+                    go rest
+            Just _r -> go rest
             Nothing -> do
               logInfo $ "dfsFindUnprocessed: found unprocessed candidate file=" <> relPath
-              pure $ Right (Just absPath)
+              pure $ Right (Just (NewFileDiscovered relPath))
         else go rest
 
     descendInto name rest = do
@@ -289,7 +390,7 @@ dfsFindUnprocessed cfg gw mbMap rootAbs currentAbs entries =
         Left err -> pure $ Left err
         Right [] -> go rest
         Right ((_, subEntries) : _) -> do
-          eFound <- dfsFindUnprocessed cfg gw mbMap rootAbs subAbs subEntries
+          eFound <- dfsFindUnprocessed cfg merchantId merchantOperatingCityId gw mbMap absoluteMax rootAbs subAbs subEntries
           case eFound of
             Left err -> pure $ Left err
             Right (Just f) -> pure $ Right (Just f)
@@ -333,21 +434,11 @@ runSftpListBatch cfg dirs = do
         unlines $
           concatMap (\d -> ["-cd " ++ d, "-pwd", "-ls -l"]) dirs
             ++ ["quit"]
-  logDebug $
-    "runSftpListBatch: dirsCount=" <> show (length dirs)
-      <> " dirs="
-      <> show dirs
   eOut <- runSftpBatch cfg script
   case eOut of
-    Left err -> do
-      logDebug $ "runSftpListBatch: sftp error: " <> err
-      pure $ Left err
+    Left err -> pure $ Left err
     Right out -> do
       let parsed = parseSftpListOutput out
-      logDebug $
-        "runSftpListBatch: parsedBlocks=" <> show (length parsed)
-          <> " summary="
-          <> show [(p, length es) | (p, es) <- parsed]
       pure $ Right parsed
 
 runSftpBatch ::
@@ -513,9 +604,10 @@ sliceCsvPayload nextRowIndex mLimit bytes =
         [] -> Left "empty CSV payload"
         (hdr : rest) ->
           let restLen = length rest
-              start = min nextRowIndex restLen
+              start = min (max 0 nextRowIndex) restLen
               available = restLen - start
-              takeCount = maybe available (\n -> min n (max 0 available)) mLimit
+              safeLimit = fmap (max 1) mLimit
+              takeCount = maybe available (\n -> min n (max 0 available)) safeLimit
               chunk = take takeCount (drop start rest)
               out = LBS.intercalate (BSL8.singleton '\n') (hdr : chunk)
            in Right (out, takeCount)

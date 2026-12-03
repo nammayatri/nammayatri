@@ -796,7 +796,8 @@ data PgSettlementIngestionJobData = PgSettlementIngestionJobData
     settlementProvider :: Maybe SettlementService,
     startTime :: UTCTime,
     endTime :: UTCTime,
-    scheduleNextJob :: Bool
+    scheduleNextJob :: Bool,
+    lookbackDays :: Maybe [Int]
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 

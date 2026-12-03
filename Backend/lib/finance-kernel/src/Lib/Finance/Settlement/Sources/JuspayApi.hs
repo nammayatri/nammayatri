@@ -43,18 +43,14 @@ import Kernel.Prelude
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common (generateGUID, getCurrentTime, logInfo)
 import Lib.Finance.Domain.Types.SettlementFileInfo (SettlementFileInfo (..), SettlementFileStatus (..))
-import Lib.Finance.Settlement.Sources.SFTP (SftpFetchMeta (..))
+import Lib.Finance.Settlement.Sources.SFTP (FetchPayload (..), SftpFetchMeta (..))
+import Lib.Finance.Settlement.Types (FetchError (..))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.SettlementFileInfo as QSFI
 import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
 import qualified Prelude as P
 
--- | Fetch yesterday's IST day of portal transactions. Idempotent per day via
--- @settlement_file_info@: returns @(bs, Just meta)@ when new data was pulled
--- (ingestion will flip PENDING → COMPLETED on the returned trackedFileId);
--- returns @(\"\", Nothing)@ when today's window is already COMPLETED, so the
--- ingestion pipeline safely no-ops.
 fetchSettlementFile ::
   (BeamFlow m r, EncFlow m r, MonadIO m) =>
   Text ->
@@ -63,7 +59,7 @@ fetchSettlementFile ::
   JuspayApiConfig ->
   Maybe UTCTime ->
   Maybe UTCTime ->
-  m (Either Text (LBS.ByteString, Maybe SftpFetchMeta))
+  m (Either FetchError (Maybe FetchPayload))
 fetchSettlementFile merchantId merchantOperatingCityId paymentGatewayName config mbStartTime mbEndTime = do
   now <- getCurrentTime
   let fallbackTime = yesterdayIstUtcBounds now
@@ -80,22 +76,29 @@ fetchSettlementFile merchantId merchantOperatingCityId paymentGatewayName config
       trackerFileName
   case mbExisting of
     Just row | row.status == COMPLETED -> do
+      logInfo $ "JuspayApi: day " <> trackerFileName <> " already COMPLETED"
+      pure $ Right Nothing
+    Just row | row.status == FAILED -> do
+      logInfo $ "JuspayApi: day " <> trackerFileName <> " FAILED (terminal)"
+      pure $ Right Nothing
+    Just row | row.status `elem` [IN_PROGRESS, TRANSIENT_FAILED],
+               isJust row.s3Key -> do
       logInfo $
-        "JuspayApi.fetchSettlementFile: window already COMPLETED, skipping. "
-          <> "fileName="
-          <> trackerFileName
-          <> " trackedFileId="
+        "JuspayApi: resume path — tracker " <> T.pack (show row.status) <> " with s3Key, skipping portal fetch. "
+          <> "trackedFileId="
           <> getId row.id
-      pure $ Right ("", Nothing)
+          <> " s3Key="
+          <> T.pack (show row.s3Key)
+      let meta =
+            SftpFetchMeta
+              { trackedFileId = row.id,
+                firstDataRowIndex = 0,
+                dataRowsDelivered = 0,
+                atomicPull = True
+              }
+      pure $ Right (Just (ResumeFromS3 meta))
     Just row -> do
-      logInfo $
-        "JuspayApi.fetchSettlementFile: reusing PENDING tracker "
-          <> "fileName="
-          <> trackerFileName
-          <> " trackedFileId="
-          <> getId row.id
-          <> " previousStatus="
-          <> T.pack (show row.status)
+      logInfo $ "JuspayApi: reusing tracker " <> trackerFileName <> " status=" <> T.pack (show row.status)
       pullAndReturn config startUtc endUtc row.id
     Nothing -> do
       newIdRaw <- generateGUID
@@ -105,20 +108,17 @@ fetchSettlementFile merchantId merchantOperatingCityId paymentGatewayName config
               { id = sfId,
                 paymentGatewayName,
                 fileName = trackerFileName,
-                status = PENDING,
+                s3Key = Nothing,
+                status = LANDED,
                 lastProcessedIndex = -1,
+                retryCount = Just 0,
                 merchantId,
                 merchantOperatingCityId,
                 createdAt = now,
                 updatedAt = now
               }
       QSFI.create row
-      logInfo $
-        "JuspayApi.fetchSettlementFile: created new tracker "
-          <> "fileName="
-          <> trackerFileName
-          <> " trackedFileId="
-          <> getId sfId
+      logInfo $ "JuspayApi: created LANDED tracker " <> trackerFileName <> " id=" <> getId sfId
       pullAndReturn config startUtc endUtc sfId
 
 pullAndReturn ::
@@ -127,11 +127,11 @@ pullAndReturn ::
   UTCTime ->
   UTCTime ->
   Id SettlementFileInfo ->
-  m (Either Text (LBS.ByteString, Maybe SftpFetchMeta))
+  m (Either FetchError (Maybe FetchPayload))
 pullAndReturn config startUtc endUtc trackedFileId = do
   eBytes <- pullPortalCsv config startUtc endUtc
   case eBytes of
-    Left err -> pure $ Left err
+    Left err -> pure $ Left $ FetchFailedOnTracker trackedFileId err
     Right bs -> do
       let meta =
             SftpFetchMeta
@@ -140,7 +140,7 @@ pullAndReturn config startUtc endUtc trackedFileId = do
                 dataRowsDelivered = countCsvDataRows bs,
                 atomicPull = True
               }
-      pure $ Right (bs, Just meta)
+      pure $ Right (Just (FreshBytes bs meta))
 
 pullPortalCsv ::
   (EncFlow m r, MonadIO m) =>
