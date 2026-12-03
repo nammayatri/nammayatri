@@ -77,6 +77,10 @@ findDriverFleetType driverInfo
 fleetCompanyOwnership :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m DFO.CompanyOwnership
 fleetCompanyOwnership fleetOwnerId = maybe DFO.FleetOwned (DFO.companyOwnershipOf . (.fleetType)) <$> FOI.findByPrimaryKey fleetOwnerId
 
+-- | 'financeFleetOwnerId' for a link just created with this fleet: its stored ownership came from the same lookup.
+fleetRunsDriversBusiness :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m Bool
+fleetRunsDriversBusiness fleetOwnerId = (/= DFO.DriverOwned) <$> fleetCompanyOwnership fleetOwnerId
+
 financeFleetOwnerId :: FleetDriverAssociation -> Maybe Text
 financeFleetOwnerId fda = case fda.companyOwnership of
   Just DFO.DriverOwned -> Nothing

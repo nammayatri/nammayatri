@@ -544,7 +544,8 @@ postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
     FDV.updateByPrimaryKey (pendingInvite {DFleetDriverAssociation.isActive = True, consentGiven = Just True})
     SOnboardingComms.setOnboardingAsWithoutLock transporterConfig driver DDI.FLEET_DRIVER
     fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver driverId merchantOperatingCityId
-    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById driverId
+    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True && isJust (FDV.financeFleetOwnerId pendingInvite)) $
+      QDBA.deleteById driverId
     Analytics.handleDriverAnalyticsAndFlowStatus
       transporterConfig
       fleetDriverAssociation.driverId

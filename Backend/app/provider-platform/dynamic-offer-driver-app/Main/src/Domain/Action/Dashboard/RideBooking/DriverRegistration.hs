@@ -103,7 +103,8 @@ verify authId mbFleet fleetOwnerId mbOperatorId transporterConfig req = do
     QFDV.createFleetDriverAssociationWithLTSSync res.person.id (Id fleetOwnerId) mbOperatorId (Just transporterConfig.merchantId) (Just transporterConfig.merchantOperatingCityId)
     fleetLinkDriver <- QP.findById res.person.id >>= fromMaybeM (PersonNotFound res.person.id.getId)
     SOnboardingComms.setOnboardingAs transporterConfig SGuard.None fleetLinkDriver DDI.FLEET_DRIVER
-    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById res.person.id
+    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
+      whenM (QFDV.fleetRunsDriversBusiness (Id fleetOwnerId)) $ QDBA.deleteById res.person.id
     Analytics.handleDriverAnalyticsAndFlowStatus
       transporterConfig
       res.person.id

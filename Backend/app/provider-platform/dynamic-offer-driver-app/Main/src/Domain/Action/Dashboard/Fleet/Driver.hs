@@ -3020,7 +3020,8 @@ linkExistingDriverToFleet merchant merchantOpCityId transporterConfig requestorA
       DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
     QFDV.createFleetDriverAssociationWithLTSSync person.id (Id fleetOwnerId) Nothing (Just person.merchantId) (Just person.merchantOperatingCityId)
     fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver person.id merchantOpCityId
-    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById person.id
+    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
+      whenM (QFDV.fleetRunsDriversBusiness (Id fleetOwnerId)) $ QDBA.deleteById person.id
     Analytics.handleDriverAnalyticsAndFlowStatus
       transporterConfig
       person.id
@@ -4557,7 +4558,7 @@ postDriverFleetApproveDriver merchantShortId opCity fleetOwnerId req = do
         when (merchant.overwriteAssociation == Just True) $ do
           DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig driverId
         fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver driverId merchantOpCityId
-        when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
+        when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True && isJust (QFDV.financeFleetOwnerId fleetDriverAssociation)) $
           QDBA.deleteById driverId
         Analytics.handleDriverAnalyticsAndFlowStatus
           transporterConfig
