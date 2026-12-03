@@ -45,6 +45,9 @@ tests =
       testCase "progressive 8h20m" $ calculateFee ist progressive (t "2026-01-01T04:30:00Z") (t "2026-01-01T12:50:00Z") @?= 168.33,
       testCase "time based across 20:00 IST" $ calculateFee ist timeBased (t "2026-01-01T13:30:00Z") (t "2026-01-01T16:00:00Z") @?= 30.5,
       testCase "time based overnight" $ calculateFee ist timeBased (t "2026-01-01T13:40:00Z") (t "2026-01-02T03:10:00Z") @?= 114,
+      testCase "tariffs keep the ParkWise shape when written back" $
+        map (A.fromJSON . A.toJSON) [FlatTariff 30, progressive, timeBased] @?= map A.Success [FlatTariff 30, progressive, timeBased],
+      testCase "time bands are written as HH:MM" $ A.toJSON (TimeBasedTariff [(480, 1200, 20)]) @?= A.object ["tariffType" A..= ("time_based" :: String), "rules" A..= [A.object ["start_time" A..= ("08:00" :: String), "end_time" A..= ("20:00" :: String), "rate_per_hour" A..= (20 :: Double)]]],
       testCase "empty window is free" $ calculateFee ist progressive (t "2026-01-01T05:00:00Z") (t "2026-01-01T05:00:00Z") @?= 0,
       testCase "no start means now" $ resolveBookingStart ist 0 now Nothing @?= Right now,
       testCase "start within 2 min means now" $ resolveBookingStart ist 0 now (Just (t "2026-01-01T05:31:00Z")) @?= Right now,

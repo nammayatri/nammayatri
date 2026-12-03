@@ -333,7 +333,7 @@ getTicketPlacesServices _ placeId mbDate mbDuration mbStart mbSubPlaceId = do
             description = peopleCategory.description,
             cancellationCharges = peopleCategory.cancellationCharges,
             iconUrl = peopleCategory.iconUrl,
-            durationTariff = peopleCategory.durationTariff
+            durationTariff = A.toJSON <$> peopleCategory.durationTariff
           }
 
     findSpecialOccasion service = QSO.findAllSpecialOccasionByEntityId service.id.getId Nothing
@@ -478,10 +478,7 @@ data TimeWindowBooking = TimeWindowBooking
 parkingTariff :: Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory -> Data.Time.Calendar.Day -> Environment.Flow TWB.DurationTariff
 parkingTariff peopleCategoryId visitDate = do
   peopleCategory <- QPC.findServicePeopleCategoryById peopleCategoryId visitDate >>= fromMaybeM (PeopleCategoryNotFound peopleCategoryId.getId)
-  case A.fromJSON <$> peopleCategory.durationTariff of
-    Just (A.Success t) -> pure t
-    Just (A.Error e) -> throwError $ InternalError $ "Invalid durationTariff on people category " <> peopleCategoryId.getId <> ": " <> T.pack e
-    Nothing -> throwError $ InvalidRequest "No tariff set for this vehicle type"
+  peopleCategory.durationTariff & fromMaybeM (InvalidRequest "No tariff set for this vehicle type")
 
 -- | Windows holding a space of one vehicle type in a zone that overlap [start, end), whatever day they began.
 -- An unpaid booking holds its space for `hold` seconds; a later payment is re-checked by parkingStillFits.
@@ -509,7 +506,7 @@ parkingVehicleTypes ticketService = fmap concat . forM ticketService.businessHou
 
 cityParkingHold :: Kernel.Types.Id.Id MerchantOperatingCity.MerchantOperatingCity -> Environment.Flow NominalDiffTime
 cityParkingHold cityId =
-  TWB.parkingHoldSeconds . (.parkingConfig)
+  TWB.parkingHoldSeconds . (>>= (.holdSeconds)) . (.parkingConfig)
     <$> (getConfig (RiderConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist cityId.getId))
 
 -- | A parking booking's original row and its paid rows (the original plus paid extensions).
@@ -517,7 +514,10 @@ parkingChain :: DTB.TicketBookingService -> Environment.Flow (DTB.TicketBookingS
 parkingChain row = do
   root <- maybe (pure row) (\pid -> QTicketBookingService.findById pid >>= fromMaybeM (InternalError $ "Parent of parking booking missing: " <> pid.getId)) row.parentBookingServiceId
   extensions <- QTicketBookingService.findAllByParentBookingServiceId (Just root.id)
-  pure (root, filter ((`elem` [DTB.Confirmed, DTB.Verified]) . (.status)) (root : extensions))
+  pure (root, paidRows (root : extensions))
+
+paidRows :: [DTB.TicketBookingService] -> [DTB.TicketBookingService]
+paidRows = filter ((`elem` [DTB.Confirmed, DTB.Verified]) . (.status))
 
 -- | Start and current end of a parking booking, extensions included; Nothing if nothing is paid.
 -- Empty windows (an extension cut off by stop before it began) do not extend the stay.
@@ -565,9 +565,17 @@ data ParkingStay = ParkingStay
 
 -- | The stay a parking row (original or extension) belongs to; Nothing if nothing is paid yet.
 parkingStay :: DTB.TicketBookingService -> Environment.Flow (Maybe ParkingStay)
-parkingStay row = do
-  chain@(root, paid) <- parkingChain row
-  pure $ (\(start, end) -> ParkingStay root start end (sum ((.amount.amount) <$> paid))) <$> parkingChainWindow chain
+parkingStay row = uncurry stayOfChain <$> parkingChain row
+
+-- | parkingStay of many roots with one query for all their extensions.
+parkingStaysOfRoots :: [DTB.TicketBookingService] -> Environment.Flow [(DTB.TicketBookingService, Maybe ParkingStay)]
+parkingStaysOfRoots [] = pure []
+parkingStaysOfRoots roots = do
+  extensions <- QTicketBookingService.findAllByParentBookingServiceIds ((.id) <$> roots)
+  pure [(root, stayOfChain root (paidRows (root : [e | e <- extensions, e.parentBookingServiceId == Just root.id]))) | root <- roots]
+
+stayOfChain :: DTB.TicketBookingService -> [DTB.TicketBookingService] -> Maybe ParkingStay
+stayOfChain root paid = (\(start, end) -> ParkingStay root start end (sum ((.amount.amount) <$> paid))) <$> parkingChainWindow (root, paid)
 
 -- A plate as it is compared: capitals, letters and digits only, so spaces, dashes and case do not count ("od 02-ab 1234" = "OD02AB1234").
 -- A plate of only punctuation ("-") is therefore empty: it is neither a plate nor a match.
@@ -636,12 +644,12 @@ resolveTimeWindow merchantOperatingCityId visitDate ticketService req now = do
   plate <- case extension of
     Just (_, rootPlate, _, _) -> pure rootPlate
     Nothing -> do
-      p <- T.toUpper . T.strip <$> fromMaybeM (InvalidRequest "vehicleNumber is required") req.vehicleNumber
+      p <- normalizePlate <$> fromMaybeM (InvalidRequest "vehicleNumber is required") req.vehicleNumber
       when (T.null p) $ throwError $ InvalidRequest "vehicleNumber is required"
       pure p
   start <- case extension of
     Just (_, _, _, stayEnd) -> pure stayEnd
-    Nothing -> either (throwError . InvalidRequest) pure $ TWB.resolveBookingStart tz (TWB.advanceBookingMaxDays riderConfig.parkingConfig) now req.startTime
+    Nothing -> either (throwError . InvalidRequest) pure $ TWB.resolveBookingStart tz (TWB.advanceBookingMaxDays (riderConfig.parkingConfig >>= (.advanceBookingMaxDays))) now req.startTime
   let end = addUTCTime (fromIntegral durationMinutes * 60) start
       stayStart = maybe start (\(_, _, s, _) -> s) extension
   either (throwError . InvalidRequest) pure $ TWB.checkBookingWindow maxMinutes stayStart end
@@ -655,7 +663,7 @@ resolveTimeWindow merchantOperatingCityId visitDate ticketService req now = do
 
   serviceCategory <- QSC.findById categoryId >>= fromMaybeM (ServiceCategoryNotFound categoryId.getId)
   whenJust serviceCategory.availableSeats $ \capacity -> do
-    held <- heldParkingWindows ticketService categoryId (TWB.parkingHoldSeconds riderConfig.parkingConfig) start end now
+    held <- heldParkingWindows ticketService categoryId (TWB.parkingHoldSeconds (riderConfig.parkingConfig >>= (.holdSeconds))) start end now
     when (TWB.peakOverlap start end held >= capacity) $
       throwError $ InvalidRequest "Zone is full for the selected time"
 
@@ -987,33 +995,29 @@ getTicketBookingsV2 (mbPersonId, merchantId_) mbLimit mbOffset mbStatus = do
     Just status -> QTB.getAllBookingsByPersonIdAndStatus mbLimit mbOffset personId_ merchantOpCity.id status
     Nothing -> QTB.getAllBookingsByPersonId mbLimit mbOffset personId_ merchantOpCity.id
 
-  catMaybes <$> mapM convertToApiEntityV2 ticketBookings
+  mapM convertToApiEntityV2 ticketBookings
   where
-    convertToApiEntityV2 :: DTTB.TicketBooking -> Environment.Flow (Maybe TicketBookingAPIEntityV2)
+    convertToApiEntityV2 :: DTTB.TicketBooking -> Environment.Flow TicketBookingAPIEntityV2
     convertToApiEntityV2 booking@DTTB.TicketBooking {..} = do
       ticketPlace <- QTicketPlace.findById ticketPlaceId >>= fromMaybeM (TicketPlaceNotFound ticketPlaceId.getId)
+      -- an extension or a failed payment is listed with no stays: an extension's time shows inside the stay it extends
       stays <- if isParkingPlace ticketPlace then Just <$> parkingStaysOf booking ticketPlace else pure Nothing
-      -- a parking booking without a stay of its own (an extension, a failed payment) is not listed; extensions show inside their stay
-      return $
-        if maybe False null stays
-          then Nothing
-          else
-            Just
-              TicketBookingAPIEntityV2
-                { ticketShortId = Kernel.Types.Id.getShortId shortId,
-                  parkingStays = stays,
-                  ticketPlaceId = Kernel.Types.Id.getId ticketPlaceId,
-                  ticketSubPlaceId = Kernel.Types.Id.getId <$> ticketSubPlaceId,
-                  personId = personId.getId,
-                  ticketPlaceName = ticketPlace.name,
-                  placeType = ticketPlace.placeType,
-                  iconUrl = ticketPlace.iconUrl,
-                  amount = amount.amount,
-                  amountWithCurrency = mkPriceAPIEntity amount,
-                  peopleTicketQuantity = peopleTicketQuantity,
-                  status = status,
-                  visitDate = visitDate
-                }
+      return
+        TicketBookingAPIEntityV2
+          { ticketShortId = Kernel.Types.Id.getShortId shortId,
+            parkingStays = stays,
+            ticketPlaceId = Kernel.Types.Id.getId ticketPlaceId,
+            ticketSubPlaceId = Kernel.Types.Id.getId <$> ticketSubPlaceId,
+            personId = personId.getId,
+            ticketPlaceName = ticketPlace.name,
+            placeType = ticketPlace.placeType,
+            iconUrl = ticketPlace.iconUrl,
+            amount = amount.amount,
+            amountWithCurrency = mkPriceAPIEntity amount,
+            peopleTicketQuantity = peopleTicketQuantity,
+            status = status,
+            visitDate = visitDate
+          }
 
 getTicketBookingsDetails :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> Environment.Flow API.Types.UI.TicketService.TicketBookingDetails
 getTicketBookingsDetails (mbPersonId, merchantId') shortId_ = do
@@ -1327,8 +1331,8 @@ getParkingPlaceBookings place mbLimit mbOffset mbFrom mbTo mbZoneId mbEntry = do
   stays <- fmap concat . forM zones $ \zone -> do
     candidates <- QTicketBookingService.findTimeWindowCandidatesByServiceId zone.id days
     let roots = filter (\r -> isNothing r.parentBookingServiceId && r.status `elem` [DTB.Confirmed, DTB.Verified]) candidates
-    found <- forM roots $ \root -> fmap (\stay -> (zone, root, stay)) <$> parkingStay root
-    pure [row | Just row@(_, _, stay) <- found, stay.stayStart < to, stay.stayEnd > from]
+    found <- parkingStaysOfRoots roots
+    pure [(zone, root, stay) | (root, Just stay) <- found, stay.stayStart < to, stay.stayEnd > from]
   let isEntered (_, root, _) = root.status == DTB.Verified
       counts = ParkingBookingCounts {booked = length stays, entered = length (filter isEntered stays), notEntered = length (filter (not . isEntered) stays)}
       shown = case mbEntry of
@@ -1559,7 +1563,16 @@ postTicketBookingsVerifyV2 ::
   Environment.Flow API.Types.UI.TicketService.TicketServiceVerificationResp
 postTicketBookingsVerifyV2 (mbPersonId, _) ticketServiceId_ bookingServiceShortId_ req_ = do
   ticketDashboardOnly mbPersonId
-  processBookingService ticketServiceId_ bookingServiceShortId_ req_
+  verifyTicketBookingV2 False ticketServiceId_ bookingServiceShortId_ req_
+
+-- | The dashboard's verify passes True, so staff check parking tickets of any cluster; this rider-app route keeps refusing them.
+verifyTicketBookingV2 ::
+  Bool ->
+  Kernel.Types.Id.Id Domain.Types.TicketService.TicketService ->
+  Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService ->
+  API.Types.UI.TicketService.TicketServiceVerificationReq ->
+  Environment.Flow API.Types.UI.TicketService.TicketServiceVerificationResp
+verifyTicketBookingV2 viaParkingCluster = processBookingService
   where
     processBookingService :: Kernel.Types.Id.Id Domain.Types.TicketService.TicketService -> Kernel.Types.Id.ShortId Domain.Types.TicketBookingService.TicketBookingService -> API.Types.UI.TicketService.TicketServiceVerificationReq -> Environment.Flow API.Types.UI.TicketService.TicketServiceVerificationResp
     processBookingService ticketServiceId bookingServiceShortId req = do

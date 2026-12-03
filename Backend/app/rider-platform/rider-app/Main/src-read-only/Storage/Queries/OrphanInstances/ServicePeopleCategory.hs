@@ -15,6 +15,7 @@ import qualified Kernel.Types.Id
 import qualified Kernel.Types.Price
 import qualified Kernel.Types.TimeBound
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import qualified Kernel.Utils.JSON
 import qualified Storage.Beam.ServicePeopleCategory as Beam
 import Storage.Queries.Transformers.ServicePeopleCategory
 
@@ -25,7 +26,7 @@ instance FromTType' Beam.ServicePeopleCategory Domain.Types.ServicePeopleCategor
         Domain.Types.ServicePeopleCategory.ServicePeopleCategory
           { cancellationCharges = getCancellationChargesFromTable cancellationCharges,
             description = description,
-            durationTariff = durationTariff,
+            durationTariff = durationTariff >>= Kernel.Utils.JSON.valueToMaybe,
             iconUrl = iconUrl,
             id = Kernel.Types.Id.Id id,
             isClosed = fromMaybe False isClosed,
@@ -47,7 +48,7 @@ instance ToTType' Beam.ServicePeopleCategory Domain.Types.ServicePeopleCategory.
     Beam.ServicePeopleCategoryT
       { Beam.cancellationCharges = convertCancellationChargesToTable cancellationCharges,
         Beam.description = description,
-        Beam.durationTariff = durationTariff,
+        Beam.durationTariff = Data.Aeson.toJSON <$> durationTariff,
         Beam.iconUrl = iconUrl,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.isClosed = Kernel.Prelude.Just isClosed,

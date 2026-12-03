@@ -28,6 +28,7 @@ imports:
   SplitType: Tools.Payment
   TicketPlaceDef: Domain.Types.EventManagement
   Rule: SharedLogic.TicketRule.Core
+  DurationTariff: SharedLogic.TimeWindowBooking
   ActionType: SharedLogic.TicketRule.Core
 
 TicketPlace:
@@ -465,7 +466,7 @@ ServicePeopleCategory:
     rules: "Maybe [Rule]"
     isClosed: Bool
     iconUrl: Maybe Text
-    durationTariff: Maybe Value # TimeWindow (parking): the fee by duration; replaces pricePerUnit, and can be shared by several categories
+    durationTariff: Maybe DurationTariff # TimeWindow (parking): the fee by duration; replaces pricePerUnit, and can be shared by several categories
   beamType:
     cancellationCharges: Maybe Value
     vendorSplitDetails: Maybe Value
@@ -473,6 +474,7 @@ ServicePeopleCategory:
     pricingType: Maybe PricingType
     rules: Maybe Value
     isClosed: Maybe Bool
+    durationTariff: Maybe Value
 
   sqlType:
     cancellationCharges: json
@@ -493,6 +495,7 @@ ServicePeopleCategory:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< vendorSplitDetails|E
     rules: (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< rules|E
     isClosed: fromMaybe False isClosed|E
+    durationTariff: durationTariff >>= Kernel.Utils.JSON.valueToMaybe|E
   toTType:
     pricePerUnit: Kernel.Types.Price.getPriceAmount|I
     currency: (Kernel.Prelude.Just . Kernel.Types.Price.getPriceCurrency)|I
@@ -502,6 +505,7 @@ ServicePeopleCategory:
     vendorSplitDetails: Data.Aeson.toJSON <$> vendorSplitDetails|E
     rules: Data.Aeson.toJSON <$> rules|E
     isClosed: Kernel.Prelude.Just isClosed|E
+    durationTariff: Data.Aeson.toJSON <$> durationTariff|E
   default:
     timeBounds: "'Unbounded'"
     pricingType: "'AllDays'"
