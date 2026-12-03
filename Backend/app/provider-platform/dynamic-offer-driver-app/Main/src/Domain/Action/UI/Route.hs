@@ -202,7 +202,10 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
           viaPoints <- hintedGuidePoints (req.rideId <|> Just personId.getId) merchantOpCityId.getId osrmCfg searchRoute.quotedPoints guidePositions
           guided <- fetchRoute viaPoints
           let matchDetails = quoteDetails <> [("hintedGuidePoints", show (length (filter (isJust . (.viaHint)) viaPoints)))]
-              guidedDetails = matchDetails <> [("guidedMeters", routeMeters guided)]
+              -- stretches where the guided route still leaves the quote by more than 'divergenceMeters', for
+              -- monitoring only: how often one guide point per stretch is not enough
+              remainingDivergences = length (divergenceGuidePositions searchRoute.quotedPoints (routeLine guided))
+              guidedDetails = matchDetails <> [("guidedMeters", routeMeters guided), ("remainingDivergences", show remainingDivergences)]
           if not guided.followsSearchRoute
             then do
               logDecision "PLAIN" "guide_points_refused" matchDetails
