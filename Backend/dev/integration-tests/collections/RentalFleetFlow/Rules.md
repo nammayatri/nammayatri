@@ -64,7 +64,7 @@ for c in 01-RentalFleetJoinRequest 02-NormalFleetRegression 03-RentalFleetEdgeCa
 
 - Local stack up (`, run-mobility-stack-dev`) with master config imported (`config_transfer.py import --from master --to local`).
 - Dashboard users seeded: `dev/local-testing-data/dashboard.sql` (re-apply before each run — `switchMerchantAndCity` rotates the admin token).
-- Feature migration `0095-rental-fleet-business-agreement-doc-config-seed.sql` applied (runs with the config import): the `BusinessAgreement` fleet-owner row tagged `RENTAL_FLEET` for Helsinki and Amsterdam.
+- Feature migration `0096-rental-fleet-business-agreement-doc-config-seed.sql` applied (runs with the config import): the `BusinessAgreement` fleet-owner row tagged `RENTAL_FLEET` for Helsinki and Amsterdam.
 - Fake SMS OTP `7891` for BRIDGE_FINLAND_PARTNER / Helsinki (`login_otp`).
 
 ## Notes
