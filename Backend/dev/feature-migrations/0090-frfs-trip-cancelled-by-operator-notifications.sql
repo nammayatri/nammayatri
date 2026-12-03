@@ -84,4 +84,4 @@ WHERE moc.city IN ('Chennai', 'Kolkata')
       AND ibc.vehicle_category = 'BUS'
       AND ibc.platform_type = 'MULTIMODAL'
 )
-ON CONFLICT (merchant_operating_city_id, message_key) DO NOTHING;
+ON CONFLICT DO NOTHING;
