@@ -59,7 +59,9 @@ import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverLicense as DLQuery
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Image as IQuery
 import qualified Storage.Queries.Person as PersonQuery
 import qualified Storage.Queries.VehicleRegistrationCertificate as RCQuery
@@ -75,8 +77,10 @@ getOnboardingDocumentConfigs ::
   Maybe Bool ->
   Maybe CommonOnboarding.Role ->
   Maybe OnboardingExtra.DocumentOnboardingStage ->
+  -- | The driver whose onboarding is being viewed, if any
+  Maybe (Id Dashboard.Common.Driver) ->
   Environment.Flow CommonOnboarding.DocumentVerificationConfigList
-getOnboardingDocumentConfigs merchantShortId opCity mbDashboardLanguage fleetOwnerId makeSelfieAadhaarPanMandatory mbOnlyVehicle role documentOnboardingStage = do
+getOnboardingDocumentConfigs merchantShortId opCity mbDashboardLanguage fleetOwnerId makeSelfieAadhaarPanMandatory mbOnlyVehicle role documentOnboardingStage mbDriverId = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   mbPerson <- runInReplica $ PersonQuery.findById (Id fleetOwnerId)
@@ -93,8 +97,11 @@ getOnboardingDocumentConfigs merchantShortId opCity mbDashboardLanguage fleetOwn
     Just CommonOnboarding.RENTAL_FLEET -> fleetConfigsFor FLEET_OWNER DFO.RENTAL_FLEET
     Nothing -> pure []
   let requestorRole = (castFleetRoleToPersonRole <$> role) <|> ((.role) <$> mbPerson)
+  isRentalDriver <- case mbDriverId of
+    Nothing -> pure False
+    Just driverId -> (== Just DFO.RENTAL_FLEET) <$> (maybe (pure Nothing) QFDA.findDriverFleetType =<< QDI.findById (cast driverId))
 
-  (Onboarding.DocumentVerificationConfigList {..}, onboardingStages) <- DOnboarding.getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle requestorRole False
+  (Onboarding.DocumentVerificationConfigList {..}, onboardingStages) <- DOnboarding.getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle requestorRole isRentalDriver
   let fleetStages = map castOnboardingStageAPIEntity onboardingStages
   fleetConfigs <- filterByStage documentOnboardingStage . SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkFleetOwnerDocumentVerificationConfigAPIEntity personLanguage fleetStages) fleetConfigsRaw
   let castConfigs = fmap castDocumentVerificationConfigAPIEntity

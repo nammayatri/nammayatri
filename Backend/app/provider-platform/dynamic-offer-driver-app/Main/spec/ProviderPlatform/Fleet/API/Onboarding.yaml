@@ -30,6 +30,7 @@ apis:
         - onlyVehicle: Bool
         - role: Role
         - documentOnboardingStage: DocumentOnboardingStage
+        - driverId: Id Driver
       response:
         type: DocumentVerificationConfigList
       helperApi:
@@ -43,6 +44,7 @@ apis:
               - onlyVehicle: Bool
               - role: Role
               - documentOnboardingStage: DocumentOnboardingStage
+              - driverId: Id Driver
             response:
               type: DocumentVerificationConfigList
   - GET:

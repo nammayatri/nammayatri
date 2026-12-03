@@ -1018,6 +1018,7 @@ castToApiFleetType :: DFOI.FleetType -> API.Types.ProviderPlatform.Operator.Driv
 castToApiFleetType DFOI.RENTAL_FLEET = API.Types.ProviderPlatform.Operator.Driver.RENTAL_FLEET
 castToApiFleetType DFOI.NORMAL_FLEET = API.Types.ProviderPlatform.Operator.Driver.NORMAL_FLEET
 castToApiFleetType DFOI.BUSINESS_FLEET = API.Types.ProviderPlatform.Operator.Driver.BUSINESS_FLEET
+castToApiFleetType DFOI.ALL = API.Types.ProviderPlatform.Operator.Driver.NORMAL_FLEET -- ALL tags config rows; a fleet never has it
 
 postDriverSubmitReviewRequest ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->

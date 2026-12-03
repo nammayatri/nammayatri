@@ -1053,7 +1053,7 @@ getInformation (personId, merchantId, merchantOpCityId) mbClientId mbServiceName
   logDebug $ "alternateNumber-" <> show driverEntity.alternateNumber
   allFdas <- QFDA.findAllByDriverIdWithStatus driverId
   let activeFda = find (.isActive) allFdas
-      inactiveFda = find (not . (.isActive)) allFdas
+  inactiveFda <- lastFleetRequest driverId activeFda allFdas
   doa <- QDOA.findByDriverId driverId True
   driverGoHomeInfo <- CQDGR.getDriverGoHomeRequestInfo driverId merchantOpCityId Nothing
   makeDriverInformationRes merchantOpCityId driverEntity driverInfo merchant driverReferralCode driverStats driverGoHomeInfo person.driverTag (Just currentDues) (Just manualDues) operatorReferral ((.operatorId) <$> doa) inactiveFda activeFda mbFleetInfo
@@ -1838,7 +1838,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
   driverReferralCode <- QDR.findById personId
   allFdas <- QFDA.findAllByDriverIdWithStatus personId
   let activeFda = find (.isActive) allFdas
-      inactiveFda = find (not . (.isActive)) allFdas
+  inactiveFda <- lastFleetRequest personId activeFda allFdas
   doa <- QDOA.findByDriverId personId True
   operatorReferral <- case updatedDriverInfo.referredByOperatorId of
     Just opId -> QDR.findById (cast (Id opId))
@@ -1878,6 +1878,13 @@ updateMetaData (personId, _, _) req = do
   void $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   QMeta.updateMetaData req.device req.deviceOS req.deviceDateTime req.appPermissions personId
   return Success
+
+lastFleetRequest :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id SP.Person -> Maybe FDA.FleetDriverAssociation -> [FDA.FleetDriverAssociation] -> m (Maybe FDA.FleetDriverAssociation)
+lastFleetRequest driverId activeFda liveFdas = case find (not . (.isActive)) liveFdas of
+  Just pending -> pure (Just pending)
+  Nothing
+    | isJust activeFda -> pure Nothing
+    | otherwise -> QFDA.findActiveOrMostRecentByDriverId driverId
 
 buildFleetInfo :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r) => SP.Person -> FDA.FleetDriverAssociation -> m DOVT.FleetInfo
 buildFleetInfo person fda = do
@@ -1960,13 +1967,14 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
   mbPayoutConfig <- getOneConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Just vehicleCategory, isPayoutEnabled = Nothing}) Nothing
   cancellationRateData <- SCR.getCancellationRateData merchantOpCityId id
   mbActiveFleetOwnerInfo <- maybe (pure Nothing) (\fda -> QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) mbActiveFda
+  now <- getCurrentTime
   fleetType <-
     if driverInfo.onboardingAs /= Just DriverInfo.FLEET_DRIVER
       then pure Nothing
       else case mbActiveFda of
         Just _ -> pure ((.fleetType) <$> mbActiveFleetOwnerInfo)
-        Nothing -> maybe (pure Nothing) (\fda -> fmap (.fleetType) <$> QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) mbInactiveFda
-  now <- getCurrentTime
+        -- Pending request only; mbInactiveFda can also be an ended (refused) link.
+        Nothing -> maybe (pure Nothing) (\fda -> fmap (.fleetType) <$> QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) (mfilter (maybe False (> now) . (.associatedTill)) mbInactiveFda)
   merchantConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   (membershipId, membershipFeeInfo) <-
     if fromMaybe False merchantConfig.sendMembershipIdInProfile

@@ -549,8 +549,8 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   recentFleetInfo <- case activeFleetInfo of
     Just _ -> pure activeFleetInfo
     Nothing -> do
-      allFdas <- B.runInReplica $ QFleetDriver.findAllByDriverIdWithStatus person.id
-      case listToMaybe allFdas of
+      mbRecentFda <- B.runInReplica $ QFleetDriver.findActiveOrMostRecentByDriverId person.id
+      case mbRecentFda of
         Nothing -> pure Nothing
         Just fda -> do
           fleetOwner <- B.runInReplica $ QPerson.findById (Id fda.fleetOwnerId) >>= fromMaybeM (PersonDoesNotExist fda.fleetOwnerId)

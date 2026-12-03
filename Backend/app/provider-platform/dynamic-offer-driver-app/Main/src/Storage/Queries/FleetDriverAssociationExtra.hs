@@ -57,11 +57,10 @@ fleetLinkRequestedBy :: FleetDriverAssociation -> RequestedBy
 fleetLinkRequestedBy fda = fromMaybe (if isJust fda.requestReason then DFDA.Driver else DFDA.Fleet) fda.requestedBy
 
 -- | Whether the link was accepted. Set when the fleet approves / rejects or the driver consents / declines.
--- Without it: a link created active, or a row from before requested_by existed, reads its isActive;
--- a newer link still waiting for an answer is Nothing (pending).
+-- Without it only an active link reads True. An inactive one is Nothing: a pending request, or a row
+-- from before consent_given existed whose answer is unknown (it may have been unlinked, not refused).
 fleetConsentGiven :: FleetDriverAssociation -> Maybe Bool
-fleetConsentGiven fda =
-  fda.consentGiven <|> (if fda.isActive || isNothing fda.requestedBy then Just fda.isActive else Nothing)
+fleetConsentGiven fda = fda.consentGiven <|> (if fda.isActive then Just True else Nothing)
 
 driverCompanyOwnership :: Maybe FleetDriverAssociation -> DFO.CompanyOwnership
 driverCompanyOwnership = maybe DFO.SelfEmployed (fromMaybe DFO.UnderCompany . (.companyOwnership))
@@ -379,6 +378,10 @@ findActiveOrMostRecentByDriverIds driverIds = do
           Right (row : _) -> fromTType' row
           _ -> pure Nothing
   pure $ activeAssocs <> mostRecentAssocs
+
+-- | The driver's live link, else the most recent one, ended links included.
+findActiveOrMostRecentByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe FleetDriverAssociation)
+findActiveOrMostRecentByDriverId driverId = listToMaybe <$> findActiveOrMostRecentByDriverIds [driverId]
 
 getActiveDriverIdsByFleetOwnerId ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
