@@ -73,6 +73,8 @@ import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
 import SharedLogic.Allocator (AllocatorJobType (..), CheckDriverPickupProgressJobData (..))
 import qualified SharedLogic.Analytics as Analytics
+import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
+import SharedLogic.BehaviourManagement.RideFacts (ZeroMoment (..), mkRideFacts)
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.DriverPool as DP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
@@ -320,6 +322,12 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
 
   fork "DriverScoreEventHandler OnNewRideAssigned" $
     DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnNewRideAssigned {merchantId = merchantId, driverId = ride.driverId, currency = ride.currency, distanceUnit = booking.distanceUnit}
+
+  -- Ride-feedback '0' (an eligible ride) for the behaviours that count at assign. The domain list is
+  -- computed first so that no thread is forked until a behaviour has an events window and this moment.
+  let rideFacts = mkRideFacts ride booking.vehicleServiceTier
+  unless (null (RecordOffence.zeroDomains AtAssign rideFacts)) $
+    fork "RF zero at assign" $ RecordOffence.recordZeros AtAssign rideFacts
 
   fork "FleetEngine: create trip on ride assigned" $ FleetEngine.notifyTripCreated booking ride
 

@@ -49,9 +49,11 @@ judgeDelay :: NominalDiffTime
 judgeDelay = 5 * 60
 
 -- | A pending set expires this long after its last offence; a driver not judged by then is
--- judged on the next offence (the offences stay in the events window).
+-- judged on the next offence (the offences stay in the events window). It must outlast the ride
+-- an offence was reported on (no job is created until that ride ends), so it covers long rental
+-- and intercity rides, and a driver whose ride was cancelled until his next ride end.
 judgePendingTtlSeconds :: Int
-judgePendingTtlSeconds = 3 * 60 * 60
+judgePendingTtlSeconds = 24 * 60 * 60
 
 -- | Life of the "job scheduled" flag: longer than 'judgeDelay' plus scheduler lag, so new
 -- offences join the waiting job instead of creating a second one.

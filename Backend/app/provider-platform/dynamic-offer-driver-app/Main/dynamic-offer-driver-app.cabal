@@ -684,6 +684,8 @@ library
       SharedLogic.BehaviourManagement.Packs
       SharedLogic.BehaviourManagement.PickupStall
       SharedLogic.BehaviourManagement.PickupStallState
+      SharedLogic.BehaviourManagement.RecordOffence
+      SharedLogic.BehaviourManagement.RideFacts
       SharedLogic.BehaviourManagement.RunRules
       SharedLogic.BehaviourManagement.Visibility
       SharedLogic.BetterDriverSearch

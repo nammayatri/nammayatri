@@ -14,49 +14,37 @@
 
 module Domain.Action.Internal.ReportIssue where
 
-import qualified Data.Aeson as A
-import qualified Domain.Types.DriverBlockTransactions as DTDBT
 import qualified Domain.Types.DriverInformation as DI
-import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import Domain.Types.Ride
 import Domain.Types.ServiceTierType
-import qualified Domain.Types.TransporterConfig as DTC
 import Environment
 import qualified IssueManagement.Common as ICommon
 import Kernel.Beam.Functions
-import Kernel.External.Types (Language (..))
 import Kernel.Prelude
 import Kernel.Types.APISuccess
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import qualified Lib.BehaviorEngine.Orchestrator as BEOrch
-import qualified Lib.BehaviorEngine.Types as Fields
 import qualified Lib.BehaviorTracker.Recorder as BTRecorder
-import qualified Lib.BehaviorTracker.Snapshot as BTSnap
 import qualified Lib.BehaviorTracker.Types as BTT
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import qualified Lib.Yudhishthira.Tools.DebugLog as LYDL
 import qualified Lib.Yudhishthira.Types as LYT
-import qualified SharedLogic.BehaviourManagement.ConsequenceDispatcher as BehaviorDispatch
 import SharedLogic.BehaviourManagement.IssueBreach (IssueBreachType (..))
 import qualified SharedLogic.BehaviourManagement.IssueBreach as Fields
 import qualified SharedLogic.BehaviourManagement.IssueBreachMitigation as IBM
+import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
+import SharedLogic.BehaviourManagement.RideFacts (mkRideFacts)
 import SharedLogic.DriverOnboarding
-import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import Storage.Beam.IncentiveJourney ()
+import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant as QM
-import qualified Storage.CachedQueries.Merchant.Overlay as CMP
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.Ride as QRide
-import Tools.DynamicLogic (getAppDynamicLogic)
 import Tools.Error
 import qualified Tools.Fields as Fields
-import qualified Tools.Notifications as Notify
 
 reportIssue :: Id Ride -> ICommon.IssueReportType -> Maybe Text -> Flow APISuccess
 reportIssue rideId issueType apiKey = do
@@ -65,14 +53,17 @@ reportIssue rideId issueType apiKey = do
   merchant <- QM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   unless (Just merchant.internalApiKey == apiKey) $
     throwError $ AuthBlocked "Invalid BPP internal api key"
+  -- The events-window '1' (and the judge's pending mark) is written in a fork that never throws, so
+  -- it can't slow or fail this request, and a failure of an old counter below can't stop it.
+  whenJust (issueDomain issueType) $ \domain ->
+    fork "RF record offence" $ RecordOffence.recordOffence domain (mkRideFacts ride booking.vehicleServiceTier)
+  -- Only the old counters below; consequences are decided by the judge, never here.
   case issueType of
     ICommon.AC_RELATED_ISSUE -> do
       cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId ride.merchantOperatingCityId Nothing
       -- Keep old AC restriction logic for backward compat
       incrementDriverAcUsageRestrictionCount cityVehicleServiceTiers ride.merchantOperatingCityId ride.driverId
-      -- Framework pipeline
-      driverInfo <- QDI.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
-      handleAcRestriction ride driverInfo
+      BTRecorder.incrementCounterOnly (counterConfigFor 365) BTT.DRIVER ride.driverId.getId "AC_RESTRICTION" BTT.ACTION_COUNT
     ICommon.DRIVER_TOLL_RELATED_ISSUE -> handleTollRelatedIssue ride
     ICommon.SYNC_BOOKING -> pure ()
     ICommon.EXTRA_FARE_MITIGATION -> handleExtraFareMitigation ride booking.vehicleServiceTier
@@ -81,33 +72,35 @@ reportIssue rideId issueType apiKey = do
     ICommon.VEHICLE_UNSAFE -> handleVehicleUnsafe ride
   return Success
 
+-- | The behaviour whose events window a complaint of this type goes to (SYNC_BOOKING: none).
+issueDomain :: ICommon.IssueReportType -> Maybe LYT.LogicDomain
+issueDomain = \case
+  ICommon.AC_RELATED_ISSUE -> Just LYT.AC_RESTRICTION_BEHAVIOR
+  ICommon.DRIVER_TOLL_RELATED_ISSUE -> Just LYT.TOLL_ISSUE_BEHAVIOR
+  ICommon.EXTRA_FARE_MITIGATION -> Just LYT.ISSUE_BREACH_BEHAVIOR
+  ICommon.DRUNK_AND_DRIVE_VIOLATION -> Just LYT.DRUNK_DRIVE_BEHAVIOR
+  ICommon.UNHYGIENIC_VEHICLE -> Just LYT.UNHYGIENIC_VEHICLE_BEHAVIOR
+  ICommon.VEHICLE_UNSAFE -> Just LYT.VEHICLE_UNSAFE_BEHAVIOR
+  ICommon.SYNC_BOOKING -> Nothing
+
+-- | Counter config for the old 'bt:' time counters (an action count only).
+counterConfigFor :: Integer -> BTT.CounterConfig
+counterConfigFor windowSizeDays = BTT.CounterConfig {windowSizeDays, counters = [BTT.ACTION_COUNT], periods = [], hashTagEntityId = False}
+
 handleTollRelatedIssue :: Ride -> Flow ()
 handleTollRelatedIssue ride = do
   driverInfo <- QDI.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
   let tollRelatedIssueCount = fromMaybe 0 driverInfo.tollRelatedIssueCount + 1
   -- Keep DB counter for backward compat
   void $ QDI.updateTollRelatedIssueCount (Just tollRelatedIssueCount) ride.driverId
-  -- Framework pipeline
-  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
-  let counterConfig = BTT.CounterConfig {windowSizeDays = 30, counters = [BTT.ACTION_COUNT], periods = [BTT.mkPeriodConfig "window" 30], hashTagEntityId = False}
   -- Increment Redis counter for visibility
-  BTRecorder.incrementCounterOnly counterConfig BTT.DRIVER ride.driverId.getId "TOLL_RELATED_ISSUE" BTT.ACTION_COUNT
-  eventTime <- getCurrentTime
-  let actionEvent =
-        BTT.ActionEvent
-          { entityType = BTT.DRIVER,
-            entityId = ride.driverId.getId,
-            actionType = "TOLL_RELATED_ISSUE",
-            merchantOperatingCityId = ride.merchantOperatingCityId.getId,
-            flowContext = A.object [],
-            eventData = A.object ["tollRelatedIssueCount" A..= tollRelatedIssueCount],
-            timestamp = eventTime
-          }
-  void $ runBehaviorPipeline transporterConfig ride.driverId ride.merchantOperatingCityId counterConfig actionEvent [] LYT.TOLL_ISSUE_BEHAVIOR
+  -- Toll's old counter keeps its 30-day window (the others use 365). The "window" period is copied from the
+  -- original config: incrementCounterOnly reads only windowSizeDays and hashTagEntityId, so it doesn't change the key.
+  let tollCounterConfig = BTT.CounterConfig {windowSizeDays = 30, counters = [BTT.ACTION_COUNT], periods = [BTT.mkPeriodConfig "window" 30], hashTagEntityId = False}
+  BTRecorder.incrementCounterOnly tollCounterConfig BTT.DRIVER ride.driverId.getId "TOLL_RELATED_ISSUE" BTT.ACTION_COUNT
 
 handleExtraFareMitigation :: Ride -> ServiceTierType -> Flow ()
 handleExtraFareMitigation ride serviceTierType = do
-  driverInfo <- QDI.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
   let ibConfig = IBM.getIssueBreachConfig EXTRA_FARE_MITIGATION transporterConfig
   let allowedSTiers = ibConfig <&> (.ibAllowedServiceTiers)
@@ -117,37 +110,6 @@ handleExtraFareMitigation ride serviceTierType = do
       QDI.updateExtraFareMitigation (pure True) ride.driverId
       -- Keep old counter increment for backward compat
       IBM.incrementIssueBreachCounter EXTRA_FARE_MITIGATION ride.driverId (toInteger config.ibCountWindowSizeInDays)
-      -- Framework pipeline
-      let windowSize = toInteger config.ibCountWindowSizeInDays
-          counterConfig =
-            BTT.CounterConfig
-              { windowSizeDays = windowSize,
-                counters = [BTT.ACTION_COUNT, BTT.ELIGIBLE_COUNT],
-                periods =
-                  [ BTT.mkPeriodConfig "daily" 1,
-                    BTT.mkPeriodConfig "weekly" 7
-                  ],
-                hashTagEntityId = False
-              }
-      eventTime <- getCurrentTime
-      let actionEvent =
-            BTT.ActionEvent
-              { entityType = BTT.DRIVER,
-                entityId = ride.driverId.getId,
-                actionType = "ISSUE_BREACH_EXTRA_FARE",
-                merchantOperatingCityId = ride.merchantOperatingCityId.getId,
-                flowContext = A.object [],
-                eventData =
-                  A.object
-                    [ "issueType" A..= ("EXTRA_FARE_MITIGATION" :: Text),
-                      "serviceTierType" A..= (show serviceTierType :: Text),
-                      "blocked" A..= driverInfo.blocked,
-                      "softBlockActive" A..= isJust driverInfo.softBlockStiers,
-                      "onRide" A..= driverInfo.onRide
-                    ],
-                timestamp = eventTime
-              }
-      void $ runBehaviorPipeline transporterConfig ride.driverId ride.merchantOperatingCityId counterConfig actionEvent ["ExtraFareDaily", "ExtraFareWeekly"] LYT.ISSUE_BREACH_BEHAVIOR
 
 handleDrunkAndDriveViolation :: Ride -> Flow ()
 handleDrunkAndDriveViolation ride = do
@@ -155,50 +117,8 @@ handleDrunkAndDriveViolation ride = do
   let drunkAndDriveViolationCount = fromMaybe 0 driverInfo.drunkAndDriveViolationCount + 1
   -- Keep DB counter for backward compat
   void $ QDI.updateDrunkAndDriveViolationCount (Just drunkAndDriveViolationCount) ride.driverId
-  -- Framework pipeline
-  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
-  let counterConfig = BTT.CounterConfig {windowSizeDays = 365, counters = [BTT.ACTION_COUNT], periods = [], hashTagEntityId = False}
   -- Increment Redis counter for visibility
-  BTRecorder.incrementCounterOnly counterConfig BTT.DRIVER ride.driverId.getId "DRUNK_AND_DRIVE" BTT.ACTION_COUNT
-  eventTime <- getCurrentTime
-  let actionEvent =
-        BTT.ActionEvent
-          { entityType = BTT.DRIVER,
-            entityId = ride.driverId.getId,
-            actionType = "DRUNK_AND_DRIVE",
-            merchantOperatingCityId = ride.merchantOperatingCityId.getId,
-            flowContext = A.object [],
-            eventData = A.object ["violationCount" A..= drunkAndDriveViolationCount],
-            timestamp = eventTime
-          }
-  handled <- runBehaviorPipeline transporterConfig ride.driverId ride.merchantOperatingCityId counterConfig actionEvent [] LYT.DRUNK_DRIVE_BEHAVIOR
-  -- Fallback: if no rules configured, use old hardcoded logic
-  unless handled $ do
-    logInfo $ "No DRUNK_DRIVE_BEHAVIOR rules configured, using fallback for driver " <> ride.driverId.getId
-    person <- runInReplica $ QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
-    if drunkAndDriveViolationCount < 2
-      then do
-        mbOverlay <- CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory person.merchantOperatingCityId "DRUNK_AND_DRIVE_WARNING" (fromMaybe ENGLISH person.language) Nothing Nothing Nothing
-        whenJust mbOverlay $ \overlay -> do
-          let fcmOverlayReq = Notify.mkOverlayReq overlay
-          let entityData = Notify.DrunkAndDriveViolationWarningData {driverId = ride.driverId.getId, drunkAndDriveViolationCount}
-          Notify.drunkAndDriveViolationWarningOverlay person.merchantOperatingCityId person fcmOverlayReq entityData
-      else
-        void $
-          SFlags.markBlockFlags (cast ride.driverId) $
-            SFlags.Block
-              SFlags.BlockPayload
-                { SFlags.bpReason = Just "DRUNK_AND_DRIVE_VIOLATION",
-                  SFlags.bpExpiryHours = Nothing,
-                  SFlags.bpDashboardUserName = "AUTOMATICALLY_BLOCKED_BY_APP",
-                  SFlags.bpMerchantId = person.merchantId,
-                  SFlags.bpReasonCode = "AUTOMATICALLY_BLOCKED_BY_APP",
-                  SFlags.bpMerchantOperatingCityId = ride.merchantOperatingCityId,
-                  SFlags.bpBlockedBy = DTDBT.Application,
-                  SFlags.bpActive = Nothing,
-                  SFlags.bpMode = Nothing,
-                  SFlags.bpFlag = DrunkAndDriveViolation
-                }
+  BTRecorder.incrementCounterOnly (counterConfigFor 365) BTT.DRIVER ride.driverId.getId "DRUNK_AND_DRIVE" BTT.ACTION_COUNT
 
 handleUnhygienicVehicle :: Ride -> Flow ()
 handleUnhygienicVehicle ride =
@@ -207,8 +127,6 @@ handleUnhygienicVehicle ride =
     ((.unhygienicVehicleViolationCount))
     QDI.updateUnhygienicVehicleViolationCount
     "UNHYGIENIC_VEHICLE"
-    LYT.UNHYGIENIC_VEHICLE_BEHAVIOR
-    (\person -> Notify.unhygienicVehicleWarningNotify ride.merchantOperatingCityId person (Notify.UnhygienicVehicleWarningData {driverId = ride.driverId.getId}))
 
 handleVehicleUnsafe :: Ride -> Flow ()
 handleVehicleUnsafe ride =
@@ -217,93 +135,15 @@ handleVehicleUnsafe ride =
     ((.vehicleUnsafeViolationCount))
     QDI.updateVehicleUnsafeViolationCount
     "VEHICLE_UNSAFE"
-    LYT.VEHICLE_UNSAFE_BEHAVIOR
-    (\person -> Notify.vehicleUnsafeWarningNotify ride.merchantOperatingCityId person (Notify.VehicleUnsafeWarningData {driverId = ride.driverId.getId}))
 
 handleVehicleQualityViolation ::
   Ride ->
   (DI.DriverInformation -> Maybe Int) ->
   (Maybe Int -> Id DP.Person -> Flow ()) ->
   Text ->
-  LYT.LogicDomain ->
-  (DP.Person -> Flow ()) ->
   Flow ()
-handleVehicleQualityViolation ride getCount updateCount actionType logicDomain sendNotification = do
+handleVehicleQualityViolation ride getCount updateCount actionType = do
   driverInfo <- QDI.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
   let violationCount = fromMaybe 0 (getCount driverInfo) + 1
   void $ updateCount (Just violationCount) ride.driverId
-  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
-  let counterConfig = BTT.CounterConfig {windowSizeDays = 365, counters = [BTT.ACTION_COUNT], periods = [], hashTagEntityId = False}
-  BTRecorder.incrementCounterOnly counterConfig BTT.DRIVER ride.driverId.getId actionType BTT.ACTION_COUNT
-  eventTime <- getCurrentTime
-  let actionEvent =
-        BTT.ActionEvent
-          { entityType = BTT.DRIVER,
-            entityId = ride.driverId.getId,
-            actionType,
-            merchantOperatingCityId = ride.merchantOperatingCityId.getId,
-            flowContext = A.object [],
-            eventData = A.object ["violationCount" A..= violationCount],
-            timestamp = eventTime
-          }
-  handled <- runBehaviorPipeline transporterConfig ride.driverId ride.merchantOperatingCityId counterConfig actionEvent [] logicDomain
-  unless handled $ do
-    logInfo $ "No " <> show logicDomain <> " rules configured, using fallback for driver " <> ride.driverId.getId
-    person <- runInReplica $ QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
-    sendNotification person
-
-handleAcRestriction :: Ride -> DI.DriverInformation -> Flow ()
-handleAcRestriction ride driverInfo = do
-  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
-  let airConditionScore = fromMaybe 0 driverInfo.airConditionScore
-      counterConfig = BTT.CounterConfig {windowSizeDays = 365, counters = [BTT.ACTION_COUNT], periods = [], hashTagEntityId = False}
-  -- Increment Redis counter for visibility
-  BTRecorder.incrementCounterOnly counterConfig BTT.DRIVER ride.driverId.getId "AC_RESTRICTION" BTT.ACTION_COUNT
-  eventTime <- getCurrentTime
-  let actionEvent =
-        BTT.ActionEvent
-          { entityType = BTT.DRIVER,
-            entityId = ride.driverId.getId,
-            actionType = "AC_RESTRICTION",
-            merchantOperatingCityId = ride.merchantOperatingCityId.getId,
-            flowContext = A.object [],
-            eventData =
-              A.object
-                [ "airConditionScore" A..= (airConditionScore + 1),
-                  "acUsageRestrictionType" A..= (show driverInfo.acUsageRestrictionType :: Text)
-                ],
-            timestamp = eventTime
-          }
-  void $ runBehaviorPipeline transporterConfig ride.driverId ride.merchantOperatingCityId counterConfig actionEvent [] LYT.AC_RESTRICTION_BEHAVIOR
-
--- | Shared helper to run behavior pipeline for any domain.
--- Returns True if consequences were dispatched, False if no rules/consequences found.
-runBehaviorPipeline ::
-  DTC.TransporterConfig ->
-  Id DP.Person ->
-  Id DMOC.MerchantOperatingCity ->
-  BTT.CounterConfig ->
-  BTT.ActionEvent ->
-  [Text] -> -- cooldownTags
-  LYT.LogicDomain ->
-  Flow Bool
-runBehaviorPipeline transporterConfig driverId merchantOpCityId counterConfig actionEvent cooldownTags domain = do
-  snapshot <- BTSnap.buildSnapshotWithCooldowns counterConfig actionEvent (A.object []) cooldownTags
-  let fetchRules = \dom -> do
-        localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
-        getAppDynamicLogic (cast merchantOpCityId) dom localTime Nothing Nothing
-  output <- BEOrch.orchestrate snapshot LYDL.Driver (cast merchantOpCityId) (BehaviorDispatch.behaviourEventCity (cast merchantOpCityId)) domain fetchRules
-  let hasConsequences = not (null output.consequences)
-      hasCommunications = not (null output.communications)
-  logInfo $ "BehaviorPipeline [" <> show domain <> "] for driver " <> driverId.getId <> ": consequences=" <> show (length output.consequences) <> ", communications=" <> show (length output.communications)
-  when (hasConsequences || hasCommunications) $ do
-    let dispatchCtx =
-          BehaviorDispatch.DispatchContext
-            { merchantId = transporterConfig.merchantId,
-              merchantOperatingCityId = merchantOpCityId,
-              counterConfig = Just counterConfig,
-              actionEvent = Just actionEvent
-            }
-    dispatchOutcome <- BehaviorDispatch.handleConsequences dispatchCtx driverId output.consequences
-    BehaviorDispatch.handleCommunications dispatchCtx driverId dispatchOutcome output.communications
-  return (hasConsequences || hasCommunications)
+  BTRecorder.incrementCounterOnly (counterConfigFor 365) BTT.DRIVER ride.driverId.getId actionType BTT.ACTION_COUNT
