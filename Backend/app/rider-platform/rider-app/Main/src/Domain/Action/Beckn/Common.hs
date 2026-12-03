@@ -1245,6 +1245,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
                     earningsDelta,
                     -- Rider path has no MG net-earnings tracking.
                     netEarningsDelta = 0,
+                    parkingChargeDelta = 0,
                     distanceMetersDelta = distanceDelta,
                     rideTimeSecondsDelta = rideTimeDelta
                   }

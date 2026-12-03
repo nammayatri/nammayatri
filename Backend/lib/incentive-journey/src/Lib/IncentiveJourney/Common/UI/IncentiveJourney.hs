@@ -31,16 +31,6 @@ data SubscriptionWaiveOffConfig = SubscriptionWaiveOffConfig
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
--- | Driver-facing NetOff MG ladder only (not full rewardMetadata — no percent/violation slabs).
-data MgSlabs = MgSlabs
-  { -- | Online-time thresholds → MG ₹ (same shape as rewardMetadata.mgAmountSlabs).
-    slabs :: [RM.AmountSlab],
-    -- | Unit of slabs[].fromValue (Minutes | Hours). Backend settle always converts to minutes.
-    fromValueUnit :: RM.MgAmountFromValueUnit
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
 data IncentiveJourneyMilestoneItem = IncentiveJourneyMilestoneItem
   { areaType :: Maybe DIJM.MilestoneAreaType,
     conditionOperator :: DIJM.MilestoneConditionOperator,
@@ -54,12 +44,15 @@ data IncentiveJourneyMilestoneItem = IncentiveJourneyMilestoneItem
     -- | From milestone template: { "logic": <JsonLogic> }. Null for simple conditionType targets.
     evaluation :: Maybe Value,
     milestoneId :: Id DIJM.IncentiveJourneyMilestone,
-    -- | Present only when NetOff (or other) milestone has non-empty mgAmountSlabs.
-    mgSlabs :: Maybe MgSlabs,
+    -- | Typed NetOff / slab meta when present (mg + percent + violation). Omitted when empty/SWO-only.
+    rewardMetadata :: Maybe RM.MilestoneRewardMeta,
     name :: Maybe Text,
     order :: Int,
     rewardType :: DIJC.MilestoneRewardType,
+    -- | Configured / display amount (MG fallback, coins, etc.).
     rewardValue :: Maybe Int,
+    -- | Amount actually given (or pending NetOff payout). Null for SWO / unset.
+    rewardedAmount :: Maybe Int,
     serviceTierType :: Maybe ServiceTierType.ServiceTierType,
     specialLocationNames :: Maybe [Text],
     status :: DIJS.JourneyMilestoneStatus,
@@ -95,7 +88,14 @@ data IncentiveJourneyListItem = IncentiveJourneyListItem
     -- | UCM invite / membership expiry — FE uses this for POST /optIn.validTill.
     validTill :: Maybe UTCTime,
     startDate :: UTCTime,
-    streakRange :: Int
+    streakRange :: Int,
+    -- | CJM streak-end reward.
+    -- Omitted/null when campaign has no streak-end reward configured.
+    streakEndRewardType :: Maybe DIJC.MilestoneRewardType,
+    streakEndRewardValue :: Maybe Int,
+    -- | Typed NetOff / slab meta from streakEndRewardMetadata (same shape as milestone).
+    streakEndRewardMetadata :: Maybe RM.MilestoneRewardMeta,
+    streakEndSubscriptionWaiveOff :: Maybe SubscriptionWaiveOffConfig
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -116,11 +116,12 @@ data IncentiveJourneyHistoryItem = IncentiveJourneyHistoryItem
     controlFeatures :: Maybe Value,
     -- | Live milestone template evaluation (same as list). Not snapshotted on stats.
     evaluation :: Maybe Value,
-    -- | Same as list: MG ladder only when configured (not full rewardMetadata).
-    mgSlabs :: Maybe MgSlabs,
+    -- | Same as list: typed NetOff / slab meta when present.
+    rewardMetadata :: Maybe RM.MilestoneRewardMeta,
     periodDays :: Maybe Int,
     journeyId :: Id DIJ.IncentiveJourney,
     journeyName :: Text,
+    journeyDescription :: Maybe Text,
     journeyType :: DIJ.IncentiveJourneyType,
     milestoneDescription :: Maybe Text,
     milestoneId :: Id DIJM.IncentiveJourneyMilestone,
@@ -130,14 +131,36 @@ data IncentiveJourneyHistoryItem = IncentiveJourneyHistoryItem
     -- | Exclusive end of periodKey (city-local wall-clock). Month ends match campaign startDate clip steps (not anchor+1).
     periodEndExclusive :: Maybe UTCTime,
     rewardType :: DIJC.MilestoneRewardType,
+    -- | Configured / display amount from milestone template.
     rewardValue :: Maybe Int,
+    -- | Amount actually given (or pending NetOff payout). Null for SWO / unset / no stats row.
+    rewardedAmount :: Maybe Int,
     specialLocationNames :: Maybe [Text],
-    status :: DIJS.JourneyMilestoneStatus
+    status :: DIJS.JourneyMilestoneStatus,
+    timeBounds :: Maybe TimeBound
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data IncentiveJourneyHistoryRes = IncentiveJourneyHistoryRes {history :: [IncentiveJourneyHistoryItem]}
+-- | Once per CJM on history. Join via cohortJourneyMappingId.
+-- Streak-end config only — date rows stay milestone progress.
+data IncentiveJourneyHistoryCampaign = IncentiveJourneyHistoryCampaign
+  { cohortJourneyMappingId :: Id DCJM.CohortJourneyMapping,
+    journeyId :: Id DIJ.IncentiveJourney,
+    periodDays :: Maybe Int,
+    streakEndRewardType :: Maybe DIJC.MilestoneRewardType,
+    streakEndRewardValue :: Maybe Int,
+    streakEndRewardMetadata :: Maybe RM.MilestoneRewardMeta,
+    streakEndSubscriptionWaiveOff :: Maybe SubscriptionWaiveOffConfig
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data IncentiveJourneyHistoryRes = IncentiveJourneyHistoryRes
+  { history :: [IncentiveJourneyHistoryItem],
+    -- | Deduped CJM streak config for campaigns present in `history` (empty when none).
+    campaigns :: [IncentiveJourneyHistoryCampaign]
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

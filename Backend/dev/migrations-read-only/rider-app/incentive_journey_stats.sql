@@ -38,3 +38,8 @@ ALTER TABLE atlas_app.incentive_journey_stats ADD COLUMN current_metrics json  d
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.incentive_journey_stats ADD COLUMN campaign_user_link_type text  default NULL;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.incentive_journey_stats ADD COLUMN rewarded_amount integer  default NULL;

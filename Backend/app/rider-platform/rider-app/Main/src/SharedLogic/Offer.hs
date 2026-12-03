@@ -193,6 +193,7 @@ offerListCache merchantId personId merchantOperatingCityId paymentServiceType pr
               today <- utctDay <$> getCurrentTime
               mbPersonDailyOfferStats <- QPersonDailyOfferStats.findByPersonIdAndDate personId.getId today
               mbPersonStats <- QPersonStats.findByPersonId personId
+              eligibilityTags <- offerEligibilityTags person.customerNammaTags
               let domainContext =
                     Just $
                       A.toJSON
@@ -207,7 +208,7 @@ offerListCache merchantId personId merchantOperatingCityId paymentServiceType pr
                             hasTakenValidRide = person.hasTakenValidRide,
                             totalRidesCount = person.totalRidesCount,
                             totalValidRidesCount = person.totalValidRidesCount,
-                            personTags = offerEligibilityTags person.customerNammaTags,
+                            personTags = eligibilityTags,
                             estimate = Nothing,
                             quote = Nothing
                           }
@@ -481,8 +482,12 @@ mkCumulativeOfferRespWithLogics logics merchantOperatingCityId offerListRes legI
 autoApplyOfferTagName :: Text
 autoApplyOfferTagName = "AutoApplyOffer"
 
-offerEligibilityTags :: Maybe [LYT.TagNameValueExpiry] -> [Text]
-offerEligibilityTags = maybe [] (map ((.getTagNameValue) . LYTUtils.removeTagExpiry))
+-- | Tags an offer rule sees as personTags, without their expiry. Expired tags are
+-- dropped, so that a tag with a validity (for example dynamicLink) stops matching.
+offerEligibilityTags :: (MonadTime m) => Maybe [LYT.TagNameValueExpiry] -> m [Text]
+offerEligibilityTags mbTags = do
+  validTags <- LYTUtils.filterExpiredTags (fromMaybe [] mbTags)
+  pure $ map ((.getTagNameValue) . LYTUtils.removeTagExpiry) validTags
 
 getAutoApplyOfferCodes :: (MonadTime m) => Maybe [LYT.TagNameValueExpiry] -> m [Text]
 getAutoApplyOfferCodes mbTags = do
@@ -768,6 +773,7 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
   let isDriverNumberSameAsCustomer = mkIsDriverNumberSameAsCustomer person mbRide
   useDomainOffers <- TPayment.useDomainOffers merchantId merchantOperatingCityId Nothing paymentServiceType
   autoApplyOfferCodes <- getAutoApplyOfferCodes person.customerNammaTags
+  eligibilityTags <- offerEligibilityTags person.customerNammaTags
   let mbSearchReqData = mkSearchRequestData <$> mbSearchReq
   productOffers <-
     if useDomainOffers
@@ -810,7 +816,7 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
                           hasTakenValidRide = person.hasTakenValidRide,
                           totalRidesCount = person.totalRidesCount,
                           totalValidRidesCount = person.totalValidRidesCount,
-                          personTags = offerEligibilityTags person.customerNammaTags,
+                          personTags = eligibilityTags,
                           estimate = mkEstimateData <$> mbEstimate,
                           quote = mkQuoteData <$> mbQuote
                         }

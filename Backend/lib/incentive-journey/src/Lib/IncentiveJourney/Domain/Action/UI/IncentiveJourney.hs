@@ -5,6 +5,7 @@ module Lib.IncentiveJourney.Domain.Action.UI.IncentiveJourney
   )
 where
 
+import qualified Data.HashMap.Strict as HM
 import Data.List (find, nub, nubBy, sortOn)
 import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
@@ -247,22 +248,46 @@ getIncentiveJourneyList handle (mbPersonId, merchantId, merchantOpCityId) mbLimi
                     optedInAt = mbUcm >>= (.optedInAt),
                     optInPeriod = IJ.listOptInPeriod cjm,
                     validTill = (.validTill) <$> mbUcm,
+                    streakEndRewardType = cjm.streakEndRewardType,
+                    streakEndRewardValue = cjm.streakEndRewardValue,
+                    streakEndRewardMetadata = mkUiRewardMetadata cjm.streakEndRewardMetadata,
+                    streakEndSubscriptionWaiveOff = mkUiStreakEndSubscriptionWaiveOff cjm,
                     milestones = items
                   }
           pure API.IncentiveJourneyListRes {journeys = journeys}
 
--- | Driver UI: only the MG ladder from rewardMetadata (omit percent/violation slabs).
-mkMgSlabs :: Maybe Value -> Maybe API.MgSlabs
-mkMgSlabs mbMeta =
+-- | Driver UI: typed NetOff/slab meta. Omit when empty so Coins/SWO-only rows stay light.
+-- Also used for CJM streakEndRewardMetadata (extra streak-only keys are ignored by the parser).
+mkUiRewardMetadata :: Maybe Value -> Maybe RM.MilestoneRewardMeta
+mkUiRewardMetadata Nothing = Nothing
+mkUiRewardMetadata mbMeta =
   let meta = RM.parseMilestoneRewardMeta mbMeta
    in if null meta.mgAmountSlabs
+        && null meta.percentSlabs
+        && null meta.violationPercentSlabs
+        && null meta.violationMetrics
+        && not meta.includeEarningsAllDay
         then Nothing
-        else
-          Just
-            API.MgSlabs
-              { slabs = meta.mgAmountSlabs,
-                fromValueUnit = meta.mgAmountSlabsFromValueUnit
-              }
+        else Just meta
+
+-- | Streak-end SWO for list/history.
+mkUiStreakEndSubscriptionWaiveOff :: DCJM.CohortJourneyMapping -> Maybe API.SubscriptionWaiveOffConfig
+mkUiStreakEndSubscriptionWaiveOff cjm =
+  case cjm.streakEndRewardType of
+    Just DIJC.SubscriptionWaiveOff ->
+      ( \spec ->
+          API.SubscriptionWaiveOffConfig
+            { percentage = spec.percentage,
+              daysValidFor = spec.daysValidFor,
+              serviceName = spec.serviceName,
+              waiveOffMode = spec.waiveOffMode
+            }
+      )
+        <$> IJ.mkSubscriptionWaiveOffSpec
+          cjm.streakEndRewardValue
+          cjm.streakEndRewardExpirationAt
+          cjm.streakEndRewardMetadata
+    _ -> Nothing
 
 toMilestoneItem :: BeamFlow m r => [(Text, Text)] -> [DIJS.IncentiveJourneyStats] -> DIJM.IncentiveJourneyMilestone -> m API.IncentiveJourneyMilestoneItem
 toMilestoneItem specialLocationNames statsRows milestone = do
@@ -278,13 +303,14 @@ toMilestoneItem specialLocationNames statsRows milestone = do
         conditionOperator = milestone.conditionOperator,
         conditionValue = milestone.conditionValue,
         evaluation = milestone.evaluation,
-        mgSlabs = mkMgSlabs milestone.rewardMetadata,
+        rewardMetadata = mkUiRewardMetadata milestone.rewardMetadata,
         areaType = milestone.areaType,
         specialLocationNames = toSpecialLocationNames specialLocationNames milestone.specialLocationIds,
         vehicleCategory = milestone.vehicleCategory,
         serviceTierType = milestone.serviceTierType,
         rewardType = milestone.rewardType,
         rewardValue = displayRewardValue,
+        rewardedAmount = mbStats >>= (.rewardedAmount),
         subscriptionWaiveOff =
           case milestone.rewardType of
             DIJC.SubscriptionWaiveOff ->
@@ -327,7 +353,10 @@ getIncentiveJourneyHistory handle (mbPersonId, merchantId, merchantOpCityId) mbD
       dailyPeriodKey = IJ.mkDailyPeriodKey historyDayUtc
       limitVal = fromMaybe 30 mbLimit
       offsetVal = fromMaybe 0 mbOffset
-  assignments <- handle.findAssignmentsByUserId driverId
+  -- Memberships (Assigned + Pending/period-stale OptIn), not eval-gated assignments.
+  -- History treats a campaign as a campaign: missed days synthesize NotStarted even if the
+  -- driver never opted in that day (no stats). Eval/settle still use findAssignmentsByUserId.
+  assignments <- handle.findDashboardAssignmentsByUserId driverId
   -- Include expired/disabled UCMs so Week:/Month: history keys stay findable after opt-out.
   allUcms <- QUCM.findByUserId driverId
   let assignmentJourneyIds = nub $ map ((.journeyId) . (.cohortJourneyMapping)) assignments
@@ -379,19 +408,35 @@ getIncentiveJourneyHistory handle (mbPersonId, merchantId, merchantOpCityId) mbD
   let statsRows = nubBy (\a b -> a.id == b.id) (concat statsRowsNested)
       statsCampaigns = nub [(stats.journeyId, stats.cohortJourneyMappingId) | stats <- statsRows]
       statsCjmIds = mapMaybe snd statsCampaigns
-  statsExpanded <-
-    concat
-      <$> forM
-        statsCampaigns
-        ( \(journeyId, mbCohortJourneyMappingId) -> do
-            mbJourney <- handle.getOneJourney journeyId
-            let journeyStats =
-                  filter
-                    (\s -> s.journeyId == journeyId && s.cohortJourneyMappingId == mbCohortJourneyMappingId)
-                    statsRows
-            expandHistoryJourney handle historyDayUtc journeyId mbCohortJourneyMappingId mbJourney journeyStats assignments
-        )
-  -- Eligible assignments with no stats for this date still belong in history.
+      -- Reuse journeys already loaded for period keys; batch-fetch only missing stats ids.
+      journeysById0 =
+        HM.fromList [(j.id, j) | j <- assignmentJourneys <> inactiveJourneys]
+      missingStatsJourneyIds =
+        nub
+          [ journeyId
+            | (journeyId, _) <- statsCampaigns,
+              not (HM.member journeyId journeysById0)
+          ]
+  missingStatsJourneys <-
+    if null missingStatsJourneyIds
+      then pure []
+      else handle.getJourneysByIds missingStatsJourneyIds
+  let journeysById =
+        journeysById0 <> HM.fromList [(j.id, j) | j <- missingStatsJourneys]
+  statsExpandedPairs <-
+    forM
+      statsCampaigns
+      ( \(journeyId, mbCohortJourneyMappingId) -> do
+          let mbJourney = HM.lookup journeyId journeysById
+              journeyStats =
+                filter
+                  (\s -> s.journeyId == journeyId && s.cohortJourneyMappingId == mbCohortJourneyMappingId)
+                  statsRows
+          expandHistoryJourney handle historyDayUtc journeyId mbCohortJourneyMappingId mbJourney journeyStats assignments
+      )
+  let statsExpanded = concatMap fst statsExpandedPairs
+      statsCampaignsMeta = mapMaybe snd statsExpandedPairs
+  -- Eligible memberships with no stats for this date still belong in history (Assigned or OptIn).
   -- Another campaign of the same journey is included when its own rows are absent.
   -- The app shows those untouched milestones as missed. Status stays NotStarted.
   let candidateCjms =
@@ -403,27 +448,36 @@ getIncentiveJourneyHistory handle (mbPersonId, merchantId, merchantOpCityId) mbD
             cjm.merchantOperatingCityId == merchantOpCityId,
             cjm.id `notElem` statsCjmIds
         ]
-      candidateJourneyIds = nub (map (.journeyId) candidateCjms)
-  assignedJourneys <-
-    if null candidateJourneyIds
-      then pure []
-      else handle.getJourneysByIds candidateJourneyIds
-  let eligiblePairs =
+      -- Candidates are assignment CJMs — journey templates are already in journeysById.
+      eligiblePairs =
         [ (journey, cjm)
           | cjm <- candidateCjms,
-            journey <- assignedJourneys,
-            journey.id == cjm.journeyId,
+            Just journey <- [HM.lookup cjm.journeyId journeysById],
             historyDayOverlapsJourney dayStart dayEnd journey cjm
         ]
-  eligibleExpanded <-
-    concat
-      <$> forM eligiblePairs (\(journey, cjm) -> expandHistoryJourney handle historyDayUtc journey.id (Just cjm.id) (Just journey) [] assignments)
-  let history =
+  eligibleExpandedPairs <-
+    forM eligiblePairs (\(journey, cjm) -> expandHistoryJourney handle historyDayUtc journey.id (Just cjm.id) (Just journey) [] assignments)
+  let eligibleExpanded = concatMap fst eligibleExpandedPairs
+      eligibleCampaignsMeta = mapMaybe snd eligibleExpandedPairs
+      historyAll = statsExpanded <> eligibleExpanded
+      history =
         take limitVal
           . drop offsetVal
-          $ statsExpanded <> eligibleExpanded
-  pure API.IncentiveJourneyHistoryRes {history = history}
+          $ historyAll
+      historyCjmIds =
+        nub $
+          mapMaybe (.cohortJourneyMappingId) history
+      -- One streak-config entry per CJM in the paged history.
+      campaigns =
+        nubBy
+          (\a b -> a.cohortJourneyMappingId == b.cohortJourneyMappingId)
+          [ c
+            | c <- statsCampaignsMeta <> eligibleCampaignsMeta,
+              c.cohortJourneyMappingId `elem` historyCjmIds
+          ]
+  pure API.IncentiveJourneyHistoryRes {history = history, campaigns = campaigns}
 
+-- | Milestone rows for the history date + optional once-per-CJM streak config sidecar.
 expandHistoryJourney ::
   BeamFlow m r =>
   ServiceHandle m ->
@@ -433,7 +487,7 @@ expandHistoryJourney ::
   Maybe DIJ.IncentiveJourney ->
   [DIJS.IncentiveJourneyStats] ->
   [IJ.JourneyAssignment] ->
-  m [API.IncentiveJourneyHistoryItem]
+  m ([API.IncentiveJourneyHistoryItem], Maybe API.IncentiveJourneyHistoryCampaign)
 expandHistoryJourney handle historyDayUtc journeyId mbCohortJourneyMappingId mbJourney journeyStats assignments = do
   milestones <- handle.loadJourneyMilestones journeyId
   specialLocationNames <- buildSpecialLocationNames handle milestones
@@ -446,10 +500,25 @@ expandHistoryJourney handle historyDayUtc journeyId mbCohortJourneyMappingId mbJ
           Nothing -> QCJMExtra.findCohortJourneyMappingById cjmId
       Nothing -> pure Nothing
   let journeyName = maybe journeyId.getId (.name) mbJourney
+      journeyDescription = mbJourney >>= (.description)
       journeyType = maybe DIJ.Daily (.journeyType) mbJourney
       controlFeatures = mbCjm >>= (.controlFeatures)
       periodDays = RM.streakMetaPeriodDays (mbCjm >>= (.streakEndRewardMetadata))
       mbStartDate = (.startDate) <$> mbCjm
+      mbCampaign =
+        case mbCjm of
+          Just cjm ->
+            Just $
+              API.IncentiveJourneyHistoryCampaign
+                { cohortJourneyMappingId = cjm.id,
+                  journeyId = journeyId,
+                  periodDays = periodDays,
+                  streakEndRewardType = cjm.streakEndRewardType,
+                  streakEndRewardValue = cjm.streakEndRewardValue,
+                  streakEndRewardMetadata = mkUiRewardMetadata cjm.streakEndRewardMetadata,
+                  streakEndSubscriptionWaiveOff = mkUiStreakEndSubscriptionWaiveOff cjm
+                }
+          Nothing -> Nothing
       defaultPeriodKey =
         case listToMaybe journeyStats of
           Just stats -> stats.periodKey
@@ -457,10 +526,26 @@ expandHistoryJourney handle historyDayUtc journeyId mbCohortJourneyMappingId mbJ
             case (mbJourney, mbStartDate) of
               (Just journey, Just startDate) -> IJ.mkJourneyPeriodKeyFor historyDayUtc journey startDate
               _ -> IJ.mkDailyPeriodKey historyDayUtc
-  forM milestones $ \milestone -> do
+  items <- forM milestones $ \milestone -> do
     let mbStats = find (\s -> s.milestoneId == milestone.id) journeyStats
         displayRewardValue = resolveDisplayRewardValue milestone
-    pure $ mkHistoryItem specialLocationNames journeyId mbCohortJourneyMappingId journeyName journeyType controlFeatures periodDays mbStartDate milestones milestone defaultPeriodKey displayRewardValue mbStats
+    pure $
+      mkHistoryItem
+        specialLocationNames
+        journeyId
+        mbCohortJourneyMappingId
+        journeyName
+        journeyDescription
+        journeyType
+        controlFeatures
+        periodDays
+        mbStartDate
+        milestones
+        milestone
+        defaultPeriodKey
+        displayRewardValue
+        mbStats
+  pure (items, mbCampaign)
 
 -- | The history date overlaps the cohort mapping window. End is exclusive, same as the list check.
 historyDayOverlapsJourney :: UTCTime -> UTCTime -> DIJ.IncentiveJourney -> DCJM.CohortJourneyMapping -> Bool
@@ -473,6 +558,7 @@ mkHistoryItem ::
   Id DIJ.IncentiveJourney ->
   Maybe (Id DCJM.CohortJourneyMapping) ->
   Text ->
+  Maybe Text ->
   DIJ.IncentiveJourneyType ->
   Maybe Value ->
   Maybe Int ->
@@ -483,7 +569,7 @@ mkHistoryItem ::
   Maybe Int ->
   Maybe DIJS.IncentiveJourneyStats ->
   API.IncentiveJourneyHistoryItem
-mkHistoryItem specialLocationNames journeyId mbCohortJourneyMappingId journeyName journeyType controlFeatures periodDays mbStartDate journeyMilestones milestone defaultPeriodKey displayRewardValue mbStats =
+mkHistoryItem specialLocationNames journeyId mbCohortJourneyMappingId journeyName journeyDescription journeyType controlFeatures periodDays mbStartDate journeyMilestones milestone defaultPeriodKey displayRewardValue mbStats =
   let milestoneOrder = IJ.milestoneOrderInJourney milestone journeyMilestones
       periodEndExclusiveFor key =
         case mbStartDate of
@@ -495,12 +581,13 @@ mkHistoryItem specialLocationNames journeyId mbCohortJourneyMappingId journeyNam
             { journeyId = journeyId,
               cohortJourneyMappingId = mbCohortJourneyMappingId,
               journeyName = journeyName,
+              journeyDescription = journeyDescription,
               journeyType = journeyType,
               controlFeatures = controlFeatures,
               periodDays = periodDays,
               currentMetrics = stats.currentMetrics,
               evaluation = milestone.evaluation,
-              mgSlabs = mkMgSlabs milestone.rewardMetadata,
+              rewardMetadata = mkUiRewardMetadata milestone.rewardMetadata,
               milestoneId = milestone.id,
               milestoneName = milestone.name,
               milestoneDescription = milestone.description,
@@ -514,21 +601,24 @@ mkHistoryItem specialLocationNames journeyId mbCohortJourneyMappingId journeyNam
               status = stats.status,
               rewardType = stats.rewardType,
               rewardValue = displayRewardValue,
+              rewardedAmount = stats.rewardedAmount,
               periodKey = stats.periodKey,
               periodEndExclusive = periodEndExclusiveFor stats.periodKey,
-              completedAt = completedAtForStatus stats.status stats.updatedAt
+              completedAt = completedAtForStatus stats.status stats.updatedAt,
+              timeBounds = milestone.timeBounds
             }
         Nothing ->
           API.IncentiveJourneyHistoryItem
             { journeyId = journeyId,
               cohortJourneyMappingId = mbCohortJourneyMappingId,
               journeyName = journeyName,
+              journeyDescription = journeyDescription,
               journeyType = journeyType,
               controlFeatures = controlFeatures,
               periodDays = periodDays,
               currentMetrics = Nothing,
               evaluation = milestone.evaluation,
-              mgSlabs = mkMgSlabs milestone.rewardMetadata,
+              rewardMetadata = mkUiRewardMetadata milestone.rewardMetadata,
               milestoneId = milestone.id,
               milestoneName = milestone.name,
               milestoneDescription = milestone.description,
@@ -542,9 +632,11 @@ mkHistoryItem specialLocationNames journeyId mbCohortJourneyMappingId journeyNam
               status = DIJS.NotStarted,
               rewardType = milestone.rewardType,
               rewardValue = displayRewardValue,
+              rewardedAmount = Nothing,
               periodKey = defaultPeriodKey,
               periodEndExclusive = periodEndExclusiveFor defaultPeriodKey,
-              completedAt = Nothing
+              completedAt = Nothing,
+              timeBounds = milestone.timeBounds
             }
 
 completedAtForStatus :: DIJS.JourneyMilestoneStatus -> UTCTime -> Maybe UTCTime
