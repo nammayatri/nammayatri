@@ -211,63 +211,68 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
         ( do
             ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
             booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-            fork "FleetEngine: cancel trip" $ FleetEngine.notifyTripCancelled booking.merchantOperatingCityId ride.id
-            isValueAddNP <- CQVAN.isValueAddNP booking.bapId
-            let merchantId = booking.providerId
-            merchant <-
-              CQM.findById merchantId
-                >>= fromMaybeM (MerchantNotFound merchantId.getId)
-            transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
             unless (isValidRide ride) $ throwError (InternalError "Ride is not valid for cancellation")
-            (cancellationDisToPickup, _mbDriverLocation) <- getDistanceToPickup booking (Just ride)
-            -- ONE decision (signals → fault verdict → consequence-matrix row) feeds every
-            -- consequence below through the orchestrator; nothing re-derives it.
-            decision <- decideCancellationConsequences booking ride transporterConfig bookingCReason.source bookingCReason.reasonCode cancellationDisToPickup
-            driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
-            let consequenceCtx = ConsequenceCtx {merchant = merchant, booking = booking, ride = ride, transporterConfig = transporterConfig, driver = driver, source = bookingCReason.source, decision = decision}
-            mbVehicle <- QVeh.findById ride.driverId
-            vehicle <- case mbVehicle of
-              Just v -> pure v
-              Nothing
-                | allowSnapshotVehicleFallback -> do
-                  logWarning $ "Vehicle missing for driver " <> ride.driverId.getId <> " on cancelled ride " <> ride.id.getId <> "; using ride_details snapshot (ops cancel)"
-                  rideDetails <- QRideDetails.findById ride.id >>= fromMaybeM (RideNotFound ride.id.getId)
-                  pure $ BP.buildVehicleFromRideDetailsSnapshot booking ride rideDetails
-                | otherwise -> throwError (DriverWithoutVehicle ride.driverId.getId)
-            cancelRideTransaction booking ride bookingCReason merchant rideEndedBy transporterConfig driver
-            -- the decision above already consumed the live pickup journey; persist it on the ride
-            fork "flush pickup journey on cancel" $ PickupStallState.flushPickupJourney ride Nothing
-            -- Matrix-row-driven consequences (SharedLogic.CancellationOrchestrator):
-            -- blacklist, driver overlay, coin event, driver money, rate counting — then
-            -- the customer-side charge (dues + counters + ledger entries).
-            -- Campaign dxCancel/dafCancel bumps live in applyImmediateConsequences
-            -- (cancellation behaviour framework) — do not re-publish here.
-            applyImmediateConsequences consequenceCtx doCancellationRateBasedBlocking
-            chargesOutcome <- applyTerminalConsequences consequenceCtx (\base feeTax mbCreditDebit -> createCancellationLedgerEntries booking ride base feeTax transporterConfig mbCreditDebit)
-            logTagInfo ("rideId-" <> getId rideId) ("Cancellation reason " <> show bookingCReason.source)
-            -- Release pickup-zone counters (idempotent). ByDriver triggers reallocation,
-            -- so demand stays live for the next match; every other source terminates the booking.
-            -- Supply for the assigned driver's pickup-zone request is released regardless.
-            fork "specialZoneCountersReleaseOnCancel" $
-              SpecialZoneDriverDemand.releasePickupZoneCountersOnCancel
-                (bookingCReason.source == SBCR.ByDriver)
-                booking.id.getId
-                booking.pickupGateId
-                (show $ Veh.castServiceTierToVariant booking.vehicleServiceTier)
-                (Just ride.driverId)
-
-            fork "cancelRide - Notify driver" $ do
-              triggerRideCancelledEvent RideEventData {ride = ride{DRide.status = DRide.CANCELLED}, personId = driver.id, merchantId = merchantId}
-              triggerBookingCancelledEvent BookingEventData {booking = booking{SRB.status = SRB.CANCELLED}, personId = driver.id, merchantId = merchantId}
-              Notify.notifyOnCancel ride.merchantOperatingCityId ride.id booking driver bookingCReason.source
-            fork "cancelRide/ReAllocate - Notify BAP" $ do
-              -- INSTANT_AUTO bookings reassign through the same broadcast path as every other tier.
-              isReallocated <- reAllocateBookingIfPossible isValueAddNP False merchant booking ride driver vehicle bookingCReason isForceReallocation
-              unless isReallocated $ do
-                -- Reload ride to get persisted cancellationFee/cancellationFeeTax
-                updatedRide <- QRide.findById ride.id
-                BP.sendBookingCancelledUpdateToBAP booking merchant bookingCReason.source (chargesOutcome >>= (.fee)) ((.total) <$> (chargesOutcome >>= (.feeTax))) updatedRide
-            computeEligibleUpgradeTiers ride transporterConfig
+            if booking.bookingType == SRB.NudgeRide
+              then do
+                void $ QRide.updateStatusAndRideEndedBy ride.id DRide.CANCELLED rideEndedBy
+                void $ QRB.updateStatus booking.id SRB.CANCELLED
+                Redis.del ("nudgeRide:" <> ride.driverId.getId)
+              else do
+                fork "FleetEngine: cancel trip" $ FleetEngine.notifyTripCancelled booking.merchantOperatingCityId ride.id
+                isValueAddNP <- CQVAN.isValueAddNP booking.bapId
+                let merchantId = booking.providerId
+                merchant <-
+                  CQM.findById merchantId
+                    >>= fromMaybeM (MerchantNotFound merchantId.getId)
+                transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
+                (cancellationDisToPickup, _mbDriverLocation) <- getDistanceToPickup booking (Just ride)
+                -- ONE decision (signals → fault verdict → consequence-matrix row) feeds every
+                -- consequence below through the orchestrator; nothing re-derives it.
+                decision <- decideCancellationConsequences booking ride transporterConfig bookingCReason.source bookingCReason.reasonCode cancellationDisToPickup
+                driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+                let consequenceCtx = ConsequenceCtx {merchant = merchant, booking = booking, ride = ride, transporterConfig = transporterConfig, driver = driver, source = bookingCReason.source, decision = decision}
+                mbVehicle <- QVeh.findById ride.driverId
+                vehicle <- case mbVehicle of
+                  Just v -> pure v
+                  Nothing
+                    | allowSnapshotVehicleFallback -> do
+                      logWarning $ "Vehicle missing for driver " <> ride.driverId.getId <> " on cancelled ride " <> ride.id.getId <> "; using ride_details snapshot (ops cancel)"
+                      rideDetails <- QRideDetails.findById ride.id >>= fromMaybeM (RideNotFound ride.id.getId)
+                      pure $ BP.buildVehicleFromRideDetailsSnapshot booking ride rideDetails
+                    | otherwise -> throwError (DriverWithoutVehicle ride.driverId.getId)
+                cancelRideTransaction booking ride bookingCReason merchant rideEndedBy transporterConfig driver
+                -- the decision above already consumed the live pickup journey; persist it on the ride
+                fork "flush pickup journey on cancel" $ PickupStallState.flushPickupJourney ride Nothing
+                -- Matrix-row-driven consequences (SharedLogic.CancellationOrchestrator):
+                -- blacklist, driver overlay, coin event, driver money, rate counting — then
+                -- the customer-side charge (dues + counters + ledger entries).
+                -- Campaign dxCancel/dafCancel bumps live in applyImmediateConsequences
+                -- (cancellation behaviour framework) — do not re-publish here.
+                applyImmediateConsequences consequenceCtx doCancellationRateBasedBlocking
+                chargesOutcome <- applyTerminalConsequences consequenceCtx (\base feeTax mbCreditDebit -> createCancellationLedgerEntries booking ride base feeTax transporterConfig mbCreditDebit)
+                logTagInfo ("rideId-" <> getId rideId) ("Cancellation reason " <> show bookingCReason.source)
+                -- Release pickup-zone counters (idempotent). ByDriver triggers reallocation,
+                -- so demand stays live for the next match; every other source terminates the booking.
+                -- Supply for the assigned driver's pickup-zone request is released regardless.
+                fork "specialZoneCountersReleaseOnCancel" $
+                  SpecialZoneDriverDemand.releasePickupZoneCountersOnCancel
+                    (bookingCReason.source == SBCR.ByDriver)
+                    booking.id.getId
+                    booking.pickupGateId
+                    (show $ Veh.castServiceTierToVariant booking.vehicleServiceTier)
+                    (Just ride.driverId)
+                fork "cancelRide - Notify driver" $ do
+                  triggerRideCancelledEvent RideEventData {ride = ride{DRide.status = DRide.CANCELLED}, personId = driver.id, merchantId = merchantId}
+                  triggerBookingCancelledEvent BookingEventData {booking = booking{SRB.status = SRB.CANCELLED}, personId = driver.id, merchantId = merchantId}
+                  Notify.notifyOnCancel ride.merchantOperatingCityId ride.id booking driver bookingCReason.source
+                fork "cancelRide/ReAllocate - Notify BAP" $ do
+                  -- INSTANT_AUTO bookings reassign through the same broadcast path as every other tier.
+                  isReallocated <- reAllocateBookingIfPossible isValueAddNP False merchant booking ride driver vehicle bookingCReason isForceReallocation
+                  unless isReallocated $ do
+                    -- Reload ride to get persisted cancellationFee/cancellationFeeTax
+                    updatedRide <- QRide.findById ride.id
+                    BP.sendBookingCancelledUpdateToBAP booking merchant bookingCReason.source (chargesOutcome >>= (.fee)) ((.total) <$> (chargesOutcome >>= (.feeTax))) updatedRide
+                computeEligibleUpgradeTiers ride transporterConfig
         )
         ( do
             logDebug $ "CancelRideTransaction:RID:-" <> rideId.getId <> " Unlocked"

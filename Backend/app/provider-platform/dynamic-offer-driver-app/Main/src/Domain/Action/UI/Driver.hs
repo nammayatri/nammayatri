@@ -323,6 +323,7 @@ import qualified SharedLogic.IncentiveJourney as SLJourney
 import qualified SharedLogic.Merchant as SMerchant
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.MetricsLabels as SML
+import SharedLogic.NudgeRideTermination (endActiveNudgeRideForDriver)
 import qualified SharedLogic.OneShotAssign as OneShot
 import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.Payment as SPayment
@@ -583,7 +584,8 @@ data DriverInformationRes = DriverInformationRes
     nomineeDob :: Maybe Day,
     approved :: Maybe Bool,
     preferredMapProvider :: Maybe DriverInfo.MapProvider,
-    mobileNumberRequired :: Bool
+    mobileNumberRequired :: Bool,
+    onNudgeRide :: Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -2024,6 +2026,8 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
   hasActiveRc <- isJust <$> QRCAssociation.findActiveAssociationByDriver id True
   availableForRidesInfo <- AvailableForRides.getAvailableForRidesInfo merchantConfig id personTags
   activeProfileWarnings <- BT.readProfileWarnings BTT.DRIVER id.getId
+  mbNudgeRide <- Redis.safeGet ("nudgeRide:" <> id.getId)
+  let nudgeRideActive = isJust (mbNudgeRide :: Maybe Text)
   getConfig (GoHomeConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (InvalidRequest $ "GoHome Config not found for MerchantOperatingCity: " <> merchantOpCityId.getId) >>= \cfg ->
     return $
       DriverInformationRes
@@ -2085,6 +2089,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           activeRideType = if maybe False ((DVST.SHARED_CAB `elem`) . (.selectedServiceTiers)) mbVehicle then Just Domain.Action.UI.Driver.SHARED_CAB else Nothing,
           publicTransportVersion = Nothing,
           sharedCabPreference = mkSharedCabPreference personTags,
+          onNudgeRide = nudgeRideActive,
           ..
         }
 
@@ -2519,6 +2524,7 @@ assignReusedBookingForDynamicReallocation merchant searchTry sReqFD driver trans
     QFP.updatePaymentCharge driverQuote'.fareParams uBookingPre.fareParams
     QBE.updateReallocationResetDynamic uBookingPre now
     (ride, _, vehicle) <- initializeRide merchant driver uBookingPre Nothing Nothing driverQuote'.clientId Nothing (mFleetAssociation <&> (.fleetOwnerId) <&> Id) True False Nothing
+    endActiveNudgeRideForDriver driver.id
     -- after initializeRide: a pre-ride failure then leaves the searchTry dispatchable, so the allocator's
     -- cancelBookingIfApplies still rescues the reused booking instead of stranding it NEW with no ride.
     QST.updateStatus DST.COMPLETED searchTry.id
@@ -2591,6 +2597,7 @@ acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOffe
         SBOC.updateLatestScheduledAsMin driver.id booking
         pure res
       else initializeRide merchant driver booking Nothing Nothing clientId Nothing (mFleetAssociation <&> (.fleetOwnerId) <&> Id) False False mbForcedAcceptanceMode
+  endActiveNudgeRideForDriver driver.id
   driverFCMPulledList <-
     case mbSearchTry of
       Just searchTry -> deactivateExistingQuotes booking.merchantOperatingCityId merchant.id driver.id searchTry.id (mkPrice (Just quote.currency) quote.estimatedFare) (Just transporterConfig)
