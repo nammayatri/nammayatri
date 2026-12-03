@@ -195,11 +195,14 @@ createEphemeralKeys = runWithServiceConfig1 Payment.createEphemeralKeys (.create
 getStripePublishableKey :: ServiceFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe DMPM.PaymentMode -> m (Maybe Text, Maybe Int)
 getStripePublishableKey merchantId merchantOperatingCityId paymentMode = do
   paymentService <- resolvePaymentServiceByMode (.createSetupIntent) merchantOperatingCityId paymentMode
-  mbMerchantServiceConfig <-
-    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.PaymentService paymentService)}) Nothing
-  pure $ case (.serviceConfig) <$> mbMerchantServiceConfig of
-    Just (DMSC.PaymentServiceConfig (Payment.StripeConfig stripeCfg)) -> (stripeCfg.publishableKey, stripeCfg.publishableKeyVersion)
-    _ -> (Nothing, Nothing)
+  if paymentService `notElem` [Payment.Stripe, Payment.StripeTest]
+    then pure (Nothing, Nothing)
+    else do
+      mbMerchantServiceConfig <-
+        getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.PaymentService paymentService)}) Nothing
+      pure $ case (.serviceConfig) <$> mbMerchantServiceConfig of
+        Just (DMSC.PaymentServiceConfig (Payment.StripeConfig stripeCfg)) -> (stripeCfg.publishableKey, stripeCfg.publishableKeyVersion)
+        _ -> (Nothing, Nothing)
 
 getCardList :: ServiceFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe DMPM.PaymentMode -> CustomerId -> m CustomerCardListResp
 getCardList = runWithServiceConfig1 Payment.getCardList (.getCardList)
