@@ -333,7 +333,7 @@ validateRCActivation driverId merchantOpCityId rc = do
       case mVehicle of
         Just vehicle -> do
           if vehicle.driverId /= driverId
-            then deactivateIfWeCanDeactivate vehicle.driverId now removeVehicle
+            then deactivateIfWeCanDeactivate vehicle.driverId now removeVehicleAndDeactivateRCLink
             else removeVehicle driverId
         Nothing -> return ()
       return True
@@ -353,6 +353,18 @@ validateRCActivation driverId merchantOpCityId rc = do
           if nominalDiffTimeToSeconds (diffUTCTime now person.createdAt) > transporterConfig.automaticRCActivationCutOff
             then deactivateFunc oldDriverId
             else throwError RCActiveOnOtherAccount
+
+    -- Same end state as deactivateRC: a previous holder left without a vehicle must not keep an
+    -- active RC link either. Deleting the vehicle row while the holder's link stays active strands
+    -- them: activating that RC is a no-op (already active with them), so the vehicle is never
+    -- recreated, and deleting it is refused ("Deactivate RC first to delete!").
+    removeVehicleAndDeactivateRCLink :: Id Person.Person -> Flow ()
+    removeVehicleAndDeactivateRCLink oldDriverId = do
+      mActiveAssoc <- DAQuery.findActiveAssociationByDriver oldDriverId True
+      removeVehicle oldDriverId
+      whenJust mActiveAssoc $ \assoc -> do
+        DAQuery.deactivateRCForDriver False oldDriverId assoc.rcId
+        logInfo $ "Deactivated RC link of previous vehicle holder: driverId=" <> oldDriverId.getId <> ", rcId=" <> assoc.rcId.getId <> ", takenForRcId=" <> rc.id.getId
 
 checkIfVehicleAlreadyExists :: Id Person.Person -> Domain.VehicleRegistrationCertificate -> Flow ()
 checkIfVehicleAlreadyExists driverId rc = do
