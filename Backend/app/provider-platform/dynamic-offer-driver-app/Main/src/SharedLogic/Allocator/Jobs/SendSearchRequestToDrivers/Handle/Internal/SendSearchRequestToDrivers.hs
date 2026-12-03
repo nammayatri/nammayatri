@@ -129,6 +129,7 @@ import qualified Storage.Queries.Coins.CoinsConfig as SQCC
 import qualified Storage.Queries.DriverPlan as QDP
 import qualified Storage.Queries.DriverQuote as QDrQt
 import qualified Storage.Queries.DriverStats as QDriverStats
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import Storage.Queries.Person.GetNearestDrivers (isDriverModeEligibleHelper, isWalletMinBalanceEligible)
 import Storage.Queries.RiderDriverCorrelation
@@ -325,7 +326,7 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
             else searchReq
     let useSilentFCMForForwardBatch = transporterConfig.useSilentFCMForForwardBatch
     tripQuoteDetail <- HashMap.lookup dPoolRes.driverPoolResult.serviceTier tripQuoteDetailsHashMap & fromMaybeM (VehicleServiceTierNotFound $ show dPoolRes.driverPoolResult.serviceTier)
-    let holdOwnerId = fromMaybe dPoolRes.driverPoolResult.driverId.getId dPoolRes.driverPoolResult.fleetOwnerId
+    holdOwnerId <- fromMaybe dPoolRes.driverPoolResult.driverId.getId <$> QFDA.resolveFinanceFleetOwnerId (cast dPoolRes.driverPoolResult.driverId) dPoolRes.driverPoolResult.fleetOwnerId
     addOfferHoldsForSearchTry transporterConfig isPrepaidEnabled holdOwnerId searchTry.id.getId searchTry.paymentInstrument searchTry.baseFare tripQuoteDetail.govtCharges tripQuoteDetail.tollCharges tripQuoteDetail.driverParkingCharge tripQuoteDetail.bufferedFare validTill
     let safetyCharges = maybe 0 DCC.charge $ find (\ac -> DCC.SAFETY_PLUS_CHARGES == ac.chargeCategory) tripQuoteDetail.conditionalCharges
     farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ EMaps.getCoordinates searchReq.fromLocation) (Just . EMaps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration searchReq.merchantOperatingCityId tripQuoteDetail.tripCategory tripQuoteDetail.vehicleServiceTier searchReq.area tripQuoteDetail.estimateOrQuoteId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
@@ -782,7 +783,7 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             -- against the fleet owner's wallet) never carries it, so re-checking it here would
             -- reject at dispatch every driver that pooling just admitted.
             let isPrepaidEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
-                isBillingEligible d = d.subscribed || isExemptFromPostpaidDuesFlag isPrepaidEnabled d.fleetOwnerId d.rideBillingModel
+                isBillingEligible d = d.subscribed || isExemptFromPostpaidDuesFlag isPrepaidEnabled (DPD.financeFleetOwnerIdOf d) d.rideBillingModel
                 isStillLive =
                   maybe False (\d -> not d.blocked && d.enabled && not (fromMaybe False d.isDisabledReasonFlag) && isBillingEligible d && isWalletMinBalanceEligible walletMinBalanceEnforced now cityServiceTiers d && isDriverModeEligibleHelper d.mode d.active) mbFreshPoolData
                     && stillHasTierSelected

@@ -1129,15 +1129,15 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
               throwError $ UnacceptedMandatoryPolicies (map (.policyType) blockingDocs)
           merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
           mbVehicle <- QVehicle.findById personId
-          mbFleetAssociation <- QFDA.findByDriverId driverId True
-          let (ownerType, ownerId) = case mbFleetAssociation of
-                Just fda -> (DSP.FLEET_OWNER, fda.fleetOwnerId)
+          mbFinanceFleetOwnerId <- (>>= QFDA.financeFleetOwnerId) <$> QFDA.findByDriverId driverId True
+          let (ownerType, ownerId) = case mbFinanceFleetOwnerId of
+                Just fleetOwnerId -> (DSP.FLEET_OWNER, fleetOwnerId)
                 Nothing -> (DSP.DRIVER, personId.getId)
           let isPrepaidEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
               isPrepaidDriver =
                 isPrepaidDriverWithCatalogueFallback
                   isPrepaidEnabled
-                  (mbFleetAssociation <&> (.fleetOwnerId))
+                  mbFinanceFleetOwnerId
                   driverInfo.rideBillingModel
                   driverInfo.servicesEnabledForSubscription
           if isPrepaidDriver
@@ -1161,8 +1161,8 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
               when (isSubscriptionVehicleCategoryChanged && not isOnFreeTrial && not isVehicleVariantDisabledForSubscription) $ throwError (NoPlanSelected personId.getId)
           when merchant.onlinePayment $ do
             driverBankAccount <-
-              case mbFleetAssociation of
-                Just fleetDriverAssociation -> QDBA.findByPrimaryKey (Id @SP.Person fleetDriverAssociation.fleetOwnerId) >>= fromMaybeM (DriverBankAccountNotFound driverId.getId)
+              case mbFinanceFleetOwnerId of
+                Just fleetOwnerId -> QDBA.findByPrimaryKey (Id @SP.Person fleetOwnerId) >>= fromMaybeM (DriverBankAccountNotFound driverId.getId)
                 Nothing -> QDBA.findByPrimaryKey driverId >>= fromMaybeM (DriverBankAccountNotFound driverId.getId)
             unless driverBankAccount.chargesEnabled $ throwError (DriverChargesDisabled driverId.getId)
           unless (driverInfo.enabled) $ throwError DriverAccountDisabled
@@ -1173,8 +1173,8 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
           unless (isJust mbVehicle) $
             throwError $ InvalidRequest "Cannot go online: no active vehicle linked"
           when isPrepaidEnabled $ do
-            whenJust mbFleetAssociation $ \fda -> do
-              fleetOwnerInfo <- QFOI.findByPrimaryKey (Id fda.fleetOwnerId) >>= fromMaybeM (PersonNotFound fda.fleetOwnerId)
+            whenJust mbFinanceFleetOwnerId $ \fleetOwnerId -> do
+              fleetOwnerInfo <- QFOI.findByPrimaryKey (Id fleetOwnerId) >>= fromMaybeM (PersonNotFound fleetOwnerId)
               unless fleetOwnerInfo.enabled $
                 throwError $ InvalidRequest "Cannot go online: fleet is not enabled"
           when driverInfo.blocked $ unblockIfBlockExpired driverId merchantId merchantOpCityId driverInfo
@@ -2452,8 +2452,9 @@ releaseOfferHoldsOnReject merchantId transporterConfig sReqFD searchTryId = do
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantDoesNotExist merchantId.getId)
   let offerHoldsEnabled = transporterConfig.driverWalletConfig.enableDriverWallet || fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
   when offerHoldsEnabled $ do
-    let holdOwnerId = maybe sReqFD.driverId.getId (.getId) sReqFD.fleetOwnerId
-    sameFleetStillActive <- case sReqFD.fleetOwnerId of
+    mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwner sReqFD.driverId sReqFD.fleetOwnerId
+    let holdOwnerId = maybe sReqFD.driverId.getId (.getId) mbFinanceFleetOwnerId
+    sameFleetStillActive <- case mbFinanceFleetOwnerId of
       Nothing -> pure False
       Just fleetOwnerId -> do
         activeSRFDs <- runInMasterRedis $ QSRD.findAllActiveBySTId searchTryId Active
@@ -3885,9 +3886,9 @@ acceptScheduledBookingWithPreFetched merchant transporterConfig booking driver c
   -- Prepaid credits valid today can still be swept before pickup, so mirror the dispatch-side gate
   -- on the direct-accept path. Solvency is not relaxed inside the R4 open-to-all window.
   when (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled) $ do
-    mbFleetAssociation <- QFDA.findByDriverId driver.id True
-    let (ownerType, ownerId) = case mbFleetAssociation of
-          Just fda -> (DSP.FLEET_OWNER, fda.fleetOwnerId)
+    mbFinanceFleetOwnerId <- (>>= QFDA.financeFleetOwnerId) <$> QFDA.findByDriverId driver.id True
+    let (ownerType, ownerId) = case mbFinanceFleetOwnerId of
+          Just fleetOwnerId -> (DSP.FLEET_OWNER, fleetOwnerId)
           Nothing -> (DSP.DRIVER, driver.id.getId)
         mbVehicleCategory =
           if fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled

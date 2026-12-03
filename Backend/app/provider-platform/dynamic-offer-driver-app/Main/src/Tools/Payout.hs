@@ -244,10 +244,7 @@ getPayoutServiceFlow getCfg payoutServiceNameOption serviceType clientSdkVersion
       let payoutServiceFlow = Payout.castPayoutServiceFlow payoutService
       mbPersonBankAccount <- case payoutServiceFlow of
         Payout.StripeFlow -> do
-          effectiveOwnerId <-
-            QFDA.findByDriverId personId True >>= \case
-              Just fleetDriverAssociation -> pure (Id fleetDriverAssociation.fleetOwnerId)
-              Nothing -> pure personId
+          effectiveOwnerId <- maybe personId Id . (>>= QFDA.financeFleetOwnerId) <$> QFDA.findByDriverId personId True
           Just <$> (QDBA.findByPrimaryKey effectiveOwnerId >>= fromMaybeM (InvalidRequest "Driver bank account not found"))
         -- HDFC is paid to account + IFSC, so the row must exist. Usability is checked at eligibility
         -- ('usableBankDetails'), which excludes the beneficiary instead of failing here.

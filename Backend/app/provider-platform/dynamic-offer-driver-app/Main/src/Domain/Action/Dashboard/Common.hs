@@ -260,5 +260,6 @@ castDriverVehicleOwnership = \case
 
 castDriverCompanyOwnership :: DFO.CompanyOwnership -> CD.DriverCompanyOwnership
 castDriverCompanyOwnership = \case
-  DFO.SelfEmployed -> CD.SelfEmployed
-  DFO.UnderCompany -> CD.UnderCompany
+  DFO.NoCompany -> CD.NoCompany
+  DFO.DriverOwned -> CD.DriverOwned
+  DFO.FleetOwned -> CD.FleetOwned

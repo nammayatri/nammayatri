@@ -2,7 +2,7 @@
   "info": {
     "name": "RentalFleetFlow - 02 Normal Fleet Regression",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Regression for non-rental fleets: a NORMAL_FLEET adds a driver via joining OTP. Company ownership is UnderCompany, the link is direct (requested by the fleet), vehicle docs are not scoped out, and the consent filters place the driver under active links."
+    "description": "Regression for non-rental fleets: a NORMAL_FLEET adds a driver via joining OTP. Company ownership is FleetOwned, the link is direct (requested by the fleet), vehicle docs are not scoped out, and the consent filters place the driver under active links."
   },
   "event": [
     {
@@ -640,7 +640,7 @@
               "var p = pm.response.json();",
               "pm.test('onboardingAs is FLEET_DRIVER', function () { pm.expect(p.onboardingAs).to.eql('FLEET_DRIVER'); });",
               "pm.test('fleetType is NORMAL_FLEET', function () { pm.expect(p.fleetType).to.eql('NORMAL_FLEET'); });",
-              "pm.test('Works under the fleet company', function () { pm.expect(p.companyOwnership).to.eql('UnderCompany'); });",
+              "pm.test('Works under the fleet company', function () { pm.expect(p.companyOwnership).to.eql('FleetOwned'); });",
               "pm.test('Active fleet is the normal fleet', function () { pm.expect(p.activeFleet).to.exist; pm.expect(p.activeFleet.id).to.eql(pm.collectionVariables.get('_test_fleet_owner_id')); });",
               "pm.test('Direct link requested by the fleet', function () { pm.expect(p.activeFleet.requestedBy).to.eql('Fleet'); });"
             ]

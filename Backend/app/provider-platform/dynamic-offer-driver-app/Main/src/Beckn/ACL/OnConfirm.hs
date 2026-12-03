@@ -84,9 +84,9 @@ resolveBPPInvoiceInfo res = do
       merchantGstin = (mbMerchantOpCity >>= (.gstin)) <|> merchant.gstin
   mbFleetInfo <- case res.rideInfo of
     Just rideInfo -> do
-      mFleetAssoc <- QFDA.findByDriverId rideInfo.driver.id True
-      case mFleetAssoc of
-        Just assoc -> QFOI.findByPrimaryKey (Id assoc.fleetOwnerId :: Id DP.Person)
+      mbFinanceFleetOwnerId <- (>>= QFDA.financeFleetOwnerId) <$> QFDA.findByDriverId rideInfo.driver.id True
+      case mbFinanceFleetOwnerId of
+        Just fleetOwnerId -> QFOI.findByPrimaryKey (Id fleetOwnerId :: Id DP.Person)
         Nothing -> pure Nothing
     Nothing -> pure Nothing
   mbFleetGstin <- decryptWithDefault (mbFleetInfo >>= (.gstNumber)) (mbFleetInfo >>= (.gstNumberDec))

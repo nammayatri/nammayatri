@@ -728,7 +728,7 @@
               "var p = pm.response.json();",
               "pm.test('onboardingAs back to INDIVIDUAL', function () { pm.expect(p.onboardingAs).to.eql('INDIVIDUAL'); });",
               "pm.test('No fleet type, no request', function () { pm.expect(p.fleetType == null).to.be.true; pm.expect(p.fleetRequest == null).to.be.true; });",
-              "pm.test('Self-employed', function () { pm.expect(p.companyOwnership).to.eql('SelfEmployed'); });"
+              "pm.test('No company', function () { pm.expect(p.companyOwnership).to.eql('NoCompany'); });"
             ]
           }
         }
@@ -1141,7 +1141,7 @@
               "pm.test('Driver profile returns 200', function () { pm.response.to.have.status(200); });",
               "var p = pm.response.json();",
               "pm.test('Active rental fleet link', function () { pm.expect(p.activeFleet).to.exist; pm.expect(p.activeFleet.id).to.eql(pm.collectionVariables.get('_test_fleet_owner_id')); pm.expect(p.activeFleet.requestedBy).to.eql('Driver'); });",
-              "pm.test('Rental fleet driver, self-employed', function () { pm.expect(p.fleetType).to.eql('RENTAL_FLEET'); pm.expect(p.companyOwnership).to.eql('SelfEmployed'); });"
+              "pm.test('Rental fleet driver, self-employed', function () { pm.expect(p.fleetType).to.eql('RENTAL_FLEET'); pm.expect(p.companyOwnership).to.eql('DriverOwned'); });"
             ]
           }
         }

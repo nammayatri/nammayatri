@@ -43,6 +43,7 @@ import SharedLogic.DriverFee (calculatePlatformFeeAttr)
 import SharedLogic.Finance.Prepaid
 import SharedLogic.Ride (makeSubscriptionRunningBalanceLockKey)
 import qualified Storage.CachedQueries.PlanExtra as CQP
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SubscriptionPurchaseExtra as QSPE
@@ -129,13 +130,14 @@ consumeCancellationRideCredit booking ride consumeAmount transporterConfig
             { subscriptionPurchaseId = nextPurchaseId
             }
 
-    resolveOwner = case ride.fleetOwnerId of
-      Just fleetOwnerId -> pure (DSP.FLEET_OWNER, fleetOwnerId.getId, counterpartyFleetOwner)
-      Nothing -> do
-        person <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
-        if DCommon.checkFleetOwnerRole person.role
-          then pure (DSP.FLEET_OWNER, person.id.getId, counterpartyFleetOwner)
-          else pure (DSP.DRIVER, person.id.getId, counterpartyDriver)
+    resolveOwner =
+      QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId >>= \case
+        Just fleetOwnerId -> pure (DSP.FLEET_OWNER, fleetOwnerId.getId, counterpartyFleetOwner)
+        Nothing -> do
+          person <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+          if DCommon.checkFleetOwnerRole person.role
+            then pure (DSP.FLEET_OWNER, person.id.getId, counterpartyFleetOwner)
+            else pure (DSP.DRIVER, person.id.getId, counterpartyDriver)
 
     prepaidRevenueAmount purchase amount = do
       let syntheticPlan = Plan.mkSyntheticDriverPlanFromPurchase purchase

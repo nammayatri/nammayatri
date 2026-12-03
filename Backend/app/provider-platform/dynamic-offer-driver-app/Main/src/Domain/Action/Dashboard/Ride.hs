@@ -141,6 +141,7 @@ import qualified Storage.Queries.DriverQuote as DQ
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
 import qualified Storage.Queries.FareParameters as SQFP
 import qualified Storage.Queries.Feedback as QFeedback
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QP
@@ -796,7 +797,8 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
         -- Filter to wallet credit reference types only
         let walletCreditEntries = filter (\e -> e.referenceType `elem` FinanceWallet.walletCreditRefs) allLedgerEntries
         -- Determine the owner's wallet account for amount signing
-        let (ownerCounterpartyType, ownerId) = case ride.fleetOwnerId of
+        mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+        let (ownerCounterpartyType, ownerId) = case mbFinanceFleetOwnerId of
               Just fleetOwnerId -> (Lib.Finance.Domain.Types.Account.FLEET_OWNER, fleetOwnerId.getId)
               Nothing -> (Lib.Finance.Domain.Types.Account.DRIVER, ride.driverId.getId)
         mbOwnerAccount <- FinanceWallet.getWalletAccountByOwner ownerCounterpartyType ownerId

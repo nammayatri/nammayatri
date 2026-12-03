@@ -63,7 +63,7 @@ fleetConsentGiven :: FleetDriverAssociation -> Maybe Bool
 fleetConsentGiven fda = fda.consentGiven <|> (if fda.isActive then Just True else Nothing)
 
 driverCompanyOwnership :: Maybe FleetDriverAssociation -> DFO.CompanyOwnership
-driverCompanyOwnership = maybe DFO.SelfEmployed (fromMaybe DFO.UnderCompany . (.companyOwnership))
+driverCompanyOwnership = maybe DFO.NoCompany (fromMaybe DFO.FleetOwned . (.companyOwnership))
 
 findDriverFleetType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DriverInformation -> m (Maybe DFO.FleetType)
 findDriverFleetType driverInfo
@@ -75,7 +75,20 @@ findDriverFleetType driverInfo
       Just fda -> fmap (.fleetType) <$> FOI.findByPrimaryKey (Id fda.fleetOwnerId)
 
 fleetCompanyOwnership :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m DFO.CompanyOwnership
-fleetCompanyOwnership fleetOwnerId = maybe DFO.UnderCompany (DFO.companyOwnershipOf . (.fleetType)) <$> FOI.findByPrimaryKey fleetOwnerId
+fleetCompanyOwnership fleetOwnerId = maybe DFO.FleetOwned (DFO.companyOwnershipOf . (.fleetType)) <$> FOI.findByPrimaryKey fleetOwnerId
+
+financeFleetOwnerId :: FleetDriverAssociation -> Maybe Text
+financeFleetOwnerId fda = case fda.companyOwnership of
+  Just DFO.DriverOwned -> Nothing
+  _ -> Just fda.fleetOwnerId
+
+resolveFinanceFleetOwnerId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe Text -> m (Maybe Text)
+resolveFinanceFleetOwnerId _ Nothing = pure Nothing
+resolveFinanceFleetOwnerId driverId (Just fleetOwnerId) =
+  maybe (Just fleetOwnerId) financeFleetOwnerId <$> findLatestByDriverIdAndFleetOwnerId driverId fleetOwnerId
+
+resolveFinanceFleetOwner :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe (Id Person) -> m (Maybe (Id Person))
+resolveFinanceFleetOwner driverId mbFleetOwnerId = fmap Id <$> resolveFinanceFleetOwnerId driverId (getId <$> mbFleetOwnerId)
 
 isActiveFleetAssociation :: UTCTime -> FleetDriverAssociation -> Bool
 isActiveFleetAssociation now fda = fda.isActive && maybe False (> now) fda.associatedTill
@@ -204,14 +217,17 @@ syncFleetLinkToLTS ::
   Maybe FleetDriverAssociation ->
   m ()
 syncFleetLinkToLTS now driverId fleetOwnerId mbDriverCashRide mbAssociation = do
-  (mbFleetBa :: Maybe DDBA.DriverBankAccount) <- findOneWithKV [Se.Is BeamDBA.driverId $ Se.Eq fleetOwnerId.getId]
+  let mbCompanyOwnership = driverCompanyOwnership . Just <$> mbAssociation
+      bankAccountOwnerId = if mbCompanyOwnership == Just DFO.DriverOwned then driverId else fleetOwnerId
+  (mbOwnerBa :: Maybe DDBA.DriverBankAccount) <- findOneWithKV [Se.Is BeamDBA.driverId $ Se.Eq bankAccountOwnerId.getId]
   mbFleetOwnerInfo <- FOI.findByPrimaryKey fleetOwnerId
   let cashRideEffective = effectiveEnableCashRide now mbDriverCashRide mbAssociation (mbFleetOwnerInfo >>= (.enableCashRide))
   LTSSync.syncDriverPoolDataToLTS (cast driverId) $
     LTSSync.emptyUpdate
       { LTSSync.fleetOwnerId = LTSSync.Set (Just fleetOwnerId.getId),
-        LTSSync.chargesEnabled = LTSSync.Set (maybe False (.chargesEnabled) mbFleetBa),
-        LTSSync.bankAccountPaymentMode = LTSSync.Set ((.paymentMode) =<< mbFleetBa),
+        LTSSync.companyOwnership = LTSSync.Set mbCompanyOwnership,
+        LTSSync.chargesEnabled = LTSSync.Set (maybe False (.chargesEnabled) mbOwnerBa),
+        LTSSync.bankAccountPaymentMode = LTSSync.Set ((.paymentMode) =<< mbOwnerBa),
         LTSSync.enableCashRide = LTSSync.Set (Just cashRideEffective)
       }
 
@@ -447,6 +463,14 @@ findPendingById associationId = do
   now <- getCurrentTime
   findOneWithKV [Se.And [Se.Is BeamFDVA.id $ Se.Eq associationId.getId, Se.Is BeamFDVA.isActive $ Se.Eq False, Se.Is BeamFDVA.associatedTill (Se.GreaterThan $ Just now)]]
 
+findLatestByDriverIdAndFleetOwnerId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Id Person ->
+  Text ->
+  m (Maybe FleetDriverAssociation)
+findLatestByDriverIdAndFleetOwnerId driverId fleetOwnerId =
+  findAllWithOptionsKV [Se.And [Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId]] (Se.Desc BeamFDVA.createdAt) (Just 1) Nothing <&> listToMaybe
+
 findByDriverIdAndFleetOwnerIdWithStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Id Person ->
@@ -672,7 +696,7 @@ endFleetDriverAssociation fleetOwnerId (Id driverId) = do
     mbDriverInfo <- QDIE.findById (Id driverId)
     let effective = effectiveEnableCashRide now (mbDriverInfo >>= (.enableCashRide)) Nothing Nothing
     LTSSync.syncDriverPoolDataToLTS (Id driverId) $
-      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
+      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
 
 findAllDriversByFleetOwnerIdByMode :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> DI.DriverMode -> Maybe Bool -> Integer -> Integer -> m [FleetDriverAssociation]
 findAllDriversByFleetOwnerIdByMode fleetOwnerId mode mbIsActive limitVal offsetVal = do
@@ -1107,7 +1131,7 @@ revokeFleetDriverAssociation driverId fleetOwnerId = do
     mbDriverInfo <- QDIE.findById driverId
     let effective = effectiveEnableCashRide now (mbDriverInfo >>= (.enableCashRide)) Nothing Nothing
     LTSSync.syncDriverPoolDataToLTS (cast driverId) $
-      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
+      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
 
 -- Mark the association ended (isActive=false, associatedTill=now). This UPDATE
 -- streams to ClickHouse (drainer -> Kafka) as the terminal history event; the

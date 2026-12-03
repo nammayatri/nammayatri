@@ -200,7 +200,7 @@ driverCoinsEvent driverId mbDriver merchantId merchantOpCityId eventType entityI
   -- straight into the wallet would end up paying GST.
   walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
   if fromMaybe False transporterConfig.enableDirectWalletIncentives && not walletSubscriptionCity
-    then driverMonetaryRewardEvent driverId merchantId merchantOpCityId eventType entityId vehCategory mbConfigVersionMap transporterConfig combinedBlacklist mbFleetOwnerId
+    then driverMonetaryRewardEvent driverId merchantId merchantOpCityId eventType entityId vehCategory mbConfigVersionMap transporterConfig combinedBlacklist (Id <$> (mbFleetDriverAssociation >>= QFDAE.financeFleetOwnerId))
     else case eventType of
       DCT.Cancellation {} ->
         -- Cancellation coins are FULLY matrix-driven: the consequence-matrix row is both

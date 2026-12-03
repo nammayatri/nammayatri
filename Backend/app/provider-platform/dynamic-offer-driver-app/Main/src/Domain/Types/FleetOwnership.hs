@@ -21,7 +21,7 @@ data VehicleOwnership = Owned | Rented
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 -- | Who the driver's business belongs to for finance: the driver themself or the fleet.
-data CompanyOwnership = SelfEmployed | UnderCompany
+data CompanyOwnership = NoCompany | DriverOwned | FleetOwned
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 instance CH.ClickhouseValue FleetType
@@ -47,8 +47,8 @@ $(mkBeamInstancesForEnumAndList ''CompanyOwnership)
 -- vehicle to the driver, who runs their own business.
 fleetTypeOwnership :: FleetType -> (VehicleOwnership, CompanyOwnership)
 fleetTypeOwnership = \case
-  RENTAL_FLEET -> (Rented, SelfEmployed)
-  _ -> (Owned, UnderCompany)
+  RENTAL_FLEET -> (Rented, DriverOwned)
+  _ -> (Owned, FleetOwned)
 
 vehicleOwnershipOf :: FleetType -> VehicleOwnership
 vehicleOwnershipOf = fst . fleetTypeOwnership

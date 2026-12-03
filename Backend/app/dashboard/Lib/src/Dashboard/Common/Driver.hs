@@ -228,7 +228,7 @@ data DriverVehicleOwnership = Owned | Rented
 
 $(mkHttpInstancesForEnum ''DriverVehicleOwnership)
 
-data DriverCompanyOwnership = SelfEmployed | UnderCompany
+data DriverCompanyOwnership = NoCompany | DriverOwned | FleetOwned
   deriving stock (Eq, Ord, Show, Read, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, ToParamSchema)
 

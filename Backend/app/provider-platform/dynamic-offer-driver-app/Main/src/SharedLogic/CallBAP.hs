@@ -620,8 +620,8 @@ rideAssignedCommonPrefetched prefetch booking ride driver veh = do
     if ride.onlinePayment && isValueAddNP
       then do
         mDriverBankAccount <-
-          QFDA.findByDriverId ride.driverId True >>= \case
-            Just fleetDriverAssociation -> QDBA.findByPrimaryKey (Id @DP.Person fleetDriverAssociation.fleetOwnerId)
+          QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId >>= \case
+            Just fleetOwnerId -> QDBA.findByPrimaryKey fleetOwnerId
             Nothing -> QDBA.findByPrimaryKey ride.driverId
         return $ (.accountId) <$> mDriverBankAccount
       else pure Nothing

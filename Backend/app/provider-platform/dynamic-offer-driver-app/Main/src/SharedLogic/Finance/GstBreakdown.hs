@@ -24,11 +24,12 @@ import qualified Lib.Finance.Utils.GstBreakdown as Finance
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Tools.Fields as Fields
 
 -- | Ride-earning GST: compare driver/fleet residence proof vs booking pickup location.
---   If 'ride.fleetOwnerId' is set, use the fleet owner's addressState; otherwise the driver's.
+--   If the ride's finance owner is its fleet owner, use the fleet owner's addressState; otherwise the driver's.
 computeGstBreakdownForRideOwner ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   DTC.GstBreakup ->
@@ -39,7 +40,8 @@ computeGstBreakdownForRideOwner ::
   HighPrecMoney ->
   m (Maybe Finance.GstAmountBreakdown)
 computeGstBreakdownForRideOwner gstBreakup fromLocation ride mbFleetInfoCached mbDriverInfoCached totalGst = do
-  let (mbFleetOwnerId, driverId) = (ride.fleetOwnerId, ride.driverId)
+  mbFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  let driverId = ride.driverId
   mbResidenceState <- case mbFleetOwnerId of
     Just fleetOwnerId -> resolveFleetOwnerAddressState fleetOwnerId mbFleetInfoCached
     Nothing -> resolveDriverAddressState driverId mbDriverInfoCached

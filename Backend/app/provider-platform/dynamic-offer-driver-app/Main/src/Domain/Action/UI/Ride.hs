@@ -427,7 +427,7 @@ otpRideCreate driver otpCode booking clientId = do
   -- and then refused here. The live association is the right one to read: the ride does not
   -- exist yet, and initializeRide below is handed this very value.
   let isPrepaidEnabled = fromMaybe False transporter.prepaidSubscriptionAndWalletEnabled
-  unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled (mFleetOwnerId <&> (.fleetOwnerId)) driverInfo.rideBillingModel) $
+  unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled (mFleetOwnerId >>= QFDA.financeFleetOwnerId) driverInfo.rideBillingModel) $
     unless (driverInfo.subscribed || isKaaliPeeliBooking booking) $ throwError DriverUnsubscribed
   unless (driverInfo.enabled || fromMaybe False transporterConfig.allowDisableDriverToTakeSpecialZoneRide) $ throwError DriverAccountDisabled
   when driverInfo.blocked $ throwError (DriverAccountBlocked (mkBlockErrorPayload driverInfo.blockExpiryTime driverInfo.blockReasonFlag driverInfo.blockedReason))

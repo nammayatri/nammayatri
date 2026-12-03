@@ -115,11 +115,11 @@ triggerDummyRideRequest driver merchantOperatingCityId isDashboardTrigger = do
   -- prepaid driver whose ride_billing_model is still null would otherwise be reported
   -- as "not subscribed", which is exactly the misleading answer noted above.
   merchant <- CQM.findById driver.merchantId >>= fromMaybeM (MerchantNotFound driver.merchantId.getId)
-  mbFleetAssociation <- QFDA.findByDriverId driver.id True
+  mbFinanceFleetOwnerId <- (>>= QFDA.financeFleetOwnerId) <$> QFDA.findByDriverId driver.id True
   let isPrepaid =
         isPrepaidDriverWithCatalogueFallback
           (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled)
-          (mbFleetAssociation <&> (.fleetOwnerId))
+          mbFinanceFleetOwnerId
           driverInfo.rideBillingModel
           driverInfo.servicesEnabledForSubscription
       isDriverOnline = case driverInfo.mode of

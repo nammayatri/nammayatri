@@ -101,6 +101,7 @@ import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverQuote as QDQ
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
@@ -263,7 +264,8 @@ startRideHandler ServiceHandle {..} rideId req = do
   rateLimitStartRide driverId ride.id -- do we need it for dashboard?
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   let isPrepaidEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
-  unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled ((.getId) <$> ride.fleetOwnerId) driverInfo.rideBillingModel) $
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId ride.driverId ((.getId) <$> ride.fleetOwnerId)
+  unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled mbFinanceFleetOwnerId driverInfo.rideBillingModel) $
     unless (driverInfo.subscribed || openMarketAllow || isKaaliPeeliBooking booking) $ throwError DriverUnsubscribed
   case req of
     DriverReq driverReq -> do

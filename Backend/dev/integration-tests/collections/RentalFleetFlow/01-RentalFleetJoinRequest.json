@@ -586,7 +586,7 @@
               "var p = pm.response.json();",
               "pm.test('onboardingAs is FLEET_DRIVER', function () { pm.expect(p.onboardingAs).to.eql('FLEET_DRIVER'); });",
               "pm.test('fleetType is RENTAL_FLEET', function () { pm.expect(p.fleetType).to.eql('RENTAL_FLEET'); });",
-              "pm.test('companyOwnership is SelfEmployed', function () { pm.expect(p.companyOwnership).to.eql('SelfEmployed'); });",
+              "pm.test('No company until the fleet accepts', function () { pm.expect(p.companyOwnership).to.eql('NoCompany'); });",
               "pm.test('Request is pending (no active fleet)', function () { pm.expect(p.activeFleet == null).to.be.true; pm.expect(p.fleetRequest).to.exist; });",
               "pm.test('Request was made by the driver', function () { pm.expect(p.fleetRequest.requestedBy).to.eql('Driver'); });"
             ]
@@ -671,7 +671,7 @@
               "var mine = rows.find(function (r) { return r.driverId === pm.collectionVariables.get('_test_driver_id'); });",
               "pm.test('Driver is in the consent-pending list', function () { pm.expect(mine).to.exist; });",
               "pm.test('Link is pending and driver-initiated', function () { pm.expect(mine.recentFleetInfo.isActive).to.eql(false); pm.expect(mine.recentFleetInfo.requestedBy).to.eql('Driver'); });",
-              "pm.test('Company ownership shown on the list', function () { pm.expect(mine.companyOwnership).to.eql('SelfEmployed'); });"
+              "pm.test('Company ownership shown on the list', function () { pm.expect(mine.companyOwnership).to.eql('NoCompany'); });"
             ]
           }
         }
@@ -776,7 +776,7 @@
               "pm.test('Driver profile returns 200', function () { pm.response.to.have.status(200); });",
               "var p = pm.response.json();",
               "pm.test('onboardingAs back to INDIVIDUAL', function () { pm.expect(p.onboardingAs).to.eql('INDIVIDUAL'); });",
-              "pm.test('Self-employed again', function () { pm.expect(p.companyOwnership).to.eql('SelfEmployed'); });",
+              "pm.test('No company again', function () { pm.expect(p.companyOwnership).to.eql('NoCompany'); });",
               "pm.test('No fleet type', function () { pm.expect(p.fleetType == null).to.be.true; });",
               "pm.test('No pending request', function () { pm.expect(p.fleetRequest == null).to.be.true; });"
             ]
@@ -1092,7 +1092,7 @@
               "var p = pm.response.json();",
               "pm.test('Active fleet is the rental fleet', function () { pm.expect(p.activeFleet).to.exist; pm.expect(p.activeFleet.id).to.eql(pm.collectionVariables.get('_test_fleet_owner_id')); });",
               "pm.test('Accepted link is active and driver-requested', function () { pm.expect(p.activeFleet.isActive).to.eql(true); pm.expect(p.activeFleet.requestedBy).to.eql('Driver'); });",
-              "pm.test('Rental fleet driver, still self-employed', function () { pm.expect(p.fleetType).to.eql('RENTAL_FLEET'); pm.expect(p.companyOwnership).to.eql('SelfEmployed'); });"
+              "pm.test('Rental fleet driver, still self-employed', function () { pm.expect(p.fleetType).to.eql('RENTAL_FLEET'); pm.expect(p.companyOwnership).to.eql('DriverOwned'); });"
             ]
           }
         }

@@ -31,18 +31,18 @@ sequenceDiagram
     participant B as Backend (driver app)
     participant F as Rental fleet dashboard
 
-    Note over D,B: Driver signs up and onboards as self-employed<br/>onboardingAs = INDIVIDUAL, companyOwnership = SelfEmployed
+    Note over D,B: Driver signs up and onboards as self-employed<br/>onboardingAs = INDIVIDUAL, companyOwnership = NoCompany
     D->>B: Stage hub: "Rent a cab" card (city config offers RENTAL_FLEET)<br/>GET /ui/fleetOwner/list?fleetType="RENTAL_FLEET" (existing param)
     B-->>D: rental fleets
     D->>B: POST /ui/driver/linkToFleet {fleetOwnerId, onboardingVehicleCategory} (existing API; backend fills requestReason)
-    Note over B: 1. onboardingAs INDIVIDUAL -> FLEET_DRIVER<br/>2. pending link: isActive=false, requested_by = Driver (NEW),<br/>   company_ownership = SelfEmployed (NEW, from the fleet's type)
+    Note over B: 1. onboardingAs INDIVIDUAL -> FLEET_DRIVER<br/>2. pending link: isActive=false, requested_by = Driver (NEW),<br/>   company_ownership = DriverOwned (NEW, from the fleet's type)
     B-->>D: profile: onboardingAs = FLEET_DRIVER, fleetType = RENTAL_FLEET (read from the link),<br/>fleetRequest {requestedBy = Driver}
     Note over D: Hub: "waiting for fleet approval"<br/>doc list = rental set (individual docs, no vehicle docs)<br/>native app: no fleet-invitation popup for the driver's own request
     F->>B: GET /driver/list?fleetOwnerId=..&consentPending=true<br/>or GET /fleet/driverAssociation?isActive=false&hasRequestReason=true
     B-->>F: row: recentFleetInfo.requestedBy = Driver -> fleet must Accept / Reject
     F->>B: POST /fleet/approveDriver {driverId, approve, reason?} (existing API)
     alt Fleet accepts
-        Note over B: link active; companyOwnership stays SelfEmployed
+        Note over B: link active; companyOwnership stays DriverOwned
         B-->>D: activeFleet {isActive = true, requestedBy = Driver}
     else Fleet rejects
         Note over B: link ended at once (associatedTill = now), responseReason = reason<br/>onboardingAs back to INDIVIDUAL (or stays FLEET_DRIVER where the city lets fleet drivers look for a fleet)
@@ -130,7 +130,7 @@ Dedicated `RENTAL_FLEET` DVC rows (plan B.1 "new configs") are **not** built: th
 |---|---|---|---|
 | 1 | `GET /onboarding/document/configs` (fleet) | query `role` | accepts `RENTAL_FLEET`; returns FVC rows tagged `fleet_type = RENTAL_FLEET` (falls back to existing rows until seeded) |
 | 2 | `GET /onboarding/configs` (driver) | response | rental fleet drivers get the scoped doc set (no new param) |
-| 3 | `GET /ui/driver/profile` | top level | `fleetType` (from the active, else pending link); `companyOwnership: SelfEmployed \| UnderCompany` (always present; from the active link, `SelfEmployed` without one) |
+| 3 | `GET /ui/driver/profile` | top level | `fleetType` (from the active, else pending link); `companyOwnership: NoCompany \| DriverOwned \| FleetOwned` (always present; from the active link, `NoCompany` without one) |
 | 4 | `GET /ui/driver/profile` | `linkedVehicle` | `vehicleOwnership: Owned \| Rented` (from the vehicle's fleet RC link) |
 | 5 | `GET /ui/driver/profile` | `activeFleet` / `fleetRequest` (`FleetInfo`) | `requestedBy: Driver \| Fleet` |
 | 6 | Driver onboarding status | `recentFleetInfo` (`FleetInfo`) | `requestedBy` |
@@ -146,7 +146,7 @@ Dedicated `RENTAL_FLEET` DVC rows (plan B.1 "new configs") are **not** built: th
 Enum values:
 
 - `requestedBy`: `Driver` (driver asked; the fleet must accept) | `Fleet` (fleet invited or linked directly; the driver must consent).
-- `companyOwnership`: `SelfEmployed` (self-employed driver, or a rental fleet's driver) | `UnderCompany` (normal / business fleet driver).
+- `companyOwnership`: `NoCompany` (no fleet link) | `DriverOwned` (a rental fleet's driver; the driver owns the finances) | `FleetOwned` (normal / business fleet driver; the fleet owns the finances).
 - `vehicleOwnership`: `Owned` | `Rented` (the vehicle belongs to a rental fleet).
 
 Filters (no new params besides #14):
@@ -172,7 +172,7 @@ Ownership resolution:
 
 | | Stored on | Set when | Value | Missing / legacy |
 |---|---|---|---|---|
-| Company ownership | `fleet_driver_association` | link created (any path) | `RENTAL_FLEET` -> `SelfEmployed`; other fleets -> `UnderCompany` | no active link -> `SelfEmployed`; active link with NULL -> `UnderCompany` |
+| Company ownership | `fleet_driver_association` | link created (any path) | `RENTAL_FLEET` -> `DriverOwned`; other fleets -> `FleetOwned` | no active link -> `NoCompany`; active link with NULL -> `FleetOwned` |
 | Vehicle ownership | `fleet_rc_association` | fleet RC link created (`createFleetRCAssociationIfPossible`, the only path) | `RENTAL_FLEET` -> `Rented`; others -> `Owned` | no fleet RC link or NULL -> `Owned` |
 | Fleet type of a driver | not stored | read live | fleet type of the active, else newest pending, link | not a fleet driver / no link -> none |
 
@@ -181,9 +181,9 @@ No backfill is needed: NULLs resolve to the non-rental values above. Both stored
 ## 7. Open items
 
 1. **Dedicated rental DVC rows (plan B.1):** needs `fleet_type` in DVC's primary key (placeholder default vs nullable + partial unique indexes). Team decision pending; runtime scoping until then.
-2. **Ops / config:** seed the FINOMAD `BusinessAgreement` FVC row per city (`fleet_type = RENTAL_FLEET`); onboard Rentacab; attach its drivers via bulk add. A raw SQL attach must set `onboarding_as` and the link's `company_ownership = SelfEmployed` (NULL reads as `UnderCompany`).
+2. **Ops / config:** seed the FINOMAD `BusinessAgreement` FVC row per city (`fleet_type = RENTAL_FLEET`); onboard Rentacab; attach its drivers via bulk add. A raw SQL attach must set `onboarding_as` and the link's `company_ownership = DriverOwned` (NULL reads as `FleetOwned`).
 3. **Rental fleet dashboard = City Operations only:** trim the `RENTAL_FLEET` dashboard role. Mahila Shakti's users share it.
-4. **Mahila Shakti** (existing `RENTAL_FLEET` in NY prod): fleet type is now read live, so its fleet drivers are rental fleet drivers (scoped docs) as soon as this deploys. Their existing links have NULL `company_ownership` (reads `UnderCompany`). Reclassify, or accept.
+4. **Mahila Shakti** (existing `RENTAL_FLEET` in NY prod): fleet type is now read live, so its fleet drivers are rental fleet drivers (scoped docs) as soon as this deploys. Their existing links have NULL `company_ownership` (reads `FleetOwned`). Reclassify, or accept.
 5. **Rejection visibility:** with no consent status, the driver's status page and the dashboards can't show "rejected" after the fact; the reason reaches the driver only by push. Confirm this is intended.
 6. **Frontend (parked):** control-center and RN must move to `requestedBy`, the new enum values and the `fleetType` filter once the frontend work resumes (§8).
 7. **Finance (out of scope):** company ownership deciding where ride money goes.
@@ -209,7 +209,7 @@ No backfill is needed: NULLs resolve to the non-rental values above. Both stored
 |---|---|
 | `driver_information.fleet_type / vehicle_ownership / company_ownership`, kept in step by `syncDriverFleetOwnership` | dropped; fleet type read live, company ownership on the link, vehicle ownership on the fleet RC link |
 | link `initiated_by` (`DRIVER_INITIATED` / `FLEET_INITIATED`) + `consent_status` | link `requested_by` (`Driver` / `Fleet`) + `company_ownership`; no consent status |
-| `OWN` / `RENT`, `DRIVER_OWNED` / `FLEET_OWNED` | `Owned` / `Rented`, `SelfEmployed` / `UnderCompany` |
+| `OWN` / `RENT`, `DRIVER_OWNED` / `FLEET_OWNED` | `Owned` / `Rented`, `DriverOwned` / `FleetOwned` |
 | `GET /ui/fleetOwner/list?vehicleOwnership=` + item field | removed; filter with `fleetType` |
 | fleet `driverAssociation` items `consentStatus`, `consentBy` | removed |
 | management driver list `vehicleOwnership` | removed (on the vehicle / RC now) |
