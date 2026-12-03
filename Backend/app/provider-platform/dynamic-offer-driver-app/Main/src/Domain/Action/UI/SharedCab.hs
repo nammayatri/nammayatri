@@ -16,6 +16,7 @@ module Domain.Action.UI.SharedCab
     validateRoutePreference,
     validateStandPreference,
     preferenceTagCodes,
+    preferenceCodes,
   )
 where
 

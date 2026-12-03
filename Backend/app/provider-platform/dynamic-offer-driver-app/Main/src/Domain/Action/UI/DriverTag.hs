@@ -39,9 +39,14 @@ postDriverTagUpdate (mbPersonId, _, merchantOpCityId) req = do
     APIT.REMOVE_TAG ->
       pure $ case mbTagValue of
         Nothing -> Yudhishthira.removeTagName person.driverTag (LYT.TagNameValue tagName)
-        Just tagValue -> Yudhishthira.removeTagNameValue person.driverTag (LYT.TagNameValue $ tagName <> "#" <> tagValue)
+        Just tagValue -> Yudhishthira.removeTagNameValue person.driverTag (LYT.TagNameValue $ tagName <> "#" <> storedTagValue tagName tagValue)
   QPerson.updateDriverTag (Just updatedTags) personId
   pure APIT.DriverTagRes {driverTags = updatedTags}
+
+storedTagValue :: Text -> Text -> Text
+storedTagValue tagName tagValue
+  | tagName == SharedCab.sharedCabRoutePreferenceTag || tagName == SharedCab.sharedCabStandPreferenceTag = T.intercalate "&" (SharedCab.preferenceCodes tagValue)
+  | otherwise = tagValue
 
 addedTag ::
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
