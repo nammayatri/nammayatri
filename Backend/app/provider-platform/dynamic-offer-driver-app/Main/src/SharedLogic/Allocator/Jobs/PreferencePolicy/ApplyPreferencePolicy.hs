@@ -1,4 +1,5 @@
--- | Applies a fleet's Locked preference values to its active drivers after a policy save, one page per run.
+-- | Applies a fleet's or a campaign's Locked preference values to its drivers, one page per run: after a policy save,
+-- and for a campaign again each time its perk opens.
 module SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy (applyPreferencePolicyJob) where
 
 import Data.Either (lefts)
@@ -11,10 +12,12 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMappingExtra as QUCM
 import Lib.Scheduler
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as JC
-import SharedLogic.Allocator (AllocatorJobType (..), ApplyPreferencePolicyJobData (..))
+import SharedLogic.Allocator (AllocatorJobType (..), ApplyPreferencePolicyJobData (..), PolicySource (..))
 import qualified SharedLogic.DriverPreferencePolicy as DPP
+import qualified SharedLogic.IncentiveJourney.CampaignControlsCache as CampaignControlsCache
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.Queries.FleetConfig as QFC
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
@@ -38,7 +41,7 @@ applyPreferencePolicyJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $
   withTryCatch "ApplyPreferencePolicy" (runPage jobData) >>= \case
     Right () -> pure ()
     Left err -> do
-      logError $ "ApplyPreferencePolicy fleet " <> jobData.fleetOwnerId <> " attempt " <> show jobData.attempt <> " failed: " <> show err
+      logError $ "ApplyPreferencePolicy " <> show jobData.source <> " attempt " <> show jobData.attempt <> " failed: " <> show err
       when (jobData.attempt < maxAttempts) $
         JC.createJobIn @_ @'ApplyPreferencePolicy (Just jobData.merchantId) (Just jobData.merchantOperatingCityId) 5 jobData {attempt = jobData.attempt + 1}
   pure Complete
@@ -48,23 +51,37 @@ runPage ::
   ApplyPreferencePolicyJobData ->
   m ()
 runPage jobData = do
-  rules <- maybe [] (filter ((== DDPP.Locked) . (.mode)) . (.rules)) . (>>= (.preferencePolicy)) <$> QFC.findByPrimaryKey (Id jobData.fleetOwnerId)
+  mbPolicy <- case jobData.source of
+    Fleet fleetOwnerId -> (>>= (.preferencePolicy)) <$> QFC.findByPrimaryKey (Id fleetOwnerId)
+    Campaign cjmId -> do
+      -- On every pod, so the drivers' campaign context below sees a save made elsewhere.
+      CampaignControlsCache.refreshCampaignControls (Id cjmId)
+      (>>= DDPP.decodeStoredPolicy) . (>>= (.preferencePolicy)) <$> CampaignControlsCache.getCampaignControls (Id cjmId)
+  let rules = maybe [] (filter ((== DDPP.Locked) . (.mode)) . (.rules)) mbPolicy
   stale <- superseded
   unless (stale || not (any (isJust . (.value)) rules)) $ do
-    driverIds <- QFDA.findActiveDriverIdsByFleetOwnerIdAfter jobData.fleetOwnerId jobData.afterDriverId pageSize
-    results <- forM driverIds $ \driverId -> withTryCatch "ApplyPreferencePolicy:driver" (applyToDriver rules driverId)
+    driverIds <- case jobData.source of
+      Fleet fleetOwnerId -> QFDA.findActiveDriverIdsByFleetOwnerIdAfter fleetOwnerId jobData.afterDriverId pageSize
+      Campaign cjmId -> do
+        now <- getCurrentTime
+        map cast <$> QUCM.findActiveUserIdsByCohortMappingIdAfter (Id cjmId) now (cast <$> jobData.afterDriverId) pageSize
+    results <- forM driverIds $ \driverId -> withTryCatch "ApplyPreferencePolicy:driver" (applyToDriver mbPolicy rules driverId)
     let failed = length (lefts results)
-    logInfo $ "ApplyPreferencePolicy fleet " <> jobData.fleetOwnerId <> ": " <> show (length driverIds) <> " drivers, " <> show (length (filter (either (const False) identity) results)) <> " changed, " <> show failed <> " failed"
+    logInfo $ "ApplyPreferencePolicy " <> show jobData.source <> ": " <> show (length driverIds) <> " drivers, " <> show (length (filter (either (const False) identity) results)) <> " changed, " <> show failed <> " failed"
     -- Retried as a whole page (the apply is idempotent); after the last attempt the run moves on.
     when (failed > 0 && jobData.attempt < maxAttempts) $ throwError (InternalError $ show failed <> " driver(s) failed")
-    whenJust (lastMay driverIds) $ \lastDriverId ->
-      when (length driverIds == pageSize) $
-        JC.createJobIn @_ @'ApplyPreferencePolicy (Just jobData.merchantId) (Just jobData.merchantOperatingCityId) 2 jobData {afterDriverId = Just lastDriverId, attempt = 1}
+    case (lastMay driverIds, jobData.source) of
+      (Just lastDriverId, _) | length driverIds == pageSize -> queue 2 jobData {afterDriverId = Just lastDriverId, attempt = 1}
+      (_, Campaign cjmId) -> DPP.nextCampaignRun False (Id cjmId) >>= mapM_ (\(_, delay) -> queue delay jobData {afterDriverId = Nothing, attempt = 1})
+      _ -> pure ()
   where
-    superseded = maybe False (> jobData.generation) <$> Redis.get (DPP.fleetPolicyGenerationKey jobData.fleetOwnerId)
-    applyToDriver rules driverId = do
+    queue delay = JC.createJobIn @_ @'ApplyPreferencePolicy (Just jobData.merchantId) (Just jobData.merchantOperatingCityId) delay
+    superseded = maybe False (> jobData.generation) <$> Redis.get (DPP.policyGenerationKey jobData.source)
+    applyToDriver mbPolicy rules driverId = do
       driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
       context <- DPP.readDriverFleetContext driverId driver.merchantOperatingCityId
-      if fmap (.fleetOwnerId) context.association /= Just jobData.fleetOwnerId
-        then pure False
-        else DPP.applyRules (not <$> superseded) driver (DPP.rulesInCharge context rules)
+      DPP.applyRules (not <$> superseded) driver $ case jobData.source of
+        Fleet fleetOwnerId | fmap (.fleetOwnerId) context.association == Just fleetOwnerId -> DPP.rulesInCharge context rules
+        -- Only while this campaign's perk governs the driver.
+        Campaign _ | context.campaignMember && context.campaignPolicy == mbPolicy -> rules
+        _ -> []

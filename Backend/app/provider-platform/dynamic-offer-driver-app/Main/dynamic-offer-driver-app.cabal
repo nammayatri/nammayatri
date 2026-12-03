@@ -2707,6 +2707,7 @@ test-suite driver-app-test
       ClientFeaturesTests
       DriverPreferencePolicyTests
       Fixtures
+      MgCampaignTests
       MgMetricsTimeWindowTests
       NavigationGuidePointsTests
       NavigationTilesTests

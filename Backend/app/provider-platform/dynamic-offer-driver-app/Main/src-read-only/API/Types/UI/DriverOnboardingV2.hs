@@ -219,6 +219,7 @@ data DriverVehicleServiceTiers = DriverVehicleServiceTiers
     canSwitchToIntraCity :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     canSwitchToRental :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableForAirport :: Domain.Types.DriverInformation.AirportRestrictionType,
+    lockMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     preferenceControls :: Kernel.Prelude.Maybe [Domain.Types.DriverPreferencePolicy.PreferenceControl],
     tiers :: [DriverVehicleServiceTier]
   }

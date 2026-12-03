@@ -1112,10 +1112,14 @@ instance JobInfoProcessor 'CancelUnassignedScheduledBooking
 
 type instance JobContent 'CancelUnassignedScheduledBooking = CancelUnassignedScheduledBookingJobData
 
--- | One page of a fleet's preference-policy apply; each page queues the next. 'generation': the fleet's policy
--- generation this run was queued for, a newer save stops it.
+-- | Whose policy: a fleet owner id, or a campaign (cohort journey mapping) id.
+data PolicySource = Fleet Text | Campaign Text
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+-- | One page of a preference-policy apply; each page queues the next. 'generation': the source's policy generation
+-- this run was queued for, a newer save stops it.
 data ApplyPreferencePolicyJobData = ApplyPreferencePolicyJobData
-  { fleetOwnerId :: Text,
+  { source :: PolicySource,
     merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
     afterDriverId :: Maybe (Id DP.Person),

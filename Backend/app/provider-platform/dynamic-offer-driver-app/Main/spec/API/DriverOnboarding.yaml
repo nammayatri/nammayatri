@@ -165,6 +165,7 @@ types:
     airConditioned: Maybe AirConditionedTier
     autoAcceptLockedByFleet: Maybe Bool
     preferenceControls: Maybe [PreferenceControl]
+    lockMessage: Maybe TranslatedText
   AirConditionedTier:
       isWorking: Bool
       usageRestrictionType: AirConditionedRestrictionType

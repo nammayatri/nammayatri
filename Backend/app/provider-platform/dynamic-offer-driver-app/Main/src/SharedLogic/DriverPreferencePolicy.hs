@@ -1,7 +1,8 @@
--- | Fleet driver preference policy: who governs a driver, the check on driver changes, the GET controls, and the
--- system writes (join, fleet auto-assign, policy-save job).
+-- | Driver preference policy (a fleet's, or a campaign's perk): who governs a driver, the check on driver changes, the
+-- GET controls, and the system writes (join, fleet auto-assign, campaign sync, policy job).
 module SharedLogic.DriverPreferencePolicy where
 
+import Control.Applicative ((<|>))
 import qualified Dashboard.Common as DC
 import Data.IORef (newIORef, readIORef, writeIORef)
 import qualified Data.List as DL
@@ -15,11 +16,13 @@ import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
 import qualified Domain.Types.Person as Fields
+import Domain.Types.TranslationKey (TranslatedText)
+import Domain.Types.TranslationKeys (PreferenceLockSource (..), TranslationKey (PreferenceLock_Message))
 import qualified Domain.Types.TransporterConfig as Fields
 import qualified Domain.Types.Vehicle as DV
 import qualified Domain.Types.VehicleRegistrationCertificate as Fields
 import qualified Domain.Types.VehicleServiceTier as DVST
-import Kernel.External.Types (SchedulerFlow)
+import Kernel.External.Types (Language (ENGLISH), SchedulerFlow)
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
@@ -28,16 +31,24 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance (CounterpartyType (..))
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
+import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
+import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
+import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
+import qualified Lib.IncentiveJourney.Streak as Streak
+import qualified Lib.IncentiveJourney.Window as Window
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as JC
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
-import SharedLogic.Allocator (AllocatorJobType (..), ApplyPreferencePolicyJobData (..))
+import SharedLogic.Allocator (AllocatorJobType (..), ApplyPreferencePolicyJobData (..), PolicySource (..))
+import qualified SharedLogic.DriverOnboarding as SDO
 import SharedLogic.Finance.WalletAccount (getWalletBalanceByOwner)
+import qualified SharedLogic.IncentiveJourney.CampaignControlsCache as CampaignControlsCache
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
 import qualified SharedLogic.VehicleServiceTier as SVST
 import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.SchedulerJob ()
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDI
@@ -60,11 +71,13 @@ data DriverFleetContext = DriverFleetContext
   { association :: Maybe DFDA.FleetDriverAssociation,
     fleetPolicy :: Maybe DDPP.PreferencePolicy,
     campaignMember :: Bool,
+    -- | The campaign's PreferencePolicy perk while it is active.
+    campaignPolicy :: Maybe DDPP.PreferencePolicy,
     autoAssignConfig :: Maybe DFC.AutoAssignConfig
   }
 
 noDriverFleetContext :: DriverFleetContext
-noDriverFleetContext = DriverFleetContext {association = Nothing, fleetPolicy = Nothing, campaignMember = False, autoAssignConfig = Nothing}
+noDriverFleetContext = DriverFleetContext {association = Nothing, fleetPolicy = Nothing, campaignMember = False, campaignPolicy = Nothing, autoAssignConfig = Nothing}
 
 -- | Fleet drivers have never been able to change cash ride; a fleet lifts that with its own CashRide rule.
 withImplicitRules :: Maybe DDPP.PreferencePolicy -> DDPP.PreferencePolicy
@@ -90,6 +103,7 @@ readDriverFleetContext driverId merchantOpCityId = do
         campaignMember = case perkSource of
           MgCampaign.CampaignMember {} -> True
           MgCampaign.UseNoCampaign -> False,
+        campaignPolicy = MgCampaign.mgPreferencePolicyValue perkSource >>= DDPP.decodeStoredPolicy,
         autoAssignConfig = case perkSource of
           MgCampaign.CampaignMember {snapshot} -> MgCampaign.mgAutoAssignConfigFromSnapshot snapshot
           MgCampaign.UseNoCampaign -> mbFleetConfig >>= (.autoAssign)
@@ -150,10 +164,10 @@ specFor preference = case preference of
 sentToggle :: DDPP.DriverPreference -> PreferenceChange -> Maybe Bool
 sentToggle preference change = join (lookup preference change.toggles)
 
--- | A campaign member's fleet governs only its fleet-owned preferences (cash ride, which dispatch reads from the
--- fleet association).
+-- | A campaign member's campaign wins over the fleet, except for fleet-owned preferences (cash ride, which dispatch
+-- reads from the fleet association).
 policyFor :: DDPP.DriverPreference -> DriverFleetContext -> Maybe DDPP.PreferencePolicy
-policyFor preference context = if context.campaignMember && not (specFor preference).fleetOwned then Nothing else context.fleetPolicy
+policyFor preference context = if context.campaignMember && not (specFor preference).fleetOwned then context.campaignPolicy else context.fleetPolicy
 
 lockFor :: DDPP.DriverPreference -> DriverFleetContext -> Maybe DDPP.PreferenceRule
 lockFor preference context = find (\rule -> rule.preference == preference && rule.mode == DDPP.Locked) (maybe [] (.rules) (policyFor preference context))
@@ -161,8 +175,9 @@ lockFor preference context = find (\rule -> rule.preference == preference && rul
 isHidden :: DDPP.DriverPreference -> DriverFleetContext -> Bool
 isHidden preference context = maybe False (elem preference . (.hidden)) (policyFor preference context)
 
+-- | The fleet's rules that govern the driver.
 rulesInCharge :: DriverFleetContext -> [DDPP.PreferenceRule] -> [DDPP.PreferenceRule]
-rulesInCharge context = filter (\rule -> isJust (policyFor rule.preference context))
+rulesInCharge context = filter (\rule -> not context.campaignMember || (specFor rule.preference).fleetOwned)
 
 toggleValue :: DDPP.DriverPreference -> [DDPP.PreferenceRule] -> Maybe Bool
 toggleValue preference rules = case find ((== preference) . (.preference)) rules >>= (.value) of
@@ -189,8 +204,13 @@ policyError policy =
       DDPP.ToggleValue _ -> ToggleKind
       DDPP.AutoAssignTiers -> AutoAssignTiersKind
 
-fleetPolicyGenerationKey :: Text -> Text
-fleetPolicyGenerationKey fleetOwnerId = "PreferencePolicy:Generation:FleetOwnerId-" <> fleetOwnerId
+policyGenerationKey :: PolicySource -> Text
+policyGenerationKey = \case
+  Fleet fleetOwnerId -> "PreferencePolicy:Generation:FleetOwnerId-" <> fleetOwnerId
+  Campaign cjmId -> "PreferencePolicy:Generation:CohortJourneyMappingId-" <> cjmId
+
+hasLockedValue :: DDPP.PreferencePolicy -> Bool
+hasLockedValue policy = any (\rule -> rule.mode == DDPP.Locked && isJust rule.value) policy.rules
 
 -- | A changed policy bumps the fleet's generation, which stops its older job runs, and queues a run when it has a Locked
 -- value. Compared with the implicit rules, because the GET returns them and clients send them back.
@@ -204,10 +224,53 @@ onFleetPolicySaved ::
   m ()
 onFleetPolicySaved merchantId merchantOpCityId fleetOwnerId mbStored policy =
   when (withImplicitRules mbStored /= withImplicitRules (Just policy)) $ do
-    generation <- Redis.incr (fleetPolicyGenerationKey fleetOwnerId.getId)
-    when (any (\rule -> rule.mode == DDPP.Locked && isJust rule.value) policy.rules) $
+    generation <- Redis.incr (policyGenerationKey (Fleet fleetOwnerId.getId))
+    when (hasLockedValue policy) $
       JC.createJobIn @_ @'ApplyPreferencePolicy (Just merchantId) (Just merchantOpCityId) 0 $
-        ApplyPreferencePolicyJobData {fleetOwnerId = fleetOwnerId.getId, merchantId, merchantOperatingCityId = merchantOpCityId, afterDriverId = Nothing, attempt = 1, generation}
+        ApplyPreferencePolicyJobData {source = Fleet fleetOwnerId.getId, merchantId, merchantOperatingCityId = merchantOpCityId, afterDriverId = Nothing, attempt = 1, generation}
+
+-- | A campaign perk only locks (it has no join), and cash ride stays the fleet's.
+campaignPolicyError :: DDPP.PreferencePolicy -> Maybe Text
+campaignPolicyError policy =
+  listToMaybe $
+    ["A campaign PreferencePolicy must lock or hide something" | null policy.rules && null policy.hidden]
+      <> [show rule.preference <> ": a campaign rule must be Locked" | rule <- policy.rules, rule.mode /= DDPP.Locked]
+      <> [show rule.preference <> " is managed by the driver's fleet" | rule <- policy.rules, (specFor rule.preference).fleetOwned]
+      <> maybeToList (policyError policy)
+
+-- | Campaign create / update / roll: stops the campaign's older runs and queues the next one.
+onCampaignSaved ::
+  (ContextFlow m r, Redis.HedisFlow m r, SchedulerFlow r, HasField "blackListedJobs" r [Text]) =>
+  Id DCJM.CohortJourneyMapping ->
+  m ()
+onCampaignSaved cjmId = do
+  CampaignControlsCache.refreshCampaignControls cjmId
+  generation <- Redis.incr (policyGenerationKey (Campaign cjmId.getId))
+  nextCampaignRun True cjmId >>= mapM_ \(cjm, delay) -> do
+    let merchantId = cast cjm.merchantId
+        merchantOperatingCityId = cast cjm.merchantOperatingCityId
+    JC.createJobIn @_ @'ApplyPreferencePolicy (Just merchantId) (Just merchantOperatingCityId) delay $
+      ApplyPreferencePolicyJobData {source = Campaign cjmId.getId, merchantId, merchantOperatingCityId, afterDriverId = Nothing, attempt = 1, generation}
+
+-- | When the campaign's Locked values are applied to its members next: at once while its perk is active (@orNow@), else
+-- just after the perk next opens (the campaign start, or its next TimeBound window). Nothing: no value, or off or over.
+nextCampaignRun :: ContextFlow m r => Bool -> Id DCJM.CohortJourneyMapping -> m (Maybe (DCJM.CohortJourneyMapping, NominalDiffTime))
+nextCampaignRun orNow cjmId = do
+  mbCjm <- QCJMExtra.findCohortJourneyMappingById cjmId
+  mbControls <- CampaignControlsCache.getCampaignControls cjmId
+  case (mbCjm, mbControls) of
+    (Just cjm, Just controls) | cjm.enabled && maybe False hasLockedValue (controls.preferencePolicy >>= DDPP.decodeStoredPolicy) -> do
+      timeDiff <- maybe 0 (.timeDiffFromUtc) <$> getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = cjm.merchantOperatingCityId.getId}) Nothing
+      now <- getLocalCurrentTime timeDiff
+      let end = Streak.computeStreakEndDate cjm.startDate cjm.streakRange controls.journeyType
+          enableIn = controls.preferencePolicyEnableIn
+          activeNow = cjm.startDate <= now && now < end && Mg.isControlFeatureActive enableIn now controls.timeBounds
+          -- From 1 s before the start, so a window opening at the start counts.
+          nextWindow = guard (enableIn == Mg.TimeBound) >> controls.timeBounds >>= Window.nextPeakStart (max now (addUTCTime (-1) cjm.startDate))
+          opensAt = mfilter (< end) (nextWindow <|> (cjm.startDate <$ guard (now < cjm.startDate)))
+      -- 30 s after it opens: the window check is exclusive at the start.
+      pure $ (cjm,) <$> if orNow && activeNow then Just 0 else (\t -> diffUTCTime t now + 30) <$> opensAt
+    _ -> pure Nothing
 
 data TierChange = TierChange {tier :: ServiceTierType, isSelected :: Bool, autoAccept :: Maybe Bool}
 
@@ -253,11 +316,12 @@ throwIfLocked :: MonadFlow m => DriverFleetContext -> DriverSnapshot -> Preferen
 throwIfLocked context snapshot change =
   whenJust (checkPreferenceChange context snapshot change) $ \preference -> do
     logInfo $ "Rejected a driver change to fleet-locked preference " <> show preference
+    let byCampaign = context.campaignMember && not (specFor preference).fleetOwned
     case preference of
-      DDPP.ServiceTier -> throwError ServiceTierLockedByFleet
+      DDPP.ServiceTier -> throwError $ if byCampaign then ServiceTierLockedByCampaign else ServiceTierLockedByFleet
       DDPP.CashRide -> throwError $ InvalidRequest "Cash ride preference is managed by your fleet"
-      DDPP.AreaPreference -> throwError AreaPreferenceDisabledByFleet
-      _ -> throwError PreferenceLockedByFleet
+      DDPP.AreaPreference | not byCampaign -> throwError AreaPreferenceDisabledByFleet
+      _ -> throwError $ if byCampaign then PreferenceLockedByCampaign else PreferenceLockedByFleet
 
 -- | The cash ride flag dispatch reads: the fleet association's, off while the fleet owner's is off.
 fleetCashRide :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DriverFleetContext -> m Bool
@@ -329,6 +393,21 @@ preferenceControls context liveTags driverTiers =
       let lock = lockFor preference context
   ]
 
+-- | "Managed by your fleet / campaign" on the preference GETs, when something is locked.
+lockMessage ::
+  (CacheFlow m r, EsqDBFlow m r) =>
+  Id MerchantOperatingCity ->
+  Maybe Language ->
+  DriverFleetContext ->
+  Bool ->
+  m (Maybe TranslatedText)
+lockMessage merchantOpCityId language context anyLocked
+  | not anyLocked = pure Nothing
+  | context.campaignMember = message CampaignLock "Managed by your campaign"
+  | otherwise = message FleetLock "Managed by your fleet"
+  where
+    message source = fmap Just . CQTranslations.findTranslatedText (Just merchantOpCityId) (fromMaybe ENGLISH language) (PreferenceLock_Message source)
+
 -- | Runs the action under the selectedServiceTiers lock, and throws when the lock wait times out instead of skipping it.
 withDriverLock :: (MonadFlow m, Redis.HedisFlow m r) => Id Person -> m a -> m a
 withDriverLock driverId action = do
@@ -375,18 +454,30 @@ applyRules stillCurrent driver rules
         _ -> pure []
       pure snapshot {vehicle, driverTiers}
 
--- | Only an AC-off lock is written. A fleet never marks a vehicle as AC (it may not have AC): an AC-on lock only stops
--- the driver turning AC off (the driver check).
+-- | Writes AC like the driver's own toggle (last RC, tier recompute, vehicle). AC on is skipped for a driver the platform
+-- restricts for rider AC complaints: only ops can lift that.
 applyAirConditioned :: ApplyFlow m r => Person -> DriverSnapshot -> [DDPP.PreferenceRule] -> m Bool
-applyAirConditioned driver snapshot rules = case (toggleValue DDPP.AirConditioned rules, snapshot.vehicle) of
-  (Just False, Just vehicle) | vehicle.airConditioned /= Just False -> do
+applyAirConditioned driver snapshot rules = case (toggleValue DDPP.AirConditioned rules, snapshot.vehicle, snapshot.driverInfo) of
+  (Just acOn, Just vehicle, Just driverInfo) | (vehicle.airConditioned /= Just False) /= acOn -> do
     cityTiers <- CQVST.findAllByMerchantOpCityId driver.merchantOperatingCityId Nothing
-    QRC.findLastVehicleRCWrapper vehicle.registrationNo >>= mapM_ (QRC.updateAirConditioned (Just False) . (.id))
-    SVST.recomputeSelectedServiceTiers snapshot.driverInfo (Just vehicle {DV.airConditioned = Just False}) Nothing (Just cityTiers) driver.id driver.merchantOperatingCityId
-    -- Last, so a run that fails before it is redone in full on retry.
-    QVehicle.updateAirConditioned (Just False) Nothing driver.id
-    pure True
+    if acOn && acOnRestricted driverInfo vehicle cityTiers
+      then do
+        logInfo $ "AC on skipped for driver " <> driver.id.getId <> ": AC usage restricted"
+        pure False
+      else do
+        QRC.findLastVehicleRCWrapper vehicle.registrationNo >>= mapM_ (QRC.updateAirConditioned (Just acOn) . (.id))
+        SVST.recomputeSelectedServiceTiers (Just driverInfo) (Just vehicle {DV.airConditioned = Just acOn}) Nothing (Just cityTiers) driver.id driver.merchantOperatingCityId
+        -- Last, so a run that fails before it is redone in full on retry.
+        QVehicle.updateAirConditioned (Just acOn) Nothing driver.id
+        pure True
   _ -> pure False
+
+-- | The driver's own AC-on request would be refused (restriction, or the AC score over every threshold of the vehicle's tiers).
+acOnRestricted :: DI.DriverInformation -> DV.Vehicle -> [DVST.VehicleServiceTier] -> Bool
+acOnRestricted driverInfo vehicle cityTiers =
+  driverInfo.acUsageRestrictionType /= DI.NoRestriction || not (SDO.checkIfACAllowedForDriver driverInfo thresholds)
+  where
+    thresholds = [t | tier <- cityTiers, vehicle.variant `elem` tier.allowedVehicleVariant, Just t <- [tier.airConditionedThreshold]]
 
 -- | Adds the protected tiers, wallet-gated as the driver's own service-tier update. Never removes.
 applyServiceTiers :: ApplyFlow m r => Person -> DriverSnapshot -> m Bool
