@@ -143,6 +143,7 @@ data DriverInfoRes = DriverInfoRes
     companyOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverCompanyOwnership,
     activeFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     recentFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
+    lastFleetRequest :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     operatorInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     panAadhaarLinkedFlag :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     gstinApplicableFlag :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

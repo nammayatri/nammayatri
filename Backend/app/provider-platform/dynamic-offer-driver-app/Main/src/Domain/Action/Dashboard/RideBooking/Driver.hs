@@ -546,16 +546,20 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
     Just fda -> do
       fleetOwner <- B.runInReplica $ QPerson.findById (Id fda.fleetOwnerId) >>= fromMaybeM (PersonDoesNotExist fda.fleetOwnerId)
       Just <$> buildDriverAssociationInfoFromPerson fleetOwner mbActiveFleetOwnerInfo (Just fda) now
+  let buildFleetLinkInfo fda = do
+        fleetOwner <- B.runInReplica $ QPerson.findById (Id fda.fleetOwnerId) >>= fromMaybeM (PersonDoesNotExist fda.fleetOwnerId)
+        fleetOwnerInfo <- B.runInReplica $ QFOI.findByPrimaryKey (Id fda.fleetOwnerId)
+        Just <$> buildDriverAssociationInfoFromPerson fleetOwner fleetOwnerInfo (Just fda) now
+  liveFdas <- case activeFleetInfo of
+    Just _ -> pure []
+    Nothing -> B.runInReplica $ QFleetDriver.findAllByDriverIdWithStatus person.id
   recentFleetInfo <- case activeFleetInfo of
     Just _ -> pure activeFleetInfo
-    Nothing -> do
-      mbRecentFda <- B.runInReplica $ QFleetDriver.findActiveOrMostRecentByDriverId person.id
-      case mbRecentFda of
-        Nothing -> pure Nothing
-        Just fda -> do
-          fleetOwner <- B.runInReplica $ QPerson.findById (Id fda.fleetOwnerId) >>= fromMaybeM (PersonDoesNotExist fda.fleetOwnerId)
-          fleetOwnerInfo <- B.runInReplica $ QFOI.findByPrimaryKey (Id fda.fleetOwnerId)
-          Just <$> buildDriverAssociationInfoFromPerson fleetOwner fleetOwnerInfo (Just fda) now
+    Nothing -> maybe (pure Nothing) buildFleetLinkInfo (listToMaybe liveFdas)
+  lastFleetRequest <-
+    if isNothing activeFleetInfo && null liveFdas
+      then maybe (pure Nothing) buildFleetLinkInfo =<< B.runInReplica (QFleetDriver.findActiveOrMostRecentByDriverId person.id)
+      else pure Nothing
   operatorInfo <-
     B.runInReplica (QDriverOperator.findByDriverId person.id True) >>= \case
       Nothing -> pure Nothing
@@ -652,6 +656,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         companyOwnership = Just (DCommon.castDriverCompanyOwnership (QFleetDriver.driverCompanyOwnership mbActiveFda)),
         activeFleetInfo,
         recentFleetInfo,
+        lastFleetRequest,
         operatorInfo,
         panAadhaarLinkedFlag = panAadhaarLinkedFlag',
         gstinApplicableFlag = gstinApplicableFlag',
