@@ -20,6 +20,7 @@ module SharedLogic.RideRun.Flow
     listPassengers,
     passengerLeave,
     confirmPickup,
+    onRunActivated,
     onRunStarted,
     onRunCompleted,
     onRunCancelled,
@@ -65,6 +66,7 @@ import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.RideExtra as QERide
 import qualified Tools.Notifications as Notify
 
 -- | A passenger fan-out must never fail the anchor's own processing (or the driver's stop call that triggered it).
@@ -85,7 +87,9 @@ attachPassengers anchorBookingId req = do
   when (isNothing anchorBooking.bppBookingId) $ throwError (InvalidRequest "The anchor booking has no BPP booking yet")
   unless (anchorBooking.status == DRB.TRIP_ASSIGNED) $ throwError (BookingInvalidStatus $ "The run needs a driver first: " <> show anchorBooking.status)
   anchorRide <- QRide.findActiveByRBId anchorBooking.id >>= fromMaybeM (RideDoesNotExist $ "bookingId: " <> anchorBooking.id.getId)
-  unless (anchorRide.status `elem` [DRide.NEW, DRide.INPROGRESS]) $ throwError (RideInvalidStatus $ show anchorRide.status)
+  -- a scheduled run can take its passengers as soon as the driver accepts (anchor ride UPCOMING), before activation
+  unless (anchorRide.status `elem` [DRide.NEW, DRide.INPROGRESS] || (anchorBooking.isScheduled && anchorRide.status == DRide.UPCOMING)) $
+    throwError (RideInvalidStatus $ show anchorRide.status)
   when (null req.passengers) $ throwError (InvalidRequest "No passengers to attach")
   existing <- maybe [] activePassengers <$> loadRun anchorRide.bppRideId
   let alreadyOn = map (.booking.riderId.getId) existing
@@ -136,7 +140,8 @@ attachOne anchorBooking anchorRide fareShare p = do
             DRB.recentLocationId = Nothing,
             DRB.paymentStatus = Nothing,
             DRB.supersededByBookingId = Nothing,
-            DRB.isScheduled = False,
+            -- a passenger follows the anchor: on a scheduled run they hold a scheduled booking for the same time
+            DRB.isScheduled = anchorBooking.isScheduled,
             DRB.createdAt = now,
             DRB.updatedAt = now
           }
@@ -152,7 +157,8 @@ attachOne anchorBooking anchorRide fareShare p = do
             -- the driver starts the run without anyone's OTP; this also keeps the OTP off the passenger's screen
             DRide.enableOtpLessRide = Just True,
             -- boarding is per passenger: at the run start for those picked up there, at their stop for the others
-            DRide.status = DRide.NEW,
+            -- UPCOMING until the driver activates the scheduled run (onRunActivated), NEW otherwise
+            DRide.status = passengerStatus,
             DRide.rideStartTime = Nothing,
             DRide.rideEndTime = Nothing,
             DRide.driverArrivalTime = Nothing,
@@ -169,8 +175,13 @@ attachOne anchorBooking anchorRide fareShare p = do
   QRB.addActiveBookingAvailableInCache person.id booking.id
   QPFS.clearCache person.id
   logInfo $ "Ride run " <> anchorRide.bppRideId.getId <> ": attached passenger " <> person.id.getId <> " as booking " <> bookingId.getId
-  safely "notify assigned" $ Notify.notifyOnRideAssigned booking ride
+  safely "notify assigned" $
+    if passengerStatus == DRide.UPCOMING
+      then Notify.notifyOnScheduledRideAccepted booking ride
+      else Notify.notifyOnRideAssigned booking ride
   pure bookingId
+  where
+    passengerStatus = if anchorRide.status == DRide.UPCOMING then DRide.UPCOMING else DRide.NEW
 
 buildLocation :: DRB.Booking -> UTCTime -> API.RideRunPoint -> Flow DL.Location
 buildLocation anchorBooking now point = do
@@ -289,6 +300,16 @@ runOf bppRideId f = loadRun bppRideId >>= maybe (pure ()) f
 
 runPickup :: Run -> LatLong
 runPickup run = passengerPickup run.anchor
+
+-- | The driver activated a scheduled run at its pickup: the anchor went UPCOMING -> NEW in the normal handler, so every
+-- passenger still waiting for the run does the same and gets the "driver assigned" push. A no-op for any ride that is
+-- not a run, and for passengers already NEW (a non-scheduled run, or a replayed activation).
+onRunActivated :: Id DRide.BPPRide -> Flow ()
+onRunActivated bppRideId = runOf bppRideId $ \run ->
+  forM_ (filter (\m -> m.ride.status == DRide.UPCOMING) (activePassengers run)) $ \m -> safely "activate" $ do
+    QERide.updateStatus m.ride.id DRide.NEW
+    QPFS.clearCache m.booking.riderId
+    safely "notify activated" $ Notify.notifyOnRideAssigned m.booking m.ride {DRide.status = DRide.NEW}
 
 -- | The run started at its pickup: whoever boards there is now on board.
 onRunStarted :: Id DRide.BPPRide -> Flow ()

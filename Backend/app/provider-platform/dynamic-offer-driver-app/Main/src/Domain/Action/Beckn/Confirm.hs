@@ -17,6 +17,7 @@ module Domain.Action.Beckn.Confirm where
 import BecknV2.OnDemand.Settlement (EstimateOfferDiscount (EstimateOfferDiscount))
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified Data.HashMap.Strict as HM
+import qualified Domain.Action.Internal.RideRun as RideRunInternal
 import qualified Domain.Action.UI.DriverReferral as DUR
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import Domain.Types
@@ -255,6 +256,8 @@ handler merchant req validatedQuote = do
       uBooking <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
       -- Listed on the driver board only once the rider has confirmed, not at init.
       when uBooking.isScheduled $ SBooking.addScheduledBookingInRedis uBooking
+      -- the ride is created later without the rider's OTP-less choice; a ride run takes it back at activation
+      when uBooking.isScheduled $ RideRunInternal.rememberConfirmOtpLess uBooking req.enableOtpLessRide
       -- Static offer Confirm: customer is committed at this gate (demand fulfilled).
       -- Driver gets matched later via the new search batch; supply tracking happens
       -- through that flow's StartRide. SETNX-idempotent on bookingId.

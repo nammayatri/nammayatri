@@ -22,6 +22,7 @@ module Domain.Action.UI.Ride.Common
     translatedTierName,
     withSharedRunPassengers,
     withRideRunPassengers,
+    applyRideRunOtpLessAtActivation,
     CallingNumberType (..),
     CallingNumberAPIEntity (..),
     ResolvedCalling (..),
@@ -65,6 +66,7 @@ import Data.Text (Text, pack)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime, diffUTCTime)
+import qualified Domain.Action.Internal.RideRun as RideRunInternal
 import qualified Domain.Action.UI.Location as DLocUI
 import qualified Domain.Action.UI.RideEvidence as RideEvidence
 import qualified Domain.Types as DTC
@@ -118,7 +120,7 @@ import qualified Kernel.Types.Distance as Fields
 import Kernel.Types.Id
 import Kernel.Types.Price
 import qualified Kernel.Types.Time as Fields
-import Kernel.Utils.Common (fromMaybeM, logError, throwError, withTryCatch)
+import Kernel.Utils.Common (fromMaybeM, logError, logInfo, throwError, withTryCatch)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Queries.SpecialLocation as QSL
@@ -147,6 +149,7 @@ import qualified Storage.Queries.FareParameters as SQFP
 import qualified Storage.Queries.Location as QLoc
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.RideExtra as QRideE
 import qualified Storage.Queries.RiderDetails as QRiderDetails
 import qualified Storage.Queries.StopInformation as QSI
 import Tools.DynamicLogic (getAppDynamicLogic)
@@ -1083,6 +1086,25 @@ withRideRunPassengers fetch ride booking res
   | otherwise = pure res
   where
     couldBeRun = not (null booking.stops) || ride.enableOtpLessRide == Just True
+
+-- | A scheduled ride run's ride is created when the driver accepts, without the OTP-less choice the anchor sent at
+-- confirm (see 'RideRunInternal.rememberConfirmOtpLess'). At activation the passengers are on the run, so if this ride
+-- is a run and differs from that choice, it takes the choice. Not a run, nothing kept, or already matching: unchanged.
+-- Asks the BAP only when the kept choice differs, so other scheduled rides do no extra work beyond one Redis read.
+applyRideRunOtpLessAtActivation :: DRide.Ride -> Flow DRide.Ride
+applyRideRunOtpLessAtActivation ride = do
+  mbAtConfirm <- Redis.safeGet (RideRunInternal.rideRunConfirmOtpLessKey ride.bookingId)
+  case mbAtConfirm of
+    Just atConfirm
+      | fromMaybe False ride.enableOtpLessRide /= atConfirm -> do
+        passengers <- fetchRideRunPassengers ride.id
+        if null passengers
+          then pure ride
+          else do
+            QRideE.updateEnableOtpLessRide ride.id (Just atConfirm)
+            logInfo $ "Ride run " <> ride.id.getId <> ": OTP-less set to " <> pack (show atConfirm) <> " at activation, as at confirm"
+            pure ride {DRide.enableOtpLessRide = Just atConfirm}
+    _ -> pure ride
 
 fetchRideRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.RideRunPassenger]
 fetchRideRunPassengers rideId = do

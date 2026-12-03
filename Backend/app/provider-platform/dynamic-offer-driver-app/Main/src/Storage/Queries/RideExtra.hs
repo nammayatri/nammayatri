@@ -306,6 +306,15 @@ updateStatus rideId status = do
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
+updateEnableOtpLessRide :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Maybe Bool -> m ()
+updateEnableOtpLessRide rideId enableOtpLessRide = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.enableOtpLessRide enableOtpLessRide,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
 updateStatusAndRideEndedBy :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> RideStatus -> RideEndedBy -> m ()
 updateStatusAndRideEndedBy rideId status rideEndedBy = do
   now <- getCurrentTime

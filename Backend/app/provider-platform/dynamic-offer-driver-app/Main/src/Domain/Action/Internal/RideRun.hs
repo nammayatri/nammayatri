@@ -2,10 +2,13 @@ module Domain.Action.Internal.RideRun
   ( SkipStopsReq (..),
     skipStops,
     isSkippedStop,
+    rideRunConfirmOtpLessKey,
+    rememberConfirmOtpLess,
   )
 where
 
 import Data.OpenApi (ToSchema)
+import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Merchant as DM
@@ -14,6 +17,7 @@ import qualified Domain.Types.StopInformation as DSI
 import Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Maps.Types (LatLong (..))
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.APISuccess
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -74,3 +78,17 @@ skipStops rideId apiKey req = do
               }
           logInfo $ "Ride run " <> rideId.getId <> ": skipped stop " <> show lm.order <> " (a passenger left)"
   pure Success
+
+-- | The rider's OTP-less choice sent with confirm, kept for a scheduled booking. Confirm applies it only when a driver is
+-- already known; a scheduled booking gets its driver later and its ride is created without it. For a ride run the
+-- anchor's choice is put back on the ride at activation ('Domain.Action.UI.Ride.Common.applyRideRunOtpLessAtActivation'),
+-- so a run follows whatever the ops account had set when it booked: OTP-less now, OTP if that setting is turned off.
+rideRunConfirmOtpLessKey :: Id DRB.Booking -> Text
+rideRunConfirmOtpLessKey bookingId = "RideRun:ConfirmOtpLess:" <> bookingId.getId
+
+-- | Kept until a day past the pickup time (at least a day from now), which outlives any activation of the booking.
+rememberConfirmOtpLess :: DRB.Booking -> Bool -> Flow ()
+rememberConfirmOtpLess booking enableOtpLess = do
+  now <- getCurrentTime
+  let ttl = max 0 (round (diffUTCTime booking.startTime now)) + 86400 :: Int
+  Redis.setExp (rideRunConfirmOtpLessKey booking.id) enableOtpLess ttl
