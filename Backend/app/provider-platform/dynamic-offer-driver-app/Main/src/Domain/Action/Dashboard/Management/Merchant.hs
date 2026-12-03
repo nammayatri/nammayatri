@@ -4429,7 +4429,13 @@ postMerchantConfigOperatingCityCreate merchantShortId city req = do
     baseRequestedCityMerchant.id
     baseOperatingCityId
 
-  pure $ Common.CreateMerchantOperatingCityRes newMerchantOperatingCityId.getId
+  pure $
+    Common.CreateMerchantOperatingCityRes
+      { cityId = newMerchantOperatingCityId.getId,
+        merchantId = newMerchantId.getId,
+        subscriberId = targetMerchant.subscriberId.getShortId,
+        uniqueKeyId = targetMerchant.uniqueKeyId
+      }
   where
     getCityStdCode newCity mbCityStdCode = do
       mbMerchantOperatingCity <- CQMOC.findByCity newCity
