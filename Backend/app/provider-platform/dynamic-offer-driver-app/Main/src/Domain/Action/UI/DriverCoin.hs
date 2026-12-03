@@ -15,6 +15,7 @@
 module Domain.Action.UI.DriverCoin where
 
 import qualified "this" API.Types.ProviderPlatform.Management.DriverCoins as DCoins hiding (CoinStatus)
+import qualified Data.Map.Strict as Map
 import Data.OpenApi hiding (description, title, value)
 import qualified Data.Text as Text
 import Data.Time (UTCTime (UTCTime, utctDay), addDays)
@@ -81,6 +82,7 @@ import qualified Tools.Payout as Payout
 data CoinTransactionHistoryItem = CoinTransactionHistoryItem
   { coins :: Int,
     eventFunction :: DriverCoinsFunctionType,
+    displayName :: Maybe Text,
     bulkUploadTitle :: Maybe DCoins.Translations,
     createdAt :: UTCTime
   }
@@ -163,8 +165,15 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) dateInUTC = do
   coinSummary <- B.runInReplica $ CHistory.getCoinEventSummary driverId dateInIst timeDiffFromUtc
   let todayCoinSummary_ = sum $ map (.coins) coinSummary
   lastDayHistory <- B.runInReplica $ CHistory.getCoinsEarnedLastDay driverId dateInIst timeDiffFromUtc
-  let coinsEarnedPreviousDay_ = sum $ map (.coins) lastDayHistory
-      coinTransactionHistory = map toTransactionHistoryItem coinSummary
+  cityConfigs <- B.runInReplica $ SQCC.findAllByMerchantOptCityId merchantOpCityId
+  let displayNameByEvent =
+        Map.fromList
+          [ (cfg.eventFunction, cfgDisplayName)
+            | cfg <- cityConfigs,
+              Just cfgDisplayName <- [cfg.displayName]
+          ]
+      coinsEarnedPreviousDay_ = sum $ map (.coins) lastDayHistory
+      coinTransactionHistory = map (toTransactionHistoryItem displayNameByEvent) coinSummary
       todayStart = UTCTime (utctDay dateInIst) 0
       coinsExpiredOnThatDay = sumExpiredCoinsOnThatDate coinSummary dateInIst todayStart
   coinsExpiring <- B.runInReplica $ CHistory.getExpiringCoinsInXDay driverId transporterConfig.coinExpireTime timeDiffFromUtc
@@ -184,11 +193,12 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) dateInUTC = do
         coinsExpiredOnThatDay = coinsExpiredOnThatDay
       }
   where
-    toTransactionHistoryItem :: CoinHistory -> CoinTransactionHistoryItem
-    toTransactionHistoryItem historyItem =
+    toTransactionHistoryItem :: Map.Map DriverCoinsFunctionType Text -> CoinHistory -> CoinTransactionHistoryItem
+    toTransactionHistoryItem displayNameByEvent historyItem =
       CoinTransactionHistoryItem
         { coins = historyItem.coins,
           eventFunction = historyItem.eventFunction,
+          displayName = historyItem.displayName <|> Map.lookup historyItem.eventFunction displayNameByEvent,
           createdAt = historyItem.createdAt,
           bulkUploadTitle = historyItem.bulkUploadTitle
         }
@@ -449,7 +459,7 @@ refundCoins driverId merchantId merchantOperatingCityId payoutOrderId = do
   mbVehicle <- QVeh.findById driverId
   let vehCategory = fromMaybe DVC.AUTO_CATEGORY ((.category) =<< mbVehicle)
       numCoins = round (payoutOrder.amount.amount / transporterConfig.coinConversionRate)
-  void $ Coins.updateEventAndGetCoinsvalue driverId merchantId merchantOperatingCityId CoinsRedemptionRefund Nothing numCoins (Just payoutOrder.id.getId) vehCategory Nothing
+  void $ Coins.updateEventAndGetCoinsvalue driverId merchantId merchantOperatingCityId CoinsRedemptionRefund Nothing numCoins (Just payoutOrder.id.getId) vehCategory Nothing Nothing
   Coins.updateDriverCoins driverId numCoins transporterConfig.timeDiffFromUtc
   QDS.updateCoinsFieldsForDirectPayout driverId (negate payoutOrder.amount.amount)
 
