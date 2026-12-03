@@ -20,9 +20,13 @@ import Kernel.Beam.Functions
 import Kernel.Prelude
 import Kernel.Types.APISuccess
 import Kernel.Types.Id
-import Kernel.Utils.Error
+import Kernel.Utils.Common
+import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
+import SharedLogic.BehaviourManagement.RideFacts (mkRideFacts)
 import SharedLogic.DriverOnboarding
 import Storage.Beam.IncentiveJourney ()
+import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
@@ -37,6 +41,9 @@ reportACIssue rideId apiKey = do
   merchant <- QM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   unless (Just merchant.internalApiKey == apiKey) $
     throwError $ AuthBlocked "Invalid BPP internal api key"
+  -- Forked and never throws, like the same call in reportIssue; the key in the helper stops a second
+  -- '1' when support falls back here after reportIssue already counted the complaint.
+  fork "RF record offence" $ RecordOffence.recordOffence LYT.AC_RESTRICTION_BEHAVIOR (mkRideFacts ride booking.vehicleServiceTier)
 
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId ride.merchantOperatingCityId Nothing
   incrementDriverAcUsageRestrictionCount cityVehicleServiceTiers ride.merchantOperatingCityId ride.driverId

@@ -23,6 +23,7 @@ import Kernel.Prelude
 import qualified Lib.BehaviorTracker.Types as BTT
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.BehaviourManagement.IssueBreach as IB
+import SharedLogic.BehaviourManagement.RideFacts (RideFacts, ZeroMoment (..))
 import qualified SharedLogic.DriverPool as DriverPool
 
 -- | A transporter_config precondition the behaviour needs before its rules can fire.
@@ -54,7 +55,16 @@ data EventsSupport = EventsSupport
     -- | overlays an EVENTS version needs, in place of 'requiredOverlayKeys' (which belong to
     -- the TIME template). Their templates live under the "default" city, like the pack's other
     -- overlays.
-    eventsOverlayKeys :: [Text]
+    eventsOverlayKeys :: [Text],
+    -- | when the behaviour writes its '0' (an eligible ride); used by the ride-feedback behaviours'
+    -- hooks, never by cancellation (its '0' stays in Lib.DriverScore)
+    zeroMoment :: ZeroMoment,
+    -- | whether a ride counts for the behaviour, for its '0' and for a complaint's '1'. It must read
+    -- only what is fixed at assignment (trip category, service tier, the AC fields, vehicle variant)
+    -- and never the trip times: the same function runs at assign (no times yet), at start and at
+    -- complaint time, and must give one answer for a ride, or its '0' and '1' disagree. 'SharedRoute'
+    -- rides are excluded centrally, not here.
+    isEligibleRide :: RideFacts -> Bool
   }
 
 data BehaviourPack = BehaviourPack
@@ -89,7 +99,10 @@ behaviourPacks =
               { windowEntity = BTT.DRIVER,
                 windowKeyName = DriverPool.rideCancellationActionType,
                 windowMark = BTT.MarkLatestEligible,
-                eventsOverlayKeys = ["CANCELLATION_RATE_NUDGE_EVENTS", "CANCELLATION_RATE_WARN_EVENTS"]
+                eventsOverlayKeys = ["CANCELLATION_RATE_NUDGE_EVENTS", "CANCELLATION_RATE_WARN_EVENTS"],
+                -- Never read: cancellation keeps its own '0' at assign in Lib.DriverScore.
+                zeroMoment = AtAssign,
+                isEligibleRide = const True
               }
       },
     BehaviourPack
