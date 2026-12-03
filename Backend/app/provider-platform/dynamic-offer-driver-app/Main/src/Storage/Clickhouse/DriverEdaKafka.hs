@@ -133,3 +133,25 @@ findAllTupleByTimestamp startTs endTs driverId limit = do
                   CH.&&. dek.driverId CH.==. driverId
             )
             (CH.all_ @CH.ATLAS_KAFKA driverEdaKafkaTTable)
+
+-- | Fetch (driverId, ts, rideStatus) pings for a SET of drivers over a timestamp window in ONE query.
+-- Only the columns needed for online-time gap computation are selected. Rows come back ordered by ts
+-- ascending, so after grouping by driverId each driver's subsequence is also ts-ascending.
+findDriverStatusPings ::
+  CH.HasClickhouseEnv CH.ATLAS_KAFKA m =>
+  [Id DP.Driver] ->
+  UTCTime ->
+  UTCTime ->
+  Int ->
+  m [(Id DP.Driver, UTCTime, Maybe Status)]
+findDriverStatusPings driverIds startTs endTs limit = do
+  CH.findAll $
+    CH.select_ (\dek -> CH.notGrouped (dek.driverId, dek.timestamp, dek.rideStatus)) $
+      CH.orderBy_ (\dek _ -> CH.asc dek.timestamp) $
+        CH.limit_ limit $
+          CH.filter_
+            ( \dek ->
+                (dek.timestamp CH.>=. startTs CH.&&. dek.timestamp CH.<=. endTs)
+                  CH.&&. (dek.driverId `CH.in_` driverIds)
+            )
+            (CH.all_ @CH.ATLAS_KAFKA driverEdaKafkaTTable)
