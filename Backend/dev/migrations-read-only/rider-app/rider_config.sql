@@ -1009,3 +1009,4 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN auto_favourite_driver_on_five_star
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN app_attestation_config jsonb ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN crowdsourced_tracking_enabled boolean ;
