@@ -49,10 +49,8 @@ import qualified Domain.Types.Coins.CoinsConfig as Fields
 import Domain.Types.Common
 import qualified Domain.Types.ConditionalCharges as DCC
 import qualified Domain.Types.DriverIntelligentPoolConfig as Fields
-import qualified Domain.Types.DriverPlan as Fields
 import Domain.Types.DriverPoolConfig
 import qualified Domain.Types.DriverStats as DDS
-import qualified Domain.Types.DriverStats as Fields
 import Domain.Types.EmptyDynamicParam
 import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.FleetConfig as DFC
