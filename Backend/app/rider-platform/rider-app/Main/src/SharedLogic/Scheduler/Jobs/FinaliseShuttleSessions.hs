@@ -1,9 +1,11 @@
--- | Corporate shuttle: the job after the cancellation windows. Each run, per city:
+-- | Corporate shuttle: the job that fixes each session's plan. Each run, per city:
 --
--- * finalises every session whose window has closed (tomorrow's morning once morningCutoff has passed today, today's
---   evening once eveningCutoff has): its plan is recomputed for the riders still coming and every rider's trip recorded;
--- * does not issue tickets: ops load the recomputed feed into GIMS, then the control centre's Fetch from GIMS issues them
---   (postShuttleInterestSessionAssign), so no ticket is issued on routes GIMS served before the new ones were approved.
+-- * fixes every session whose first shuttle leaves within showRideBeforeSec (the city's
+--   rider_config.corporateShuttleConfig): its plan is recomputed for the riders still coming and every rider's trip
+--   recorded, so each rider's trip shows as an upcoming ride from showRideBeforeSec before they board;
+-- * does not issue tickets: once each trip's change window has closed and ops load the fixed feed into GIMS, the control
+--   centre's Fetch from GIMS issues them (postShuttleInterestSessionAssign), so no ticket is issued on a trip the rider
+--   can still cancel or move, or on routes GIMS served before the new ones were approved.
 --
 -- Morning and evening are processed apart. Runs on the rider-app environment (ticket booking is an app-level flow).
 module SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
@@ -14,6 +16,8 @@ where
 import Data.Containers.ListUtils (nubOrd)
 import qualified Data.Time as DT
 import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
+import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import qualified Environment
 import Kernel.Prelude
@@ -22,6 +26,8 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
+import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
+import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
 import SharedLogic.JobScheduler
 import qualified SharedLogic.SharedCabPass as SharedCabPass
 import qualified SharedLogic.SharedCabPassRules as Rules
@@ -32,25 +38,24 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
   let jobData = jobInfo.jobData
       cityId = jobData.merchantOperatingCityId
       cfg = jobData.config
-  timeDiff <- SharedCabPass.cityTimeDiff cityId
   now <- getCurrentTime
-  let today = Rules.localDay timeDiff now
-      tomorrow = DT.addDays 1 today
-      timeNow = DT.timeToTimeOfDay (DT.utctDayTime (addUTCTime (fromIntegral timeDiff.getSeconds) now))
-      closed = [(tomorrow, DShuttleTrip.MORNING) | timeNow >= cfg.morningCutoff] <> [(today, DShuttleTrip.EVENING) | timeNow >= cfg.eveningCutoff]
-      -- the city's local time of day today, as UTC
-      cutoffAt t = addUTCTime (negate (fromIntegral timeDiff.getSeconds)) (DT.UTCTime today (DT.timeOfDayToTime t))
-  -- the windows this run works to, for the control centre (its countdown)
-  DShuttleSession.saveCutoff cityId tomorrow DShuttleTrip.MORNING (cutoffAt cfg.morningCutoff)
-  DShuttleSession.saveCutoff cityId today DShuttleTrip.EVENING (cutoffAt cfg.eveningCutoff)
-  -- the demo window: one chosen date and session, closing at its own time
+  -- the sessions due by the city's config; a city whose config or plan is not ready yet is tried again on the next run
+  due <-
+    withTryCatch "FinaliseShuttleSessions:due" (dueSessions cityId now) >>= \case
+      Right sessions -> pure sessions
+      Left err -> do
+        logError $ "FinaliseShuttleSessions: could not work out the sessions to fix: " <> show err
+        pure []
+  -- the demo window: one chosen date and session, fixed at its own time
   let target = (,,) <$> cfg.targetDate <*> cfg.targetSession <*> cfg.targetCutoff
-      targetClosed = [(d, s) | Just (d, s, c) <- [target], now >= c]
+      targetDue = [(d, s) | Just (d, s, c) <- [target], now >= c]
   forM_ target $ \(d, s, c) -> DShuttleSession.saveCutoff cityId d s c
   -- one session failing (e.g. the city's plan still being worked out) must not stop the others or the chain
-  forM_ (nubOrd (closed <> targetClosed)) $ \(date, session) -> step "finalise" date session (DShuttleSession.finaliseSession cityId date session)
-  -- tickets are not issued here: only when ops load the recomputed routes into GIMS and ask for them (the control centre's
-  -- Fetch from GIMS), so a ticket is never issued on routes GIMS served before the new ones were approved
+  forM_ (nubOrd (due <> targetDue)) $ \(date, session) -> step "finalise" date session (DShuttleSession.finaliseSession cityId date session)
+  -- stops planned for riders' own locations that GIMS now serves are approved (and the riders told)
+  withTryCatch "FinaliseShuttleSessions:approveStops" (DShuttleSession.approveServedStops cityId) >>= \case
+    Right () -> pure ()
+    Left err -> logError $ "FinaliseShuttleSessions: approving stops failed: " <> show err
   scheduleNext jobData
   pure Complete
   where
@@ -58,6 +63,18 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
       withTryCatch "FinaliseShuttleSessions:step" action >>= \case
         Right () -> pure ()
         Left err -> logError $ "FinaliseShuttleSessions: " <> name <> " " <> show date <> " " <> show session <> " failed: " <> show err
+
+-- | The sessions of today and the days showRideBeforeSec reaches whose plan is due to be fixed (showRideBeforeSec before
+-- their first departure), not yet departed. Saves each one's fix time for the control centre (its countdown).
+dueSessions :: Id DMOC.MerchantOperatingCity -> UTCTime -> Environment.Flow [(DT.Day, DShuttleTrip.ShuttleSession)]
+dueSessions cityId now = do
+  shuttleCfg :: DRC.CorporateShuttleConfig <- SShuttleConfig.getShuttleConfig cityId
+  timeDiff <- SharedCabPass.cityTimeDiff cityId
+  let today = Rules.localDay timeDiff now
+      days = ceiling (fromIntegral shuttleCfg.showRideBeforeSec / (24 * 3600 :: Double)) :: Integer
+  firsts <- DShuttleSession.sessionFirstDepartures cityId [DT.addDays n today | n <- [0 .. days]]
+  forM_ firsts $ \(d, s, departure) -> DShuttleSession.saveCutoff cityId d s (TripRules.planFixAt shuttleCfg departure)
+  pure [(d, s) | (d, s, departure) <- firsts, TripRules.planFixAt shuttleCfg departure <= now, now < departure]
 
 -- | One next run per city per interval, however many times this run is triggered.
 scheduleNext :: FinaliseShuttleSessionsJobData -> Environment.Flow ()

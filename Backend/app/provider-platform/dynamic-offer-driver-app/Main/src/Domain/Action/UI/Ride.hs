@@ -350,13 +350,14 @@ data ScheduledRideActivator
   | DashboardActivator (Id DM.Merchant) (Id DMOC.MerchantOperatingCity)
 
 activateScheduledRideAtPickup ::
-  ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c =>
   ScheduledRideActivator ->
   Id DRide.Ride ->
   LatLong ->
-  m APISuccess
+  Flow APISuccess
 activateScheduledRideAtPickup activator rideId driverLocation = do
-  (ride, booking, driver, vehicle, transporterConfig) <- validateScheduledRideActivationAtPickup activator rideId driverLocation
+  (ride', booking, driver, vehicle, transporterConfig) <- validateScheduledRideActivationAtPickup activator rideId driverLocation
+  -- a ride run takes back the OTP-less choice its anchor made at confirm; any other ride is unchanged
+  ride <- RideCommon.applyRideRunOtpLessAtActivation ride'
   ScheduledRideAssignedOnUpdate.activateScheduledRide ride.driverId booking.id booking ride driver vehicle transporterConfig
   pure Success
 

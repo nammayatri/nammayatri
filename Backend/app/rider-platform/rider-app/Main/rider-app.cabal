@@ -598,9 +598,11 @@ library
       SharedLogic.CancellationFee
       SharedLogic.Confirm
       SharedLogic.CorporateMembership
+      SharedLogic.CorporateShuttle.Config
       SharedLogic.CorporateShuttle.MainRoads
       SharedLogic.CorporateShuttle.RoutePlanner
       SharedLogic.CorporateShuttle.TransitHubs
+      SharedLogic.CorporateShuttle.TripRules
       SharedLogic.CreateFareForMultiModal
       SharedLogic.DisplayBookingId
       SharedLogic.DriverNumber
@@ -2314,6 +2316,7 @@ test-suite rider-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      CorporateShuttleTripRulesTests
       FRFS.DirectQR
       OpenMeter.TransitionsSpec
       SharedCabAllocationTests

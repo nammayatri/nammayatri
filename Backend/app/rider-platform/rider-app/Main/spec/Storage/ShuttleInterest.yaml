@@ -6,6 +6,7 @@ imports:
   UTCTime: Data.Time
   DayOfWeek: Data.Time.Calendar
   TimeOfDay: Data.Time.LocalTime
+  Day: Data.Time
 
 # Corporate shuttle interest form: one row per employee (resubmitting replaces it). Collected before routes and stops are
 # fixed, so ops can plan them from real demand. Only employees whose verified work (business) email belongs to a company
@@ -37,6 +38,17 @@ ShuttleInterest:
     # to-home leg: when the employee wants to leave the office (TO_HOME / ROUND_TRIP)
     dropTime: Maybe TimeOfDay
     daysOfWeek: "[DayOfWeek]"
+    # the rider paused the shuttle: not planned from pausedFrom through pausedUntil (local dates); no pausedUntil: stopped
+    # until they resume
+    pausedFrom: Maybe Day
+    pausedUntil: Maybe Day
+    # the rider's home-side stop (the morning pickup and the evening drop): one they picked from GIMS, or the one the
+    # planner gave their own location once ops published it; stopStatus says whether GIMS serves it yet
+    stopCode: Maybe Text
+    stopName: Maybe Text
+    stopLat: Maybe Double
+    stopLon: Maybe Double
+    stopStatus: Maybe ShuttleStopStatus
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     createdAt: UTCTime
@@ -49,10 +61,14 @@ ShuttleInterest:
     ShuttleLocationSource:
       enum: "GPS, MANUAL"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+    ShuttleStopStatus:
+      enum: "PENDING_APPROVAL, APPROVED"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleTripType>
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleLocationSource>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleStopStatus>
 
   beamType:
     daysOfWeek: "[Text]"
@@ -70,9 +86,14 @@ ShuttleInterest:
     tripType: text
     pickupLocationSource: text
     dropLocationSource: text
+    stopCode: text
+    stopName: text
+    stopStatus: text
     pickupTime: time
     dropTime: time
     daysOfWeek: "text[]"
+    pausedFrom: date
+    pausedUntil: date
 
   constraints:
     personId: PrimaryKey

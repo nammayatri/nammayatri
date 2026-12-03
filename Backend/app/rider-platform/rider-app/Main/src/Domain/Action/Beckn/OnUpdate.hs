@@ -584,8 +584,8 @@ onUpdate ::
   ValidatedOnUpdateReq ->
   m ()
 onUpdate = \case
-  OUValidatedScheduledRideAssignedReq req -> Common.rideAssignedReqHandler req
-  OUValidatedRideAssignedReq req -> Common.rideAssignedReqHandler req
+  OUValidatedScheduledRideAssignedReq req -> rideAssigned req
+  OUValidatedRideAssignedReq req -> rideAssigned req
   OUValidatedRideStartedReq req -> do
     Common.rideStartedReqHandler req
     RideRun.safely "started" $ RideRun.onRunStarted req.ride.bppRideId
@@ -868,6 +868,13 @@ onUpdate = \case
     unless (null fareBreakups) $ do
       newBreakups <- traverse (Common.buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) fareBreakups
       SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) newBreakups
+  where
+    rideAssigned req = do
+      Common.rideAssignedReqHandler req
+      -- a scheduled ride's activation: a ride run's passengers follow the anchor UPCOMING -> NEW
+      -- (onRunActivated is a no-op for any ride that is not a run)
+      when req.isScheduledRideActivated $
+        RideRun.safely "activated" $ RideRun.onRunActivated req.bookingDetails.bppRideId
 
 validateRequest ::
   ( CacheFlow m r,

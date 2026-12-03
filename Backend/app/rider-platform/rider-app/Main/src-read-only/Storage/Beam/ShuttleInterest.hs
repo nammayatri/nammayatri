@@ -26,6 +26,8 @@ data ShuttleInterestT f = ShuttleInterestT
     merchantId :: (B.C f Kernel.Prelude.Text),
     merchantOperatingCityId :: (B.C f Kernel.Prelude.Text),
     passOrganizationId :: (B.C f Kernel.Prelude.Text),
+    pausedFrom :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
+    pausedUntil :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
     personId :: (B.C f Kernel.Prelude.Text),
     pickupAccuracyMeters :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
     pickupAddress :: (B.C f Kernel.Prelude.Text),
@@ -33,6 +35,11 @@ data ShuttleInterestT f = ShuttleInterestT
     pickupLocationSource :: (B.C f (Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource)),
     pickupLon :: (B.C f Kernel.Prelude.Double),
     pickupTime :: (B.C f (Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay)),
+    stopCode :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    stopLat :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
+    stopLon :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
+    stopName :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    stopStatus :: (B.C f (Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus)),
     tripType :: (B.C f Domain.Types.ShuttleInterest.ShuttleTripType),
     updatedAt :: (B.C f Data.Time.UTCTime)
   }
