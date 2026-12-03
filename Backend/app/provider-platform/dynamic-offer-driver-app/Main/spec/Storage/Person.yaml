@@ -78,6 +78,7 @@ Person:
     useFakeOtp : Maybe Text
     clientSdkVersion : Maybe Version
     reactBundleVersion : Maybe Text
+    clientFeatures : "Maybe [Text]" # Features the driver's app said it supports (x-client-features), as sent; check with SharedLogic.ClientFeatures, never the app version
     clientBundleVersion : Maybe Version
     clientConfigVersion : Maybe Version
     cloudType : Maybe CloudType
@@ -199,6 +200,11 @@ Person:
   queries:
     findById:
       kvFunction: findOneWithKV
+      where: id
+
+    updateClientFeatures:
+      kvFunction: updateOneWithKV
+      params: [clientFeatures, updatedAt]
       where: id
 
     findAllByMerchantId:

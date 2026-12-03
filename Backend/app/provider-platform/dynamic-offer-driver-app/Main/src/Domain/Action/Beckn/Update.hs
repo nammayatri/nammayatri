@@ -69,7 +69,6 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
-import Kernel.Utils.Version (textToVersionDefault)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.LocationUpdates (editDestinationSnapEntityIdSuffix)
@@ -77,6 +76,7 @@ import Lib.LocationUpdates.Internal
 import qualified Lib.Types.SpecialLocation as SL
 import SharedLogic.CallBAP
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
+import qualified SharedLogic.ClientFeatures as SClientFeatures
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTS
 import qualified SharedLogic.External.LocationTrackingService.Types as Fields
 import SharedLogic.FareCalculator
@@ -1019,9 +1019,8 @@ resolveStopChange booking mbRide mbPerson transporterConfig bapBookingUpdateRequ
   ride <- case mbRide of
     Just ride | ride.status `elem` [DRide.NEW, DRide.INPROGRESS] -> pure ride
     _ -> rejectStopChange booking bapBookingUpdateRequestId Enums.STOP_CHANGE_NOT_ALLOWED "Stops can be changed only after a driver is assigned and before the ride ends."
-  whenJust transporterConfig.minDriverAppVersionForStopEdits $ \minVersion ->
-    unless (maybe False (>= textToVersionDefault minVersion) (mbPerson >>= (.clientBundleVersion))) $
-      rejectStopChange booking bapBookingUpdateRequestId Enums.DRIVER_APP_OUTDATED "The driver's app can't take stop changes yet."
+  unless (maybe False (SClientFeatures.supportsClientFeature SClientFeatures.STOP_EDITS) mbPerson) $
+    rejectStopChange booking bapBookingUpdateRequestId Enums.DRIVER_APP_OUTDATED "The driver's app can't take stop changes yet."
   reachedStopIds <- if ride.hasStops == Just True then map (.stopLocId) <$> QSI.findAllByRideId ride.id else pure []
   let (reachedStops, currentPendingStops) = List.partition (\stop -> stop.id `elem` reachedStopIds) ride.stops
       requested = SLM.dropStaleReachedStops SLM.isSameSpot reachedStops requestedStops

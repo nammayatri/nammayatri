@@ -759,6 +759,10 @@
           {
             "key": "token",
             "value": "{{driver_token}}"
+          },
+          {
+            "key": "x-client-features",
+            "value": "STOP_EDITS"
           }
         ],
         "body": {

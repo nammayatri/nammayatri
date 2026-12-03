@@ -189,3 +189,4 @@ ALTER TABLE atlas_driver_offer_bpp.person ADD COLUMN email_source text ;
 
 ------- SQL updates -------
 
+ALTER TABLE atlas_driver_offer_bpp.person ADD COLUMN client_features text[] ;
