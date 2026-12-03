@@ -22,40 +22,30 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  ( "sharedCab"
-      :> ( Capture "merchantId" (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant)
-             :> ( "demandNudge"
-                    :> ( Header "token" Kernel.Prelude.Text
-                           :> ( ReqBody
-                                  '[JSON]
-                                  API.Types.UI.SharedCabInternal.SharedCabDemandNudgeReq
-                                  :> Post
-                                       '[JSON]
-                                       Kernel.Types.APISuccess.APISuccess
-                              )
-                       )
-                )
-         )
+  ( "sharedCab" :> Capture "merchantId" (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) :> "demandNudge" :> Header "token" Kernel.Prelude.Text
+      :> ReqBody
+           '[JSON]
+           API.Types.UI.SharedCabInternal.SharedCabDemandNudgeReq
+      :> Post
+           '[JSON]
+           Kernel.Types.APISuccess.APISuccess
+      :<|> "sharedCabCheckInFCM"
+      :> Header
+           "token"
+           Kernel.Prelude.Text
+      :> ReqBody
+           '[JSON]
+           API.Types.UI.SharedCabInternal.SharedCabCheckInReq
+      :> Post
+           '[JSON]
+           Kernel.Types.APISuccess.APISuccess
   )
-    :<|> ( "sharedCabCheckInFCM"
-             :> ( Header
-                    "token"
-                    Kernel.Prelude.Text
-                    :> ( ReqBody
-                           '[JSON]
-                           API.Types.UI.SharedCabInternal.SharedCabCheckInReq
-                           :> Post
-                                '[JSON]
-                                Kernel.Types.APISuccess.APISuccess
-                       )
-                )
-         )
 
 handler :: Environment.FlowServer API
 handler = postSharedCabDemandNudge :<|> postSharedCabCheckInFCM
 
-postSharedCabDemandNudge :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (API.Types.UI.SharedCabInternal.SharedCabDemandNudgeReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))
+postSharedCabDemandNudge :: (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.SharedCabInternal.SharedCabDemandNudgeReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
 postSharedCabDemandNudge a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.postSharedCabDemandNudge a3 a2 a1
 
-postSharedCabCheckInFCM :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (API.Types.UI.SharedCabInternal.SharedCabCheckInReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postSharedCabCheckInFCM :: (Kernel.Prelude.Maybe Kernel.Prelude.Text -> API.Types.UI.SharedCabInternal.SharedCabCheckInReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
 postSharedCabCheckInFCM a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.SharedCabInternal.postSharedCabCheckInFCM a2 a1

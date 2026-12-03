@@ -100,7 +100,6 @@ import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import SharedLogic.Offer as SOffer
 import SharedLogic.Search
-import qualified SharedLogic.SharedCab as SharedCab
 import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as QMerchOpCity
 import qualified Storage.CachedQueries.Merchant.MultiModalBus as CQMMB
@@ -128,10 +127,9 @@ import qualified Tools.MultiModal as TMultiModal
 filterTransitRoutes :: (CoreMetrics m, MonadFlow m, MonadReader r m, CacheFlow m r, EsqDBFlow m r, Hedis.HedisLTSFlowEnv r, HasShortDurationRetryCfg r c) => Domain.Types.RiderConfig.RiderConfig -> [MultiModalRoute] -> m [MultiModalRoute]
 filterTransitRoutes riderConfig = filterM keepRoute
   where
-    keepRoute route =
-      SharedCab.filterCabLegs riderConfig.merchantOperatingCityId (filter (\leg -> leg.mode == MultiModalTypes.Bus) route.legs) >>= \case
-        Just busLegs | riderConfig.enableBusFiltering == Just True -> filterBusRoutes busLegs
-        mbBusLegs -> return (isJust mbBusLegs)
+    keepRoute route
+      | riderConfig.enableBusFiltering == Just True = filterBusRoutes (filter (\leg -> leg.mode == MultiModalTypes.Bus) route.legs)
+      | otherwise = return True
 
     filterBusRoutes :: (CoreMetrics m, MonadFlow m, MonadReader r m, CacheFlow m r, EsqDBFlow m r, Hedis.HedisLTSFlowEnv r, HasShortDurationRetryCfg r c) => [MultiModalLeg] -> m Bool
     filterBusRoutes busLegs = do
@@ -1110,7 +1108,7 @@ softCancelLeg ::
   Maybe (Id DEstimate.Estimate) ->
   m ()
 softCancelLeg journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId = do
-  cancelLegUtil Nothing journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.SOFT_CANCEL
+  cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.SOFT_CANCEL
 
 cancelLeg ::
   ( CacheFlow m r,
@@ -1127,23 +1125,7 @@ cancelLeg ::
   Maybe (Id DEstimate.Estimate) ->
   m ()
 cancelLeg journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId = do
-  cancelLegUtil Nothing journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.CONFIRM_CANCEL
-
--- | A shared-cab leg's cancel (soft or confirm) with the refund its policy guard decided.
-cancelLegWithRefund ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    EsqDBReplicaFlow m r,
-    EncFlow m r,
-    Monad m,
-    m ~ Kernel.Types.Flow.FlowR AppEnv
-  ) =>
-  Maybe SharedCab.Refund ->
-  Spec.CancellationType ->
-  DJourneyLeg.JourneyLeg ->
-  m ()
-cancelLegWithRefund mbRefund cancellationType journeyLeg =
-  cancelLegUtil mbRefund journeyLeg (SCR.CancellationReasonCode "") False Nothing cancellationType
+  cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId Spec.CONFIRM_CANCEL
 
 cancelLegUtil ::
   ( CacheFlow m r,
@@ -1154,14 +1136,13 @@ cancelLegUtil ::
     m ~ Kernel.Types.Flow.FlowR AppEnv,
     r ~ AppEnv
   ) =>
-  Maybe SharedCab.Refund ->
   DJourneyLeg.JourneyLeg ->
   SCR.CancellationReasonCode ->
   Bool ->
   Maybe (Id DEstimate.Estimate) ->
   Spec.CancellationType ->
   m ()
-cancelLegUtil mbRefund journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId cancellationType = do
+cancelLegUtil journeyLeg cancellationReasonCode shouldUpdateJourneyStatus cancelEstimateId cancellationType = do
   whenJust journeyLeg.legSearchId $ \searchId -> do
     case journeyLeg.mode of
       DTrip.Taxi ->
@@ -1198,7 +1179,7 @@ cancelLegUtil mbRefund journeyLeg cancellationReasonCode shouldUpdateJourneyStat
                 cancellationType
               }
       DTrip.Bus -> cancelBus searchId
-      DTrip.SharedCab -> CFRFS.cancelWithRefund mbRefund (Id searchId) cancellationType
+      DTrip.SharedCab -> CFRFS.cancel (Id searchId) cancellationType
   when shouldUpdateJourneyStatus $ do
     journey <- getJourney journeyLeg.journeyId
     updatedLegStatus <- getAllLegsStatus journey Nothing
@@ -1720,8 +1701,7 @@ generateJourneyStatusResponse journey legs = do
               userPosition = legData.userPosition,
               vehiclePositions = legData.vehiclePositions,
               mode = legData.mode,
-              fleetNo = legData.fleetNo,
-              sharedCab = legData.sharedCab
+              fleetNo = legData.fleetNo
             }
 
 markLegStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe JL.JourneyLegStatus -> Maybe JMState.TrackingStatus -> DJourneyLeg.JourneyLeg -> Maybe Int -> UTCTime -> m ()

@@ -86,9 +86,6 @@ import Lib.SessionizerMetrics.Types.Event
 import Servant (FromHttpApiData (..))
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.DriverNumber as SDN
-import qualified SharedLogic.SharedCab.Call as SharedCabCall
-import SharedLogic.SharedCab.Interest (bestEffort)
-import qualified SharedLogic.SharedCab.SessionState as Fields
 import SharedLogic.Utils (generateTwillioCallerIdentity)
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Exophone as CQExophone
@@ -330,57 +327,35 @@ getDriverMobileNumber driverNumberType callSid callFrom_ callTo_ _dtmfNumber cal
   (exophone, mbRider) <- resolveExophoneAndRider exophoneCandidates mobileNumberHash callFrom callTo
   merchantId <- CQMOC.findById exophone.merchantOperatingCityId >>= fmap (.merchantId) . fromMaybeM (MerchantOperatingCityDoesNotExist exophone.merchantOperatingCityId.getId)
 
-  rideClaim <- fmap (\details@(_, booking) -> (details, booking.primaryExophone == exophone.primaryPhone)) <$> maybe (pure Nothing) findRiderDetails mbRider
-  -- best effort: a failed driver-app lookup must not fail a ride-hailing rider's call
-  cabClaim <-
-    fmap join . bestEffort (logError . ("shared-cab call lookup failed: " <>)) $
-      maybe (pure Nothing) (SharedCabCall.liveSessionForRider . (.id)) mbRider >>= traverse \s -> do
-        number <- SharedCabCall.driverNumberOfSession s
-        dialledIsCab <- maybe False ((== exophone.id) . (.id)) <$> SharedCabCall.cabExophone s.merchantOperatingCityId
-        pure (number, dialledIsCab)
-  case SharedCabCall.riderCallTarget rideClaim cabClaim of
-    Just (Right number) -> do
-      createSharedCabCallStatus id callSid callStatus exophone merchantId
-      QCallStatus.updateCallStatusInformation (Just merchantId.getId) (Just exophone.callService) Nothing id
-      DCE.sendCallDataToKafka (Just "EXOTEL") Nothing (Just "ANONYMOUS_CALLER") (Just callSid) Nothing System (Just to)
-      return number
-    target -> do
-      let mbRiderDetails = target >>= either Just (const Nothing)
-      let driverNumberType' = if driverNumberType == BothNumber then (if exophone.callService == CallTypes.Exotel && exophone.enableAlternateNumber == Just True then BothNumber else PrimaryNumber) else driverNumberType
+  mbRiderDetails <- maybe (pure Nothing) findRiderDetails mbRider
+  let driverNumberType' = if driverNumberType == BothNumber then (if exophone.callService == CallTypes.Exotel && exophone.enableAlternateNumber == Just True then BothNumber else PrimaryNumber) else driverNumberType
 
-      (resNumber, ride, callType, dtmfNumberUsed) <-
-        case mbRiderDetails of
-          Just (dtmfNumberUsed, booking) -> do
-            ride <- runInReplica $ QRide.findActiveByRBId booking.id >>= fromMaybeM (RideWithBookingIdNotFound $ getId booking.id)
-            ensureCallStatusExists id callSid ride.id callStatus booking.merchantOperatingCityId booking.merchantId
-            decRide <- decrypt ride
-            number <- getNumberBasedOnType driverNumberType' decRide
-            return (number, ride, "ANONYMOUS_CALLER", dtmfNumberUsed)
-          Nothing -> do
-            ride <- runInReplica $ QRide.findLatestByDriverPhoneNumber callFrom >>= fromMaybeM (PersonWithPhoneNotFound callFrom)
-            booking <- runInReplica $ QB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-            ensureCallStatusExists id callSid ride.id callStatus booking.merchantOperatingCityId booking.merchantId
-            isValueAddNP <- CQVAN.isValueAddNP booking.providerId
-            when isValueAddNP $
-              throwCallError id (PersonWithPhoneNotFound callFrom) (Just exophone.merchantId.getId) (Just exophone.callService)
-            rider <- runInReplica $ Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
-            decRider <- decrypt rider
-            riderMobileNumber <- decRider.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber")
-            return (riderMobileNumber, ride, "DRIVER", Nothing)
+  (resNumber, ride, callType, dtmfNumberUsed) <-
+    case mbRiderDetails of
+      Just (dtmfNumberUsed, booking) -> do
+        ride <- runInReplica $ QRide.findActiveByRBId booking.id >>= fromMaybeM (RideWithBookingIdNotFound $ getId booking.id)
+        ensureCallStatusExists id callSid ride.id callStatus booking.merchantOperatingCityId booking.merchantId
+        decRide <- decrypt ride
+        number <- getNumberBasedOnType driverNumberType' decRide
+        return (number, ride, "ANONYMOUS_CALLER", dtmfNumberUsed)
+      Nothing -> do
+        ride <- runInReplica $ QRide.findLatestByDriverPhoneNumber callFrom >>= fromMaybeM (PersonWithPhoneNotFound callFrom)
+        booking <- runInReplica $ QB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+        ensureCallStatusExists id callSid ride.id callStatus booking.merchantOperatingCityId booking.merchantId
+        isValueAddNP <- CQVAN.isValueAddNP booking.providerId
+        when isValueAddNP $
+          throwCallError id (PersonWithPhoneNotFound callFrom) (Just exophone.merchantId.getId) (Just exophone.callService)
+        rider <- runInReplica $ Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+        decRider <- decrypt rider
+        riderMobileNumber <- decRider.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber")
+        return (riderMobileNumber, ride, "DRIVER", Nothing)
 
-      QCallStatus.updateCallStatusInformation (Just merchantId.getId) (Just exophone.callService) dtmfNumberUsed id
-      DCE.sendCallDataToKafka (Just "EXOTEL") (Just ride.id) (Just callType) (Just callSid) Nothing System (Just to)
+  QCallStatus.updateCallStatusInformation (Just merchantId.getId) (Just exophone.callService) dtmfNumberUsed id
+  DCE.sendCallDataToKafka (Just "EXOTEL") (Just ride.id) (Just callType) (Just callSid) Nothing System (Just to)
 
-      return resNumber
+  return resNumber
   where
     dropFirstZero = T.dropWhile (== '0')
-
-    createSharedCabCallStatus id callId callStatus' exophone merchantId = do
-      QCallStatus.findByCallSid callId >>= \case
-        Just _ -> pure ()
-        Nothing -> do
-          callStatusObj <- buildCallStatus id callId Nothing (exotelStatusToInterfaceStatus callStatus') exophone.merchantOperatingCityId merchantId
-          void $ QCallStatus.create callStatusObj
 
     findRiderDetails person = do
       activeBooking <-
@@ -395,7 +370,7 @@ getDriverMobileNumber driverNumberType callSid callFrom_ callTo_ _dtmfNumber cal
         Just activeBooking_ -> return $ Just (Nothing, activeBooking_)
 
     findAllByDialled dialled = do
-      allRows <- fold <$> traverse CQExophone.findAllByPhone (SharedCabCall.exophoneCandidates dialled)
+      allRows <- fold <$> traverse CQExophone.findAllByPhone [dropFirstZero dialled, "0" <> dropFirstZero dialled]
       pure $ nubBy (\a b -> a.id == b.id) allRows
 
     resolveExophoneAndRider :: [Exophone] -> DbHash -> Text -> Text -> m (Exophone, Maybe Person)
@@ -425,13 +400,7 @@ getDriverMobileNumber driverNumberType callSid callFrom_ callTo_ _dtmfNumber cal
       rd <- findRiderDetails person
       case rd >>= \(_, booking) -> (,Just person) <$> candidateForBooking booking candidates of
         Just hit -> pure (Just hit)
-        Nothing -> do
-          mbCab <-
-            fmap join . bestEffort (logError . ("shared-cab call lookup failed: " <>)) $
-              SharedCabCall.liveSessionForRider person.id
-          case mbCab >>= \s -> (,Just person) <$> find (\eo -> eo.merchantOperatingCityId == s.merchantOperatingCityId) candidates of
-            Just hit -> pure (Just hit)
-            Nothing -> firstMatching rest candidates
+        Nothing -> firstMatching rest candidates
 
     candidateForBooking booking candidates =
       find (\eo -> eo.merchantOperatingCityId == booking.merchantOperatingCityId) candidates

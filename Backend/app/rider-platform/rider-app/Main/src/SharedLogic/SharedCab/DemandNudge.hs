@@ -2,7 +2,6 @@ module SharedLogic.SharedCab.DemandNudge
   ( NudgeStop (..),
     OnRouteCab (..),
     NudgeRoute (..),
-    DemandAhead (..),
     assignRiders,
     suffixAhead,
     aheadAt,
@@ -23,21 +22,11 @@ import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import SharedLogic.CallBPPInternal (NudgeRoute (..), NudgeStop (..), OnRouteCab (..))
-import SharedLogic.SharedCab.Booking (shared)
 import qualified SharedLogic.SharedCab.Config as Config
 import qualified SharedLogic.SharedCab.Demand as Demand
-import SharedLogic.SharedCab.Keys (activeDemandRoutesKey, demandAheadKey, sessionSeenKey)
+import SharedLogic.SharedCab.Keys (activeDemandRoutesKey, sessionSeenKey)
 import qualified SharedLogic.SharedCab.Lts as Lts
-import qualified SharedLogic.SharedCab.Session as Session
-import SharedLogic.SharedCab.SessionState (Session (..), SessionStatus (..))
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
-
-data DemandAhead = DemandAhead
-  { stopCodes :: [Text],
-    ahead :: [Int],
-    at :: UTCTime
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
 assignRiders :: Int -> [Text] -> [(Text, Text, Int)] -> Map.Map Text Int
 assignRiders minHits stopCodes hits = Map.mapMaybe pick perRider
@@ -84,19 +73,17 @@ routeNudge cfg ibc now seen routeCode = do
   let stopCodes = map (.stopCode) stops
   hits <- Demand.waitHitsAtStops cfg.nudgeWindowSec cityId now stopCodes
   let ahead = suffixAhead (length stopCodes) (assignRiders cfg.nudgeMinRequestsPerRider stopCodes hits)
-  shared $ Redis.setExp (demandAheadKey cityId routeCode) (DemandAhead stopCodes ahead now) (2 * cfg.nudgeIntervalSec)
   if aheadAt ahead 0 < cfg.nudgeMinRiders
     then pure Nothing
     else do
       cabs <- Lts.readRoutePositions ibc.id routeCode
-      let candidates =
-            [ (cab, OnRouteCab {vehicleNumber = cab.vehicleNumber, nextIdx})
+      let onRoute =
+            [ OnRouteCab {vehicleNumber = cab.vehicleNumber, nextIdx}
               | cab <- cabs,
                 not (Set.member cab.vehicleNumber seen),
                 Just nextIdx <- [cabNextIdx cfg now stopCodes cab],
                 aheadAt ahead nextIdx >= cfg.nudgeMinRiders
             ]
-      onRoute <- map snd <$> filterM (hasSeatsAhead . fst) candidates
       routeName <- maybe routeCode (.shortName) <$> OTPRest.getRouteByRouteId ibc routeCode
       pure $
         Just
@@ -109,8 +96,3 @@ routeNudge cfg ibc now seen routeCode = do
               },
             map (.vehicleNumber) cabs
           )
-  where
-    hasSeatsAhead cab = hasFreeSeat <$> Session.readSession cab.vehicleNumber
-    hasFreeSeat = \case
-      Just s | s.status == ACTIVE -> s.capacity - s.walkupCount > 0
-      _ -> True

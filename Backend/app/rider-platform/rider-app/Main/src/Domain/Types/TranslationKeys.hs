@@ -190,16 +190,6 @@ data RiderPushKey
   | RiderPush_Shuttle_TrackingOnStart
   | RiderPush_Ticket_Cancelled
   | RiderPush_Pass_ExpiryReminder
-  | -- Shared cab
-    RiderPush_SharedCab_Assigned
-  | RiderPush_SharedCab_Arriving
-  | RiderPush_SharedCab_Reassigned
-  | RiderPush_SharedCab_BoardAny
-  | RiderPush_SharedCab_RouteChange
-  | RiderPush_SharedCab_BookingCancelled
-  | RiderPush_SharedCab_FindingTimeout
-  | RiderPush_SharedCab_OnTheWay
-  | RiderPush_SharedCab_ArrivingSoon
   | -- Payment order status, one key per service type and outcome
     RiderPush_Payment DOrder.PaymentServiceType Notification.Category
   deriving stock (Eq, Generic)
@@ -288,16 +278,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Frfs_TripDetailsUpdated,
            RiderPush_Shuttle_TrackingOnStart,
            RiderPush_Ticket_Cancelled,
-           RiderPush_Pass_ExpiryReminder,
-           RiderPush_SharedCab_Assigned,
-           RiderPush_SharedCab_Arriving,
-           RiderPush_SharedCab_Reassigned,
-           RiderPush_SharedCab_BoardAny,
-           RiderPush_SharedCab_RouteChange,
-           RiderPush_SharedCab_BookingCancelled,
-           RiderPush_SharedCab_FindingTimeout,
-           RiderPush_SharedCab_OnTheWay,
-           RiderPush_SharedCab_ArrivingSoon
+           RiderPush_Pass_ExpiryReminder
          ]
       <> map RiderPush_Ride_EditDestError [minBound .. maxBound]
       <> [ RiderPush_Payment serviceType category
@@ -390,15 +371,6 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Shuttle_TrackingOnStart -> Just "SHUTTLE_TRACKING_ON_START"
     RiderPush_Ticket_Cancelled -> Just "TICKET_CANCELLED"
     RiderPush_Pass_ExpiryReminder -> Just "PASS_EXPIRY_REMINDER"
-    RiderPush_SharedCab_Assigned -> Just "SHARED_CAB_ASSIGNED"
-    RiderPush_SharedCab_Arriving -> Just "SHARED_CAB_ARRIVING"
-    RiderPush_SharedCab_Reassigned -> Just "SHARED_CAB_REASSIGNED"
-    RiderPush_SharedCab_BoardAny -> Just "SHARED_CAB_BOARD_ANY"
-    RiderPush_SharedCab_RouteChange -> Just "SHARED_CAB_ROUTE_CHANGE"
-    RiderPush_SharedCab_BookingCancelled -> Just "SHARED_CAB_BOOKING_CANCELLED"
-    RiderPush_SharedCab_FindingTimeout -> Just "SHARED_CAB_FINDING_TIMEOUT"
-    RiderPush_SharedCab_OnTheWay -> Just "SHARED_CAB_ON_THE_WAY"
-    RiderPush_SharedCab_ArrivingSoon -> Just "SHARED_CAB_ARRIVING_SOON"
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the

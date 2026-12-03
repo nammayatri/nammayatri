@@ -239,8 +239,7 @@ instance JT.JourneyLeg TaxiLegRequest m where
             mode = DTrip.Taxi,
             fleetNo = Nothing,
             serviceTierType = Nothing,
-            merchantOperatingCityId = req.journeyLeg.merchantOperatingCityId,
-            sharedCab = Nothing
+            merchantOperatingCityId = req.journeyLeg.merchantOperatingCityId
           }
   getState _ = throwError (InternalError "Not Supported")
 

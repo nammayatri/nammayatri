@@ -2,7 +2,6 @@ imports:
   ServiceTierType: BecknV2.FRFS.Enums
   SharedCabSession: SharedLogic.SharedCab.SessionView
   FRFSTicketBooking: Domain.Types.FRFSTicketBooking
-  APISuccess: Kernel.Types.APISuccess
   HighPrecMoney: Kernel.Types.Common
 
 module: SharedCabInternal
@@ -10,17 +9,17 @@ module: SharedCabInternal
 # SharedCabSession lives in SharedLogic.SharedCab.SessionView because its `route` field clashes with Servant.route.
 types:
   NearbyStandDemand:
-    stopCode: "!Text"
+    stopCode: Text
     lat: Double
     lon: Double
     searching: Int
 
   SharedRunPassenger:
-    ticketBookingId: "!Text"
-    firstName: "!Text"
+    ticketBookingId: Text
+    firstName: Text
     seats: Int
-    boardStopCode: "!Text"
-    dropStopCode: "!Text"
+    boardStopCode: Text
+    dropStopCode: Text
     boarded: Bool
     fare: HighPrecMoney
 
@@ -28,22 +27,12 @@ types:
   # BOARDED_WITH_OTP carries the rider's per-booking code in `otp` and is accepted only where the feed's
   # boarding knob is OTP; NO_SHOW is the driver giving up on a booked rider after the configured wait.
   SharedCabBookingOperation:
-    enum: "ACCEPT,DECLINE,CANCEL,BOARDED_WITHOUT_CODE,BOARDED_WITH_OTP,NO_SHOW,DROPPED"
+    enum: "BOARDED_WITHOUT_CODE,BOARDED_WITH_OTP,NO_SHOW,DROPPED"
 
   SharedCabBookingOperationReq:
     operation: SharedCabBookingOperation
-    driverId: Text
     vehicleNumber: Text
-    reason: Maybe Text
     otp: Maybe Text
-
-  RiderCallNumberResp:
-    riderNumber: "!Text"
-
-  SharedCabMessageReq:
-    driverId: Text
-    vehicleNumber: Text
-    message: Text
 
 apis:
   - GET:
@@ -94,26 +83,3 @@ apis:
         type: SharedCabBookingOperationReq
       response:
         type: SharedCabSession
-  - GET:
-      endpoint: /sharedCab/booking/{bookingId}/callNumber
-      auth: NoAuth
-      headers:
-        token: Text
-      params:
-        bookingId: Id FRFSTicketBooking
-      mandatoryQuery:
-        driverId: Text
-        vehicleNumber: Text
-      response:
-        type: RiderCallNumberResp
-  - POST:
-      endpoint: /sharedCab/booking/{bookingId}/message
-      auth: NoAuth
-      headers:
-        token: Text
-      params:
-        bookingId: Id FRFSTicketBooking
-      request:
-        type: SharedCabMessageReq
-      response:
-        type: APISuccess

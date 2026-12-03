@@ -53,7 +53,7 @@ updateAppAttestationConfig ::
 updateAppAttestationConfig appAttestationConfig merchantOperatingCityId = do
   _now <- getCurrentTime
   updateOneWithKV
-    [ Se.Set Beam.appAttestationConfig (((appAttestationConfig >>= Just . Data.Aeson.toJSON))),
+    [ Se.Set Beam.appAttestationConfig (appAttestationConfig >>= Just . Data.Aeson.toJSON),
       Se.Set Beam.updatedAt _now
     ]
     [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
@@ -80,7 +80,7 @@ updateByPrimaryKey (Domain.Types.RiderConfig.RiderConfig {..}) = do
   updateWithKV
     [ Se.Set Beam.allowMultipleOpenMeterRides (Just allowMultipleOpenMeterRides),
       Se.Set Beam.alwaysAllowedNotificationCategories (Just (map show alwaysAllowedNotificationCategories)),
-      Se.Set Beam.appAttestationConfig (((appAttestationConfig >>= Just . Data.Aeson.toJSON))),
+      Se.Set Beam.appAttestationConfig (appAttestationConfig >>= Just . Data.Aeson.toJSON),
       Se.Set Beam.appUrl appUrl,
       Se.Set Beam.autoFavouriteDriverOnFiveStarRating (Just autoFavouriteDriverOnFiveStarRating),
       Se.Set Beam.autoSendBookingDetailsViaWhatsapp autoSendBookingDetailsViaWhatsapp,
@@ -561,7 +561,7 @@ instance ToTType' Beam.RiderConfig Domain.Types.RiderConfig.RiderConfig where
     Beam.RiderConfigT
       { Beam.allowMultipleOpenMeterRides = Just allowMultipleOpenMeterRides,
         Beam.alwaysAllowedNotificationCategories = Just (map show alwaysAllowedNotificationCategories),
-        Beam.appAttestationConfig = ((appAttestationConfig >>= Just . Data.Aeson.toJSON)),
+        Beam.appAttestationConfig = appAttestationConfig >>= Just . Data.Aeson.toJSON,
         Beam.appUrl = appUrl,
         Beam.autoFavouriteDriverOnFiveStarRating = Just autoFavouriteDriverOnFiveStarRating,
         Beam.autoSendBookingDetailsViaWhatsapp = autoSendBookingDetailsViaWhatsapp,

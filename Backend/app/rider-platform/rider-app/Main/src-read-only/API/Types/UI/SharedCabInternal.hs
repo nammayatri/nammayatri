@@ -13,32 +13,15 @@ data NearbyStandDemand = NearbyStandDemand {lat :: Kernel.Prelude.Double, lon ::
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data RiderCallNumberResp = RiderCallNumberResp {riderNumber :: Kernel.Prelude.Text}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
 data SharedCabBookingOperation
-  = ACCEPT
-  | DECLINE
-  | CANCEL
-  | BOARDED_WITHOUT_CODE
+  = BOARDED_WITHOUT_CODE
   | BOARDED_WITH_OTP
   | NO_SHOW
   | DROPPED
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data SharedCabBookingOperationReq = SharedCabBookingOperationReq
-  { driverId :: Kernel.Prelude.Text,
-    operation :: SharedCabBookingOperation,
-    otp :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    vehicleNumber :: Kernel.Prelude.Text
-  }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data SharedCabMessageReq = SharedCabMessageReq {driverId :: Kernel.Prelude.Text, message :: Kernel.Prelude.Text, vehicleNumber :: Kernel.Prelude.Text}
+data SharedCabBookingOperationReq = SharedCabBookingOperationReq {operation :: SharedCabBookingOperation, otp :: Kernel.Prelude.Maybe Kernel.Prelude.Text, vehicleNumber :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
