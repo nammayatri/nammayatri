@@ -136,4 +136,4 @@ data VpaFromNumberResp = VpaFromNumberResp {vpa :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum (''ClearDuesStatus))
+$(mkHttpInstancesForEnum ''ClearDuesStatus)

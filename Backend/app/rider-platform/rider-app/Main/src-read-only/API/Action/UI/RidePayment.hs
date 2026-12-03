@@ -26,7 +26,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  (TokenAuth :> ("payment" :> ("methods" :> Get ('[JSON]) API.Types.UI.RidePayment.PaymentMethodsResponse)))
+  (TokenAuth :> ("payment" :> ("methods" :> Get '[JSON] API.Types.UI.RidePayment.PaymentMethodsResponse)))
     :<|> ( ( TokenAuth
                :> ( "payment"
                       :> ( "methods"
@@ -35,7 +35,7 @@ type API =
                                     Kernel.External.Payment.Interface.Types.PaymentMethodId
                                     :> ( "makeDefault"
                                            :> Post
-                                                ('[JSON])
+                                                '[JSON]
                                                 Kernel.Types.APISuccess.APISuccess
                                        )
                                 )
@@ -47,7 +47,7 @@ type API =
                                :> ( "intent"
                                       :> ( "setup"
                                              :> Get
-                                                  ('[JSON])
+                                                  '[JSON]
                                                   API.Types.UI.RidePayment.SetupIntentResponse
                                          )
                                   )
@@ -58,7 +58,7 @@ type API =
                                         :> ( "intent"
                                                :> ( "payment"
                                                       :> Get
-                                                           ('[JSON])
+                                                           '[JSON]
                                                            API.Types.UI.RidePayment.PaymentIntentResponse
                                                   )
                                            )
@@ -75,7 +75,7 @@ type API =
                                                                       Kernel.External.Payment.Interface.Types.PaymentMethodId
                                                                       :> ( "update"
                                                                              :> Post
-                                                                                  ('[JSON])
+                                                                                  '[JSON]
                                                                                   Kernel.Types.APISuccess.APISuccess
                                                                          )
                                                                   )
@@ -91,7 +91,7 @@ type API =
                                                                         Kernel.External.Payment.Interface.Types.PaymentMethodId
                                                                         :> ( "delete"
                                                                                :> Delete
-                                                                                    ('[JSON])
+                                                                                    '[JSON]
                                                                                     Kernel.Types.APISuccess.APISuccess
                                                                            )
                                                                     )
@@ -105,10 +105,10 @@ type API =
                                                                           (Kernel.Types.Id.Id Domain.Types.Ride.Ride)
                                                                           :> ( "addTip"
                                                                                  :> ( ReqBody
-                                                                                        ('[JSON])
+                                                                                        '[JSON]
                                                                                         API.Types.UI.RidePayment.AddTipRequest
                                                                                         :> Post
-                                                                                             ('[JSON])
+                                                                                             '[JSON]
                                                                                              Kernel.Types.APISuccess.APISuccess
                                                                                     )
                                                                              )
@@ -119,7 +119,7 @@ type API =
                                                                      :> ( "payment"
                                                                             :> ( "customer"
                                                                                    :> Get
-                                                                                        ('[JSON])
+                                                                                        '[JSON]
                                                                                         Kernel.External.Payment.Interface.Types.CreateCustomerResp
                                                                                )
                                                                         )
@@ -132,10 +132,10 @@ type API =
                                                                                             :> ( "refundRequest"
                                                                                                    :> ( "create"
                                                                                                           :> ( ReqBody
-                                                                                                                 ('[JSON])
+                                                                                                                 '[JSON]
                                                                                                                  API.Types.UI.RidePayment.RefundRequestReq
                                                                                                                  :> Post
-                                                                                                                      ('[JSON])
+                                                                                                                      '[JSON]
                                                                                                                       Kernel.Types.APISuccess.APISuccess
                                                                                                              )
                                                                                                       )
@@ -150,7 +150,7 @@ type API =
                                                                                                      (Kernel.Types.Id.Id Domain.Types.Ride.Ride)
                                                                                                      :> ( "refundRequest"
                                                                                                             :> Get
-                                                                                                                 ('[JSON])
+                                                                                                                 '[JSON]
                                                                                                                  API.Types.UI.RidePayment.RefundRequestListResp
                                                                                                         )
                                                                                                  )
@@ -163,7 +163,7 @@ type API =
                                                                                                               (Kernel.Types.Id.Id Domain.Types.Ride.Ride)
                                                                                                               :> ( "fareBreakup"
                                                                                                                      :> Get
-                                                                                                                          ('[JSON])
+                                                                                                                          '[JSON]
                                                                                                                           API.Types.UI.RidePayment.FareBreakupRes
                                                                                                                  )
                                                                                                           )
@@ -173,7 +173,7 @@ type API =
                                                                                                          :> ( "payment"
                                                                                                                 :> ( "getDueAmount"
                                                                                                                        :> Get
-                                                                                                                            ('[JSON])
+                                                                                                                            '[JSON]
                                                                                                                             API.Types.UI.RidePayment.GetDueAmountResp
                                                                                                                    )
                                                                                                             )
@@ -182,10 +182,10 @@ type API =
                                                                                                                   :> ( "payment"
                                                                                                                          :> ( "clearDues"
                                                                                                                                 :> ( ReqBody
-                                                                                                                                       ('[JSON])
+                                                                                                                                       '[JSON]
                                                                                                                                        API.Types.UI.RidePayment.ClearDuesReq
                                                                                                                                        :> Post
-                                                                                                                                            ('[JSON])
+                                                                                                                                            '[JSON]
                                                                                                                                             API.Types.UI.RidePayment.ClearDuesResp
                                                                                                                                    )
                                                                                                                             )
@@ -199,7 +199,7 @@ type API =
                                                                                                                                                 (Kernel.Types.Id.Id Domain.Types.Ride.Ride)
                                                                                                                                                 :> ( "capture"
                                                                                                                                                        :> Post
-                                                                                                                                                            ('[JSON])
+                                                                                                                                                            '[JSON]
                                                                                                                                                             Kernel.Types.APISuccess.APISuccess
                                                                                                                                                    )
                                                                                                                                             )
@@ -213,7 +213,7 @@ type API =
                                                                                                                                                          "vpa"
                                                                                                                                                          Kernel.Prelude.Text
                                                                                                                                                          :> Post
-                                                                                                                                                              ('[JSON])
+                                                                                                                                                              '[JSON]
                                                                                                                                                               Kernel.Types.APISuccess.APISuccess
                                                                                                                                                      )
                                                                                                                                               )
@@ -223,7 +223,7 @@ type API =
                                                                                                                                              :> ( "payment"
                                                                                                                                                     :> ( "vpaFromNumber"
                                                                                                                                                            :> Get
-                                                                                                                                                                ('[JSON])
+                                                                                                                                                                '[JSON]
                                                                                                                                                                 API.Types.UI.RidePayment.VpaFromNumberResp
                                                                                                                                                        )
                                                                                                                                                 )
@@ -233,7 +233,7 @@ type API =
                                                                                                                                                            :> ( "stripe"
                                                                                                                                                                   :> ( "publishableKey"
                                                                                                                                                                          :> Get
-                                                                                                                                                                              ('[JSON])
+                                                                                                                                                                              '[JSON]
                                                                                                                                                                               API.Types.UI.RidePayment.StripePublishableKeyResp
                                                                                                                                                                      )
                                                                                                                                                               )
