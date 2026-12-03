@@ -780,6 +780,7 @@ library
       SharedLogic.Finance.Reconciliation.Recipes.PrepaidPgPayoutVsPayoutRequest
       SharedLogic.Finance.Reconciliation.Recipes.PrepaidSubscriptionPurchaseVsTransaction
       SharedLogic.Finance.Reconciliation.Recipes.RsfBapClaimVsPlatformRide
+      SharedLogic.Finance.Reconciliation.Recipes.RsfRideVsBapSettlement
       SharedLogic.Finance.Reconciliation.Recipes.RsfUtrClaimVsBankReceipt
       SharedLogic.Finance.Reconciliation.SubscriptionMeta
       SharedLogic.Finance.RideInvoice

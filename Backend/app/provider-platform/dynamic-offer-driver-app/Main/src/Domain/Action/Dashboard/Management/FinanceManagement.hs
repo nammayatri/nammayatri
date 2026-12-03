@@ -83,7 +83,6 @@ import qualified Lib.Finance.Domain.Types.JournalEntryTransaction as Fields
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LedgerEntry
 import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as PgPaymentSettlementReport
 import qualified Lib.Finance.Domain.Types.ReconciliationEntry as ReconciliationEntry
-import qualified Lib.Finance.Domain.Types.ReconciliationSummary as Fields
 import qualified Lib.Finance.Domain.Types.SapJournalEntry as SJE
 import Lib.Finance.Invoice.PdfService
 import qualified Lib.Finance.Invoice.RenderTemplate as FRT
@@ -107,7 +106,6 @@ import qualified Lib.Finance.Storage.Queries.LedgerEntry as QLedgerEntry
 import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerEntryExtra
 import qualified Lib.Finance.Storage.Queries.PgPaymentSettlementReportExtra as QPgPaymentSettlementReport
 import qualified Lib.Finance.Storage.Queries.ReconciliationEntryExtra as QReconEntryExtra
-import qualified Lib.Finance.Storage.Queries.ReconciliationSummaryExtra as QReconSummaryExtra
 import qualified Lib.Finance.Storage.Queries.SapJournalEntry as QSJE
 import qualified Lib.Payment.Domain.Types.PaymentOrder as PaymentOrder
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as PaymentTransaction
@@ -155,9 +153,6 @@ maxPageLimit = 100
 
 reconMaxPageLimit :: Int
 reconMaxPageLimit = 1000
-
-reconExactPagingMaxRows :: Int
-reconExactPagingMaxRows = 3000
 
 mkPageLimit :: Maybe Int -> Int
 mkPageLimit = min maxPageLimit . max 0 . fromMaybe defaultPageLimit
@@ -850,23 +845,19 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
       adjustedFromDate = addUTCTime (- istOffset) <$> mbFromDate
       adjustedToDate = addUTCTime (- istOffset) <$> mbToDate
 
-  summaries <- QReconSummaryExtra.findByDateRangeAndSpec domain source target merchantOpCityId.getId adjustedFromDate adjustedToDate
-  let summaryIds = map (.id) summaries
-  -- Re-runs and the sweep make summary counts unsummable, so the cards come from the entries.
-  entries <- QReconEntryExtra.findAllBySummaryIds summaryIds
-  let selected = [e | e <- entries, null statuses || e.reconStatus `elem` statuses]
-  -- Exact KV paging excludes every Redis row by id, which Postgres rejects past ~3.3k rows;
-  -- larger ranges cut the same id-ordered page from the list already loaded.
-  page <-
-    if length entries <= reconExactPagingMaxRows
-      then QReconEntryExtra.findBySummaryIdsWithPagination summaryIds statuses limit offset
-      else pure . take limit . drop offset $ sortOn (.id) selected
+  -- Re-runs and the sweep make summary counts unsummable, so the cards are summed from the entries, in the database.
+  statusTotals <- QReconEntryExtra.findStatusAggregates domain source target merchantOpCityId.getId adjustedFromDate adjustedToDate
+  -- An 'Individual' recipe has no groups to sum; specs outside this registry (RSF) may.
+  groupTotals <- case (.grouping) <$> ReconJob.lookupRecipe (reconciliationRegistry :: ReconJob.RecipeRegistry Flow) spec of
+    Just ReconT.Individual -> pure []
+    _ -> QReconEntryExtra.findGroupAggregates domain source target merchantOpCityId.getId adjustedFromDate adjustedToDate
+  page <- QReconEntryExtra.findPageBySpecScopeAndDateRange domain source target merchantOpCityId.getId adjustedFromDate adjustedToDate statuses limit offset
 
   let (matched, mismatched) = partition (\e -> e.reconStatus == ReconT.MATCHED) page
   pure
     API.ReconciliationRes
-      { summary = toApiSummary (ReconRunner.entryTotals entries),
-        totalItems = length selected,
+      { summary = toApiSummary (ReconRunner.aggregateTotals statusTotals groupTotals),
+        totalItems = sum [t.aggCount | t <- statusTotals, null statuses || t.aggStatus `elem` statuses],
         exceptions = map (toReconEntry spec) mismatched,
         completed = map (toReconEntry spec) matched
       }
@@ -887,10 +878,8 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
     toReconEntry :: ReconT.ReconciliationSpec -> ReconciliationEntry.ReconciliationEntry -> API.ReconciliationEntry
     toReconEntry spec entry =
       let meta = decodeEntityMeta entry.entityMeta
+          targetSide = targetMeta entry meta
           remainingBal = metaField meta "remainingSubscriptionBalance"
-          isPurchaseVsTxn =
-            (spec.source == ReconT.SUBSCRIPTION_PURCHASE)
-              && (spec.target == ReconT.LEDGER)
           mSubId = subscriptionPurchaseIdFromReconEntry entry
           baseEntry =
             API.ReconciliationEntry
@@ -926,13 +915,21 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 totalTransactionAmount = metaField meta "totalTransactionAmount",
                 subscriptionPurchaseId = Nothing,
                 purchaseTimestamp = Nothing,
-                purchaseStatus = Nothing,
+                purchaseStatus = metaField meta "purchaseStatus",
                 planName = Nothing,
                 entitledAmount = Nothing,
                 consumedAmount = Nothing,
                 remainingAmount = Nothing,
-                transactionType = Nothing,
+                transactionType = targetTxnTypes targetSide,
                 linkedEntityId = Nothing,
+                rideCompletedAt = Nothing,
+                -- ── Report fields ─────────────────────────────────
+                rideId = metaField meta "rideId",
+                fleetOwnerId = metaField meta "fleetOwnerId",
+                paymentMode = metaField meta "mode",
+                rideEndTime = metaField meta "rideEndTime",
+                sourceCreatedAt = metaField meta "createdAt",
+                buyerAppName = Nothing,
                 -- ── B1: stable identity + upsert bookkeeping ──────
                 entryKey = Just entry.entryKey,
                 firstSeenAt = Just entry.firstSeenAt,
@@ -946,8 +943,8 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 groupSourceTotal = entry.groupSourceTotal,
                 groupTargetAmount = entry.groupTargetAmount
               }
-       in if isPurchaseVsTxn
-            then
+       in case (spec.source, spec.target) of
+            (ReconT.SUBSCRIPTION_PURCHASE, ReconT.LEDGER) ->
               baseEntry
                 { API.subscriptionPurchaseId = mSubId,
                   API.purchaseTimestamp = entry.transactionDate,
@@ -958,7 +955,29 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                   API.remainingAmount = remainingBal,
                   API.linkedEntityId = mSubId
                 }
-            else baseEntry
+            -- The row is a booking; its ride is the linked entity. The purchases are
+            -- the ones the ride debit drew from; a ride can span two.
+            (ReconT.DSR, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.linkedEntityId = metaField meta "rideId",
+                  API.rideCompletedAt = metaField meta "rideCompletedAt",
+                  API.subscriptionPurchaseId = case metaField targetSide "subscriptionPurchaseIds" of
+                    Just purchaseIds@(_ : _) -> Just (T.intercalate ", " purchaseIds)
+                    _ -> Nothing
+                }
+            (ReconT.DSSR, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.subscriptionPurchaseId = entry.entityId,
+                  API.purchaseTimestamp = metaField meta "purchaseTimestamp",
+                  API.purchaseStatus = metaField meta "purchaseStatus"
+                }
+            -- An order missing on our side has no ride, so its buyer app comes from the settlement.
+            (ReconT.RIDE, ReconT.RSF_CLAIM) ->
+              baseEntry
+                { API.partyId = entry.partyId <|> metaField targetSide "bapId",
+                  API.buyerAppName = metaField meta "bapName" <|> metaField targetSide "bapName"
+                }
+            _ -> baseEntry
 
     -- Decode the entity's meta blob once per entry; recipes serialize it as
     -- an object, so anything else (unlikely) parses as an empty map.
@@ -972,6 +991,19 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
       case A.fromJSON val of
         AT.Success x -> Just x
         _ -> Nothing
+
+    -- Target-side meta: the runner keeps it under "target" on a source's entry; an orphan target's entry holds it whole.
+    targetMeta :: ReconciliationEntry.ReconciliationEntry -> AKM.KeyMap A.Value -> AKM.KeyMap A.Value
+    targetMeta entry obj
+      | isNothing entry.sourceRecordId = obj
+      | otherwise = case AKM.lookup "target" obj of
+        Just (A.Object tgt) -> tgt
+        _ -> AKM.empty
+
+    targetTxnTypes :: AKM.KeyMap A.Value -> Maybe Text
+    targetTxnTypes tgt = case metaField tgt "referenceTypes" of
+      Just types@(_ : _) -> Just (T.intercalate ", " types)
+      _ -> metaField tgt "referenceType"
 
 -- | Trigger a reconciliation job.
 --

@@ -1,11 +1,11 @@
 {-
   Prepaid Subscription :: DSSR ↔ SubscriptionCredit ledger.
 
-  For every ACTIVE subscription_purchase in the chunk (keyed on
-  purchaseTimestamp):
+  For every paid (ACTIVE / EXHAUSTED / EXPIRED) subscription_purchase in the
+  chunk (keyed on purchaseTimestamp):
     * expected = subscription.planRideCredit
-    * actual   = first ledger entry with reference_type = 'SubscriptionCredit'
-                 and reference_id = subscription.id
+    * actual   = first live (not voided) ledger entry with
+                 reference_type = 'SubscriptionCredit' and reference_id = subscription.id
 
   Ports doReconciliationDssrVsSubscription + processDssrVsSubscription from
   the retired SharedLogic.Finance.Reconciliation module.
@@ -74,7 +74,7 @@ fetchSources ::
   ReconT.DateRange ->
   m [ReconT.SourceRecord]
 fetchSources scope range = do
-  subs <- QSubPurchase.findActiveByDateRange (Id scope.merchantOperatingCityId) range.from range.to
+  subs <- QSubPurchase.findPaidByDateRange (Id scope.merchantOperatingCityId) range.from range.to
   forM subs $ \sub -> do
     extraPairs <- subscriptionMetaPairs sub
     let sid = sub.id.getId
@@ -89,11 +89,14 @@ fetchSources scope range = do
           srcMeta =
             Just . A.object $
               [ "planFee" .= sub.planFee,
-                "purchaseTimestamp" .= sub.purchaseTimestamp
+                "purchaseTimestamp" .= sub.purchaseTimestamp,
+                "createdAt" .= sub.createdAt,
+                -- Status when the recon ran.
+                "purchaseStatus" .= sub.status
               ]
                 <> extraPairs,
           srcTimestamp = sub.createdAt,
-          srcLifecycle = ReconT.Settled -- ACTIVE subscriptions are past the purchase step.
+          srcLifecycle = ReconT.Settled -- Paid subscriptions are past the purchase step.
         }
 
 fetchTargets ::
@@ -108,8 +111,9 @@ fetchTargets _scope subIds = do
     QLedgerExtra.findByReferenceTypesAndReferenceIds
       [subscriptionCreditReferenceType]
       (HS.toList subIds)
+  -- A voided credit was reversed, so it is never the purchase's real credit.
   let firstBySub :: HM.HashMap Text LedgerEntry.LedgerEntry
-      firstBySub = HM.fromListWith (\_new old -> old) [(e.referenceId, e) | e <- entries]
+      firstBySub = HM.fromListWith (\_new old -> old) [(e.referenceId, e) | e <- entries, e.status /= LedgerEntry.VOIDED]
   pure
     [ ReconT.TargetRecord
         { tgtId = e.id.getId,

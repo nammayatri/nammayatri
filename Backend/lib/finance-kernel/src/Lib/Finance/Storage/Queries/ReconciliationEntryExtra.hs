@@ -1,6 +1,9 @@
 module Lib.Finance.Storage.Queries.ReconciliationEntryExtra
-  ( findAllBySummaryIds,
-    findBySummaryIdsWithPagination,
+  ( StatusAggregate (..),
+    GroupAggregate (..),
+    findPageBySpecScopeAndDateRange,
+    findStatusAggregates,
+    findGroupAggregates,
     findBySpecAndSourceIds,
     findByNaturalKeys,
     findSourceDerivedByMatchKeys,
@@ -11,12 +14,17 @@ where
 
 import qualified Data.HashMap.Strict as HM
 import Data.List (partition)
+import qualified Database.Beam as B
+import Database.Beam.Postgres (Postgres)
+import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
+import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.Prelude
+import Kernel.Types.Common (HighPrecMoney)
+import Kernel.Types.Error (GenericError (InternalError))
 import Kernel.Types.Id
-import Kernel.Utils.Common (MonadFlow, generateGUID, getCurrentTime)
+import Kernel.Utils.Common (MonadFlow, generateGUID, getCurrentTime, throwError)
 import qualified Lib.Finance.Domain.Types.ReconciliationEntry as Domain
-import qualified Lib.Finance.Domain.Types.ReconciliationSummary as DomainSummary
 import qualified Lib.Finance.Reconciliation.Types as ReconT
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Beam.ReconciliationEntry as Beam
@@ -24,32 +32,135 @@ import Lib.Finance.Storage.Queries.ReconciliationEntry ()
 import qualified Lib.Finance.Storage.Queries.ReconciliationEntry as QReconEntry
 import qualified Sequelize as Se
 
-findAllBySummaryIds ::
+-- | One page of a spec's entries for a city and reconciliation-date range, ordered by id. Like the RSF pages, the
+--   filter has no KV key, so the limit and offset run in Postgres. An empty status list means every status.
+findPageBySpecScopeAndDateRange ::
   (BeamFlow m r) =>
-  [Id DomainSummary.ReconciliationSummary] ->
-  m [Domain.ReconciliationEntry]
-findAllBySummaryIds [] = pure []
-findAllBySummaryIds summaryIds = findAllWithKV [Se.Is Beam.summaryId $ Se.In (map getId summaryIds)]
-
--- | Ordered by the unique id so offset pages are stable; created_at is shared by every entry of a run.
---   An empty status list means every status.
-findBySummaryIdsWithPagination ::
-  (BeamFlow m r) =>
-  [Id DomainSummary.ReconciliationSummary] ->
+  ReconT.Domain ->
+  ReconT.DataSource ->
+  ReconT.DataSource ->
+  Text -> -- merchantOperatingCityId
+  Maybe UTCTime ->
+  Maybe UTCTime ->
   [ReconT.ReconciliationStatus] ->
   Int -> -- limit
   Int -> -- offset
   m [Domain.ReconciliationEntry]
-findBySummaryIdsWithPagination [] _ _ _ = pure []
-findBySummaryIdsWithPagination summaryIds statuses limit offset =
+findPageBySpecScopeAndDateRange domain source target opCityId mbFrom mbTo statuses limit offset =
   findAllWithOptionsKV
     [ Se.And $
-        Se.Is Beam.summaryId (Se.In (map getId summaryIds)) :
-          [Se.Is Beam.reconStatus $ Se.In statuses | not (null statuses)]
+        specScopeInRange domain source target opCityId mbFrom mbTo
+          <> [Se.Is Beam.reconStatus $ Se.In statuses | not (null statuses)]
     ]
     (Se.Asc Beam.id)
     (Just limit)
     (Just offset)
+
+specScopeInRange :: ReconT.Domain -> ReconT.DataSource -> ReconT.DataSource -> Text -> Maybe UTCTime -> Maybe UTCTime -> [Se.Clause Postgres Beam.ReconciliationEntryT]
+specScopeInRange domain source target opCityId mbFrom mbTo =
+  [ Se.Is Beam.domain $ Se.Eq domain,
+    Se.Is Beam.source $ Se.Eq source,
+    Se.Is Beam.target $ Se.Eq target,
+    Se.Is Beam.merchantOperatingCityId $ Se.Eq (Just opCityId)
+  ]
+    <> [Se.Is Beam.reconciliationDate $ Se.GreaterThanOrEq from | Just from <- [mbFrom]]
+    <> [Se.Is Beam.reconciliationDate $ Se.LessThanOrEq to | Just to <- [mbTo]]
+
+-- | Per recon status: how many entries, their expected total, and the actual total and dispute of the entries
+--   outside a 'GroupByTargetKey' group.
+data StatusAggregate = StatusAggregate
+  { aggStatus :: ReconT.ReconciliationStatus,
+    aggCount :: Int,
+    aggExpected :: HighPrecMoney,
+    aggIndividualActual :: HighPrecMoney,
+    aggIndividualDispute :: HighPrecMoney
+  }
+
+-- | One 'GroupByTargetKey' group: its target counted once, its members' expected total, and how many still await settlement.
+data GroupAggregate = GroupAggregate
+  { groupTarget :: HighPrecMoney,
+    groupExpected :: HighPrecMoney,
+    groupAwaiting :: Int
+  }
+
+-- | The same filter as the page above, summed per status in the database (KV has no aggregates).
+findStatusAggregates ::
+  (BeamFlow m r) =>
+  ReconT.Domain ->
+  ReconT.DataSource ->
+  ReconT.DataSource ->
+  Text ->
+  Maybe UTCTime ->
+  Maybe UTCTime ->
+  m [StatusAggregate]
+findStatusAggregates domain source target opCityId mbFrom mbTo = do
+  dbConf <- getReplicaBeamConfig
+  res <-
+    L.runDB dbConf $
+      L.findRows $
+        B.select $
+          B.aggregate_
+            ( \e ->
+                ( B.group_ (Beam.reconStatus e),
+                  B.as_ @Int B.countAll_,
+                  B.coalesce_ [B.sum_ (Beam.expectedAmount e)] (B.val_ 0),
+                  B.coalesce_ [B.sum_ (B.ifThenElse_ (B.isNothing_ (Beam.groupTargetAmount e)) (Beam.actualAmount e) (B.val_ 0))] (B.val_ 0),
+                  B.coalesce_ [B.sum_ (B.ifThenElse_ (B.isNothing_ (Beam.groupTargetAmount e)) (abs (Beam.variance e)) (B.val_ 0))] (B.val_ 0)
+                )
+            )
+            $ B.filter_' (specScopeInRangeQ domain source target opCityId mbFrom mbTo) $
+              B.all_ (reconEntries reconEntryDB)
+  case res of
+    Left err -> throwError $ InternalError ("Recon status totals failed: " <> show err)
+    Right rows -> pure [StatusAggregate {..} | (aggStatus, aggCount, aggExpected, aggIndividualActual, aggIndividualDispute) <- rows]
+
+-- | The same filter, one row per 'GroupByTargetKey' group.
+findGroupAggregates ::
+  (BeamFlow m r) =>
+  ReconT.Domain ->
+  ReconT.DataSource ->
+  ReconT.DataSource ->
+  Text ->
+  Maybe UTCTime ->
+  Maybe UTCTime ->
+  m [GroupAggregate]
+findGroupAggregates domain source target opCityId mbFrom mbTo = do
+  dbConf <- getReplicaBeamConfig
+  res <-
+    L.runDB dbConf $
+      L.findRows $
+        B.select $
+          B.aggregate_
+            ( \e ->
+                ( B.group_ (Beam.groupTargetKey e),
+                  B.coalesce_ [B.max_ (B.fromMaybe_ (B.val_ 0) (Beam.groupTargetAmount e))] (B.val_ 0),
+                  B.coalesce_ [B.sum_ (Beam.expectedAmount e)] (B.val_ 0),
+                  B.coalesce_ [B.sum_ (B.ifThenElse_ (Beam.reconStatus e B.==. B.val_ ReconT.AWAITING_SETTLEMENT) (B.val_ (1 :: Int)) (B.val_ 0))] (B.val_ 0)
+                )
+            )
+            $ B.filter_' (\e -> specScopeInRangeQ domain source target opCityId mbFrom mbTo e B.&&?. B.sqlBool_ (B.isJust_ (Beam.groupTargetAmount e))) $
+              B.all_ (reconEntries reconEntryDB)
+  case res of
+    Left err -> throwError $ InternalError ("Recon group totals failed: " <> show err)
+    Right rows -> pure [GroupAggregate {..} | (_, groupTarget, groupExpected, groupAwaiting) <- rows]
+
+specScopeInRangeQ :: ReconT.Domain -> ReconT.DataSource -> ReconT.DataSource -> Text -> Maybe UTCTime -> Maybe UTCTime -> Beam.ReconciliationEntryT (B.QExpr Postgres s) -> B.QExpr Postgres s B.SqlBool
+specScopeInRangeQ domain source target opCityId mbFrom mbTo e =
+  B.sqlBool_ (Beam.domain e B.==. B.val_ domain)
+    B.&&?. B.sqlBool_ (Beam.source e B.==. B.val_ source)
+    B.&&?. B.sqlBool_ (Beam.target e B.==. B.val_ target)
+    B.&&?. (Beam.merchantOperatingCityId e B.==?. B.val_ (Just opCityId))
+    B.&&?. maybe (B.sqlBool_ (B.val_ True)) (\from -> B.sqlBool_ (Beam.reconciliationDate e B.>=. B.val_ from)) mbFrom
+    B.&&?. maybe (B.sqlBool_ (B.val_ True)) (\to -> B.sqlBool_ (Beam.reconciliationDate e B.<=. B.val_ to)) mbTo
+
+-- A one-table database for the aggregates above, which run as plain beam queries.
+newtype ReconEntryDB f = ReconEntryDB {reconEntries :: f (B.TableEntity Beam.ReconciliationEntryT)}
+  deriving (Generic)
+
+instance B.Database be ReconEntryDB
+
+reconEntryDB :: (HasSchemaName Beam.ReconciliationEntryT) => B.DatabaseSettings be ReconEntryDB
+reconEntryDB = B.defaultDbSettings `B.withDbModification` B.dbModification {reconEntries = Beam.reconciliationEntryTable}
 
 -- | Bulk fetch entries for a (spec, sourceRecordId set). Used by the
 --   settlement-list dashboard endpoint to attach per-settlement recon

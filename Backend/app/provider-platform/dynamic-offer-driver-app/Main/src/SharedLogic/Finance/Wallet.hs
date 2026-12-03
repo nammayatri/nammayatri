@@ -84,6 +84,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceAirportEntryFeeChargesTax,
     walletReferenceTDSDeduction,
     walletReferenceTDSDeductionCancellation,
+    cancellationDuesCarriedVoidReason,
     walletReferenceTopup,
     walletReferencePayout,
     walletReferencePayoutSettlement,
@@ -320,6 +321,10 @@ walletReferenceCustomerCancellationTax taxRegime = case taxRegime of
 
 walletReferenceTDSDeductionCancellation :: Text
 walletReferenceTDSDeductionCancellation = "TDSDeductionCancellation"
+
+-- | Void reason on a cancellation's ledger legs once its dues are posted again on the rider's next ride.
+cancellationDuesCarriedVoidReason :: Text
+cancellationDuesCarriedVoidReason = "CancellationDuesPostedAtRideEnd"
 
 walletReferenceCommission :: Text
 walletReferenceCommission = "Commission"
