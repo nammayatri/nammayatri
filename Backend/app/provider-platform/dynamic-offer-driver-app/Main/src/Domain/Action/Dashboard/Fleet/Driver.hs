@@ -3796,20 +3796,23 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
     linkDriverToFleetOwner :: DM.Merchant -> DMOC.MerchantOperatingCity -> DTCConfig.TransporterConfig -> SGuard.Actor -> DP.Person -> Maybe (Id DP.Person) -> DriverDetails -> Flow (Id DP.Person) -- TODO: create single query to update all later
     linkDriverToFleetOwner merchant moc transporterConfig requestorActor fleetOwner mbOperatorId req_ = do
       (person, isNew) <- fetchOrCreatePerson moc req_
+      mbLink <- if isNew then pure Nothing else QFDV.findByDriverIdAndFleetOwnerIdWithStatus person.id fleetOwner.id.getId
+      -- Adding him would leave his own request pending yet report him added; the fleet accepts the request instead.
+      when (maybe False (\fda -> not fda.isActive && QFDV.fleetLinkRequestedBy fda == DFDA.Driver && isNothing fda.consentGiven) mbLink) $
+        throwError (InvalidRequest "Driver already sent this fleet a request to join, please accept it")
       checkAndUpdateAddDriverLimit moc.id transporterConfig person.id
-      (if isNew then pure False else DDriver.checkFleetDriverAssociation fleetOwner.id person.id)
-        >>= \isAssociated -> unless isAssociated $
-          SOnboardingComms.asFleetDriverForLink transporterConfig requestorActor person $
-            SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver fleetOwner.id person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
-              unless isNew $ do
-                SA.endDriverAssociations moc.id transporterConfig person
-                when (merchant.overwriteAssociation == Just True) $
-                  DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
-              let onboardedOperatorId = if isNew then mbOperatorId else Nothing
-              FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False DFDA.Fleet Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
-              whenJust req_.badgeType $ createOrUpdateFleetBadge merchant moc person req_ fleetOwner
-              fork "Sending onboarding link SMS to Driver" $
-                SOnbCommon.sendOnboardingLinkSms moc transporterConfig person (Just fleetOwner)
+      unless (maybe False (.isActive) mbLink) $
+        SOnboardingComms.asFleetDriverForLink transporterConfig requestorActor person $
+          SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver fleetOwner.id person.id) SGuard.LinkToFleet (SGuard.TargetDriver person.id) $ do
+            unless isNew $ do
+              SA.endDriverAssociations moc.id transporterConfig person
+              when (merchant.overwriteAssociation == Just True) $
+                DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
+            let onboardedOperatorId = if isNew then mbOperatorId else Nothing
+            FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False DFDA.Fleet Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
+            whenJust req_.badgeType $ createOrUpdateFleetBadge merchant moc person req_ fleetOwner
+            fork "Sending onboarding link SMS to Driver" $
+              SOnbCommon.sendOnboardingLinkSms moc transporterConfig person (Just fleetOwner)
       pure person.id
 
     linkDriverToOperator :: DM.Merchant -> DMOC.MerchantOperatingCity -> DP.Person -> DriverDetails -> Flow (Id DP.Person) -- TODO: create single query to update all later
