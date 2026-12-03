@@ -29,6 +29,8 @@ module Domain.Action.UI.Route
     NavigationTilesResp (..),
     getNavigationTiles,
     TilesRelease (..),
+    TilesFetchFailure (..),
+    tilesFailureForStatus,
     cdnPrefixSignature,
     tilesFileUrl,
   )
@@ -511,8 +513,11 @@ getNavigationTiles personId = do
   logInfo $ "NavigationTiles version=" <> release.version
   pure NavigationTilesResp {tilesUrl = tilesFileUrl tilesBaseUrl release, signature, expiresInSeconds = validFor}
 
--- | The tiles build in use: from Redis for up to an hour, else read from @latest.json@. If that read fails, the
--- last version read before is used, and kept for a few minutes so drivers are not each made to wait on it.
+-- | The tiles build in use: from Redis for up to an hour, else read from @latest.json@. If that read fails for a
+-- passing reason, the last version read before is used, and kept for a few minutes so drivers are not each made
+-- to wait on it. If the CDN refuses the key, the request fails instead: every signature made with that key would be
+-- refused too, so returning one would only hide the problem. Nothing is cached then, so it works again once the
+-- key is fixed.
 latestTilesRelease :: (ServiceFlow m r) => NavigationTilesCfg -> UTCTime -> m TilesRelease
 latestTilesRelease cfg now =
   Redis.safeGet latestTilesKey >>= \case
@@ -523,28 +528,45 @@ latestTilesRelease cfg now =
           Redis.setExp latestTilesKey release latestTilesCacheSeconds
           Redis.set lastKnownTilesKey release
           pure release
-        Left err -> do
+        Left (TilesKeyRefused err) -> do
+          logError $ "NavigationTiles key refused by the CDN (" <> err <> "): check keyName and key against the CDN's signed-URL keys"
+          throwError (InternalError "Navigation tiles key refused")
+        Left (TilesUnavailable err) -> do
           mbLastKnown <- Redis.safeGet lastKnownTilesKey
           logError $ "NavigationTiles latest.json not read (" <> err <> "), " <> maybe "no version known" (("using last known version=" <>) . (.version)) mbLastKnown
           release <- fromMaybeM (InternalError "Navigation tiles version unavailable") mbLastKnown
           Redis.setExp latestTilesKey release latestTilesRetrySeconds
           pure release
 
--- | Reads @latest.json@ through the CDN, with a short signature of its own. The error text names only the
--- failure, never the request, which carries the signature.
-fetchLatestTilesRelease :: (ServiceFlow m r) => NavigationTilesCfg -> UTCTime -> m (Either Text TilesRelease)
+-- | Why @latest.json@ could not be read. The text names only the failure, never the request, which carries the
+-- signature.
+data TilesFetchFailure
+  = -- | The CDN refused our key (401 or 403), or the key cannot sign at all: a configuration problem.
+    TilesKeyRefused Text
+  | -- | A timeout, a connection error, a 5xx, a missing or unreadable @latest.json@: the last known version still works.
+    TilesUnavailable Text
+  deriving (Show, Eq)
+
+-- | A non-200 answer to the @latest.json@ request: 401 and 403 are the CDN refusing the key, anything else is passing.
+tilesFailureForStatus :: Int -> TilesFetchFailure
+tilesFailureForStatus status
+  | status == 401 || status == 403 = TilesKeyRefused ("HTTP " <> show status)
+  | otherwise = TilesUnavailable ("HTTP " <> show status)
+
+-- | Reads @latest.json@ through the CDN, with a short signature of its own.
+fetchLatestTilesRelease :: (ServiceFlow m r) => NavigationTilesCfg -> UTCTime -> m (Either TilesFetchFailure TilesRelease)
 fetchLatestTilesRelease cfg now =
   case cdnPrefixSignature tilesBaseUrl cfg.keyName cfg.key (posixSeconds now + latestTilesSignatureSeconds) of
-    Left err -> pure (Left err)
-    Right pointerSignature -> L.runIO . handle (pure . Left . describe) $ do
+    Left err -> pure (Left (TilesKeyRefused err))
+    Right pointerSignature -> L.runIO . handle (pure . Left . TilesUnavailable . describe) $ do
       manager <- Http.getGlobalManager
       request <- Http.parseRequest (T.unpack (tilesBaseUrl <> "latest.json?" <> pointerSignature))
       response <- Http.httpLbs request {Http.responseTimeout = Http.responseTimeoutMicro (latestTilesTimeoutSeconds * 1000000)} manager
       let status = HttpTypes.statusCode (Http.responseStatus response)
       pure $
         if status /= 200
-          then Left ("HTTP " <> show status)
-          else Bifunctor.first (const "latest.json not understood") (A.eitherDecode (Http.responseBody response))
+          then Left (tilesFailureForStatus status)
+          else Bifunctor.first (const (TilesUnavailable "latest.json not understood")) (A.eitherDecode (Http.responseBody response))
   where
     describe :: SomeException -> Text
     describe e = case fromException e of

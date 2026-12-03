@@ -8,7 +8,7 @@ module NavigationTilesTests (tests) where
 import qualified Data.Aeson as A
 import Data.Text (Text)
 import qualified Data.Text as T
-import "dynamic-offer-driver-app" Domain.Action.UI.Route (TilesRelease (..), cdnPrefixSignature, tilesFileUrl)
+import "dynamic-offer-driver-app" Domain.Action.UI.Route (TilesFetchFailure (..), TilesRelease (..), cdnPrefixSignature, tilesFailureForStatus, tilesFileUrl)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 import Prelude
@@ -35,7 +35,14 @@ tests =
         A.fromJSON latestJson @?= A.Success (TilesRelease {name = "southern-india", version = "20261130T080840Z"}),
       testCase "the tiles file URL is the version folder under the base URL" $
         tilesFileUrl prefix (TilesRelease {name = "southern-india", version = "20261130T080840Z"})
-          @?= "https://tiles.example.com/basemap/southern-india/20261130T080840Z/southern-india.pmtiles"
+          @?= "https://tiles.example.com/basemap/southern-india/20261130T080840Z/southern-india.pmtiles",
+      testCase "a 401 or 403 on latest.json is the CDN refusing the key, not an outage" $ do
+        tilesFailureForStatus 403 @?= TilesKeyRefused "HTTP 403"
+        tilesFailureForStatus 401 @?= TilesKeyRefused "HTTP 401",
+      testCase "other failed answers on latest.json are passing, so the last known version is used" $ do
+        tilesFailureForStatus 404 @?= TilesUnavailable "HTTP 404"
+        tilesFailureForStatus 500 @?= TilesUnavailable "HTTP 500"
+        tilesFailureForStatus 503 @?= TilesUnavailable "HTTP 503"
     ]
   where
     isLeft' = either (const True) (const False)
