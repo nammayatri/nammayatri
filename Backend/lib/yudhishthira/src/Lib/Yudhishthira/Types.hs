@@ -482,6 +482,7 @@ isDriverOnlyConfigType = \case
   DocumentVerificationStagesConfig -> True
   RideFeedbackConfig -> True
   FleetConfig -> True
+  RideEditChargeConfig -> True
   GoHomeConfig -> True
   LeaderBoardConfig -> True
   ReminderConfig -> True

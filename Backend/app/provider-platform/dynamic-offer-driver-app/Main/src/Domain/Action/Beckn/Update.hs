@@ -88,6 +88,7 @@ import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.ParkingFeeExemption as SPFE
 import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.Ride
+import qualified SharedLogic.RideEditCharge as SRideEditCharge
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.Toll ()
 import qualified Storage.CachedQueries.DomainDiscountConfig as CQDDC
@@ -358,6 +359,7 @@ handler (UAddBaggageReq AddBaggageReq {..}) = do
             petCharges = origFareParams.petCharges,
             addOnCharges = origFareParams.addOnCharges,
             negotiatedFareDelta = origFareParams.negotiatedFareDelta,
+            rideEditCharge = origFareParams.rideEditCharge,
             nightShiftCharge = origFareParams.nightShiftCharge,
             customerCancellationDues = origFareParams.customerCancellationDues,
             customerCancellationDuesTaxBreakup = (FC.fareTaxesOf origFareParams).cancellationFee,
@@ -570,6 +572,8 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                   Nothing -> pure False
                 else pure False
             mbExcessLuggageHalfUnits <- SPL.findExcessLuggageHalfUnits booking.merchantOperatingCityId booking.vehicleServiceTier booking.numberOfCheckInBags booking.numberOfCabinBags
+            -- Worked out afresh on every edit against the accepted distance, so it replaces any earlier edit's charge.
+            rideEditCharge <- SRideEditCharge.getRideEditCharge booking mbRide (if isJust mbStopChange then DBUR.STOPS else DBUR.DESTINATION) estimatedDistance
             fareParameters <-
               FC.calculateFareParameters
                 CalculateFareParametersParams
@@ -592,6 +596,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                     petCharges = booking.fareParams.petCharges,
                     addOnCharges = booking.fareParams.addOnCharges,
                     negotiatedFareDelta = booking.fareParams.negotiatedFareDelta,
+                    rideEditCharge,
                     customerExtraFee = booking.fareParams.customerExtraFee,
                     negativeFareAdjustment = booking.fareParams.negativeFareAdjustment,
                     nightShiftCharge = booking.fareParams.nightShiftCharge,

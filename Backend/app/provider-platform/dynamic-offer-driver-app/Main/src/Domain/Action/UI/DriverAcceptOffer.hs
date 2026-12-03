@@ -225,6 +225,7 @@ acceptDynamicOfferDriverRequest mbReusedAssign clientId merchantId merchantOpCit
           petCharges = if isJust searchTry.petCharges then farePolicy.petCharges else Nothing,
           addOnCharges = addOnCharges,
           negotiatedFareDelta = Nothing,
+          rideEditCharge = Nothing,
           nightShiftCharge = Nothing,
           customerCancellationDues = searchReq.customerCancellationDues,
           customerCancellationDuesTaxBreakup = searchReq.customerCancellationDuesTaxBreakup,

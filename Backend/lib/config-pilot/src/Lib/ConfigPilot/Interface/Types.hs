@@ -113,6 +113,7 @@ data SConfigType (cfg :: ConfigType) where
   SDocumentVerificationStagesConfig :: SConfigType 'DocumentVerificationStagesConfig
   SRideFeedbackConfig :: SConfigType 'RideFeedbackConfig
   SFleetConfig :: SConfigType 'FleetConfig
+  SRideEditChargeConfig :: SConfigType 'RideEditChargeConfig
 
 deriving instance Show (SConfigType cfg)
 

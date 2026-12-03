@@ -2,6 +2,7 @@ module Domain.Action.UI.Invoice
   ( getInvoice,
     getInvoiceList,
     govtChargesTitle,
+    rideEditChargeTitle,
     taxBreakupItems,
   )
 where
@@ -15,8 +16,10 @@ import qualified Domain.Types.FareBreakupInfo as Fields
 import Domain.Types.Invoice (InvoiceType, IssuedToType (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import EulerHS.Prelude hiding (id)
+import Kernel.External.Types (Language (ENGLISH))
 import Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
@@ -27,11 +30,13 @@ import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QInvoiceExtra
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.Clickhouse.Booking as CHB
 import qualified Storage.Clickhouse.FareBreakup as CHFB
 import qualified Storage.Clickhouse.FareBreakupInfo as CHFBI
 import qualified Storage.Clickhouse.Location as CHL
 import qualified Storage.Clickhouse.Ride as CHR
+import qualified Storage.Queries.Person as QP
 import Tools.Error
 import qualified Tools.Fields as Fields
 
@@ -39,15 +44,17 @@ getInvoice :: (Maybe (Id DP.Person), Id DM.Merchant) -> UTCTime -> UTCTime -> Fl
 getInvoice (mbPersonId, merchantId) from to = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   bookings <- CHB.findAllCompletedRiderBookingsByMerchantInRange merchantId personId from to
-  invoices <- mapM (makeInvoiceResponse merchant) bookings
+  invoices <- mapM (makeInvoiceResponse merchant person.language) bookings
   return $ catMaybes invoices
   where
-    makeInvoiceResponse merchant booking = do
+    makeInvoiceResponse merchant mbLanguage booking = do
       mbRide <- CHR.findRideByBookingId booking.id booking.createdAt
       case mbRide of
         Just ride -> do
           govtChargesLabel <- govtChargesTitle merchant booking
+          rideEditChargeLabel <- rideEditChargeTitle mbLanguage booking
           let breakupItems =
                 [ ("BASE_FARE", "Base Fare"),
                   ("CUSTOMER_SELECTED_FARE", "Customer Selected Fare"),
@@ -75,7 +82,8 @@ getInvoice (mbPersonId, merchantId) from to = do
                   ("AIRPORT_CONVENIENCE_FEE", "Airport Convenience Fee"),
                   ("RETURN_FEE", "Return Fee"),
                   ("BOOTH_CHARGE", "Booth Charge"),
-                  ("SCHEDULING_CHARGE", "Scheduling Charge")
+                  ("SCHEDULING_CHARGE", "Scheduling Charge"),
+                  (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
                 ]
                   <> taxBreakupItems govtChargesLabel
           mbInfoItems <- CHFBI.findFareBreakupItemsByEntityIdAndType booking.id.getId DFareBreakup.BOOKING booking.createdAt
@@ -209,3 +217,11 @@ govtChargesTitle merchant booking = do
   mbCity <- maybe (pure Nothing) CQMOC.findById booking.merchantOperatingCityId
   let country = maybe merchant.country (.country) mbCity
   pure $ if country == Context.India then "GST" else "Fixed Government Fare"
+
+-- | Invoice title of the charge a rider's edit during the ride adds to the fare, in the rider's language
+--   (English when the city has no row for it, or the booking carries no city).
+rideEditChargeTitle :: Maybe Language -> CHB.Booking -> Flow Text
+rideEditChargeTitle mbLanguage booking =
+  fromMaybe "Ride Edit Charge" <$> case booking.merchantOperatingCityId of
+    Just cityId -> CQTranslations.findTextByKey cityId (fromMaybe ENGLISH mbLanguage) FareBreakup_Title_RideEditCharge
+    Nothing -> pure Nothing

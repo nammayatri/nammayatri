@@ -245,3 +245,4 @@ tests:
       - tasty-hunit
       - text
       - bytestring
+      - time
