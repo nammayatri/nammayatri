@@ -55,6 +55,8 @@ data RiderTranslationKey
     Offer_Title Text
   | Offer_Description Text
   | Offer_Tnc Text
+  | -- The title a fare line has on the rider's invoice
+    FareBreakup_Title_RideEditCharge
   deriving stock (Eq, Generic)
 
 instance Show RiderTranslationKey where
@@ -81,7 +83,8 @@ instance IsTranslationKey RiderTranslationKey where
           LiveActivity_Message_UserCancelled,
           Frfs_UpdatedField_DriverAndBus,
           Frfs_UpdatedField_BusNumber,
-          Frfs_UpdatedField_Driver
+          Frfs_UpdatedField_Driver,
+          FareBreakup_Title_RideEditCharge
         ]
       ]
     where
@@ -101,6 +104,7 @@ instance IsTranslationKey RiderTranslationKey where
     Frfs_UpdatedField_DriverAndBus -> Nothing
     Frfs_UpdatedField_BusNumber -> Nothing
     Frfs_UpdatedField_Driver -> Nothing
+    FareBreakup_Title_RideEditCharge -> Nothing
     -- The offer rows are stored under the name the offer lookup builds from the offer id
     Offer_Title offerId -> Just ("OFFER_" <> offerId <> "_title")
     Offer_Description offerId -> Just ("OFFER_" <> offerId <> "_description")

@@ -4706,6 +4706,56 @@
       }
     },
     {
+      "name": "Verify Final Fare Breakup (Ride Edit Charge)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// The last accepted edit is a destination edit mid-ride, so the distance differs from what the driver accepted",
+              "// and the final fare carries a ride edit charge. The local NY Bangalore seed covers DESTINATION edits too",
+              "// (local-testing-data/one-way-stop-edits.sql); other envs have no config row, so they only check the breakup exists.",
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_poll_final_fare') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "var lines = d.fareBreakup || [];",
+              "var done = d.status === 'COMPLETED' && (d.rideList || []).some(function (r) { return r.status === 'COMPLETED' && r.computedPrice != null; }) && lines.length > 0;",
+              "if (!done && n < 15) { pm.collectionVariables.set('_poll_final_fare', n + 1); busyWait(2000); pm.execution.setNextRequest(pm.info.requestName); return; }",
+              "pm.collectionVariables.set('_poll_final_fare', 0);",
+              "var amt = function (l) { return Number(l.amountWithCurrency ? l.amountWithCurrency.amount : l.amount); };",
+              "var charge = lines.filter(function (l) { return l.description === 'RIDE_EDIT_CHARGE'; });",
+              "console.log('Final fare breakup:', JSON.stringify(lines.map(function (l) { return [l.description, amt(l)]; })));",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Ride completed with a final fare breakup', function () { pm.expect(done, 'status ' + d.status + ', ' + lines.length + ' breakup lines').to.eql(true); });",
+              "if (pm.environment.get('ride_edit_charge_expected') === 'true') {",
+              "  pm.test('Final fare carries the ride edit charge', function () { pm.expect(charge.length).to.eql(1); pm.expect(amt(charge[0])).to.be.above(0); });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}"
+          ]
+        }
+      }
+    },
+    {
       "name": "Verify Booking Completed",
       "event": [
         {

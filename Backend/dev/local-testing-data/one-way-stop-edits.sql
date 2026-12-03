@@ -10,3 +10,24 @@ JOIN atlas_app.merchant m ON m.id = moc.merchant_id
 WHERE rc.merchant_operating_city_id = moc.id
   AND m.short_id = 'NAMMA_YATRI'
   AND moc.city = 'Bangalore';
+
+-- Ride edit charge (#17992) for the same city's driver side: any mid-ride change in distance is charged,
+-- 10% of the accepted ride fare when shorter and 5% when longer, so 07-CabStopChangeFlow's mid-ride
+-- stop changes and 08-CabStopChangeEdgeCases' mid-ride destination edit get a RIDE_EDIT_CHARGE line. It covers
+-- DESTINATION too so both change types are tested (the production default is STOPS only). Fixed id keeps the
+-- seed idempotent.
+INSERT INTO atlas_driver_offer_bpp.ride_edit_charge_config
+  (id, merchant_id, merchant_operating_city_id, vehicle_service_tier, enabled, change_types, slabs, max_charge, created_at, updated_at)
+SELECT 'local-ride-edit-charge-ny-blr', m.id, moc.id, NULL, true, '["STOPS","DESTINATION"]',
+       '[{"direction":"SHORTER","minChangeMeters":0,"maxChangeMeters":null,"percentage":10},{"direction":"LONGER","minChangeMeters":0,"maxChangeMeters":null,"percentage":5}]',
+       1000, now(), now()
+FROM atlas_driver_offer_bpp.merchant_operating_city moc
+JOIN atlas_driver_offer_bpp.merchant m ON m.id = moc.merchant_id
+WHERE m.short_id = 'NAMMA_YATRI_PARTNER'
+  AND moc.city = 'Bangalore'
+ON CONFLICT (id) DO UPDATE
+SET enabled = EXCLUDED.enabled,
+    change_types = EXCLUDED.change_types,
+    slabs = EXCLUDED.slabs,
+    max_charge = EXCLUDED.max_charge,
+    updated_at = now();

@@ -146,6 +146,7 @@ nonDiscountableTitles =
       Enums.RETURN_FEE,
       Enums.BOOTH_CHARGE,
       Enums.SCHEDULING_CHARGE,
+      Enums.RIDE_EDIT_CHARGE,
       Enums.NEGOTIATED_FARE_DELTA,
       Enums.ADD_ON_CHARGES,
       Enums.NYREGULAR_SUBSCRIPTION_CHARGE,
@@ -245,4 +246,4 @@ fixedPriceChargeCodes =
   [chargeTitle | chargeTitle : _ <- toList chargeTitles {paymentCharge = []}]
     <> filter (`notElem` notIncludable) nonDiscountableTitles
   where
-    notIncludable = map show [Enums.NO_CHARGES, Enums.NYREGULAR_SUBSCRIPTION_CHARGE, Enums.CUSTOMER_SELECTED_FARE, Enums.DRIVER_SELECTED_FARE, Enums.NEGOTIATED_FARE_DELTA]
+    notIncludable = map show [Enums.NO_CHARGES, Enums.NYREGULAR_SUBSCRIPTION_CHARGE, Enums.CUSTOMER_SELECTED_FARE, Enums.DRIVER_SELECTED_FARE, Enums.NEGOTIATED_FARE_DELTA, Enums.RIDE_EDIT_CHARGE]

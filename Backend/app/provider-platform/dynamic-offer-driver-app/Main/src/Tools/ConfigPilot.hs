@@ -43,6 +43,8 @@ import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsa
 import Storage.ConfigPilot.Config.Overlay (OverlayDimensions (..))
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 import Storage.ConfigPilot.Config.ReminderConfig (ReminderConfigDimensions (..))
+import Storage.ConfigPilot.Config.RideEditChargeConfig (RideEditChargeConfigDimensions (..))
+import qualified Storage.ConfigPilot.Config.RideEditChargeConfig as RECC
 import qualified Storage.ConfigPilot.Config.RideFeedbackConfig as RFC
 import Storage.ConfigPilot.Config.RideRelatedNotificationConfig (RideRelatedNotificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.ScheduledPayoutConfig (ScheduledPayoutConfigDimensions (..))
@@ -61,6 +63,7 @@ import qualified Storage.Queries.MerchantPushNotification as SQMPN
 import qualified Storage.Queries.MerchantServiceUsageConfig as SQMSUC
 import qualified Storage.Queries.PayoutConfig as SCP
 import qualified Storage.Queries.ReminderConfig as SQRMC
+import qualified Storage.Queries.RideEditChargeConfig as SQRECC
 import qualified Storage.Queries.RideFeedbackConfig as SQRFC
 import qualified Storage.Queries.RideRelatedNotificationConfig as SQR
 import qualified Storage.Queries.ScheduledPayoutConfig as SQSPC
@@ -111,6 +114,9 @@ returnConfigs logicDomain merchantOpCityId merchantId opCity = do
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       reminderCfg <- getConfigList (ReminderConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON reminderCfg}
+    LYT.DRIVER_CONFIG LYT.RideEditChargeConfig -> do
+      recCfg <- getConfigList (RideEditChargeConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleServiceTier = Nothing})
+      return LYT.TableDataResp {configs = map A.toJSON recCfg}
     LYT.DRIVER_CONFIG LYT.ScheduledPayoutConfig -> do
       spCfg <- getConfigList (ScheduledPayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, isEnabled = Nothing, payoutCategory = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON spCfg}
@@ -186,6 +192,9 @@ returnDBConfigs logicDomain merchantOpCityId merchantId opCity = do
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       reminderCfg <- getConfigFromDB (ReminderConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON reminderCfg}
+    LYT.DRIVER_CONFIG LYT.RideEditChargeConfig -> do
+      recCfg <- getConfigFromDB (RideEditChargeConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleServiceTier = Nothing})
+      return LYT.TableDataResp {configs = map A.toJSON recCfg}
     LYT.DRIVER_CONFIG LYT.ScheduledPayoutConfig -> do
       spCfg <- getConfigFromDB (ScheduledPayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, isEnabled = Nothing, payoutCategory = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON spCfg}
@@ -254,6 +263,8 @@ handleConfigDBUpdate merchantOpCityId concludeReq baseLogics mbMerchantId opCity
       handleConfigUpdateViaJson (\mocId' -> SQFODVC.findAllByMerchantOpCityId Nothing Nothing mocId') (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.FleetOwnerDocumentVerificationConfig)) SQFODVC.updateByPrimaryKey (cast merchantOpCityId)
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       handleConfigUpdateViaJson SQRMC.findAllByMerchantOpCityId (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.ReminderConfig)) SQRMC.updateByPrimaryKey (cast merchantOpCityId)
+    LYT.DRIVER_CONFIG LYT.RideEditChargeConfig -> do
+      handleConfigUpdateViaJson RECC.findAllCurrent (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.RideEditChargeConfig)) SQRECC.updateByPrimaryKey (cast merchantOpCityId)
     LYT.DRIVER_CONFIG LYT.CoinsConfig -> do
       handleConfigUpdateViaJson SQCC.findAllByMerchantOptCityId (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.CoinsConfig)) SQCC.updateByPrimaryKey (cast merchantOpCityId)
     LYT.UI_DRIVER dt pt -> do

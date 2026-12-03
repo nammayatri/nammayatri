@@ -1292,6 +1292,8 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
               petCharges = booking.fareParams.petCharges,
               addOnCharges = booking.fareParams.addOnCharges,
               negotiatedFareDelta = booking.fareParams.negotiatedFareDelta,
+              -- An accepted edit's charge, fixed when the driver accepted it.
+              rideEditCharge = booking.fareParams.rideEditCharge,
               estimatedCongestionCharge = endRideCongestionCharge,
               isScheduled = booking.isScheduled,
               customerCancellationDues = booking.fareParams.customerCancellationDues,

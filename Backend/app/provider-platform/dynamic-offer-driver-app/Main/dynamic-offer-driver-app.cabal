@@ -853,6 +853,7 @@ library
       SharedLogic.Reminder.Helper
       SharedLogic.RenderInvoiceFromTemplate
       SharedLogic.Ride
+      SharedLogic.RideEditCharge
       SharedLogic.RideEvents.DriverCoinsAndJourney
       SharedLogic.RideEvents.Publisher
       SharedLogic.RideFeedback.Context
@@ -1042,6 +1043,7 @@ library
       Storage.ConfigPilot.Config.Overlay
       Storage.ConfigPilot.Config.PayoutConfig
       Storage.ConfigPilot.Config.ReminderConfig
+      Storage.ConfigPilot.Config.RideEditChargeConfig
       Storage.ConfigPilot.Config.RideFeedbackConfig
       Storage.ConfigPilot.Config.RideRelatedNotificationConfig
       Storage.ConfigPilot.Config.ScheduledPayoutConfig
@@ -1797,6 +1799,7 @@ library
       Domain.Types.ReviewRequest
       Domain.Types.Ride
       Domain.Types.RideDetails
+      Domain.Types.RideEditChargeConfig
       Domain.Types.RideEvidence
       Domain.Types.RideFeedbackConfig
       Domain.Types.RideFeedbackResponse
@@ -2012,6 +2015,7 @@ library
       Storage.Beam.ReviewRequest
       Storage.Beam.Ride
       Storage.Beam.RideDetails
+      Storage.Beam.RideEditChargeConfig
       Storage.Beam.RideEvidence
       Storage.Beam.RideFeedbackConfig
       Storage.Beam.RideFeedbackResponse
@@ -2338,6 +2342,7 @@ library
       Storage.Queries.ReviewRequest
       Storage.Queries.Ride
       Storage.Queries.RideDetails
+      Storage.Queries.RideEditChargeConfig
       Storage.Queries.RideEvidence
       Storage.Queries.RideFeedbackConfig
       Storage.Queries.RideFeedbackResponse
@@ -2689,6 +2694,7 @@ test-suite driver-app-test
   other-modules:
       NavigationGuidePointsTests
       NavigationTilesTests
+      RideEditChargeTests
       SharedCabProxyTests
       StopChangeTests
       Paths_dynamic_offer_driver_app
