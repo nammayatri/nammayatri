@@ -700,6 +700,7 @@ types:
     - paymentMode: "Maybe !Text"          # ONLINE / CASH
     - rideEndTime: Maybe UTCTime
     - sourceCreatedAt: Maybe UTCTime      # source row's created_at, as its report shows it
+    - buyerAppName: "Maybe !Text"
     # ── B1: stable identity + upsert bookkeeping ────────────────────
     - entryKey: "Maybe !Text"                # natural key (srcId or "tgt:" <> tgtId)
     - firstSeenAt: Maybe UTCTime          # preserved across upserts

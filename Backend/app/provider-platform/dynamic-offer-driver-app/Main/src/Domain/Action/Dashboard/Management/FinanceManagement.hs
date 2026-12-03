@@ -929,6 +929,7 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 paymentMode = metaField meta "mode",
                 rideEndTime = metaField meta "rideEndTime",
                 sourceCreatedAt = metaField meta "createdAt",
+                buyerAppName = Nothing,
                 -- ── B1: stable identity + upsert bookkeeping ──────
                 entryKey = Just entry.entryKey,
                 firstSeenAt = Just entry.firstSeenAt,
@@ -969,6 +970,12 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 { API.subscriptionPurchaseId = entry.entityId,
                   API.purchaseTimestamp = metaField meta "purchaseTimestamp",
                   API.purchaseStatus = metaField meta "purchaseStatus"
+                }
+            -- An order missing on our side has no ride, so its buyer app comes from the settlement.
+            (ReconT.RIDE, ReconT.RSF_CLAIM) ->
+              baseEntry
+                { API.partyId = entry.partyId <|> metaField targetSide "bapId",
+                  API.buyerAppName = metaField meta "bapName" <|> metaField targetSide "bapName"
                 }
             _ -> baseEntry
 

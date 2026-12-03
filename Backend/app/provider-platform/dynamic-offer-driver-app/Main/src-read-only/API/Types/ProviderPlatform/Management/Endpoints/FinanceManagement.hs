@@ -402,6 +402,7 @@ data ReconciliationEntry = ReconciliationEntry
     paymentMode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rideEndTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     sourceCreatedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    buyerAppName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     entryKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     firstSeenAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     sourceLifecycle :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

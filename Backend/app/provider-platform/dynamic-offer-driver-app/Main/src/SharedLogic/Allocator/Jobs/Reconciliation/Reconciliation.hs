@@ -55,6 +55,7 @@ import qualified SharedLogic.Finance.Reconciliation.Recipes.PrepaidDssrVsSubscri
 import qualified SharedLogic.Finance.Reconciliation.Recipes.PrepaidPgPaymentVsSubscription as PrepaidPgPaymentVsSubscription
 import qualified SharedLogic.Finance.Reconciliation.Recipes.PrepaidPgPayoutVsPayoutRequest as PrepaidPgPayoutVsPayoutRequest
 import qualified SharedLogic.Finance.Reconciliation.Recipes.PrepaidSubscriptionPurchaseVsTransaction as PrepaidSubscriptionPurchaseVsTransaction
+import qualified SharedLogic.Finance.Reconciliation.Recipes.RsfRideVsBapSettlement as RsfRideVsBapSettlement
 import Storage.Beam.SchedulerJob ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Tools.Fields as Fields
@@ -85,7 +86,8 @@ reconciliationRegistry =
         PrepaidPgPaymentVsSubscription.recipe,
         PrepaidPgPayoutVsPayoutRequest.recipe,
         PrepaidSubscriptionPurchaseVsTransaction.recipe,
-        PostpaidDriverFeeVsPaymentOrder.recipe
+        PostpaidDriverFeeVsPaymentOrder.recipe,
+        RsfRideVsBapSettlement.recipe
       ] ::
         [ReconRecipe.Recipe m]
 
