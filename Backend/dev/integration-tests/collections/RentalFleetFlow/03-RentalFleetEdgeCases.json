@@ -1,0 +1,1170 @@
+{
+  "info": {
+    "name": "RentalFleetFlow - 03 Rental Fleet Edge Cases",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Edge cases of the rental join request: decisions with nothing pending, duplicate requests, a driver consenting to or declining their own request, withdrawing a request, accepting twice, and requests / revokes / consent while already linked."
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Fresh identities per run so the suite can run repeatedly and concurrently.",
+          "if (!pm.collectionVariables.get('_test_driver_mobile')) {",
+          "  pm.collectionVariables.set('_test_driver_mobile', String(Math.floor(400000000 + Math.random() * 99999999)));",
+          "  pm.collectionVariables.set('_test_fleet_owner_mobile', String(Math.floor(500000000 + Math.random() * 99999999)));",
+          "  pm.collectionVariables.set('_test_fleet_name', 'Rental Fleet ' + Math.random().toString(36).slice(2, 8));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [],
+  "item": [
+    {
+      "name": "01 - Switch Merchant & City (admin)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Switch city returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('dashboard_token', pm.response.json().authToken);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{dashboard_base_url}}/user/switchMerchantAndCity",
+          "host": [
+            "{{dashboard_base_url}}"
+          ],
+          "path": [
+            "user",
+            "switchMerchantAndCity"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"merchantId\": \"{{dashboard_merchant_id}}\",\n  \"city\": \"{{dashboard_city}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "02 - Fleet Owner Login OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Fleet owner login OTP returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{bpp_dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/fleet/v2/login/otp?enabled=true",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "fleet",
+            "v2",
+            "login",
+            "otp"
+          ],
+          "query": [
+            {
+              "key": "enabled",
+              "value": "true"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_fleet_owner_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "03 - Fleet Owner Verify OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Fleet owner verify OTP returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "var t = (typeof d === 'string') ? d : d.authToken;",
+              "pm.test('Fleet owner token returned', function () { pm.expect(t).to.be.a('string').and.not.empty; });",
+              "pm.collectionVariables.set('_test_fleet_token', t);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{bpp_dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/fleet/v2/verify/otp",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "fleet",
+            "v2",
+            "verify",
+            "otp"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_fleet_owner_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\",\n  \"otp\": \"{{login_otp}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "04 - Fleet Owner Id",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Fleet owner info returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Fleet owner id returned', function () { pm.expect(d.id).to.be.a('string').and.not.empty; });",
+              "pm.collectionVariables.set('_test_fleet_owner_id', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleetOperatorInfo?mobileNumber={{_test_fleet_owner_mobile}}&mobileCountryCode={{country_code_encoded}}",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "driver",
+            "fleetOperatorInfo"
+          ],
+          "query": [
+            {
+              "key": "mobileNumber",
+              "value": "{{_test_fleet_owner_mobile}}"
+            },
+            {
+              "key": "mobileCountryCode",
+              "value": "{{country_code_encoded}}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "05 - Register as Rental Fleet",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rental fleet registration returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_fleet_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/fleet/v2/register",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "fleet",
+            "v2",
+            "register"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"firstName\": \"Rental\",\n  \"lastName\": \"Owner\",\n  \"fleetType\": \"RENTAL_FLEET\",\n  \"fleetName\": \"{{_test_fleet_name}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "07 - Driver Auth",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Driver auth returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('_test_driver_authId', pm.response.json().authId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "auth"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_driver_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\",\n  \"merchantId\": \"{{driver_merchant_id}}\",\n  \"merchantOperatingCity\": \"{{city}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "08 - Driver Verify OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Driver verify OTP returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.collectionVariables.set('_test_driver_token', d.token);",
+              "pm.collectionVariables.set('_test_driver_token_or_admin', d.token);",
+              "pm.collectionVariables.set('_test_driver_id', d.person.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/auth/{{_test_driver_authId}}/verify",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "auth",
+            "{{_test_driver_authId}}",
+            "verify"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"otp\": \"{{login_otp}}\",\n  \"deviceToken\": \"rental-fleet-test\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "09 - Driver Onboards As Self-Employed",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Profile update returns 200/204', function () { pm.expect([200, 204]).to.include(pm.response.code); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/profile",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "profile"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"firstName\": \"Renter\",\n  \"lastName\": \"Driver\",\n  \"onboardingAs\": \"INDIVIDUAL\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "09 - Fleet Approves With Nothing Pending",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Fleet Approves With Nothing Pending returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('Error: No pending fleet association found', function () { pm.expect(pm.response.json().errorMessage).to.eql(\"No pending fleet association found\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_fleet_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/approveDriver",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "driver",
+            "fleet",
+            "approveDriver"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{_test_driver_id}}\",\n  \"approve\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "10 - Driver Revokes With Nothing To Revoke",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Driver Revokes With Nothing To Revoke returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('Error: No fleet association found to revoke', function () { pm.expect(pm.response.json().errorMessage).to.eql(\"No fleet association found to revoke\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/linkToFleet",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "linkToFleet"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{_test_fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\",\n  \"isRevoke\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "11 - Driver Asks To Join",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Link request returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/linkToFleet",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "linkToFleet"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{_test_fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "12 - Duplicate Join Request Is Refused",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Duplicate Join Request Is Refused returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('Error: Driver already has a pending fleet association request with this fleet', function () { pm.expect(pm.response.json().errorMessage).to.eql(\"Driver already has a pending fleet association request with this fleet\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/linkToFleet",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "linkToFleet"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{_test_fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "13 - Driver Cannot Consent To Own Request",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Consent to own request returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('Error: Cannot consent to driver-initiated request. Fleet owner must approve first', function () { pm.expect(pm.response.json().errorMessage).to.eql(\"Cannot consent to driver-initiated request. Fleet owner must approve first\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/fleet/consent",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "fleet",
+            "consent"
+          ]
+        }
+      }
+    },
+    {
+      "name": "14 - Driver Cannot Decline Own Request",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Decline own request returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('Error: Cannot decline a driver-initiated request', function () { pm.expect(pm.response.json().errorMessage).to.eql(\"Cannot decline a driver-initiated request\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/fleet/consent/decline",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "fleet",
+            "consent",
+            "decline"
+          ]
+        }
+      }
+    },
+    {
+      "name": "15 - Driver Withdraws The Request",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Link request returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/linkToFleet",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "linkToFleet"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{_test_fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\",\n  \"isRevoke\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "16 - Withdrawn: Driver Is Self-Employed Again",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Driver profile returns 200', function () { pm.response.to.have.status(200); });",
+              "var p = pm.response.json();",
+              "pm.test('onboardingAs back to INDIVIDUAL', function () { pm.expect(p.onboardingAs).to.eql('INDIVIDUAL'); });",
+              "pm.test('No fleet type, no request', function () { pm.expect(p.fleetType == null).to.be.true; pm.expect(p.fleetRequest == null).to.be.true; });",
+              "pm.test('Self-employed', function () { pm.expect(p.companyOwnership).to.eql('SelfEmployed'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/profile",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "profile"
+          ]
+        }
+      }
+    },
+    {
+      "name": "17 - Withdrawn Request Left The Pending List",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Driver list (consent pending) returns 200', function () { pm.response.to.have.status(200); });",
+              "var ids = (pm.response.json().drivers || []).map(function (r) { return r.driverId; });",
+              "pm.test('Driver not pending', function () { pm.expect(ids).to.not.include(pm.collectionVariables.get('_test_driver_id')); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/list?fleetOwnerId={{_test_fleet_owner_id}}&consentPending=true&limit=20&offset=0",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "driver",
+            "list"
+          ],
+          "query": [
+            {
+              "key": "fleetOwnerId",
+              "value": "{{_test_fleet_owner_id}}"
+            },
+            {
+              "key": "consentPending",
+              "value": "true"
+            },
+            {
+              "key": "limit",
+              "value": "20"
+            },
+            {
+              "key": "offset",
+              "value": "0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "18 - Fleet Cannot Approve A Withdrawn Request",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Fleet Cannot Approve A Withdrawn Request returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('Error: No pending fleet association found', function () { pm.expect(pm.response.json().errorMessage).to.eql(\"No pending fleet association found\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_fleet_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/approveDriver",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "driver",
+            "fleet",
+            "approveDriver"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{_test_driver_id}}\",\n  \"approve\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "19 - Driver Asks Again",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Link request returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/linkToFleet",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "linkToFleet"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{_test_fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "20 - Fleet Accepts",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Fleet decision returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_fleet_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/approveDriver",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "driver",
+            "fleet",
+            "approveDriver"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{_test_driver_id}}\",\n  \"approve\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "21 - Accepting Twice Is Refused",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Accepting Twice Is Refused returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('Error: No pending fleet association found', function () { pm.expect(pm.response.json().errorMessage).to.eql(\"No pending fleet association found\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_fleet_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/approveDriver",
+          "host": [
+            "{{baseURL_BPP_Dashboard_Internal}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{dashboard_city}}",
+            "driver",
+            "fleet",
+            "approveDriver"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{_test_driver_id}}\",\n  \"approve\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "22 - Join Request While Already Linked Is Refused",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Join Request While Already Linked Is Refused returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('Error: Driver is already linked to this fleet', function () { pm.expect(pm.response.json().errorMessage).to.eql(\"Driver is already linked to this fleet\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/linkToFleet",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "linkToFleet"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{_test_fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "23 - Revoking An Active Link Is Refused",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Revoking An Active Link Is Refused returns 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('Error: Direct revoke is not allowed for active fleet associations', function () { pm.expect(pm.response.json().errorMessage).to.eql(\"Direct revoke is not allowed for active fleet associations\"); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/linkToFleet",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "linkToFleet"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{_test_fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\",\n  \"isRevoke\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "24 - Consent With An Active Link Is Refused",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Consent with active link returns 400', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/fleet/consent",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "fleet",
+            "consent"
+          ]
+        }
+      }
+    },
+    {
+      "name": "25 - Still An Active Rental Fleet Driver",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Driver profile returns 200', function () { pm.response.to.have.status(200); });",
+              "var p = pm.response.json();",
+              "pm.test('Active rental fleet link', function () { pm.expect(p.activeFleet).to.exist; pm.expect(p.activeFleet.id).to.eql(pm.collectionVariables.get('_test_fleet_owner_id')); pm.expect(p.activeFleet.requestedBy).to.eql('Driver'); });",
+              "pm.test('Rental fleet driver, self-employed', function () { pm.expect(p.fleetType).to.eql('RENTAL_FLEET'); pm.expect(p.companyOwnership).to.eql('SelfEmployed'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{_test_driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/driver/profile",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "driver",
+            "profile"
+          ]
+        }
+      }
+    }
+  ]
+}

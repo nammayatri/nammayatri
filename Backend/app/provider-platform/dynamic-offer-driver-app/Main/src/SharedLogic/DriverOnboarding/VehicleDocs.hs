@@ -315,22 +315,17 @@ isVehicleSideDocType category docType = case category of
   Just _ -> False
   Nothing -> docType `elem` SDO.defaultVehicleDocumentTypes
 
--- | A fleet driver of a rental fleet (plan B.1: applicable to fleet drivers, then by fleet type).
-isRentalFleetDriver :: DI.DriverInformation -> Bool
-isRentalFleetDriver driverInfo = driverInfo.onboardingAs == Just DI.FLEET_DRIVER && driverInfo.fleetType == Just DFO.RENTAL_FLEET
-
--- | The documents a rental-fleet driver must provide: the same rows as a self-employed driver,
---   minus the vehicle documents (the rented vehicle is verified on the fleet side). The kept rows
---   are marked FLEET_AND_INDIVIDUAL so the fleet-driver applicability split keeps them too.
---   Only used for fleet drivers whose most recent fleet link is to a RENTAL_FLEET.
 scopeRentalDriverConfigs :: [DVC.DocumentVerificationConfig] -> [DVC.DocumentVerificationConfig]
-scopeRentalDriverConfigs =
-  map (\config -> config {DVC.applicableTo = DVC.FLEET_AND_INDIVIDUAL})
-    . filter (\config -> config.applicableTo /= DVC.FLEET && not (isVehicleSideDocType config.documentCategory config.documentType))
+scopeRentalDriverConfigs configs =
+  map (\config -> config {DVC.applicableTo = DVC.FLEET_AND_INDIVIDUAL}) $
+    concatMap scopeCategory (nub $ map (.vehicleCategory) configs)
+  where
+    scopeCategory category =
+      -- TODO : Discuss with khuzema @dhruv-1010
+      let driverSide = filter (\config -> config.vehicleCategory == category && not (isVehicleSideDocType config.documentCategory config.documentType)) configs
+          selfEmployed = filter ((/= DVC.FLEET) . (.applicableTo)) driverSide
+       in if null selfEmployed then driverSide else selfEmployed
 
--- | The fleet-owner document rows for a fleet of this type. Rows without a fleetType are the
---   existing configs; a row tagged with a fleet type applies only to that type. A rental fleet uses
---   its own rows once they are configured, and the existing rows until then (unchanged behaviour).
 fleetConfigsForFleetType :: DFO.FleetType -> [FODVC.FleetOwnerDocumentVerificationConfig] -> [FODVC.FleetOwnerDocumentVerificationConfig]
 fleetConfigsForFleetType fleetType configs =
   let untagged = filter (isNothing . (.fleetType)) configs
