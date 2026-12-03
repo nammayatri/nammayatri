@@ -28,6 +28,7 @@ module Tools.Payment
     createCustomer,
     getCustomer,
     createEphemeralKeys,
+    getStripePublishableKey,
     getCardList,
     createPaymentIntent,
     updatePaymentMethodInIntent,
@@ -113,6 +114,7 @@ import Kernel.External.Payment.Interface as Reexport hiding
   )
 import qualified Kernel.External.Payment.Interface as Payment
 import qualified Kernel.External.Payment.Juspay.Config as JuspayConfig
+import qualified Kernel.External.Payment.Stripe.Config as Fields
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import Kernel.Types.Error
@@ -189,6 +191,15 @@ getCustomer = runWithServiceConfig1 Payment.getCustomer (.createPaymentCustomer)
 
 createEphemeralKeys :: ServiceFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe DMPM.PaymentMode -> CustomerId -> m Text
 createEphemeralKeys = runWithServiceConfig1 Payment.createEphemeralKeys (.createEphemeralKeys)
+
+getStripePublishableKey :: ServiceFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe DMPM.PaymentMode -> m (Maybe Text, Maybe Int)
+getStripePublishableKey merchantId merchantOperatingCityId paymentMode = do
+  paymentService <- resolvePaymentServiceByMode (.createSetupIntent) merchantOperatingCityId paymentMode
+  mbMerchantServiceConfig <-
+    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.PaymentService paymentService)}) Nothing
+  pure $ case (.serviceConfig) <$> mbMerchantServiceConfig of
+    Just (DMSC.PaymentServiceConfig (Payment.StripeConfig stripeCfg)) -> (stripeCfg.publishableKey, stripeCfg.publishableKeyVersion)
+    _ -> (Nothing, Nothing)
 
 getCardList :: ServiceFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe DMPM.PaymentMode -> CustomerId -> m CustomerCardListResp
 getCardList = runWithServiceConfig1 Payment.getCardList (.getCardList)

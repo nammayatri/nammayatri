@@ -128,8 +128,12 @@ data SetupIntentResponse = SetupIntentResponse {customerId :: Kernel.External.Pa
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data StripePublishableKeyResp = StripePublishableKeyResp {publishableKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text, publishableKeyVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data VpaFromNumberResp = VpaFromNumberResp {vpa :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum ''ClearDuesStatus)
+$(mkHttpInstancesForEnum (''ClearDuesStatus))

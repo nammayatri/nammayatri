@@ -100,6 +100,9 @@ types:
     errorMessage: "Maybe !Text"
   VpaFromNumberResp:
     vpa: "!Text"
+  StripePublishableKeyResp:
+    publishableKey: "Maybe !Text"
+    publishableKeyVersion: Maybe Int
 apis:
   - GET:
       endpoint: /payment/methods
@@ -207,3 +210,8 @@ apis:
       auth: TokenAuth
       response:
         type: VpaFromNumberResp
+  - GET:
+      endpoint: /payment/stripe/publishableKey
+      auth: TokenAuth
+      response:
+        type: StripePublishableKeyResp
