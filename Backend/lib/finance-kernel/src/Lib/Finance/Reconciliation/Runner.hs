@@ -409,7 +409,7 @@ mkEntry ctx s tgts groupKey groupSrcTotal groupTgtAmount result =
           sourceRecordId = Just s.srcId,
           targetRecordId = tgtId <$> mbTgt,
           component = s.srcComponent,
-          entityMeta = encodeToText <$> s.srcMeta,
+          entityMeta = encodeToText <$> entryMeta s mbTgt,
           settlementId = mbTgt >>= (.tgtSettlementId),
           settlementDate = mbTgt >>= (.tgtSettlementDate),
           settlementMode = mbTgt >>= (.tgtSettlementMode),

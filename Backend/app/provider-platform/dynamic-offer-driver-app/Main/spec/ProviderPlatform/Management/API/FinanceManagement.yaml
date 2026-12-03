@@ -462,29 +462,29 @@ types:
     - totalItems: Int
     - summary: Summary
     - subscriptions: [SubscriptionPurchaseListItem]
-    - failedOwnerIds: [Text]
+    - failedOwnerIds: "[!Text]"
   SubscriptionPurchaseListItem:
-    - subscriptionPurchaseId: Maybe Text
+    - subscriptionPurchaseId: "Maybe !Text"
     - purchasedAt: Maybe UTCTime
-    - driverName: Maybe Text
-    - fleetOwnerName: Maybe Text
-    - driverPhoneNumber: Maybe Text
-    - fleetOwnerPhoneNumber: Maybe Text
-    - driverId: Maybe Text
-    - fleetOwnerId: Maybe Text
-    - status: Maybe Text
+    - driverName: "Maybe !Text"
+    - fleetOwnerName: "Maybe !Text"
+    - driverPhoneNumber: "Maybe !Text"
+    - fleetOwnerPhoneNumber: "Maybe !Text"
+    - driverId: "Maybe !Text"
+    - fleetOwnerId: "Maybe !Text"
+    - status: "Maybe !Text"
     - amount: Maybe HighPrecMoney
-    - planName: Maybe Text
-    - planType: Maybe Text
+    - planName: "Maybe !Text"
+    - planType: "Maybe !Text"
     - planAmount: Maybe HighPrecMoney
     - planRideCredits: Maybe HighPrecMoney
-    - planStatus: Maybe Text
+    - planStatus: "Maybe !Text"
     - planValidityDays: Maybe Int
-    - planGeography: Maybe Text
-    - planVehicleCategory: Maybe Text
+    - planGeography: "Maybe !Text"
+    - planVehicleCategory: "Maybe !Text"
     - subscriptionStartDate: Maybe UTCTime
     - subscriptionEndDate: Maybe UTCTime
-    - subscriptionStatus: Maybe Text
+    - subscriptionStatus: "Maybe !Text"
     - baseAmount: Maybe HighPrecMoney
     - discountAmount: Maybe HighPrecMoney
     - totalAmount: Maybe HighPrecMoney
@@ -495,7 +495,7 @@ types:
     - sgstAmount: Maybe HighPrecMoney
     - igstAmount: Maybe HighPrecMoney
     - totalSubscriptionAmount: Maybe HighPrecMoney
-    - invoiceId: Maybe Text
+    - invoiceId: "Maybe !Text"
     - totalEntitledValue: Maybe HighPrecMoney
     - utilizedValue: Maybe HighPrecMoney
     - remainingValue: Maybe HighPrecMoney
@@ -503,11 +503,11 @@ types:
     - linkedRides: [LinkedRideItem]
     - createdAt: Maybe UTCTime
     - updatedAt: Maybe UTCTime
-    - orderId: Maybe Text
+    - orderId: "Maybe !Text"
 
   LinkedRideItem:
-    - rideId: Text
-    - bookingId: Text
+    - rideId: "!Text"
+    - bookingId: "!Text"
     - rideCreatedAt: UTCTime
     - rideSubscriptionDebitAmount: HighPrecMoney
 
@@ -534,13 +534,13 @@ types:
 
   # ----- Invoice PDF -----
   FinanceInvoicePdfResp:
-    - pdfBase64: Text
-    - invoiceNumber: Text
+    - pdfBase64: "!Text"
+    - invoiceNumber: "!Text"
 
   # ----- Invoice PDF presigned URL -----
   FinanceInvoicePdfUrlResp:
-    - invoiceId: Text
-    - pdfUrl: Maybe Text
+    - invoiceId: "!Text"
+    - pdfUrl: "Maybe !Text"
 
   # ----- Invoice -----
   InvoiceListRes:
@@ -548,44 +548,44 @@ types:
     - summary: Summary
     - invoices: [InvoiceListItem]
   InvoiceListItem:
-    - invoiceId: Text
-    - invoiceNumber: Text
+    - invoiceId: "!Text"
+    - invoiceNumber: "!Text"
     - invoiceType: InvoiceType
     - invoiceDate: UTCTime
     - invoiceStatus: InvoiceStatus
-    - counterpartyType: Text
-    - counterpartyId: Text
+    - counterpartyType: "!Text"
+    - counterpartyId: "!Text"
     - taxableValue: Maybe HighPrecMoney
     - gstRate: Maybe Double
     - gstAmount: Maybe HighPrecMoney
     - totalInvoiceValue: HighPrecMoney
-    - tdsReference: Maybe Text
-    - irn: Maybe Text
-    - qrCode: Maybe Text
-    - rideId: Maybe Text
-    - subscriptionId: Maybe Text
+    - tdsReference: "Maybe !Text"
+    - irn: "Maybe !Text"
+    - qrCode: "Maybe !Text"
+    - rideId: "Maybe !Text"
+    - subscriptionId: "Maybe !Text"
     - cgstAmount: Maybe HighPrecMoney
     - sgstAmount: Maybe HighPrecMoney
     - igstAmount: Maybe HighPrecMoney
-    - supplierName: Maybe Text
-    - supplierAddress: Maybe Text
-    - supplierGstin: Maybe Text
-    - supplierTaxNo: Maybe Text
-    - supplierId: Maybe Text
-    - merchantGstin: Maybe Text
-    - issuedToName: Maybe Text
-    - issuedToAddress: Maybe Text
-    - issuedByName: Maybe Text
-    - issuedByAddress: Maybe Text
-    - gstinOfParty: Maybe Text
-    - sacCode: Maybe Text
-    - paymentMethod: Maybe Text
+    - supplierName: "Maybe !Text"
+    - supplierAddress: "Maybe !Text"
+    - supplierGstin: "Maybe !Text"
+    - supplierTaxNo: "Maybe !Text"
+    - supplierId: "Maybe !Text"
+    - merchantGstin: "Maybe !Text"
+    - issuedToName: "Maybe !Text"
+    - issuedToAddress: "Maybe !Text"
+    - issuedByName: "Maybe !Text"
+    - issuedByAddress: "Maybe !Text"
+    - gstinOfParty: "Maybe !Text"
+    - sacCode: "Maybe !Text"
+    - paymentMethod: "Maybe !Text"
     - taxableValueOfServiceSupplied: Maybe HighPrecMoney
     - lineItems: Value
     - generatedAt: UTCTime
     - taxRate: Maybe Double
-    - issuedToTaxNo: Maybe Text
-    - issuedByTaxNo: Maybe Text
+    - issuedToTaxNo: "Maybe !Text"
+    - issuedByTaxNo: "Maybe !Text"
     - recognizedRevenue: Maybe HighPrecMoney
     - deferredRevenue: Maybe HighPrecMoney
     - linkedInvoices: "[LinkedInvoices]"
@@ -600,16 +600,16 @@ types:
     - summary: Summary
     - auditEntries: [AuditListItem]
   AuditListItem:
-    - auditEntryId: Text
+    - auditEntryId: "!Text"
     - entityType: AuditEntityType
-    - entityId: Text
+    - entityId: "!Text"
     - action: AuditAction
     - actorType: ActorType
-    - actorId: Maybe Text
+    - actorId: "Maybe !Text"
     - previousState: Maybe Value
     - newState: Maybe Value
     - metadata: Maybe Value
-    - ipAddress: Maybe Text
+    - ipAddress: "Maybe !Text"
     - createdAt: UTCTime
     - updatedAt: UTCTime
 
@@ -631,13 +631,13 @@ types:
     - runAt: Maybe TimeOfDay
   ReconciliationTriggerRes:
     - success: Bool
-    - message: Text
+    - message: "!Text"
 
   ReconciliationSummary:
     - totalRecords: Maybe Int
     - totalDiscrepancies: Int
     - matchedRecords: Int
-    - matchRate: Text
+    - matchRate: "!Text"
     - sourceTotal: HighPrecMoney
     - targetTotal: HighPrecMoney
     - varianceAmount: HighPrecMoney
@@ -655,54 +655,55 @@ types:
   # entries at a glance.
   ReconciliationEntry:
     # ── Core identity ────────────────────────────────────────────────
-    - entityId: Maybe Text          # primary domain entity (booking / driver_fee / sub id / …)
-    - partyId: Maybe Text           # driver_id / owner_id / whoever
-    - sourceRecordId: Maybe Text    # source table row PK (was sourceId)
-    - targetRecordId: Maybe Text    # target table row PK (was targetId; null when MISSING_IN_TARGET)
-    - component: Maybe Text         # finance sub-classifier (was financeComponent)
+    - entityId: "Maybe !Text"          # primary domain entity (booking / driver_fee / sub id / …)
+    - partyId: "Maybe !Text"           # driver_id / owner_id / whoever
+    - sourceRecordId: "Maybe !Text"    # source table row PK (was sourceId)
+    - targetRecordId: "Maybe !Text"    # target table row PK (was targetId; null when MISSING_IN_TARGET)
+    - component: "Maybe !Text"         # finance sub-classifier (was financeComponent)
     # ── Amounts / verdict ───────────────────────────────────────────
     - expectedAmount: Maybe HighPrecMoney   # was expectedValue
     - actualAmount: Maybe HighPrecMoney     # was actualValue
     - variance: Maybe HighPrecMoney
     - disputeAmount: Maybe HighPrecMoney
-    - reconStatus: Maybe Text
-    - mismatchReason: Maybe Text
-    - mismatchCategory: Maybe Text
+    - reconStatus: "Maybe !Text"
+    - mismatchReason: "Maybe !Text"
+    - mismatchCategory: "Maybe !Text"
     # ── Timestamps ──────────────────────────────────────────────────
     - timestamp: Maybe UTCTime
     - transactionDate: Maybe UTCTime
     - settlementDate: Maybe UTCTime
     # ── Settlement context ──────────────────────────────────────────
-    - settlementId: Maybe Text
-    - settlementMode: Maybe Text
-    - rrn: Maybe Text
-    - utr: Maybe Text
-    - pgOrderId: Maybe Text
-    - pgTxnId: Maybe Text
-    - paymentOrderId: Maybe Text
+    - settlementId: "Maybe !Text"
+    - settlementMode: "Maybe !Text"
+    - rrn: "Maybe !Text"
+    - utr: "Maybe !Text"
+    - pgOrderId: "Maybe !Text"
+    - pgTxnId: "Maybe !Text"
+    - paymentOrderId: "Maybe !Text"
     # ── Meta-derived subscription context ───────────────────────────
     - subscriptionAmountExclGst: Maybe HighPrecMoney
     - gstOnSubscription: Maybe HighPrecMoney
     - totalTransactionAmount: Maybe HighPrecMoney
-    - subscriptionPurchaseId: Maybe Text
+    - subscriptionPurchaseId: "Maybe !Text"
     - purchaseTimestamp: Maybe UTCTime
-    - purchaseStatus: Maybe Text
-    - planName: Maybe Text
+    - purchaseStatus: "Maybe !Text"
+    - planName: "Maybe !Text"
     - entitledAmount: Maybe HighPrecMoney
     - consumedAmount: Maybe HighPrecMoney
     - remainingAmount: Maybe HighPrecMoney
-    - transactionType: Maybe Text
-    - linkedEntityId: Maybe Text
+    - transactionType: "Maybe !Text"
+    - linkedEntityId: "Maybe !Text"
+    - rideCompletedAt: Maybe UTCTime
     # ── B1: stable identity + upsert bookkeeping ────────────────────
-    - entryKey: Maybe Text                # natural key (srcId or "tgt:" <> tgtId)
+    - entryKey: "Maybe !Text"                # natural key (srcId or "tgt:" <> tgtId)
     - firstSeenAt: Maybe UTCTime          # preserved across upserts
-    - sourceLifecycle: Maybe Text         # InFlight / Settled / Cancelled
+    - sourceLifecycle: "Maybe !Text"         # InFlight / Settled / Cancelled
     # ── B2: sweep-visible state ─────────────────────────────────────
     - open: Maybe Bool                    # false once the sweep has closed it
     - resolvedAt: Maybe UTCTime           # moment OPEN → CLOSED (null while OPEN)
-    - closeReason: Maybe Text             # null / AGED_OUT / RESOLVED_BY_SOURCE
+    - closeReason: "Maybe !Text"             # null / AGED_OUT / RESOLVED_BY_SOURCE
     # ── GroupByTargetKey / matchKey ─────────────────────────────────
-    - groupTargetKey: Maybe Text          # srcMatchKey uniformly; tgtMatchKey on orphans
+    - groupTargetKey: "Maybe !Text"          # srcMatchKey uniformly; tgtMatchKey on orphans
     - groupSourceTotal: Maybe HighPrecMoney
     - groupTargetAmount: Maybe HighPrecMoney
 
@@ -742,21 +743,21 @@ types:
     - category: AdjustmentCategory
     - direction: AdjustmentDirection
     - amount: PriceAPIEntity
-    - description: Maybe Text
-    - referenceType: Text
-    - referenceId: Maybe Text
+    - description: "Maybe !Text"
+    - referenceType: "!Text"
+    - referenceId: "Maybe !Text"
     - documentId: Maybe (Id Image)
     - adminMakerId: Id Person
     - adminCheckerId: Maybe (Id Person)
-    - adminMakerName: Text
-    - adminCheckerName: Maybe Text
+    - adminMakerName: "!Text"
+    - adminCheckerName: "Maybe !Text"
     - status: AdjustmentRequestStatus
-    - errorMessage: Maybe Text
-    - ledgerEntryId: Maybe Text
+    - errorMessage: "Maybe !Text"
+    - ledgerEntryId: "Maybe !Text"
     - createdAt: UTCTime
     - updatedAt: UTCTime
     - postedAt: Maybe UTCTime
-    - rejectionReason: Maybe Text
+    - rejectionReason: "Maybe !Text"
     - rejectedAt: Maybe UTCTime
 
   # ----- Payout list -----
@@ -775,43 +776,43 @@ types:
     - summary: Summary
     - settlements: [PaymentSettlementListItem]
   PaymentSettlementListItem:
-    - subscriptionPurchaseId: Maybe Text
-    - merchantRefNo: Maybe Text
-    - merchantOperatingCityId: Maybe Text
-    - pgApprovalCode: Maybe Text
-    - pgOrderId: Maybe Text
+    - subscriptionPurchaseId: "Maybe !Text"
+    - merchantRefNo: "Maybe !Text"
+    - merchantOperatingCityId: "Maybe !Text"
+    - pgApprovalCode: "Maybe !Text"
+    - pgOrderId: "Maybe !Text"
     - transactionDateAndTime: Maybe UTCTime
     - transactionType: Maybe TransactionTypeFilter
     - chargedAmount: Maybe HighPrecMoney
-    - paymentStatus: Maybe Text
+    - paymentStatus: "Maybe !Text"
     - pgFees: Maybe HighPrecMoney
     - gstOnPgFees: Maybe HighPrecMoney
     - netAmount: Maybe HighPrecMoney
-    - merchantId: Maybe Text
-    - paymentMode: Maybe Text
-    - driverName: Maybe Text
-    - driverMobileNo: Maybe Text
-    - driverEmailId: Maybe Text
-    - pgName: Maybe Text
+    - merchantId: "Maybe !Text"
+    - paymentMode: "Maybe !Text"
+    - driverName: "Maybe !Text"
+    - driverMobileNo: "Maybe !Text"
+    - driverEmailId: "Maybe !Text"
+    - pgName: "Maybe !Text"
     - chargebackAmount: Maybe HighPrecMoney
-    - chargebackId: Maybe Text
-    - chargebackReasonCode: Maybe Text
-    - chargebackStatus: Maybe Text
-    - representmentStatus: Maybe Text
-    - settlementId: Maybe Text
+    - chargebackId: "Maybe !Text"
+    - chargebackReasonCode: "Maybe !Text"
+    - chargebackStatus: "Maybe !Text"
+    - representmentStatus: "Maybe !Text"
+    - settlementId: "Maybe !Text"
     - settlementDate: Maybe UTCTime
-    - settlementCycle: Maybe Text
+    - settlementCycle: "Maybe !Text"
     - settlementAmount: Maybe HighPrecMoney
-    - utr: Maybe Text
-    - settlementStatus: Maybe Text
-    - rrnNo: Maybe Text
-    - reconciliationStatus: Maybe Text
+    - utr: "Maybe !Text"
+    - settlementStatus: "Maybe !Text"
+    - rrnNo: "Maybe !Text"
+    - reconciliationStatus: "Maybe !Text"
     - reconciliationDate: Maybe UTCTime
     - differenceAmount: Maybe HighPrecMoney
-    - bankId: Maybe Text
-    - pgTxnId: Maybe Text
-    - mercId: Maybe Text
-    - cardType: Maybe Text
+    - bankId: "Maybe !Text"
+    - pgTxnId: "Maybe !Text"
+    - mercId: "Maybe !Text"
+    - cardType: "Maybe !Text"
 
   # ----- Payment gateway transaction list -----
   PaymentTransactionReportListRes:
@@ -819,15 +820,15 @@ types:
     - summary: Summary
     - transactions: [PaymentTransactionReportItem]
   PaymentTransactionReportItem:
-    - gatewayTransactionId: Maybe Text
-    - merchantOrderId: Maybe Text
-    - referenceId: Maybe Text
-    - correlationId: Maybe Text
-    - parentTransactionId: Maybe Text
+    - gatewayTransactionId: "Maybe !Text"
+    - merchantOrderId: "Maybe !Text"
+    - referenceId: "Maybe !Text"
+    - correlationId: "Maybe !Text"
+    - parentTransactionId: "Maybe !Text"
     - transactionType: Maybe TransactionTypeFilter
-    - transactionStatus: Maybe Text
-    - failureReason: Maybe Text
-    - errorCode: Maybe Text
+    - transactionStatus: "Maybe !Text"
+    - failureReason: "Maybe !Text"
+    - errorCode: "Maybe !Text"
     - transactionInitiationDate: Maybe UTCTime
     - paymentPageOpenDate: Maybe UTCTime
     - paymentGatewayOpenDate: Maybe UTCTime
@@ -840,36 +841,36 @@ types:
     - tdsAmount: Maybe HighPrecMoney
     - withholdingAmount: Maybe HighPrecMoney
     - refundAmount: Maybe HighPrecMoney
-    - currency: Maybe Text
+    - currency: "Maybe !Text"
     - exchangeRate: Maybe Double
-    - paymentMode: Maybe Text
-    - paymentSubMode: Maybe Text
-    - upiId: Maybe Text
-    - upiAppName: Maybe Text
-    - cardType: Maybe Text
-    - cardNetwork: Maybe Text
-    - maskedCardNumber: Maybe Text
-    - issuerBank: Maybe Text
-    - walletProvider: Maybe Text
-    - payerType: Maybe Text
-    - payerName: Maybe Text
-    - payerId: Maybe Text
-    - payerMobile: Maybe Text
-    - payerEmail: Maybe Text
-    - subscriptionId: Maybe Text
-    - vehicleId: Maybe Text
-    - fleetOwnerId: Maybe Text
-    - city: Maybe Text
-    - operatingLocation: Maybe Text
-    - serviceType: Maybe Text
-    - refundId: Maybe Text
-    - refundReason: Maybe Text
-    - refundMode: Maybe Text
-    - refundStatus: Maybe Text
-    - ipAddress: Maybe Text
-    - pgName: Maybe Text
-    - pgMerchantId: Maybe Text
-    - rrn: Maybe Text
+    - paymentMode: "Maybe !Text"
+    - paymentSubMode: "Maybe !Text"
+    - upiId: "Maybe !Text"
+    - upiAppName: "Maybe !Text"
+    - cardType: "Maybe !Text"
+    - cardNetwork: "Maybe !Text"
+    - maskedCardNumber: "Maybe !Text"
+    - issuerBank: "Maybe !Text"
+    - walletProvider: "Maybe !Text"
+    - payerType: "Maybe !Text"
+    - payerName: "Maybe !Text"
+    - payerId: "Maybe !Text"
+    - payerMobile: "Maybe !Text"
+    - payerEmail: "Maybe !Text"
+    - subscriptionId: "Maybe !Text"
+    - vehicleId: "Maybe !Text"
+    - fleetOwnerId: "Maybe !Text"
+    - city: "Maybe !Text"
+    - operatingLocation: "Maybe !Text"
+    - serviceType: "Maybe !Text"
+    - refundId: "Maybe !Text"
+    - refundReason: "Maybe !Text"
+    - refundMode: "Maybe !Text"
+    - refundStatus: "Maybe !Text"
+    - ipAddress: "Maybe !Text"
+    - pgName: "Maybe !Text"
+    - pgMerchantId: "Maybe !Text"
+    - rrn: "Maybe !Text"
     - attemptTimestamp: Maybe UTCTime
 
   # ----- Wallet ledger (balance + ledger combined) -----
@@ -887,16 +888,16 @@ types:
     - creditEntries: Maybe [WalletLedgerItem] # subscription filter only — SubscriptionCredit entries
     - subscriptionId: Maybe (Id SubscriptionPurchase) # echo of request filter; Just only in subscription mode
   WalletLedgerItem:
-    - walletTxnId: Maybe Text
+    - walletTxnId: "Maybe !Text"
     - walletTxnDate: Maybe UTCTime
-    - sourceType: Maybe Text
-    - sourceReferenceId: Maybe Text
+    - sourceType: "Maybe !Text"
+    - sourceReferenceId: "Maybe !Text"
     - creditAmount: Maybe HighPrecMoney
     - debitAmount: Maybe HighPrecMoney
     - openingBalance: Maybe HighPrecMoney
     - closingBalance: Maybe HighPrecMoney
     - subscriptionAllocations: Maybe [SubscriptionCreditAllocation]
-    - reason: Maybe Text
+    - reason: "Maybe !Text"
 
   # ----- Earnings Summary -----
   EarningsSummaryRes:
@@ -913,25 +914,25 @@ types:
     - journals: [SapJournalItem]
     - summary: Summary
   SapJournalItem:
-    - id: Text
-    - belnr: Maybe Text
-    - batchId: Text
-    - blart: Text
-    - transactionType: Text
-    - description: Text
-    - budat: Text
-    - bldat: Text
-    - gjahr: Maybe Text
+    - id: "!Text"
+    - belnr: "Maybe !Text"
+    - batchId: "!Text"
+    - blart: "!Text"
+    - transactionType: "!Text"
+    - description: "!Text"
+    - budat: "!Text"
+    - bldat: "!Text"
+    - gjahr: "Maybe !Text"
     - totalDebitAmount: HighPrecMoney
     - totalCreditAmount: HighPrecMoney
-    - currency: Text
+    - currency: "!Text"
     - transactionCount: Int
-    - glNumber: Maybe [Text]
-    - glName: Maybe [Text]
-    - sapMessage: Maybe Text
-    - status: Text
-    - merchantId: Text
-    - merchantOperatingCityId: Text
+    - glNumber: "Maybe [!Text]"
+    - glName: "Maybe [!Text]"
+    - sapMessage: "Maybe !Text"
+    - status: "!Text"
+    - merchantId: "!Text"
+    - merchantOperatingCityId: "!Text"
     - createdAt: UTCTime
     - updatedAt: UTCTime
 
@@ -942,12 +943,12 @@ types:
   SapJournalTransactionItem:
     - debitAmount: HighPrecMoney
     - creditAmount: HighPrecMoney
-    - currency: Text
-    - description: Text
-    - referenceId: Maybe Text
+    - currency: "!Text"
+    - description: "!Text"
+    - referenceId: "Maybe !Text"
     - referenceType: Maybe ReferenceType
     - creationDate: UTCTime
-    - createdBy: Text
+    - createdBy: "!Text"
 
   # ----- TDS Reimbursement -----
   TdsReimbursementQuarter:
@@ -998,7 +999,7 @@ types:
 
   TdsReimbursementStatusInvoiceLine:
     - invoiceId: Id Invoice
-    - invoiceNumber: Text
+    - invoiceNumber: "!Text"
     - invoiceDate: Day
     - baseValue: Maybe HighPrecMoney
     - gst: Maybe HighPrecMoney
@@ -1011,17 +1012,17 @@ types:
   TdsReimbursementStatusRes:
     - status: Maybe TdsReimbursementStatus
     - requestId: Maybe (Id FinanceTdsReimbursementRequest)
-    - tanNumber: Maybe Text
-    - certNumber: Maybe Text
+    - tanNumber: "Maybe !Text"
+    - certNumber: "Maybe !Text"
     - certAmount: Maybe HighPrecMoney
     - tdsRate: Maybe Double
-    - tdsSection: Maybe Text
+    - tdsSection: "Maybe !Text"
     - documentId: Maybe (Id Image)
-    - rejectionReason: Maybe Text
+    - rejectionReason: "Maybe !Text"
     - submittedAt: Maybe UTCTime
     - approvedAt: Maybe UTCTime
     - creditedAmount: Maybe HighPrecMoney
-    - ledgerEntryId: Maybe Text
+    - ledgerEntryId: "Maybe !Text"
     - invoiceLines: [TdsReimbursementStatusInvoiceLine]
     - totalTdsAmount: HighPrecMoney
 
@@ -1032,19 +1033,19 @@ types:
   TdsReimbursementHistoryItem:
     - requestId: Id FinanceTdsReimbursementRequest
     - quarter: TdsReimbursementQuarter
-    - assessmentYear: Text
+    - assessmentYear: "!Text"
     - status: TdsReimbursementStatus
-    - tanNumber: Text
-    - certNumber: Text
+    - tanNumber: "!Text"
+    - certNumber: "!Text"
     - certAmount: HighPrecMoney
     - tdsRate: Double
-    - tdsSection: Maybe Text
+    - tdsSection: "Maybe !Text"
     - documentId: Id Image
-    - rejectionReason: Maybe Text
+    - rejectionReason: "Maybe !Text"
     - submittedAt: UTCTime
     - approvedAt: Maybe UTCTime
     - creditedAmount: Maybe HighPrecMoney
-    - ledgerEntryId: Maybe Text
+    - ledgerEntryId: "Maybe !Text"
     - invoiceLines: [TdsReimbursementStatusInvoiceLine]
     - totalTdsAmount: HighPrecMoney
 
@@ -1055,17 +1056,17 @@ types:
 
   TdsReimbursementListItem:
     - requestId: Id FinanceTdsReimbursementRequest
-    - fleetOwnerId: Text
-    - fleetOwnerName: Maybe Text
+    - fleetOwnerId: "!Text"
+    - fleetOwnerName: "Maybe !Text"
     - adminMakerId: Maybe (Id Person)
     - adminCheckerId: Maybe (Id Person)
-    - adminMakerName: Maybe Text
-    - adminCheckerName: Maybe Text
-    - tanNumber: Text
-    - certNumber: Text
+    - adminMakerName: "Maybe !Text"
+    - adminCheckerName: "Maybe !Text"
+    - tanNumber: "!Text"
+    - certNumber: "!Text"
     - quarter: TdsReimbursementQuarter
-    - assessmentYear: Text
-    - tdsSection: Maybe Text
+    - assessmentYear: "!Text"
+    - tdsSection: "Maybe !Text"
     - certAmount: HighPrecMoney
     - status: TdsReimbursementStatus
     - invoiceCount: Int
@@ -1073,18 +1074,18 @@ types:
 
   TdsReimbursementDetailRes:
     - requestId: Id FinanceTdsReimbursementRequest
-    - fleetOwnerId: Text
-    - fleetOwnerName: Maybe Text
-    - tanNumber: Text
-    - certNumber: Text
+    - fleetOwnerId: "!Text"
+    - fleetOwnerName: "Maybe !Text"
+    - tanNumber: "!Text"
+    - certNumber: "!Text"
     - quarter: TdsReimbursementQuarter
-    - assessmentYear: Text
+    - assessmentYear: "!Text"
     - certAmount: HighPrecMoney
     - tdsRate: Double
-    - tdsSection: Maybe Text
+    - tdsSection: "Maybe !Text"
     - documentId: Id Image
     - status: TdsReimbursementStatus
-    - rejectionReason: Maybe Text
+    - rejectionReason: "Maybe !Text"
     - submittedAt: UTCTime
     - invoiceLines: [TdsReimbursementStatusInvoiceLine]
     - totalTdsAmount: HighPrecMoney

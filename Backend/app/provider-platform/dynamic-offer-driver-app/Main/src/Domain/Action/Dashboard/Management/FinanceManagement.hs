@@ -888,9 +888,6 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
     toReconEntry spec entry =
       let meta = decodeEntityMeta entry.entityMeta
           remainingBal = metaField meta "remainingSubscriptionBalance"
-          isPurchaseVsTxn =
-            (spec.source == ReconT.SUBSCRIPTION_PURCHASE)
-              && (spec.target == ReconT.LEDGER)
           mSubId = subscriptionPurchaseIdFromReconEntry entry
           baseEntry =
             API.ReconciliationEntry
@@ -931,8 +928,10 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 entitledAmount = Nothing,
                 consumedAmount = Nothing,
                 remainingAmount = Nothing,
-                transactionType = Nothing,
+                -- The ledger entry's type, saved from the target side.
+                transactionType = metaField meta "referenceType",
                 linkedEntityId = Nothing,
+                rideCompletedAt = Nothing,
                 -- ── B1: stable identity + upsert bookkeeping ──────
                 entryKey = Just entry.entryKey,
                 firstSeenAt = Just entry.firstSeenAt,
@@ -946,8 +945,8 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 groupSourceTotal = entry.groupSourceTotal,
                 groupTargetAmount = entry.groupTargetAmount
               }
-       in if isPurchaseVsTxn
-            then
+       in case (spec.source, spec.target) of
+            (ReconT.SUBSCRIPTION_PURCHASE, ReconT.LEDGER) ->
               baseEntry
                 { API.subscriptionPurchaseId = mSubId,
                   API.purchaseTimestamp = entry.transactionDate,
@@ -958,7 +957,23 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                   API.remainingAmount = remainingBal,
                   API.linkedEntityId = mSubId
                 }
-            else baseEntry
+            -- The row is a booking; its ride is the linked entity. The purchases are
+            -- the ones the ride debit drew from; a ride can span two.
+            (ReconT.DSR, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.linkedEntityId = metaField meta "rideId",
+                  API.rideCompletedAt = metaField meta "rideCompletedAt",
+                  API.subscriptionPurchaseId = case metaField meta "subscriptionPurchaseIds" of
+                    Just purchaseIds@(_ : _) -> Just (T.intercalate ", " purchaseIds)
+                    _ -> Nothing
+                }
+            (ReconT.DSSR, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.subscriptionPurchaseId = entry.entityId,
+                  API.purchaseTimestamp = metaField meta "purchaseTimestamp",
+                  API.purchaseStatus = metaField meta "purchaseStatus"
+                }
+            _ -> baseEntry
 
     -- Decode the entity's meta blob once per entry; recipes serialize it as
     -- an object, so anything else (unlikely) parses as an empty map.

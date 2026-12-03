@@ -396,6 +396,7 @@ data ReconciliationEntry = ReconciliationEntry
     remainingAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     transactionType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     linkedEntityId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    rideCompletedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     entryKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     firstSeenAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     sourceLifecycle :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

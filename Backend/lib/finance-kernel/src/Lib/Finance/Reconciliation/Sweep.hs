@@ -45,6 +45,7 @@ import qualified Kernel.Storage.Hedis as Hedis
 import qualified Kernel.Types.Common as KTC
 import qualified Kernel.Types.Id as KTI
 import Kernel.Utils.Common (getCurrentTime, logInfo, logWarning)
+import Kernel.Utils.Text (encodeToText)
 import qualified Lib.Finance.Domain.Types.ReconciliationEntry as DRE
 import Lib.Finance.Reconciliation.Recipe
 import Lib.Finance.Reconciliation.Types
@@ -383,6 +384,7 @@ applyReclassification e s totalTgt mbTgt result isOpen now =
       DRE.settlementMode = mbTgt >>= (.tgtSettlementMode),
       DRE.transactionDate = mbTgt >>= (.tgtTransactionDate),
       DRE.rrn = mbTgt >>= (.tgtRrn),
+      DRE.entityMeta = encodeToText <$> entryMeta s mbTgt,
       DRE.sourceLifecycle = s.srcLifecycle,
       DRE.open = isOpen,
       -- resolvedAt / firstSeenAt are computed inside upsertReconEntries
