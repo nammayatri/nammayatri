@@ -12,6 +12,7 @@ import qualified Domain.Types.ShuttleInterest
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
+import qualified Kernel.Prelude
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
@@ -45,6 +46,23 @@ findAllByMerchantOperatingCityIdAndPassOrganizationId limit offset merchantOpera
     limit
     offset
 
+updateBaseByPersonId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))))))
+updateBaseByPersonId morningRouteId morningTripId morningStopCode eveningRouteId eveningTripId eveningStopCode personId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.morningRouteId morningRouteId,
+      Se.Set Beam.morningTripId morningTripId,
+      Se.Set Beam.morningStopCode morningStopCode,
+      Se.Set Beam.eveningRouteId eveningRouteId,
+      Se.Set Beam.eveningTripId eveningTripId,
+      Se.Set Beam.eveningStopCode eveningStopCode,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]
+
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.ShuttleInterest.ShuttleInterest)
 findByPrimaryKey personId = do findOneWithKV [Se.And [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]]
 
@@ -60,8 +78,14 @@ updateByPrimaryKey (Domain.Types.ShuttleInterest.ShuttleInterest {..}) = do
       Se.Set Beam.dropLocationSource dropLocationSource,
       Se.Set Beam.dropLon dropLon,
       Se.Set Beam.dropTime dropTime,
+      Se.Set Beam.eveningRouteId eveningRouteId,
+      Se.Set Beam.eveningStopCode eveningStopCode,
+      Se.Set Beam.eveningTripId eveningTripId,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId merchantOperatingCityId),
+      Se.Set Beam.morningRouteId morningRouteId,
+      Se.Set Beam.morningStopCode morningStopCode,
+      Se.Set Beam.morningTripId morningTripId,
       Se.Set Beam.passOrganizationId (Kernel.Types.Id.getId passOrganizationId),
       Se.Set Beam.pausedFrom pausedFrom,
       Se.Set Beam.pausedUntil pausedUntil,
@@ -95,8 +119,14 @@ instance FromTType' Beam.ShuttleInterest Domain.Types.ShuttleInterest.ShuttleInt
             dropLocationSource = dropLocationSource,
             dropLon = dropLon,
             dropTime = dropTime,
+            eveningRouteId = eveningRouteId,
+            eveningStopCode = eveningStopCode,
+            eveningTripId = eveningTripId,
             merchantId = Kernel.Types.Id.Id merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id merchantOperatingCityId,
+            morningRouteId = morningRouteId,
+            morningStopCode = morningStopCode,
+            morningTripId = morningTripId,
             passOrganizationId = Kernel.Types.Id.Id passOrganizationId,
             pausedFrom = pausedFrom,
             pausedUntil = pausedUntil,
@@ -128,8 +158,14 @@ instance ToTType' Beam.ShuttleInterest Domain.Types.ShuttleInterest.ShuttleInter
         Beam.dropLocationSource = dropLocationSource,
         Beam.dropLon = dropLon,
         Beam.dropTime = dropTime,
+        Beam.eveningRouteId = eveningRouteId,
+        Beam.eveningStopCode = eveningStopCode,
+        Beam.eveningTripId = eveningTripId,
         Beam.merchantId = Kernel.Types.Id.getId merchantId,
         Beam.merchantOperatingCityId = Kernel.Types.Id.getId merchantOperatingCityId,
+        Beam.morningRouteId = morningRouteId,
+        Beam.morningStopCode = morningStopCode,
+        Beam.morningTripId = morningTripId,
         Beam.passOrganizationId = Kernel.Types.Id.getId passOrganizationId,
         Beam.pausedFrom = pausedFrom,
         Beam.pausedUntil = pausedUntil,

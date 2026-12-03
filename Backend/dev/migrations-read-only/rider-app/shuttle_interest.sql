@@ -42,3 +42,13 @@ ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_name text ;
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_lon double precision ;
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_lat double precision ;
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_code text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN morning_trip_id text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN morning_stop_code text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN morning_route_id text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN evening_trip_id text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN evening_stop_code text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN evening_route_id text ;

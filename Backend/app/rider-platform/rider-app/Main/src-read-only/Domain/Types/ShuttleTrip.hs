@@ -19,13 +19,23 @@ data ShuttleTrip = ShuttleTrip
     id :: Kernel.Types.Id.Id Domain.Types.ShuttleTrip.ShuttleTrip,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
+    officeLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    officeLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    officeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    officeStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    officeTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     routeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     serviceDate :: Data.Time.Day,
     session :: Domain.Types.ShuttleTrip.ShuttleSession,
     status :: Domain.Types.ShuttleTrip.ShuttleTripStatus,
     stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    stopLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     ticketId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    timeSlot :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     updatedAt :: Data.Time.UTCTime
   }
@@ -37,7 +47,8 @@ data ShuttleSession
   deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
 
 data ShuttleTripStatus
-  = CANCELLED
+  = SCHEDULED
+  | CANCELLED
   | CONFIRMED
   | TICKETED
   deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))

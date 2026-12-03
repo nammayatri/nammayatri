@@ -114,8 +114,15 @@ types:
     startDate: Maybe Text # YYYY-MM-DD of the current term
     endDate: Maybe Text
     amount: Maybe Double
-    routeId: Maybe Text # the route of the session's plan (with serviceDate and session)
+    # their shuttle_trip row on the trip asked about (with serviceDate and session)
+    tripStatus: Maybe Text # SCHEDULED (base route), CANCELLED, CONFIRMED (final route) or TICKETED
+    routeId: Maybe Text
     tripId: Maybe Text
+    timeSlot: Maybe Text # HH:MM at the office
+    stopName: Maybe Text
+    stopTime: Maybe Text # HH:MM pickup (morning) or drop (evening)
+    officeName: Maybe Text
+    officeTime: Maybe Text # HH:MM reaching the office (morning) or leaving it (evening)
     sourceStopCode: Maybe Text
     destinationStopCode: Maybe Text
     pickupAddress: Text
@@ -131,6 +138,19 @@ types:
   ShuttlePublishedRoutesResp:
     feedKey: Maybe Text # corp_<city>, or none when the city has no published corporate feed
     routes: "[ShuttlePublishedRoute]"
+    unserved: "[ShuttleUnservedRider]" # the base plan's riders it does not serve (in a slot, or at all), with why
+
+  # An interest-form rider the base plan does not serve, and why (reason: NO_PICKUP_NEARBY, NOBODY_NEARBY,
+  # TOO_FEW_TO_SHARE, NO_OFFICE_LOCATION, FORM_INCOMPLETE, PLANNING_FAILED).
+  ShuttleUnservedRider:
+    personId: Id Person
+    employeeName: Maybe Text
+    companyName: Maybe Text
+    homeAddress: Maybe Text
+    homeLat: Maybe Double
+    homeLon: Maybe Double
+    reason: Text
+    detail: Text
 
   # One date and session's cancellation window and what the job did after it (the control centre's demo panel polls it).
   ShuttleSessionStatusResp:
@@ -140,9 +160,10 @@ types:
     finalised: Bool # the window closed and the job fixed the session's plan
     routes: "[Text]" # the fixed plan's route ids
     droppedStops: "[Text]" # stops of the interest forms' plan nobody coming uses: left out of the fixed plan
-    coming: Int # trips recorded for riders coming (CONFIRMED or TICKETED)
+    coming: Int # riders with a trip: SCHEDULED, CONFIRMED or TICKETED
     cancelled: Int
-    confirmed: Int # on a route and trip, waiting for the routes to be live in GIMS
+    scheduled: Int # still on their base route
+    confirmed: Int # on the session's final route and trip
     ticketed: Int
 
   # What fetching the routes from GIMS now did for one date and session (the control centre's Fetch from GIMS button).
@@ -163,6 +184,9 @@ types:
     walkMinutes: Int # at 4.5 km/h
     rideMinutes: Maybe Int # on the shuttle, stop to office (morning) or office to stop (evening)
     totalMinutes: Maybe Int # walk plus ride
+    pickupTime: Maybe Text # HH:MM the shuttle is at their stop
+    pickupShiftMinutes: Maybe Int # pickup time minus the base plan's (FR and DR legs)
+    bufferMinutes: Maybe Int # ride buffer used: shuttle ride minus driving straight there by car
 
   ShuttleAnalysisRider:
     personId: Id Person
@@ -176,6 +200,55 @@ types:
     directMeters: Maybe Int
     baseline: Maybe ShuttleAnalysisLeg # on the interest forms' plan
     recomputed: Maybe ShuttleAnalysisLeg # on the recomputed plan (cancelled riders have none)
+    fixed: Maybe ShuttleAnalysisLeg # on the session's fixed routes (FR)
+    dynamic: Maybe ShuttleAnalysisLeg # on the session's dynamic routes (DR)
+
+  # One route of a session plan, as the control centre's route table shows it.
+  ShuttlePlanRouteInfo:
+    routeCode: Text # the base route code (DR: the base route most of its riders came from)
+    change: Text # UNCHANGED, SHORTENED, MERGED, SPLIT, RESHAPED, NEW or NOT_RUN (against the base routes)
+    fromBaseRoutes: "[Text]" # the base routes its riders came from
+    slot: Maybe Text # HH:MM office arrival (morning) or departure (evening)
+    direction: Maybe Text
+    tripId: Maybe Text
+    riders: Int
+    seats: Int
+    distanceMeters: Int
+    driveMinutes: Int
+    firstPickup: Maybe Text # HH:MM
+    officeTime: Maybe Text # HH:MM at the office
+    skippedStops: "[Text]" # the base route's stops it no longer stops at
+    avgBufferMinutes: Maybe Int
+    maxBufferMinutes: Maybe Int
+    driverName: Maybe Text # the run's driver once materialised from GIMS
+    vehicleNo: Maybe Text
+    runStatus: Maybe Text # ASSIGNED, UNASSIGNED, ...
+
+  # How efficient a plan is, to compare FR with DR.
+  ShuttlePlanMetrics:
+    vans: Int
+    totalKm: Double
+    totalDriveMinutes: Int
+    ridersCarried: Int
+    seatUtilisationPct: Int # riders over the vans' seats
+    kmPerRider: Maybe Double
+    avgBufferMinutes: Maybe Int
+    p90BufferMinutes: Maybe Int
+    maxBufferMinutes: Maybe Int
+    ridersOverBuffer: Int # over the config's maxExtraMinutes
+    ridersNearBuffer: Int # over its warnExtraMinutes
+    avgPickupShiftMinutes: Maybe Int # against the base plan, absolute
+    ridersShiftedOverLimit: Int # moved more than maxPickupShiftMinutes
+    stopsSkipped: Int
+    routesNotRun: Int
+    routesChanged: Int
+
+  # One session plan: BASE (as published), FR or DR, for the maps, the route table and the comparison.
+  ShuttlePlanView:
+    plan: Text # BASE, FR or DR
+    routes: "[ShuttlePublishedRoute]"
+    routeInfo: "[ShuttlePlanRouteInfo]"
+    metrics: ShuttlePlanMetrics
 
   ShuttleAnalysisResp:
     serviceDate: Day
@@ -185,6 +258,30 @@ types:
     baselineRoutes: "[ShuttlePublishedRoute]" # the interest forms' plan, that weekday and direction
     recomputedRoutes: "[ShuttlePublishedRoute]" # empty unless recompute was asked
     recomputed: Bool
+    plans: "[ShuttlePlanView]" # BASE, then FR and DR once recomputed (or fixed by the window closing)
+    selectedPlan: Text # FR or DR: what the feed's config publishes
+    chosenPlan: Maybe Text # what the session was fixed on (the config's, or ops' choice)
+    bufferMaxMinutes: Int
+    bufferWarnMinutes: Int
+    maxPickupShiftMinutes: Int
+    dynamicFallback: "[Text]" # riders DR could not seat: they keep their fixed route
+    baseSource: Text # GIMS (the base saved from GIMS) or PLAN (the interest forms' plan: not saved from GIMS yet)
+    baseReadAt: Maybe UTCTime # when the base was read from GIMS
+    baseNotInGims: "[Text]" # planned base routes GIMS did not serve when the base was read (left out of it)
+
+  # The history of a date and session (shuttle_session_event).
+  ShuttleHistoryEvent:
+    id: Text
+    serviceDate: Day
+    session: ShuttleSession
+    event: Text # BASE_IN_GIMS, WINDOW_OPENED, FINALISED, SELECTED, RESET (older ones: GTFS_DOWNLOADED, UPLOADED_TO_GIMS)
+    plan: Maybe Text
+    summary: Text
+    details: Maybe Text # JSON
+    createdAt: UTCTime
+
+  ShuttleHistoryResp:
+    events: "[ShuttleHistoryEvent]"
 
 apis:
   - GET:
@@ -283,5 +380,58 @@ apis:
         - serviceDate: Day
         - session: ShuttleSession
         - cancel: Bool # true: cancel the rider's trip; false: take the cancellation back
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /session/select
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      mandatoryQuery:
+        - serviceDate: Day
+        - session: ShuttleSession
+        - plan: Text # FR or DR: the plan the closed session runs (riders' trips are updated to it)
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /session/reset
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      mandatoryQuery:
+        - serviceDate: Day
+        - session: ShuttleSession
+      response:
+        type: APISuccess # testMode only: forgets the session's cancellations, plans and choice, to test it again
+  - POST:
+      endpoint: /session/inGims
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      mandatoryQuery:
+        - serviceDate: Day
+        - session: ShuttleSession
+        - what: Text # BASE: save the base from GIMS now (only the base is in GIMS)
+      response:
+        type: APISuccess
+  - GET:
+      endpoint: /history
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      mandatoryQuery:
+        - from: Day
+        - to: Day
+      response:
+        type: ShuttleHistoryResp
+  - POST:
+      endpoint: /session/window
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      mandatoryQuery:
+        - serviceDate: Day
+        - session: ShuttleSession
+        - minutes: Int # the session's cancellation window closes this many minutes from now (it opens at once)
       response:
         type: APISuccess

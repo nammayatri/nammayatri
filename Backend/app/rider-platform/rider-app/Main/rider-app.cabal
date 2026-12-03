@@ -600,9 +600,11 @@ library
       SharedLogic.CorporateMembership
       SharedLogic.CorporateShuttle.Config
       SharedLogic.CorporateShuttle.MainRoads
+      SharedLogic.CorporateShuttle.ReplanConfig
       SharedLogic.CorporateShuttle.RoutePlanner
       SharedLogic.CorporateShuttle.TransitHubs
       SharedLogic.CorporateShuttle.TripRules
+      SharedLogic.CorporateShuttle.TripStops
       SharedLogic.CreateFareForMultiModal
       SharedLogic.DisplayBookingId
       SharedLogic.DriverNumber
@@ -615,6 +617,7 @@ library
       SharedLogic.External.LocationTrackingService.Flow
       SharedLogic.External.LocationTrackingService.Types
       SharedLogic.External.Nandi.API.Nandi
+      SharedLogic.External.Nandi.FeedTrip
       SharedLogic.External.Nandi.Flow
       SharedLogic.External.Nandi.Types
       SharedLogic.FareBreakdown
@@ -1533,6 +1536,7 @@ library
       Domain.Types.SharedCabSlotCapacity
       Domain.Types.ShuttleInterest
       Domain.Types.ShuttlePublishedTrip
+      Domain.Types.ShuttleSessionEvent
       Domain.Types.ShuttleTrip
       Domain.Types.SpecialOccasion
       Domain.Types.SpecialZoneQuote
@@ -1717,6 +1721,7 @@ library
       Storage.Beam.SharedCabSlotCapacity
       Storage.Beam.ShuttleInterest
       Storage.Beam.ShuttlePublishedTrip
+      Storage.Beam.ShuttleSessionEvent
       Storage.Beam.ShuttleTrip
       Storage.Beam.SpecialOccasion
       Storage.Beam.SpecialZoneQuote
@@ -1988,6 +1993,7 @@ library
       Storage.Queries.SharedCabSlotCapacity
       Storage.Queries.ShuttleInterest
       Storage.Queries.ShuttlePublishedTrip
+      Storage.Queries.ShuttleSessionEvent
       Storage.Queries.ShuttleTrip
       Storage.Queries.SpecialOccasion
       Storage.Queries.SpecialZoneQuote

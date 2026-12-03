@@ -34,6 +34,13 @@ module SharedLogic.CorporateShuttle.RoutePlanner
     pathSecs,
     planRoutes,
     fillShuttles,
+    fillShuttlesWith,
+    fillWithAutos,
+    autoSeats,
+    autoMinSeats,
+    PlannerLimits (..),
+    defaultSeats,
+    limitsFor,
     minSeats,
     maxRideSecs,
   )
@@ -69,9 +76,9 @@ hubClass = 5
 homeClearanceMeters :: Double
 homeClearanceMeters = 30
 
--- | The furthest anyone walks to their pickup point: a kilometre (fewer, better placed stops make shorter routes).
+-- | The furthest anyone walks to their pickup point: 300 metres (a few minutes' walk).
 walkMeters :: Double
-walkMeters = 1000
+walkMeters = 300
 
 -- | Walking along streets is about this much longer than the straight line.
 walkDetour :: Double
@@ -383,15 +390,17 @@ planRoutes seats m boardWaves leaveWaves points = concatMap shapeGroup (improve 
 -- the better is kept: the fewest riders left off, then the fewest shuttles, then the least driving.
 --
 -- Gives the shuttles (pickup points in driving order, their riders) and the riders left off.
--- seats: the riders one shuttle carries (the city's corporateShuttleConfig.seatsPerShuttle).
+-- seats: the riders one shuttle carries (the city's corporateShuttleConfig.seatsPerShuttle); fillShuttlesWith takes a
+-- re-plan's own limits.
 fillShuttles :: Int -> Matrix -> RouteKind -> [(Int, Text)] -> ([([Int], [Text])], [Text])
-fillShuttles seats m kind riders =
+fillShuttles = fillShuttlesWith . limitsFor
+
+fillShuttlesWith :: PlannerLimits -> Matrix -> RouteKind -> [(Int, Text)] -> ([([Int], [Text])], [Text])
+fillShuttlesWith lim m kind riders =
   case sortOn score [solve (fill byPoint), solve (savingsFill byPoint)] of
     (shuttles, leftOff) : _ -> ([(ps, map snd ids) | (ps, ids) <- shuttles], leftOff)
     [] -> ([], [])
   where
-    -- a shuttle smaller than minSeats runs when full
-    fewest = min minSeats seats
     byPoint = IM.fromListWith (flip (<>)) [(p, [r]) | (p, r) <- riders]
     solve shs0 =
       let (shs1, leftOff) = repair shs0
@@ -400,9 +409,9 @@ fillShuttles seats m kind riders =
     -- Clarke-Wright savings on open routes: joining a route ending at i to one starting at j saves the drive from i to the
     -- office (to the office) or from the office to j (from it), less the drive from i to j
     savingsFill waiting =
-      let chunk xs = if null xs then [] else take seats xs : chunk (drop seats xs)
-          whole = [([p], [(p, r) | r <- c]) | (p, rs) <- IM.toList waiting, c <- chunk rs, length c == seats]
-          rest = IM.filter (not . null) (IM.map (\rs -> drop (seats * (length rs `div` seats)) rs) waiting)
+      let chunk xs = if null xs then [] else take lim.limitSeats xs : chunk (drop lim.limitSeats xs)
+          whole = [([p], [(p, r) | r <- c]) | (p, rs) <- IM.toList waiting, c <- chunk rs, length c == lim.limitSeats]
+          rest = IM.filter (not . null) (IM.map (\rs -> drop (lim.limitSeats * (length rs `div` lim.limitSeats)) rs) waiting)
           pts = IM.keys rest
           link i j = (if kind == ToOffice then secsOf m i 0 else secsOf m 0 j) - secsOf m i j
           candidates = map snd (sortOn fst [(negate (link i j), (i, j)) | i <- pts, j <- pts, i /= j])
@@ -415,7 +424,7 @@ fillShuttles seats m kind riders =
             b <- IM.lookup rj routes
             guard (lastMay a == Just i && listToMaybe b == Just j)
             let ab = a <> b
-            guard (ridersIn ab <= seats && inTime ab)
+            guard (ridersIn ab <= lim.limitSeats && inTime ab)
             pure (IM.insert ri ab (IM.delete rj routes), foldr (`IM.insert` ri) owner b)
           routes0 = IM.elems (fst (foldl join' (IM.fromList [(p, [p]) | p <- pts], IM.fromList [(p, p) | p <- pts]) candidates))
        in whole <> [(ps, [(p, r) | p <- ps, r <- IM.findWithDefault [] p rest]) | ps <- routes0]
@@ -439,11 +448,11 @@ fillShuttles seats m kind riders =
                 p <- psA,
                 let moving = ridersAt p idsA
                     (psA0, idsA') = dropStop p a,
-                null idsA' || (length idsA' >= fewest && inTime psA0),
+                null idsA' || (length idsA' >= lim.limitMinSeats && inTime psA0),
                 let a' = (if null idsA' then [] else order psA0, idsA'),
                 (ib, b@(psB, idsB)) <- withIx shs,
                 ib /= ia,
-                length idsB + length moving <= seats,
+                length idsB + length moving <= lim.limitSeats,
                 psB' <- bestInsert psB p,
                 let b' = (psB', idsB <> moving),
                 gain (shuttleCost a + shuttleCost b) (shuttleCost a' + shuttleCost b')
@@ -462,8 +471,8 @@ fillShuttles seats m kind riders =
                     (psB0, idsB0) = dropStop q b
                     idsA' = idsA0 <> ridersAt q idsB
                     idsB' = idsB0 <> ridersAt p idsA,
-                length idsA' <= seats,
-                length idsB' <= seats,
+                length idsA' <= lim.limitSeats,
+                length idsB' <= lim.limitSeats,
                 psA' <- bestInsert psA0 q,
                 psB' <- bestInsert psB0 p,
                 let a' = (psA', idsA')
@@ -471,7 +480,7 @@ fillShuttles seats m kind riders =
                 gain (cost psA + cost psB) (cost psA' + cost psB')
             ]
     cost ps = pathSecs m (nodesOf kind ps)
-    inTime ps = cost ps <= maxRideSecs
+    inTime ps = cost ps <= lim.limitMaxRideSecs
     farness p = secsOf m p 0 + secsOf m 0 p
     order ps = maybe ps snd (listToMaybe (sortOn fst [(cost o, o) | o <- [vnd cost inTime ps, vnd cost inTime (reverse ps)]]))
     insertions ps n = if n `elem` ps then [ps] else [take i ps <> [n] <> drop i ps | i <- [0 .. length ps]]
@@ -479,19 +488,19 @@ fillShuttles seats m kind riders =
     fill waiting = case sortOn (negate . farness) (IM.keys waiting) of
       [] -> []
       seed : _ ->
-        let (ps, ids, rest) = grow [seed] [(seed, r) | r <- take seats (waiting IM.! seed)] (takeFrom seed seats waiting)
+        let (ps, ids, rest) = grow [seed] [(seed, r) | r <- take lim.limitSeats (waiting IM.! seed)] (takeFrom seed lim.limitSeats waiting)
          in (ps, ids) : fill rest
     takeFrom p k w = let remaining = drop k (IM.findWithDefault [] p w) in if null remaining then IM.delete p w else IM.insert p remaining w
     grow ps ids waiting
-      | length ids >= seats = (ps, ids, waiting)
+      | length ids >= lim.limitSeats = (ps, ids, waiting)
       | otherwise =
         case sortOn fst [(cost ps' - cost ps, (c, ps')) | c <- IM.keys waiting, c `notElem` ps, ps' <- insertions ps c, inTime ps'] of
           (_, (c, ps')) : _ ->
-            let k = seats - length ids
+            let k = lim.limitSeats - length ids
              in grow ps' (ids <> [(c, r) | r <- take k (waiting IM.! c)]) (takeFrom c k waiting)
           [] -> (ps, ids, waiting)
     -- 2.
-    repair shs = case sortOn (length . snd . snd) [(i, sh) | (i, sh) <- zip [0 :: Int ..] shs, length (snd sh) < fewest] of
+    repair shs = case sortOn (length . snd . snd) [(i, sh) | (i, sh) <- zip [0 :: Int ..] shs, length (snd sh) < lim.limitMinSeats] of
       [] -> (shs, [])
       (i, small) : _ ->
         let others = [sh | (j, sh) <- zip [0 ..] shs, j /= i]
@@ -502,7 +511,7 @@ fillShuttles seats m kind riders =
       fmap snd . listToMaybe . sortOn fst $
         [ (cost ps' - cost ps, [if j == k then (ps', ids <> [(n, rid)]) else sh | (k, sh) <- zip [0 :: Int ..] shs])
           | (j, (ps, ids)) <- zip [0 ..] shs,
-            length ids < seats,
+            length ids < lim.limitSeats,
             ps' <- insertions ps n,
             inTime ps'
         ]
@@ -510,10 +519,44 @@ fillShuttles seats m kind riders =
       fmap snd . listToMaybe . sortOn fst $
         [ (cost merged, [if j == k then (merged, ids <> sids) else sh | (k, sh) <- zip [0 :: Int ..] shs])
           | (j, (ps, ids)) <- zip [0 ..] shs,
-            length ids + length sids <= seats,
+            length ids + length sids <= lim.limitSeats,
             let merged = order (nubOrd (ps <> sps)),
             inTime merged
         ]
+
+-- | fillShuttlesWith, then autos for the riders it left off: autoMinSeats to autoSeats of them share one, within the same
+-- ride time. Someone still alone is paired with a rider of a shuttle or auto that can spare one (a shuttle keeps its
+-- limitMinSeats, an auto its autoMinSeats): seven riders go as five and two, not six and one left off.
+--
+-- Gives the shuttles and autos (pickup points in driving order, their riders) and the riders left off.
+fillWithAutos :: PlannerLimits -> Matrix -> RouteKind -> [(Int, Text)] -> ([([Int], [Text])], [Text])
+fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
+  where
+    (shuttles, leftOver) = fillShuttlesWith lim m kind riders
+    (autos, alone) = fillShuttlesWith lim {limitSeats = autoSeats, limitMinSeats = autoMinSeats} m kind [x | x@(_, r) <- riders, r `elem` leftOver]
+    pointOf = Map.fromList [(r, p) | (p, r) <- riders]
+    cost ps = pathSecs m (nodesOf kind ps)
+    pairUp (runs, off) r = case sortOn fst (pairings runs r) of
+      (_, runs') : _ -> (runs', off)
+      [] -> (runs, off <> [r])
+    pairings runs r =
+      [ (cost rest + cost pair - cost ps, take i runs <> [(rest, ids')] <> drop (i + 1) runs <> [(pair, [r, x])])
+        | Just p <- [Map.lookup r pointOf],
+          (i, (ps, ids)) <- zip [0 :: Int ..] runs,
+          length ids > lim.limitMinSeats || length ids == autoSeats,
+          x <- ids,
+          Just q <- [Map.lookup x pointOf],
+          let ids' = filter (/= x) ids
+              rest = filter (`elem` mapMaybe (`Map.lookup` pointOf) ids') ps,
+          pair <- if p == q then [[p]] else [[p, q], [q, p]],
+          cost pair <= lim.limitMaxRideSecs,
+          cost rest <= lim.limitMaxRideSecs
+      ]
+
+-- | An auto's seats, and the fewest riders one runs with.
+autoSeats, autoMinSeats :: Int
+autoSeats = 3
+autoMinSeats = 2
 
 -- | The fewest riders a shuttle runs with, and the longest it takes from its first stop to the office (or from the office
 -- to its last stop), stops included.
@@ -522,3 +565,17 @@ minSeats = 4
 
 maxRideSecs :: Double
 maxRideSecs = 40 * 60
+
+-- | The limits a shuttle is filled within: its seats, the fewest riders it runs with, and the longest from its first stop
+-- to the office (or from the office to its last stop). The base plan uses limitsFor the city's seats; a session's dynamic re-plan
+-- passes its own (SharedLogic.CorporateShuttle.ReplanConfig).
+data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double}
+  deriving (Show, Eq)
+
+-- | A dynamic re-plan's seats when its config gives none (the city's seatsPerShuttle still caps them).
+defaultSeats :: Int
+defaultSeats = 6
+
+-- | The base plan's limits for shuttles of this many seats (a shuttle smaller than minSeats runs when full).
+limitsFor :: Int -> PlannerLimits
+limitsFor n = PlannerLimits {limitSeats = n, limitMinSeats = min minSeats n, limitMaxRideSecs = maxRideSecs}

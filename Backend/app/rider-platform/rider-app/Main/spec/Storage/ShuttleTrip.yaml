@@ -5,10 +5,14 @@ imports:
   UTCTime: Data.Time
   Day: Data.Time
 
-# Corporate shuttle: one employee's trip on one service date and session (morning to the office, evening home).
-# Written when the employee cancels it (CANCELLED), then by the session's finalise job once its cancellation window
-# closes (CONFIRMED, with the stop, route and trip of that session's recomputed plan), then TICKETED once the plan is
-# live in GIMS and the ticket is booked on that trip.
+# Corporate shuttle: one employee's trip on one service date and session (morning to the office, evening home); one row per
+# employee, date and session.
+#   SCHEDULED  made ahead for everyone subscribed and riding that session, with their base route, trip and stop
+#   CANCELLED  they cancelled before the window closed: no route, trip or stop
+#   CONFIRMED  the window closed: their final route, trip and times on the session's plan (FR or DR)
+#   TICKETED   a ticket is booked on that trip
+# The session's routes are not loaded into GIMS (only the base is): they are these rows. A trip's riders are the rows with its
+# trip_id and service_date, and its stops are theirs in stop_time order with the office (every stop has a rider).
 ShuttleTrip:
   tableName: shuttle_trip
 
@@ -19,8 +23,18 @@ ShuttleTrip:
     session: ShuttleSession
     status: ShuttleTripStatus
     stopCode: Maybe Text # the employee's pickup (morning) or drop (evening) stop
-    routeId: Maybe Text # route of the session's plan, e.g. CORP-NY-1-AM
-    tripId: Maybe Text # trip of that route, e.g. CORP-NY-1-AM-0830
+    stopName: Maybe Text
+    stopLat: Maybe Double
+    stopLon: Maybe Double
+    stopTime: Maybe Text # HH:MM the shuttle is at their stop: pickup (morning) or drop (evening)
+    officeStopCode: Maybe Text
+    officeName: Maybe Text
+    officeLat: Maybe Double
+    officeLon: Maybe Double
+    officeTime: Maybe Text # HH:MM the shuttle reaches the office (morning) or leaves it (evening)
+    timeSlot: Maybe Text # HH:MM slot they ride, at the office
+    routeId: Maybe Text # e.g. CORP-NY-1
+    tripId: Maybe Text # e.g. CORP-NY-1-0830 (base), CORP-NY-1-0835-D20261204-DR (that date's DR)
     ticketId: Maybe Text # the FRFS ticket booking, once issued
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
@@ -32,7 +46,7 @@ ShuttleTrip:
       enum: "MORNING, EVENING"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
     ShuttleTripStatus:
-      enum: "CANCELLED, CONFIRMED, TICKETED"
+      enum: "SCHEDULED, CANCELLED, CONFIRMED, TICKETED"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
 
   domainInstance:

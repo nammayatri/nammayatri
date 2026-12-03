@@ -14,3 +14,18 @@ ALTER TABLE atlas_app.shuttle_trip ADD COLUMN ticket_id text ;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN trip_id text ;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_app.shuttle_trip ADD PRIMARY KEY ( id);
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN time_slot text ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN stop_time text ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN stop_name text ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN stop_lon double precision ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN stop_lat double precision ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN office_time text ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN office_stop_code text ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN office_name text ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN office_lon double precision ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN office_lat double precision ;

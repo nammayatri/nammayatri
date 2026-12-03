@@ -11,6 +11,8 @@ imports:
 # Corporate shuttle interest form: one row per employee (resubmitting replaces it). Collected before routes and stops are
 # fixed, so ops can plan them from real demand. Only employees whose verified work (business) email belongs to a company
 # (a corporate pass organisation, see SharedLogic.CorporateMembership) can submit.
+# Also holds the employee's base place, once ops save the base from GIMS: GIMS serves the base routes but does not know the
+# people. Every session starts from it; shuttle_trip has what they ride on one date.
 ShuttleInterest:
   tableName: shuttle_interest
 
@@ -49,6 +51,13 @@ ShuttleInterest:
     stopLat: Maybe Double
     stopLon: Maybe Double
     stopStatus: Maybe ShuttleStopStatus
+    # their base route, trip and stop each way, as GIMS serves them (none: not on the base). Only saving the base changes them
+    morningRouteId: Maybe Text
+    morningTripId: Maybe Text
+    morningStopCode: Maybe Text
+    eveningRouteId: Maybe Text
+    eveningTripId: Maybe Text
+    eveningStopCode: Maybe Text
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     createdAt: UTCTime
@@ -100,6 +109,11 @@ ShuttleInterest:
     passOrganizationId: SecondaryKey
 
   queries:
+    updateBaseByPersonId:
+      kvFunction: updateOneWithKV
+      params: [morningRouteId, morningTripId, morningStopCode, eveningRouteId, eveningTripId, eveningStopCode]
+      where: personId
+
     findAllByMerchantOperatingCityId:
       kvFunction: findAllWithOptionsKV
       where: merchantOperatingCityId

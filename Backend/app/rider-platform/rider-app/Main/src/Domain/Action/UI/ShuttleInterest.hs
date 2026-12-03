@@ -73,7 +73,8 @@ postShuttleInterest (mbPersonId, _) req = do
   mbExisting <- QShuttleInterest.findByPrimaryKey personId
   shuttleCfg <- SShuttleConfig.getShuttleConfig person.merchantOperatingCityId
   stop <- formStop person company shuttleCfg mbExisting req
-  let interest =
+  let onBase = mfilter ((== company.id) . (.passOrganizationId)) mbExisting
+      interest =
         DShuttleInterest.ShuttleInterest
           { DShuttleInterest.personId = personId,
             DShuttleInterest.passOrganizationId = company.id,
@@ -101,6 +102,13 @@ postShuttleInterest (mbPersonId, _) req = do
             DShuttleInterest.stopLat = stop.formStopLat,
             DShuttleInterest.stopLon = stop.formStopLon,
             DShuttleInterest.stopStatus = stop.formStopStatus,
+            -- their base place is ops', not the form's: kept while they are with the same company
+            DShuttleInterest.morningRouteId = onBase >>= (.morningRouteId),
+            DShuttleInterest.morningTripId = onBase >>= (.morningTripId),
+            DShuttleInterest.morningStopCode = onBase >>= (.morningStopCode),
+            DShuttleInterest.eveningRouteId = onBase >>= (.eveningRouteId),
+            DShuttleInterest.eveningTripId = onBase >>= (.eveningTripId),
+            DShuttleInterest.eveningStopCode = onBase >>= (.eveningStopCode),
             DShuttleInterest.merchantId = person.merchantId,
             DShuttleInterest.merchantOperatingCityId = person.merchantOperatingCityId,
             DShuttleInterest.createdAt = maybe now (.createdAt) mbExisting,
@@ -525,8 +533,8 @@ mkSubscription t =
     }
 
 -- | Pause the shuttle from a date, through untilDate or (without one) until the rider resumes: they are left out of every
--- session not yet planned on those dates. Their trips already planned on them are cancelled while each one's change
--- window is open; the others stay booked, and the answer says how many of each.
+-- session not yet planned on those dates. Trips on sessions whose cancellation window has closed stay booked (their routes are
+-- final), and the answer says how many.
 postShuttleInterestPause :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.ShuttlePauseReq -> Environment.Flow API.ShuttlePauseResp
 postShuttleInterestPause (mbPersonId, _) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
@@ -540,8 +548,7 @@ postShuttleInterestPause (mbPersonId, _) req = do
   (tripsCancelled, tripsKept) <- DShuttleSession.cancelTripsInPause person req.fromDate req.untilDate
   pure API.ShuttlePauseResp {tripsCancelled, tripsKept}
 
--- | End the pause: the rider is planned again from the next session whose plan is not fixed yet. Trips the pause
--- cancelled stay cancelled; each can be taken back on its ride card while its window is open and a seat is free.
+-- | End the pause: the rider is planned again from the next session whose plan is not fixed yet.
 postShuttleInterestResume :: (Maybe (Id DP.Person), Id DM.Merchant) -> Environment.Flow APISuccess
 postShuttleInterestResume (mbPersonId, _) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")

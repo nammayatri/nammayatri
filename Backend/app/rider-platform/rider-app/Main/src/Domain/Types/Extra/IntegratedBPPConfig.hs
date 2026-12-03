@@ -49,7 +49,11 @@ data DIRECTConfig = DIRECTConfig
     -- bus): how its passengers book, hold seats, board and cancel. Absent for operator feeds (metro,
     -- government bus) whose rails stay as they are. Read through SharedLogic.SharedRoute.Knobs, which
     -- also validates it.
-    sharedKnobs :: Maybe SharedDemandKnobs
+    sharedKnobs :: Maybe SharedDemandKnobs,
+    -- | Corporate shuttle feeds only: how a session is re-planned once its cancellation window closes (fixed and
+    -- dynamic routes, which one is published, the riders' ride-time buffer). Kept as JSON here and read through
+    -- SharedLogic.CorporateShuttle.ReplanConfig, which fills in the defaults.
+    sessionReplan :: Maybe Value
   }
   deriving stock (Eq, Generic)
   deriving anyclass (FromJSON, ToJSON)

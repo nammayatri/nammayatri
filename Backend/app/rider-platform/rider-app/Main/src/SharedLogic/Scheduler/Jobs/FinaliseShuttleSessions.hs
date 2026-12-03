@@ -1,11 +1,10 @@
 -- | Corporate shuttle: the job that fixes each session's plan. Each run, per city:
 --
--- * fixes every session whose first shuttle leaves within showRideBeforeSec (the city's
---   rider_config.corporateShuttleConfig): its plan is recomputed for the riders still coming and every rider's trip
---   recorded, so each rider's trip shows as an upcoming ride from showRideBeforeSec before they board;
--- * does not issue tickets: once each trip's change window has closed and ops load the fixed feed into GIMS, the control
---   centre's Fetch from GIMS issues them (postShuttleInterestSessionAssign), so no ticket is issued on a trip the rider
---   can still cancel or move, or on routes GIMS served before the new ones were approved.
+-- * puts everyone riding a session whose cancellation window is still open on their base route (shuttle_trip, SCHEDULED);
+-- * finalises every session whose window has closed: showRideBeforeSec (the city's rider_config.corporateShuttleConfig) before
+--   its first shuttle leaves. FR and DR are computed from the base in GIMS for the riders still coming, and every rider's row
+--   gets their final route (CONFIRMED) on the config's plan; ops can choose the other one. Nobody can cancel or move after it;
+-- * does not issue tickets.
 --
 -- Morning and evening are processed apart. Runs on the rider-app environment (ticket booking is an app-level flow).
 module SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
@@ -39,19 +38,26 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
       cityId = jobData.merchantOperatingCityId
       cfg = jobData.config
   now <- getCurrentTime
-  -- the sessions due by the city's config; a city whose config or plan is not ready yet is tried again on the next run
-  due <-
-    withTryCatch "FinaliseShuttleSessions:due" (dueSessions cityId now) >>= \case
+  -- the sessions' windows by the city's config; a city whose config or plan is not ready yet is tried again on the next run
+  windows <-
+    withTryCatch "FinaliseShuttleSessions:windows" (sessionWindows cityId now) >>= \case
       Right sessions -> pure sessions
       Left err -> do
-        logError $ "FinaliseShuttleSessions: could not work out the sessions to fix: " <> show err
+        logError $ "FinaliseShuttleSessions: could not work out the sessions' windows: " <> show err
         pure []
-  -- the demo window: one chosen date and session, fixed at its own time
-  let target = (,,) <$> cfg.targetDate <*> cfg.targetSession <*> cfg.targetCutoff
-      targetDue = [(d, s) | Just (d, s, c) <- [target], now >= c]
-  forM_ target $ \(d, s, c) -> DShuttleSession.saveCutoff cityId d s c
+  -- the test windows: one date and session each, closing at its own time, which the city's config never moves or closes
+  testWindow <- DShuttleSession.currentTestWindow cityId
+  let jobTarget = (,,) <$> cfg.targetDate <*> cfg.targetSession <*> cfg.targetCutoff
+      targets = catMaybes [testWindow, jobTarget]
+      daily = [(d, s, closesAt) | (d, s, closesAt) <- windows, (d, s) `notElem` [(td, ts) | (td, ts, _) <- targets]]
+  -- when each window closes, for the control centre's countdown and for cancelling
+  forM_ (maybeToList jobTarget <> daily) $ \(d, s, c) -> DShuttleSession.saveCutoff cityId d s c
+  let allWindows = targets <> daily
+      open = nubOrd [(d, s) | (d, s, c) <- allWindows, now < c]
+      closed = nubOrd [(d, s) | (d, s, c) <- allWindows, now >= c]
   -- one session failing (e.g. the city's plan still being worked out) must not stop the others or the chain
-  forM_ (nubOrd (due <> targetDue)) $ \(date, session) -> step "finalise" date session (DShuttleSession.finaliseSession cityId date session)
+  forM_ open $ \(date, session) -> step "schedule" date session (DShuttleSession.scheduleSession cityId date session)
+  forM_ closed $ \(date, session) -> step "finalise" date session (DShuttleSession.finaliseSession cityId date session)
   -- stops planned for riders' own locations that GIMS now serves are approved (and the riders told)
   withTryCatch "FinaliseShuttleSessions:approveStops" (DShuttleSession.approveServedStops cityId) >>= \case
     Right () -> pure ()
@@ -64,17 +70,16 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
         Right () -> pure ()
         Left err -> logError $ "FinaliseShuttleSessions: " <> name <> " " <> show date <> " " <> show session <> " failed: " <> show err
 
--- | The sessions of today and the days showRideBeforeSec reaches whose plan is due to be fixed (showRideBeforeSec before
--- their first departure), not yet departed. Saves each one's fix time for the control centre (its countdown).
-dueSessions :: Id DMOC.MerchantOperatingCity -> UTCTime -> Environment.Flow [(DT.Day, DShuttleTrip.ShuttleSession)]
-dueSessions cityId now = do
+-- | The sessions not yet departed, from today to tomorrow or as far as showRideBeforeSec reaches, with when each one's
+-- cancellation window closes (showRideBeforeSec before its first departure).
+sessionWindows :: Id DMOC.MerchantOperatingCity -> UTCTime -> Environment.Flow [(DT.Day, DShuttleTrip.ShuttleSession, UTCTime)]
+sessionWindows cityId now = do
   shuttleCfg :: DRC.CorporateShuttleConfig <- SShuttleConfig.getShuttleConfig cityId
   timeDiff <- SharedCabPass.cityTimeDiff cityId
   let today = Rules.localDay timeDiff now
-      days = ceiling (fromIntegral shuttleCfg.showRideBeforeSec / (24 * 3600 :: Double)) :: Integer
+      days = max 1 (ceiling (fromIntegral shuttleCfg.showRideBeforeSec / (24 * 3600 :: Double))) :: Integer
   firsts <- DShuttleSession.sessionFirstDepartures cityId [DT.addDays n today | n <- [0 .. days]]
-  forM_ firsts $ \(d, s, departure) -> DShuttleSession.saveCutoff cityId d s (TripRules.planFixAt shuttleCfg departure)
-  pure [(d, s) | (d, s, departure) <- firsts, TripRules.planFixAt shuttleCfg departure <= now, now < departure]
+  pure [(d, s, TripRules.planFixAt shuttleCfg departure) | (d, s, departure) <- firsts, now < departure]
 
 -- | One next run per city per interval, however many times this run is triggered.
 scheduleNext :: FinaliseShuttleSessionsJobData -> Environment.Flow ()
