@@ -23,6 +23,7 @@ import qualified Domain.Types.GeohashArea as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
+import Domain.Types.TranslationKey (TranslatedText)
 import qualified Environment
 import EulerHS.Prelude hiding (any, id, length, map, notElem, null)
 import Kernel.Prelude
@@ -52,7 +53,8 @@ getDriverAreaPreferenceGetInfo (mbPersonId, _, merchantOpCityId) = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   minCells <- getMinCells merchantOpCityId
   fleetContext <- DPP.getDriverFleetContext personId merchantOpCityId
-  pure $ buildInfoRes fleetContext minCells person.driverTag
+  lockMessage <- DPP.lockMessage merchantOpCityId person.language fleetContext (areaLocked fleetContext)
+  pure $ buildInfoRes fleetContext lockMessage minCells person.driverTag
 
 postDriverAreaPreferenceUpdateInfo ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -81,7 +83,8 @@ postDriverAreaPreferenceUpdateInfo (mbPersonId, _, merchantOpCityId) req = do
            in retained <> newTags
       updatedTags = maybe tagsAfterSelection (`setEnabledTag` tagsAfterSelection) req.enabled
   QPerson.updateDriverTag (if null updatedTags then Nothing else Just updatedTags) personId
-  pure $ buildInfoRes fleetContext minCells (Just updatedTags)
+  lockMessage <- DPP.lockMessage merchantOpCityId person.language fleetContext (areaLocked fleetContext)
+  pure $ buildInfoRes fleetContext lockMessage minCells (Just updatedTags)
   where
     tagNameOf (LYT.TagNameValueExpiry txt) = case T.splitOn "#" txt of
       (name : _) -> Just name
@@ -138,17 +141,23 @@ validateSelection merchantOpCityId minCells = \case
 -- needed at read time, since cell tags already carry their area name as the
 -- tag value. minCells is threaded in rather than refetched here, since both
 -- callers already have it (from getMinCells).
-buildInfoRes :: DPP.DriverFleetContext -> Int -> Maybe [LYT.TagNameValueExpiry] -> APIT.AreaPreferenceInfoRes
-buildInfoRes fleetContext minCells mbTags =
+buildInfoRes ::
+  DPP.DriverFleetContext ->
+  Maybe TranslatedText ->
+  Int ->
+  Maybe [LYT.TagNameValueExpiry] ->
+  APIT.AreaPreferenceInfoRes
+buildInfoRes fleetContext lockMessage minCells mbTags =
   case AreaPref.driverAreaPreferenceFromTags (fromMaybe [] mbTags) of
-    Nothing -> APIT.AreaPreferenceInfoRes {selectedGeohashAreas = [], radiusArea = Nothing, minCells = minCells, enabled = enabled, lockedByFleet = Just lockedByFleet}
+    Nothing -> APIT.AreaPreferenceInfoRes {selectedGeohashAreas = [], radiusArea = Nothing, minCells = minCells, enabled = enabled, lockedByFleet = Just lockedByFleet, lockMessage}
     Just (AreaPref.PreferredRadius center radiusMeters) ->
       APIT.AreaPreferenceInfoRes
         { selectedGeohashAreas = [],
           radiusArea = Just APIT.RadiusAreaSelection {center = center, radiusMeters = radiusMeters},
           minCells = minCells,
           enabled = enabled,
-          lockedByFleet = Just lockedByFleet
+          lockedByFleet = Just lockedByFleet,
+          lockMessage
         }
     Just (AreaPref.PreferredGeohashCells cells) ->
       APIT.AreaPreferenceInfoRes
@@ -156,8 +165,12 @@ buildInfoRes fleetContext minCells mbTags =
           radiusArea = Nothing,
           minCells = minCells,
           enabled = enabled,
-          lockedByFleet = Just lockedByFleet
+          lockedByFleet = Just lockedByFleet,
+          lockMessage
         }
   where
     enabled = not (fleetDisablesPreference fleetContext) && AreaPref.isAreaPreferenceEnabled (fromMaybe [] mbTags)
-    lockedByFleet = fleetDisablesPreference fleetContext || DPP.isHidden DDPP.AreaPreference fleetContext
+    lockedByFleet = areaLocked fleetContext
+
+areaLocked :: DPP.DriverFleetContext -> Bool
+areaLocked fleetContext = fleetDisablesPreference fleetContext || DPP.isHidden DDPP.AreaPreference fleetContext

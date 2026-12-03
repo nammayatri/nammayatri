@@ -669,6 +669,11 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
 
   airportNow <- getCurrentTime
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
+  let autoAcceptLockedByFleet = maybe False (not . (.allowDriverToToggle)) fleetContext.autoAssignConfig
+      preferenceControls = DPP.preferenceControls fleetContext (Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)) driverVehicleServiceTierTypes
+      -- The implicit fleet cash ride lock alone shows no message.
+      sourceLocks = any (\c -> not (DPP.specFor c.preference).fleetOwned && (c.locked || c.hidden)) preferenceControls
+  lockMessage <- DPP.lockMessage merchantOpCityId person.language fleetContext (autoAcceptLockedByFleet || sourceLocks)
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
       { tiers = tierOptions,
@@ -677,8 +682,9 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
         canSwitchToIntraCity = if canSwitchToIntraCity' then Just driverInfo.canSwitchToIntraCity else Nothing,
         enableForAirport = effectiveAirport,
         airConditioned = mbAirConditioned,
-        autoAcceptLockedByFleet = Just $ maybe False (not . (.allowDriverToToggle)) fleetContext.autoAssignConfig,
-        preferenceControls = Just $ DPP.preferenceControls fleetContext (Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)) driverVehicleServiceTierTypes
+        autoAcceptLockedByFleet = Just autoAcceptLockedByFleet,
+        preferenceControls = Just preferenceControls,
+        lockMessage
       }
   where
     getDriverCurrentSpecialLocationId personId' =

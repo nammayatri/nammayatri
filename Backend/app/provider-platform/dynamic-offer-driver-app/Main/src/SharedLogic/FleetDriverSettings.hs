@@ -80,7 +80,8 @@ data FleetDefaults = FleetDefaults
   }
   deriving (Eq, Show)
 
--- | Per preference: the fleet policy's value, else the auto-assign config, else unchanged (Nothing).
+-- | Per preference: the value of the policy in charge (the fleet's, or a campaign member's campaign), else the
+-- auto-assign config, else unchanged (Nothing).
 resolveFleetDefaults :: FleetTrigger -> DPP.DriverFleetContext -> FleetDefaults
 resolveFleetDefaults trigger context =
   FleetDefaults
@@ -90,7 +91,8 @@ resolveFleetDefaults trigger context =
       rules
     }
   where
-    rules = [rule | rule <- DPP.rulesInCharge context (maybe [] (.rules) context.fleetPolicy), rule.mode == DDPP.Locked || trigger == Join]
+    policyRules = DPP.rulesInCharge context (maybe [] (.rules) context.fleetPolicy) <> maybe [] (.rules) context.campaignPolicy
+    rules = [rule | rule <- policyRules, rule.mode == DDPP.Locked || trigger == Join]
     valueOf preference = find ((== preference) . (.preference)) rules >>= (.value)
     -- A campaign member's auto-assign belongs to the campaign, so the fleet's switch doesn't force it.
     forced = trigger == AutoAssignOn && not context.campaignMember
@@ -172,7 +174,7 @@ reconcileAutoAssignAfterMgSync personId mbSnap = do
   case mbSnap of
     Just snap
       | snap.optedIn -> rewriteAutoAssignFromCurrentConfig driverId
-      | otherwise -> pure () -- invite only: keep driver-owned selections
+      | otherwise -> pure () -- invite only (not opted in): no campaign locks, driver-owned selections kept
     Nothing -> restoreFleetAutoAssignOrKeep driverId
 
 -- | After one CJM membership is removed from tags: strip leftover AA, then re-apply
@@ -204,8 +206,10 @@ restoreFleetAutoAssignOrKeep ::
 restoreFleetAutoAssignOrKeep driverId =
   QPerson.findById driverId >>= mapM_ \driver -> do
     context <- DPP.readDriverFleetContext driverId driver.merchantOperatingCityId
-    when (isJust context.autoAssignConfig || (resolveFleetDefaults Resync context).installAutoAssign) $
-      rewriteAutoAssignFromCurrentConfig driverId
+    if isJust context.autoAssignConfig || (resolveFleetDefaults Resync context).installAutoAssign
+      then rewriteAutoAssignFromCurrentConfig driverId
+      else -- Only the Locked values of the policy in charge, leaving auto-assign as it is.
+        void $ DPP.applyRules (pure True) driver (resolveFleetDefaults Resync context).rules
 
 -- | The fleet's per-driver switch turned off: these tiers come off the AutoAssign tag and the vehicle's auto-accept tiers.
 removeAutoAssign ::

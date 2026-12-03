@@ -599,7 +599,10 @@ data FleetDriverSettingsError
   | NoAutoAcceptTierForVehicle
   | PreferenceLockedByFleet
   | ServiceTierLockedByFleet
+  | PreferenceLockedByCampaign
+  | ServiceTierLockedByCampaign
   | InvalidPreferencePolicy Text
+  | FleetAutoAssignControlledByCampaign
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''FleetDriverSettingsError
@@ -610,7 +613,10 @@ instance IsBaseError FleetDriverSettingsError where
     NoAutoAcceptTierForVehicle -> Just "The driver's vehicle serves no tier with auto-accept in this city"
     PreferenceLockedByFleet -> Just "Your fleet manages this setting"
     ServiceTierLockedByFleet -> Just "Your fleet manages this tier"
+    PreferenceLockedByCampaign -> Just "Your campaign manages this setting"
+    ServiceTierLockedByCampaign -> Just "Your campaign manages this tier"
     InvalidPreferencePolicy reason -> Just reason
+    FleetAutoAssignControlledByCampaign -> Just "This driver is in a campaign; the campaign controls auto-assign"
 
 instance IsHTTPError FleetDriverSettingsError where
   toErrorCode = \case
@@ -618,13 +624,20 @@ instance IsHTTPError FleetDriverSettingsError where
     NoAutoAcceptTierForVehicle -> "NO_AUTO_ACCEPT_TIER_FOR_VEHICLE"
     PreferenceLockedByFleet -> "PREFERENCE_LOCKED_BY_FLEET"
     ServiceTierLockedByFleet -> "SERVICE_TIER_LOCKED_BY_FLEET"
+    -- Same codes as the fleet locks, so released apps handle them; only the message names the campaign.
+    PreferenceLockedByCampaign -> "PREFERENCE_LOCKED_BY_FLEET"
+    ServiceTierLockedByCampaign -> "SERVICE_TIER_LOCKED_BY_FLEET"
     InvalidPreferencePolicy _ -> "INVALID_PREFERENCE_POLICY"
+    FleetAutoAssignControlledByCampaign -> "FLEET_AUTO_ASSIGN_CONTROLLED_BY_CAMPAIGN"
   toHttpCode = \case
     AreaPreferenceDisabledByFleet -> E400
     NoAutoAcceptTierForVehicle -> E400
     PreferenceLockedByFleet -> E400
     ServiceTierLockedByFleet -> E400
+    PreferenceLockedByCampaign -> E400
+    ServiceTierLockedByCampaign -> E400
     InvalidPreferencePolicy _ -> E400
+    FleetAutoAssignControlledByCampaign -> E400
 
 instance IsAPIError FleetDriverSettingsError
 

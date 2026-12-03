@@ -36,6 +36,10 @@ policy hidden rules = PreferencePolicy {hidden, rules}
 inFleet :: PreferencePolicy -> DPP.DriverFleetContext
 inFleet stored = DPP.noDriverFleetContext {DPP.fleetPolicy = Just (DPP.withImplicitRules (Just stored))}
 
+-- | A campaign member, with the campaign's active perk, in a fleet that locks AC off and intracity on.
+inCampaign :: Maybe PreferencePolicy -> DPP.DriverFleetContext
+inCampaign perk = (inFleet (policy [] [lockRule AirConditioned off, lockRule IntraCity on])) {DPP.campaignMember = True, DPP.campaignPolicy = perk}
+
 state :: DPP.DriverSnapshot
 state = DPP.DriverSnapshot {driverInfo = Just driverInformation, vehicle = Just vehicle, driverTiers = [], driverTags = [], cashRide = True}
 
@@ -134,6 +138,27 @@ tests =
             violation DPP.noDriverFleetContext (toggle CashRide False) state @?= Nothing
         ],
       testGroup
+        "campaign policy"
+        [ testCase "a campaign perk only locks, and never cash ride" $ do
+            DPP.campaignPolicyError (policy [AreaPreference] [lockRule AirConditioned on, lockRule ServiceTier (Just AutoAssignTiers)]) @?= Nothing
+            isJust (DPP.campaignPolicyError (policy [] [onJoin AirConditioned on])) @?= True
+            isJust (DPP.campaignPolicyError (policy [] [lockRule CashRide off])) @?= True
+            isJust (DPP.campaignPolicyError (policy [] [lockRule TripDistance on])) @?= True
+            isJust (DPP.campaignPolicyError (policy [] [])) @?= True,
+          testCase "the campaign wins over the fleet, never merged; cash ride stays the fleet's" $ do
+            let context = inCampaign (Just (policy [AreaPreference] [lockRule AirConditioned on]))
+            DPP.lockFor AirConditioned context @?= Just (lockRule AirConditioned on)
+            DPP.lockFor IntraCity context @?= Nothing
+            DPP.lockFor CashRide context @?= Just (lockRule CashRide Nothing)
+            DPP.isHidden AreaPreference context @?= True
+            violation context (toggle AirConditioned False) state @?= Just AirConditioned
+            (FDS.resolveFleetDefaults FDS.Resync context).rules @?= [lockRule CashRide Nothing, lockRule AirConditioned on],
+          testCase "perk not active (outside its window): no campaign lock, and no fleet lock but cash ride" $ do
+            let context = inCampaign Nothing
+            violation context (toggle AirConditioned False) state @?= Nothing
+            violation context (toggle CashRide False) state @?= Just CashRide
+        ],
+      testGroup
         "driver change check (4)"
         [ testCase "nothing sent touches nothing" $ DPP.touchedPreferences DPP.noChange {DPP.tagWrite = Just "Other"} @?= [],
           testCase "a hidden preference rejects any write" $
@@ -167,6 +192,14 @@ tests =
             violation context (toggle AirConditioned False) acOn @?= Just AirConditioned
             violation context (toggle AirConditioned False) acOn {DPP.driverInfo = Just driverInformation {DI.acUsageRestrictionType = DI.ToggleNotAllowed}} @?= Nothing
             violation context (toggle AirConditioned False) state {DPP.vehicle = Nothing} @?= Nothing,
+          testCase "AC on is never forced on a driver the platform restricts" $ do
+            let acTier threshold = vehicleServiceTier {DVST.airConditionedThreshold = Just threshold, DVST.allowedVehicleVariant = [vehicle.variant]}
+                scored score = driverInformation {DI.airConditionScore = Just score}
+            DPP.acOnRestricted driverInformation vehicle [] @?= False
+            DPP.acOnRestricted driverInformation {DI.acUsageRestrictionType = DI.ToggleNotAllowed} vehicle [] @?= True
+            DPP.acOnRestricted (scored 3) vehicle [acTier 2] @?= True
+            DPP.acOnRestricted (scored 1) vehicle [acTier 2] @?= False
+            DPP.acOnRestricted (scored 3) vehicle [(acTier 2) {DVST.allowedVehicleVariant = []}] @?= False,
           testCase "CashRide is checked against the effective value" $ do
             let context = inFleet (policy [] [])
             violation context (toggle CashRide False) state @?= Just CashRide

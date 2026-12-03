@@ -5498,6 +5498,8 @@ postDriverFleetDriverAutoAssign ::
 postDriverFleetDriverAutoAssign merchantShortId opCity requestorId driverId mbFleetOwnerId req = do
   (_, _, validatedDriver, cityTiers) <- getFleetAutoAssignDriver merchantShortId opCity requestorId driverId mbFleetOwnerId
   let personId = validatedDriver.id
+  context <- DPP.readDriverFleetContext personId validatedDriver.merchantOperatingCityId
+  when context.campaignMember $ throwError FleetAutoAssignControlledByCampaign
   let readDriverAndTiers = do
         driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
         vehicle <- QVehicle.findById personId >>= fromMaybeM (VehicleNotFound personId.getId)
