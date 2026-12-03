@@ -1697,6 +1697,8 @@ TransporterConfig:
     enableManualArrival: Maybe Bool # When True, the driver marks arrival in the app: LTS never auto-marks the driver as reached, scheduled-ride activation doesn't auto-arrive, and arrivedAtPickup skips the arrivedPickupThreshold distance check
     rentalNextStopLockThreshold: Maybe HighPrecMeters
     useKaptureAsSourceForOngoingIssues: Maybe Bool
+    defaultCsvSliceSize: Maybe Int # Number of CSV rows processed per pipeline slice. Nothing = 5000
+    absoluteMaxPgRetryCount: Maybe Int # Maximum total retry attempts for a settlement file before it is permanently marked FAILED. Nothing = 9
 
   beamType:
     currency: Maybe Currency
@@ -2350,6 +2352,8 @@ TransporterConfig:
     showRoutePerRequest: "false"
     enableOndcScheduledRideSupport: "false"
     enableManualArrival: "false"
+    defaultCsvSliceSize: "5000"
+    absoluteMaxPgRetryCount: "9"
   excludedDefaultQueries:
     - findByPrimaryKey
   queries:

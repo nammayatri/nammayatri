@@ -1394,3 +1394,9 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN wallet_item_gro
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN app_attestation_config jsonb ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN default_csv_slice_size integer  default 5000;
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN absolute_max_pg_retry_count integer  default 9;
