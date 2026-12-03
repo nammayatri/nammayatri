@@ -72,6 +72,7 @@ data IssueReportListItem = IssueReportListItem
     personId :: Id Common.Person,
     rideId :: Maybe (Id Ride),
     ticketBookingId :: Maybe (Id FRFSTicketBooking),
+    rideBookingId :: Maybe (Id Booking),
     deleted :: Bool,
     category :: Text,
     categoryId :: Maybe (Id IssueCategory),
@@ -94,6 +95,9 @@ data IssueInfoDRes = IssueInfoDRes
     complainantDetail :: Maybe ComplainantDetail,
     rideId :: Maybe (Id Ride),
     ticketBookingId :: Maybe (Id FRFSTicketBooking),
+    -- | Cab booking the report is about; on a scheduled ride it is set before a driver is assigned.
+    rideBookingId :: Maybe (Id Booking),
+    rideBookingScheduledTime :: Maybe UTCTime,
     chats :: Maybe [ChatDetail],
     comments :: [IssueReportCommentItem],
     category :: Maybe Text,

@@ -338,7 +338,9 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
           xyneExternalId = Nothing,
           xyneBotLabel = Nothing,
           xyneCustomerRating = Nothing,
-          xyneAirportType = Nothing
+          xyneAirportType = Nothing,
+          xyneBookingId = Nothing,
+          xyneScheduledAt = Nothing
         }
 
     makeVerifyDLHitsCountKey :: Text -> Text

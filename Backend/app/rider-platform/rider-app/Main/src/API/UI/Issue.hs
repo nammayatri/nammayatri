@@ -17,9 +17,11 @@ import qualified Domain.Action.UI.Person as Fields
 import qualified Domain.Action.UI.Sos as Sos
 import qualified Domain.Action.UI.SupportBot as SupportBot
 import Domain.Types.Booking
+import qualified Domain.Types.BookingStatus as DBS
 import Domain.Types.FRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBooking
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
+import qualified Domain.Types.Location as DL
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
@@ -151,7 +153,8 @@ customerIssueHandle =
       mbUpdateTicketStatus = Just castUpdateTicketStatus,
       mbUpdateTicketCsat = Just castUpdateTicketCsat,
       mbKapturePullTicket = Nothing,
-      mbUseKaptureAsSourceForOngoingIssues = Nothing
+      mbUseKaptureAsSourceForOngoingIssues = Nothing,
+      mbGetBookingIssueInfo = Just bookingIssueInfo
     }
 
 -- | Fetch a MediaFile's bytes directly from S3 (returning the base64 payload
@@ -462,29 +465,118 @@ castRideCardInfoByRideIds rideIds =
           mbBooking <&> \booking ->
             ( rideId,
               Common.IssueReportRideInfo
-                { pickupAddress = mkAddressText booking.fromLocation,
-                  dropAddress = bookingDropLocation booking >>= mkAddressText,
+                { pickupAddress = locationAddressText booking.fromLocation,
+                  dropAddress = bookingDropLocation booking >>= locationAddressText,
                   fare = (ride.totalFare <|> ride.fare) <&> (.amount),
                   rideDate = ride.createdAt,
                   vehicleServiceTierType = (show <$> ride.vehicleServiceTierType) <|> Just (show booking.vehicleServiceTierType)
                 }
             )
+
+-- | A cab booking as the issue flows see it: a scheduled ride without a driver
+-- gets the trip details a ride would.
+bookingIssueInfo :: Id Common.Booking -> Flow (Maybe Common.BookingIssueInfo)
+bookingIssueInfo rideBookingId = do
+  mbBooking <- runInReplica (QB.findById (cast rideBookingId))
+  case mbBooking of
+    Just booking -> do
+      mbRide <- runInReplica (QR.findOneByBookingId booking.id)
+      mbPerson :: Maybe SP.Person <- runInReplica (QP.findById booking.riderId)
+      phoneNo <- case mbPerson of
+        Just person -> mapM decrypt person.mobileNumber
+        Nothing -> pure Nothing
+      pure . Just $
+        Common.BookingIssueInfo
+          { bookingId = cast booking.id,
+            rideId = cast . (.id) <$> mbRide,
+            isScheduled = booking.isScheduled,
+            scheduledTime = booking.startTime,
+            bookingRideInfo = mkRideInfo booking mbPerson phoneNo,
+            bookingCard = mkCard booking
+          }
+    Nothing -> pure Nothing
   where
-    bookingDropLocation booking = case booking.bookingDetails of
-      OneWayDetails d -> Just d.toLocation
-      DriverOfferDetails d -> Just d.toLocation
-      OneWaySpecialZoneDetails d -> Just d.toLocation
-      InterCityDetails d -> Just d.toLocation
-      AmbulanceDetails d -> Just d.toLocation
-      DeliveryDetails d -> Just d.toLocation
-      MeterRideDetails d -> d.toLocation
-      RentalDetails _ -> Nothing
-      EasyBookingDetails _ -> Nothing
-    mkAddressText loc =
-      let addr = loc.address
-       in case catMaybes [addr.building, addr.area, addr.street] of
-            [] -> Nothing
-            parts -> Just (T.intercalate ", " parts)
+    mkRideInfo booking mbPerson phoneNo =
+      Common.RideInfoRes
+        { customerName = mbPerson >>= personName,
+          customerPhoneNo = fromMaybe "" phoneNo,
+          customerPickupLocation = mkLocation booking.fromLocation,
+          customerDropLocation = mkLocation <$> bookingDropLocation booking,
+          driverName = "",
+          driverPhoneNo = Nothing,
+          vehicleNo = "",
+          -- always set: the ticket build reads it unconditionally
+          vehicleVariant = Just (castServiceTierToVariant booking.vehicleServiceTierType),
+          vehicleServiceTierName = booking.serviceTierName,
+          actualFare = Nothing,
+          bookingStatus = Nothing,
+          rideStatus = bookingRideStatus booking.status,
+          rideType = T.takeWhile (/= '_') . T.pack . show <$> booking.tripCategory,
+          merchantOperatingCityId = Just booking.merchantOperatingCityId.getId,
+          estimatedDistance = distanceToHighPrecMeters <$> booking.estimatedDistance,
+          chargeableDistance = Nothing,
+          estimatedFare = booking.estimatedFare.amount,
+          computedPrice = Nothing,
+          fareBreakup = [],
+          fareBreakdown = Nothing,
+          fareLabels = mempty,
+          estimateFareBreakup = [],
+          rideCreatedAt = booking.startTime,
+          driverArrivalTime = Nothing,
+          rideStartTime = Nothing,
+          mobileCountryCode = mbPerson >>= (.mobileCountryCode)
+        }
+
+    mkCard booking =
+      Common.IssueReportRideInfo
+        { pickupAddress = locationAddressText booking.fromLocation,
+          dropAddress = bookingDropLocation booking >>= locationAddressText,
+          fare = Just booking.estimatedFare.amount,
+          rideDate = booking.startTime :: UTCTime,
+          vehicleServiceTierType = Just (show booking.vehicleServiceTierType)
+        }
+
+    personName person = case catMaybes [person.firstName, person.middleName, person.lastName] of
+      [] -> Nothing
+      parts -> Just (T.unwords parts)
+
+    mkLocation (loc :: DL.Location) =
+      Common.LocationAPIEntity
+        { lat = loc.lat,
+          lon = loc.lon,
+          street = loc.address.street,
+          city = loc.address.city,
+          state = loc.address.state,
+          country = loc.address.country,
+          building = loc.address.building,
+          areaCode = loc.address.areaCode,
+          area = loc.address.area
+        }
+
+    -- No ride means no driver yet: the booking is still upcoming unless it ended.
+    bookingRideStatus = \case
+      DBS.CANCELLED -> Common.R_CANCELLED
+      DBS.COMPLETED -> Common.R_COMPLETED
+      _ -> Common.R_UPCOMING
+
+bookingDropLocation :: Booking -> Maybe DL.Location
+bookingDropLocation booking = case booking.bookingDetails of
+  OneWayDetails d -> Just d.toLocation
+  DriverOfferDetails d -> Just d.toLocation
+  OneWaySpecialZoneDetails d -> Just d.toLocation
+  InterCityDetails d -> Just d.toLocation
+  AmbulanceDetails d -> Just d.toLocation
+  DeliveryDetails d -> Just d.toLocation
+  MeterRideDetails d -> d.toLocation
+  RentalDetails _ -> Nothing
+  EasyBookingDetails _ -> Nothing
+
+locationAddressText :: DL.Location -> Maybe Text
+locationAddressText loc =
+  let addr = loc.address
+   in case catMaybes [addr.building, addr.area, addr.street] of
+        [] -> Nothing
+        parts -> Just (T.intercalate ", " parts)
 
 castCreateTicket :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.CreateTicketReq -> Flow (TIT.CreateTicketResp, Maybe Text)
 castCreateTicket merchantId merchantOperatingCityId = TT.createTicket (cast merchantId) (cast merchantOperatingCityId)
@@ -668,11 +760,11 @@ getIssueCategory (personId, merchantId) language enableXyne = withFlowHandlerAPI
   personCityInfo <- CQPerson.findCityInfoById personId >>= fromMaybeM (PersonCityInformationNotFound personId.getId)
   Common.getIssueCategory (cast personId, cast merchantId, cast personCityInfo.merchantOperatingCityId) language enableXyne customerIssueHandle CUSTOMER
 
-getIssueOption :: (Id SP.Person, Id DM.Merchant) -> Id Domain.IssueCategory -> Maybe (Id Domain.IssueOption) -> Maybe (Id Domain.IssueReport) -> Maybe (Id Common.Ride) -> Maybe Language -> FlowHandler Common.IssueOptionListRes
-getIssueOption (personId, merchantId) issueCategoryId issueOptionId issueReportId mbRideId language = withFlowHandlerAPI $ do
+getIssueOption :: (Id SP.Person, Id DM.Merchant) -> Id Domain.IssueCategory -> Maybe (Id Domain.IssueOption) -> Maybe (Id Domain.IssueReport) -> Maybe (Id Common.Ride) -> Maybe (Id Common.Booking) -> Maybe Language -> FlowHandler Common.IssueOptionListRes
+getIssueOption (personId, merchantId) issueCategoryId issueOptionId issueReportId mbRideId mbRideBookingId language = withFlowHandlerAPI $ do
   personCityInfo <- CQPerson.findCityInfoById personId >>= fromMaybeM (PersonCityInformationNotFound personId.getId)
 
-  Common.getIssueOption (cast personId, cast merchantId, cast personCityInfo.merchantOperatingCityId) issueCategoryId issueOptionId issueReportId mbRideId language customerIssueHandle CUSTOMER
+  Common.getIssueOption (cast personId, cast merchantId, cast personCityInfo.merchantOperatingCityId) issueCategoryId issueOptionId issueReportId mbRideId mbRideBookingId language customerIssueHandle CUSTOMER
 
 updateIssueStatus :: (Id SP.Person, Id DM.Merchant) -> Id Domain.IssueReport -> Maybe Language -> Common.IssueStatusUpdateReq -> FlowHandler Common.IssueStatusUpdateRes
 updateIssueStatus (personId, merchantId) issueReportId language req = withFlowHandlerAPI $ do

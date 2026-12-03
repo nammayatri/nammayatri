@@ -45,6 +45,8 @@ data IssueReportReq = IssueReportReq
     -- | FEEDBACK_TICKET: store the report as CLOSED, no ticket raised.
     isFeedback :: Maybe Bool,
     ticketBookingId :: Maybe (Id FRFSTicketBooking),
+    -- | Cab booking, sent when there is no ride yet (scheduled ride without a driver).
+    rideBookingId :: Maybe (Id Booking),
     categoryName :: Maybe Text,
     -- | The deeper choices the customer made in a pre-ticket bot (e.g. "Threatened me"),
     -- shown as the ticket's sub category when no backend option applies.
@@ -86,6 +88,7 @@ data IssueReportListItem = IssueReportListItem
     rideId :: Maybe (Id Ride),
     ticketBookingId :: Maybe (Id FRFSTicketBooking),
     ticketId :: Maybe Text,
+    rideBookingId :: Maybe (Id Booking),
     createdAt :: UTCTime,
     rideInfo :: Maybe IssueReportRideInfo
   }
@@ -284,6 +287,7 @@ type IssueOptionAPI =
     :> QueryParam "optionId" (Id IssueOption)
     :> QueryParam "issueReportId" (Id IssueReport)
     :> QueryParam "rideId" (Id Ride)
+    :> QueryParam "rideBookingId" (Id Booking)
     :> QueryParam "language" Language
     :> Get '[JSON] IssueOptionListRes
 

@@ -840,6 +840,7 @@ getOrCreateScheduledBookingIssueReport booking =
               ticketBookingId = Nothing,
               categoryName = Nothing,
               subCategoryName = Nothing,
+              rideBookingId = Nothing,
               botLabel = Nothing,
               triggerNotification = Nothing
             }

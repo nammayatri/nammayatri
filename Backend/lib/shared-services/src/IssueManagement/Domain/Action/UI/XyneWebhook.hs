@@ -619,7 +619,13 @@ fetchXyneIssues bearerToken lookupXyneCfg listXyneChannelCities issueHandle iden
             Just issueConfig -> do
               language <- DUI.getLanguage issue.personId Nothing issueHandle
               resolvePlaceholder <- case issue.rideId of
-                Nothing -> pure (DUI.getConfigValue language issueConfig Nothing)
+                Nothing | isNothing issue.rideBookingId -> pure (DUI.getConfigValue language issueConfig Nothing)
+                Nothing ->
+                  withTryCatch "fetchXyneIssues:getBookingRideInfo" (DUI.reportRideInfo issueHandle language merchantId mocId issue) >>= \case
+                    Right mbRideInfo -> pure (DUI.getConfigValue language issueConfig mbRideInfo)
+                    Left err -> do
+                      logWarning $ "Xyne issues feed: booking ride info unavailable for issue " <> issue.id.getId <> ", keeping ride placeholders unresolved: " <> show err
+                      pure (DUI.getConfigValueWithoutRideInfo language issueConfig)
                 Just rideId ->
                   withTryCatch "fetchXyneIssues:getRideInfo" (DUI.getRideInfoWithFareLabels issueHandle language merchantId mocId rideId) >>= \case
                     Right rideInfo -> pure (DUI.getConfigValue language issueConfig (Just rideInfo))
