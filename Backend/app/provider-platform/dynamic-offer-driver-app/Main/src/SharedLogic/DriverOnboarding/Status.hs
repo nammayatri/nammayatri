@@ -661,7 +661,7 @@ statusHandler' mbLanguage person entityImagesInfo makeSelfieAadhaarPanMandatory 
 
       -- A driver renting the fleet's vehicle is enabled on driver documents alone, like separate enablement.
 
-        if SDO.isFleetRole person.role || transporterConfig.separateDriverVehicleEnablement == Just True || isRentalDriver
+        if SDO.isFleetRole person.role || transporterConfig.separateDriverVehicleEnablement == Just True
           then do
             -- Fleet owner enablement/disablement (uses FleetOwnerInformation)
             when (SDO.isFleetRole person.role) $ do

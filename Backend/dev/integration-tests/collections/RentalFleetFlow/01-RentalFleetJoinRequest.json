@@ -284,7 +284,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "// Needs feature-migration 0092 (BusinessAgreement row tagged fleet_type = RENTAL_FLEET for the city)."
+              "// Needs feature-migration 0095 (BusinessAgreement row tagged fleet_type = RENTAL_FLEET for the city)."
             ]
           }
         },
