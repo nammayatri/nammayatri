@@ -841,6 +841,7 @@ DocumentVerificationConfig:
     documentFlowGrouping: Maybe DocumentFlowGrouping
     documentOnboardingStage: Maybe DocumentOnboardingStage
     applicableTo: DocumentApplicableType
+    fleetType: FleetType # ALL = every driver; RENTAL_FLEET = extra / overriding rows for drivers of a rental fleet
     documentFields: Maybe [FieldInfo]
     allowLicenseTransfer: Maybe Bool
     forceImageVerification: Maybe Bool
@@ -861,10 +862,12 @@ DocumentVerificationConfig:
     filterForOldApks: false
     applicableTo: "'FLEET_AND_INDIVIDUAL'"
     documentFlowGrouping: "'STANDARD'"
+    fleetType: "'ALL'"
   constraints:
     merchantOperatingCityId: PrimaryKey
     vehicleCategory: PrimaryKey
     documentType: PrimaryKey
+    fleetType: PrimaryKey
   sqlType:
     dependencyDocumentType: text[]
     supportedVehicleClassesJSON: json
@@ -875,6 +878,8 @@ DocumentVerificationConfig:
       supportedVehicleClassesJSON: Value
     applicableTo:
       applicableTo: Maybe DocumentApplicableType
+    fleetType:
+      fleetType: Maybe FleetType
     documentFields:
       documentFieldsJSON: Maybe Value
     rolesAllowedToUploadDocument:
@@ -883,12 +888,14 @@ DocumentVerificationConfig:
     supportedVehicleClassesJSON: getConfigJSON
     documentFieldsJSON: mkDocumentFieldsJSON documentFields|E
     applicableTo: Kernel.Prelude.Just applicableTo|E
+    fleetType: Kernel.Prelude.Just fleetType|E
     rolesAllowedToUploadDocumentText: (Kernel.Prelude.map (Data.Text.pack . Kernel.Prelude.show)) Kernel.Prelude.<$> rolesAllowedToUploadDocument|E
 
   fromTType:
     supportedVehicleClasses: (getConfigFromJSON documentType)|M
     documentFields: getDocumentFieldsFromJSON|M
     applicableTo: fromMaybe Domain.Types.DocumentVerificationConfig.FLEET_AND_INDIVIDUAL applicableTo|E
+    fleetType: fromMaybe Domain.Types.FleetOwnership.ALL fleetType|E
     rolesAllowedToUploadDocument: rolesAllowedToUploadDocumentText >>= traverse (readMaybe . Data.Text.unpack)|E
 
   queries:

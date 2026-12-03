@@ -225,6 +225,7 @@ castBusinessType = \case
   DFOI.NORMAL_FLEET -> Payment.Individual
   DFOI.RENTAL_FLEET -> Payment.Individual
   DFOI.BUSINESS_FLEET -> Payment.Company
+  DFOI.ALL -> Payment.Individual -- ALL tags config rows; a fleet never has it
 
 getPersonRegisterBankAccountStatus ::
   ( ServiceFlow m r,

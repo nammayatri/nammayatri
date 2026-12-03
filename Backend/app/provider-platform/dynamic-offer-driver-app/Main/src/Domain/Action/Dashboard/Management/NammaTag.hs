@@ -1156,7 +1156,7 @@ postNammaTagConfigPilotGetConfigWithDimensions _merchantShortId _opCity configTy
       cfg <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = mocId}) Nothing
       pure LYT.TableDataResp {configs = map A.toJSON (maybeToList cfg)}
     LYT.DocumentVerificationConfig -> do
-      cfgs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = mocId, documentType = dimLookup "documentType" dims, vehicleCategory = dimLookup "vehicleCategory" dims}) (Just (SQDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId))
+      cfgs <- getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = mocId, documentType = dimLookup "documentType" dims, vehicleCategory = dimLookup "vehicleCategory" dims}) (Just (SQDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId))
       pure LYT.TableDataResp {configs = map A.toJSON cfgs}
     LYT.GoHomeConfig -> do
       cfg <- getConfig (GoHomeConfigDimensions {merchantOperatingCityId = mocId}) Nothing

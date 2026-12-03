@@ -5,6 +5,7 @@ module Storage.Queries.OrphanInstances.DocumentVerificationConfig where
 
 import qualified Data.Text
 import qualified Domain.Types.DocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -42,6 +43,7 @@ instance FromTType' Beam.DocumentVerificationConfig Domain.Types.DocumentVerific
             failedAttemptLimit = failedAttemptLimit,
             failedAttemptWindowSeconds = failedAttemptWindowSeconds,
             filterForOldApks = filterForOldApks,
+            fleetType = fromMaybe Domain.Types.FleetOwnership.ALL fleetType,
             forceImageVerification = forceImageVerification,
             isApprovalSupported = isApprovalSupported,
             isDefaultEnabledOnManualVerification = isDefaultEnabledOnManualVerification,
@@ -91,6 +93,7 @@ instance ToTType' Beam.DocumentVerificationConfig Domain.Types.DocumentVerificat
         Beam.failedAttemptLimit = failedAttemptLimit,
         Beam.failedAttemptWindowSeconds = failedAttemptWindowSeconds,
         Beam.filterForOldApks = filterForOldApks,
+        Beam.fleetType = Kernel.Prelude.Just fleetType,
         Beam.forceImageVerification = forceImageVerification,
         Beam.isApprovalSupported = isApprovalSupported,
         Beam.isDefaultEnabledOnManualVerification = isDefaultEnabledOnManualVerification,
@@ -108,7 +111,7 @@ instance ToTType' Beam.DocumentVerificationConfig Domain.Types.DocumentVerificat
         Beam.onlyImageVerificationStatusLookupRequired = onlyImageVerificationStatusLookupRequired,
         Beam.order = order,
         Beam.rcNumberPrefixList = rcNumberPrefixList,
-        Beam.rolesAllowedToUploadDocumentText = Kernel.Prelude.map (Data.Text.pack . Kernel.Prelude.show) Kernel.Prelude.<$> rolesAllowedToUploadDocument,
+        Beam.rolesAllowedToUploadDocumentText = (Kernel.Prelude.map (Data.Text.pack . Kernel.Prelude.show)) Kernel.Prelude.<$> rolesAllowedToUploadDocument,
         Beam.supportedVehicleClassesJSON = getConfigJSON supportedVehicleClasses,
         Beam.title = title,
         Beam.vehicleCategory = vehicleCategory,

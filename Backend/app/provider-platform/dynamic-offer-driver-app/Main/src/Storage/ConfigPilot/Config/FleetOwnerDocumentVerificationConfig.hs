@@ -6,6 +6,7 @@ module Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwn
 import Data.List (nub, nubBy, sortOn)
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as DT
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Person as DP
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -66,7 +67,7 @@ instance ConfigDimensions FleetOwnerDocumentVerificationConfigDimensions where
       fleetCfgs <- SQ.findByDimensions cityId Nothing
       fmap (filter matchesDims) $
         if null fleetCfgs
-          then projectDriverConfigs <$> QDVC.findByDimensions cityId Nothing Nothing
+          then projectDriverConfigs <$> QDVC.findByDimensions cityId Nothing Nothing DFO.ALL
           else pure fleetCfgs
     where
       matchesDims cfg =
@@ -77,7 +78,7 @@ rolesOverlap :: [DP.Role] -> [DP.Role] -> Bool
 rolesOverlap asked have = any (`elem` have) asked
 
 projectDriverConfigs :: [DVC.DocumentVerificationConfig] -> [DT.FleetOwnerDocumentVerificationConfig]
-projectDriverConfigs = map mkFleetConfig . collapse . filter ((== Just DVC.Fleet) . (.documentCategory))
+projectDriverConfigs = map mkFleetConfig . collapse . filter (\c -> c.documentCategory == Just DVC.Fleet && c.fleetType == DFO.ALL)
   where
     -- DVC is keyed by vehicleCategory and FVC is not, so several rows can share a documentType.
     -- Keep one per documentType, lowest `order` first -- getOneConfig throws if two survive.

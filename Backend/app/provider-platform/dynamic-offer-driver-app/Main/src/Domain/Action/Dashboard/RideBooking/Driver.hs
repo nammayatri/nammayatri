@@ -690,7 +690,8 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
             associatedTill = mbFda >>= (.associatedTill),
             requestReason = mbFda >>= (.requestReason),
             responseReason = mbFda >>= (.responseReason),
-            requestedBy = DCommon.castRequestedBy . QFleetDriver.fleetLinkRequestedBy <$> mbFda
+            requestedBy = DCommon.castRequestedBy . QFleetDriver.fleetLinkRequestedBy <$> mbFda,
+            consentGiven = mbFda >>= QFleetDriver.fleetConsentGiven
           }
 
     castOnboardingAs :: DI.OnboardingAs -> Common.OnboardingAs

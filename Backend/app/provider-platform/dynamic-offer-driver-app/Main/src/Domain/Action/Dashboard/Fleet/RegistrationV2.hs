@@ -348,12 +348,14 @@ castFleetTypeToRole = \case
   FOI.NORMAL_FLEET -> DP.FLEET_OWNER
   FOI.BUSINESS_FLEET -> DP.FLEET_BUSINESS
   FOI.RENTAL_FLEET -> DP.FLEET_OWNER
+  FOI.ALL -> DP.FLEET_OWNER -- ALL tags config rows; a fleet never has it
 
 castFleetTypeToDomain :: FOI.FleetType -> Common.FleetType
 castFleetTypeToDomain = \case
   FOI.RENTAL_FLEET -> Common.RENTAL_FLEET
   FOI.NORMAL_FLEET -> Common.NORMAL_FLEET
   FOI.BUSINESS_FLEET -> Common.BUSINESS_FLEET
+  FOI.ALL -> Common.NORMAL_FLEET -- ALL tags config rows; a fleet never has it
 
 getOperatorIdFromReferralCode :: Maybe Text -> Flow (Maybe Text)
 getOperatorIdFromReferralCode Nothing = return Nothing

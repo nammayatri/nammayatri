@@ -480,7 +480,8 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
                 associatedTill = fda.associatedTill,
                 requestReason = fda.requestReason,
                 responseReason = fda.responseReason,
-                requestedBy = Just (DCommon.castRequestedBy (QFDA.fleetLinkRequestedBy fda))
+                requestedBy = Just (DCommon.castRequestedBy (QFDA.fleetLinkRequestedBy fda)),
+                consentGiven = QFDA.fleetConsentGiven fda
               }
   pure $
     Common.DriverListItem

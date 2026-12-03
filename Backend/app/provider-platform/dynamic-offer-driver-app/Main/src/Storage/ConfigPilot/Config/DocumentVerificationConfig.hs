@@ -5,6 +5,7 @@ module Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificati
 
 import qualified Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.DocumentVerificationConfig as DT
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.VehicleCategory
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -18,7 +19,9 @@ import qualified Storage.Queries.DocumentVerificationConfig as QDVC
 data DocumentVerificationConfigDimensions = DocumentVerificationConfigDimensions
   { merchantOperatingCityId :: Text,
     documentType :: Maybe Domain.Types.DocumentVerificationConfig.DocumentType,
-    vehicleCategory :: Maybe Domain.Types.VehicleCategory.VehicleCategory
+    vehicleCategory :: Maybe Domain.Types.VehicleCategory.VehicleCategory,
+    -- | Nothing = the rows for every driver (fleet_type ALL); Just t = only the rows tagged t.
+    fleetType :: Maybe DFO.FleetType
   }
   deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -39,7 +42,8 @@ instance ConfigDimensions DocumentVerificationConfigDimensions where
       (Id a.merchantOperatingCityId)
       (QDVC.findAllByMerchantOpCityId Nothing Nothing (Id a.merchantOperatingCityId))
       [ LCP.DimMatcher (.documentType) (Just . (.documentType)) (==),
-        LCP.DimMatcher (.vehicleCategory) (Just . (.vehicleCategory)) (==)
+        LCP.DimMatcher (.vehicleCategory) (Just . (.vehicleCategory)) (==),
+        LCP.DimMatcher (Just . fromMaybe DFO.ALL . (.fleetType)) (Just . (.fleetType)) (==)
       ]
       Nothing
-  configFallback a = Just (QDVC.findByDimensions (Id a.merchantOperatingCityId) a.documentType a.vehicleCategory)
+  configFallback a = Just (QDVC.findByDimensions (Id a.merchantOperatingCityId) a.documentType a.vehicleCategory (fromMaybe DFO.ALL a.fleetType))

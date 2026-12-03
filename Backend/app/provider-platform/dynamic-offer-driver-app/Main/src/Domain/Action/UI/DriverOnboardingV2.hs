@@ -307,31 +307,34 @@ getOnboardingConfigs' ::
   Kernel.Prelude.Bool ->
   Environment.Flow (API.Types.UI.DriverOnboardingV2.DocumentVerificationConfigList, [API.Types.UI.DriverOnboardingV2.DocumentOnboardingStageAPIEntity])
 getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle mbRequestorRole isRentalDriver = do
-  let scope = if isRentalDriver then SVehicleDocs.scopeRentalDriverConfigs else identity
   let stagesDocumentCategory = stagesDocumentCategoryFor mbRequestorRole mbOnlyVehicle
   mbMerchantServiceUsageConfig <- getOneConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
   let verificationProvidersPriorityList = (.verificationProvidersPriorityList) <$> mbMerchantServiceUsageConfig
-  let mkDims cat = DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just cat}
+  let mkDims cat = DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just cat}
       mkFallback cat = Just (CQDVC.findByMerchantOpCityIdAndCategory merchantOpCityId cat Nothing)
-  cabConfigsRaw <- getConfig (mkDims DVC.CAR) (mkFallback DVC.CAR)
-  autoConfigsRaw <- getConfig (mkDims DVC.AUTO_CATEGORY) (mkFallback DVC.AUTO_CATEGORY)
-  bikeConfigsRaw <- getConfig (mkDims DVC.MOTORCYCLE) (mkFallback DVC.MOTORCYCLE)
-  ambulanceConfigsRaw <- getConfig (mkDims DVC.AMBULANCE) (mkFallback DVC.AMBULANCE)
-  truckConfigsRaw <- getConfig (mkDims DVC.TRUCK) (mkFallback DVC.TRUCK)
-  boatConfigsRaw <- getConfig (mkDims DVC.BOAT) (mkFallback DVC.BOAT)
-  busConfigsRaw <- getConfig (mkDims DVC.BUS) (mkFallback DVC.BUS)
-  totoConfigsRaw <- getConfig (mkDims DVC.TOTO) (mkFallback DVC.TOTO)
+      -- A rental fleet driver: self-employed rows without vehicle documents, plus the rows tagged RENTAL_FLEET.
+      scoped cat raw
+        | isRentalDriver = SVehicleDocs.scopeRentalDriverConfigs raw <$> getConfig (DocumentVerificationConfigDimensions {fleetType = Just DFO.RENTAL_FLEET, merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just cat}) Nothing
+        | otherwise = pure raw
+  cabConfigsRaw <- scoped DVC.CAR =<< getConfig (mkDims DVC.CAR) (mkFallback DVC.CAR)
+  autoConfigsRaw <- scoped DVC.AUTO_CATEGORY =<< getConfig (mkDims DVC.AUTO_CATEGORY) (mkFallback DVC.AUTO_CATEGORY)
+  bikeConfigsRaw <- scoped DVC.MOTORCYCLE =<< getConfig (mkDims DVC.MOTORCYCLE) (mkFallback DVC.MOTORCYCLE)
+  ambulanceConfigsRaw <- scoped DVC.AMBULANCE =<< getConfig (mkDims DVC.AMBULANCE) (mkFallback DVC.AMBULANCE)
+  truckConfigsRaw <- scoped DVC.TRUCK =<< getConfig (mkDims DVC.TRUCK) (mkFallback DVC.TRUCK)
+  boatConfigsRaw <- scoped DVC.BOAT =<< getConfig (mkDims DVC.BOAT) (mkFallback DVC.BOAT)
+  busConfigsRaw <- scoped DVC.BUS =<< getConfig (mkDims DVC.BUS) (mkFallback DVC.BUS)
+  totoConfigsRaw <- scoped DVC.TOTO =<< getConfig (mkDims DVC.TOTO) (mkFallback DVC.TOTO)
   stagesRaw <- getConfig (DocumentVerificationStagesConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, applicableTo = Nothing, documentCategory = Just stagesDocumentCategory}) (Just (CQDVSC.findByMerchantOpCityIdAndDocumentCategory merchantOpCityId stagesDocumentCategory Nothing))
   onboardingStages <- mapM (mkOnboardingStageAPIEntity personLanguage) (sortOn (.order) $ filter (not . (.isHidden)) stagesRaw)
   let mkDocumentVerificationConfigAPIEntity = mkDocumentVerificationConfigAPIEntityWithStage onboardingStages
-  cabConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments (scope cabConfigsRaw) mbOnlyVehicle)
-  autoConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments (scope autoConfigsRaw) mbOnlyVehicle)
-  bikeConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments (scope bikeConfigsRaw) mbOnlyVehicle)
-  ambulanceConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments (scope ambulanceConfigsRaw) mbOnlyVehicle)
-  truckConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments (scope truckConfigsRaw) mbOnlyVehicle)
-  busConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments (scope busConfigsRaw) mbOnlyVehicle)
-  boatConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments (scope boatConfigsRaw) mbOnlyVehicle)
-  totoConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments (scope totoConfigsRaw) mbOnlyVehicle)
+  cabConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments cabConfigsRaw mbOnlyVehicle)
+  autoConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments autoConfigsRaw mbOnlyVehicle)
+  bikeConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments bikeConfigsRaw mbOnlyVehicle)
+  ambulanceConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments ambulanceConfigsRaw mbOnlyVehicle)
+  truckConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments truckConfigsRaw mbOnlyVehicle)
+  busConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments busConfigsRaw mbOnlyVehicle)
+  boatConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments boatConfigsRaw mbOnlyVehicle)
+  totoConfigs <- SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkDocumentVerificationConfigAPIEntity personLanguage verificationProvidersPriorityList) (SDO.filterVehicleDocuments totoConfigsRaw mbOnlyVehicle)
   return
     ( API.Types.UI.DriverOnboardingV2.DocumentVerificationConfigList
         { cabs = SDO.toMaybe cabConfigs,
@@ -987,7 +990,8 @@ postDriverRegisterPancardHelper (mbPersonId, merchantId, merchantOpCityId) isDas
       ( DocumentVerificationConfigDimensions
           { merchantOperatingCityId = merchantOpCityId.getId,
             documentType = Just DTO.PanCard,
-            vehicleCategory = Just DVC.CAR
+            vehicleCategory = Just DVC.CAR,
+            fleetType = Nothing
           }
       )
       Nothing

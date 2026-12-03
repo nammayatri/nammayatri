@@ -769,10 +769,10 @@ postDriverRegistrationDocumentUpload merchantShortId opCity driverId_ req = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let docType = mapDocumentType req.imageType
-  directDocConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
+  directDocConfigs <- getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
   docConfigs <-
     if null directDocConfigs && docType `elem` VDocs.vehicleDocsByRcIdList
-      then getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just DVC.VehicleInspectionForm, vehicleCategory = Nothing}) Nothing
+      then getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just DVC.VehicleInspectionForm, vehicleCategory = Nothing}) Nothing
       else pure directDocConfigs
   -- Nothing or empty list = no role restriction (all allowed); non-empty = only those roles can upload (enforced in validateImageHandler)
   let mbRolesAllowed = listToMaybe docConfigs >>= (.rolesAllowedToUploadDocument)
@@ -849,7 +849,7 @@ createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreate
   whenJust imageId $ \imgId -> do
     void $ QImage.findById (cast imgId) >>= fromMaybeM (InvalidRequest "Image not found")
 
-  mbDocConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just (mapDocumentType documentType), vehicleCategory = Just (fromMaybe DVCat.CAR vehicleCategory)}) Nothing
+  mbDocConfig <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just (mapDocumentType documentType), vehicleCategory = Just (fromMaybe DVCat.CAR vehicleCategory)}) Nothing
   let isVehicleDoc = ((.documentCategory) =<< mbDocConfig) == Just DVC.Vehicle
   mbVehicleRcId <- forM registrationNo $ \rcNo -> do
     rc <- QRC.findLastVehicleRCWrapper rcNo >>= fromMaybeM (InvalidRequest $ "RC not found for registrationNo: " <> rcNo)
@@ -1204,7 +1204,7 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
 
     docRegisterStatus :: Id DMOC.MerchantOperatingCity -> DVC.DocumentType -> Maybe DVCat.VehicleCategory -> Flow VerificationStatus
     docRegisterStatus merchantOpCityId docType mbVehicleCategory = do
-      mbDocConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = mbVehicleCategory}) Nothing
+      mbDocConfig <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = mbVehicleCategory}) Nothing
       pure $
         if maybe False (.doStrictVerifcation) mbDocConfig
           then Documents.PENDING
@@ -1329,7 +1329,8 @@ castMgmtFleetInfoToAssociationInfo f =
       associatedTill = f.associatedTill,
       requestReason = f.requestReason,
       responseReason = f.responseReason,
-      requestedBy = DCommon.castRequestedBy <$> f.requestedBy
+      requestedBy = DCommon.castRequestedBy <$> f.requestedBy,
+      consentGiven = f.consentGiven
     }
 
 castDocStatusItem :: SStatus.DocumentStatusItem -> Common.DocumentStatusItem
@@ -2496,7 +2497,7 @@ castReqTypeToDomain = \case
 
 handleMandatoryDocRejection :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> DVC.DocumentType -> Id DImage.Image -> Flow ()
 handleMandatoryDocRejection _merchantId merchantOperatingCityId personId docType imageId = do
-  docConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
+  docConfigs <- getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
   let blocksVerified = Kernel.Prelude.any (.isMandatory) docConfigs
       blocksEnabled = Kernel.Prelude.any (\cfg -> fromMaybe cfg.isMandatory cfg.isMandatoryForEnabling) docConfigs
   when (blocksEnabled || blocksVerified) $ do
@@ -3085,7 +3086,7 @@ postDriverRegistrationDocumentsUpdate _merchantShortId _opCity _req = do
         mbDocType <- getRejectTargetDocumentType rejectReq
         isMandatoryDoc <- case mbDocType of
           Just docType -> do
-            docConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
+            docConfigs <- getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
             pure $ Kernel.Prelude.any (\config -> fromMaybe config.isMandatory config.isMandatoryForEnabling) docConfigs
           Nothing -> pure False
         when isMandatoryDoc $ AC.guardNoLiveRideByDriver personId

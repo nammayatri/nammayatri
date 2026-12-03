@@ -393,7 +393,7 @@ postDriverOperatorRespondHubRequest merchantShortId opCity req = withLogTag ("op
     -- On the driver side a dep counts only if it applies per dvc `applicableTo` (a fleet driver skips
     -- INDIVIDUAL-only deps like OperatorPartnerCode); pass Nothing/[] for vehicle docs (no applicableTo split).
     inspectionInvalidDependencyDocs merchantOpCityId inspectionHubDocType mbIsFleetDriver driverConfigs vehicleCategory docStatuses = do
-      mbInspectionCfg <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just inspectionHubDocType, vehicleCategory = Just vehicleCategory}) Nothing
+      mbInspectionCfg <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just inspectionHubDocType, vehicleCategory = Just vehicleCategory}) Nothing
       pure $ case mbInspectionCfg of
         Nothing -> []
         Just inspectionCfg -> SStatus.invalidDependencyDocs mbIsFleetDriver driverConfigs inspectionCfg.dependencyDocumentType docStatuses
@@ -1159,7 +1159,7 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
         _ -> pure []
       allDVC <- case entityType of
         API.Types.ProviderPlatform.Operator.Driver.FLEET_OWNER -> pure []
-        _ -> getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = mocId.getId, documentType = Nothing, vehicleCategory = Nothing}) Nothing
+        _ -> getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = mocId.getId, documentType = Nothing, vehicleCategory = Nothing}) Nothing
 
       -- Resolve the fleet owner's role once (entityId is the fleet owner's person id) so the per-doc FODVC
       -- lookup can match the right role's row instead of being role-blind.

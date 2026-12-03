@@ -231,3 +231,15 @@ ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD COLUMN ai_im
 
 
 ------- SQL updates -------
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD COLUMN fleet_type text  default 'ALL';
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config DROP CONSTRAINT document_verification_config_pkey;
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD PRIMARY KEY ( document_type, fleet_type, merchant_operating_city_id, vehicle_category);
+
+
+------- SQL updates -------
+

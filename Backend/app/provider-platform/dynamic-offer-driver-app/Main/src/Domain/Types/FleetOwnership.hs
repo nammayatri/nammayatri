@@ -12,7 +12,8 @@ import qualified Kernel.Storage.ClickhouseV2 as CH
 import Kernel.Utils.TH
 import Tools.Beam.UtilsTH
 
-data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET
+-- | ALL is not a fleet's type: it tags document config rows that apply to every driver / fleet.
+data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET | ALL
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 -- | Whether the driver drives a vehicle they (or their fleet) own, or one rented from a rental fleet.

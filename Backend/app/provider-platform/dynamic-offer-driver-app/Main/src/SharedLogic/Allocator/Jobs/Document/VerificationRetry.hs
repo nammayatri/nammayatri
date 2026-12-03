@@ -94,7 +94,7 @@ retryDocumentVerificationJob jobDetails = withLogTag ("JobId-" <> jobDetails.id.
           logInfo $ "Skipping retry — doc already in terminal state for driver " <> verificationReq.driverId.getId <> ", docType: " <> show parsedDocType <> ", requestId: " <> jobData.requestId
           IVQuery.updateStatus "source_down_cancelled" verificationReq.requestId
         else do
-          documentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just parsedDocType, vehicleCategory = Just (fromMaybe DVC.CAR verificationReq.vehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show parsedDocType))
+          documentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just parsedDocType, vehicleCategory = Just (fromMaybe DVC.CAR verificationReq.vehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show parsedDocType))
           let maxRetryCount = documentVerificationConfig.maxRetryCount
           if (fromMaybe 0 verificationReq.retryCount) <= maxRetryCount
             then do

@@ -247,7 +247,8 @@ data DriverAssociationInfo = DriverAssociationInfo
     associatedTill :: Maybe UTCTime,
     requestReason :: Maybe Text,
     responseReason :: Maybe Text,
-    requestedBy :: Maybe RequestedBy
+    requestedBy :: Maybe RequestedBy,
+    consentGiven :: Maybe Bool -- Nothing = still pending; older rows read isActive
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

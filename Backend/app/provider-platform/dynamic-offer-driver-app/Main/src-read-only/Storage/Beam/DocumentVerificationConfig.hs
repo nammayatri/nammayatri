@@ -8,6 +8,7 @@ import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.VehicleCategory
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -35,6 +36,7 @@ data DocumentVerificationConfigT f = DocumentVerificationConfigT
     failedAttemptLimit :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     failedAttemptWindowSeconds :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     filterForOldApks :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    fleetType :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.FleetType),
     forceImageVerification :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isApprovalSupported :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isDefaultEnabledOnManualVerification :: B.C f Kernel.Prelude.Bool,
@@ -64,12 +66,16 @@ data DocumentVerificationConfigT f = DocumentVerificationConfigT
 
 instance B.Table DocumentVerificationConfigT where
   data PrimaryKey DocumentVerificationConfigT f
-    = DocumentVerificationConfigId (B.C f Domain.Types.DocumentVerificationConfig.DocumentType) (B.C f Kernel.Prelude.Text) (B.C f Domain.Types.VehicleCategory.VehicleCategory)
+    = DocumentVerificationConfigId
+        (B.C f Domain.Types.DocumentVerificationConfig.DocumentType)
+        (B.C f (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.FleetType))
+        (B.C f Kernel.Prelude.Text)
+        (B.C f Domain.Types.VehicleCategory.VehicleCategory)
     deriving (Generic, B.Beamable)
-  primaryKey = DocumentVerificationConfigId <$> documentType <*> merchantOperatingCityId <*> vehicleCategory
+  primaryKey = DocumentVerificationConfigId <$> documentType <*> fleetType <*> merchantOperatingCityId <*> vehicleCategory
 
 type DocumentVerificationConfig = DocumentVerificationConfigT Identity
 
-$(enableKVPG ''DocumentVerificationConfigT ['documentType, 'merchantOperatingCityId, 'vehicleCategory] [])
+$(enableKVPG ''DocumentVerificationConfigT ['documentType, 'fleetType, 'merchantOperatingCityId, 'vehicleCategory] [])
 
 $(mkTableInstances ''DocumentVerificationConfigT "document_verification_config")

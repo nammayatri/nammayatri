@@ -25,6 +25,7 @@ FleetDriverAssociation:
     requestReason: Maybe Text
     requestedBy: Maybe RequestedBy
     companyOwnership: Maybe CompanyOwnership
+    consentGiven: Maybe Bool # set when the link is accepted / rejected; Nothing on older rows -> read isActive (FleetDriverAssociationExtra.fleetConsentGiven)
     enableCashRide: Maybe Bool
     responseReason: Maybe Text
     docsVerificationStatusUpdatedAt: Maybe UTCTime # Copy of driver_information's, kept in step by its flag writers; a fleet's driver list without other filters sorts by it.

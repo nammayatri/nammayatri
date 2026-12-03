@@ -15,6 +15,7 @@
 
 module Storage.CachedQueries.DocumentVerificationConfig
   ( findAllByMerchantOpCityId,
+    findAllForEveryDriverByMerchantOpCityId,
     findByMerchantOpCityIdAndDocumentType,
     findByMerchantOpCityIdAndDocumentTypeAndCategory,
     findByMerchantOpCityIdAndCategory,
@@ -31,6 +32,7 @@ import Domain.Types.DocumentVerificationConfig as DTO
     DocumentVerificationConfig (..),
     SupportedVehicleClasses,
   )
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.MerchantOperatingCity
 import Domain.Types.VehicleCategory
 import qualified Domain.Types.VehicleCategory as DTV
@@ -55,17 +57,22 @@ findAllByMerchantOpCityId id mbConfigVersionMap =
     Nothing
     (Queries.findAllByMerchantOpCityId Nothing Nothing id)
 
+-- | The rows for every driver (fleet_type ALL), without the rows tagged for one fleet type.
+findAllForEveryDriverByMerchantOpCityId :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
+findAllForEveryDriverByMerchantOpCityId id mbConfigVersionMap =
+  filter ((== DFO.ALL) . (.fleetType)) <$> findAllByMerchantOpCityId id mbConfigVersionMap
+
 findByMerchantOpCityIdAndDocumentTypeAndCategory :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DocumentType -> VehicleCategory -> Maybe [LYT.ConfigVersionMap] -> m (Maybe DTO.DocumentVerificationConfig)
 findByMerchantOpCityIdAndDocumentTypeAndCategory merchantOpCityId documentType category mbConfigVersionMap =
-  find (\config -> config.vehicleCategory == category && config.documentType == documentType) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
+  find (\config -> config.vehicleCategory == category && config.documentType == documentType) <$> findAllForEveryDriverByMerchantOpCityId merchantOpCityId mbConfigVersionMap
 
 findByMerchantOpCityIdAndDocumentType :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DocumentType -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
 findByMerchantOpCityIdAndDocumentType merchantOpCityId documentType mbConfigVersionMap =
-  filter (\config -> config.documentType == documentType) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
+  filter (\config -> config.documentType == documentType) <$> findAllForEveryDriverByMerchantOpCityId merchantOpCityId mbConfigVersionMap
 
 findByMerchantOpCityIdAndCategory :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> VehicleCategory -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
 findByMerchantOpCityIdAndCategory merchantOpCityId category mbConfigVersionMap =
-  filter (\config -> config.vehicleCategory == category) <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
+  filter (\config -> config.vehicleCategory == category) <$> findAllForEveryDriverByMerchantOpCityId merchantOpCityId mbConfigVersionMap
 
 findByMerchantOpCityIdAndDocumentTypeAndDefaultEnabledOnManualVerification :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> DocumentType -> Bool -> Maybe [LYT.ConfigVersionMap] -> m [DTO.DocumentVerificationConfig]
 findByMerchantOpCityIdAndDocumentTypeAndDefaultEnabledOnManualVerification merchantOpCityId documentType isDefaultEnabledOnManualVerification mbConfigVersionMap =
@@ -74,7 +81,7 @@ findByMerchantOpCityIdAndDocumentTypeAndDefaultEnabledOnManualVerification merch
         config.documentType == documentType
           && config.isDefaultEnabledOnManualVerification == isDefaultEnabledOnManualVerification
     )
-    <$> findAllByMerchantOpCityId merchantOpCityId mbConfigVersionMap
+    <$> findAllForEveryDriverByMerchantOpCityId merchantOpCityId mbConfigVersionMap
 
 -- Call it after any update
 clearCache :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> m ()

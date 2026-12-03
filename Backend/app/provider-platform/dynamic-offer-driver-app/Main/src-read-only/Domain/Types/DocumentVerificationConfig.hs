@@ -6,6 +6,7 @@ module Domain.Types.DocumentVerificationConfig where
 import Data.Aeson
 import qualified Domain.Types.DocumentFieldConstraints
 import qualified Domain.Types.DocumentOnboardingStage
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -37,6 +38,7 @@ data DocumentVerificationConfig = DocumentVerificationConfig
     failedAttemptLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     failedAttemptWindowSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     filterForOldApks :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    fleetType :: Domain.Types.FleetOwnership.FleetType,
     forceImageVerification :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isApprovalSupported :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isDefaultEnabledOnManualVerification :: Kernel.Prelude.Bool,
@@ -64,11 +66,25 @@ data DocumentVerificationConfig = DocumentVerificationConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data DocumentApplicableType = FLEET | INDIVIDUAL | FLEET_AND_INDIVIDUAL deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data DocumentApplicableType
+  = FLEET
+  | INDIVIDUAL
+  | FLEET_AND_INDIVIDUAL
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data DocumentCategory = Driver | Vehicle | Permission | Training | Fleet | SelfDeclaration deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data DocumentCategory
+  = Driver
+  | Vehicle
+  | Permission
+  | Training
+  | Fleet
+  | SelfDeclaration
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data DocumentFlowGrouping = COMMON | STANDARD deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data DocumentFlowGrouping
+  = COMMON
+  | STANDARD
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data DocumentType
   = DriverLicense
@@ -182,7 +198,12 @@ data SupportedVehicleClasses
   | RCValidClasses [Domain.Types.DocumentVerificationConfig.VehicleClassVariantMap]
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data VehicleClassCheckType = Infix | Prefix | Suffix | Exact deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data VehicleClassCheckType
+  = Infix
+  | Prefix
+  | Suffix
+  | Exact
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data VehicleClassVariantMap = VehicleClassVariantMap
   { bodyType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

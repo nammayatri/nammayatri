@@ -504,7 +504,9 @@ postFleetConsentDecline (mbDriverId, _merchantId, merchantOperatingCityId) = do
   fleetDriverAssociation <- FDV.findByDriverId driverId False >>= fromMaybeM (InactiveFleetDriverAssociationNotFound driverId.getId)
   when (FDV.fleetLinkRequestedBy fleetDriverAssociation == DFDA.Driver) $ throwError $ InvalidRequest "Cannot decline a driver-initiated request"
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCityId.getId)
-  SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetDriverAssociation.fleetOwnerId) (cast driverId)) SGuard.DeactivateFromFleet (SGuard.TargetDriver (cast driverId)) $
+  SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id fleetDriverAssociation.fleetOwnerId) (cast driverId)) SGuard.DeactivateFromFleet (SGuard.TargetDriver (cast driverId)) $ do
+    -- Recorded before the link is ended: the update writes the whole (still pending) row.
+    FDV.updateByPrimaryKey (fleetDriverAssociation {consentGiven = Just False})
     FDV.endFleetDriverAssociation fleetDriverAssociation.fleetOwnerId driverId
   SOnboardingComms.resetOnboardingAsIfNoFleet transporterConfig driverId
   fork "Driver fleet unlink notification" $ do
@@ -539,7 +541,7 @@ postFleetConsent (mbDriverId, _merchantId, merchantOperatingCityId) = do
     -- A fleet driver drives the fleet's vehicle when the city blocks own RCs for fleet drivers.
     when (transporterConfig.blockDriverOwnRCForFleetDrivers == Just True) $
       DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig driverId
-    FDV.updateByPrimaryKey (pendingInvite {DFleetDriverAssociation.isActive = True})
+    FDV.updateByPrimaryKey (pendingInvite {DFleetDriverAssociation.isActive = True, consentGiven = Just True})
     SOnboardingComms.setOnboardingAsWithoutLock transporterConfig driver DDI.FLEET_DRIVER
     fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver driverId merchantOperatingCityId
     when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $ QDBA.deleteById driverId

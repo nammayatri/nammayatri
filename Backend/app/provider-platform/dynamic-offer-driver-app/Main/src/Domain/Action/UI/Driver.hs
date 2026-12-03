@@ -1899,7 +1899,8 @@ buildFleetInfo person fda = do
         isActive = fda.isActive,
         isAssociated = maybe False (> now) fda.associatedTill,
         associatedTill = fda.associatedTill,
-        requestedBy = Just (QFDA.fleetLinkRequestedBy fda)
+        requestedBy = Just (QFDA.fleetLinkRequestedBy fda),
+        consentGiven = QFDA.fleetConsentGiven fda
       }
 
 buildOperatorInfo :: (EncFlow m r, CacheFlow m r) => SP.Person -> m OperatorInfo

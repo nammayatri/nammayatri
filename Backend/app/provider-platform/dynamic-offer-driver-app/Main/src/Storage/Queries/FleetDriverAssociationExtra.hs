@@ -56,6 +56,13 @@ driverFleetLockKey dId fId = "fleet_driver_association:driver:" <> dId <> ":flee
 fleetLinkRequestedBy :: FleetDriverAssociation -> RequestedBy
 fleetLinkRequestedBy fda = fromMaybe (if isJust fda.requestReason then DFDA.Driver else DFDA.Fleet) fda.requestedBy
 
+-- | Whether the link was accepted. Set when the fleet approves / rejects or the driver consents / declines.
+-- Without it: a link created active, or a row from before requested_by existed, reads its isActive;
+-- a newer link still waiting for an answer is Nothing (pending).
+fleetConsentGiven :: FleetDriverAssociation -> Maybe Bool
+fleetConsentGiven fda =
+  fda.consentGiven <|> (if fda.isActive || isNothing fda.requestedBy then Just fda.isActive else Nothing)
+
 driverCompanyOwnership :: Maybe FleetDriverAssociation -> DFO.CompanyOwnership
 driverCompanyOwnership = maybe DFO.SelfEmployed (fromMaybe DFO.UnderCompany . (.companyOwnership))
 
@@ -133,6 +140,7 @@ createFleetDriverAssociationIfNotExists driverId fleetOwnerId onboardedOperatorI
                   responseReason = Nothing,
                   requestedBy = Just requestedBy,
                   companyOwnership = Just companyOwnership,
+                  consentGiven = Nothing,
                   ..
                 }
         createWithKV newAssociation
@@ -175,6 +183,7 @@ createFleetDriverAssociationWithLTSSync driverId fleetOwnerId onboardedOperatorI
               responseReason = Nothing,
               requestedBy = Just DFDA.Fleet,
               companyOwnership = Just companyOwnership,
+              consentGiven = Nothing,
               enableCashRide = Nothing,
               docsVerificationStatusUpdatedAt = mbDriverInfo >>= (.docsVerificationStatusUpdatedAt),
               merchantId,
@@ -1053,6 +1062,7 @@ approveFleetDriverAssociation driverId fleetOwnerId responseReason = do
   Redis.withWaitAndLockRedisWithTimeout (driverFleetLockKey driverId.getId fleetOwnerId.getId) 10 10 50000 $ do
     updateWithKV
       [ Se.Set BeamFDVA.isActive True,
+        Se.Set BeamFDVA.consentGiven (Just True),
         Se.Set BeamFDVA.responseReason responseReason,
         Se.Set BeamFDVA.updatedAt now
       ]
@@ -1070,6 +1080,7 @@ rejectFleetDriverAssociation driverId fleetOwnerId responseReason = do
   now <- getCurrentTime
   updateWithKV
     [ Se.Set BeamFDVA.isActive False,
+      Se.Set BeamFDVA.consentGiven (Just False),
       Se.Set BeamFDVA.responseReason responseReason,
       Se.Set BeamFDVA.associatedTill (Just now),
       Se.Set BeamFDVA.updatedAt now

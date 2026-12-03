@@ -201,5 +201,6 @@ mkAssociationInfo (Just person) mbFoi associatedTill isActive = do
           associatedTill,
           requestReason = Nothing,
           responseReason = Nothing,
-          requestedBy = Nothing
+          requestedBy = Nothing,
+          consentGiven = Nothing
         }

@@ -315,11 +315,17 @@ isVehicleSideDocType category docType = case category of
   Just _ -> False
   Nothing -> docType `elem` SDO.defaultVehicleDocumentTypes
 
-scopeRentalDriverConfigs :: [DVC.DocumentVerificationConfig] -> [DVC.DocumentVerificationConfig]
-scopeRentalDriverConfigs configs =
+-- | A rental fleet driver's document rows: the rows for every driver (fleet_type ALL), scoped to the
+-- self-employed set, plus the rows tagged RENTAL_FLEET; a tagged row replaces the ALL row of the same
+-- vehicle category and document type. Never vehicle documents: the fleet owns the vehicle.
+scopeRentalDriverConfigs :: [DVC.DocumentVerificationConfig] -> [DVC.DocumentVerificationConfig] -> [DVC.DocumentVerificationConfig]
+scopeRentalDriverConfigs configs rentalConfigs =
   map (\config -> config {DVC.applicableTo = DVC.FLEET_AND_INDIVIDUAL}) $
-    concatMap scopeCategory (nub $ map (.vehicleCategory) configs)
+    filter ((`notElem` map rowKey rentalDriverSide) . rowKey) (concatMap scopeCategory (nub $ map (.vehicleCategory) configs))
+      <> rentalDriverSide
   where
+    rowKey config = (config.vehicleCategory, config.documentType)
+    rentalDriverSide = filter (\config -> not (isVehicleSideDocType config.documentCategory config.documentType)) rentalConfigs
     scopeCategory category =
       -- TODO : Discuss with khuzema @dhruv-1010
       let driverSide = filter (\config -> config.vehicleCategory == category && not (isVehicleSideDocType config.documentCategory config.documentType)) configs

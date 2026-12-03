@@ -47,3 +47,9 @@ ALTER TABLE atlas_driver_offer_bpp.fleet_driver_association ADD COLUMN docs_veri
 
 ALTER TABLE atlas_driver_offer_bpp.fleet_driver_association ADD COLUMN requested_by text ;
 ALTER TABLE atlas_driver_offer_bpp.fleet_driver_association ADD COLUMN company_ownership text ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.fleet_driver_association ADD COLUMN consent_given boolean ;

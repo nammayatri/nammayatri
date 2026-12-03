@@ -250,6 +250,7 @@ data FleetInfo = FleetInfo
   { address :: Kernel.Prelude.Maybe Kernel.External.Payment.Stripe.Types.Address,
     associatedTill :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     chargesEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    consentGiven :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
     fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Prelude.Text,

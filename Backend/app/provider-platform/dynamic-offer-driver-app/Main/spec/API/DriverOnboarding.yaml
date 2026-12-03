@@ -282,6 +282,7 @@ types:
     isAssociated: Bool
     associatedTill: Maybe UTCTime
     requestedBy: Maybe RequestedBy
+    consentGiven: Maybe Bool # Nothing = still pending; older rows read isActive
   HVSdkCallLogReq:
     txnId: Text
     hvFlowId: Maybe Text
