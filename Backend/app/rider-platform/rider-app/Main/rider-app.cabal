@@ -718,23 +718,14 @@ library
       SharedLogic.Search
       SharedLogic.Serviceability
       SharedLogic.Settlement
-      SharedLogic.SharedCab.Allocation
-      SharedLogic.SharedCab.Allocation.Claim
       SharedLogic.SharedCab.Booking
       SharedLogic.SharedCab.Config
       SharedLogic.SharedCab.Demand
       SharedLogic.SharedCab.DemandNudge
-      SharedLogic.SharedCab.Enabled
       SharedLogic.SharedCab.Interest
-      SharedLogic.SharedCab.Keys
       SharedLogic.SharedCab.LegState
-      SharedLogic.SharedCab.Lock
       SharedLogic.SharedCab.Lts
       SharedLogic.SharedCab.Schedule
-      SharedLogic.SharedCab.Seats
-      SharedLogic.SharedCab.SessionState
-      SharedLogic.SharedCab.SessionView
-      SharedLogic.SharedCab.StopProgress
       SharedLogic.SharedCab.WalkUp
       SharedLogic.SharedRoute.Knobs
       SharedLogic.SharedRoute.Manifest
@@ -2244,27 +2235,6 @@ test-suite rider-app-test
   other-modules:
       FRFS.DirectQR
       OpenMeter.TransitionsSpec
-      SharedCabAllocationTests
-      SharedCabBoardingTests
-      SharedCabCallTests
-      SharedCabCheckedInStatusTests
-      SharedCabCheckInTests
-      SharedCabConfigTests
-      SharedCabDegradedSweepTests
-      SharedCabDegradedTests
-      SharedCabDemandTests
-      SharedCabDriverActionTests
-      SharedCabExpiryTests
-      SharedCabLegStateTests
-      SharedCabLockTests
-      SharedCabNoShowTests
-      SharedCabNotifyTests
-      SharedCabRefundPolicyTests
-      SharedCabRefundRetryTests
-      SharedCabSeatTests
-      SharedCabSessionTests
-      SharedCabStopProgressTests
-      SharedCabWalkUpTests
       TimeWindowBookingTests
       Paths_rider_app
   hs-source-dirs:

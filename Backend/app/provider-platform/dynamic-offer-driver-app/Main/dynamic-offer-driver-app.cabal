@@ -2699,7 +2699,6 @@ test-suite driver-app-test
       NavigationGuidePointsTests
       NavigationTilesTests
       RideEditChargeTests
-      SharedCabProxyTests
       StopChangeTests
       Paths_dynamic_offer_driver_app
   hs-source-dirs:

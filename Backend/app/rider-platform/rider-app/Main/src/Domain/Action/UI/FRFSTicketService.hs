@@ -132,7 +132,6 @@ import qualified SharedLogic.PTCircuitBreaker as PTCircuitBreaker
 import qualified SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper as SeatHold
 import qualified SharedLogic.SharedCab.Demand as SharedCab
 import qualified SharedLogic.SharedCab.LegState as SharedCab
-import qualified SharedLogic.SharedCab.LegState as SharedCabLeg
 import qualified SharedLogic.SharedCab.WalkUp as SharedCab
 import qualified SharedLogic.SharedRoute.Knobs as SharedRouteKnobs
 import qualified SharedLogic.SharedRoute.Passenger as SharedRoutePassenger
@@ -1772,7 +1771,7 @@ resolveChipBadges booking mbDriverRating mbFleetRating answers
   | null answers = pure (Nothing, Nothing)
   | otherwise = do
     rows <- CQFF.findAllFeedbackByMerchantOpCityId booking.merchantOperatingCityId
-    let travelMode = SharedCabLeg.sharedCabLegMode booking.serviceTierType (JMTypes.castCategoryToMode booking.vehicleType)
+    let travelMode = SharedCab.sharedCabLegMode booking.serviceTierType (JMTypes.castCategoryToMode booking.vehicleType)
         modeRows = filter (\row -> row.travelMode == Just travelMode) rows
         matchesRating mbRating row = maybe False (\stars -> isNothing row.rating || row.rating == Just stars) mbRating
         chipsFor category mbRating =

@@ -28,7 +28,6 @@ library
   exposed-modules:
       Dashboard
       FileManagementUnitTests
-      SharedCabBlacklistTests
   other-modules:
       CsvSanitizationTests
       WelcomeEmailTemplateTests

@@ -3,6 +3,7 @@ module SharedLogic.SharedCab.Lts
   ( CabTrack (..),
     readRoutePositions,
     readRoutePosition,
+    isFreshPosition,
     stopEta,
     nextStopCode,
     aheadStopCodes,
@@ -96,6 +97,9 @@ readRoutePosition integratedBppConfigId routeCode plate = do
   pure $ case listToMaybe fields of
     Just raw | A.Success entry <- A.fromJSON raw -> Just (fromGps plate entry)
     _ -> Nothing
+
+isFreshPosition :: UTCTime -> Int -> CabTrack -> Bool
+isFreshPosition now maxAgeSec cab = let age = diffUTCTime now cab.pingAt in 0 <= age && age <= fromIntegral maxAgeSec
 
 stopEta :: UTCTime -> CQMMB.BusStopETA -> CQMMB.BusStopETA
 stopEta now e = e {CQMMB.arrivalTime = arrivalUtc e, CQMMB.etaSeconds = Just (max 0 (floor (diffUTCTime (arrivalUtc e) now)))}
