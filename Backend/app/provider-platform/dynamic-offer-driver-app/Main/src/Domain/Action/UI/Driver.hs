@@ -318,6 +318,7 @@ import SharedLogic.FarePolicy
 import qualified SharedLogic.Finance.PostpaidFeeInvoice as PostpaidFeeInvoice
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidAvailableBalanceByOwner, hasPrepaidCreditsValidAt)
 import qualified SharedLogic.Finance.Wallet as FWallet
+import SharedLogic.Finance.WalletAccount (isFleetWalletSubscriptionCity)
 import qualified SharedLogic.Finance.WalletFloor as WalletFloor
 import qualified SharedLogic.FleetDriverSettings as FleetDriverSettings
 import qualified SharedLogic.FleetEngine as FleetEngine
@@ -1150,25 +1151,35 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
                   mbFinanceFleetOwnerId
                   driverInfo.rideBillingModel
                   driverInfo.servicesEnabledForSubscription
+          fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+          mbPayingFleetOwnerId <- case mbFinanceFleetOwnerId of
+            Just fleetOwnerId | fleetPays -> do
+              fleetOwnerInfo <- QFOI.findByPrimaryKey (Id fleetOwnerId)
+              pure $ if maybe True (.isEligibleForSubscription) fleetOwnerInfo then Just (Id fleetOwnerId) else Nothing
+            _ -> pure Nothing
           if isPrepaidDriver
             then checkPrepaidGoOnlineEligibility personId transporterConfig ownerType ownerId (mbVehicle >>= (.category))
-            else do
-              DriverSpecificSubscriptionData {..} <- getDriverSpecificSubscriptionDataWithSubsConfig (personId, merchantId, merchantOpCityId) transporterConfig driverInfo mbVehicle Plan.YATRI_SUBSCRIPTION
-              let commonSubscriptionChecks = not isOnFreeTrial && not transporterConfig.allowDefaultPlanAllocation
-              (planBasedChecks, changeBasedChecks) <- do
-                if isSubscriptionEnabledAtCategoryLevel
-                  then do
-                    let planBasedChecks' = planMandatoryForCategory && isNothing autoPayStatus && commonSubscriptionChecks && isEnabledForCategory
-                    let isSubscriptionEnabledAtCategoryLevelUI = (mbDriverPlan >>= (.isCategoryLevelSubscriptionEnabled)) == Just True
-                    let changeBasedChecks' = (isSubscriptionVehicleCategoryChanged || isSubscriptionCityChanged) && commonSubscriptionChecks && isEnabledForCategory && isSubscriptionEnabledAtCategoryLevelUI
-                    pure (planBasedChecks', changeBasedChecks')
-                  else do
-                    let isEnableForVariant = maybe False (`elem` transporterConfig.variantsToEnableForSubscription) (mbVehicle <&> (.variant))
-                    let planBasedChecks' = transporterConfig.isPlanMandatory && isNothing autoPayStatus && commonSubscriptionChecks && isEnableForVariant
-                    pure (planBasedChecks', False)
-              let isVehicleVariantDisabledForSubscription = maybe False (`elem` fromMaybe [] vehicleVariantsDisabledForSubscription) (mbVehicle <&> (.variant))
-              when ((planBasedChecks || changeBasedChecks) && not isVehicleVariantDisabledForSubscription) $ throwError (NoPlanSelected personId.getId)
-              when (isSubscriptionVehicleCategoryChanged && not isOnFreeTrial && not isVehicleVariantDisabledForSubscription) $ throwError (NoPlanSelected personId.getId)
+            else case mbPayingFleetOwnerId of
+              Just fleetOwnerId -> do
+                mbFleetPlan <- QDriverPlan.findByDriverIdWithServiceName fleetOwnerId Plan.YATRI_SUBSCRIPTION
+                when (isNothing mbFleetPlan) $ throwError (FleetPlanNotSelected fleetOwnerId.getId)
+              Nothing -> do
+                DriverSpecificSubscriptionData {..} <- getDriverSpecificSubscriptionDataWithSubsConfig (personId, merchantId, merchantOpCityId) transporterConfig driverInfo mbVehicle Plan.YATRI_SUBSCRIPTION
+                let commonSubscriptionChecks = not isOnFreeTrial && not transporterConfig.allowDefaultPlanAllocation
+                (planBasedChecks, changeBasedChecks) <- do
+                  if isSubscriptionEnabledAtCategoryLevel
+                    then do
+                      let planBasedChecks' = planMandatoryForCategory && isNothing autoPayStatus && commonSubscriptionChecks && isEnabledForCategory
+                      let isSubscriptionEnabledAtCategoryLevelUI = (mbDriverPlan >>= (.isCategoryLevelSubscriptionEnabled)) == Just True
+                      let changeBasedChecks' = (isSubscriptionVehicleCategoryChanged || isSubscriptionCityChanged) && commonSubscriptionChecks && isEnabledForCategory && isSubscriptionEnabledAtCategoryLevelUI
+                      pure (planBasedChecks', changeBasedChecks')
+                    else do
+                      let isEnableForVariant = maybe False (`elem` transporterConfig.variantsToEnableForSubscription) (mbVehicle <&> (.variant))
+                      let planBasedChecks' = transporterConfig.isPlanMandatory && isNothing autoPayStatus && commonSubscriptionChecks && isEnableForVariant
+                      pure (planBasedChecks', False)
+                let isVehicleVariantDisabledForSubscription = maybe False (`elem` fromMaybe [] vehicleVariantsDisabledForSubscription) (mbVehicle <&> (.variant))
+                when ((planBasedChecks || changeBasedChecks) && not isVehicleVariantDisabledForSubscription) $ throwError (NoPlanSelected personId.getId)
+                when (isSubscriptionVehicleCategoryChanged && not isOnFreeTrial && not isVehicleVariantDisabledForSubscription) $ throwError (NoPlanSelected personId.getId)
           when merchant.onlinePayment $ do
             driverBankAccount <-
               case mbFinanceFleetOwnerId of
@@ -1179,7 +1190,7 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
           unless isPrepaidDriver $
             unless (driverInfo.subscribed || transporterConfig.openMarketUnBlocked) $ throwError DriverUnsubscribed
           unless isPrepaidDriver $
-            WalletFloor.checkWalletGoOnlineEligibility transporterConfig person (mbVehicle <&> (.variant))
+            WalletFloor.checkWalletGoOnlineEligibility transporterConfig person (mbVehicle <&> (.variant)) mbPayingFleetOwnerId
           unless (isJust mbVehicle) $
             throwError $ InvalidRequest "Cannot go online: no active vehicle linked"
           when isPrepaidEnabled $ do
@@ -4113,6 +4124,7 @@ clearDriverFeeWithCreate (personId, merchantId, opCityId) serviceName (fee', mbC
             cancellationPenaltyAmount = Nothing,
             addedToFeeId = Nothing,
             collectedAtVendorId = Nothing,
+            fleetOwnerId = Nothing,
             currency
           }
     mkClearDuesResp (orderResp, orderId) = ClearDuesRes {orderId = orderId, orderResp}

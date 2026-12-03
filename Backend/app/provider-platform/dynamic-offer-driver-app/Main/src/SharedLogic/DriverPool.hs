@@ -154,7 +154,8 @@ import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
 import SharedLogic.DriverPool.Types as Reexport
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
-import SharedLogic.Finance.WalletAccount (isMinBalanceEnforced)
+import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
+import SharedLogic.Finance.WalletAccount (isFleetWalletSubscriptionCity, isMinBalanceEnforced)
 import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.QuickRetry (withQuickRetry)
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
@@ -1160,7 +1161,9 @@ calculateDriverPool CalculateDriverPoolReq {..} = do
   let fetchPoolData = if enableLtsPoolData then DPDBuilder.getOrBuildDriverPoolDataBatch else DPDBuilder.buildDriverPoolDataFromDB
   -- R4: a still-unassigned scheduled ride within the open-to-all threshold drops eligibility (offered to everyone).
   let scheduledOpenToAll = isScheduled && maybe False (\pt -> isScheduledOpenToAll transporterConfig.scheduledRideOpenToAllThresholdMinutes pt now) scheduledPickupTime
-  minBalanceEnforced <- isMinBalanceEnforced transporterConfig
+  minBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
+  fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+  fleetMinBalanceEnforced <- (fleetPays &&) <$> isMinBalanceEnforced counterpartyFleetOwner transporterConfig
   approxDriverPool <-
     measuringDurationToLog INFO "calculateDriverPool" $
       QPG.getNearestDrivers
@@ -1172,12 +1175,16 @@ calculateDriverPool CalculateDriverPoolReq {..} = do
             fleetPrepaidSubscriptionThreshold = transporterConfig.subscriptionConfig.fleetPrepaidSubscriptionThreshold,
             vehicleCategoryScopedPrepaidEnabled = fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled,
             minWalletAmountForCashRides = transporterConfig.driverWalletConfig.minWalletAmountForCashRides,
+            fleetMinWalletAmountForCashRides = transporterConfig.driverWalletConfig.fleetMinWalletAmountForCashRides,
+            fleetMinWalletBalanceToGoOnline = transporterConfig.driverWalletConfig.fleetMinWalletBalanceToGoOnline,
             minWalletAmountForScheduledRides = transporterConfig.driverWalletConfig.minWalletAmountForScheduledRides,
             paymentInstrument,
             rideFare,
             taxConfig = transporterConfig.taxConfig,
             driverWalletConfig = transporterConfig.driverWalletConfig,
             walletMinBalanceEnforced = minBalanceEnforced,
+            fleetPaysSubscription = fleetPays,
+            fleetMinBalanceEnforced = fleetMinBalanceEnforced,
             excludeDriverIds = excludeDriverIds,
             prevAttemptedDriverIds = prevAttemptedDriverIds,
             applyParallelRequestFilter = poolStage == DriverSelection,
@@ -1255,7 +1262,9 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
   let fetchPoolData = if enableLtsPoolData then DPDBuilder.getOrBuildDriverPoolDataBatch else DPDBuilder.buildDriverPoolDataFromDB
   -- R4: a still-unassigned scheduled ride within the open-to-all threshold drops eligibility (offered to everyone).
   let scheduledOpenToAll = isScheduled && maybe False (\pt -> isScheduledOpenToAll transporterConfig.scheduledRideOpenToAllThresholdMinutes pt now) scheduledPickupTime
-  minBalanceEnforced <- isMinBalanceEnforced transporterConfig
+  minBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
+  fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+  fleetMinBalanceEnforced <- (fleetPays &&) <$> isMinBalanceEnforced counterpartyFleetOwner transporterConfig
   let ltsReq =
         QPG.NearestDriversReq
           { fromLocLatLong = coord,
@@ -1265,12 +1274,16 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
             fleetPrepaidSubscriptionThreshold = transporterConfig.subscriptionConfig.fleetPrepaidSubscriptionThreshold,
             vehicleCategoryScopedPrepaidEnabled = fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled,
             minWalletAmountForCashRides = transporterConfig.driverWalletConfig.minWalletAmountForCashRides,
+            fleetMinWalletAmountForCashRides = transporterConfig.driverWalletConfig.fleetMinWalletAmountForCashRides,
+            fleetMinWalletBalanceToGoOnline = transporterConfig.driverWalletConfig.fleetMinWalletBalanceToGoOnline,
             minWalletAmountForScheduledRides = transporterConfig.driverWalletConfig.minWalletAmountForScheduledRides,
             paymentInstrument,
             rideFare,
             taxConfig = transporterConfig.taxConfig,
             driverWalletConfig = transporterConfig.driverWalletConfig,
             walletMinBalanceEnforced = minBalanceEnforced,
+            fleetPaysSubscription = fleetPays,
+            fleetMinBalanceEnforced = fleetMinBalanceEnforced,
             excludeDriverIds = excludeDriverIds,
             prevAttemptedDriverIds = prevAttemptedDriverIds,
             applyParallelRequestFilter = True,

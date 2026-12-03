@@ -37,6 +37,7 @@ data DriverFee = DriverFee
     endTime :: Kernel.Prelude.UTCTime,
     feeType :: Domain.Types.DriverFee.FeeType,
     feeWithoutDiscount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    fleetOwnerId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
     govtCharges :: Kernel.Types.Common.HighPrecMoney,
     hasSibling :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     id :: Kernel.Types.Id.Id Domain.Types.DriverFee.DriverFee,
