@@ -10,7 +10,7 @@ importPackageOverrides:
 module: FrfsTripOperations
 apiPrefix: FrfsFleetOperator
 
-apis:
+apis: #
   - POST:
       endpoint: /currentOperation
       auditRequestBody: false

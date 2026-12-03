@@ -37,7 +37,7 @@ types:
     locationName: Maybe Text
     preferredServiceTierType: Maybe ServiceTierType
 
-apis:
+apis: #
   - POST:
       endpoint: /{customerId}/sos/create
       auth: ApiAuthV2

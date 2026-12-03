@@ -10,7 +10,7 @@ imports:
 
 module: ScheduledBooking
 
-apis:
+apis: #
   - GET: # ScheduledBookingListAPI
       endpoint: /list
       query:

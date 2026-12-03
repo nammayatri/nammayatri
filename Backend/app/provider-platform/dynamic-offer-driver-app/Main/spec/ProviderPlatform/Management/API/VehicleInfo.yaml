@@ -3,7 +3,7 @@ imports:
 
 module: VehicleInfo
 
-apis:
+apis: #
   - GET:
       endpoint: /{rcNo}/list
       params:

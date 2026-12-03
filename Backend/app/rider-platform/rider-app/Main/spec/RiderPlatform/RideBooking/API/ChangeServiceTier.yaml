@@ -13,7 +13,7 @@ importPackageOverrides:
 module: ChangeServiceTier
 apiPrefix: "rideBooking"
 
-apis:
+apis: #
   - GET:
       endpoint: /changeServiceTier/{bookingId}/{customerId}/quotes
       name: GetChangeServiceTierQuotes

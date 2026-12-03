@@ -34,7 +34,7 @@ default:
       - requestorId: Text
     actorInfo: requestorId
 
-apis:
+apis: #
   - GET: # ListPlan
       endpoint: /{driverId}/list
       name: GetSubscriptionListPlan

@@ -9,7 +9,7 @@ imports:
 
 module: CoinsConfig
 
-apis:
+apis: #
   - GET: # CoinsConfigListAPI
       endpoint: /list
       auth: ApiAuthV2

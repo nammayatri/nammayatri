@@ -34,7 +34,7 @@ types:
     serviceTierType: Maybe ServiceTierType
     routeTag: "Maybe !Text"
 
-apis:
+apis: #
   - GET:
       endpoint: /routes
       name: StopRouteDetailsGetRoutes

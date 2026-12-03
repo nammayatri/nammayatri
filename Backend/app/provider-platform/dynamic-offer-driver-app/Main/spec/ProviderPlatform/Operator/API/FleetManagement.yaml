@@ -12,7 +12,7 @@ imports:
 module: FleetManagement
 apiPrefix: operator
 
-apis:
+apis: #
   - GET: # ListFleetsAPI
       endpoint: /fleets
       auth: ApiAuthV2

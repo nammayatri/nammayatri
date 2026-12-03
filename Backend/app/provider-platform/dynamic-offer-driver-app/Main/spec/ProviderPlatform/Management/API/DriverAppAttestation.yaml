@@ -8,7 +8,7 @@ module: DriverAppAttestation
 
 types: {}
 
-apis:
+apis: #
   - GET:
       endpoint: /config
       auth: ApiAuthV2

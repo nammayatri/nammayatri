@@ -235,7 +235,7 @@ types:
     fares: [FRFSGtfsFareAPI]
     derive: "Show"
 
-apis:
+apis: #
   - GET: # Get list of all the FRFS routes
       endpoint: /frfs/routes
       auth: ApiAuthV2

@@ -19,7 +19,7 @@ types:
 
 
 
-apis:
+apis: #
   - POST:  # NotifyRideInfoAPI
       endpoint: /notifyRideInfo/{customerId}
       auth: ApiAuthV2

@@ -9,7 +9,7 @@ importPackageOverrides:
 
 module: Profile
 
-apis:
+apis: #
   - GET: # CustomerGetProfileAPI
       endpoint: /detail/{customerId}
       auth: ApiAuthV2

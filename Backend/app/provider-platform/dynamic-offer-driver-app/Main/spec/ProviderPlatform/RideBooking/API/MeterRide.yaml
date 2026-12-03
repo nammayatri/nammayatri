@@ -8,7 +8,7 @@ importPackageOverrides:
 
 module: MeterRide
 
-apis:
+apis: #
   - GET:
       endpoint: /price/
       auth: NoAuth

@@ -5,7 +5,7 @@ imports:
 
 module: PolicyDocument
 
-apis:
+apis: #
   - POST:
       endpoint: /create
       auth: ApiAuthV2

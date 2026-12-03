@@ -10,7 +10,7 @@ default:
     mandatoryQuery:
       - requestorId: Text
 
-apis:
+apis: #
   - POST:
       endpoint: /uploadLink
       auth: ApiAuthV2

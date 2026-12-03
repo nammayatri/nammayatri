@@ -3,7 +3,7 @@ imports:
 
 module: RadarTickets
 
-apis:
+apis: #
   - GET: # RadarTicketsListAPI
       endpoint: /list
       # Ticket visibility depends on the caller (own tickets vs support.radar.read_all),

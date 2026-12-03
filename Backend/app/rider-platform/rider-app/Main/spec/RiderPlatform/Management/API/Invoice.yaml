@@ -87,7 +87,7 @@ types:
     pdfBase64: Text
     invoiceNumber: Text
 
-apis:
+apis: #
   # GET /invoice
   - GET:
       endpoint: /invoice

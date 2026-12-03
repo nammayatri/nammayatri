@@ -20,7 +20,7 @@ imports:
 
 module: Onboarding
 
-apis:
+apis: #
   - GET:
       endpoint: /document/configs
       appServerHandler: custom

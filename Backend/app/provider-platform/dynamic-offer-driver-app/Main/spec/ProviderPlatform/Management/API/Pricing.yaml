@@ -14,7 +14,7 @@ module: Pricing
 # json-logic; one ACTIVE version per city x tier x time window, SHADOW evaluates
 # and only logs) and pricing observability (estimate-level "why this price" +
 # city health aggregates from the estimate stream).
-apis:
+apis: #
   - GET: # all surge configs of the city (every status, newest version first)
       endpoint: /surge/list
       auth: ApiAuthV2

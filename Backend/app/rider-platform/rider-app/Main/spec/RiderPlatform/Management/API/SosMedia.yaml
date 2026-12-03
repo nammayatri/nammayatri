@@ -8,7 +8,7 @@ module: SosMedia
 apiPrefix: sos-media
 helperApiPrefix: ""
 
-apis:
+apis: #
   - GET:
       endpoint: /sos/media/{personId}
       auth: ApiAuthV2

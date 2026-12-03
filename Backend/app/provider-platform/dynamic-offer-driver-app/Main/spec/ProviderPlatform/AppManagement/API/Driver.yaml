@@ -10,7 +10,7 @@ importPackageOverrides:
 
 module: Driver
 
-apis:
+apis: #
   - GET: # ListDriverRidesForFleetAPI
       endpoint: /fleet/listRides/{driverId}
       auth: ApiAuthV2

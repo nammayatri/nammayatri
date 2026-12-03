@@ -171,7 +171,7 @@ types:
     - errorMessage: Maybe Text
     - usedStoredLogic: Bool
 
-apis:
+apis: #
   - POST:
       endpoint: /campaign
       auth: ApiAuthV2

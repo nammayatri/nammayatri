@@ -49,7 +49,7 @@ types:
     - status: Text
     - message: Text
 
-apis:
+apis: #
   - GET:
       endpoint: /payout/order/{payoutOrderId}
       auth: ApiAuthV2

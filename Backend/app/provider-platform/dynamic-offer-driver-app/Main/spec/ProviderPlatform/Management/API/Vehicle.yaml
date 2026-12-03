@@ -7,7 +7,7 @@ imports:
 
 module: Vehicle
 
-apis:
+apis: #
   - GET: # VehicleListAPI
       endpoint: /list
       auth: ApiAuthV2

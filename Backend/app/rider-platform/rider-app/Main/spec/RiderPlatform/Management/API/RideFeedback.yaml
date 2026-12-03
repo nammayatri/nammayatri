@@ -7,7 +7,7 @@ module: RideFeedback
 
 types: {}
 
-apis:
+apis: #
   # POST /rideFeedback/booking/{bookingId}/response/{responseId}/retryActions
   # bookingId and responseId are the driver platform's ids, as shown in the dashboard's inspector.
   - POST:

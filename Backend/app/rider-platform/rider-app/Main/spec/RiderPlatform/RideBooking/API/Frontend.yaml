@@ -10,7 +10,7 @@ importPackageOverrides:
 
 module: Frontend
 
-apis:
+apis: #
   - GET: # PersonFlowStatusAPI
       endpoint: /flowStatus/{customerId}
       auth: ApiAuthV2

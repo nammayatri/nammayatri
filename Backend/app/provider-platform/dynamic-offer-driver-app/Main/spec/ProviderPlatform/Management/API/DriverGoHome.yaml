@@ -6,7 +6,7 @@ imports:
 module: DriverGoHome
 apiPrefix: driver
 
-apis:
+apis: #
   - GET: # GetDriverHomeLocationAPI
       endpoint: /{driverId}/getHomeLocation
       auth: ApiAuthV2

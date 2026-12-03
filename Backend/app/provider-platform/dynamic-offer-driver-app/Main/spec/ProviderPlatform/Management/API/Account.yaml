@@ -6,7 +6,7 @@ imports:
 
 module: Account
 
-apis:
+apis: #
   - GET:
       endpoint: /fetchUnverifiedAccounts
       appServerHandler: custom

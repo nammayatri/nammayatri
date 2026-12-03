@@ -6,7 +6,7 @@ imports:
 module: DriverCoins # module: Driver.Coins TODO Driver.Coins.yaml should generate Driver.Coins.hs
 apiPrefix: coins
 
-apis:
+apis: #
 - POST:
     # BulkUploadCoinsAPI
     endpoint: bulkUploadCoins

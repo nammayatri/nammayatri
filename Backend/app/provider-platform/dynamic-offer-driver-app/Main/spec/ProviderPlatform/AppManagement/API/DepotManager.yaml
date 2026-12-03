@@ -7,7 +7,7 @@ importPackageOverrides:
 module: DepotManager
 apiPrefix: depotManager
 
-apis:
+apis: #
   - POST:
       endpoint: /upsertOne
       name: PostDepotManagerUpsertOne

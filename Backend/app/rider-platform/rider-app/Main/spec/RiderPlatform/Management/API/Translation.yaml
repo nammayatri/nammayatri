@@ -5,7 +5,7 @@ module: Translation
 
 # Code-owned text keys (Domain.Field.Value) and their per-language rows, read and written in
 # each domain's own table for the selected city. See Domain.Types.TranslationKeys.
-apis:
+apis: #
   - GET:
       endpoint: /domains
       auth: ApiAuthV2

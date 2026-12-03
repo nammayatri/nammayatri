@@ -16,7 +16,7 @@ importPackageOverrides:
 
 module: MultiModal
 
-apis:
+apis: #
   - GET:
       endpoint: /list/
       auth: ApiAuthV2

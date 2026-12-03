@@ -30,7 +30,7 @@ types:
     seatLayoutId: Id SeatLayout
     seatSelectionType: Maybe SeatSelectionType
 
-apis:
+apis: #
   - GET:
       endpoint: /list
       name: ListVehicleSeatLayoutMapping

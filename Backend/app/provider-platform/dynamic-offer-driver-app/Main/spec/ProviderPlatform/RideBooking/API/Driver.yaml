@@ -27,7 +27,7 @@ imports:
   Meters: Kernel.Types.Common
 module: Driver
 
-apis:
+apis: #
   - GET: # DriverOutstandingBalanceAPI
       endpoint: /paymentDue
       auth: ApiAuthV2

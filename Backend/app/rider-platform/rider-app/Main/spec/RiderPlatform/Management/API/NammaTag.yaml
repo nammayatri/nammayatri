@@ -78,7 +78,7 @@ types:
     - failed: Int
     - failedItems: [BulkUpdateCustomerTagFailedItem]
 
-apis:
+apis: #
   - POST:
       endpoint: /tag/create
       auth: ApiAuthV2

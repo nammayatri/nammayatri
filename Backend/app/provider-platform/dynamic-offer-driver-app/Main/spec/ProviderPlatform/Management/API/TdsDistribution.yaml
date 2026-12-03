@@ -15,7 +15,7 @@ imports:
 
 module: TdsDistribution
 
-apis:
+apis: #
   - POST: # CreateTdsBatchAPI
       endpoint: /batch
       auth: ApiAuthV2

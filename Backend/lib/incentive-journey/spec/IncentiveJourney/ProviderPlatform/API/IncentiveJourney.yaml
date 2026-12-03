@@ -14,7 +14,7 @@ imports:
 
 module: IncentiveJourney
 
-apis:
+apis: #
   - GET:
       endpoint: /list
       auth: ApiAuthV2

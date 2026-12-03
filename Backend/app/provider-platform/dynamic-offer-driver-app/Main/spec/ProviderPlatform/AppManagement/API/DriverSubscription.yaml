@@ -14,7 +14,7 @@ module: DriverSubscription
 apiPrefix: driver
 helperApiPrefix: plan
 
-apis:
+apis: #
   - POST: # SendMessageToDriverViaDashboardAPI
       endpoint: /{driverId}/sendSms
       auth: ApiAuthV2

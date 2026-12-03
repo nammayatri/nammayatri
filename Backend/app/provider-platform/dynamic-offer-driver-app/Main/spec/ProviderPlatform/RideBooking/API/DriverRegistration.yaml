@@ -8,7 +8,7 @@ module: DriverRegistration
 apiPrefix: driver
 helperApiPrefix: ""
 
-apis:
+apis: #
   - POST: # AuthAPI
       endpoint: /auth
       auditRequestBody: false

@@ -8,7 +8,7 @@ imports:
 
 module: Person
 
-apis:
+apis: #
   # Merchant-scoped dashboard-person search. Served directly by the app server
   # under /direct-dashboard/{merchantId}/{city}/..., so the merchant short-id and
   # operating city come from the path; the handler resolves the requested merchant

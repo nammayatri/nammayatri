@@ -5,7 +5,7 @@ imports:
 
 module: GeohashArea
 
-apis:
+apis: #
   - GET: # GetGeohashAreaList
       endpoint: /list
       auth: ApiAuthV2

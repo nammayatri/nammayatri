@@ -10,7 +10,7 @@ importPackageOverrides:
 
 module: Quote
 
-apis:
+apis: #
   - GET: # CustomerGetQuoteAPI
       endpoint: /{searchId}/{customerId}/result
       auth: ApiAuthV2

@@ -24,7 +24,7 @@ types:
     - onlineCollection: [CollectionListElem]
     - offlineCollection: [CollectionListElem]
 
-apis:
+apis: #
   - GET:
       endpoint: /collectionHistory
       query:

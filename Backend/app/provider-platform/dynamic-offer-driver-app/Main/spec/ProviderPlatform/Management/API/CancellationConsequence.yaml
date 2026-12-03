@@ -12,7 +12,7 @@ module: CancellationConsequence
 # names, e.g. "CustomerAtFault", "CancellationByDriver"); the BPP handler parses and
 # validates them, checks fault-rule names against the registry, and rejects duplicate
 # active rows with an identical dimension tuple.
-apis:
+apis: #
   - GET: # list matrix rows for the city
       endpoint: /list
       auth: ApiAuthV2

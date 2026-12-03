@@ -3,7 +3,7 @@ imports:
 
 module: PlanManagement
 
-apis:
+apis: #
   - POST: # CreatePlan
       endpoint: /create
       name: PostPlanManagementCreate

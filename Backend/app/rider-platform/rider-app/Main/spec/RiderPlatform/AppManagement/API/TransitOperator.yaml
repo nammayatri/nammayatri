@@ -52,7 +52,7 @@ importPackageOverrides:
 module: TransitOperator
 apiPrefix: transitOperator
 
-apis:
+apis: #
   - GET:
       endpoint: /row
       name: TransitOperatorGetRow

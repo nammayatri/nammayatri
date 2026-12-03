@@ -12,7 +12,7 @@ imports:
 module: RegistrationV2
 apiPrefix: fleet
 
-apis:
+apis: #
   - POST:
       endpoint: /v2/login/otp
       appServerHandler: custom

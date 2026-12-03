@@ -11,7 +11,7 @@ imports:
 
 module: SubscriptionTransaction
 types: {}
-apis:
+apis: #
   - GET:
       endpoint: /subscription/transactions
       appServerHandler: custom

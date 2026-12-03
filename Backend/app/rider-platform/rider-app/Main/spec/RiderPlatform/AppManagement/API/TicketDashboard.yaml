@@ -33,7 +33,7 @@ importPackageOverrides:
 module: TicketDashboard
 apiPrefix: ""
 
-apis:
+apis: #
   - POST:
       endpoint: /ticketdashboard/ticketplace/{ticketPlaceId}/uploadAsset
       name: TicketDashboardUploadAsset

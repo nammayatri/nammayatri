@@ -6,7 +6,7 @@ imports:
 
 module: Volunteer
 
-apis:
+apis: #
   - GET: # BookingInfoAPI
       endpoint: /{bookingOtp}/booking
       auth: ApiAuthV2

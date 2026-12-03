@@ -30,7 +30,7 @@ default:
       - requestorId: Text
       - requestorRole: RequestorRole
 
-apis:
+apis: #
   - GET: # OnboardingInfoAPI
       endpoint:  /onboarding/{onboardingType}/info
       name: MerchantOnboardingInfo

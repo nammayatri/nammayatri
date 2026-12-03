@@ -258,7 +258,7 @@ types:
     actorId: Maybe Text
     createdAt: UTCTime
 
-apis:
+apis: #
   - GET:
       endpoint: /customer/{customerId}/availablePasses
       auth: ApiAuthV2

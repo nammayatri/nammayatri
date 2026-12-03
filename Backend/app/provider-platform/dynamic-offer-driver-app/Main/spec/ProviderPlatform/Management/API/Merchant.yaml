@@ -67,7 +67,7 @@ imports:
 
 module: Merchant
 
-apis:
+apis: #
   - POST: # MerchantUpdateAPI
       endpoint: /update
       auth: ApiAuthV2

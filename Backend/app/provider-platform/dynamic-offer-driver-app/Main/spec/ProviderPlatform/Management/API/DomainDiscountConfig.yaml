@@ -3,7 +3,7 @@ imports:
 
 module: DomainDiscountConfig
 
-apis:
+apis: #
   - POST:
       endpoint: /create
       auth: ApiAuthV2

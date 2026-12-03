@@ -57,7 +57,7 @@ importPackageOverrides:
 
 module: Driver
 
-apis:
+apis: #
   - GET: # DriverDocumentsInfoAPI
       endpoint: /documents/info
       auth: ApiAuthV2

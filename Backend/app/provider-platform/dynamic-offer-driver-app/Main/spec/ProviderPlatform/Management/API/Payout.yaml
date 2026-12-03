@@ -37,7 +37,7 @@ default:
       - requestorId: Text
     actorInfo: requestorId
 
-apis:
+apis: #
   - GET:
       endpoint: /payout/history
       auth: ApiAuthV2

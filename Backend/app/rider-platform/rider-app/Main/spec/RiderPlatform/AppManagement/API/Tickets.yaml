@@ -42,7 +42,7 @@ importPackageOverrides:
 module: Tickets
 apiPrefix: ""
 
-apis:
+apis: #
   - POST: # VerifyBookingDetailsAPI
       endpoint: /tickets/{personServiceId}/{ticketBookingShortId}/verify
       name: PostTicketsVerify

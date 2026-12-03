@@ -39,7 +39,7 @@ importPackageOverrides:
 
 module: FinanceManagement
 
-apis:
+apis: #
   # ----- Subscription Purchase -----
   - GET: # SubscriptionPurchaseListAPI
       endpoint: /subscriptionPurchase/list

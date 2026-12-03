@@ -12,7 +12,7 @@ importPackageOverrides:
 
 module: Maps
 
-apis:
+apis: #
   - POST: # RideAutoCompleteAPI
       endpoint: /autoComplete/{driverId}
       auditRequestBody: false

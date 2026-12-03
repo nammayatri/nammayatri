@@ -2,7 +2,7 @@ imports:
 
 module: DriverReferral
 
-apis:
+apis: #
   - POST: # ReferralProgramPasswordUpdateAPI
       endpoint: /referralOpsPassword
       auth: ApiAuthV2

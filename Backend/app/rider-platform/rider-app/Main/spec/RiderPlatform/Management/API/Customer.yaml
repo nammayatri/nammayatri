@@ -11,7 +11,7 @@ imports:
 
 module: Customer
 
-apis:
+apis: #
   - GET:
       endpoint: /list
       auth: ApiAuthV2

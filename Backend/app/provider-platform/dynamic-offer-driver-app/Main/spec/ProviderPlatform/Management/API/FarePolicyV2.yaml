@@ -29,7 +29,7 @@ module: FarePolicyV2
 # JSON, writes are full replacements validated BEFORE any DB write, and
 # dryRun returns the validation issues + field diff without writing.
 # The legacy /config/farePolicy/* endpoints stay untouched until adoption.
-apis:
+apis: #
   - GET: # combo list: fare products with a fare summary per row
       endpoint: /list
       auth: ApiAuthV2

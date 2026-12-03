@@ -8,7 +8,7 @@ imports:
   UTCTime: Kernel.Prelude
   Integer: EulerHS.Prelude
 module: Sos
-apis:
+apis: #
   - GET:
       endpoint: /{sosId}/tracking
       name: GetSosTracking

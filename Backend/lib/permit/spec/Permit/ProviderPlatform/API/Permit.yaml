@@ -18,7 +18,7 @@ types: {}
 
 # Generic permit APIs. A capability applies to an endpoint, not to a permit type:
 # decide per-type access before a second PermitType is added.
-apis:
+apis: #
   - GET:
       endpoint: /application/list
       auth: ApiAuthV2

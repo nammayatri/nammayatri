@@ -9,7 +9,7 @@ imports:
 
 module: Overlay
 
-apis:
+apis: #
   - POST: # CreateOverlayAPI
       endpoint: /createOverlay
       name: postOverlayCreate

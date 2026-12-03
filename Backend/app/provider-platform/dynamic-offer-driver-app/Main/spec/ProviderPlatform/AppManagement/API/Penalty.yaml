@@ -5,7 +5,7 @@ module: Penalty
 
 types: {}
 
-apis:
+apis: #
   - POST:
       endpoint: /trigger/job/cancellationPenalty/serviceName/{serviceName}
       auth: ApiAuthV2

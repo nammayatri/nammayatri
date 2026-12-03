@@ -79,7 +79,7 @@ imports:
 
 module: Issue
 
-apis:
+apis: #
   - GET: # IssueCategoryListAPI
       endpoint: /category
       name: GetIssueCategoryList

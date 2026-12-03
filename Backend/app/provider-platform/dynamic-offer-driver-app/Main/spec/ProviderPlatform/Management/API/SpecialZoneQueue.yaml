@@ -3,7 +3,7 @@ imports:
 
 module: SpecialZoneQueue
 
-apis:
+apis: #
   - POST:
       endpoint: /triggerNotify
       auth: ApiAuthV2

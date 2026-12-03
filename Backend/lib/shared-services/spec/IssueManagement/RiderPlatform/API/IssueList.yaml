@@ -7,7 +7,7 @@ imports:
 module: IssueList
 apiPrefix: issue
 
-apis:
+apis: #
   - GET: # IssueListAPI
       endpoint: /list
       name: GetIssueListV1

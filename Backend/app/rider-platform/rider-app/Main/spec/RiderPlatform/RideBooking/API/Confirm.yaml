@@ -13,7 +13,7 @@ importPackageOverrides:
 
 module: Confirm
 
-apis:
+apis: #
   - POST:  # CustomerConfirmAPI
       endpoint: /rideSearch/{customerId}/quotes/{quoteId}/confirm
       name: PostConfirmRideSearchQuotes

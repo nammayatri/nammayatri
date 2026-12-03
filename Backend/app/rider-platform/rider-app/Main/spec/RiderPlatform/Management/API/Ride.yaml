@@ -33,7 +33,7 @@ importPackageOverrides:
 
 module: Ride
 
-apis:
+apis: #
   - GET:
       endpoint: /list
       auth: ApiAuthV2

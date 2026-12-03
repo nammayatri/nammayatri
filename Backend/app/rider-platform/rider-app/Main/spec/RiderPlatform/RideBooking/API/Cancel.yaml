@@ -11,7 +11,7 @@ importPackageOverrides:
 module: Cancel
 apiPrefix: "rideBooking"
 
-apis:
+apis: #
   - POST:  # CancelBookingAPI
       endpoint: /cancel/{rideBookingId}/{customerId}
       auditRequestBody: false

@@ -15,7 +15,7 @@ module: PricingAdjustment
 # hard-capped to +-50%; at most one non-terminal adjustment may intersect a
 # (tiers x areas) slice. Separate module from Pricing because the status enums
 # share constructor names (DRAFT/ACTIVE).
-apis:
+apis: #
   - GET: # all adjustments of the city, newest first; elapsed ACTIVE windows read as EXPIRED
       endpoint: /list
       auth: ApiAuthV2

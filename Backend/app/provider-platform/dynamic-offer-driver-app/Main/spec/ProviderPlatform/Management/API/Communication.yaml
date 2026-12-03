@@ -6,7 +6,7 @@ imports:
 
 module: Communication
 
-apis:
+apis: #
   - POST:
       endpoint: /create
       mandatoryQuery:

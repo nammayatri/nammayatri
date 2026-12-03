@@ -44,7 +44,7 @@ module: FRFSTicketService
 
 types: {}
 
-apis:
+apis: #
   - GET:
       endpoint: /customer/{customerId}/frfs/config
       auth: ApiAuthV2

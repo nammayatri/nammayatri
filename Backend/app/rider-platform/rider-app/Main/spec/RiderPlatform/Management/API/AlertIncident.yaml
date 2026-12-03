@@ -31,7 +31,7 @@ types:
   IncidentStatus:
     enum: "FIRING,RESOLVED"
 
-apis:
+apis: #
   - GET: # GetAlertIncidents
       endpoint: /alerts/incidents
       auth: ApiAuthV2

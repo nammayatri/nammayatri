@@ -11,7 +11,7 @@ default:
     mandatoryQuery:
       - requestorId: Text
 
-apis:
+apis: #
   - GET:
       endpoint: /getDocument/{knowledgeCenterId}
       auth: ApiAuthV2

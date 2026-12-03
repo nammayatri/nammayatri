@@ -14,7 +14,7 @@ importPackageOverrides:
 
 module: Booking
 
-apis:
+apis: #
   - POST:  # CustomerBookingStatusAPI
       endpoint:  /ridebooking/{rideBookingId}/{customerId}
       name: PostBookingStatus

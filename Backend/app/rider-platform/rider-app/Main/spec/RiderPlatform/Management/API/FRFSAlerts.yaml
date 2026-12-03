@@ -25,7 +25,7 @@ types:
     lastRecoveryTime: Maybe UTCTime
     isCurrentlyUp: Int
 
-apis:
+apis: #
   - GET: # GetFRFSLiveMetrics
       endpoint: /frfs/liveMetrics
       auth: ApiAuthV2

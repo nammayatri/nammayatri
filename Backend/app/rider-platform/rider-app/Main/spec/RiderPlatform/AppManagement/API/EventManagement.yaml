@@ -43,7 +43,7 @@ importPackageOverrides:
 module: EventManagement
 apiPrefix: ""
 
-apis:
+apis: #
   - GET:
       endpoint: /ticketdashboard/ticketplace/{ticketPlaceId}/def
       auth: ApiAuthV2

@@ -9,7 +9,7 @@ module: Media
 apiPrefix: media
 helperApiPrefix: ""
 
-apis:
+apis: #
   - GET:
       endpoint: /file
       auth: ApiAuthV2

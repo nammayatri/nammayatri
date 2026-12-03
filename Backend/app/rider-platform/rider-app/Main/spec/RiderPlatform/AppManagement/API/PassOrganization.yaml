@@ -85,7 +85,7 @@ types:
     passOrganizations: "[DepotAssign]"
     derive: "'HideSecrets"
 
-apis:
+apis: #
   - GET:
       endpoint: /getPassOrganization/{personId}
       auth: ApiAuthV2

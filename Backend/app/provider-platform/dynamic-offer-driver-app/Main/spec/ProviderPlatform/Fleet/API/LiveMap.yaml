@@ -5,7 +5,7 @@ imports:
 
 module: LiveMap
 
-apis:
+apis: #
   - GET:
       endpoint: /drivers/{radius}
       appServerHandler: custom

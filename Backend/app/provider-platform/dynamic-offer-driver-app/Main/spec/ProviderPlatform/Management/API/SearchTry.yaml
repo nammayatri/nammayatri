@@ -3,7 +3,7 @@ imports:
 
 module: SearchTry
 
-apis:
+apis: #
   - POST:
       endpoint: /recentSearchTries
       auth: ApiAuthV2

@@ -5,7 +5,7 @@ imports:
 
 module: Ride
 
-apis:
+apis: #
   - POST: # RideStartAPI
       endpoint: /{rideId}/start
       auth: ApiAuthV2

@@ -84,7 +84,7 @@ imports:
 module: Issue
 apiPrefix: issueV2
 
-apis:
+apis: #
   - GET: # IssueCategoryListAPI
       endpoint: /category
       name: GetIssueCategoryList

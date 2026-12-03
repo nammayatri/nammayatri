@@ -8,7 +8,7 @@ module: AppAttestation
 
 types: {}
 
-apis:
+apis: #
   - GET:
       endpoint: /config
       auth: ApiAuthV2

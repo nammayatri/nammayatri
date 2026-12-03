@@ -44,7 +44,7 @@ types:
 # SearchRequest is different from SearchRequestForDriver
 # mbLimit mbOffset mbOnlyActive mbRideStatus mbDay
 
-apis:
+apis: #
   - POST:
       endpoint: /searchrequests/
       auth: ApiAuthV2

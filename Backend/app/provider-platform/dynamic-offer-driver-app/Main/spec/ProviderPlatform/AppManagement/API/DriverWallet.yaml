@@ -20,7 +20,7 @@ importPackageOverrides:
 
 module: DriverWallet
 
-apis:
+apis: #
   - GET:
       endpoint: /wallet/{driverId}/balance
       auth: ApiAuthV2

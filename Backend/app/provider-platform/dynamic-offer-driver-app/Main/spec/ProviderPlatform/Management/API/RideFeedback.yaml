@@ -65,7 +65,7 @@ types:
     uiLayouts: "[Text]"
     supportedOperators: "[Text]"
 
-apis:
+apis: #
   # GET /rideFeedback/inspect/{rideOrBookingId}/preview
   - GET:
       endpoint: /inspect/{rideOrBookingId}/preview

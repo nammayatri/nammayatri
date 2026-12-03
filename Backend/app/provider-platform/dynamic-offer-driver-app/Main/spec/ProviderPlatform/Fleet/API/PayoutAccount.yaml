@@ -8,7 +8,7 @@ imports:
 module: PayoutAccount
 apiPrefix: fleet
 
-apis:
+apis: #
   - POST:
       name: postPayoutAccount
       endpoint: /payout/account

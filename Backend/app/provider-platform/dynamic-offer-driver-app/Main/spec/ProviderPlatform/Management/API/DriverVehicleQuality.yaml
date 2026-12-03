@@ -6,7 +6,7 @@ imports:
 
 module: DriverVehicleQuality
 
-apis:
+apis: #
   - GET: # DriverVehicleQualityListAPI
       endpoint: /list
       auth: ApiAuthV2

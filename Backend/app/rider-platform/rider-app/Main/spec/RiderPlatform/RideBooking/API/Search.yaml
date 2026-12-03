@@ -9,7 +9,7 @@ importPackageOverrides:
 
 module: Search
 
-apis:
+apis: #
   - POST:  # CustomerRideSearchAPI
       endpoint: /{customerId}/rideSearch
       auditRequestBody: false

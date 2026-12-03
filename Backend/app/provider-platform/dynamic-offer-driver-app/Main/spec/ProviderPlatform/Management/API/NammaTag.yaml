@@ -69,7 +69,7 @@ module: NammaTag
 
 types: {}
 
-apis:
+apis: #
   - POST:
       endpoint: /tag/create
       auth: ApiAuthV2

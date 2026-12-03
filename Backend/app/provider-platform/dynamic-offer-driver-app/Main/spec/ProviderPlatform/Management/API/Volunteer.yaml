@@ -1,6 +1,6 @@
 module: Volunteer
 
-apis:
+apis: #
   - POST: # CreateVolunteerAPI
       endpoint: /create
       auth: ApiAuthV2

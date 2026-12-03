@@ -42,7 +42,7 @@ imports:
   DisabledReasonFlag: Dashboard.Common.Driver
 module: Driver
 
-apis:
+apis: #
   - GET:
       endpoint: /fleet/access/list
       auth: ApiAuthV2

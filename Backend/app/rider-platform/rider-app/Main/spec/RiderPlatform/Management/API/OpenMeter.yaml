@@ -68,7 +68,7 @@ types:
     createdAt: UTCTime
     updatedAt: UTCTime
 
-apis:
+apis: #
   # GET /openMeter/ride/list
   # The city's rides, newest first. customerId narrows it to one rider; from and to bound createdAt.
   - GET:

@@ -10,7 +10,7 @@ imports:
 
 module: Offer
 
-apis:
+apis: #
   - POST:
       endpoint: /create
       auth: ApiAuthV2

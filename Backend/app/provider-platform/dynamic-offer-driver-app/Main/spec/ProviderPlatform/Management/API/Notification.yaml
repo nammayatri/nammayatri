@@ -4,7 +4,7 @@ imports:
 
 module: Notification
 
-apis:
+apis: #
   - GET:
       endpoint: /notification/list
       appServerHandler: custom

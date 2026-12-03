@@ -5,7 +5,7 @@ imports:
 
 module: FeedbackForm
 
-apis:
+apis: #
   - GET: # GetFeedbackFormListAPI
       endpoint: /list
       auth: ApiAuthV2

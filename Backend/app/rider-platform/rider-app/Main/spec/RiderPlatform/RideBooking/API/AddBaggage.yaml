@@ -9,7 +9,7 @@ importPackageOverrides:
 module: AddBaggage
 apiPrefix: "rideBooking"
 
-apis:
+apis: #
   - POST:
       endpoint: /addBaggage/{bookingId}/{customerId}/confirm
       auditRequestBody: false

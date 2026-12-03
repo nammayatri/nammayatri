@@ -1,6 +1,6 @@
 module: VehicleDetails
 
-apis:
+apis: #
   - GET: # VehicleModelsAPI
       endpoint: /vehicleModels
       auth: ApiAuthV2

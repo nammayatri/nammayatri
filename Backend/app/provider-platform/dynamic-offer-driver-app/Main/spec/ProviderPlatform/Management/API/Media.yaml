@@ -8,7 +8,7 @@ module: Media
 apiPrefix: media
 helperApiPrefix: ""
 
-apis:
+apis: #
   - GET: # GetImageAPI
       endpoint: /media/image/{imageId}
       auth: ApiAuthV2

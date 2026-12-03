@@ -24,7 +24,7 @@ imports:
 
 module: Ride
 
-apis:
+apis: #
   - GET: # RideListAPI
       endpoint: /agent/list
       query:

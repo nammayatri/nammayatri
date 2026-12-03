@@ -42,7 +42,7 @@ types:
     columns: Int
     seats: "[Seat]"
 
-apis:
+apis: #
   - POST:
       endpoint: /upsert
       name: UpsertSeatLayout
