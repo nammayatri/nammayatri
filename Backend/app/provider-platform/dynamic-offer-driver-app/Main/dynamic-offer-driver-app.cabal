@@ -2696,6 +2696,7 @@ test-suite driver-app-test
   main-is: Main.hs
   other-modules:
       ClientFeaturesTests
+      MgMetricsTimeWindowTests
       NavigationGuidePointsTests
       NavigationTilesTests
       RideEditChargeTests
