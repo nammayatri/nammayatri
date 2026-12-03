@@ -5,11 +5,13 @@ module SharedLogic.SocialLogin
     toDomainProvider,
     toApiProvider,
     trustedEmail,
+    trustedEmailOf,
     hasTrustedEmail,
     normalizeEmail,
     isWellFormedEmail,
     findAccountByTrustedEmail,
     findIdentity,
+    findIdentityBySubject,
     recordLogin,
     storePendingLink,
     storePendingEmailLink,
@@ -24,6 +26,7 @@ module SharedLogic.SocialLogin
 where
 
 import qualified API.Types.UI.SocialLogin as SL
+import AppAttestation.Challenge (inIssuingCloud)
 import qualified Data.Text as T
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
@@ -106,9 +109,12 @@ exchangeAppleCode cfg clientId subject authorizationCode =
 
 trustedEmail :: VerifiedSocialLogin -> Maybe Text
 trustedEmail verifiedLogin =
-  if verifiedLogin.socialIdentity.emailVerified && not verifiedLogin.socialIdentity.isPrivateEmail
-    then verifiedLogin.socialIdentity.email
-    else Nothing
+  trustedEmailOf verifiedLogin.socialIdentity.email verifiedLogin.socialIdentity.emailVerified verifiedLogin.socialIdentity.isPrivateEmail
+
+-- | The email a provider vouches for: verified, and not an Apple private relay.
+trustedEmailOf :: Maybe Text -> Bool -> Bool -> Maybe Text
+trustedEmailOf mbEmail isVerified isPrivateRelay =
+  if isVerified && not isPrivateRelay then mbEmail else Nothing
 
 hasTrustedEmail :: DP.Person -> Bool
 hasTrustedEmail person = person.emailVerified == Just True || (person.identifierType == DP.EMAIL && isNothing person.emailVerified)
@@ -174,7 +180,10 @@ findAccountByTrustedEmail merchantId role mbEmail =
       pure $ mbPerson >>= \person -> if hasTrustedEmail person then Just person else Nothing
 
 findIdentity :: SocialLoginFlowM m r => Id DM.Merchant -> VerifiedSocialLogin -> m (Maybe DPSI.PersonSocialIdentity)
-findIdentity merchantId verifiedLogin = QPSI.findByMerchantIdAndProviderAndSubject verifiedLogin.socialIdentity.subject verifiedLogin.provider merchantId
+findIdentity merchantId verifiedLogin = findIdentityBySubject merchantId verifiedLogin.provider verifiedLogin.socialIdentity.subject
+
+findIdentityBySubject :: SocialLoginFlowM m r => Id DM.Merchant -> DPSI.SocialLoginProvider -> Text -> m (Maybe DPSI.PersonSocialIdentity)
+findIdentityBySubject merchantId socialProvider socialSubject = QPSI.findByMerchantIdAndProviderAndSubject socialSubject socialProvider merchantId
 
 recordLogin :: SocialLoginFlowM m r => DPSI.PersonSocialIdentity -> VerifiedSocialLogin -> m ()
 recordLogin socialIdentity verifiedLogin = do
@@ -203,13 +212,14 @@ storePendingEmailLink merchantId email = storePending PendingLink {merchantId, v
 
 linkPendingIdentity :: SocialLoginFlowM m r => DP.Person -> Text -> m ()
 linkPendingIdentity person linkToken = do
-  pending :: PendingLink <- Redis.safeGet (pendingLinkKey linkToken) >>= fromMaybeM SocialLinkTokenInvalid
+  -- The token is in the issuing cloud's Redis, which may be another cloud.
+  pending :: PendingLink <- inIssuingCloud linkToken (Redis.safeGet (pendingLinkKey linkToken)) >>= fromMaybeM SocialLinkTokenInvalid
   unless (pending.merchantId == person.merchantId) $ throwError SocialLinkTokenInvalid
   whenJust pending.verifiedLogin $ validateLinkEmail mobileNumberLinkedToOtherEmail person
   whenJust pending.verifiedEmail $ validateLinkOtpEmail person
-  claimed <- Redis.setNxExpire (pendingLinkKey linkToken <> ":Claimed") 900 True
+  claimed <- inIssuingCloud linkToken $ Redis.setNxExpire (pendingLinkKey linkToken <> ":Claimed") 900 True
   unless claimed $ throwError SocialLinkTokenInvalid
-  Redis.del (pendingLinkKey linkToken)
+  inIssuingCloud linkToken $ Redis.del (pendingLinkKey linkToken)
   whenJust pending.verifiedLogin $ \verifiedLogin -> void $ linkIdentity person verifiedLogin
   whenJust pending.verifiedEmail $ \email -> when (acceptsNewEmail person) $ attachVerifiedEmail person email DP.OTP
 

@@ -1,20 +1,32 @@
 module Main (main) where
 
+import Control.Monad (replicateM)
 import Data.ByteString (ByteString)
-import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import qualified Data.ByteString.Lazy as LBS
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
+import Data.Time.Clock.POSIX (getPOSIXTime)
+import qualified EulerHS.Runtime as R
 import Kernel.Prelude
-import Network.HTTP.Types (Status, status200, status429)
-import Network.Wai (Application, Request, defaultRequest, pathInfo, requestHeaders, requestMethod, responseHeaders, responseLBS, responseStatus)
+import Kernel.Types.Logging (defaultLoggerConfig)
+import Kernel.Types.Version (CloudType (..))
+import Kernel.Utils.IOLogging (LoggerEnv, prepareLoggerEnv)
+import qualified Network.HTTP.Client as Http
+import Network.HTTP.Types (RequestHeaders, Status, status200, status429, status502)
+import Network.Wai (Application, Request, defaultRequest, pathInfo, rawPathInfo, requestHeaders, requestMethod, responseHeaders, responseLBS, responseStatus, setRequestBodyChunks, strictRequestBody)
+import Network.Wai.Handler.Warp (testWithApplication)
 import Network.Wai.Internal (ResponseReceived (..))
 import Test.Hspec
+import Utils.Common.CrossCloudProxy (AuthRoute (..), AuthRouting (..), ForwardSecrets (..), ForwardSigning (..), LoginKind (..), LoginRoutingConfig (..), UnverifiedIdToken (..), appSecretCodeOf, authRouteOf, cloudBaseUrlsFrom, cloudOfAuthId, crossCloudProxyMiddleware, firstCompleteOwner, forwardedClientIpMiddleware, parseLoginRoutingConfig, readUnverifiedIdToken, routesLoginForCity, signForward, throttledLogger, verifyForward, xffWithClientIp)
 import Utils.Common.RateLimit
 
 main :: IO ()
 main = hspec $ do
   pureSpec
   middlewareSpec
+  crossCloudSpec
+  loginProxySpec
 
 pureSpec :: Spec
 pureSpec = do
@@ -331,3 +343,316 @@ middlewareSpec = describe "rateLimitMiddleware" $ do
     fst afterChange `shouldBe` status200
   where
     writeIORef' ref v = modifyIORef' ref (const v)
+
+crossCloudSpec :: Spec
+crossCloudSpec = do
+  describe "authRouteOf" $ do
+    let post segments = defaultRequest {requestMethod = "POST", pathInfo = segments}
+    it "matches the first call of each routed login" $ do
+      authRouteOf (post ["ui", "auth"]) `shouldBe` Just (LoginStart OtpLogin)
+      authRouteOf (post ["v2", "auth", "email", "v2"]) `shouldBe` Just (LoginStart EmailOtpLogin)
+      authRouteOf (post ["v2", "social", "login"]) `shouldBe` Just (LoginStart SocialLogin)
+      authRouteOf (post ["v2", "social", "login", "v2"]) `shouldBe` Just (LoginStart SocialLoginV2)
+      authRouteOf (post ["ui", "auth", "signature"]) `shouldBe` Just (LoginStart SignatureLogin)
+      authRouteOf (post ["v2", "auth", "password"]) `shouldBe` Just (LoginStart PasswordLogin)
+      authRouteOf (post ["ui", "auth", "attestation", "ios", "key"]) `shouldBe` Just (LoginStart AttestKeyRegistration)
+    it "matches verify with its auth id" $ authRouteOf (post ["v2", "auth", "abc", "verify"]) `shouldBe` Just (AuthById "abc")
+    it "matches resend with its auth id" $ authRouteOf (post ["ui", "auth", "otp", "abc", "resend"]) `shouldBe` Just (AuthById "abc")
+    it "matches get-token, routed by the code in its body" $ authRouteOf (post ["ui", "auth", "get-token"]) `shouldBe` Just ByTempAppCode
+    it "reads the code from a get-token body" $ do
+      appSecretCodeOf "{\"appSecretCode\":\"c0de\"}" `shouldBe` Just "c0de"
+      appSecretCodeOf "{}" `shouldBe` Nothing
+      appSecretCodeOf "not json" `shouldBe` Nothing
+    it "matches email OTP verify with its auth id" $ authRouteOf (post ["v2", "auth", "email", "abc", "verify", "v2"]) `shouldBe` Just (AuthById "abc")
+    it "ignores other auth paths" $ do
+      authRouteOf (post ["v2", "auth", "generate-temp-app-code"]) `shouldBe` Nothing
+      authRouteOf (post ["v2", "auth", "attestation", "challenge"]) `shouldBe` Nothing
+      authRouteOf (post ["v2", "social", "link"]) `shouldBe` Nothing
+    it "ignores non-POST requests" $
+      authRouteOf ((post ["ui", "auth"]) {requestMethod = "GET"}) `shouldBe` Nothing
+
+  describe "readUnverifiedIdToken" $ do
+    -- An unsigned test token from its base64url header and claims (made-up values),
+    -- with a dummy signature; joined here so no whole token sits in the source.
+    let fakeIdToken header claims = T.intercalate "." [header, claims, "c2lnbmF0dXJl"]
+    it "reads the subject and email claims, booleans as Google and Apple send them" $
+      readUnverifiedIdToken (fakeIdToken "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImsxIn0" "eyJzdWIiOiJzdWJqZWN0LTEiLCJlbWFpbCI6InJpZGVyQGV4YW1wbGUuY29tIiwiZW1haWxfdmVyaWZpZWQiOiJ0cnVlIiwiaXNfcHJpdmF0ZV9lbWFpbCI6ZmFsc2V9")
+        `shouldBe` Just (UnverifiedIdToken "subject-1" (Just "rider@example.com") True False)
+    it "is Nothing for a token without a subject" $
+      readUnverifiedIdToken (fakeIdToken "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9" "eyJlbWFpbCI6InJpZGVyQGV4YW1wbGUuY29tIn0") `shouldBe` Nothing
+    it "is Nothing for a malformed token" $ readUnverifiedIdToken "not-a-token" `shouldBe` Nothing
+  describe "cloudOfAuthId" $ do
+    it "reads the cloud tag of a generated id" $ do
+      cloudOfAuthId "8b26296a-19ee-4c7a-9f21-7d4e5f6a8b90" `shouldBe` Just AWS
+      cloudOfAuthId "8b26296a-19ee-4c7a-9f21-7d4e5f6a8b91" `shouldBe` Just GCP
+      cloudOfAuthId "8b26296a-19ee-4c7a-9f21-7d4e5f6a8b92" `shouldBe` Just NAMMA
+    it "returns Nothing for an untagged or non-guid id" $ do
+      cloudOfAuthId "8b26296a-19ee-4c7a-9f21-7d4e5f6a8b9f" `shouldBe` Nothing
+      cloudOfAuthId "business-email" `shouldBe` Nothing
+
+  describe "cloudBaseUrlsFrom" $
+    it "keeps the first complete row per cloud and skips incomplete or unavailable ones" $ do
+      gcp <- parseBaseUrl "https://gcp.example.com/dobpp"
+      aws <- parseBaseUrl "https://aws.example.com/dobpp"
+      other <- parseBaseUrl "https://other.example/dobpp"
+      cloudBaseUrlsFrom
+        [ (Just GCP, Just gcp),
+          (Just AWS, Nothing),
+          (Nothing, Just other),
+          (Just AWS, Just aws),
+          (Just GCP, Just other),
+          (Just UNAVAILABLE, Just other)
+        ]
+        `shouldBe` [(GCP, gcp), (AWS, aws)]
+
+  describe "firstCompleteOwner" $ do
+    it "takes the first row with both a cloud and a URL" $ do
+      gcp <- parseBaseUrl "https://gcp.example.com/dobpp"
+      aws <- parseBaseUrl "https://aws.example.com/dobpp"
+      firstCompleteOwner [pure (Just GCP, Nothing), pure (Just AWS, Just aws), pure (Just GCP, Just gcp)] >>= (`shouldBe` Just (AWS, aws))
+    it "doesn't look up the merchant row when the city row is complete" $ do
+      aws <- parseBaseUrl "https://aws.example.com/dobpp"
+      merchantLookups <- newIORef (0 :: Int)
+      owner <- firstCompleteOwner [pure (Just AWS, Just aws), modifyIORef' merchantLookups (+ 1) >> pure (Nothing, Nothing)]
+      owner `shouldBe` Just (AWS, aws)
+      readIORef merchantLookups >>= (`shouldBe` 0)
+    it "is Nothing when no row is complete" $
+      firstCompleteOwner [pure (Just AWS, Nothing), pure (Nothing, Nothing)] >>= (`shouldBe` Nothing)
+
+  describe "login routing config" $ do
+    it "reads the switch and the city list" $
+      parseLoginRoutingConfig "{\"enabled\": true, \"merchantOperatingCityIds\": [\"moc-1\"]}" `shouldBe` Right (LoginRoutingConfig True ["moc-1"])
+    it "is off with no fields" $
+      parseLoginRoutingConfig "{}" `shouldBe` Right (LoginRoutingConfig False [])
+    it "rejects a value that is not an object" $
+      parseLoginRoutingConfig "true" `shouldSatisfy` either (const True) (const False)
+    it "routes every city when no city is listed" $
+      routesLoginForCity (LoginRoutingConfig True []) "moc-1" `shouldBe` True
+    it "routes only the listed cities" $ do
+      routesLoginForCity (LoginRoutingConfig True ["moc-1"]) "moc-1" `shouldBe` True
+      routesLoginForCity (LoginRoutingConfig True ["moc-1"]) "moc-2" `shouldBe` False
+    it "routes nothing when switched off" $
+      routesLoginForCity (LoginRoutingConfig False []) "moc-1" `shouldBe` False
+
+  describe "signed forwards" $ do
+    let secrets = ForwardSecrets (Just "current-secret") (Just "previous-secret")
+        signedAt = "1700000000"
+    it "accepts a forward signed with the current or the previous secret" $ do
+      verifyForward secrets 1700000000 "AWS" "1.2.3.4" signedAt (signForward "current-secret" "AWS" "1.2.3.4" signedAt) `shouldBe` True
+      verifyForward secrets 1700000030 "AWS" "1.2.3.4" signedAt (signForward "previous-secret" "AWS" "1.2.3.4" signedAt) `shouldBe` True
+    it "rejects another secret, a changed IP or cloud, and a stale timestamp" $ do
+      let signed = signForward "current-secret" "AWS" "1.2.3.4" signedAt
+      verifyForward secrets 1700000000 "AWS" "1.2.3.4" signedAt (signForward "other-secret" "AWS" "1.2.3.4" signedAt) `shouldBe` False
+      verifyForward secrets 1700000000 "AWS" "5.6.7.8" signedAt signed `shouldBe` False
+      verifyForward secrets 1700000000 "GCP" "1.2.3.4" signedAt signed `shouldBe` False
+      verifyForward secrets 1700000061 "AWS" "1.2.3.4" signedAt signed `shouldBe` False
+    it "rejects every forward when no secret is set" $
+      verifyForward (ForwardSecrets Nothing Nothing) 1700000000 "AWS" "1.2.3.4" signedAt (signForward "current-secret" "AWS" "1.2.3.4" signedAt) `shouldBe` False
+    it "puts the signed client where this cloud reads it, before this cloud's own hops" $ do
+      let xff = xffWithClientIp 3 "1.2.3.4" (Just "9.9.9.9, 1.2.3.4, 10.0.0.1, 3.3.3.3, 10.1.0.1, 10.1.0.2")
+      xff `shouldBe` "1.2.3.4, 10.1.0.1, 10.1.0.2"
+      clientIpFromXff 3 [] xff `shouldBe` Just "1.2.3.4"
+    it "rewrites X-Forwarded-For for a validly signed forward and drops the signing headers" $ do
+      now :: Int <- floor <$> getPOSIXTime
+      let forwardedAt = show now :: Text
+          req =
+            defaultRequest
+              { requestHeaders =
+                  [ ("x-forwarded-for", "9.9.9.9, 1.2.3.4, 3.3.3.3, 10.1.0.1, 10.1.0.2"),
+                    ("x-ny-forwarded-from", "AWS"),
+                    ("x-ny-client-ip", "1.2.3.4"),
+                    ("x-ny-forwarded-at", encodeUtf8 forwardedAt),
+                    ("x-ny-forward-signature", encodeUtf8 (signForward "current-secret" "AWS" "1.2.3.4" forwardedAt))
+                  ]
+              }
+      seen <- headersSeenBehind (forwardedClientIpMiddleware (ForwardSigning secrets 3) (\_ -> pure ())) req
+      lookup "x-forwarded-for" seen `shouldBe` Just "1.2.3.4, 10.1.0.1, 10.1.0.2"
+      lookup "x-ny-client-ip" seen `shouldBe` Nothing
+      lookup "x-ny-forward-signature" seen `shouldBe` Nothing
+      lookup "x-ny-forwarded-from" seen `shouldBe` Just "AWS"
+    it "leaves X-Forwarded-For alone and logs when the signature is wrong" $ do
+      logged <- newIORef []
+      let req =
+            defaultRequest
+              { requestHeaders =
+                  [ ("x-forwarded-for", "1.1.1.1, 3.3.3.3, 10.1.0.1, 10.1.0.2"),
+                    ("x-ny-forwarded-from", "AWS"),
+                    ("x-ny-client-ip", "6.6.6.6"),
+                    ("x-ny-forwarded-at", "1"),
+                    ("x-ny-forward-signature", "forged")
+                  ]
+              }
+      seen <- headersSeenBehind (forwardedClientIpMiddleware (ForwardSigning secrets 3) (\msg -> modifyIORef' logged (msg :))) req
+      lookup "x-forwarded-for" seen `shouldBe` Just "1.1.1.1, 3.3.3.3, 10.1.0.1, 10.1.0.2"
+      lookup "x-ny-client-ip" seen `shouldBe` Nothing
+      failures <- readIORef logged
+      length failures `shouldBe` 1
+    it "refuses a login forwarded with a wrong signature instead of serving it with the forwarding cloud's IP" $ do
+      appCalled <- newIORef False
+      status <- newIORef Nothing
+      let req =
+            defaultRequest
+              { requestMethod = "POST",
+                pathInfo = ["v2", "auth"],
+                requestHeaders =
+                  [ ("x-forwarded-for", "1.1.1.1, 3.3.3.3, 10.1.0.1, 10.1.0.2"),
+                    ("x-ny-forwarded-from", "AWS"),
+                    ("x-ny-client-ip", "6.6.6.6"),
+                    ("x-ny-forwarded-at", "1"),
+                    ("x-ny-forward-signature", "forged")
+                  ]
+              }
+          inner _ respond = writeIORef appCalled True >> respond (responseLBS status200 [] "")
+      _ <- forwardedClientIpMiddleware (ForwardSigning secrets 3) (\_ -> pure ()) inner req (\res -> writeIORef status (Just (responseStatus res)) >> pure ResponseReceived)
+      readIORef appCalled >>= (`shouldBe` False)
+      readIORef status >>= (`shouldBe` Just status502)
+    it "a throttled logger writes the first failure and holds back the rest" $ do
+      logged <- newIORef []
+      logFailure <- throttledLogger (\msg -> modifyIORef' logged (msg :))
+      mapM_ logFailure ["first", "second", "third"]
+      readIORef logged >>= (`shouldBe` ["first"])
+    it "passes a request without signing headers through untouched" $ do
+      let req = mkRequest "/v2/auth" (Just "1.1.1.1, 10.1.0.1, 10.1.0.2") Nothing
+      seen <- headersSeenBehind (forwardedClientIpMiddleware (ForwardSigning secrets 3) (\_ -> pure ())) req
+      seen `shouldBe` requestHeaders req
+
+-- | The request headers the app behind a middleware sees.
+headersSeenBehind :: (Application -> Application) -> Request -> IO RequestHeaders
+headersSeenBehind middleware req = do
+  seen <- newIORef []
+  let inner innerReq respond = modifyIORef' seen (const (requestHeaders innerReq)) >> respond (responseLBS status200 [] "")
+  _ <- middleware inner req (\_ -> pure ResponseReceived)
+  readIORef seen
+
+-- | The cross-cloud proxy's login path, on an AWS pod with the rider UI prefix @v2@.
+loginProxySpec :: Spec
+loginProxySpec = describe "crossCloudProxyMiddleware, logins without a token" $ do
+  let routingOn = "{\"enabled\": true}"
+      secret = Just "current-secret"
+      clientXff = Just "1.1.1.1, 10.0.0.1, 10.0.0.2"
+      -- Two chunks, so a buffered body must keep both.
+      loginBody = LBS.fromChunks ["{\"mobileNumber\":", "\"<mobile-number>\"}"]
+      otpBody = "{\"otp\":\"<otp>\"}"
+      gcpTaggedId = "8b26296a-19ee-4c7a-9f21-7d4e5f6a8b91"
+      awsTaggedId = "8b26296a-19ee-4c7a-9f21-7d4e5f6a8b90"
+  it "serves a login here, without looking up its city, while routing is off" $ do
+    outcome <- throughLoginProxy "{\"enabled\": false}" secret =<< postWithBody ["v2", "auth"] clientXff loginBody
+    outcome.servedHere `shouldBe` Just loginBody
+    outcome.cityLookups `shouldBe` []
+    outcome.reachedGcp `shouldBe` Nothing
+  it "serves a login here while this cloud has no signing secret" $ do
+    outcome <- throughLoginProxy routingOn Nothing =<< postWithBody ["v2", "auth"] clientXff loginBody
+    outcome.servedHere `shouldBe` Just loginBody
+    outcome.cityLookups `shouldBe` []
+    outcome.reachedGcp `shouldBe` Nothing
+  it "forwards a login for a city on another cloud, with its body and a signed client IP" $ do
+    outcome <- throughLoginProxy routingOn secret =<< postWithBody ["v2", "auth"] clientXff loginBody
+    outcome.cityLookups `shouldBe` [loginBody]
+    outcome.servedHere `shouldBe` Nothing
+    case outcome.reachedGcp of
+      Nothing -> expectationFailure "the login did not reach GCP"
+      Just (gcpPath, gcpHeaders, gcpBody) -> do
+        gcpPath `shouldBe` "/v2/auth"
+        gcpBody `shouldBe` loginBody
+        lookup "x-ny-forwarded-from" gcpHeaders `shouldBe` Just "AWS"
+        lookup "x-ny-client-ip" gcpHeaders `shouldBe` Just "1.1.1.1"
+        now :: Int <- floor <$> getPOSIXTime
+        let headerText headerName = maybe "" decodeUtf8 (lookup headerName gcpHeaders)
+        verifyForward (ForwardSecrets secret Nothing) now "AWS" "1.1.1.1" (headerText "x-ny-forwarded-at") (headerText "x-ny-forward-signature") `shouldBe` True
+  it "serves a login here, with its body intact after the city lookup, when its city isn't routed" $ do
+    outcome <- throughLoginProxy "{\"enabled\": true, \"merchantOperatingCityIds\": [\"moc-2\"]}" secret =<< postWithBody ["v2", "auth"] clientXff loginBody
+    outcome.cityLookups `shouldBe` [loginBody]
+    outcome.servedHere `shouldBe` Just loginBody
+    outcome.reachedGcp `shouldBe` Nothing
+  it "serves a login here when the client IP can't be read, rather than forward it unsigned" $ do
+    outcome <- throughLoginProxy routingOn secret =<< postWithBody ["v2", "auth"] Nothing loginBody
+    outcome.servedHere `shouldBe` Just loginBody
+    outcome.reachedGcp `shouldBe` Nothing
+  it "forwards verify to the cloud tagged on its auth id" $ do
+    outcome <- throughLoginProxy routingOn secret =<< postWithBody ["v2", "auth", gcpTaggedId, "verify"] clientXff otpBody
+    outcome.cityLookups `shouldBe` []
+    outcome.servedHere `shouldBe` Nothing
+    case outcome.reachedGcp of
+      Nothing -> expectationFailure "verify did not reach GCP"
+      Just (gcpPath, _, gcpBody) -> do
+        gcpPath `shouldBe` encodeUtf8 ("/v2/auth/" <> gcpTaggedId <> "/verify")
+        gcpBody `shouldBe` otpBody
+  it "serves verify here when its auth id was created on this cloud" $ do
+    outcome <- throughLoginProxy routingOn secret =<< postWithBody ["v2", "auth", awsTaggedId, "verify"] clientXff otpBody
+    outcome.servedHere `shouldBe` Just otpBody
+    outcome.reachedGcp `shouldBe` Nothing
+  it "never forwards a login another cloud already forwarded" $ do
+    req <- postWithBody ["v2", "auth"] clientXff loginBody
+    outcome <- throughLoginProxy routingOn secret req {requestHeaders = ("x-ny-forwarded-from", "GCP") : requestHeaders req}
+    outcome.cityLookups `shouldBe` []
+    outcome.servedHere `shouldBe` Just loginBody
+    outcome.reachedGcp `shouldBe` Nothing
+
+-- | What a request did behind 'throughLoginProxy'.
+data LoginProxyOutcome = LoginProxyOutcome
+  { -- | The body this cloud's handler read, if the request was served here
+    servedHere :: Maybe LBS.ByteString,
+    -- | The path, headers and body GCP received, if the request was forwarded
+    reachedGcp :: Maybe (ByteString, RequestHeaders, LBS.ByteString),
+    -- | The bodies the login's city lookup was given
+    cityLookups :: [LBS.ByteString]
+  }
+
+-- | The env the proxy runs its lookups in: logging only.
+data ProxyTestEnv = ProxyTestEnv
+  { loggerEnv :: LoggerEnv,
+    requestId :: Maybe Text,
+    sessionId :: Maybe Text
+  }
+  deriving (Generic)
+
+-- | Runs a request through the cross-cloud proxy on an AWS pod (UI prefix @v2@), with
+-- the routing switch and signing secret given. Every login belongs to city @moc-1@ on
+-- GCP, a local server that records what reaches it.
+throughLoginProxy :: Text -> Maybe ByteString -> Request -> IO LoginProxyOutcome
+throughLoginProxy routingSwitch mbSecret req = do
+  servedRef <- newIORef Nothing
+  gcpRef <- newIORef Nothing
+  lookupsRef <- newIORef []
+  let gcpApp gcpReq respond = do
+        gcpBody <- strictRequestBody gcpReq
+        writeIORef gcpRef (Just (rawPathInfo gcpReq, requestHeaders gcpReq, gcpBody))
+        respond (responseLBS status200 [] "")
+      localApp localReq respond = do
+        localBody <- strictRequestBody localReq
+        writeIORef servedRef (Just localBody)
+        respond (responseLBS status200 [] "")
+  testWithApplication (pure gcpApp) $ \gcpPort -> do
+    gcpUrl <- parseBaseUrl ("http://127.0.0.1:" <> show gcpPort)
+    testLoggerEnv <- prepareLoggerEnv defaultLoggerConfig Nothing
+    manager <- Http.newManager (Http.managerSetProxy Http.noProxy Http.defaultManagerSettings)
+    let authRouting =
+          AuthRouting
+            { loadLoginRoutingConfig = pure (Just routingSwitch),
+              resolveAuthOwner = \_ lookupBody -> do
+                liftIO $ modifyIORef' lookupsRef (lookupBody :)
+                pure (Just ("moc-1", (GCP, gcpUrl))),
+              resolveCloudOwner = \cloud -> pure (if cloud == GCP then Just (GCP, gcpUrl) else Nothing)
+            }
+        signing = ForwardSigning (ForwardSecrets mbSecret Nothing) 3
+    R.withFlowRuntime Nothing $ \flowRt -> do
+      let proxy = crossCloudProxyMiddleware flowRt (ProxyTestEnv testLoggerEnv Nothing Nothing) AWS ["v2"] manager signing (\_ -> pure Nothing) authRouting
+      void (proxy localApp req (\_ -> pure ResponseReceived))
+  LoginProxyOutcome <$> readIORef servedRef <*> readIORef gcpRef <*> readIORef lookupsRef
+
+-- | A rider UI POST with a body, handed over chunk by chunk as Warp does, and the
+-- client's @X-Forwarded-For@.
+postWithBody :: [Text] -> Maybe ByteString -> LBS.ByteString -> IO Request
+postWithBody segments mbXff body = do
+  remainingChunks <- newIORef (LBS.toChunks body)
+  let nextChunk = atomicModifyIORef' remainingChunks $ \case
+        [] -> ([], "")
+        (chunk : laterChunks) -> (laterChunks, chunk)
+  pure $
+    setRequestBodyChunks nextChunk $
+      defaultRequest
+        { requestMethod = "POST",
+          pathInfo = segments,
+          rawPathInfo = encodeUtf8 ("/" <> T.intercalate "/" segments),
+          requestHeaders = maybe [] (\xff -> [("x-forwarded-for", xff)]) mbXff
+        }

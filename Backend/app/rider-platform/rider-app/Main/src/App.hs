@@ -63,6 +63,7 @@ import System.Environment (lookupEnv)
 import Tools.Beam.UtilsTH (HasSchemaName (..), currentSchemaName)
 import qualified Tools.Fields as Fields
 import Tools.HTTPManager (prepareCRISHttpManager)
+import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 import "utils" Utils.Common.Events as UE
 import qualified "utils" Utils.Common.RateLimit as RL
 import qualified "utils" Utils.Common.RateLimit.Redis as RLR
@@ -161,4 +162,11 @@ runRiderApp' appCfg = do
             refreshSeconds = 10,
             clientIpPositionFromRight = rateLimitXffPosition
           }
-    runSettings settings $ timeoutMiddleware (rateLimitMiddleware (App.run proxyManager (App.EnvR flowRt' appEnv)))
+    -- Before the rate limiter, so a forwarded request is checked by the user's real IP.
+    forwardSecrets <- CCP.lookupForwardSecrets
+    let forwardSigning = CCP.ForwardSigning forwardSecrets rateLimitXffPosition
+    unless (CCP.canSignForwards forwardSigning) $
+      runFlowR flowRt' appEnv $ logInfo "CROSS_CLOUD_FORWARD_SECRET is not set: logins are served on this cloud, not routed"
+    logForwardFailure <- CCP.throttledLogger (runFlowR flowRt' appEnv . logError)
+    let forwardedClientIp = CCP.forwardedClientIpMiddleware forwardSigning logForwardFailure
+    runSettings settings $ timeoutMiddleware (forwardedClientIp (rateLimitMiddleware (App.run proxyManager forwardSigning (App.EnvR flowRt' appEnv))))

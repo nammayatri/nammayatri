@@ -33,12 +33,13 @@ import Storage.Beam.IssueManagement ()
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth (verifyDashboardUserAction)
 import "lib-dashboard" Tools.Servant.HeaderAuth (guardVerification)
+import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
-run :: Http.Manager -> Env -> Application
-run proxyManager = withModifiedEnv' riderAPI $ \modifiedEnv ->
+run :: Http.Manager -> CCP.ForwardSigning -> Env -> Application
+run proxyManager forwardSigning = withModifiedEnv' riderAPI $ \modifiedEnv ->
   -- withLocalModifications modifiedEnv' riderAPI (\modifiedEnv ->
   BU.run riderAPI API.handler context modifiedEnv
-    & crossCloudProxy proxyManager modifiedEnv
+    & crossCloudProxy proxyManager forwardSigning modifiedEnv
     & logRequestAndResponse' modifiedEnv
     -- & logBecknRequest modifiedEnv
     & addServantInfo modifiedEnv.appEnv.version riderAPI

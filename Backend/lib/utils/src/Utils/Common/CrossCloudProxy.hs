@@ -14,12 +14,16 @@
 
 module Utils.Common.CrossCloudProxy
   ( crossCloudProxyMiddleware,
-    forwardedFromHeader,
+    AuthRouting (..),
+    module Utils.Common.CrossCloudProxy.LoginRoutes,
+    module Utils.Common.CrossCloudProxy.SignedClientIp,
   )
 where
 
 import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy as LBS
+import Data.IORef (atomicModifyIORef', newIORef)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TE
@@ -32,9 +36,8 @@ import Kernel.Utils.IOLogging (HasLog)
 import qualified Network.HTTP.Client as Http
 import qualified Network.HTTP.Types as HttpTypes
 import qualified Network.Wai as Wai
-
-forwardedFromHeader :: HttpTypes.HeaderName
-forwardedFromHeader = "x-ny-forwarded-from"
+import Utils.Common.CrossCloudProxy.LoginRoutes
+import Utils.Common.CrossCloudProxy.SignedClientIp
 
 -- | Forwards a UI request landing on the wrong cloud to the cloud owning the
 -- person's merchant operating city and relays the response back verbatim.
@@ -48,13 +51,17 @@ crossCloudProxyMiddleware ::
   CloudType ->
   [Text] ->
   Http.Manager ->
+  ForwardSigning ->
   (Text -> FlowR env (Maybe (CloudType, BaseUrl))) ->
+  AuthRouting env ->
   Wai.Middleware
-crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager resolveOwner app req respond
+crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager forwardSigning resolveOwner authRouting app req respond
   | not isEligiblePath = app req respond
   | isJust (lookup forwardedFromHeader (Wai.requestHeaders req)) = app req respond
   | otherwise =
     case lookup "token" (Wai.requestHeaders req) of
+      Nothing
+        | Just authRoute <- authRouteOf req -> routeLogin authRoute
       Nothing -> app req respond
       Just token -> do
         mbTarget <-
@@ -62,23 +69,72 @@ crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager resolveOwner
             `catch` \(SomeException _) -> pure Nothing
         case mbTarget of
           Just (ownerCloud, ownerUrl)
-            | ownerCloud /= podCloud && ownerCloud /= UNAVAILABLE ->
-              forward ownerCloud ownerUrl
+            | isOtherCloud ownerCloud -> do
+              -- Token calls are forwarded as before, signed when possible.
+              clientIpHeaders <- signedClientIpHeaders forwardSigning podCloud req
+              forward clientIpHeaders Nothing ownerCloud ownerUrl
           _ -> app req respond
   where
     isEligiblePath = case Wai.pathInfo req of
       (firstSegment : _) -> firstSegment `elem` uiPrefixes
       [] -> False
 
-    forward ownerCloud ownerUrl = do
-      reqBody <- Wai.strictRequestBody req
+    isOtherCloud cloud = cloud /= podCloud && cloud /= UNAVAILABLE
+
+    -- Login calls (no token), only while routing is on and this cloud can sign:
+    -- first call: to the cloud that owns the user's city.
+    -- verify, resend, get-token: to the cloud that started the login (id's cloud tag).
+    routeLogin authRoute = do
+      routingConfig <- loadRoutingConfig
+      if not (routingConfig.enabled && canSignForwards forwardSigning)
+        then app req respond
+        else case authRoute of
+          LoginStart loginKind -> do
+            (loginBody, bufferedReq) <- bufferRequestBody req
+            mbCityOwner <- runLookup flowRt appEnv (authRouting.resolveAuthOwner loginKind loginBody)
+            let mbOwner = do
+                  (cityId, owner) <- mbCityOwner
+                  guard (routesLoginForCity routingConfig cityId)
+                  pure owner
+            forwardLoginOrServe mbOwner bufferedReq (Just loginBody)
+          AuthById authId -> do
+            mbOwner <- ownerOfTaggedId authId
+            forwardLoginOrServe mbOwner req Nothing
+          ByTempAppCode -> do
+            (loginBody, bufferedReq) <- bufferRequestBody req
+            mbOwner <- maybe (pure Nothing) ownerOfTaggedId (appSecretCodeOf loginBody)
+            forwardLoginOrServe mbOwner bufferedReq (Just loginBody)
+
+    -- Routing switch, cached by the app, so no restart to turn it off. Any failure = off.
+    loadRoutingConfig =
+      fromMaybe loginRoutingOff
+        <$> runLookup flowRt appEnv (Just <$> (authRouting.loadLoginRoutingConfig >>= decodeLoginRoutingConfig))
+
+    -- The cloud in an id's tag, if it's another cloud.
+    ownerOfTaggedId taggedId = case cloudOfAuthId taggedId of
+      Just cloud | isOtherCloud cloud -> runLookup flowRt appEnv (authRouting.resolveCloudOwner cloud)
+      _ -> pure Nothing
+
+    -- Forward a login only with a signed user IP; otherwise serve it here, as today.
+    forwardLoginOrServe mbOwner localReq mbBody = case mbOwner of
+      Just (ownerCloud, ownerUrl)
+        | isOtherCloud ownerCloud -> do
+          clientIpHeaders <- signedClientIpHeaders forwardSigning podCloud req
+          if null clientIpHeaders
+            then app localReq respond
+            else forward clientIpHeaders mbBody ownerCloud ownerUrl
+      _ -> app localReq respond
+
+    forward clientIpHeaders mbBody ownerCloud ownerUrl = do
+      reqBody <- maybe (Wai.strictRequestBody req) pure mbBody
       result <- try @_ @SomeException $ do
         baseReq <- Http.parseRequest (T.unpack $ showBaseUrl ownerUrl)
         let basePath = if "/" `BS.isSuffixOf` Http.path baseReq then BS.init (Http.path baseReq) else Http.path baseReq
             fullPath = basePath <> Wai.rawPathInfo req
             fwdHeaders =
-              filter (\(h, _) -> h `notElem` requestHopHeaders) (Wai.requestHeaders req)
-                <> [(forwardedFromHeader, TE.encodeUtf8 . T.pack $ show podCloud)]
+              filter (\(h, _) -> h `notElem` requestHopHeaders && h `notElem` signingHeaders) (Wai.requestHeaders req)
+                <> [(forwardedFromHeader, TE.encodeUtf8 podCloudText)]
+                <> clientIpHeaders
             fwdReq =
               baseReq
                 { Http.method = Wai.requestMethod req,
@@ -111,8 +167,45 @@ crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager resolveOwner
                     ]
               )
 
+    podCloudText :: Text
+    podCloudText = show podCloud
+
     requestHopHeaders :: [HttpTypes.HeaderName]
     requestHopHeaders = ["host", "content-length", "transfer-encoding", "connection", "accept-encoding", "expect"]
 
     responseHopHeaders :: [HttpTypes.HeaderName]
     responseHopHeaders = ["content-length", "transfer-encoding", "connection", "content-encoding"]
+
+-- | What each app gives for login routing: the routing switch, a login's city and its
+-- owning cloud, and the app's URL on a given cloud. 'Nothing' = don't route.
+data AuthRouting env = AuthRouting
+  { loadLoginRoutingConfig :: FlowR env (Maybe Text),
+    resolveAuthOwner :: LoginKind -> LBS.ByteString -> FlowR env (Maybe (Text, (CloudType, BaseUrl))),
+    resolveCloudOwner :: CloudType -> FlowR env (Maybe (CloudType, BaseUrl))
+  }
+
+-- | Parses the switch; invalid = off (and logged).
+decodeLoginRoutingConfig :: HasLog env => Maybe Text -> FlowR env LoginRoutingConfig
+decodeLoginRoutingConfig = \case
+  Nothing -> pure loginRoutingOff
+  Just raw -> case parseLoginRoutingConfig raw of
+    Right routingConfig -> pure routingConfig
+    Left err -> do
+      logError $ "Login routing is off: system config " <> loginRoutingConfigId <> " is invalid: " <> T.pack err
+      pure loginRoutingOff
+
+-- | Runs a lookup. Any error = no owner, so the request is served here.
+runLookup :: HasLog env => R.FlowRuntime -> env -> FlowR env (Maybe a) -> IO (Maybe a)
+runLookup flowRt appEnv action =
+  runFlowR flowRt appEnv (withLogTag "CrossCloudProxy" action)
+    `catch` \(SomeException _) -> pure Nothing
+
+-- | Reads the body and returns a request that replays it, so the handler still gets it.
+bufferRequestBody :: Wai.Request -> IO (LBS.ByteString, Wai.Request)
+bufferRequestBody req = do
+  bodyBytes <- Wai.strictRequestBody req
+  remaining <- newIORef (LBS.toChunks bodyBytes)
+  let nextChunk = atomicModifyIORef' remaining $ \case
+        [] -> ([], BS.empty)
+        (chunk : later) -> (later, chunk)
+  pure (bodyBytes, Wai.setRequestBodyChunks nextChunk req)

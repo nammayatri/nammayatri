@@ -15,6 +15,10 @@
 module App.CrossCloudProxy (crossCloudProxy) where
 
 import qualified API.UI as UI
+import qualified Data.Aeson as A
+import qualified Data.ByteString.Lazy as LBS
+import qualified Domain.Action.UI.Registration as DReg
+import qualified Domain.Action.UI.SocialLogin as DSocial
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -23,21 +27,24 @@ import Environment
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Storage.InMem as IM
+import qualified Kernel.Storage.Queries.SystemConfigs as QSC
 import qualified Kernel.Types.App as Fields
 import Kernel.Types.Id
 import Kernel.Types.Version (CloudType (..))
 import qualified Network.HTTP.Client as Http
 import qualified Network.Wai as Wai
+import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.Queries.MerchantOperatingCity as QMOC
 import qualified Storage.Queries.RegistrationToken as QRT
 import Tools.Auth (authTokenCacheKey, merchantIdFallback)
 import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
-crossCloudProxy :: Http.Manager -> Env -> Wai.Middleware
-crossCloudProxy manager env =
+crossCloudProxy :: Http.Manager -> CCP.ForwardSigning -> Env -> Wai.Middleware
+crossCloudProxy manager forwardSigning env =
   case env.appEnv.cloudType of
-    Just podCloud | podCloud /= UNAVAILABLE -> CCP.crossCloudProxyMiddleware env.flowRuntime env.appEnv podCloud [UI.uiApiPrefix] manager resolveOwner
+    Just podCloud | podCloud /= UNAVAILABLE -> CCP.crossCloudProxyMiddleware env.flowRuntime env.appEnv podCloud [UI.uiApiPrefix] manager forwardSigning resolveOwner (CCP.AuthRouting loadLoginRoutingConfig resolveAuthOwner resolveCloudOwner)
     _ -> identity
 
 resolveOwner :: Text -> Flow (Maybe (CloudType, BaseUrl))
@@ -46,13 +53,56 @@ resolveOwner token = do
   mbIds <- case mbAuthCached of
     Just (_, merchantId, mocId) -> pure (Just (merchantId, mocId))
     Nothing -> fmap (\sr -> (merchantIdFallback (Id sr.merchantId), Id sr.merchantOperatingCityId)) <$> QRT.findByToken token
-  case mbIds of
+  maybe (pure Nothing) (uncurry ownerOfCity) mbIds
+
+-- | Login routing switch, cached 30s, so a change needs no restart.
+loadLoginRoutingConfig :: Flow (Maybe Text)
+loadLoginRoutingConfig =
+  IM.withInMemCache [CQMOC.crossCloudProxyCacheKeyPrefix, CCP.loginRoutingConfigId] 30 $
+    QSC.findById CCP.loginRoutingConfigId
+
+-- | A rider login's city, found the same way its handler finds it.
+resolveAuthOwner :: CCP.LoginKind -> LBS.ByteString -> Flow (Maybe (Text, (CloudType, BaseUrl)))
+resolveAuthOwner loginKind loginBody = do
+  mbLoginCity <- case loginKind of
+    CCP.OtpLogin -> cityOf DReg.resolveAuthMerchantAndCity
+    CCP.EmailOtpLogin -> cityOf DSocial.resolveEmailAuthMerchantAndCity
+    CCP.SocialLogin -> cityIfAny DSocial.resolveSocialLoginMerchantAndCity
+    CCP.SocialLoginV2 -> cityIfAny DSocial.resolveSocialLoginV2MerchantAndCity
+    CCP.SignatureLogin -> cityOf DReg.resolveSignatureAuthMerchantAndCity
+    CCP.PasswordLogin -> cityIfAny DReg.resolvePasswordAuthMerchantAndCity
+    CCP.AttestKeyRegistration -> cityOf DReg.resolveAttestKeyMerchantAndCity
+  case mbLoginCity of
     Nothing -> pure Nothing
-    Just (merchantId, mocId) -> IM.withInMemCache (CQMOC.crossCloudProxyCacheKeyParts mocId) 60 $ do
-      mbMoc :: Maybe DMOC.MerchantOperatingCity <- CQMOC.findById mocId
-      let mocPair = mbMoc >>= \moc -> (,) <$> moc.cloudType <*> moc.cloudBaseUrl
-      case mocPair of
-        Just p -> pure (Just p)
-        Nothing -> do
-          mbMerchant :: Maybe DM.Merchant <- CQM.findById merchantId
-          pure $ mbMerchant >>= \merchant -> (,) <$> merchant.cloudType <*> merchant.cloudBaseUrl
+    Just (merchantId, mocId) -> fmap (mocId.getId,) <$> ownerOfCity merchantId mocId
+  where
+    -- A body that doesn't decode isn't routed.
+    cityOf :: FromJSON req => (req -> Flow LoginCity) -> Flow (Maybe LoginCity)
+    cityOf resolve = traverse resolve (A.decode loginBody)
+    cityIfAny :: FromJSON req => (req -> Flow (Maybe LoginCity)) -> Flow (Maybe LoginCity)
+    cityIfAny resolve = join <$> traverse resolve (A.decode loginBody)
+
+-- | The merchant and operating city a login belongs to.
+type LoginCity = (Id DM.Merchant, Id DMOC.MerchantOperatingCity)
+
+-- | A city's owning cloud (city row, else merchant row). Used for token calls and logins.
+ownerOfCity :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow (Maybe (CloudType, BaseUrl))
+ownerOfCity merchantId mocId =
+  IM.withInMemCache (CQMOC.crossCloudProxyCacheKeyParts mocId) 60 $
+    CCP.firstCompleteOwner
+      [ maybe (Nothing, Nothing) (\(moc :: DMOC.MerchantOperatingCity) -> (moc.cloudType, moc.cloudBaseUrl)) <$> CQMOC.findById mocId,
+        maybe (Nothing, Nothing) (\(merchant :: DM.Merchant) -> (merchant.cloudType, merchant.cloudBaseUrl)) <$> CQM.findById merchantId
+      ]
+
+-- | This app's URL on a cloud, for @verify@ / @resend@ / @get-token@.
+resolveCloudOwner :: CloudType -> Flow (Maybe (CloudType, BaseUrl))
+resolveCloudOwner cloud = fmap (cloud,) . lookup cloud <$> cloudBaseUrls
+
+-- | Each cloud's URL for this app, from the Cloud Switch rows. Cached 60s.
+cloudBaseUrls :: Flow [(CloudType, BaseUrl)]
+cloudBaseUrls = IM.withInMemCache [CQMOC.crossCloudProxyCacheKeyPrefix, "cloudBaseUrls"] 60 $ do
+  merchants <- CQM.loadAllBaps
+  cities <- concat <$> mapM (QMOC.findAllByMerchantId . (.id)) merchants
+  pure . CCP.cloudBaseUrlsFrom $
+    map (\moc -> (moc.cloudType, moc.cloudBaseUrl)) cities
+      <> map (\merchant -> (merchant.cloudType, merchant.cloudBaseUrl)) merchants

@@ -24,6 +24,7 @@ module Storage.CachedQueries.Merchant.MerchantOperatingCity
     clearCache,
     clearAllCrossCloudProxyCache,
     crossCloudProxyCacheKeyParts,
+    crossCloudProxyCacheKeyPrefix,
   )
 where
 
