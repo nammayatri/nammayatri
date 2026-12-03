@@ -1229,3 +1229,14 @@ triggerPendingCashRideCashbackPayoutJob person = do
             scheduleAfter
             cashbackPayoutJobData
           logInfo $ "Scheduled cashback payout catch-up job after VPA update for person: " <> person.id.getId
+
+getPaymentStripePublishableKey ::
+  ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Environment.Flow API.Types.UI.RidePayment.StripePublishableKeyResp
+getPaymentStripePublishableKey (mbPersonId, _) = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  (publishableKey, publishableKeyVersion) <- TPayment.getStripePublishableKey person.merchantId person.merchantOperatingCityId person.paymentMode
+  pure API.Types.UI.RidePayment.StripePublishableKeyResp {publishableKey, publishableKeyVersion}
