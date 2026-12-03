@@ -8,6 +8,7 @@ where
 
 import qualified API.Types.ProviderPlatform.Management.DriverOnlineTime as Common
 import qualified Dashboard.Common as DC
+import qualified Data.Map.Strict as Map
 import qualified Data.Time as Time
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -17,15 +18,19 @@ import Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.DriverOnlineTime as SDOT
+import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
 
+-- | Max driver ids accepted in one bulk request.
+maxBulkDriverIds :: Int
+maxBulkDriverIds = 500
+
 -- | Bulk: real online time for a list of drivers on a (merchant-local) date (ops/payout CSV upload).
--- Drivers outside the caller's merchant/operating-city scope are silently skipped so no
--- out-of-scope driver's data is returned (and existence outside the scope is not revealed).
+-- Scope is enforced with a single batched Person lookup; out-of-scope / unknown drivers are silently
+-- dropped. Pings for all in-scope drivers are fetched in ONE ClickHouse query.
 postDriverOnlineTimeDriverOnlineTime ::
   ShortId DM.Merchant ->
   Context.City ->
@@ -33,17 +38,17 @@ postDriverOnlineTimeDriverOnlineTime ::
   Environment.Flow Common.DriverOnlineTimeResp
 postDriverOnlineTimeDriverOnlineTime merchantShortId opCity req = do
   when (null req.driverIds) $ throwError (InvalidRequest "driverIds cannot be empty")
+  when (length req.driverIds > maxBulkDriverIds) $
+    throwError (InvalidRequest $ "driverIds limit exceeded, max allowed: " <> show maxBulkDriverIds)
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  (day, fromDate, toDate, maxGapSeconds) <- SDOT.resolveDateWindow merchantOpCityId req.date req.maxGapSeconds
-  results <- fmap catMaybes $
-    forM req.driverIds $ \driverId -> do
-      inScope <- isDriverInScope merchant merchantOpCityId driverId
-      if inScope
-        then do
-          res <- SDOT.computeDriverOnlineTime (cast driverId) fromDate toDate maxGapSeconds
-          pure $ Just (toItem day driverId res)
-        else pure Nothing
+  (day, fromDate, toDate, maxGapSeconds, _isToday) <- SDOT.resolveDateWindow merchantOpCityId req.date req.maxGapSeconds
+  -- batched scope check: one query, keep only drivers in this merchant + operating city
+  let personIds = map (cast @DC.Driver @DP.Person) req.driverIds
+  persons <- QPerson.findAllByPersonIds (map getId personIds)
+  let inScopeIds = [p.id | p <- persons, merchant.id == p.merchantId, p.merchantOperatingCityId == merchantOpCityId]
+  resultsMap <- SDOT.computeManyDriversOnlineTime inScopeIds fromDate toDate maxGapSeconds
+  let results = [toItem day (cast pid) res | (pid, res) <- Map.toList resultsMap]
   pure $ Common.DriverOnlineTimeResp {results}
 
 -- | Single-driver convenience lookup (no CSV needed).
@@ -56,18 +61,9 @@ postDriverOnlineTimeDriverOnlineTimeSingle merchantShortId opCity req = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   verifyDriverScope merchant merchantOpCityId (cast req.driverId)
-  (day, fromDate, toDate, maxGapSeconds) <- SDOT.resolveDateWindow merchantOpCityId req.date req.maxGapSeconds
+  (day, fromDate, toDate, maxGapSeconds, _isToday) <- SDOT.resolveDateWindow merchantOpCityId req.date req.maxGapSeconds
   res <- SDOT.computeDriverOnlineTime (cast req.driverId) fromDate toDate maxGapSeconds
   pure $ toItem day req.driverId res
-
--- | True iff the driver exists and belongs to the given merchant + operating city.
--- Returns False (never throws) for missing or out-of-scope drivers, so bulk callers can skip them.
-isDriverInScope :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DC.Driver -> Environment.Flow Bool
-isDriverInScope merchant merchantOpCityId driverId = do
-  mbDriver <- QPerson.findById (cast driverId)
-  pure $ case mbDriver of
-    Just driver -> merchant.id == driver.merchantId && driver.merchantOperatingCityId == merchantOpCityId
-    Nothing -> False
 
 -- | Reject with a uniform PersonDoesNotExist unless the driver is in the caller's scope,
 -- so an out-of-scope driver is indistinguishable from a non-existent one.
