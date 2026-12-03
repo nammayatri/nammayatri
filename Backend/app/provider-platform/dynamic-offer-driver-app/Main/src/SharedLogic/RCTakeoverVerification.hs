@@ -45,10 +45,13 @@ where
 import qualified Control.Monad.Catch as Catch
 import qualified Crypto.Hash as Hash
 import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as AKM
+import qualified Data.Aeson.Types as AT
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Text as T
 import qualified Data.Time as Time
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Data.Typeable (typeOf)
 import qualified Domain.Types.Common as DCommon
 import qualified Domain.Types.DriverInformation as DI
@@ -75,7 +78,6 @@ import Kernel.Types.Error.BaseError.HTTPError.FromResponse (FromResponse (fromRe
 import Kernel.Types.Id
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
 import Kernel.Utils.Common
-import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Network.HTTP.Client as HTTP
 import Network.HTTP.Types (http11, status200, statusCode)
@@ -170,13 +172,17 @@ takeoverKey :: Id DP.Person -> Id DVRC.VehicleRegistrationCertificate -> Text
 takeoverKey driverId rcId = "RCTakeoverVerification:" <> driverId.getId <> ":" <> rcId.getId
 
 takeoverPhotoHitsKey :: Id DP.Person -> Text
-takeoverPhotoHitsKey driverId = "BPP:RCTakeoverPhoto:verify:" <> driverId.getId <> ":hitsCount"
+takeoverPhotoHitsKey driverId = "BPP:RCTakeoverPhoto:verify:" <> driverId.getId <> ":attempts"
+
+-- | Set by the first refused try of a lockout, until the lockout ends: one limitHitCount per lockout.
+takeoverPhotoLimitHitKey :: Id DP.Person -> Text
+takeoverPhotoLimitHitKey driverId = "BPP:RCTakeoverPhoto:verify:" <> driverId.getId <> ":limitHit"
 
 stagedTtlSeconds :: Int
 stagedTtlSeconds = 600
 
 verifyRateLimit :: APIRateLimitOptions
-verifyRateLimit = APIRateLimitOptions {limit = 5, limitResetTimeInSec = 3600}
+verifyRateLimit = APIRateLimitOptions {limit = 5, limitResetTimeInSec = 600}
 
 rcNumberBounds :: (Int, Int)
 rcNumberBounds = (5, 12)
@@ -295,12 +301,13 @@ verifyTakeoverPhoto (driverId, merchantId, merchantOpCityId) rcNo rawImage = do
   scoring <- maybe (checkUnavailable logCtx "takeoverScoring is not configured") pure transporterConfig.takeoverScoring
   rcNumber <- decrypt rc.certificateNumber
   -- the stored RC number, never client text, so nothing user-controlled reaches the prompt
-  (mbGridResp, verdict) <- case Grid.normalizeIdentifier rcNumberBounds rcNumber of
+  let mbPlate = Grid.normalizeIdentifier rcNumberBounds rcNumber
+  (mbGridResp, verdict) <- case mbPlate of
     -- A data gap, not the photo's fault: INVALID, but no Grid call and no attempt charged.
     Nothing -> pure (Nothing, Left (Rejection "RC number does not normalize" Nothing Nothing Nothing))
     Just plate -> do
       -- Charged only for a real photo check: precondition failures above must not burn the driver's attempts.
-      checkSlidingWindowLimitWithOptions hitsKey verifyRateLimit
+      chargeAttempt hitsKey (recordLimitHit ctx)
       -- Plain try, not withTryCatch: that logs the raw exception, whose servant request carries the Grid key.
       -- Async exceptions (request cancelled, thread killed) are rethrown, never turned into a verdict.
       Catch.try @_ @SomeException (gridVerdict transporterConfig ctx logCtx (gridCfg, scoring, expected, plate) rawImage) >>= \case
@@ -310,7 +317,8 @@ verifyTakeoverPhoto (driverId, merchantId, merchantOpCityId) rcNo rawImage = do
             let (failure, reason) = second ("Grid call failed: " <>) (describeGridFailure err)
             case failure of
               UnavailableRefunded -> refundAttempt hitsKey >> checkUnavailable logCtx reason
-              UnavailableCharged -> checkUnavailable logCtx reason
+              -- Grid may have run it, so the try stays charged and is counted; the stored verdict stays as it was
+              UnavailableCharged -> recordChargedFailure ctx >> checkUnavailable logCtx reason
               RequestRejected -> pure (Nothing, Left (Rejection reason Nothing Nothing Nothing))
         Right res -> pure res
   let key = takeoverKey driverId rc.id
@@ -329,29 +337,74 @@ verifyTakeoverPhoto (driverId, merchantId, merchantOpCityId) rcNo rawImage = do
       logVerdict "INVALID" (Just reason) rejectedInputs rejectedScore
       Redis.del key -- the latest attempt wins
       pure $ TakeoverVerifyOutcome False rejectedInputs rejectedScore rejectedVehicleType (Just reason)
-  storeVerifyResponse ctx logCtx scoring mbGridResp outcome
+  -- counted only when charged, i.e. a real Grid check (a failed one threw above: counted there if charged)
+  storeVerifyResponse ctx logCtx scoring mbGridResp (isJust mbPlate) outcome
   pure outcome
 
 -- | Keeps the latest check on the driver's link to the RC, for debugging and calibration: the verdict, the
---   scores and Grid's raw answers. Best effort: never fails the verify.
-storeVerifyResponse :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => StageContext -> Text -> DTC.TakeoverScoring -> Maybe Grid.GridDecisionResp -> TakeoverVerifyOutcome -> m ()
-storeVerifyResponse StageContext {..} logCtx scoring mbGridResp outcome = do
+--   scores and Grid's raw answers, plus the link's tallies ('CheckTallies') carried over from the check
+--   before. Best effort: never fails the verify.
+storeVerifyResponse :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => StageContext -> Text -> DTC.TakeoverScoring -> Maybe Grid.GridDecisionResp -> Bool -> TakeoverVerifyOutcome -> m ()
+storeVerifyResponse StageContext {..} logCtx scoring mbGridResp charged outcome = do
   now <- getCurrentTime
-  let response =
-        A.object
-          [ "verificationId" A..= verificationId,
-            "verifiedAt" A..= now,
-            "result" A..= (if outcome.isValid then "VALID" else "INVALID" :: Text),
-            "reason" A..= outcome.reason,
-            "inputs" A..= outcome.inputs,
-            "takeoverScore" A..= outcome.takeoverScore,
-            "vehicleType" A..= outcome.vehicleType,
-            "scoring" A..= scoring,
-            "gridResponse" A..= mbGridResp
-          ]
-  withTryCatch "storeTakeoverVerifyResponse" (DAQuery.updateTakeoverVerifyResponse driverId rcId now response) >>= \case
+  stored <- withTryCatch "storeTakeoverVerifyResponse" $ do
+    tallies <- talliesOf <$> findStoredCheck driverId rcId now
+    let response =
+          A.object
+            [ "verificationId" A..= verificationId,
+              "verifiedAt" A..= now,
+              "result" A..= (if outcome.isValid then "VALID" else "INVALID" :: Text),
+              "reason" A..= outcome.reason,
+              "inputs" A..= outcome.inputs,
+              "takeoverScore" A..= outcome.takeoverScore,
+              "vehicleType" A..= outcome.vehicleType,
+              "scoring" A..= scoring,
+              "gridResponse" A..= mbGridResp,
+              "attemptCount" A..= (tallies.attemptCount + if charged then 1 else 0),
+              "limitHitCount" A..= tallies.limitHitCount
+            ]
+    DAQuery.updateTakeoverVerifyResponse driverId rcId now response
+  case stored of
     Left err -> logError $ "RC takeover verify response not stored: " <> logCtx <> ", error=" <> show err
     Right () -> pure ()
+
+-- | Kept per driver and RC link across stored checks, to tune verifyRateLimit from real data: real Grid
+--   checks (attemptCount) and lockouts that refused a try (limitHitCount).
+data CheckTallies = CheckTallies {attemptCount :: Int, limitHitCount :: Int}
+
+-- | Read from the current link, the same row 'DAQuery.updateTakeoverVerifyResponse' writes.
+findStoredCheck :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Id DVRC.VehicleRegistrationCertificate -> UTCTime -> m (Maybe A.Value)
+findStoredCheck driverId rcId now = (>>= (.takeoverVerifyResponse)) <$> DAQuery.findLinkedByRCIdAndDriverId driverId rcId now
+
+-- | 0 for a check stored before the tallies existed.
+talliesOf :: Maybe A.Value -> CheckTallies
+talliesOf stored = CheckTallies {attemptCount = tally "attemptCount", limitHitCount = tally "limitHitCount"}
+  where
+    tally name = fromMaybe 0 $ stored >>= AT.parseMaybe (A.withObject "takeoverVerifyResponse" (A..: name))
+
+-- | Adds one to limitHitCount in the stored check, once per lockout however many tries it refuses, so
+--   retries during a lockout don't each cost a DB write. Best effort: never changes the refusal.
+recordLimitHit :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => StageContext -> Int -> m ()
+recordLimitHit StageContext {driverId, rcId} retryAfterSec =
+  void . withTryCatch "recordTakeoverLimitHit" $ do
+    firstOfLockout <- Redis.setNxExpire (takeoverPhotoLimitHitKey driverId) retryAfterSec ()
+    when firstOfLockout $ bumpTally driverId rcId "limitHitCount" (.limitHitCount)
+
+-- | Adds one to attemptCount for a charged check that failed (Grid timeout or 5xx), which throws before
+--   'storeVerifyResponse'. Best effort: never changes the failure.
+recordChargedFailure :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => StageContext -> m ()
+recordChargedFailure StageContext {driverId, rcId} =
+  void . withTryCatch "recordTakeoverChargedFailure" $ bumpTally driverId rcId "attemptCount" (.attemptCount)
+
+-- | Adds one to a tally in the stored check and keeps everything else, so the last verdict stays.
+bumpTally :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Id DVRC.VehicleRegistrationCertificate -> A.Key -> (CheckTallies -> Int) -> m ()
+bumpTally driverId rcId name tally = do
+  now <- getCurrentTime
+  stored <- findStoredCheck driverId rcId now
+  let count = tally (talliesOf stored) + 1
+  DAQuery.updateTakeoverVerifyResponse driverId rcId now $ case stored of
+    Just (A.Object o) -> A.Object (AKM.insert name (A.toJSON count) o)
+    _ -> A.object [name A..= count]
 
 -- | The photo part of the check: decode the image, ask Grid, judge the answers.
 --   Grid's answer comes back with the verdict, to be stored.
@@ -580,8 +633,25 @@ sha256Hex t = show (Hash.hashWith Hash.SHA256 (encodeUtf8 t :: BS.ByteString))
 base64DecodedSize :: Text -> Int
 base64DecodedSize b64 = (T.length b64 `div` 4) * 3 - T.length (T.takeWhileEnd (== '=') b64)
 
--- | Give back the attempt charged for a Grid call that got no answer. The sliding-window limiter stores one
---   frame number per hit, newest first. Best effort: a lost refund only costs the driver one attempt.
+-- | Charge one photo check. verifyRateLimit.limit checks, each within limitResetTimeInSec of the one before, lock
+--   the driver out for limitResetTimeInSec from the last of them; then they get a fresh set. Stores each check's
+--   POSIX second, newest first, under a key that expires limitResetTimeInSec after the latest check. A refused try
+--   is not stored; onRefused gets the seconds left. The refusal keeps the 429 HITS_LIMIT_EXCEED of the kernel
+--   limiter and adds errorPayload.retryAfterSec.
+chargeAttempt :: (MonadFlow m, CacheFlow m r) => Text -> (Int -> m ()) -> m ()
+chargeAttempt hitsKey onRefused = do
+  now <- floor . utcTimeToPOSIXSeconds <$> getCurrentTime
+  hits :: [Integer] <- fromMaybe [] <$> Redis.get hitsKey
+  case hits of
+    latest : _
+      | length hits >= verifyRateLimit.limit -> do
+        let retryAfterSec = fromInteger $ max 1 (latest + toInteger verifyRateLimit.limitResetTimeInSec - now)
+        onRefused retryAfterSec
+        throwError $ RCTakeoverPhotoHitsLimit retryAfterSec
+    _ -> Redis.setExp hitsKey (now : hits) verifyRateLimit.limitResetTimeInSec
+
+-- | Give back the attempt charged for a Grid call that got no answer: drops the newest stored check, so a refunded
+--   last check never starts the lockout. Best effort: a lost refund only costs the driver one attempt.
 refundAttempt :: (MonadFlow m, CacheFlow m r) => Text -> m ()
 refundAttempt hitsKey =
   void . withTryCatch "refundTakeoverAttempt" $
