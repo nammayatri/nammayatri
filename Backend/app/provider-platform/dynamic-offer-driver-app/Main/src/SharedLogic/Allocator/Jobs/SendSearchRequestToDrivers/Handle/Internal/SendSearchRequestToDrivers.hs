@@ -102,8 +102,9 @@ import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FareCalculator as Fare
 import SharedLogic.FarePolicy
+import SharedLogic.Finance.Prepaid (counterpartyDriver)
 import SharedLogic.Finance.Wallet (addOfferHoldsForSearchTry, getScheduledRideMinBalanceIfShort)
-import SharedLogic.Finance.WalletAccount (isMinBalanceEnforced)
+import SharedLogic.Finance.WalletAccount (isFleetWalletSubscriptionCity, isMinBalanceEnforced)
 import SharedLogic.GoogleTranslate
 import qualified SharedLogic.IncentiveJourney as SLJourney
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
@@ -765,7 +766,8 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
           result :: Either SomeException Bool <- C.try $ do
             now <- getCurrentTime
             mbFreshPoolData <- listToMaybe <$> DPD.getDriverPoolDataBatch [driverId]
-            walletMinBalanceEnforced <- isMinBalanceEnforced transporterConfig
+            walletMinBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
+            fleetPaysSubscription <- isFleetWalletSubscriptionCity transporterConfig
             let stillHasTierSelected = maybe False ((dp.driverPoolResult.serviceTier `elem`) . (.selectedServiceTiers)) mbFreshPoolData
                 stillHasAutoAcceptTierSelected = maybe False ((dp.driverPoolResult.serviceTier `elem`) . fromMaybe [] . (.selectedAutoAcceptTiers)) mbFreshPoolData
             stillMgAllowsSilent <- mgAllowsSilentAssignM dp
@@ -784,7 +786,7 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             let isPrepaidEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
                 isBillingEligible d = d.subscribed || isExemptFromPostpaidDuesFlag isPrepaidEnabled d.fleetOwnerId d.rideBillingModel
                 isStillLive =
-                  maybe False (\d -> not d.blocked && d.enabled && not (fromMaybe False d.isDisabledReasonFlag) && isBillingEligible d && isWalletMinBalanceEligible walletMinBalanceEnforced now cityServiceTiers d && isDriverModeEligibleHelper d.mode d.active) mbFreshPoolData
+                  maybe False (\d -> not d.blocked && d.enabled && not (fromMaybe False d.isDisabledReasonFlag) && isBillingEligible d && isWalletMinBalanceEligible walletMinBalanceEnforced fleetPaysSubscription now cityServiceTiers d && isDriverModeEligibleHelper d.mode d.active) mbFreshPoolData
                     && stillHasTierSelected
                     && stillHasAutoAcceptTierSelected
                     && stillMgAllowsSilent

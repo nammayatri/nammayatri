@@ -534,6 +534,8 @@ data DriverWalletConfig = DriverWalletConfig
     enableWalletTopup :: Kernel.Prelude.Bool,
     fetchWalletTransactionsFromClickhouse :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     fleetLinkedDriverWalletView :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.FleetLinkedDriverWalletView,
+    fleetMinWalletAmountForCashRides :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    fleetMinWalletBalanceToGoOnline :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     forceOnlineLedger :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     gstPercentage :: Kernel.Prelude.Double,
     instantPayoutExcludedRoles :: Kernel.Prelude.Maybe [Domain.Types.Person.Role],

@@ -34,6 +34,7 @@ data DriverFeeT f = DriverFeeT
     endTime :: B.C f Kernel.Prelude.UTCTime,
     feeType :: B.C f Domain.Types.DriverFee.FeeType,
     feeWithoutDiscount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    fleetOwnerId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     govtCharges :: B.C f Kernel.Types.Common.Money,
     govtChargesAmount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     hasSibling :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),

@@ -69,7 +69,7 @@ import qualified SharedLogic.ActiveDriversList as ADL
 import SharedLogic.Allocator
 import qualified SharedLogic.Allocator.Jobs.Overlay.SendOverlay as SLOSO
 import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr, getPaymentModeAndVehicleCategoryKey, jobDuplicationPreventionKey, roundToHalf, setCoinToCashUsedAmount, setCreateDriverFeeForServiceInSchedulerKey, toCreateDriverFeeForService)
-import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity)
 import SharedLogic.Finance.WalletFloor (WalletFloorOfflineFlow)
 import qualified SharedLogic.Finance.WalletFloor as WalletFloor
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
@@ -128,7 +128,7 @@ calculateDriverFeeForDrivers Job {id, jobInfo} = withLogTag ("JobId-" <> id.getI
     merchantOpCityId <- CQMOC.getMerchantOpCityId mbMerchantOpCityId merchant Nothing
     transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
     subscriptionConfigs <- CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId Nothing serviceName >>= fromMaybeM (InternalError $ "No subscription config found" <> show serviceName)
-    walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
+    walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
     driverFees <- getOrGenerateDriverFeeDataBasedOnServiceName serviceName startTime endTime merchantId merchantOpCityId transporterConfig recalculateManualReview subscriptionConfigs jobData.shardNum
     when (jobData.shardNum == Just 0 || isNothing jobData.shardNum) $
       updateCancellationPenaltyAccumulationFees serviceName transporterConfig merchant.id merchantOpCityId
@@ -149,7 +149,8 @@ calculateDriverFeeForDrivers Job {id, jobInfo} = withLogTag ("JobId-" <> id.getI
         driverFees
     flip C.catchAll (\e -> C.mask_ $ logError $ "Driver fee scheduler for merchant id " <> merchantId.getId <> " failed. Error: " <> show e) $ do
       for_ driverFeesToProccess $ \driverFee -> do
-        mbDriverPlan <- findByDriverIdWithServiceName (cast driverFee.driverId) serviceName
+        let fleetPays = isJust driverFee.fleetOwnerId
+        mbDriverPlan <- findByDriverIdWithServiceName (fromMaybe (cast driverFee.driverId) driverFee.fleetOwnerId) serviceName
         mbPlanFromDPlan <- getPlan mbDriverPlan serviceName merchantOpCityId (Just recalculateManualReview) (mbDriverPlan >>= (.vehicleCategory))
         let useDriverPlan = ((mbPlanFromDPlan <&> (.merchantOpCityId)) == Just driverFee.merchantOperatingCityId) && ((mbPlanFromDPlan <&> (.vehicleCategory)) == Just driverFee.vehicleCategory)
         mbPlan <- if useDriverPlan then pure mbPlanFromDPlan else maybe (pure Nothing) (\planId' -> CQP.findByIdAndPaymentModeWithServiceName planId' (fromMaybe MANUAL $ mbDriverPlan <&> (.planType)) serviceName) driverFee.planId
@@ -163,13 +164,16 @@ calculateDriverFeeForDrivers Job {id, jobInfo} = withLogTag ("JobId-" <> id.getI
                 (mandateSetupDate, mandateId, waiveOffMode, waiveOffPercentage, waiveOffValidTill) = case mbDriverPlan of
                   Nothing -> (now, Nothing, DPlan.NO_WAIVE_OFF, 0.0, Nothing) -- if there is no driverplan in that case we pass Nothing to avoid waiveoff in getFinalOrderAmount function
                   Just driverPlan -> (fromMaybe now driverPlan.mandateSetupDate, driverPlan.mandateId, driverPlan.waiveOfMode, driverPlan.waiverOffPercentage, driverPlan.waiveOffValidTill)
-                coinCashLeft = if plan.eligibleForCoinDiscount then max 0.0 $ maybe 0.0 (.coinCovertedToCashLeft) mbDriverStat else 0.0
+                coinCashLeft = if plan.eligibleForCoinDiscount && not fleetPays then max 0.0 $ maybe 0.0 (.coinCovertedToCashLeft) mbDriverStat else 0.0
 
             driver <- QP.findById (cast driverFee.driverId) >>= fromMaybeM (PersonDoesNotExist driverFee.driverId.getId)
             let numRidesForPlanCharges = calcNumRides driverFee transporterConfig - plan.freeRideCount
 
             --------- find all payment pending cancellation penalties ------------
-            cancellationPenalties <- QDF.findPendingCancellationPenaltiesForDriver (cast driverFee.driverId) serviceName merchant.id merchantOpCityId
+            cancellationPenalties <-
+              if fleetPays
+                then pure []
+                else QDF.findPendingCancellationPenaltiesForDriver (cast driverFee.driverId) serviceName merchant.id merchantOpCityId
             let totalCancellationPenalty = sum $ map (\cp -> roundToHalf cp.currency $ fromMaybe 0 cp.cancellationPenaltyAmount) cancellationPenalties
             driverFeeWithPenalties <-
               if totalCancellationPenalty > 0
@@ -259,9 +263,11 @@ calculateDriverFeeForDrivers Job {id, jobInfo} = withLogTag ("JobId-" <> id.getI
                     Right () -> pure ()
                 -- Floor, recharge and nudge are follow-ups: one driver's failure here must not stop the
                 -- rest of the batch (the next debit, ride end or go-online check runs them again).
-                withTryCatch "afterWalletDebit:nightly" (WalletFloor.afterWalletDebit transporterConfig driver) >>= \case
-                  Left err -> logError $ "Wallet floor follow-up failed for driver " <> driver.id.getId <> " after the nightly debit: " <> show err
-                  Right () -> pure ()
+                -- They are about the driver's own wallet, which a fee the fleet pays doesn't touch.
+                unless fleetPays $
+                  withTryCatch "afterWalletDebit:nightly" (WalletFloor.afterWalletDebit transporterConfig driver) >>= \case
+                    Left err -> logError $ "Wallet floor follow-up failed for driver " <> driver.id.getId <> " after the nightly debit: " <> show err
+                    Right () -> pure ()
               else
                 if isBlocked
                   then do
@@ -435,7 +441,8 @@ createCancellationPenaltyDriverFee paymentMode parentFee amount mbSplitOfDriverF
             validDays = parentFee.validDays,
             vehicleCategory = parentFee.vehicleCategory,
             vehicleNumber = Nothing,
-            collectedAtVendorId = Nothing
+            collectedAtVendorId = Nothing,
+            fleetOwnerId = parentFee.fleetOwnerId
           }
   QDF.create childDriverFee
   -- create dependents idempotently, so a retry completes a child whose vendor fee/invoice wasn't written
@@ -771,7 +778,7 @@ getOrGenerateDriverFeeDataBasedOnServiceName serviceName startTime endTime merch
                   if isNothing mbExistingDFee
                     then do
                       currency <- SMerchant.getCurrencyByMerchantOpCity merchantOperatingCityId
-                      driverFee <- mkDriverFee serviceName now mbStartTime mbEndTime merchantId dPlan.driverId Nothing 0 0.0 0.0 0.0 currency transporterConfig Nothing False Nothing (Just subsConfig)
+                      driverFee <- mkDriverFee serviceName now mbStartTime mbEndTime merchantId dPlan.driverId Nothing Nothing 0 0.0 0.0 0.0 currency transporterConfig Nothing False Nothing (Just subsConfig)
                       updateLastBillGeneratedAt (cast dPlan.driverId) serviceName endTime
                       QDF.create driverFee
                       return $ Just driverFee
@@ -1033,7 +1040,7 @@ sendManualPaymentLink Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) do
   now <- getCurrentTime
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = opCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound opCityId.getId)
   subscriptionConfigs <- CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName opCityId Nothing serviceName >>= fromMaybeM (InternalError $ "No subscription config found" <> show serviceName)
-  walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
   -- Validate that the time difference since endTime does not exceed the max delay threshold
   let nowLocalTime = addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) now
       timeDiffSinceEndTime = diffUTCTime nowLocalTime endTime

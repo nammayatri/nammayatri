@@ -75,7 +75,8 @@ findPendingFeesByDriverIdAndServiceName (Id driverId) mbDriverFeeIds serviceName
         [ Se.Is BeamDF.driverId $ Se.Eq driverId,
           Se.Is BeamDF.status $ Se.In [PAYMENT_PENDING, PAYMENT_OVERDUE],
           Se.Is BeamDF.serviceName $ Se.Eq (Just serviceName),
-          Se.Is BeamDF.feeType $ Se.Eq RECURRING_INVOICE
+          Se.Is BeamDF.feeType $ Se.Eq RECURRING_INVOICE,
+          Se.Is BeamDF.fleetOwnerId $ Se.Eq Nothing
         ]
           <> maybe [] (\driverFeeIds -> [Se.Is BeamDF.id $ Se.In (getId <$> driverFeeIds)]) mbDriverFeeIds
     ]
@@ -743,7 +744,8 @@ findAllByStatusAndDriverIdWithServiceName (Id driverId) driverFeeStatus mbDriver
         [ Se.Is BeamDF.feeType $ Se.In [RECURRING_INVOICE],
           Se.Is BeamDF.serviceName $ Se.Eq (Just serviceName),
           Se.Is BeamDF.status $ Se.In driverFeeStatus,
-          Se.Is BeamDF.driverId $ Se.Eq driverId
+          Se.Is BeamDF.driverId $ Se.Eq driverId,
+          Se.Is BeamDF.fleetOwnerId $ Se.Eq Nothing
         ]
           <> maybe [] (\driverFeeIds -> [Se.Is BeamDF.id $ Se.In (getId <$> driverFeeIds)]) mbDriverFeeIds
     ]
@@ -1325,6 +1327,7 @@ findPendingDuesForWalletMigration merchantOperatingCityId serviceName limit = do
           Se.Is BeamDF.serviceName $ Se.Eq (Just serviceName),
           Se.Is BeamDF.status $ Se.In [PAYMENT_PENDING, PAYMENT_OVERDUE],
           Se.Is BeamDF.feeType $ Se.In [RECURRING_INVOICE, RECURRING_EXECUTION_INVOICE, CANCELLATION_PENALTY],
+          Se.Is BeamDF.fleetOwnerId $ Se.Eq Nothing,
           Se.Or
             [ Se.Is BeamDF.autopayPaymentStage $ Se.Eq Nothing,
               Se.Is BeamDF.autopayPaymentStage $ Se.Not $ Se.In (Just <$> walletMigrationInFlightStages),
@@ -1351,6 +1354,7 @@ findInFlightDuesForWalletMigration merchantOperatingCityId serviceName limit = d
           Se.Is BeamDF.serviceName $ Se.Eq (Just serviceName),
           Se.Is BeamDF.status $ Se.In [PAYMENT_PENDING, PAYMENT_OVERDUE],
           Se.Is BeamDF.feeType $ Se.In [RECURRING_INVOICE, RECURRING_EXECUTION_INVOICE, CANCELLATION_PENALTY],
+          Se.Is BeamDF.fleetOwnerId $ Se.Eq Nothing,
           Se.Is BeamDF.autopayPaymentStage $ Se.In (Just <$> walletMigrationInFlightStages),
           Se.Is BeamDF.stageUpdatedAt $ Se.GreaterThanOrEq (Just inFlightSince)
         ]

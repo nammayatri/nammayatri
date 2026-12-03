@@ -235,8 +235,9 @@ import qualified SharedLogic.Allocator.Jobs.Wallet.MigratePendingDues as WalletD
 import qualified SharedLogic.DashboardAlert as SDA
 import qualified SharedLogic.DriverFee as SDF
 import qualified SharedLogic.DriverOnboarding as SDO
+import SharedLogic.Finance.Prepaid (counterpartyDriver)
 import qualified SharedLogic.Finance.Wallet as Wallet
-import SharedLogic.Finance.WalletAccount (isMinBalanceEnforced, isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isMinBalanceEnforced)
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.Merchant as SMerchant
 import qualified SharedLogic.Payment as SPayment
@@ -5361,7 +5362,7 @@ validateVehicleServiceTierUpdate merchantOpCityId existing req = do
   -- on in the effective config (any ConfigPilot patch applied).
   when (isJust existing.minWalletBalanceToGoOnline && isNothing newMinimum) $ do
     mbConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
-    minBalanceEnforced <- maybe (pure False) isMinBalanceEnforced mbConfig
+    minBalanceEnforced <- maybe (pure False) (isMinBalanceEnforced counterpartyDriver) mbConfig
     when minBalanceEnforced $ do
       tiers <- CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
       when (all (isNothing . (.minWalletBalanceToGoOnline)) (filter ((/= existing.id) . (.id)) tiers)) $
@@ -5960,7 +5961,7 @@ postMerchantConfigDriverWalletMigratePendingDues merchantShortId opCity = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   config <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  walletSubscriptionCity <- isWalletSubscriptionCity config
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity config
   unless walletSubscriptionCity $
     throwError $ InvalidRequest "Turn on subscriptionFromBalance for the city's driver wallet class (finance_account_config) and enableDriverWallet before moving pending dues"
   -- One migration per city at a time (the job releases the slot when it ends).

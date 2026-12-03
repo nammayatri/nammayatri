@@ -1008,7 +1008,9 @@ reserveWalletForCashRide transporterConfig driver booking mbFleetOwnerId mbSearc
         otherOfferHolds <- getWalletOfferHoldTotalExcluding walletOwnerId mbSearchTryId
         existingBookingHold <- getPendingWalletHoldAmountByReference walletCounterpartyType walletOwnerId booking.id.getId
         let netBalance = availableBalance + existingBookingHold - otherOfferHolds
-            minBalance = fromMaybe 0 dwc.minWalletAmountForCashRides
+            minBalance = case mbFleetOwnerId of
+              Just _ -> fromMaybe 0 dwc.fleetMinWalletAmountForCashRides
+              Nothing -> fromMaybe 0 dwc.minWalletAmountForCashRides
         when (netBalance - holdAmount < minBalance) $
           throwError (InvalidRequest "Insufficient earnings balance to cover cash ride deductions.")
         when (holdAmount > 0) $ do

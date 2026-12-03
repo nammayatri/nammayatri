@@ -30,7 +30,7 @@ import qualified Lib.Finance.Core.Types as Finance
 import Lib.Scheduler
 import SharedLogic.Allocator
 import qualified SharedLogic.DriverCancellationPenalty as DCP
-import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity)
 import SharedLogic.Finance.WalletFloor (WalletFloorOfflineFlow)
 import qualified SharedLogic.Finance.WalletFloor as WalletFloor
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
@@ -49,7 +49,7 @@ chargeWalletPenaltyJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ d
   let jobData = jobInfo.jobData
       cityId = jobData.merchantOperatingCityId
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound cityId.getId)
-  walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
   if walletSubscriptionCity
     then do
       driver <- QPerson.findById jobData.driverId >>= fromMaybeM (PersonNotFound jobData.driverId.getId)

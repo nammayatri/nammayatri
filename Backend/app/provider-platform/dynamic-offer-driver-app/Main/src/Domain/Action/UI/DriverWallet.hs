@@ -115,7 +115,7 @@ import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequestExtra as QPayoutRequestExtra
 import SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout (findKernelSweepRule)
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
-import SharedLogic.Finance.Prepaid (counterpartyFleetOwner, tdsReimbursementReferenceType)
+import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, tdsReimbursementReferenceType)
 import qualified SharedLogic.Finance.Rails as Rails
 import SharedLogic.Finance.Wallet
 import qualified SharedLogic.Finance.WalletAccount as WA
@@ -188,8 +188,8 @@ getWalletBalance (mbPersonId, _merchantId, _mocId) = do
       let walletResponse = baseResponse {DriverWallet.withdrawableBalance = roundAmountByCurrency' transporterConfig.currency <$> withdrawable}
       mbVariant <- fmap (.variant) <$> QVehicle.findById driverId
       tiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
-      isLive <- WA.isWalletSubscriptionCity transporterConfig
-      minBalanceEnforced <- WA.isMinBalanceEnforced transporterConfig
+      isLive <- WA.isDriverWalletSubscriptionCity transporterConfig
+      minBalanceEnforced <- WA.isMinBalanceEnforced counterpartyDriver transporterConfig
       let mbMinimum = mbVariant >>= WA.tierMinimum tiers
       -- A wallet that isn't charged from yet, in a city where no tier minimum is configured, has nothing
       -- new to show: the response stays what it always was.
@@ -1585,7 +1585,7 @@ clearDuesByWalletTopup ::
   Environment.Flow (Maybe PlanSubscribeRes)
 clearDuesByWalletTopup (driverId, merchantId, mocId) = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
-  walletSubscriptionCity <- WA.isWalletSubscriptionCity transporterConfig
+  walletSubscriptionCity <- WA.isDriverWalletSubscriptionCity transporterConfig
   if not walletSubscriptionCity
     then pure Nothing
     else do
@@ -1593,7 +1593,7 @@ clearDuesByWalletTopup (driverId, merchantId, mocId) = do
       if not (null unmigratedDues)
         then pure Nothing
         else do
-          (ownerCounterparty, ownerId) <- WalletSubscription.resolveWalletOwner driverId
+          (ownerCounterparty, ownerId) <- WalletSubscription.resolveWalletOwner Nothing driverId
           balance <- fromMaybe 0 <$> WA.getWalletAvailableBalanceByOwner ownerCounterparty ownerId
           mbVariant <- fmap (.variant) <$> QVehicle.findById driverId
           tiers <- CQVST.findAllByMerchantOpCityId mocId Nothing

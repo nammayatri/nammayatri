@@ -1169,6 +1169,8 @@ TransporterConfig:
       minimumWalletPayoutAmount: HighPrecMoney
       minWalletAmountForCashRides: Maybe HighPrecMoney
       minWalletAmountForScheduledRides: Maybe HighPrecMoney
+      fleetMinWalletBalanceToGoOnline: Maybe HighPrecMoney
+      fleetMinWalletAmountForCashRides: Maybe HighPrecMoney
       # Wallet summary a fleet-linked driver sees. Absent = FLEET_ACCOUNT.
       fleetLinkedDriverWalletView: Maybe FleetLinkedDriverWalletView
       payoutCutOffDays: Int

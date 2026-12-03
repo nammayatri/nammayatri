@@ -35,7 +35,8 @@ findAllFeeByTypeServiceStatusAndDriver serviceName driverId feeType status = do
         [ Se.Is Beam.serviceName $ Se.Eq (Just serviceName),
           Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId),
           Se.Is Beam.feeType $ Se.In feeType,
-          Se.Is Beam.status $ Se.In status
+          Se.Is Beam.status $ Se.In status,
+          Se.Is Beam.fleetOwnerId $ Se.Eq Nothing
         ]
     ]
 
@@ -110,6 +111,7 @@ updateByPrimaryKey (Domain.Types.DriverFee.DriverFee {..}) = do
       Se.Set Beam.endTime endTime,
       Se.Set Beam.feeType feeType,
       Se.Set Beam.feeWithoutDiscount feeWithoutDiscount,
+      Se.Set Beam.fleetOwnerId (Kernel.Types.Id.getId <$> fleetOwnerId),
       Se.Set Beam.govtCharges (Kernel.Prelude.roundToIntegral govtCharges),
       Se.Set Beam.govtChargesAmount (Kernel.Prelude.Just govtCharges),
       Se.Set Beam.hasSibling hasSibling,

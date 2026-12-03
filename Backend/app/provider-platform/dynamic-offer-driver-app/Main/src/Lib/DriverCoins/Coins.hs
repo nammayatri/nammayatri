@@ -79,7 +79,7 @@ import qualified Lib.Yudhishthira.Types as LYT
 import SharedLogic.Finance.PostActions (PostActionsEnv)
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
 import qualified SharedLogic.Finance.Wallet as SLFW
-import SharedLogic.Finance.WalletAccount (isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity)
 import qualified Storage.CachedQueries.MonetaryRewardConfig as CWCQ
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.CoinsConfig (CoinsConfigDimensions (..))
@@ -198,7 +198,7 @@ driverCoinsEvent driverId mbDriver merchantId merchantOpCityId eventType entityI
   let incentiveCohortFunctions = maybe [] (extractDriverIncentiveCohortFunctions . (.driverTag)) mbDriver
   -- Wallet-subscription cities: rewards stay coins (which can pay the subscription only); cash
   -- straight into the wallet would end up paying GST.
-  walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
   if fromMaybe False transporterConfig.enableDirectWalletIncentives && not walletSubscriptionCity
     then driverMonetaryRewardEvent driverId merchantId merchantOpCityId eventType entityId vehCategory mbConfigVersionMap transporterConfig combinedBlacklist mbFleetOwnerId
     else case eventType of

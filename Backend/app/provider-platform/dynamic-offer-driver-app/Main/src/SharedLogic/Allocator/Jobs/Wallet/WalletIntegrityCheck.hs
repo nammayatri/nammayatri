@@ -50,7 +50,7 @@ import qualified Sequelize as Se
 import SharedLogic.Allocator
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import SharedLogic.Finance.PostActions (PostActionsEnv)
-import SharedLogic.Finance.WalletAccount (getWalletBalanceByOwner, isWalletSubscriptionCity)
+import SharedLogic.Finance.WalletAccount (getWalletBalanceByOwner, isDriverWalletSubscriptionCity)
 import SharedLogic.Finance.WalletBalanceCache (setDriverWalletBalanceInPool)
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
 import Storage.Beam.SchedulerJob ()
@@ -79,7 +79,7 @@ walletIntegrityCheck Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound cityId.getId)
   now <- getCurrentTime
   -- Scheduled only in a wallet-subscription city; a city that left it since has nothing to check.
-  walletSubscriptionCity <- isWalletSubscriptionCity transporterConfig
+  walletSubscriptionCity <- isDriverWalletSubscriptionCity transporterConfig
   when walletSubscriptionCity $ do
     -- 1. Wallet-collected fees must have their debit.
     let checkFees mbLastFeeId = do

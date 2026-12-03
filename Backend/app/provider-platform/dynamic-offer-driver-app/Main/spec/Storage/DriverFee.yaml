@@ -2,6 +2,7 @@ imports:
   Merchant: Domain.Types.Merchant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   Driver: Domain.Types.Person
+  Person: Domain.Types.Person
   Plan: Domain.Types.Plan
   PaymentMode: Domain.Types.Plan
   ServiceNames: Domain.Types.Plan
@@ -102,6 +103,7 @@ DriverFee:
     validDays: Maybe Int
     cancellationPenaltyAmount: Maybe HighPrecMoney
     addedToFeeId: Maybe (Id DriverFee)
+    fleetOwnerId: Maybe (Id Person)
 
   derives: "Generic, Show, Eq"
 
@@ -204,6 +206,7 @@ DriverFee:
         and:
           - eq: [serviceName, driverId]
           - in: [feeType, status]
+          - fleetOwnerId: "Nothing|CIM"
 
     updateOfferAndPlanDetails:
       kvFunction: updateOneWithKV

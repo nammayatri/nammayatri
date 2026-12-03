@@ -303,6 +303,8 @@ data DriverError
   | UnacceptedMandatoryPolicies [Common.PolicyType]
   | AvailableForRidesNotIdleEnough Int
   | WalletBalanceBelowMinimum WalletBalanceBelowMinimumPayload
+  | FleetPlanNotSelected Text
+  | FleetWalletBalanceBelowMinimum WalletBalanceBelowMinimumPayload
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''DriverError
@@ -332,6 +334,8 @@ instance IsBaseError DriverError where
   toMessage (UnacceptedMandatoryPolicies types) = Just $ "Cannot go online: unaccepted mandatory policies: " <> T.intercalate ", " (map (T.pack . show) types)
   toMessage (AvailableForRidesNotIdleEnough minIdleMinutes) = Just $ "Available for rides can be turned on only after " <> show minIdleMinutes <> " minutes online without a ride request."
   toMessage (WalletBalanceBelowMinimum (WalletBalanceBelowMinimumPayload walletBalance required _ _ _ _)) = Just $ "Wallet balance " <> show walletBalance <> " is below the required " <> show required <> ". Recharge your wallet to go online."
+  toMessage (FleetPlanNotSelected fleetOwnerId) = Just $ "Fleet with id = " <> fleetOwnerId <> " has not selected any plan. Ask your fleet owner to choose one to go online."
+  toMessage (FleetWalletBalanceBelowMinimum (WalletBalanceBelowMinimumPayload walletBalance required _ _ _ _)) = Just $ "Fleet wallet balance " <> show walletBalance <> " is below the required " <> show required <> ". Ask your fleet owner to recharge the fleet wallet to go online."
 
 instance IsHTTPError DriverError where
   toErrorCode = \case
@@ -359,6 +363,8 @@ instance IsHTTPError DriverError where
     UnacceptedMandatoryPolicies _ -> "UNACCEPTED_MANDATORY_POLICIES"
     AvailableForRidesNotIdleEnough _ -> "AVAILABLE_FOR_RIDES_NOT_IDLE_ENOUGH"
     WalletBalanceBelowMinimum _ -> "WALLET_BALANCE_BELOW_MINIMUM"
+    FleetPlanNotSelected _ -> "FLEET_PLAN_NOT_SELECTED"
+    FleetWalletBalanceBelowMinimum _ -> "FLEET_WALLET_BALANCE_BELOW_MINIMUM"
   toHttpCode = \case
     DriverAccountDisabled -> E403
     DriverWithoutVehicle _ -> E400
@@ -384,10 +390,13 @@ instance IsHTTPError DriverError where
     UnacceptedMandatoryPolicies _ -> E403
     AvailableForRidesNotIdleEnough _ -> E400
     WalletBalanceBelowMinimum _ -> E402
+    FleetPlanNotSelected _ -> E400
+    FleetWalletBalanceBelowMinimum _ -> E402
 
 instance IsAPIError DriverError where
   toPayload (DriverAccountBlocked errorPayload) = toJSON errorPayload
   toPayload (WalletBalanceBelowMinimum errorPayload) = toJSON errorPayload
+  toPayload (FleetWalletBalanceBelowMinimum errorPayload) = toJSON errorPayload
   toPayload _ = Null
 
 data DriverWalletError
