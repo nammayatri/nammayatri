@@ -24,6 +24,12 @@ create = createWithKV
 createMany :: (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.IncentiveJourney.Domain.Types.UserCohortMapping.UserCohortMapping] -> m ()
 createMany = traverse_ create
 
+findAllByCohortMappingId ::
+  (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping.CohortJourneyMapping ->
+  m [Lib.IncentiveJourney.Domain.Types.UserCohortMapping.UserCohortMapping]
+findAllByCohortMappingId cohortMappingId = do findAllWithKV [Se.Is Beam.cohortMappingId $ Se.Eq (Kernel.Types.Id.getId cohortMappingId)]
+
 findById ::
   (Lib.IncentiveJourney.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.Types.Id.Id Lib.IncentiveJourney.Domain.Types.UserCohortMapping.UserCohortMapping ->
