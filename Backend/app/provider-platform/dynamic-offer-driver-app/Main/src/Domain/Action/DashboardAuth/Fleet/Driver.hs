@@ -59,6 +59,7 @@ import qualified API.Types.ProviderPlatform.Fleet.Driver
 import qualified API.Types.ProviderPlatform.Fleet.Driver as CreateDriverBusRouteMappingReq (CreateDriverBusRouteMappingReq (..))
 import qualified API.Types.ProviderPlatform.Fleet.Driver as CreateDriversReq (CreateDriversReq (..))
 import qualified API.Types.ProviderPlatform.Fleet.Driver as CreateVehiclesReq (CreateVehiclesReq (..))
+import qualified API.Types.ProviderPlatform.Fleet.RegistrationV2
 import qualified Dashboard.Common
 import qualified Dashboard.Common.Driver
 import qualified Dashboard.ProviderPlatform.Management.DriverRegistration
@@ -201,7 +202,10 @@ postDriverUpdateFleetOwnerInfo a6 a5 a4 a3 a2 a1 = do
   fleetOwnerId <- SharedLogic.Fleet.getFleetOwnerId (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) a2
   Kernel.Prelude.unless (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4 Kernel.Prelude.== a3.getId Kernel.Prelude.&& fleetOwnerId Kernel.Prelude.== Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) $
     Kernel.Utils.Common.throwError Kernel.Types.Error.AccessDenied
-  Domain.Action.Dashboard.Fleet.Driver.postDriverUpdateFleetOwnerInfo a6 a5 (Kernel.Types.Id.Id fleetOwnerId) a1
+  mbRoleSwitch <- Kernel.Prelude.maybe (Kernel.Prelude.pure Kernel.Prelude.Nothing) (Tools.Auth.DashboardUserAuth.fleetOwnerRoleSwitch fleetOwnerId . (Kernel.Prelude.== API.Types.ProviderPlatform.Fleet.RegistrationV2.RENTAL_FLEET)) a1.fleetType
+  res <- Domain.Action.Dashboard.Fleet.Driver.postDriverUpdateFleetOwnerInfo a6 a5 (Kernel.Types.Id.Id fleetOwnerId) a1
+  Kernel.Prelude.whenJust mbRoleSwitch Tools.Auth.DashboardUserAuth.setFleetOwnerRole
+  Kernel.Prelude.pure res
 
 getDriverFleetOperatorInfo :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.FleetOwnerInfoRes)
 getDriverFleetOperatorInfo a7 a6 _a5 a4 a3 a2 a1 = do
@@ -323,8 +327,10 @@ postDriverFleetOnboardingLinkConsent a5 a4 a3 a2 a1 = do
 postDriverFleetDriverUpdate :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Fleet.Driver.UpdateDriverReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetDriverUpdate a5 a4 a3 a2 a1 = do
   Kernel.Prelude.whenJust a1.email $ \email -> Tools.Auth.DashboardRegistration.assertDashboardEmailAvailable email a2.getId
+  mbRoleSwitch <- Kernel.Prelude.maybe (Kernel.Prelude.pure Kernel.Prelude.Nothing) (Tools.Auth.DashboardUserAuth.fleetOwnerRoleSwitch a2.getId . (Kernel.Prelude.== API.Types.ProviderPlatform.Fleet.RegistrationV2.RENTAL_FLEET)) a1.fleetType
   res <- Domain.Action.Dashboard.Fleet.Driver.postDriverFleetDriverUpdate a5 a4 a2 (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a1
   Tools.Auth.DashboardRegistration.updateDashboardPersonProfile a2.getId a1.firstName a1.lastName a1.email a1.mobileNo a1.mobileCountryCode
+  Kernel.Prelude.whenJust mbRoleSwitch Tools.Auth.DashboardUserAuth.setFleetOwnerRole
   Kernel.Prelude.pure res
 
 getDriverFleetVehicleListStats :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Data.Time.Day -> Data.Time.Day -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.FleetVehicleStatsRes)
