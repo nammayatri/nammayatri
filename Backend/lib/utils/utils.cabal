@@ -34,7 +34,10 @@ library
       Utils.Common.Cac.UtilsConstants
       Utils.Common.Cac.UtilsTH
       Utils.Common.CacUtils
+      Utils.Common.CloudRedis
       Utils.Common.CrossCloudProxy
+      Utils.Common.CrossCloudProxy.LoginRoutes
+      Utils.Common.CrossCloudProxy.SignedClientIp
       Utils.Common.Events
       Utils.Common.JWT.Config
       Utils.Common.JWT.TransitClaim
