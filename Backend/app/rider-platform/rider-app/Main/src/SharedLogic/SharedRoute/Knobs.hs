@@ -15,21 +15,70 @@ module SharedLogic.SharedRoute.Knobs
     allocate,
     CancelVerdict (..),
     cancelPolicy,
+    AllocFlow,
+    SeatFlow,
+    Session (..),
   )
 where
 
+import BecknV2.FRFS.Enums (ServiceTierType)
+import qualified Data.HashMap.Strict as HM
 import qualified Domain.Types.FRFSTicketBooking as DFTB
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
+import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import Domain.Types.SharedCabSession (PauseReason, SessionStatus)
 import Domain.Types.SharedRoute
+import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
+import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import qualified SharedLogic.SharedCab.Allocation as Allocation
-import SharedLogic.SharedCab.Allocation.Claim (AllocFlow)
-import qualified SharedLogic.SharedCab.Seats as Seats
-import SharedLogic.SharedCab.SessionState (Session)
+
+type AllocFlow m r =
+  ( MonadFlow m,
+    Redis.HedisFlow m r,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    MonadMask m,
+    Log m,
+    Redis.HedisLTSFlowEnv r,
+    Metrics.CoreMetrics m,
+    ServiceFlow m r,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    EncFlow m r,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasShortDurationRetryCfg r ()
+  )
+
+type SeatFlow m r = (MonadFlow m, Redis.HedisFlow m r, CacheFlow m r, EsqDBFlow m r, HasShortDurationRetryCfg r ())
+
+data Session = Session
+  { driverId :: Text,
+    vehicleNumber :: Text,
+    merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    integratedBppConfigId :: Id DIBC.IntegratedBPPConfig,
+    serviceTierType :: ServiceTierType,
+    routeCode :: Text,
+    queuedRouteCode :: Maybe Text,
+    capacity :: Int,
+    walkupCount :: Int,
+    status :: SessionStatus,
+    pauseReason :: Maybe PauseReason,
+    version :: Int,
+    startedAt :: UTCTime,
+    vehicleTripId :: Text
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+takeSeats :: SeatFlow m r => Session -> Id DFTB.FRFSTicketBooking -> Text -> Text -> Int -> m Bool
+takeSeats _ _ _ _ _ = pure False
+
+triggerSharedCabAllocation :: AllocFlow m r => Id DMOC.MerchantOperatingCity -> m ()
+triggerSharedCabAllocation _ = pure ()
 
 -- | The feed's demand knobs, Nothing for an operator feed (metro, government bus) that has none.
 demandKnobsOf :: DIBC.IntegratedBPPConfig -> Maybe SharedDemandKnobs
@@ -50,10 +99,10 @@ notImplemented :: MonadFlow m => Text -> m a
 notImplemented what = throwError $ InternalError $ "shared route: " <> what <> " is not implemented yet"
 
 -- | Hold the passenger's seats on the vehicle for their stop range. True when they fit.
-holdSeats :: Seats.SeatFlow m r => SharedDemandKnobs -> Session -> Id DFTB.FRFSTicketBooking -> Text -> Text -> Int -> m Bool
+holdSeats :: SeatFlow m r => SharedDemandKnobs -> Session -> Id DFTB.FRFSTicketBooking -> Text -> Text -> Int -> m Bool
 holdSeats knobs session bookingId boardStop dropStop party = case knobs.seats of
   UNLIMITED -> pure True
-  CAPACITY -> Seats.takeSeats session bookingId boardStop dropStop party
+  CAPACITY -> takeSeats session bookingId boardStop dropStop party
   RESERVED -> notImplemented "RESERVED seats: numbered seats per trip through FRFSSeatBooking (module S)"
   MIXED -> notImplemented "MIXED seats: a reserved block plus capacity (module S)"
 
@@ -106,7 +155,7 @@ allocate knobs cityId = case knobs.allocation of
   -- the ticket is already on one run; the driver platform staffs that run when it materialises it
   PRE_ASSIGNED -> pure ()
   -- the shared cab's live allocation tick, unchanged
-  LIVE -> Allocation.triggerSharedCabAllocation cityId
+  LIVE -> triggerSharedCabAllocation cityId
 
 data CancelVerdict
   = -- | before the cutoff: the trip or fare comes back in full

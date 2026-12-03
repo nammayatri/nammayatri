@@ -19,6 +19,7 @@ import Control.Applicative ((<|>))
 import Data.List (nub, sortOn)
 import qualified Data.Text as T
 import Domain.Action.UI.Person as Fields
+import Domain.Action.UI.SharedCabInternal (sharedCabEnabled)
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Person as DP
 import Domain.Types.Route as Fields
@@ -33,12 +34,10 @@ import qualified Lib.JourneyModule.Utils as JLU
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.SharedCab.Config as Config
 import qualified SharedLogic.SharedCab.Demand as Demand
-import SharedLogic.SharedCab.Enabled (sharedCabEnabled)
 import SharedLogic.SharedCab.Interest (bestEffort)
 import SharedLogic.SharedCab.LegState (isSharedCabAgency)
 import qualified SharedLogic.SharedCab.Lts as Lts
 import qualified SharedLogic.SharedCab.Schedule as Schedule
-import SharedLogic.SharedCab.StopProgress (isFreshPosition)
 import qualified Storage.CachedQueries.Merchant.MultiModalBus as CQMMB
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.Queries.Person as QP
@@ -143,7 +142,7 @@ sharedCabRouteServiceability person cabIbc req legReqs = do
     routes <- forM (nub legReq.routeCodes) $ \code -> do
       mbRoute <- OTPRest.getRouteByRouteId cabIbc code
       tracked <- either (const []) identity <$> withTryCatch "sharedCab:serviceability:tracked" (Lts.readRoutePositions cabIbc.id code)
-      let live = [undeclaredVehicle now (isJust req.vehicleNumber) cab | cab <- tracked, isFreshPosition now cfg.ltsMaxAgeSec cab, maybe True (== cab.vehicleNumber) req.vehicleNumber]
+      let live = [undeclaredVehicle now (isJust req.vehicleNumber) cab | cab <- tracked, Lts.isFreshPosition now cfg.ltsMaxAgeSec cab, maybe True (== cab.vehicleNumber) req.vehicleNumber]
           boardEta v = (.arrivalTimeUnix) <$> (find (\e -> Just e.stopCode == req.sourceStopCode) =<< v.eta)
       pure
         ApiTypes.RouteWithLiveVehicle

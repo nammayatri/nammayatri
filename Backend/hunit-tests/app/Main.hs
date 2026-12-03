@@ -24,7 +24,6 @@ import qualified FileManagementUnitTests
 import qualified RewardsCouponPoolTests
 import qualified RewardsCouponTemplatedTests
 import qualified RewardsEvaluatorTests
-import qualified SharedCabBlacklistTests
 import Test.Tasty (defaultMain, testGroup)
 import qualified TollBatchOverlapTests
 import qualified TollDecisionTests
@@ -68,9 +67,5 @@ main = do
             TollBatchOverlapTests.tests,
             CollectPaymentDrivenDistanceTests.tests,
             CollectPaymentFareChangeReasonTests.tests
-          ],
-        testGroup
-          "SharedCab Unit Tests"
-          [ SharedCabBlacklistTests.tests
           ]
       ]

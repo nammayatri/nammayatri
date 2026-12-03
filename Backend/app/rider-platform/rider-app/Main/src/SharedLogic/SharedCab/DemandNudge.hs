@@ -23,8 +23,8 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import SharedLogic.CallBPPInternal (NudgeRoute (..), NudgeStop (..), OnRouteCab (..))
 import qualified SharedLogic.SharedCab.Config as Config
+import SharedLogic.SharedCab.Demand (activeDemandRoutesKey, sessionSeenKey)
 import qualified SharedLogic.SharedCab.Demand as Demand
-import SharedLogic.SharedCab.Keys (activeDemandRoutesKey, sessionSeenKey)
 import qualified SharedLogic.SharedCab.Lts as Lts
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 

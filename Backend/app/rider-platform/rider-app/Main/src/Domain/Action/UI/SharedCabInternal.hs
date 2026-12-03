@@ -3,10 +3,12 @@ module Domain.Action.UI.SharedCabInternal
     getSharedCabRidePassengers,
     getSharedCabSession,
     postSharedCabBookingOperations,
+    sharedCabEnabled,
   )
 where
 
 import qualified API.Types.UI.SharedCabInternal as API
+import qualified BecknV2.OnDemand.Enums as Enums
 import Data.List (lookup)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
@@ -15,23 +17,29 @@ import qualified Domain.Types.FRFSTicketBooking as DFTB
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBookingStatus
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
+import qualified Domain.Types.Journey as DJourney
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RouteStopMapping as DRSM
+import qualified Domain.Types.SharedCabSession as View
 import qualified Domain.Types.SharedRoute as DSharedRoute
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getConfig)
+import SharedLogic.FRFSCancelJourney (endJourneyIfOnlyTransitLeg)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.SharedCab.Booking as Booking
 import qualified SharedLogic.SharedCab.Config as Config
 import qualified SharedLogic.SharedCab.Demand as Demand
-import qualified SharedLogic.SharedCab.SessionView as View
-import qualified SharedLogic.SharedCab.StopProgress as StopProgress
+import SharedLogic.SharedCab.LegState (isSharedCabAgency)
+import SharedLogic.SharedCab.Lts (CabTrack (..), aheadStopCodes, isFreshPosition, nextStopCode, readRoutePosition)
 import qualified SharedLogic.SharedRoute.Manifest as Manifest
 import qualified Storage.CachedQueries.IntegratedBPPConfig as CQIBC
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
+import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.FRFSTicket as QFRFSTicket
 import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 import qualified Storage.Queries.PersonExtra as QPersonExtra
@@ -80,7 +88,7 @@ getSharedCabRidePassengers rideId mbToken = do
   if null bookings
     then pure []
     else do
-      fork "sharedRunDropArrived" (StopProgress.dropArrivedRiders bookings)
+      fork "sharedRunDropArrived" (dropArrivedRiders bookings)
       tickets <- QFRFSTicket.findAllByTicketBookingIds (map (.id) bookings)
       let statusByBooking = Map.fromList [(t.frfsTicketBookingId, t.status) | t <- tickets]
       persons <- QPersonExtra.findAllByIds (map (.riderId) bookings)
@@ -168,7 +176,7 @@ runSessionView rideId = do
         available = 0,
         version = 0,
         riders,
-        stops = [View.sessionStopOf st.stopCode st.stopName st.stopPoint | st <- stops],
+        stops = [sessionStopOf st.stopCode st.stopName st.stopPoint | st <- stops],
         shapePolyline = Nothing,
         vehicle = Nothing,
         tripEarnings = if null carried then Nothing else Just (sum carried)
@@ -200,3 +208,35 @@ sessionRoute integratedBppConfig code = do
         nextStopCodes = map (.stopCode) stops,
         nextStopEtas = Just [View.NextStop {code = st.stopCode, name = st.stopName, etaSec = Nothing} | st <- stops]
       }
+
+sessionStopOf :: Text -> Text -> LatLong -> View.SessionStop
+sessionStopOf code name point = View.SessionStop {code, name, lat = point.lat, lon = point.lon}
+
+sharedCabEnabled :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> m Bool
+sharedCabEnabled cityId = do
+  configs <- SIBC.findAllIntegratedBPPConfig cityId Enums.BUS DIBC.APPLICATION
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing
+  pure $ any (isSharedCabAgency . (.agencyKey)) configs && (riderConfig >>= (.sharedCabConfig) >>= (.enabled)) /= Just False
+
+dropArrivedRiders :: [DFTB.FRFSTicketBooking] -> Environment.Flow ()
+dropArrivedRiders bookings =
+  whenJust (listToMaybe [(run, routeCode, plate) | run <- bookings, Just routeCode <- [run.routeCode], Just plate <- [run.vehicleNumber]]) $ \(run, routeCode, plate) -> do
+    cfg <- Config.getTunables run.merchantOperatingCityId
+    now <- getCurrentTime
+    mbTrack <- mfilter (isFreshPosition now cfg.ltsMaxAgeSec) <$> readRoutePosition run.integratedBppConfigId routeCode plate
+    whenJust mbTrack $ \track -> whenJust (nextStopCode track) $ \nextStop -> do
+      let ahead = aheadStopCodes track
+          reached stop = stop `notElem` ahead || (stop == nextStop && track.onStop == Just True)
+      forM_ (filter (reached . (.toStationCode)) bookings) markDropped
+
+markDropped :: DFTB.FRFSTicketBooking -> Environment.Flow ()
+markDropped booking = do
+  rideOver <- Booking.withBookingLock booking.id $ do
+    tickets <- QFRFSTicket.findAllByTicketBookingId booking.id
+    let droppable = filter ((== DFRFSTicket.INPROGRESS) . (.status)) tickets
+    forM_ droppable $ \ticket ->
+      QFRFSTicket.updateStatusByTBookingIdAndTicketNumber DFRFSTicket.USED ticket.scannedByVehicleNumber booking.id ticket.ticketNumber
+    pure $ not (null droppable) && notElem DFRFSTicket.ACTIVE (map (.status) tickets)
+  when rideOver $
+    withTryCatch "sharedCab:markDropped:endJourney" (endJourneyIfOnlyTransitLeg DJourney.FEEDBACK_PENDING booking.searchId.getId)
+      >>= either (\e -> logError $ "shared-cab journey not ended for dropped booking " <> booking.id.getId <> ": " <> show e) pure

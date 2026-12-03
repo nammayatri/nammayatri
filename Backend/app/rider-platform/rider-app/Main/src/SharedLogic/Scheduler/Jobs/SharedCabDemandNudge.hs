@@ -4,7 +4,9 @@ module SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
 where
 
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified Data.HashMap.Strict as HM
 import Data.IORef (newIORef, readIORef, writeIORef)
+import Domain.Action.UI.SharedCabInternal (sharedCabEnabled)
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -17,18 +19,28 @@ import Lib.Scheduler
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import SharedLogic.JobScheduler
-import SharedLogic.SharedCab.Allocation (InternalEndpointFlow)
 import qualified SharedLogic.SharedCab.Config as Config
 import SharedLogic.SharedCab.DemandNudge (runDemandNudge)
-import SharedLogic.SharedCab.Enabled (sharedCabEnabled)
 import SharedLogic.SharedCab.LegState (isSharedCabAgency)
 import SharedLogic.SharedCab.Schedule (claimDemandNudgeRun, claimedTick, ownDemandNudgeChain, scheduleNextDemandNudge)
-import SharedLogic.SharedCab.SessionState (SessionFlow)
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import Tools.Error
 
-type DemandNudgeFlow m r c = (SessionFlow m r c, MonadMask m, JobCreator r m, Redis.HedisLTSFlowEnv r, Metrics.CoreMetrics m, HasShortDurationRetryCfg r c, InternalEndpointFlow m r, HasRequestId r)
+type DemandNudgeFlow m r c =
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    MonadFlow m,
+    MonadReader r m,
+    Forkable m,
+    MonadMask m,
+    JobCreator r m,
+    Redis.HedisLTSFlowEnv r,
+    Metrics.CoreMetrics m,
+    HasShortDurationRetryCfg r c,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  )
 
 sharedCabDemandNudge :: DemandNudgeFlow m r c => Job 'SharedCabDemandNudge -> m ExecutionResult
 sharedCabDemandNudge Job {jobInfo} = do
