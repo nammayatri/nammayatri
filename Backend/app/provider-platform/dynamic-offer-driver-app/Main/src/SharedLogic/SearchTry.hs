@@ -195,48 +195,51 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
         let totalBatchTime = fromIntegral (max 0 (driverPoolConfig.maxNumberOfBatches - 1)) * batchTime + offerValidity
         let scheduleTryTimes = secondsToNominalDiffTime . Seconds <$> driverPoolConfig.scheduleTryTimes
             instantReallocation = maybe True (\scheduleTryTime -> diffUTCTime searchReq.startTime now <= scheduleTryTime) (listToMaybe scheduleTryTimes)
-        if not searchTry.isScheduled || (instantReallocation && isRepeatSearch)
-          then do
-            -- Write this try's budget before the inline first batch: under CONTINUOUS batching that
-            -- batch checks the budget, and the key is shared with any earlier try of this search.
-            SharedRedisKeys.setBatchConfig searchReq.transactionId $
-              SharedRedisKeys.BatchConfig
-                { totalBatches = driverPoolConfig.maxNumberOfBatches,
-                  batchTime = nominalDiffTimeToSeconds batchTime,
-                  batchingStartedAt = now,
-                  batchingExpireAt = totalBatchTime `addUTCTime` now
-                }
-            dispatchStartTime <- getCurrentTime
-            (res, _, mbNewScheduleTimeIn) <- sendSearchRequestToDrivers driverPoolConfig searchTry searchBatchInput goHomeCfg
-            afterDispatchTime <- getCurrentTime
-            let inTime = singleBatchProcessingTempDelay + maybe (fromIntegral (getNextBatchScheduleTime driverPoolConfig)) fromIntegral mbNewScheduleTimeIn
-                -- Anchor batch 2 on batch 1's START: the inline dispatch above (pool
-                -- computation + fan-out) can take seconds, and scheduling relative to
-                -- its end would push the whole batch chain back by that much.
-                inTime' = max 1 (inTime - diffUTCTime afterDispatchTime dispatchStartTime)
-            case res of
-              (ReSchedule _) -> scheduleBatching searchTry inTime'
-              _ -> return ()
-            logInfo $ "initiateDriverSearchBatch: " <> show (totalBatchTime `addUTCTime` now)
-          else do
-            mbScheduleTime <- getNextScheduleTime driverPoolConfig searchReq now
-            case mbScheduleTime of
-              Just scheduleTime -> do
-                scheduleBatching searchTry scheduleTime
-                let batchingStartedAt = scheduleTime `addUTCTime` now
+            -- a shuttle run that reaches its departure still unassigned is cancelled, not searched on: a repeat search
+            -- here would otherwise dispatch instantly again and keep going until the try expires, after the run left
+            shuttleRunDeparted = DTC.isSharedRouteTrip searchTry.tripCategory && now >= searchReq.startTime
+        if shuttleRunDeparted
+          then cancelUnassignedRun searchTry
+          else
+            if not searchTry.isScheduled || (instantReallocation && isRepeatSearch)
+              then do
+                -- Write this try's budget before the inline first batch: under CONTINUOUS batching that
+                -- batch checks the budget, and the key is shared with any earlier try of this search.
                 SharedRedisKeys.setBatchConfig searchReq.transactionId $
                   SharedRedisKeys.BatchConfig
                     { totalBatches = driverPoolConfig.maxNumberOfBatches,
                       batchTime = nominalDiffTimeToSeconds batchTime,
-                      batchingStartedAt,
-                      batchingExpireAt = totalBatchTime `addUTCTime` batchingStartedAt
+                      batchingStartedAt = now,
+                      batchingExpireAt = totalBatchTime `addUTCTime` now
                     }
-                logInfo $ "initiateDriverSearchBatch: " <> show (totalBatchTime `addUTCTime` batchingStartedAt)
-                scheduleTopDriversRound searchTry driverPoolConfig now
-              Nothing -> do
-                booking <- QRB.findByQuoteId searchTry.estimateId >>= fromMaybeM (BookingDoesNotExist searchTry.estimateId)
-                QST.updateStatus DST.CANCELLED searchTry.id
-                SBooking.cancelBooking booking Nothing merchant
+                dispatchStartTime <- getCurrentTime
+                (res, _, mbNewScheduleTimeIn) <- sendSearchRequestToDrivers driverPoolConfig searchTry searchBatchInput goHomeCfg
+                afterDispatchTime <- getCurrentTime
+                let inTime = singleBatchProcessingTempDelay + maybe (fromIntegral (getNextBatchScheduleTime driverPoolConfig)) fromIntegral mbNewScheduleTimeIn
+                    -- Anchor batch 2 on batch 1's START: the inline dispatch above (pool
+                    -- computation + fan-out) can take seconds, and scheduling relative to
+                    -- its end would push the whole batch chain back by that much.
+                    inTime' = max 1 (inTime - diffUTCTime afterDispatchTime dispatchStartTime)
+                case res of
+                  (ReSchedule _) -> scheduleBatching searchTry inTime'
+                  _ -> return ()
+                logInfo $ "initiateDriverSearchBatch: " <> show (totalBatchTime `addUTCTime` now)
+              else do
+                mbScheduleTime <- getNextScheduleTime driverPoolConfig searchReq now
+                case mbScheduleTime of
+                  Just scheduleTime -> do
+                    scheduleBatching searchTry scheduleTime
+                    let batchingStartedAt = scheduleTime `addUTCTime` now
+                    SharedRedisKeys.setBatchConfig searchReq.transactionId $
+                      SharedRedisKeys.BatchConfig
+                        { totalBatches = driverPoolConfig.maxNumberOfBatches,
+                          batchTime = nominalDiffTimeToSeconds batchTime,
+                          batchingStartedAt,
+                          batchingExpireAt = totalBatchTime `addUTCTime` batchingStartedAt
+                        }
+                    logInfo $ "initiateDriverSearchBatch: " <> show (totalBatchTime `addUTCTime` batchingStartedAt)
+                    scheduleTopDriversRound searchTry driverPoolConfig now
+                  Nothing -> cancelUnassignedRun searchTry
     )
     >>= \case
       Left e -> do
@@ -244,10 +247,20 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
         return searchTry
       Right _ -> return searchTry
   where
+    -- the last search round ended with nobody (or a shuttle run reached its departure unassigned): cancel the booking
+    cancelUnassignedRun searchTry = do
+      booking <- QRB.findByQuoteId searchTry.estimateId >>= fromMaybeM (BookingDoesNotExist searchTry.estimateId)
+      -- a shuttle run nobody took: no rider platform to tell (CallBAP.unlessSharedRun), so ops see it here
+      when (DTC.isSharedRouteTrip searchTry.tripCategory) $
+        logError $ "UNASSIGNED_SHUTTLE_RUN: shared run " <> booking.id.getId <> " (trip " <> fromMaybe "-" booking.tripId <> ", route " <> fromMaybe "-" booking.routeCode <> ", starts " <> show booking.startTime <> ") had no driver by its last search round or its departure; cancelling"
+      QST.updateStatus DST.CANCELLED searchTry.id
+      SBooking.cancelBooking booking Nothing merchant
+
     -- Run 1 at booking; run 2 at pickup - lead time when the pickup is more than an hour away (closer than
     -- that, run 1 alone is enough). Both end at the cutoff.
     scheduleTopDriversRound searchTry driverPoolConfig now =
-      unless isAllocatorBatch $ do
+      -- a corporate-shuttle run's rounds are its own (NYOwned silent assign, then popups): no top-drivers round
+      unless (isAllocatorBatch || DTC.isSharedRouteTrip searchTry.tripCategory) $ do
         mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = searchReq.merchantOperatingCityId.getId}) Nothing
         whenJust mbTransporterConfig $ \transporterConfig ->
           whenJust (topDriversLeadTime transporterConfig driverPoolConfig.scheduleTryTimes) $ \leadTime -> do

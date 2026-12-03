@@ -38,28 +38,36 @@ data DANTypeValidationReq = DANTypeValidationReq
 
 driverArrivalNotfHandler :: DANTypeValidationReq -> Flow APISuccess
 driverArrivalNotfHandler (DANTypeValidationReq bppRideId driverIdValue status) = do
-  ride <- B.runInReplica $ QRide.findAnchorByBPPRideId (Id bppRideId) >>= fromMaybeM (RideDoesNotExist bppRideId)
-  when (ride.status == COMPLETED || ride.status == CANCELLED) $
-    throwError $ RideInvalidStatus ("Cannot track this ride: " <> pack (show ride.status))
-  booking <- B.runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-  case status of
-    DRIVER_ON_THE_WAY -> do
-      Common.updateAndNotifyDriverArrivalStatus booking ride DRide.DRIVER_ON_THE_WAY
-      RideRun.safely "arrival notification" $ RideRun.onRunDriverArrivedAtPickup (Id bppRideId) DRide.DRIVER_ON_THE_WAY
-    DRIVER_PICKUP_INSTRUCTION -> PIHandler.handlePickupInstruction ride booking driverIdValue
-    DRIVER_REACHING -> do
-      Common.updateAndNotifyDriverArrivalStatus booking ride DRide.DRIVER_REACHING
-      RideRun.safely "arrival notification" $ RideRun.onRunDriverArrivedAtPickup (Id bppRideId) DRide.DRIVER_REACHING
-    DRIVER_REACHED -> do
-      Common.updateAndNotifyDriverArrivalStatus booking ride DRide.DRIVER_REACHED
-      RideRun.safely "arrival notification" $ RideRun.onRunDriverArrivedAtPickup (Id bppRideId) DRide.DRIVER_REACHED
-    DRIVER_REACHING_DESTINATION ->
-      when (ride.status == INPROGRESS) $ do
-        isFirst <- Redis.tryLockRedis (driverReachingDestinationKey ride.id.getId) 21600
-        when isFirst $ Notify.notifyDriverReachingDestination booking.riderId booking.tripCategory
-    _ -> throwError $ InvalidRequest "Unexpected ride notification status"
-
-  pure Kernel.Types.APISuccess.Success
+  mbRide <- B.runInReplica $ QRide.findAnchorByBPPRideId (Id bppRideId)
+  case mbRide of
+    -- the location tracking service reports every BPP ride it tracks, including corporate-shuttle runs, which have no
+    -- ride on this platform (their passengers are FRFS tickets): nothing to notify
+    Nothing -> do
+      logInfo $ "driverArrivalNotification: no ride here for BPP ride " <> bppRideId <> " (" <> show status <> "); nothing to notify"
+      pure Kernel.Types.APISuccess.Success
+    Just ride -> notifyArrival ride
+  where
+    notifyArrival ride = do
+      when (ride.status == COMPLETED || ride.status == CANCELLED) $
+        throwError $ RideInvalidStatus ("Cannot track this ride: " <> pack (show ride.status))
+      booking <- B.runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
+      case status of
+        DRIVER_ON_THE_WAY -> do
+          Common.updateAndNotifyDriverArrivalStatus booking ride DRide.DRIVER_ON_THE_WAY
+          RideRun.safely "arrival notification" $ RideRun.onRunDriverArrivedAtPickup (Id bppRideId) DRide.DRIVER_ON_THE_WAY
+        DRIVER_PICKUP_INSTRUCTION -> PIHandler.handlePickupInstruction ride booking driverIdValue
+        DRIVER_REACHING -> do
+          Common.updateAndNotifyDriverArrivalStatus booking ride DRide.DRIVER_REACHING
+          RideRun.safely "arrival notification" $ RideRun.onRunDriverArrivedAtPickup (Id bppRideId) DRide.DRIVER_REACHING
+        DRIVER_REACHED -> do
+          Common.updateAndNotifyDriverArrivalStatus booking ride DRide.DRIVER_REACHED
+          RideRun.safely "arrival notification" $ RideRun.onRunDriverArrivedAtPickup (Id bppRideId) DRide.DRIVER_REACHED
+        DRIVER_REACHING_DESTINATION ->
+          when (ride.status == INPROGRESS) $ do
+            isFirst <- Redis.tryLockRedis (driverReachingDestinationKey ride.id.getId) 21600
+            when isFirst $ Notify.notifyDriverReachingDestination booking.riderId booking.tripCategory
+        _ -> throwError $ InvalidRequest "Unexpected ride notification status"
+      pure Kernel.Types.APISuccess.Success
 
 driverReachingDestinationKey :: Text -> Text
 driverReachingDestinationKey rideId = "Ride:DriverReachingDestination:Notified:" <> rideId

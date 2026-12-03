@@ -1,0 +1,119 @@
+imports:
+  UTCTime: Kernel.Prelude
+  Day: Data.Time.Calendar
+
+# The corporate-shuttle runs of a city, for the control centre. Only what ScheduledBooking does not give: a run's
+# route, stops, search rounds and NYOwned ranking, and the materialiser's passes. A run is a scheduled booking, so its
+# driver, notes, assign and unassign stay on the ScheduledBooking endpoints (keyed by the run's transactionId).
+module: SharedRun
+
+apis:
+  - GET: # SharedRunListAPI
+      endpoint: /list
+      query:
+        from: UTCTime
+        to: UTCTime
+        limit: Int
+        offset: Int
+      auth: ApiAuthV2
+      response:
+        type: SharedRunListRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+  - GET: # SharedRunDetailAPI
+      endpoint: /{bookingId}/detail
+      auth: ApiAuthV2
+      params:
+        bookingId: Text
+      response:
+        type: SharedRunDetailRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+  - GET: # SharedRunJobsAPI: the city's materialiser passes, newest first
+      endpoint: /jobs
+      auth: ApiAuthV2
+      response:
+        type: SharedRunJobsRes
+      migrate:
+        capability: city-operations.scheduled-bookings.read
+
+types:
+  SharedRunListRes:
+    - totalItems: Int
+    - runs: "[SharedRunItem]"
+
+  SharedRunItem:
+    - bookingId: "!Text"
+    - transactionId: "!Text"
+    - routeCode: "Maybe !Text"
+    - tripId: "Maybe !Text"
+    - startTime: UTCTime
+    - firstStopName: "Maybe !Text"
+    - lastStopName: "Maybe !Text"
+    - stopCount: Int
+    - vehicleServiceTierName: "!Text"
+    - runState: SharedRunState
+    - searchRound: Maybe Int # the latest search try's repeat counter, 0 for the first
+    - driverId: "Maybe !Text"
+    - driverName: "Maybe !Text"
+    - driverPhoneNo: "Maybe !Text"
+    - driverNyOwned: Bool
+
+  # WAITING_FOR_SEARCH: NEW, no live search try; SEARCHING: NEW with an ACTIVE try; ASSIGNED_NY_OWNED: handed silently
+  # to an NYOwned driver; ASSIGNED_APP_DRIVER: taken from the popup (or by ops); CANCELLED_UNASSIGNED: the last
+  # search round ended with nobody; CANCELLED: cancelled otherwise; DEPARTED_UNASSIGNED: still NEW after its departure
+  # (its search or the materialiser cancels it at their next pass).
+  SharedRunState:
+    - enum: "WAITING_FOR_SEARCH, SEARCHING, DEPARTED_UNASSIGNED, ASSIGNED_NY_OWNED, ASSIGNED_APP_DRIVER, IN_PROGRESS, COMPLETED, CANCELLED_UNASSIGNED, CANCELLED"
+
+  SharedRunDetailRes:
+    - run: SharedRunItem
+    - stops: "[SharedRunStop]"
+    - searchTries: "[SharedRunSearchTry]"
+    - upcomingRounds: "[UTCTime]" # when the scheduled search will run its next rounds (the tier's scheduleTryTimes)
+    - ranking: "[SharedRunRankedDriver]" # drivers with pickups at the run's stops, best stop score first
+
+  SharedRunStop:
+    - position: Int
+    - stopCode: "Maybe !Text"
+    - name: "Maybe !Text"
+    - lat: Double
+    - lon: Double
+
+  SharedRunSearchTry:
+    - searchTryId: "!Text"
+    - status: SharedRunSearchStatus
+    - repeatType: "!Text" # INITIAL, RETRIED, REALLOCATION, ...
+    - round: Int
+    - createdAt: UTCTime
+    - validTill: UTCTime
+
+  SharedRunSearchStatus:
+    - enum: "SEARCH_ACTIVE, SEARCH_COMPLETED, SEARCH_CANCELLED"
+
+  SharedRunRankedDriver:
+    - driverId: "!Text"
+    - driverName: "Maybe !Text"
+    - nyOwned: Bool
+    - stopScore: Int
+
+  SharedRunJobsRes:
+    - materialiserRuns: "[MaterialiserRunItem]"
+
+  MaterialiserRunItem:
+    - ranAt: UTCTime
+    - nextRunAt: UTCTime
+    - passError: "Maybe !Text"
+    - days: "[MaterialiserDayItem]"
+
+  MaterialiserDayItem:
+    - serviceDate: Day
+    - feeds: Int
+    - trips: Int
+    - created: Int
+    - existing: Int
+    - searching: Int
+    - redispatched: Int
+    - failures: "[!Text]"

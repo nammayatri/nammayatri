@@ -105,6 +105,21 @@ findAllByStatusAndDateRange merchantOpCityId statuses startTime endTime =
         ]
     ]
 
+-- | One BAP's bookings in a city starting in a window, earliest first (the corporate-shuttle runs: bapId "shared-run").
+findAllByBapIdAndStartTimeWindow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Text -> UTCTime -> UTCTime -> m [Booking]
+findAllByBapIdAndStartTimeWindow merchantOpCityId bapId from to =
+  findAllWithOptionsDb
+    [ Se.And
+        [ Se.Is BeamB.merchantOperatingCityId $ Se.Eq (Just merchantOpCityId.getId),
+          Se.Is BeamB.bapId $ Se.Eq bapId,
+          Se.Is BeamB.startTime $ Se.GreaterThanOrEq from,
+          Se.Is BeamB.startTime $ Se.LessThanOrEq to
+        ]
+    ]
+    (Se.Asc BeamB.startTime)
+    Nothing
+    Nothing
+
 findByStatusTripCatSchedulingAndMerchant :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Integer -> Maybe Integer -> Maybe DT.Day -> Maybe DT.Day -> BookingStatus -> Maybe DTC.TripCategory -> [DVST.ServiceTierType] -> Bool -> Id DMOC.MerchantOperatingCity -> Seconds -> m [Booking]
 findByStatusTripCatSchedulingAndMerchant mbLimit mbOffset mbFromDay mbToDay status mbTripCategory serviceTiers isScheduled (Id cityId) timeDiffFromUtc = do
   let limitVal = maybe 5 fromInteger mbLimit

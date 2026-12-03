@@ -68,6 +68,7 @@ import SharedLogic.DriverPool
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import SharedLogic.MerchantPaymentMethod (mkPaymentMethodInfo)
+import qualified SharedLogic.Ride as SRide
 import SharedLogic.ScheduledRideTopDrivers (topDriversRoundCutoff)
 import qualified SharedLogic.SearchTry as SST
 import qualified SharedLogic.Type as SLT
@@ -236,7 +237,9 @@ type SendSearchRequestJobFlow m r c =
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m
+    Analytics.PublishesFleetAnalytics m,
+    -- a corporate-shuttle run's batch hands the run to an NYOwned driver itself (SharedRun.Assign)
+    SRide.InitializeRideFlow m r c
   )
 
 -- Immediate dispatch (Redis-backed). Scheduled dispatch uses the sibling handler below.

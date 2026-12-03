@@ -106,7 +106,7 @@ import GHC.Generics (Generic)
 import Kernel.Beam.Functions (runInReplica)
 import qualified Kernel.External.Maps as Maps
 import qualified Kernel.External.Types as KET
-import Kernel.Prelude (MonadMask, asks, finally, readMaybe, roundToIntegral, safeInit, threadDelay)
+import Kernel.Prelude (MonadMask, asks, finally, readMaybe, roundToIntegral, safeInit, threadDelay, whenJust)
 import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Storage.InMem as IM
@@ -141,8 +141,10 @@ import SharedLogic.Type (BillingCategory)
 import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.CancellationDuesDetails as QCDD
+import qualified Storage.Queries.DriverStopPickupCount as QDSPC
 import qualified Storage.Queries.FareParameters as SQFP
 import qualified Storage.Queries.Location as QLoc
 import qualified Storage.Queries.LocationMapping as QLM
@@ -150,7 +152,7 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RiderDetails as QRiderDetails
 import qualified Storage.Queries.StopInformation as QSI
 import Tools.DynamicLogic (getAppDynamicLogic)
-import Tools.Error (GenericError (InvalidRequest), LocationMappingError (..))
+import Tools.Error (BookingError (BookingNotFound), GenericError (InvalidRequest), LocationMappingError (..))
 import qualified Tools.Fields as Fields
 import qualified Tools.Utils as Tools
 import Prelude hiding (id)
@@ -1098,9 +1100,28 @@ confirmRideRunPickup driverId rideId req = do
   when (ride.driverId /= driverId) $ throwError (InvalidRequest "This ride belongs to another driver")
   when (ride.status `notElem` [DRide.NEW, DRide.INPROGRESS]) $
     throwError $ InvalidRequest ("Pickups can only be confirmed on an active ride: " <> T.pack (show ride.status))
-  bap <- asks (.appBackendBapInternal)
-  _ <- CallBAPInternal.confirmRunPickup bap.apiKey bap.url rideId.getId req
+  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+  -- a corporate-shuttle run has no rider-platform ride run behind it (its passengers are FRFS tickets), so only a
+  -- rider ride run is confirmed with the rider platform
+  unless (DTC.isSharedRouteTrip booking.tripCategory) $ do
+    bap <- asks (.appBackendBapInternal)
+    _ <- CallBAPInternal.confirmRunPickup bap.apiKey bap.url rideId.getId req
+    pure ()
+  whenJust req.stopId $ \stopId -> recordRunStopPickups ride booking (Id stopId) (length req.boardedBookingIds)
   pure Success
+
+-- | Adds the riders boarded at a stop of a shared run to the driver's pickup count at that stop (keyed by the stop
+-- code the materialiser keeps in the Location's address extras). A stop is counted once per ride: a resent or
+-- corrected confirmation does not add again.
+recordRunStopPickups :: DRide.Ride -> DRB.Booking -> Id DLoc.Location -> Int -> Flow ()
+recordRunStopPickups ride booking stopId boarded =
+  when (DTC.isSharedRouteTrip booking.tripCategory && boarded > 0) $ do
+    let mbStopCode = find ((== stopId) . (.id)) (booking.fromLocation : booking.stops <> maybeToList booking.toLocation) >>= (.address.extras)
+    case mbStopCode of
+      Nothing -> logError $ "run pickup: stop " <> stopId.getId <> " is not a coded stop of ride " <> ride.id.getId
+      Just stopCode -> do
+        firstConfirmation <- Redis.setNxExpire ("runStopPickupCounted:" <> ride.id.getId <> ":" <> stopId.getId) (3 * 86400) True
+        when firstConfirmation $ QDSPC.addPickups ride.driverId booking.merchantOperatingCityId stopCode boarded
 
 -- calculateLocations moved from UI.Ride
 makeStop :: [DSI.StopInformation] -> DLoc.Location -> Stop

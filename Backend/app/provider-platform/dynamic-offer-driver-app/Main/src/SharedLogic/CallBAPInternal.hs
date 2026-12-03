@@ -192,7 +192,10 @@ getRideRunPassengers apiKey internalUrl bppRideId = do
 -- | The driver confirmed who got in at a pickup of a ride run (see the rider app's RideRunInternal confirmPickup).
 data ConfirmRunPickupReq = ConfirmRunPickupReq
   { boardedBookingIds :: [Text],
-    noShowBookingIds :: [Text]
+    noShowBookingIds :: [Text],
+    -- | The stop's Location id on the ride (as in the arrived/departed stop calls). The BPP adds the boarded count
+    -- to the driver's per-stop pickup count, which ranks NYOwned drivers for later runs; the BAP ignores it.
+    stopId :: Maybe Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

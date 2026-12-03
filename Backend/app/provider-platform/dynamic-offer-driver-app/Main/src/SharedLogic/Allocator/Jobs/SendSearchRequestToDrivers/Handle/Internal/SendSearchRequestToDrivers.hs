@@ -34,6 +34,7 @@ import qualified Data.List as DL
 import qualified Data.List as List
 import qualified Data.Map as M
 import qualified Data.Map as Map
+import Data.Ord (Down (..))
 import Domain.Action.UI.DriverAcceptOffer (AcceptDynamicOfferFlow, acceptDynamicOfferDriverRequest)
 import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
@@ -51,11 +52,13 @@ import qualified Domain.Types.DriverStats as Fields
 import Domain.Types.EmptyDynamicParam
 import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.FleetConfig as DFC
+import qualified Domain.Types.FleetDriverAssociation as Fields
 import Domain.Types.GoHomeConfig (GoHomeConfig)
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.Person (Driver)
 import qualified Domain.Types.Plan as DPlan
+import qualified Domain.Types.Ride as DRide
 import Domain.Types.RiderDetails
 import qualified Domain.Types.RiderDriverCorrelation as Fields
 import qualified Domain.Types.SearchRequest as DSR
@@ -110,6 +113,8 @@ import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
 import qualified SharedLogic.MetricsLabels as SML
 import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.Ride (offerQuoteLockKeyWithCoolDown)
+import qualified SharedLogic.Ride as SRide
+import qualified SharedLogic.SharedRun.Assign as SharedRunAssign
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import SharedLogic.Subscription.BillingModel (isExemptFromPostpaidDuesFlag)
 import qualified SharedLogic.Type as SLT
@@ -123,11 +128,13 @@ import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.CoinsConfig (CoinsConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetConfig (fleetForbidsDriverCancellation, getCityFleetConfigs)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Booking as QRBooking
 import qualified Storage.Queries.BookingExtra as QBE
 import qualified Storage.Queries.Coins.CoinsConfig as SQCC
 import qualified Storage.Queries.DriverPlan as QDP
 import qualified Storage.Queries.DriverQuote as QDrQt
 import qualified Storage.Queries.DriverStats as QDriverStats
+import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.Person as QPerson
 import Storage.Queries.Person.GetNearestDrivers (isDriverModeEligibleHelper, isWalletMinBalanceEligible)
 import Storage.Queries.RiderDriverCorrelation
@@ -177,7 +184,8 @@ sendSearchRequestToDrivers ::
     EventStreamFlow m r,
     HasPrettyLogger m r,
     ServiceFlow m r,
-    C.MonadCatch m
+    C.MonadCatch m,
+    SRide.InitializeRideFlow m r c
   ) =>
   SDP.DispatchMode ->
   Bool ->
@@ -705,6 +713,57 @@ addLanguageToDictionary transporterConfig searchReq dict dPoolRes = do
               pure $ M.insert language searchReq dict
     else return dict
 
+-- | A corporate-shuttle run (SharedRoute) goes silently to an NYOwned-tagged driver of the batch: best stop score
+-- first (their pickups over the run's stops), nearest first on a tie. The tag alone makes a driver a candidate; the
+-- tier's auto-accept settings do not apply. The run is handed over through the scheduled accept's steps
+-- (SharedRun.Assign.assignRun), so a driver whose schedule overlaps is skipped and not tried again for this search
+-- try. On success the batch sends no popups; otherwise every driver of the batch gets the ordinary popup.
+attemptNyOwnedRunAssign ::
+  ( SRide.InitializeRideFlow m r c,
+    C.MonadCatch m
+  ) =>
+  DM.Merchant ->
+  DST.SearchTry ->
+  DTR.TransporterConfig ->
+  [SDP.DriverPoolWithActualDistResult] ->
+  m [SDP.DriverPoolWithActualDistResult]
+attemptNyOwnedRunAssign merchant searchTry transporterConfig batch = do
+  let candidates = DL.filter (SharedRunAssign.isNyOwnedTagged . (.driverPoolResult.driverTags)) batch
+  untried <- filterM (fmap isNothing . (Redis.get @Bool) . triedKey . (.driverPoolResult.driverId)) candidates
+  if null untried
+    then pure batch
+    else do
+      mbBooking <- QRBooking.findByQuoteId searchTry.estimateId
+      case mbBooking of
+        Just booking | booking.status == DRB.NEW -> do
+          scores <- SharedRunAssign.stopScores (cast . (.driverPoolResult.driverId) <$> untried) (SharedRunAssign.runStopCodes booking)
+          let score dp = Map.findWithDefault 0 (cast dp.driverPoolResult.driverId) scores
+              ranked = DL.sortOn (\dp -> (Down (score dp), dp.actualDistanceToPickup)) untried
+          logInfo $ "shared run " <> booking.id.getId <> ": NYOwned candidates " <> show [(dp.driverPoolResult.driverId.getId, score dp) | dp <- ranked]
+          assigned <- tryEach booking ranked
+          pure $ if assigned then [] else batch
+        _ -> pure batch
+  where
+    triedKey driverId = "sharedRun:assignTried:" <> searchTry.id.getId <> ":" <> driverId.getId
+    tryEach _ [] = pure False
+    tryEach booking (dp : rest) = do
+      let driverId = cast dp.driverPoolResult.driverId
+      res <- withTryCatch "sharedRun:nyOwnedAssign" $ do
+        mbFreshPoolData <- listToMaybe <$> DPD.getDriverPoolDataBatch [driverId]
+        let isStillLive = maybe False (\d -> not d.blocked && d.enabled && not (fromMaybe False d.isDisabledReasonFlag)) mbFreshPoolData
+        unless isStillLive $ throwError (InvalidRequest "driver is blocked, disabled or no longer in the pool")
+        driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+        mbFleetOwnerId <- fmap (Id . (.fleetOwnerId)) <$> QFDA.findByDriverId driverId True
+        SharedRunAssign.assignRun merchant transporterConfig booking driver mbFleetOwnerId (Just searchTry) DRide.AssignedByOps
+      case res of
+        Right _ -> pure True
+        Left err -> do
+          logError $ "shared run " <> booking.id.getId <> ": silent assign to NYOwned driver " <> driverId.getId <> " failed: " <> show err
+          Redis.setExp (triedKey dp.driverPoolResult.driverId) True (24 * 3600)
+          -- the run may have been taken meanwhile (a popup accept): stop rather than try the next driver
+          stillNew <- maybe False ((== DRB.NEW) . (.status)) <$> QRBooking.findById booking.id
+          if stillNew then tryEach booking rest else pure False
+
 -- | Before broadcast, try to silently direct-assign one AutoAssign#<tier>-tagged driver nearest-first; on success returns [], else the batch unchanged.
 attemptPriorityDirectAssign ::
   forall m r c.
@@ -717,7 +776,8 @@ attemptPriorityDirectAssign ::
     Analytics.PublishesFleetAnalytics m,
     JobCreator r m,
     LT.HasLocationService m r,
-    C.MonadCatch m
+    C.MonadCatch m,
+    SRide.InitializeRideFlow m r c
   ) =>
   DM.Merchant ->
   DSR.SearchRequest ->
@@ -732,17 +792,19 @@ attemptPriorityDirectAssign ::
   UTCTime ->
   [SDP.DriverPoolWithActualDistResult] ->
   m [SDP.DriverPoolWithActualDistResult]
-attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolCfg batchNum transporterConfig coinConfigCache fleetConfigs localTime batch = do
-  mgEligiblePriority <- filterM mgAllowsSilentAssignM sortedPriority
-  if null mgEligiblePriority
-    then pure batch
-    else do
-      now <- getCurrentTime
-      let validTill = fromIntegral driverPoolCfg.singleBatchProcessTime `addUTCTime` now
-      quoteRespondCoolDown <- asks (.quoteRespondCoolDown)
-      assigned <- tryAssign validTill quoteRespondCoolDown mgEligiblePriority
-      -- On success return [] -- broadcasting the remainder would still notify for an already-taken ride.
-      pure $ if assigned then [] else batch
+attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolCfg batchNum transporterConfig coinConfigCache fleetConfigs localTime batch
+  | DTC.isSharedRouteTrip searchTry.tripCategory = attemptNyOwnedRunAssign merchant searchTry transporterConfig batch
+  | otherwise = do
+    mgEligiblePriority <- filterM mgAllowsSilentAssignM sortedPriority
+    if null mgEligiblePriority
+      then pure batch
+      else do
+        now <- getCurrentTime
+        let validTill = fromIntegral driverPoolCfg.singleBatchProcessTime `addUTCTime` now
+        quoteRespondCoolDown <- asks (.quoteRespondCoolDown)
+        assigned <- tryAssign validTill quoteRespondCoolDown mgEligiblePriority
+        -- On success return [] -- broadcasting the remainder would still notify for an already-taken ride.
+        pure $ if assigned then [] else batch
   where
     tripQuoteDetailsHashMap = HashMap.fromList $ (\tqd -> (tqd.vehicleServiceTier, tqd)) <$> tripQuoteDetails
     mgAllowsSilentAssignM dp = do

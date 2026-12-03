@@ -56,6 +56,7 @@ import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.GoogleTranslate (TranslateFlow)
+import qualified SharedLogic.Ride as SRide
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
 import qualified Storage.CachedQueries.ValueAddNP as CValueAddNP
@@ -120,7 +121,8 @@ type ScheduledRideAssignedOnUpdateFlow m r c =
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m
+    Analytics.PublishesFleetAnalytics m,
+    SRide.InitializeRideFlow m r c
   )
 
 sendScheduledRideAssignedOnUpdate ::
@@ -381,7 +383,8 @@ cancelOrReallocate ::
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m
+    Analytics.PublishesFleetAnalytics m,
+    SRide.InitializeRideFlow m r c
   ) =>
   DRide.Ride ->
   Text ->

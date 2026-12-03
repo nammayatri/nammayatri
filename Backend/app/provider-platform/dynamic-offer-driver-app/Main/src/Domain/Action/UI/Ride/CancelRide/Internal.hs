@@ -103,6 +103,7 @@ import qualified SharedLogic.FleetEngine as FleetEngine
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.Ride (releaseLien, updateOnRideStatusWithAdvancedRideCheck)
+import qualified SharedLogic.Ride as SRide
 import SharedLogic.RuleBasedTierUpgrade
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
@@ -187,7 +188,8 @@ cancelRideImpl ::
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m
+    Analytics.PublishesFleetAnalytics m,
+    SRide.InitializeRideFlow m r c
   ) =>
   Id DRide.Ride ->
   DRide.RideEndedBy ->
