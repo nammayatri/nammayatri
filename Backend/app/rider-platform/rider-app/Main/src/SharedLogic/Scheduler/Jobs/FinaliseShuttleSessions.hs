@@ -2,8 +2,9 @@
 --
 -- * puts everyone riding a session whose cancellation window is still open on their base route (shuttle_trip, SCHEDULED);
 -- * finalises every session whose window has closed: showRideBeforeSec (the city's rider_config.corporateShuttleConfig) before
---   its first shuttle leaves. FR and DR are computed from the base in GIMS for the riders still coming, and every rider's row
---   gets their final route (CONFIRMED) on the config's plan; ops can choose the other one. Nobody can cancel or move after it;
+--   its first shuttle leaves. FR and DR are computed from the base in GIMS for the riders still coming, for ops to confirm one
+--   in the control centre. Nobody can cancel or move after it;
+-- * confirms a closed session nobody confirmed by confirmBeforeSec before its first shuttle on the feed's default plan;
 -- * does not issue tickets.
 --
 -- Morning and evening are processed apart. Runs on the rider-app environment (ticket booking is an app-level flow).
@@ -49,15 +50,17 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
   testWindow <- DShuttleSession.currentTestWindow cityId
   let jobTarget = (,,) <$> cfg.targetDate <*> cfg.targetSession <*> cfg.targetCutoff
       targets = catMaybes [testWindow, jobTarget]
-      daily = [(d, s, closesAt) | (d, s, closesAt) <- windows, (d, s) `notElem` [(td, ts) | (td, ts, _) <- targets]]
+      daily = [(d, s, closesAt) | (d, s, closesAt, _) <- windows, (d, s) `notElem` [(td, ts) | (td, ts, _) <- targets]]
   -- when each window closes, for the control centre's countdown and for cancelling
   forM_ (maybeToList jobTarget <> daily) $ \(d, s, c) -> DShuttleSession.saveCutoff cityId d s c
+  forM_ windows $ \(d, s, _, confirmBy) -> DShuttleSession.saveConfirmBy cityId d s confirmBy
   let allWindows = targets <> daily
       open = nubOrd [(d, s) | (d, s, c) <- allWindows, now < c]
       closed = nubOrd [(d, s) | (d, s, c) <- allWindows, now >= c]
   -- one session failing (e.g. the city's plan still being worked out) must not stop the others or the chain
   forM_ open $ \(date, session) -> step "schedule" date session (DShuttleSession.scheduleSession cityId date session)
   forM_ closed $ \(date, session) -> step "finalise" date session (DShuttleSession.finaliseSession cityId date session)
+  forM_ [(d, s) | (d, s, _, confirmBy) <- windows, now >= confirmBy] $ \(date, session) -> step "confirm" date session (DShuttleSession.confirmDefaultPlan cityId date session)
   -- stops planned for riders' own locations that GIMS now serves are approved (and the riders told)
   withTryCatch "FinaliseShuttleSessions:approveStops" (DShuttleSession.approveServedStops cityId) >>= \case
     Right () -> pure ()
@@ -71,15 +74,15 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
         Left err -> logError $ "FinaliseShuttleSessions: " <> name <> " " <> show date <> " " <> show session <> " failed: " <> show err
 
 -- | The sessions not yet departed, from today to tomorrow or as far as showRideBeforeSec reaches, with when each one's
--- cancellation window closes (showRideBeforeSec before its first departure).
-sessionWindows :: Id DMOC.MerchantOperatingCity -> UTCTime -> Environment.Flow [(DT.Day, DShuttleTrip.ShuttleSession, UTCTime)]
+-- cancellation window closes (showRideBeforeSec before its first departure) and when it is confirmed if ops have not.
+sessionWindows :: Id DMOC.MerchantOperatingCity -> UTCTime -> Environment.Flow [(DT.Day, DShuttleTrip.ShuttleSession, UTCTime, UTCTime)]
 sessionWindows cityId now = do
   shuttleCfg :: DRC.CorporateShuttleConfig <- SShuttleConfig.getShuttleConfig cityId
   timeDiff <- SharedCabPass.cityTimeDiff cityId
   let today = Rules.localDay timeDiff now
       days = max 1 (ceiling (fromIntegral shuttleCfg.showRideBeforeSec / (24 * 3600 :: Double))) :: Integer
   firsts <- DShuttleSession.sessionFirstDepartures cityId [DT.addDays n today | n <- [0 .. days]]
-  pure [(d, s, TripRules.planFixAt shuttleCfg departure) | (d, s, departure) <- firsts, now < departure]
+  pure [(d, s, TripRules.planFixAt shuttleCfg departure, TripRules.confirmBy shuttleCfg departure) | (d, s, departure) <- firsts, now < departure]
 
 -- | One next run per city per interval, however many times this run is triggered.
 scheduleNext :: FinaliseShuttleSessionsJobData -> Environment.Flow ()

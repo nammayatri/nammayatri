@@ -33,6 +33,7 @@ import Data.Aeson
 import qualified Data.Aeson.Types as A
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import Kernel.Prelude
+import qualified SharedLogic.CorporateShuttle.PlannerConfig as PC
 import qualified SharedLogic.CorporateShuttle.RoutePlanner as RP
 
 data ReplanPlan = FR | DR
@@ -68,9 +69,9 @@ defaultSessionReplanConfig =
       fixed = FixedReplan {minRidersToRun = 1},
       dynamic =
         DynamicReplan
-          { seats = RP.defaultSeats,
-            minSeats = RP.minSeats,
-            maxRideMinutes = round (RP.maxRideSecs / 60),
+          { seats = PC.defaultPlannerConfig.seats,
+            minSeats = PC.defaultPlannerConfig.minSeats,
+            maxRideMinutes = round (PC.defaultPlannerConfig.maxRideSecs / 60),
             maxPickupShiftMinutes = 15
           },
       buffer = BufferConfig {maxExtraMinutes = 20, warnExtraMinutes = 15},
@@ -110,13 +111,15 @@ sessionReplanConfigOf config = case config.providerConfig of
   DIBC.DIRECT direct | Just v <- direct.sessionReplan -> fromMaybe defaultSessionReplanConfig (A.parseMaybe parseJSON v)
   _ -> defaultSessionReplanConfig
 
--- | The dynamic re-plan's limits, as the planner takes them.
-dynamicLimits :: SessionReplanConfig -> RP.PlannerLimits
-dynamicLimits cfg =
+-- | The dynamic re-plan's limits, as the planner takes them (an auto is the city's).
+dynamicLimits :: PC.PlannerConfig -> SessionReplanConfig -> RP.PlannerLimits
+dynamicLimits planner cfg =
   RP.PlannerLimits
     { RP.limitSeats = cfg.dynamic.seats,
       RP.limitMinSeats = cfg.dynamic.minSeats,
-      RP.limitMaxRideSecs = fromIntegral cfg.dynamic.maxRideMinutes * 60
+      RP.limitMaxRideSecs = fromIntegral cfg.dynamic.maxRideMinutes * 60,
+      RP.limitAutoSeats = planner.autoSeats,
+      RP.limitAutoMinSeats = planner.autoMinSeats
     }
 
 -- | The config with shuttles of at most this many seats (the city's corporateShuttleConfig.seatsPerShuttle): a dynamic route

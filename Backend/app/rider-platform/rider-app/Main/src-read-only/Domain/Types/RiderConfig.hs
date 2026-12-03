@@ -290,8 +290,10 @@ data CorporateShuttleConfig = CorporateShuttleConfig
     bannerEnabled :: Kernel.Prelude.Bool,
     bannerForUnverifiedRiders :: Kernel.Prelude.Bool,
     changeWindowSec :: Kernel.Prelude.Int,
+    confirmBeforeSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     driverDetailsBeforeSec :: Kernel.Prelude.Int,
     nearestStopsCount :: Kernel.Prelude.Int,
+    planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
     requireSubscription :: Kernel.Prelude.Bool,
     seatsPerShuttle :: Kernel.Prelude.Int,
     showRideBeforeSec :: Kernel.Prelude.Int,
@@ -389,6 +391,17 @@ data SharedCabConfig = SharedCabConfig
     skipMinEtaSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     standTimerSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     tickSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+
+data ShuttlePlannerConfig = ShuttlePlannerConfig
+  { autoSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    isolatedMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxRideMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minRidersPerAuto :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minRidersPerShuttle :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    seatFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 

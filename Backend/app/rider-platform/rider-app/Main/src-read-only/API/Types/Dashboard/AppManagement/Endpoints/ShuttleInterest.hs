@@ -245,7 +245,9 @@ data ShuttleSessionAssignResp = ShuttleSessionAssignResp {gimsError :: Kernel.Pr
 data ShuttleSessionStatusResp = ShuttleSessionStatusResp
   { cancelled :: Kernel.Prelude.Int,
     coming :: Kernel.Prelude.Int,
+    confirmBy :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     confirmed :: Kernel.Prelude.Int,
+    confirmedPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     cutoff :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     droppedStops :: [Kernel.Prelude.Text],
     finalised :: Kernel.Prelude.Bool,

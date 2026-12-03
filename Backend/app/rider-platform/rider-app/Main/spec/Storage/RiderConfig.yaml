@@ -78,7 +78,8 @@ RiderConfig:
     SharedCabCallMode:
       enum: "MASKED,DIRECT"
     # Corporate shuttle per-city timings, all in seconds before the rider boards (their stop's time on their trip), and
-    # the seats on one shuttle. Every field is required: a city without this config cannot plan or show shuttle rides.
+    # the seats on one shuttle. Every field but confirmBeforeSec and planner is required: a city without this config cannot plan or show shuttle
+    # rides.
     CorporateShuttleConfig:
       derive: "Eq"
       showRideBeforeSec: Int # X: the ride card shows from this long before boarding; the session's plan is fixed this long before its first departure
@@ -92,6 +93,19 @@ RiderConfig:
       allowNewStops: Bool # true: a rider may pick any location, planned into a new stop that needs approval; false: riders pick one of the company's stops in GIMS
       stopSnapMeters: Int # a location this close to a GIMS stop counts as at that stop
       nearestStopsCount: Int # how many nearby stops a rider away from every stop is offered
+      confirmBeforeSec: Maybe Int # 7200: a session ops have not confirmed on FR or DR by this long before its first departure is confirmed on the feed's default plan (at most showRideBeforeSec)
+      planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
+    # Corporate shuttle: what the base routes are planned by. Changing one counts the next time they are planned and saved
+    # (the autos' two also for the next session's dynamic routes).
+    ShuttlePlannerConfig:
+      derive: "Eq"
+      maxWalkMeters: Maybe Int # 300: the furthest anyone walks to their pickup point
+      isolatedMeters: Maybe Int # 6000: someone with nobody else living this close gets no route
+      maxRideMinutes: Maybe Int # 40: the longest a route takes from its first stop to the office, or from it to the last
+      minRidersPerShuttle: Maybe Int # 4: the fewest riders a shuttle runs with
+      autoSeats: Maybe Int # 3: riders one auto carries
+      minRidersPerAuto: Maybe Int # 2: the fewest riders an auto runs with
+      seatFare: Maybe HighPrecMoney # 40: the seat fare of every route
     SharedCabConfig:
       derive: "Eq"
       enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig

@@ -9,6 +9,7 @@
 module SharedLogic.CorporateShuttle.TripRules
   ( configProblems,
     planFixAt,
+    confirmBy,
     showRideFrom,
     changeWindowClosesAt,
     driverDetailsFrom,
@@ -24,6 +25,7 @@ import Data.Time (Day, addUTCTime)
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.ShuttleInterest as DShuttleInterest
 import Kernel.Prelude
+import SharedLogic.CorporateShuttle.PlannerConfig (plannerProblems)
 
 -- | What is wrong with a city's config, if anything. The change window must close no earlier than the ride shows (Y at
 -- most X): else the ride would show with its cancel and reschedule already closed.
@@ -34,6 +36,8 @@ configProblems cfg =
     <> ["driverDetailsBeforeSec must not be negative" | cfg.driverDetailsBeforeSec < 0]
     <> ["seatsPerShuttle must be at least 1" | cfg.seatsPerShuttle < 1]
     <> ["changeWindowSec must not be more than showRideBeforeSec" | cfg.changeWindowSec > cfg.showRideBeforeSec]
+    <> ["confirmBeforeSec must be from 0 to showRideBeforeSec" | Just secs <- [cfg.confirmBeforeSec], secs < 0 || secs > cfg.showRideBeforeSec]
+    <> plannerProblems cfg
 
 before :: Int -> UTCTime -> UTCTime
 before secs = addUTCTime (negate (fromIntegral secs))
@@ -41,6 +45,11 @@ before secs = addUTCTime (negate (fromIntegral secs))
 -- | When a session's plan is fixed: X before its first departure.
 planFixAt :: DRC.CorporateShuttleConfig -> UTCTime -> UTCTime
 planFixAt cfg = before cfg.showRideBeforeSec
+
+-- | When a closed session ops have not confirmed is confirmed on the default plan: two hours before its first departure unless
+-- the city says otherwise, and never before its window closes.
+confirmBy :: DRC.CorporateShuttleConfig -> UTCTime -> UTCTime
+confirmBy cfg = before (min cfg.showRideBeforeSec (fromMaybe (2 * 3600) cfg.confirmBeforeSec))
 
 showRideFrom :: DRC.CorporateShuttleConfig -> UTCTime -> UTCTime
 showRideFrom cfg = before cfg.showRideBeforeSec

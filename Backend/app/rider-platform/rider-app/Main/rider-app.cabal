@@ -600,6 +600,7 @@ library
       SharedLogic.CorporateMembership
       SharedLogic.CorporateShuttle.Config
       SharedLogic.CorporateShuttle.MainRoads
+      SharedLogic.CorporateShuttle.PlannerConfig
       SharedLogic.CorporateShuttle.ReplanConfig
       SharedLogic.CorporateShuttle.RoutePlanner
       SharedLogic.CorporateShuttle.TransitHubs

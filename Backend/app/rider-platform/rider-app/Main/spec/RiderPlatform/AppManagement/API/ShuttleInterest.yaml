@@ -23,16 +23,16 @@ module: ShuttleInterest
 types:
   ShuttleInterestItem:
     personId: Id Person
-    employeeName: Maybe Text
+    employeeName: "Maybe !Text"
     passOrganizationId: Id PassOrganization
-    companyName: Maybe Text
-    companyDomain: Text
+    companyName: "Maybe !Text"
+    companyDomain: "!Text"
     pickupLat: Double
     pickupLon: Double
-    pickupAddress: Text
+    pickupAddress: "!Text"
     dropLat: Double
     dropLon: Double
-    dropAddress: Text
+    dropAddress: "!Text"
     tripType: ShuttleTripType
     pickupTime: Maybe TimeOfDay
     dropTime: Maybe TimeOfDay
@@ -48,17 +48,17 @@ types:
   # one employee's saved pickup and drop, exactly as they chose them, with who they are (for the marker's tooltip)
   ShuttleInterestMapPoint:
     personId: Id Person
-    employeeName: Maybe Text
+    employeeName: "Maybe !Text"
     passOrganizationId: Id PassOrganization
-    companyName: Maybe Text
-    companyDomain: Text
+    companyName: "Maybe !Text"
+    companyDomain: "!Text"
     tripType: ShuttleTripType
     pickupLat: Double
     pickupLon: Double
-    pickupAddress: Text
+    pickupAddress: "!Text"
     dropLat: Double
     dropLon: Double
-    dropAddress: Text
+    dropAddress: "!Text"
 
   ShuttleInterestMapResp:
     points: "[ShuttleInterestMapPoint]"
@@ -66,8 +66,8 @@ types:
   # The city's corporate shuttle routes, planned from the interest forms (the same plan the GTFS download gives): every
   # route with its stops in order and its trips.
   ShuttlePublishedStop:
-    stopCode: Text
-    name: Text
+    stopCode: "!Text"
+    name: "!Text"
     lat: Double
     lon: Double
     sequence: Int
@@ -75,22 +75,22 @@ types:
 
   # A published trip on the day asked for (or on every day it runs, when no day is asked for).
   ShuttlePublishedTripInfo:
-    tripId: Text
-    departure: Text # HH:MM from the route's first stop
-    days: "[Text]" # lower-case day names the trip runs (just the asked day when a day is asked for)
+    tripId: "!Text"
+    departure: "!Text" # HH:MM from the route's first stop
+    days: "[!Text]" # lower-case day names the trip runs (just the asked day when a day is asked for)
     riders: Int # employees planned on it (on the asked day; else the most on any day)
-    slot: Maybe Text # HH:MM the employees on it asked for (their pickup time to the office, their leaving time home)
-    direction: Maybe Text # TO_OFFICE or FROM_OFFICE (a loop route runs both)
+    slot: "Maybe !Text" # HH:MM the employees on it asked for (their pickup time to the office, their leaving time home)
+    direction: "Maybe !Text" # TO_OFFICE or FROM_OFFICE (a loop route runs both)
 
   ShuttlePublishedRoute:
-    routeCode: Text # CORP-<ORG>-<n>
-    routeType: Text # TO_OFFICE (pickups then the office), FROM_OFFICE (the office then drops) or LOOP (office round the stops and back)
+    routeCode: "!Text" # CORP-<ORG>-<n>
+    routeType: "!Text" # TO_OFFICE (pickups then the office), FROM_OFFICE (the office then drops) or LOOP (office round the stops and back)
     distanceMeters: Maybe Int # along the roads, first stop to last
     durationMinutes: Maybe Int # first stop to last
-    shortName: Text
-    name: Text # the GTFS long name: the stops in order
+    shortName: "!Text"
+    name: "!Text" # the GTFS long name: the stops in order
     tripCount: Maybe Int
-    firstDeparture: Maybe Text # HH:MM of the route's first trip
+    firstDeparture: "Maybe !Text" # HH:MM of the route's first trip
     stops: "[ShuttlePublishedStop]"
     trips: "[ShuttlePublishedTripInfo]" # its trips (on the asked day), from the published timetable
     passOrganizationId: Id PassOrganization
@@ -100,32 +100,32 @@ types:
   # The city's GTFS feed (corp_<city>), to load into the GIMS editor (new feed from a zip, or reload the feed). Also saves
   # the routes' seat fares.
   ShuttleRoutesPublishResp:
-    fileName: Text # <city>.corp_shuttle.gtfs.zip
-    gtfsZipBase64: Text
+    fileName: "!Text" # <city>.corp_shuttle.gtfs.zip
+    gtfsZipBase64: "!Text"
 
   # A rider's shuttle subscription (purchased_pass with its latest term in purchased_pass_payment), with their form.
   ShuttleSubscriptionItem:
     personId: Id Person
-    employeeName: Maybe Text
-    companyName: Maybe Text
-    passCode: Maybe Text
-    passStatus: Maybe Text # the term's status: Active, PreBooked, Pending, Refunded, ...; none: not subscribed
-    attendance: Text # COMING (subscribed and active), CANCELLED (a refund status), NOT_SUBSCRIBED
-    startDate: Maybe Text # YYYY-MM-DD of the current term
-    endDate: Maybe Text
+    employeeName: "Maybe !Text"
+    companyName: "Maybe !Text"
+    passCode: "Maybe !Text"
+    passStatus: "Maybe !Text" # the term's status: Active, PreBooked, Pending, Refunded, ...; none: not subscribed
+    attendance: "!Text" # COMING (subscribed and active), CANCELLED (a refund status), NOT_SUBSCRIBED
+    startDate: "Maybe !Text" # YYYY-MM-DD of the current term
+    endDate: "Maybe !Text"
     amount: Maybe Double
     # their shuttle_trip row on the trip asked about (with serviceDate and session)
-    tripStatus: Maybe Text # SCHEDULED (base route), CANCELLED, CONFIRMED (final route) or TICKETED
-    routeId: Maybe Text
-    tripId: Maybe Text
-    timeSlot: Maybe Text # HH:MM at the office
-    stopName: Maybe Text
-    stopTime: Maybe Text # HH:MM pickup (morning) or drop (evening)
-    officeName: Maybe Text
-    officeTime: Maybe Text # HH:MM reaching the office (morning) or leaving it (evening)
-    sourceStopCode: Maybe Text
-    destinationStopCode: Maybe Text
-    pickupAddress: Text
+    tripStatus: "Maybe !Text" # SCHEDULED (base route), CANCELLED, CONFIRMED (final route) or TICKETED
+    routeId: "Maybe !Text"
+    tripId: "Maybe !Text"
+    timeSlot: "Maybe !Text" # HH:MM at the office
+    stopName: "Maybe !Text"
+    stopTime: "Maybe !Text" # HH:MM pickup (morning) or drop (evening)
+    officeName: "Maybe !Text"
+    officeTime: "Maybe !Text" # HH:MM reaching the office (morning) or leaving it (evening)
+    sourceStopCode: "Maybe !Text"
+    destinationStopCode: "Maybe !Text"
+    pickupAddress: "!Text"
     tripType: ShuttleTripType
     pickupTime: Maybe TimeOfDay
     dropTime: Maybe TimeOfDay
@@ -136,7 +136,7 @@ types:
     finalised: Bool # the session's cancellation window closed and its plan is fixed
 
   ShuttlePublishedRoutesResp:
-    feedKey: Maybe Text # corp_<city>, or none when the city has no published corporate feed
+    feedKey: "Maybe !Text" # corp_<city>, or none when the city has no published corporate feed
     routes: "[ShuttlePublishedRoute]"
     unserved: "[ShuttleUnservedRider]" # the base plan's riders it does not serve (in a slot, or at all), with why
 
@@ -144,22 +144,24 @@ types:
   # TOO_FEW_TO_SHARE, NO_OFFICE_LOCATION, FORM_INCOMPLETE, PLANNING_FAILED).
   ShuttleUnservedRider:
     personId: Id Person
-    employeeName: Maybe Text
-    companyName: Maybe Text
-    homeAddress: Maybe Text
+    employeeName: "Maybe !Text"
+    companyName: "Maybe !Text"
+    homeAddress: "Maybe !Text"
     homeLat: Maybe Double
     homeLon: Maybe Double
-    reason: Text
-    detail: Text
+    reason: "!Text"
+    detail: "!Text"
 
   # One date and session's cancellation window and what the job did after it (the control centre's demo panel polls it).
   ShuttleSessionStatusResp:
     serviceDate: Day
     session: ShuttleSession
     cutoff: Maybe UTCTime # when the session's cancellation window closes, from the job's current config
-    finalised: Bool # the window closed and the job fixed the session's plan
-    routes: "[Text]" # the fixed plan's route ids
-    droppedStops: "[Text]" # stops of the interest forms' plan nobody coming uses: left out of the fixed plan
+    finalised: Bool # the window closed: FR and DR are made, waiting to be confirmed or confirmed
+    confirmedPlan: "Maybe !Text" # FR or DR, once confirmed: the riders' routes are final
+    confirmBy: Maybe UTCTime # when the default plan is confirmed by itself if ops have not confirmed one
+    routes: "[!Text]" # the confirmed plan's route ids
+    droppedStops: "[!Text]" # stops of the interest forms' plan nobody coming uses: left out of the fixed plan
     coming: Int # riders with a trip: SCHEDULED, CONFIRMED or TICKETED
     cancelled: Int
     scheduled: Int # still on their base route
@@ -170,30 +172,30 @@ types:
   ShuttleSessionAssignResp:
     ticketed: Int # tickets issued by this fetch
     waiting: Int # riders on a route still without a ticket
-    missingRoutes: "[Text]" # the fixed plan's routes GIMS does not serve yet
-    gimsError: Maybe Text # GIMS could not be reached (or answered with an error)
+    missingRoutes: "[!Text]" # the fixed plan's routes GIMS does not serve yet
+    gimsError: "Maybe !Text" # GIMS could not be reached (or answered with an error)
 
   # Recompute analysis (control centre): one date and session's subscribed riders, the interest forms' plan and the
   # plan recomputed for the riders still coming (the same recompute the finalise job runs), and each rider's time.
   ShuttleAnalysisLeg:
-    routeCode: Text
-    tripId: Maybe Text
-    stopCode: Text
-    stopName: Text
+    routeCode: "!Text"
+    tripId: "Maybe !Text"
+    stopCode: "!Text"
+    stopName: "!Text"
     walkMeters: Int # straight line home to the stop, times 1.3
     walkMinutes: Int # at 4.5 km/h
     rideMinutes: Maybe Int # on the shuttle, stop to office (morning) or office to stop (evening)
     totalMinutes: Maybe Int # walk plus ride
-    pickupTime: Maybe Text # HH:MM the shuttle is at their stop
+    pickupTime: "Maybe !Text" # HH:MM the shuttle is at their stop
     pickupShiftMinutes: Maybe Int # pickup time minus the base plan's (FR and DR legs)
     bufferMinutes: Maybe Int # ride buffer used: shuttle ride minus driving straight there by car
 
   ShuttleAnalysisRider:
     personId: Id Person
-    employeeName: Maybe Text
-    companyName: Maybe Text
-    attendance: Text # COMING or CANCELLED
-    homeAddress: Text
+    employeeName: "Maybe !Text"
+    companyName: "Maybe !Text"
+    attendance: "!Text" # COMING or CANCELLED
+    homeAddress: "!Text"
     homeLat: Double
     homeLon: Double
     directMinutes: Maybe Int # by car without the shuttle: home to office (morning) or office to home (evening)
@@ -205,24 +207,24 @@ types:
 
   # One route of a session plan, as the control centre's route table shows it.
   ShuttlePlanRouteInfo:
-    routeCode: Text # the base route code (DR: the base route most of its riders came from)
-    change: Text # UNCHANGED, SHORTENED, MERGED, SPLIT, RESHAPED, NEW or NOT_RUN (against the base routes)
-    fromBaseRoutes: "[Text]" # the base routes its riders came from
-    slot: Maybe Text # HH:MM office arrival (morning) or departure (evening)
-    direction: Maybe Text
-    tripId: Maybe Text
+    routeCode: "!Text" # the base route code (DR: the base route most of its riders came from)
+    change: "!Text" # UNCHANGED, SHORTENED, MERGED, SPLIT, RESHAPED, NEW or NOT_RUN (against the base routes)
+    fromBaseRoutes: "[!Text]" # the base routes its riders came from
+    slot: "Maybe !Text" # HH:MM office arrival (morning) or departure (evening)
+    direction: "Maybe !Text"
+    tripId: "Maybe !Text"
     riders: Int
     seats: Int
     distanceMeters: Int
     driveMinutes: Int
-    firstPickup: Maybe Text # HH:MM
-    officeTime: Maybe Text # HH:MM at the office
-    skippedStops: "[Text]" # the base route's stops it no longer stops at
+    firstPickup: "Maybe !Text" # HH:MM
+    officeTime: "Maybe !Text" # HH:MM at the office
+    skippedStops: "[!Text]" # the base route's stops it no longer stops at
     avgBufferMinutes: Maybe Int
     maxBufferMinutes: Maybe Int
-    driverName: Maybe Text # the run's driver once materialised from GIMS
-    vehicleNo: Maybe Text
-    runStatus: Maybe Text # ASSIGNED, UNASSIGNED, ...
+    driverName: "Maybe !Text" # the run's driver once materialised from GIMS
+    vehicleNo: "Maybe !Text"
+    runStatus: "Maybe !Text" # ASSIGNED, UNASSIGNED, ...
 
   # How efficient a plan is, to compare FR with DR.
   ShuttlePlanMetrics:
@@ -245,7 +247,7 @@ types:
 
   # One session plan: BASE (as published), FR or DR, for the maps, the route table and the comparison.
   ShuttlePlanView:
-    plan: Text # BASE, FR or DR
+    plan: "!Text" # BASE, FR or DR
     routes: "[ShuttlePublishedRoute]"
     routeInfo: "[ShuttlePlanRouteInfo]"
     metrics: ShuttlePlanMetrics
@@ -259,25 +261,25 @@ types:
     recomputedRoutes: "[ShuttlePublishedRoute]" # empty unless recompute was asked
     recomputed: Bool
     plans: "[ShuttlePlanView]" # BASE, then FR and DR once recomputed (or fixed by the window closing)
-    selectedPlan: Text # FR or DR: what the feed's config publishes
-    chosenPlan: Maybe Text # what the session was fixed on (the config's, or ops' choice)
+    selectedPlan: "!Text" # FR or DR: what the feed's config publishes
+    chosenPlan: "Maybe !Text" # the plan the session is confirmed on; none until it is confirmed
     bufferMaxMinutes: Int
     bufferWarnMinutes: Int
     maxPickupShiftMinutes: Int
-    dynamicFallback: "[Text]" # riders DR could not seat: they keep their fixed route
-    baseSource: Text # GIMS (the base saved from GIMS) or PLAN (the interest forms' plan: not saved from GIMS yet)
+    dynamicFallback: "[!Text]" # riders DR could not seat: they keep their fixed route
+    baseSource: "!Text" # GIMS (the base saved from GIMS) or PLAN (the interest forms' plan: not saved from GIMS yet)
     baseReadAt: Maybe UTCTime # when the base was read from GIMS
-    baseNotInGims: "[Text]" # planned base routes GIMS did not serve when the base was read (left out of it)
+    baseNotInGims: "[!Text]" # planned base routes GIMS did not serve when the base was read (left out of it)
 
   # The history of a date and session (shuttle_session_event).
   ShuttleHistoryEvent:
-    id: Text
+    id: "!Text"
     serviceDate: Day
     session: ShuttleSession
-    event: Text # BASE_IN_GIMS, WINDOW_OPENED, FINALISED, SELECTED, RESET (older ones: GTFS_DOWNLOADED, UPLOADED_TO_GIMS)
-    plan: Maybe Text
-    summary: Text
-    details: Maybe Text # JSON
+    event: "!Text" # BASE_IN_GIMS, WINDOW_OPENED, FINALISED, CONFIRMED, RESET (older ones: SELECTED, GTFS_DOWNLOADED, UPLOADED_TO_GIMS)
+    plan: "Maybe !Text"
+    summary: "!Text"
+    details: "Maybe !Text" # JSON
     createdAt: UTCTime
 
   ShuttleHistoryResp:
@@ -390,7 +392,7 @@ apis:
       mandatoryQuery:
         - serviceDate: Day
         - session: ShuttleSession
-        - plan: Text # FR or DR: the plan the closed session runs (riders' trips are updated to it)
+        - plan: Text # FR or DR: confirm the closed session on this plan, once and for all (riders' trips are updated to it)
       response:
         type: APISuccess
   - POST:

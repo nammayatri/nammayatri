@@ -10,6 +10,7 @@ import qualified "rider-app" Domain.Types.RiderConfig as DRC
 import qualified "rider-app" Domain.Types.ShuttleInterest as DSI
 import "mobility-core" Kernel.Prelude
 import "mobility-core" Kernel.Types.Id (Id (..))
+import qualified "rider-app" SharedLogic.CorporateShuttle.PlannerConfig as P
 import qualified "rider-app" SharedLogic.CorporateShuttle.TripRules as R
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -28,7 +29,22 @@ cfg =
       bannerCompanyIds = Nothing,
       allowNewStops = True,
       stopSnapMeters = 150,
-      nearestStopsCount = 3
+      nearestStopsCount = 3,
+      confirmBeforeSec = Nothing,
+      planner = Nothing
+    }
+
+-- a planner block with nothing in it
+noSettings :: DRC.ShuttlePlannerConfig
+noSettings =
+  DRC.ShuttlePlannerConfig
+    { maxWalkMeters = Nothing,
+      isolatedMeters = Nothing,
+      maxRideMinutes = Nothing,
+      minRidersPerShuttle = Nothing,
+      autoSeats = Nothing,
+      minRidersPerAuto = Nothing,
+      seatFare = Nothing
     }
 
 -- a weekday rider's form, paused as given
@@ -100,6 +116,12 @@ tests =
         R.driverDetailsDue cfg (minutesBefore 30) boarding @?= True,
       testCase "plan is fixed X before the first departure" $
         R.planFixAt cfg boarding @?= minutesBefore 180,
+      testCase "a plan nobody confirmed is confirmed two hours before the first departure, or as the city says" $ do
+        R.confirmBy cfg boarding @?= minutesBefore 120
+        R.confirmBy cfg {DRC.confirmBeforeSec = Just 1800} boarding @?= minutesBefore 30,
+      testCase "a plan is never confirmed before its window closes" $ do
+        R.confirmBy cfg {DRC.showRideBeforeSec = 3600} boarding @?= minutesBefore 60
+        R.configProblems cfg {DRC.confirmBeforeSec = Just (4 * 3600)} @?= ["confirmBeforeSec must be from 0 to showRideBeforeSec"],
       testCase "free seats never go below zero" $ do
         R.freeSeats cfg 4 @?= 2
         R.freeSeats cfg 6 @?= 0
@@ -111,6 +133,15 @@ tests =
       testCase "zero seats and a non-positive X are refused" $
         R.configProblems cfg {DRC.seatsPerShuttle = 0, DRC.showRideBeforeSec = 0, DRC.changeWindowSec = 0}
           @?= ["showRideBeforeSec must be positive", "seatsPerShuttle must be at least 1"],
+      testCase "no planner block, or an empty one, plans by the defaults" $ do
+        P.plannerConfigOf cfg @?= P.defaultPlannerConfig
+        P.plannerConfigOf cfg {DRC.planner = Just noSettings} @?= P.defaultPlannerConfig,
+      testCase "a planner setting changes only itself" $ do
+        P.plannerConfigOf cfg {DRC.planner = Just noSettings {DRC.maxWalkMeters = Just 500}} @?= P.defaultPlannerConfig {P.walkMeters = 500}
+        P.plannerConfigOf cfg {DRC.planner = Just noSettings {DRC.maxRideMinutes = Just 50}} @?= P.defaultPlannerConfig {P.maxRideSecs = 3000},
+      testCase "planner settings nobody could ride by are refused" $
+        R.configProblems cfg {DRC.planner = Just noSettings {DRC.maxWalkMeters = Just 0, DRC.autoSeats = Just 1}}
+          @?= ["planner.maxWalkMeters must be from 50 to 2000", "planner.minRidersPerAuto must be from 1 to planner.autoSeats"],
       testCase "a form with no pause is never paused" $
         R.pausedOn (day 3) (form Nothing Nothing) @?= False,
       testCase "a pause covers its first and last dates only" $ do

@@ -6,7 +6,7 @@
 --                  point the most still-unplaced riders can walk to first (stations and stands weigh more than main
 --                  roads), then fewer points (a point whose riders can all walk to another one is
 --                  closed), then each point moved to the best road everyone on it can still walk to. Everyone walks at
---                  most walkMeters; a home no road point is near is left out, for a stop of its own
+--                  most the walking limit; a home no road point is near is left out, for a stop of its own
 --   routes         Clarke-Wright savings join the pickup points into routes, the same in every slot (each route within
 --                  the seats in every slot and the stop, length and ride-time limits), relocate and swap moves between routes improve them, and VND (or-opt, swap,
 --                  2-opt) orders each route on the road travel times, both ways round (one-way streets, bridges and
@@ -17,7 +17,6 @@
 module SharedLogic.CorporateShuttle.RoutePlanner
   ( Home (..),
     Site (..),
-    walkMeters,
     metersBetween,
     walkEstimate,
     mainRoadClass,
@@ -33,16 +32,9 @@ module SharedLogic.CorporateShuttle.RoutePlanner
     nodesOf,
     pathSecs,
     planRoutes,
-    fillShuttles,
     fillShuttlesWith,
     fillWithAutos,
-    autoSeats,
-    autoMinSeats,
     PlannerLimits (..),
-    defaultSeats,
-    limitsFor,
-    minSeats,
-    maxRideSecs,
   )
 where
 
@@ -76,10 +68,6 @@ hubClass = 5
 homeClearanceMeters :: Double
 homeClearanceMeters = 30
 
--- | The furthest anyone walks to their pickup point: 300 metres (a few minutes' walk).
-walkMeters :: Double
-walkMeters = 300
-
 -- | Walking along streets is about this much longer than the straight line.
 walkDetour :: Double
 walkDetour = 1.3
@@ -101,9 +89,10 @@ rankFactor = \case
   _ -> 0.45
 
 -- | DBSCAN over the homes, weighted (a home of two riders is dense on its own), with eps the furthest two homes can be
--- apart and still share a point between them. Every home is in one result: a cluster, or alone (noise).
-dbscan :: [Home] -> [[Int]]
-dbscan homes = reverse clusters <> [[i] | i <- IM.keys homeArr, not (IS.member i assigned)]
+-- apart and still share a point between them. Every home is in one result: a cluster, or alone (noise). walkMeters: the
+-- furthest anyone walks to their pickup point.
+dbscan :: Double -> [Home] -> [[Int]]
+dbscan walkMeters homes = reverse clusters <> [[i] | i <- IM.keys homeArr, not (IS.member i assigned)]
   where
     homeArr = IM.fromList (zip [0 ..] homes)
     eps = 2 * walkMeters
@@ -128,8 +117,8 @@ dbscan homes = reverse clusters <> [[i] | i <- IM.keys homeArr, not (IS.member i
 
 -- | One neighbourhood's pickup points, chosen from the road points near it: (site, homes walking to it) for the sites used,
 -- and the homes no road point is within walking distance of.
-chooseSites :: [Home] -> [Site] -> ([(Site, [Int])], [Int])
-chooseSites homes allSites = ([(sArr IM.! s, hs) | (s, hs) <- IM.toList (groupsOf final)], unreachable)
+chooseSites :: Double -> [Home] -> [Site] -> ([(Site, [Int])], [Int])
+chooseSites walkMeters homes allSites = ([(sArr IM.! s, hs) | (s, hs) <- IM.toList (groupsOf final)], unreachable)
   where
     hArr = IM.fromList (zip [0 ..] homes)
     -- off a main road, a point at someone's door is no shared pickup
@@ -371,30 +360,25 @@ planRoutes seats m boardWaves leaveWaves points = concatMap shapeGroup (improve 
           endT = maybe 0 fst (lastMay times)
        in sum [(if boardsTo p && kind /= FromOffice then endT - t else 0) + (if leavesFrom p && kind /= ToOffice then t else 0) | (t, p) <- times, p /= 0]
 
--- | One slot's shuttles in one direction (ToOffice or FromOffice), each carrying minSeats to seats riders and never more
--- than maxRideSecs from its first stop to the office (or from the office to its last): riders are (pickup point, rider
+-- | One slot's shuttles in one direction (ToOffice or FromOffice), each carrying limitMinSeats to limitSeats riders and never more
+-- than limitMaxRideSecs from its first stop to the office (or from the office to its last): riders are (pickup point, rider
 -- id).
 --
 --   1. fill     the farthest point still waiting seeds a shuttle and gives up to the seats there; then the point that adds
---               the least driving (at its best place in the order, within maxRideSecs) gives the next riders, part of
+--               the least driving (at its best place in the order, within limitMaxRideSecs) gives the next riders, part of
 --               them when fewer seats are left, until the shuttle is full or nothing more fits
---   2. repair   a shuttle with fewer than minSeats riders is dissolved: each of its riders joins the shuttle with a free
---               seat that it adds the least driving to (within maxRideSecs); failing that it is merged with another small
+--   2. repair   a shuttle with fewer than limitMinSeats riders is dissolved: each of its riders joins the shuttle with a free
+--               seat that it adds the least driving to (within limitMaxRideSecs); failing that it is merged with another small
 --               shuttle; failing that its riders are left off (too few, too far apart to share a shuttle)
 --   3. order    VND orders each shuttle's stops for the least driving, both ways round
 --   4. improve  between shuttles: a stop (its riders) moves to another shuttle, or two stops swap, while it saves driving
 --               (emptying a shuttle counts as routeFixedSecs saved)
 --
 -- Steps 2-4 run on two starts, the greedy fill above and Clarke-Wright savings (each point's riders beyond whole
--- shuttles its own route, routes joined end to start in order of the driving saved, within the seats and maxRideSecs);
+-- shuttles its own route, routes joined end to start in order of the driving saved, within the seats and limitMaxRideSecs);
 -- the better is kept: the fewest riders left off, then the fewest shuttles, then the least driving.
 --
 -- Gives the shuttles (pickup points in driving order, their riders) and the riders left off.
--- seats: the riders one shuttle carries (the city's corporateShuttleConfig.seatsPerShuttle); fillShuttlesWith takes a
--- re-plan's own limits.
-fillShuttles :: Int -> Matrix -> RouteKind -> [(Int, Text)] -> ([([Int], [Text])], [Text])
-fillShuttles = fillShuttlesWith . limitsFor
-
 fillShuttlesWith :: PlannerLimits -> Matrix -> RouteKind -> [(Int, Text)] -> ([([Int], [Text])], [Text])
 fillShuttlesWith lim m kind riders =
   case sortOn score [solve (fill byPoint), solve (savingsFill byPoint)] of
@@ -524,16 +508,16 @@ fillShuttlesWith lim m kind riders =
             inTime merged
         ]
 
--- | fillShuttlesWith, then autos for the riders it left off: autoMinSeats to autoSeats of them share one, within the same
+-- | fillShuttlesWith, then autos for the riders it left off: limitAutoMinSeats to limitAutoSeats of them share one, within the same
 -- ride time. Someone still alone is paired with a rider of a shuttle or auto that can spare one (a shuttle keeps its
--- limitMinSeats, an auto its autoMinSeats): seven riders go as five and two, not six and one left off.
+-- limitMinSeats, an auto its limitAutoMinSeats): seven riders go as five and two, not six and one left off.
 --
 -- Gives the shuttles and autos (pickup points in driving order, their riders) and the riders left off.
 fillWithAutos :: PlannerLimits -> Matrix -> RouteKind -> [(Int, Text)] -> ([([Int], [Text])], [Text])
 fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
   where
     (shuttles, leftOver) = fillShuttlesWith lim m kind riders
-    (autos, alone) = fillShuttlesWith lim {limitSeats = autoSeats, limitMinSeats = autoMinSeats} m kind [x | x@(_, r) <- riders, r `elem` leftOver]
+    (autos, alone) = fillShuttlesWith lim {limitSeats = lim.limitAutoSeats, limitMinSeats = lim.limitAutoMinSeats} m kind [x | x@(_, r) <- riders, r `elem` leftOver]
     pointOf = Map.fromList [(r, p) | (p, r) <- riders]
     cost ps = pathSecs m (nodesOf kind ps)
     pairUp (runs, off) r = case sortOn fst (pairings runs r) of
@@ -543,7 +527,7 @@ fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
       [ (cost rest + cost pair - cost ps, take i runs <> [(rest, ids')] <> drop (i + 1) runs <> [(pair, [r, x])])
         | Just p <- [Map.lookup r pointOf],
           (i, (ps, ids)) <- zip [0 :: Int ..] runs,
-          length ids > lim.limitMinSeats || length ids == autoSeats,
+          length ids > lim.limitMinSeats || length ids == lim.limitAutoSeats,
           x <- ids,
           Just q <- [Map.lookup x pointOf],
           let ids' = filter (/= x) ids
@@ -553,29 +537,9 @@ fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
           cost rest <= lim.limitMaxRideSecs
       ]
 
--- | An auto's seats, and the fewest riders one runs with.
-autoSeats, autoMinSeats :: Int
-autoSeats = 3
-autoMinSeats = 2
-
--- | The fewest riders a shuttle runs with, and the longest it takes from its first stop to the office (or from the office
--- to its last stop), stops included.
-minSeats :: Int
-minSeats = 4
-
-maxRideSecs :: Double
-maxRideSecs = 40 * 60
-
--- | The limits a shuttle is filled within: its seats, the fewest riders it runs with, and the longest from its first stop
--- to the office (or from the office to its last stop). The base plan uses limitsFor the city's seats; a session's dynamic re-plan
--- passes its own (SharedLogic.CorporateShuttle.ReplanConfig).
-data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double}
+-- | The limits shuttles are filled within: the seats, the fewest riders one runs with, and the longest from its first stop to
+-- the office (or from the office to its last stop), stops included; and an auto's seats and fewest riders. The base routes
+-- use the city's (SharedLogic.CorporateShuttle.PlannerConfig); a session's dynamic re-plan passes its own
+-- (SharedLogic.CorporateShuttle.ReplanConfig).
+data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double, limitAutoSeats :: Int, limitAutoMinSeats :: Int}
   deriving (Show, Eq)
-
--- | A dynamic re-plan's seats when its config gives none (the city's seatsPerShuttle still caps them).
-defaultSeats :: Int
-defaultSeats = 6
-
--- | The base plan's limits for shuttles of this many seats (a shuttle smaller than minSeats runs when full).
-limitsFor :: Int -> PlannerLimits
-limitsFor n = PlannerLimits {limitSeats = n, limitMinSeats = min minSeats n, limitMaxRideSecs = maxRideSecs}
