@@ -336,6 +336,8 @@ let RiderJobType =
       | SharedCabDemandNudge
       | SendRideInvoiceEmail
       | FRFSTripCancel
+      | FavouriteBusCardStart
+      | FavouriteBusCardTick
       >
 
 let jobRetryOnExceptionMapx =
@@ -391,6 +393,8 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.SilentReallocationExpiry, mapValue = True }
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
+      , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
+      , { mapKey = RiderJobType.FavouriteBusCardTick, mapValue = False }
       ]
 
 let LocationTrackingeServiceConfig =

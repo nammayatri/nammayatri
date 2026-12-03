@@ -109,6 +109,7 @@ library
       API.UI.ChangeServiceTier
       API.UI.Confirm
       API.UI.Disability
+      API.UI.FavouriteBus
       API.UI.FeedbackForm
       API.UI.FleetSync
       API.UI.Frontend
@@ -351,6 +352,7 @@ library
       Domain.Action.UI.Estimate
       Domain.Action.UI.EstimateBP
       Domain.Action.UI.FareBreakup
+      Domain.Action.UI.FavouriteBus
       Domain.Action.UI.FavouriteDriver
       Domain.Action.UI.Feedback
       Domain.Action.UI.FeedbackForm
@@ -608,6 +610,10 @@ library
       SharedLogic.External.Nandi.Types
       SharedLogic.FareBreakdown
       SharedLogic.FareBreakupInfo
+      SharedLogic.FavouriteBusCard
+      SharedLogic.FavouriteBusCardCompute
+      SharedLogic.FavouriteBusCardSender
+      SharedLogic.FavouriteBusSchedule
       SharedLogic.FeedbackForm
       SharedLogic.Finance.CashbackPayout
       SharedLogic.Finance.Rails
@@ -691,6 +697,7 @@ library
       SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
       SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
       SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
+      SharedLogic.Scheduler.Jobs.FavouriteBusCard
       SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
       SharedLogic.Scheduler.Jobs.FRFSTripCancel
       SharedLogic.Scheduler.Jobs.MetroBusinessHour
@@ -2242,6 +2249,7 @@ test-suite rider-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      FavouriteBusCardTests
       FRFS.DirectQR
       OpenMeter.TransitionsSpec
       SharedCabAllocationTests
