@@ -311,3 +311,7 @@ ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN tax_rates json ;
 ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN number_of_check_in_bags integer ;
 ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN number_of_cabin_bags integer ;
 ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN number_of_passengers integer ;
+
+
+
+ALTER TABLE atlas_driver_offer_bpp.booking ADD COLUMN is_spot_ride boolean ;

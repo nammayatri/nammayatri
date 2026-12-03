@@ -107,6 +107,7 @@ Booking:
     parcelQuantity: Maybe Int
     initiatedAs: Maybe TripParty
     isReferredRide: Maybe Bool
+    isSpotRide: Maybe Bool
     isSafetyPlus : Bool
     isPetRide: Bool
     preferenceMatchScore: Maybe Double
