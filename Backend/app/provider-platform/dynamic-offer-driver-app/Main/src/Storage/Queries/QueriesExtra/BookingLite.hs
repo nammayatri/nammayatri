@@ -110,6 +110,59 @@ findAllByTransactionIdsLite :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [T
 findAllByTransactionIdsLite [] = pure []
 findAllByTransactionIdsLite txnIds = findAllWithKV [Se.Is Beam.transactionId $ Se.In txnIds]
 
+-- | Zone Live Bookings: bookings picked up at one special location, by pickup time, newest first.
+-- Filters on the derived pickup_special_location_id column (partial index with start_time) and
+-- reads the replica, since the dashboard polls.
+findZoneBookingsByStartTimeLite ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Text ->
+  Maybe [Domain.Types.Booking.BookingStatus] ->
+  UTCTime ->
+  UTCTime ->
+  Int ->
+  Int ->
+  m [BookingLite]
+findZoneBookingsByStartTimeLite merchantOpCityId specialLocationId mbStatuses fromTime toTime limit offset =
+  runInReplica $
+    findAllWithOptionsDb
+      [ Se.And $
+          [ Se.Is Beam.pickupSpecialLocationId $ Se.Eq (Just specialLocationId),
+            Se.Is Beam.merchantOperatingCityId $ Se.Eq (Just (Kernel.Types.Id.getId merchantOpCityId)),
+            Se.Is Beam.startTime $ Se.GreaterThanOrEq fromTime,
+            Se.Is Beam.startTime $ Se.LessThanOrEq toTime
+          ]
+            <> [Se.Is Beam.status $ Se.In statuses | Just statuses <- [mbStatuses]]
+      ]
+      (Se.Desc Beam.startTime)
+      (Just limit)
+      (Just offset)
+
+-- | Zone bookings whose row last changed in the window (cancellations: the status change sets updated_at).
+findZoneBookingsByUpdatedAtLite ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Text ->
+  [Domain.Types.Booking.BookingStatus] ->
+  UTCTime ->
+  UTCTime ->
+  Int ->
+  m [BookingLite]
+findZoneBookingsByUpdatedAtLite merchantOpCityId specialLocationId statuses fromTime toTime limit =
+  runInReplica $
+    findAllWithOptionsDb
+      [ Se.And
+          [ Se.Is Beam.pickupSpecialLocationId $ Se.Eq (Just specialLocationId),
+            Se.Is Beam.merchantOperatingCityId $ Se.Eq (Just (Kernel.Types.Id.getId merchantOpCityId)),
+            Se.Is Beam.status $ Se.In statuses,
+            Se.Is Beam.updatedAt $ Se.GreaterThanOrEq fromTime,
+            Se.Is Beam.updatedAt $ Se.LessThanOrEq toTime
+          ]
+      ]
+      (Se.Desc Beam.updatedAt)
+      (Just limit)
+      Nothing
+
 data BookingLite = BookingLite
   { id :: Kernel.Types.Id.Id Domain.Types.Booking.Booking,
     riderName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -128,6 +181,7 @@ data BookingLite = BookingLite
     startTime :: Kernel.Prelude.UTCTime,
     isScheduled :: Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
+    updatedAt :: Kernel.Prelude.UTCTime,
     configInExperimentVersions :: [Lib.Yudhishthira.Types.ConfigVersionMap],
     area :: Kernel.Prelude.Maybe Lib.Types.SpecialLocation.Area,
     specialLocationTag :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -161,6 +215,7 @@ instance FromTType' BookingLiteTable BookingLite where
             startTime = startTime,
             isScheduled = fromMaybe False isScheduled,
             createdAt = createdAt,
+            updatedAt = updatedAt,
             configInExperimentVersions = fromMaybe [] (Kernel.Utils.JSON.valueToMaybe =<< configInExperimentVersions),
             area = area,
             specialLocationTag = specialLocationTag,

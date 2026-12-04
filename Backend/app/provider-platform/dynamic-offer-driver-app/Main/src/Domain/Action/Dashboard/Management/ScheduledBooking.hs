@@ -21,6 +21,16 @@ module Domain.Action.Dashboard.Management.ScheduledBooking
     postScheduledBookingAssign,
     postScheduledBookingUnassign,
     postScheduledBookingOpsNote,
+    -- Shared with Zone Live Bookings, which lists and opens the same booking rows by pickup zone.
+    ListPageContext,
+    buildListPageContext,
+    buildListItem,
+    buildBookingInfo,
+    buildDriverDistance,
+    latestBookingPerTransaction,
+    pickupAreaOf,
+    cancellationReasonCodeText,
+    personName,
   )
 where
 
@@ -472,6 +482,11 @@ getScheduledBookingInfo merchantShortId opCity transactionId = do
     CQMOC.findByMerchantIdAndCity merchant.id opCity
       >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   booking <- findScheduledTransactionBooking merchant merchantOpCity transactionId
+  buildBookingInfo booking
+
+-- | The detail view of a booking, whatever its type: the scheduled check is the caller's.
+buildBookingInfo :: SRB.Booking -> Flow Common.ScheduledBookingInfoRes
+buildBookingInfo booking = do
   mbRide <- QRide.findActiveByRBId booking.id
   mbRiderPhoneNo <- fetchRiderPhone booking.riderId
   (mbDriverName, mbDriverPhoneNo) <- fetchDriverNameAndPhone (mbRide <&> (.driverId))
@@ -556,6 +571,11 @@ getScheduledBookingDriverDistance merchantShortId opCity transactionId = do
     CQMOC.findByMerchantIdAndCity merchant.id opCity
       >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   booking <- findScheduledTransactionBooking merchant merchantOpCity transactionId
+  buildDriverDistance booking
+
+-- | Where the assigned driver is relative to pickup, whatever the booking type.
+buildDriverDistance :: SRB.Booking -> Flow Common.DriverDistanceRes
+buildDriverDistance booking = do
   now <- getCurrentTime
   mbRide <- QRide.findActiveByRBId booking.id
   case mbRide of

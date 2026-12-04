@@ -199,6 +199,11 @@ Booking:
       receiverId: Maybe (Id RiderDetails)
       receiverName: Maybe Text
       receiverPrimaryExophone: Maybe Text
+    # Zone Live Bookings filters bookings by pickup zone; `area` is a sum type, so the pickup special
+    # location id is also written as its own indexed column. Write-only: never read back.
+    area:
+      area: Maybe Area
+      pickupSpecialLocationId: Maybe Text
 
   toTType:
     currency: Just currency|E
@@ -232,6 +237,8 @@ Booking:
     billingCategory: Just billingCategory|E
     searchTryId: (Kernel.Types.Id.getId <$> searchTryId)|E
     pickupGateId: pickupGateId|E
+    area: area|E
+    pickupSpecialLocationId: (Lib.Types.SpecialLocation.pickupSpecialZoneIdFromArea =<< area)|E
 
   intermediateTransformers:
     fromTType:
@@ -267,6 +274,7 @@ Booking:
     billingCategory: fromMaybe SharedLogic.Type.PERSONAL billingCategory|E
     searchTryId: Kernel.Types.Id.Id <$> searchTryId|E
     pickupGateId: pickupGateId|E
+    area: area|E
 
   sqlType:
     status: character varying(255)
@@ -299,6 +307,7 @@ Booking:
     searchTryId: character varying(36)
     dqDurationToPickup: bigint
     pickupGateId: character varying(36)
+    pickupSpecialLocationId: character varying(36)
 
   default:
     bookingType: "'NormalBooking'"

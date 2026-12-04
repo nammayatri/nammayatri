@@ -48,6 +48,8 @@ module Tools.Auth.DashboardUser
     completeFleetOwnerRegistration,
     requestorCityAccess,
     requestorHasCapability,
+    requestorResourceScope,
+    auditDashboardRead,
   )
 where
 
@@ -58,6 +60,7 @@ import qualified "lib-dashboard" Domain.Types.Capability as DDashboardCapability
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified "lib-dashboard" Domain.Types.Person.Type as DDashboardPersonE (PersonE (..))
+import qualified "lib-dashboard" Domain.Types.ResourceScope as DDashboardResourceScope
 import qualified "lib-dashboard" Domain.Types.Role as DDashboardRole
 import qualified "lib-dashboard" Domain.Types.ServerName as DSN
 import Environment (Flow)
@@ -83,6 +86,7 @@ import qualified "lib-dashboard" Storage.Queries.Merchant as QDashboardMerchant
 import qualified "lib-dashboard" Storage.Queries.MerchantAccess as QDashboardAccess
 import qualified Storage.Queries.Person as QP
 import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
+import qualified "lib-dashboard" Storage.Queries.PersonResourceAccess as QDashboardResourceAccess
 import qualified "lib-dashboard" Storage.Queries.RegistrationToken as QDashboardRegistrationToken
 import qualified "lib-dashboard" Storage.Queries.Role as QDashboardRole
 import "lib-dashboard" Tools.Auth.ApiAuth (dashboardApiHitsCountKey)
@@ -460,3 +464,57 @@ requestorHasCapability :: DashboardAuthFlow m r => DashboardUser -> Text -> m Bo
 requestorHasCapability dashboardUser capabilityId = runInDashboardDb $ do
   access <- DashboardCapability.resolveAccess dashboardUser.personId dashboardUser.person.roleId
   pure (access.adminTier == DDashboardCapability.superAdminTier || capabilityId `elem` access.capabilities)
+
+-- | The resource ids @person_resource_access@ grants the caller for @resourceType@ under the
+-- merchant with this short id and @city@, as stored: an empty list when there are no rows, and
+-- 'DDashboardResourceScope.wildcardResourceId' among them when every resource is granted.
+--
+-- What "no rows" means is the caller's decision. Layer C reads it as unscoped (allow all); a
+-- handler that must default to nothing -- Zone Live Bookings -- reads it as no access.
+-- | The caller's scope over one resource type in this merchant and city, by the person_resource_access
+-- rules: no rows or a wildcard row is every resource (Nothing), otherwise exactly the granted ids.
+-- An unknown dashboard merchant fails closed (Just []).
+requestorResourceScope :: DashboardAuthFlow m r => DashboardUser -> Text -> City.City -> DDashboardResourceScope.ResourceType -> m (Maybe [Text])
+requestorResourceScope dashboardUser merchantShortId city resourceType = runInDashboardDb $ do
+  mbMerchant <- QDashboardMerchant.findByShortId (ShortId merchantShortId)
+  case mbMerchant of
+    Nothing -> pure (Just [])
+    Just merchant -> do
+      resourceIds <- QDashboardResourceAccess.findResourceIds dashboardUser.personId merchant.id city resourceType
+      pure $
+        if null resourceIds || DDashboardResourceScope.wildcardResourceId `elem` resourceIds
+          then Nothing
+          else Just resourceIds
+
+readAuditDedupSeconds :: Int
+readAuditDedupSeconds = 5 * 60
+
+-- | Record in the shared audit trail that a GET showed the caller personal data (phone numbers),
+-- with @scope@ saying what was looked at (e.g. the zone and gate).
+--
+-- 'auditDashboardAction' covers non-GET endpoints only. A polled list would write a row every few
+-- seconds, so one row covers the same (person, endpoint, scope) for 'readAuditDedupSeconds'.
+auditDashboardRead ::
+  DashboardAuthFlow m r =>
+  DSN.ServerName ->
+  Text ->
+  DashboardUser ->
+  Text ->
+  m ()
+auditDashboardRead serverName endpointId dashboardUser scope = do
+  let dedupKey = "dsh:readAudit:" <> dashboardUser.personId.getId <> ":" <> endpointId <> ":" <> scope
+  isFirstInWindow <- Redis.setNxExpire dedupKey readAuditDedupSeconds ()
+  when isFirstInWindow $
+    runInDashboardDb $
+      QAudit.writeAuditTransaction
+        QAudit.AuditTransaction
+          { requestorId = Just dashboardUser.personId.getId,
+            merchantId = Just dashboardUser.merchant.id.getId,
+            serverName = Just serverName,
+            endpoint = endpointId,
+            commonDriverId = Nothing,
+            commonRideId = Nothing,
+            request = Just scope,
+            response = Nothing,
+            responseError = Nothing
+          }
