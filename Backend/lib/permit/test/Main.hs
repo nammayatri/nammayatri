@@ -30,6 +30,7 @@ import qualified Lib.Permit.Rules as Engine
 import Lib.Permit.Types (EmergencyContact (EmergencyContact), PermitRuleOutcome (..), PermitRuleStage (..), PermitType (..), RuleFinding, ScanResult (..), documentFileType, isMobileNumber, isOtpCode)
 import qualified Lib.Permit.Types as Fields
 import qualified Lib.Permit.Verification as Check
+import qualified Lib.Permit.Verification.Types as Check
 import Test.Hspec
 
 -- A winter date and a summer date.
@@ -289,7 +290,6 @@ vehicleRecord :: Maybe Int -> Maybe Day -> Maybe Day -> Check.RcFacts
 vehicleRecord seats insurance fitness =
   Check.RcFacts
     { ownerNameHash = Just (Check.nameHash "OWNER  BORA."),
-      blacklisted = False,
       vehicleClass = Just "LMV",
       vehicleCategory = Just "LMV",
       seatingCapacity = seats,
@@ -307,7 +307,19 @@ licenceRecord holder privateUntil commercialUntil =
       nonTransportUntil = privateUntil,
       transportUntil = commercialUntil,
       classes = ["LMV"],
-      hillUntil = Nothing
+      hillUntil = Nothing,
+      licenceStatus = Just "Active"
+    }
+
+licenceWithStatus :: Maybe Text -> Check.DlFacts
+licenceWithStatus status =
+  Check.DlFacts
+    { holderNameHash = Just (Check.nameHash "Driver Bora"),
+      nonTransportUntil = Just (addDays 365 winterDay),
+      transportUntil = Nothing,
+      classes = ["LMV"],
+      hillUntil = Nothing,
+      licenceStatus = status
     }
 
 submissionCodesWith :: PermitSettings -> PicnicDetails -> [Text]
@@ -466,6 +478,10 @@ main = hspec $ do
     it "refuses one person over, adult or child" $ do
       submissionCodes trip {adults = 5, children = 2} `shouldBe` ["OVER_CAPACITY"]
       submissionCodes trip {adults = 4, children = 3} `shouldBe` ["OVER_CAPACITY"]
+    it "counts a group leader who drives once, among the adults" $ do
+      let leaderDriving = trip {adults = 5, children = 2, driver = driverReachableOn "leader" (Just "DAS") "9000000005"}
+      submissionCodes leaderDriving `shouldBe` []
+      submissionCodes leaderDriving {driver = driverReachableOn "Leader" (Just "Das") "9000000002"} `shouldBe` ["OVER_CAPACITY"]
     it "counts the handyman" $
       submissionCodes trip {adults = 4, children = 2, handyman = Just (person "Helper")} `shouldBe` ["OVER_CAPACITY"]
     it "leaves the crew out where the district's rule counts passengers only" $
@@ -1066,9 +1082,19 @@ main = hspec $ do
       fst (Check.evaluate trip licence) `shouldBe` DD.VERIFIED
       fst (Check.evaluate hiredTrip licence) `shouldBe` DD.FAILED
       (snd (Check.evaluate hiredTrip licence)).flags `shouldBe` [Check.LICENCE_EXPIRED]
+    it "fails a licence that government records show as suspended or blocked, and accepts Active, Valid or no status" $ do
+      let judged status = let (verdict, summary) = Check.evaluate trip (Check.DlFound (licenceWithStatus status)) in (verdict, summary.flags)
+      map judged [Just "Suspended", Just "BLOCKED"] `shouldBe` replicate 2 (DD.FAILED, [Check.LICENCE_NOT_ACTIVE])
+      map judged [Just "Active", Just "Valid", Just "", Nothing] `shouldBe` replicate 4 (DD.VERIFIED, [])
     it "flags a licence holder whose name differs from the form" $
       (snd (Check.evaluate trip (Check.DlFound (licenceRecord "Someone Else" (Just (addDays 365 winterDay)) Nothing)))).flags `shouldBe` [Check.DRIVER_NAME_DIFFERS]
     it "fails a number that is not found, and marks an outage as unavailable" $
       map (fst . Check.evaluate trip) [Check.NotFound, Check.SourceDown] `shouldBe` [DD.FAILED, DD.UNAVAILABLE]
+    it "shows the applicant only the outcome and whether the licence runs out, not the government record" $ do
+      let vehicle = snd (Check.evaluate trip (Check.RcFound (vehicleRecord (Just 8) (Just (addDays (-1) winterDay)) Nothing)))
+          licence = snd (Check.evaluate hiredTrip (Check.DlFound (licenceRecord "Someone Else" (Just (addDays 365 winterDay)) (Just (addDays (-1) winterDay)))))
+      Check.forApplicant vehicle `shouldBe` Check.emptySummary Check.FOUND
+      Check.forApplicant licence `shouldBe` (Check.emptySummary Check.FOUND) {Check.flags = [Check.LICENCE_EXPIRED]}
+      licence.licenceValidUntil `shouldBe` Just (addDays (-1) winterDay)
     it "has no licence check without the driver's date of birth" $
       Check.checkKey (withDriver goodDriver {dateOfBirth = Nothing}) DRIVING_LICENCE `shouldBe` Nothing

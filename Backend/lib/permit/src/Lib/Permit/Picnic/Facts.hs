@@ -78,7 +78,13 @@ tripPairs appliedAt now details =
     departureAt = addUTCTime (negate (fromIntegral istOffset)) (UTCTime details.travelDate (timeOfDayToTime (TimeOfDay (departure `div` 60) (departure `mod` 60) 0)))
     minutesToDeparture = ceiling (diffUTCTime departureAt now / 60) :: Int
     passengers = details.adults + details.children
-    crew = 1 + maybe 0 (const 1) details.handyman
+    -- A group leader who drives is already among the adults.
+    crew = (if leaderDrives then 0 else 1) + maybe 0 (const 1) details.handyman
+    -- The form sends the leader's name and mobile as the driver's; there is no flag for it.
+    leaderDrives =
+      (T.strip <$> details.leaderMobileNumber) == Just (T.strip details.driver.mobileNumber)
+        && fullName details.driver.firstName details.driver.lastName == fullName details.leaderFirstName details.leaderLastName
+    fullName given family = T.toLower (T.unwords (T.words (given <> maybe "" (" " <>) family)))
     licenceClass = T.unwords (T.words details.driver.licenceClass)
 
 (.=?) :: Text -> [(AK.Key, A.Value)] -> (Text, A.Value)
