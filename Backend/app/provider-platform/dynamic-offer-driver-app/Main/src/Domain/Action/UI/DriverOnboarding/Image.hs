@@ -49,7 +49,6 @@ import qualified API.Types.UI.DriverOnboardingV2 as Domain
 import AWS.S3 as S3 hiding (PDF)
 import qualified Control.Monad.Catch as Catch
 import qualified Data.ByteString as BS
-import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import Data.Time.Format.ISO8601
 import qualified Domain.Types.DocumentVerificationConfig as DVC
@@ -663,7 +662,7 @@ tryVehicleImageGridBatch ::
   DVC.DocumentType ->
   Flow BatchOutcome
 tryVehicleImageGridBatch merchantId merchantOpCityId uploaderId rcId vehicleCategory imageType
-  | imageType `notElem` VDocs.vehicleDocsByRcIdList = pure BatchUnavailable
+  | imageType `notElem` [rcCheckDocType, cleanCheckDocType] = pure BatchUnavailable
   | otherwise = do
     categoryConfigs <-
       DocConfigs.findDocConfigs
@@ -674,30 +673,34 @@ tryVehicleImageGridBatch merchantId merchantOpCityId uploaderId rcId vehicleCate
             documentType = Nothing,
             vehicleCategory = Just vehicleCategory
           }
-    let aiEligibleTypes = [c.documentType | c <- categoryConfigs, c.documentType `elem` VDocs.vehicleDocsByRcIdList, c.aiImageVerificationEnabled == Just True]
-    case NE.nonEmpty aiEligibleTypes of
-      Nothing -> pure BatchUnavailable
-      Just types -> do
-        mbLatestImages <- forM (toList types) $ \docType ->
-          listToMaybe <$> Query.findImagesByRCAndType merchantId (Just rcId.getId) docType (Just 1)
-        case sequence mbLatestImages of
-          Nothing -> pure BatchWaiting
-          Just latestImages -> do
-            let batchImageIds = (.id) <$> latestImages
+    let aiEnabled docType = any (\c -> c.documentType == docType && c.aiImageVerificationEnabled == Just True) categoryConfigs
+        latestImage docType = listToMaybe <$> Query.findImagesByRCAndType merchantId (Just rcId.getId) docType (Just 1)
+    if not (aiEnabled rcCheckDocType && aiEnabled cleanCheckDocType)
+      then pure BatchUnavailable
+      else do
+        mbFront <- latestImage rcCheckDocType
+        mbInterior <- latestImage cleanCheckDocType
+        case (mbFront, mbInterior) of
+          (Just front, Just interior) -> do
+            let batchImageIds = [front.id, interior.id]
             result <-
               withTryCatch "tryVehicleImageGridBatch" $ do
-                mbContents <- forM latestImages $ \img -> fmap (img.id,) <$> readDocumentIfAvailable img
-                case sequence mbContents of
-                  Nothing -> pure Nothing
-                  Just contentsList -> case NE.nonEmpty contentsList of
-                    Nothing -> pure Nothing
-                    Just contentsNE -> VehicleImageGrid.verifyVehicleImageBatchWithGrid merchantId merchantOpCityId rcId types (snd <$> contentsNE)
+                mbFrontContent <- readDocumentIfAvailable front
+                mbInteriorContent <- readDocumentIfAvailable interior
+                case (mbFrontContent, mbInteriorContent) of
+                  (Just frontContent, Just interiorContent) ->
+                    VehicleImageGrid.verifyVehicleImagesWithGrid merchantId merchantOpCityId rcId (rcCheckDocType, frontContent) (cleanCheckDocType, interiorContent)
+                  _ -> pure Nothing
             case result of
               Left err
                 | Just (asyncErr :: SomeAsyncException) <- fromException err -> Catch.throwM asyncErr
                 | otherwise -> pure (BatchFailed batchImageIds)
               Right Nothing -> pure (BatchFailed batchImageIds)
               Right (Just verdict) -> pure (BatchComplete verdict batchImageIds)
+          _ -> pure BatchWaiting
+  where
+    rcCheckDocType = DVC.VehicleFront
+    cleanCheckDocType = DVC.VehicleFrontInterior
 
 convertHVStatusToValidationStatus :: Text -> Domain.ValidationStatus
 convertHVStatusToValidationStatus status =
