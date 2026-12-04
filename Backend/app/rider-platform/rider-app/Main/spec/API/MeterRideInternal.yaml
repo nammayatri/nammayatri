@@ -28,6 +28,7 @@ apis:
   - POST:
       endpoint: /{bppRideId}/addDestination
       auth: NoAuth
+      ownershipcheck: false
       headers:
         token: Text
       params:

@@ -61,6 +61,7 @@ apis:
   - POST:
       endpoint: /multimodal/ticket/verify
       auth: NoAuth
+      ownershipcheck: false
       headers:
         token: Text
       mandatoryQuery:

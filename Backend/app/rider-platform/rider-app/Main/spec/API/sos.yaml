@@ -19,8 +19,8 @@ types:
   SosRes:
     sosId: Id Sos
     externalSOSSuccess: Maybe Bool
-    ticketId: Maybe Text
-    kaptureTicketId: Maybe Text # DEPRECATED: use ticketId; kept for backward compat until frontend migrates
+    ticketId: "Maybe !Text"
+    kaptureTicketId: "Maybe !Text" # DEPRECATED: use ticketId; kept for backward compat until frontend migrates
 
   SosDetailsRes:
     sos: Maybe Sos
@@ -76,7 +76,7 @@ types:
 
   StartTrackingRes:
     sosId: Id Sos
-    trackingUrl: Text
+    trackingUrl: "!Text"
 
   UpdateStateReq:
     sosState: SosState
@@ -85,8 +85,8 @@ types:
     rideId: Id Ride
 
   SosTrackingDetailsRes:
-    personName: Text
-    mobileNumber: Text
+    personName: "!Text"
+    mobileNumber: "!Text"
 
   ErssStatusUpdateReq:
     - idSource: Maybe Text
@@ -97,11 +97,11 @@ types:
     - lastUpdatedTime: Maybe Integer
 
   ErssStatusUpdateRes:
-    - resultCode: Text
-    - resultString: Maybe Text
-    - errorMsg: Maybe Text
-    - message: Maybe Text
-    - payLoad: Maybe Text
+    - resultCode: "!Text"
+    - resultString: "Maybe !Text"
+    - errorMsg: "Maybe !Text"
+    - message: "Maybe !Text"
+    - payLoad: "Maybe !Text"
 
 apis:
   # GET /sos/getDetails
@@ -117,6 +117,7 @@ apis:
   - GET:
       endpoint: /sos/IvrOutcome
       auth: NoAuth
+      ownershipcheck: false
       query:
         CallSid: Text
         CallFrom: Text
