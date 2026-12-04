@@ -525,6 +525,51 @@ instance IsHTTPError PartnerOrgConfigError where
 
 instance IsAPIError PartnerOrgConfigError
 
+-- | Request errors of the partner offer enrollment API. Errors of a single rider are
+-- reported inside the 200 response instead.
+data PartnerEnrollmentError
+  = PartnerEnrollmentDisabled
+  | PartnerCityNotAllowed Text
+  | PartnerOfferNotAllowed Text
+  | PartnerAutoApplyNotAllowed
+  | PartnerCityNotServed Text
+  | PartnerOfferNotFound Text
+  | PartnerOfferNotActive Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''PartnerEnrollmentError
+
+instance IsBaseError PartnerEnrollmentError where
+  toMessage = \case
+    PartnerEnrollmentDisabled -> Just "Offer enrollment is not enabled for this partner."
+    PartnerCityNotAllowed city -> Just $ "City " <> city <> " is not enabled for this partner."
+    PartnerOfferNotAllowed offerCode -> Just $ "Offer code " <> offerCode <> " is not enabled for this partner."
+    PartnerAutoApplyNotAllowed -> Just "Auto apply is not enabled for this partner."
+    PartnerCityNotServed city -> Just $ "City " <> city <> " is not served."
+    PartnerOfferNotFound offerCode -> Just $ "No offer with code " <> offerCode <> " in this city."
+    PartnerOfferNotActive offerCode -> Just $ "Offer " <> offerCode <> " is not active."
+
+instance IsHTTPError PartnerEnrollmentError where
+  toErrorCode = \case
+    PartnerEnrollmentDisabled -> "PARTNER_ENROLLMENT_DISABLED"
+    PartnerCityNotAllowed _ -> "PARTNER_CITY_NOT_ALLOWED"
+    PartnerOfferNotAllowed _ -> "PARTNER_OFFER_NOT_ALLOWED"
+    PartnerAutoApplyNotAllowed -> "PARTNER_AUTO_APPLY_NOT_ALLOWED"
+    PartnerCityNotServed _ -> "CITY_NOT_SERVED"
+    PartnerOfferNotFound _ -> "OFFER_NOT_FOUND"
+    PartnerOfferNotActive _ -> "OFFER_NOT_ACTIVE"
+
+  toHttpCode = \case
+    PartnerEnrollmentDisabled -> E403
+    PartnerCityNotAllowed _ -> E403
+    PartnerOfferNotAllowed _ -> E403
+    PartnerAutoApplyNotAllowed -> E403
+    PartnerCityNotServed _ -> E404
+    PartnerOfferNotFound _ -> E404
+    PartnerOfferNotActive _ -> E422
+
+instance IsAPIError PartnerEnrollmentError
+
 data RouteError
   = RouteNotFound Text
   | RouteDoesNotExist Text
