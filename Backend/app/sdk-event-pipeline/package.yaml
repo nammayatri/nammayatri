@@ -98,7 +98,6 @@ library:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -107,7 +106,6 @@ library:
           - -j4
       else:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O2
           - -j4
   dependencies:
@@ -125,7 +123,6 @@ executables:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -134,7 +131,6 @@ executables:
           - -j4
       else:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O2
           - -j4
     dependencies:

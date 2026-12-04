@@ -89,13 +89,10 @@ extra-source-files:
 
 library:
   source-dirs: src
-  ghc-options:
-    - -Wincomplete-uni-patterns
   when:
     - condition: flag(Local)
       then:
         ghc-options:
-          - -Wno-incomplete-uni-patterns
           - -O0
           - -funfolding-use-threshold20
           - -fno-cse
@@ -117,7 +114,6 @@ tests:
       - -threaded
       - -rtsopts
       - '"-with-rtsopts=-N"'
-      - -Wincomplete-uni-patterns
     dependencies:
       - whatsapp-bot
       - tasty
@@ -127,7 +123,6 @@ tests:
       - condition: flag(Local)
         then:
           ghc-options:
-            - -Wno-incomplete-uni-patterns
             - -O0
             - -j4
         else:

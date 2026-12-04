@@ -1,6 +1,7 @@
 module BecknV2.OnDemand.TagsSpec (spec) where
 
 import BecknV2.OnDemand.Tags
+import qualified BecknV2.OnDemand.Types as Fields
 import Kernel.Prelude
 import Test.Hspec
 
@@ -169,23 +170,23 @@ spec = describe "BecknV2.OnDemand.Tags" $ do
       mkDisabilityTagGroups Nothing `shouldBe` []
 
     it "creates tag group for BLIND_LOW_VISION" $ do
-      let groups = mkDisabilityTagGroups (Just "BLIND_LOW_VISION")
-      length groups `shouldBe` 1
-      let grp = head groups
-      -- Check descriptor code is DISABILITY_VIS
-      (grp.tagGroupDescriptor >>= (.descriptorCode)) `shouldBe` Just "DISABILITY_VIS"
+      case mkDisabilityTagGroups (Just "BLIND_LOW_VISION") of
+        [grp] ->
+          -- Check descriptor code is DISABILITY_VIS
+          (grp.tagGroupDescriptor >>= (.descriptorCode)) `shouldBe` Just "DISABILITY_VIS"
+        groups -> expectationFailure $ "expected 1 group, got " <> show (length groups)
 
     it "creates tag group with DISABILITY_TYPE tag inside" $ do
-      let groups = mkDisabilityTagGroups (Just "HEAR_IMPAIRMENT")
-      length groups `shouldBe` 1
-      let grp = head groups
-      (grp.tagGroupDescriptor >>= (.descriptorCode)) `shouldBe` Just "DISABILITY_HEA"
-      -- Check there's a tag with code DISABILITY_TYPE
-      let tags = fromMaybe [] grp.tagGroupList
-      length tags `shouldBe` 1
-      let tag = head tags
-      (tag.tagDescriptor >>= (.descriptorCode)) `shouldBe` Just "DISABILITY_TYPE"
-      tag.tagValue `shouldBe` Just "HEAR_IMPAIRMENT"
+      case mkDisabilityTagGroups (Just "HEAR_IMPAIRMENT") of
+        [grp] -> do
+          (grp.tagGroupDescriptor >>= (.descriptorCode)) `shouldBe` Just "DISABILITY_HEA"
+          -- Check there's a tag with code DISABILITY_TYPE
+          case fromMaybe [] grp.tagGroupList of
+            [tag] -> do
+              (tag.tagDescriptor >>= (.descriptorCode)) `shouldBe` Just "DISABILITY_TYPE"
+              tag.tagValue `shouldBe` Just "HEAR_IMPAIRMENT"
+            tags -> expectationFailure $ "expected 1 tag, got " <> show (length tags)
+        groups -> expectationFailure $ "expected 1 group, got " <> show (length groups)
 
   -- ================================================================
   -- getFullTagGroup construction
@@ -307,10 +308,11 @@ spec = describe "BecknV2.OnDemand.Tags" $ do
               (BUYER_FINDER_FEE_AMOUNT, Just "5.0")
             ]
       let result = convertToTagGroup tagList
-      result `shouldSatisfy` isJust
-      let groups = fromJust result
-      length groups `shouldBe` 1
-      ((head groups).tagGroupDescriptor >>= (.descriptorCode)) `shouldBe` Just "BAP_TERMS"
+      case result of
+        Just [grp] ->
+          (grp.tagGroupDescriptor >>= (.descriptorCode)) `shouldBe` Just "BAP_TERMS"
+        Just groups -> expectationFailure $ "expected 1 group, got " <> show (length groups)
+        Nothing -> expectationFailure "expected Just groups"
 
     it "v2.1.0 BPP_TERMS tags group correctly" $ do
       let tagList =
@@ -319,10 +321,11 @@ spec = describe "BecknV2.OnDemand.Tags" $ do
               (DELAY_INTEREST, Just "0.05")
             ]
       let result = convertToTagGroup tagList
-      result `shouldSatisfy` isJust
-      let groups = fromJust result
-      length groups `shouldBe` 1
-      ((head groups).tagGroupDescriptor >>= (.descriptorCode)) `shouldBe` Just "BPP_TERMS"
+      case result of
+        Just [grp] ->
+          (grp.tagGroupDescriptor >>= (.descriptorCode)) `shouldBe` Just "BPP_TERMS"
+        Just groups -> expectationFailure $ "expected 1 group, got " <> show (length groups)
+        Nothing -> expectationFailure "expected Just groups"
 
     it "mixed v2.0.0 and v2.1.0 tags group separately" $ do
       let tagList =
