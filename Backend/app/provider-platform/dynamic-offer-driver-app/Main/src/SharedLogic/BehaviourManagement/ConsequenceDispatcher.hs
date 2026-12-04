@@ -463,6 +463,8 @@ parseBlockReasonFlag = \case
   Just "CancellationRateEvents" -> CancellationRateEvents
   Just "ExtraFareDaily" -> ExtraFareDaily
   Just "ExtraFareWeekly" -> ExtraFareWeekly
+  -- a block by an Events ("last X events") extra-fare rulebook
+  Just "ExtraFareEvents" -> ExtraFareEvents
   Just "DrunkAndDriveViolation" -> DrunkAndDriveViolation
   Just "DocumentExpiry" -> DocumentExpiry
   Just "PickupStall" -> PickupStall

@@ -91,7 +91,7 @@ judgeCooldownTagTable :: [(LYT.LogicDomain, [Text])]
 judgeCooldownTagTable =
   [ (LYT.AC_RESTRICTION_BEHAVIOR, []),
     (LYT.TOLL_ISSUE_BEHAVIOR, []),
-    (LYT.ISSUE_BREACH_BEHAVIOR, ["ExtraFareDaily", "ExtraFareWeekly"]),
+    (LYT.ISSUE_BREACH_BEHAVIOR, ["ExtraFareDaily", "ExtraFareWeekly", "ExtraFareEvents"]),
     (LYT.UNHYGIENIC_VEHICLE_BEHAVIOR, []),
     (LYT.VEHICLE_UNSAFE_BEHAVIOR, []),
     (LYT.DRUNK_DRIVE_BEHAVIOR, [])
