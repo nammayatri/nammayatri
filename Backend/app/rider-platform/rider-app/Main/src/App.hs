@@ -56,6 +56,7 @@ import Network.Wai.Handler.Warp
     setInstallShutdownHandler,
     setPort,
   )
+import SharedLogic.FRFSSeller.Common (sellerAuthManagers)
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBecknConfig
 import qualified Storage.CachedQueries.Merchant as QMerchant
@@ -129,11 +130,14 @@ runRiderApp' appCfg = do
           try QBecknConfig.findAll
             >>= handleLeft @SomeException exitLoadAllProvidersFailure "Exception thrown: "
         let allFRFSSubIds = map ((.subscriberId) &&& (.uniqueKeyId)) frfsBap
+        sellerManagers <- sellerAuthManagers flowRt appEnv frfsBap
+        -- sellerManagers go first: the union is left-biased and a seller's subscriber id is also its merchant's bapId.
         flowRt' <-
           addAuthManagersToFlowRt
             flowRt
             $ catMaybes
-              [ Just (Nothing, prepareAuthManagers flowRt appEnv allSubscriberIds),
+              [ Just (Nothing, sellerManagers),
+                Just (Nothing, prepareAuthManagers flowRt appEnv allSubscriberIds),
                 Just (Nothing, prepareAuthManagers flowRt appEnv allFRFSSubIds),
                 Just (Just 150000, prepareGridlineHttpManager 150000),
                 Just (Just 10000, prepareJourneyMonitoringHttpManager 10000),

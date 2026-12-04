@@ -2234,6 +2234,7 @@ test-suite rider-app-test
   main-is: Main.hs
   other-modules:
       FRFS.DirectQR
+      FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
       TimeWindowBookingTests
       Paths_rider_app
