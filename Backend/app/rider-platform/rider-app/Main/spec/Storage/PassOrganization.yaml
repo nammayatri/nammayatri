@@ -26,6 +26,9 @@ PassOrganization:
     # Corporate shuttle: where the company's office is (the drop of every to-office trip). Empty for other organisations.
     officeLat: Maybe Double
     officeLon: Maybe Double
+    # Corporate shuttle stop mode, set by ops: true: employees pick any location (planned into a new stop); false: they
+    # pick one of the company's GIMS stops; null: the city's corporateShuttleConfig.allowNewStops
+    shuttleAllowAnyLocation: Maybe Bool
 
   constraints:
     id: PrimaryKey
@@ -73,6 +76,11 @@ PassOrganization:
     updateEmailDomains:
       kvFunction: updateWithKV
       params: [emailDomains, updatedAt]
+      where: id
+
+    updateShuttleAllowAnyLocation:
+      kvFunction: updateWithKV
+      params: [shuttleAllowAnyLocation, updatedAt]
       where: id
 
     updateOfficeLocation:

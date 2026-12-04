@@ -74,6 +74,11 @@ updatePassOrganization name address id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.name name, Se.Set Beam.address address, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+updateShuttleAllowAnyLocation :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization -> m ())
+updateShuttleAllowAnyLocation shuttleAllowAnyLocation id = do
+  _now <- getCurrentTime
+  updateWithKV [Se.Set Beam.shuttleAllowAnyLocation shuttleAllowAnyLocation, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization -> m (Maybe Domain.Types.PassOrganization.PassOrganization)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
@@ -92,6 +97,7 @@ updateByPrimaryKey (Domain.Types.PassOrganization.PassOrganization {..}) = do
       Se.Set Beam.officeLon officeLon,
       Se.Set Beam.passEnum passEnum,
       Se.Set Beam.personId (Kernel.Types.Id.getId personId),
+      Se.Set Beam.shuttleAllowAnyLocation shuttleAllowAnyLocation,
       Se.Set Beam.updatedAt _now
     ]
     [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
@@ -114,6 +120,7 @@ instance FromTType' Beam.PassOrganization Domain.Types.PassOrganization.PassOrga
             officeLon = officeLon,
             passEnum = passEnum,
             personId = Kernel.Types.Id.Id personId,
+            shuttleAllowAnyLocation = shuttleAllowAnyLocation,
             updatedAt = updatedAt
           }
 
@@ -133,5 +140,6 @@ instance ToTType' Beam.PassOrganization Domain.Types.PassOrganization.PassOrgani
         Beam.officeLon = officeLon,
         Beam.passEnum = passEnum,
         Beam.personId = Kernel.Types.Id.getId personId,
+        Beam.shuttleAllowAnyLocation = shuttleAllowAnyLocation,
         Beam.updatedAt = updatedAt
       }

@@ -34,3 +34,8 @@ ALTER TABLE atlas_app.pass_organization ADD COLUMN email_domains text[] ;
 
 ALTER TABLE atlas_app.pass_organization ADD COLUMN office_lon double precision ;
 ALTER TABLE atlas_app.pass_organization ADD COLUMN office_lat double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.pass_organization ADD COLUMN shuttle_allow_any_location boolean ;

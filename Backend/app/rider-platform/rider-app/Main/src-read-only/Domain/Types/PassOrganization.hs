@@ -27,6 +27,7 @@ data PassOrganization = PassOrganization
     officeLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     passEnum :: Domain.Types.PassType.PassEnum,
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
+    shuttleAllowAnyLocation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     updatedAt :: Data.Time.UTCTime
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)

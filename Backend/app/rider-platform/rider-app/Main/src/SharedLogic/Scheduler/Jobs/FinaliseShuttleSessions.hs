@@ -64,10 +64,6 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
   forM_ [(d, s) | (d, s, _, confirmBy) <- windows, now >= confirmBy] $ \(date, session) -> step "confirm" date session (DShuttleSession.confirmDefaultPlan cityId date session)
   -- a confirmed session whose trips did not all reach the driver platform as runs is sent again
   forM_ closed $ \(date, session) -> step "runs" date session (DShuttleSession.sendRunsIfUnsent cityId date session)
-  -- stops planned for riders' own locations that GIMS now serves are approved (and the riders told)
-  withTryCatch "FinaliseShuttleSessions:approveStops" (DShuttleSession.approveServedStops cityId) >>= \case
-    Right () -> pure ()
-    Left err -> logError $ "FinaliseShuttleSessions: approving stops failed: " <> show err
   scheduleNext jobData
   pure Complete
   where

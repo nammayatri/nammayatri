@@ -18,6 +18,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
 import Servant.Client
@@ -77,6 +78,26 @@ data ShuttleAnalysisRider = ShuttleAnalysisRider
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleCompanyStopModeItem = ShuttleCompanyStopModeItem
+  { allowAnyLocation :: Kernel.Prelude.Bool,
+    cityDefault :: Kernel.Prelude.Bool,
+    companyName :: Kernel.Prelude.Text,
+    passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleCompanyStopModeListResp = ShuttleCompanyStopModeListResp {companies :: [ShuttleCompanyStopModeItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleCompanyStopModeReq = ShuttleCompanyStopModeReq {allowAnyLocation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ShuttleCompanyStopModeReq where
+  hideSecrets = Kernel.Prelude.identity
 
 data ShuttleHistoryResp = ShuttleHistoryResp {sessions :: [ShuttleHistorySession]}
   deriving stock (Generic)
@@ -269,6 +290,36 @@ data ShuttleSessionStatusResp = ShuttleSessionStatusResp
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleStopRequestItem = ShuttleStopRequestItem
+  { companyName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    employeeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
+    personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
+    pickupAddress :: Kernel.Prelude.Text,
+    pickupLat :: Kernel.Prelude.Double,
+    pickupLon :: Kernel.Prelude.Double,
+    requestType :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType,
+    reviewNote :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    reviewedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
+    status :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    submittedAt :: Data.Time.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleStopRequestListResp = ShuttleStopRequestListResp {requests :: [ShuttleStopRequestItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleStopRequestReviewReq = ShuttleStopRequestReviewReq {approve :: Kernel.Prelude.Bool, note :: Kernel.Prelude.Maybe Kernel.Prelude.Text, personId :: Kernel.Types.Id.Id Domain.Types.Person.Person}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ShuttleStopRequestReviewReq where
+  hideSecrets = Kernel.Prelude.identity
+
 data ShuttleSubscriptionItem = ShuttleSubscriptionItem
   { amount :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     attendance :: Kernel.Prelude.Text,
@@ -317,7 +368,7 @@ data ShuttleUnservedRider = ShuttleUnservedRider
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = "shuttleInterest" :> (GetShuttleInterestList :<|> (GetShuttleInterestMapPoints :<|> (GetShuttleInterestPublishedRoutes :<|> (PostShuttleInterestShuttleRoutesPublish :<|> (GetShuttleInterestSubscriptions :<|> (GetShuttleInterestSessionStatus :<|> (GetShuttleInterestAnalysis :<|> (PostShuttleInterestAnalysisCancel :<|> (PostShuttleInterestSessionSelect :<|> (PostShuttleInterestSessionReset :<|> (PostShuttleInterestSessionInGims :<|> (GetShuttleInterestHistory :<|> PostShuttleInterestSessionWindow))))))))))))
+type API = "shuttleInterest" :> (GetShuttleInterestList :<|> (GetShuttleInterestMapPoints :<|> (GetShuttleInterestPublishedRoutes :<|> (PostShuttleInterestShuttleRoutesPublish :<|> (GetShuttleInterestSubscriptions :<|> (GetShuttleInterestSessionStatus :<|> (GetShuttleInterestAnalysis :<|> (PostShuttleInterestAnalysisCancel :<|> (PostShuttleInterestSessionSelect :<|> (PostShuttleInterestSessionReset :<|> (PostShuttleInterestSessionInGims :<|> (GetShuttleInterestHistory :<|> (PostShuttleInterestSessionWindow :<|> (GetShuttleInterestStopRequests :<|> (PostShuttleInterestStopRequestsReview :<|> (GetShuttleInterestCompaniesStopMode :<|> PostShuttleInterestCompaniesStopMode))))))))))))))))
 
 type GetShuttleInterestList =
   "list"
@@ -471,6 +522,22 @@ type PostShuttleInterestSessionWindow =
               )
        )
 
+type GetShuttleInterestStopRequests =
+  "stopRequests"
+    :> ( QueryParam "status" Domain.Types.ShuttleInterest.ShuttleStopStatus
+           :> ( QueryParam
+                  "passOrganizationId"
+                  (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization)
+                  :> Get ('[JSON]) ShuttleStopRequestListResp
+              )
+       )
+
+type PostShuttleInterestStopRequestsReview = "stopRequests" :> ("review" :> (ReqBody ('[JSON]) ShuttleStopRequestReviewReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess))
+
+type GetShuttleInterestCompaniesStopMode = "companies" :> ("stopMode" :> Get ('[JSON]) ShuttleCompanyStopModeListResp)
+
+type PostShuttleInterestCompaniesStopMode = "companies" :> ("stopMode" :> (ReqBody ('[JSON]) ShuttleCompanyStopModeReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess))
+
 data ShuttleInterestAPIs = ShuttleInterestAPIs
   { getShuttleInterestList :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> EulerHS.Types.EulerClient ShuttleInterestListResp)))),
     getShuttleInterestMapPoints :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient ShuttleInterestMapResp)),
@@ -484,13 +551,17 @@ data ShuttleInterestAPIs = ShuttleInterestAPIs
     postShuttleInterestSessionReset :: (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)),
     postShuttleInterestSessionInGims :: (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> (Kernel.Prelude.Text -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess))),
     getShuttleInterestHistory :: (Data.Time.Day -> (Data.Time.Day -> EulerHS.Types.EulerClient ShuttleHistoryResp)),
-    postShuttleInterestSessionWindow :: (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> (Kernel.Prelude.Int -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)))
+    postShuttleInterestSessionWindow :: (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> (Kernel.Prelude.Int -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess))),
+    getShuttleInterestStopRequests :: (Kernel.Prelude.Maybe (Domain.Types.ShuttleInterest.ShuttleStopStatus) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> EulerHS.Types.EulerClient ShuttleStopRequestListResp)),
+    postShuttleInterestStopRequestsReview :: (ShuttleStopRequestReviewReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
+    getShuttleInterestCompaniesStopMode :: (EulerHS.Types.EulerClient ShuttleCompanyStopModeListResp),
+    postShuttleInterestCompaniesStopMode :: (ShuttleCompanyStopModeReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)
   }
 
 mkShuttleInterestAPIs :: Client EulerHS.Types.EulerClient API -> ShuttleInterestAPIs
 mkShuttleInterestAPIs shuttleInterestClient = (ShuttleInterestAPIs {..})
   where
-    getShuttleInterestList :<|> getShuttleInterestMapPoints :<|> getShuttleInterestPublishedRoutes :<|> postShuttleInterestShuttleRoutesPublish :<|> getShuttleInterestSubscriptions :<|> getShuttleInterestSessionStatus :<|> getShuttleInterestAnalysis :<|> postShuttleInterestAnalysisCancel :<|> postShuttleInterestSessionSelect :<|> postShuttleInterestSessionReset :<|> postShuttleInterestSessionInGims :<|> getShuttleInterestHistory :<|> postShuttleInterestSessionWindow = shuttleInterestClient
+    getShuttleInterestList :<|> getShuttleInterestMapPoints :<|> getShuttleInterestPublishedRoutes :<|> postShuttleInterestShuttleRoutesPublish :<|> getShuttleInterestSubscriptions :<|> getShuttleInterestSessionStatus :<|> getShuttleInterestAnalysis :<|> postShuttleInterestAnalysisCancel :<|> postShuttleInterestSessionSelect :<|> postShuttleInterestSessionReset :<|> postShuttleInterestSessionInGims :<|> getShuttleInterestHistory :<|> postShuttleInterestSessionWindow :<|> getShuttleInterestStopRequests :<|> postShuttleInterestStopRequestsReview :<|> getShuttleInterestCompaniesStopMode :<|> postShuttleInterestCompaniesStopMode = shuttleInterestClient
 
 data ShuttleInterestUserActionType
   = GET_SHUTTLE_INTEREST_LIST
@@ -506,6 +577,10 @@ data ShuttleInterestUserActionType
   | POST_SHUTTLE_INTEREST_SESSION_IN_GIMS
   | GET_SHUTTLE_INTEREST_HISTORY
   | POST_SHUTTLE_INTEREST_SESSION_WINDOW
+  | GET_SHUTTLE_INTEREST_STOP_REQUESTS
+  | POST_SHUTTLE_INTEREST_STOP_REQUESTS_REVIEW
+  | GET_SHUTTLE_INTEREST_COMPANIES_STOP_MODE
+  | POST_SHUTTLE_INTEREST_COMPANIES_STOP_MODE
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

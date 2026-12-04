@@ -8,6 +8,7 @@ import qualified Data.Time.Calendar
 import qualified Data.Time.LocalTime
 import qualified Domain.Types.ShuttleInterest
 import qualified Domain.Types.ShuttleTrip
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
@@ -26,6 +27,10 @@ data ShuttleBannerResp = ShuttleBannerResp {action :: Kernel.Prelude.Maybe Shutt
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleCommute = ShuttleCommute {daysOfWeek :: [Data.Time.Calendar.DayOfWeek], tripType :: Domain.Types.ShuttleInterest.ShuttleTripType}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleCurrentStop = ShuttleCurrentStop {name :: Kernel.Prelude.Text, stopCode :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -50,6 +55,8 @@ data ShuttleInterestDetails = ShuttleInterestDetails
     dropLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
     dropLon :: Kernel.Prelude.Double,
     dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    eveningRouteId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    morningRouteId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     pausedFrom :: Kernel.Prelude.Maybe Data.Time.Day,
     pausedUntil :: Kernel.Prelude.Maybe Data.Time.Day,
     pickupAccuracyMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
@@ -86,7 +93,16 @@ data ShuttleInterestReq = ShuttleInterestReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleInterestResp = ShuttleInterestResp {allowNewStops :: Kernel.Prelude.Bool, interest :: Kernel.Prelude.Maybe ShuttleInterestDetails, stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus}
+data ShuttleInterestResp = ShuttleInterestResp
+  { allowNewStops :: Kernel.Prelude.Bool,
+    currentStop :: Kernel.Prelude.Maybe ShuttleCurrentStop,
+    interest :: Kernel.Prelude.Maybe ShuttleInterestDetails,
+    previousInterest :: Kernel.Prelude.Maybe ShuttleInterestDetails,
+    reviewNote :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    reviewedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    stopRequestType :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType,
+    stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -120,7 +136,14 @@ data ShuttleRescheduleOptionsResp = ShuttleRescheduleOptionsResp {options :: [Sh
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleStopItem = ShuttleStopItem {distanceMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int, lat :: Kernel.Prelude.Double, lon :: Kernel.Prelude.Double, name :: Kernel.Prelude.Text, stopCode :: Kernel.Prelude.Text}
+data ShuttleStopItem = ShuttleStopItem
+  { distanceMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    lat :: Kernel.Prelude.Double,
+    lon :: Kernel.Prelude.Double,
+    name :: Kernel.Prelude.Text,
+    routeCodes :: [Kernel.Prelude.Text],
+    stopCode :: Kernel.Prelude.Text
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

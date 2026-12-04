@@ -45,12 +45,18 @@ ShuttleInterest:
     pausedFrom: Maybe Day
     pausedUntil: Maybe Day
     # the rider's home-side stop (the morning pickup and the evening drop): one they picked from GIMS, or the one the
-    # planner gave their own location once ops published it; stopStatus says whether GIMS serves it yet
+    # planner gave their own location once ops approved it; stopStatus is ops' review of the request
     stopCode: Maybe Text
     stopName: Maybe Text
     stopLat: Maybe Double
     stopLon: Maybe Double
     stopStatus: Maybe ShuttleStopStatus
+    # what the rider asked for: one of the company's GIMS stops, or their own location (the company's stop mode decides
+    # which the form takes); ops approve or reject either
+    stopRequestType: Maybe ShuttleStopRequestType
+    # ops' note on the review (the reason for a rejection), shown to the rider as typed, and when ops reviewed it
+    stopReviewNote: Maybe Text
+    stopReviewedAt: Maybe UTCTime
     # their base route, trip and stop each way, as GIMS serves them (none: not on the base). Only saving the base changes them
     morningRouteId: Maybe Text
     morningTripId: Maybe Text
@@ -58,6 +64,9 @@ ShuttleInterest:
     eveningRouteId: Maybe Text
     eveningTripId: Maybe Text
     eveningStopCode: Maybe Text
+    # the form as it stood before the rider's latest request (the API's ShuttleInterestDetails, as JSON), so the app can
+    # show what they changed; edits made while a request waits for ops keep the first one. None: their first form
+    previousForm: Maybe Data.Aeson.Value
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     createdAt: UTCTime
@@ -70,14 +79,21 @@ ShuttleInterest:
     ShuttleLocationSource:
       enum: "GPS, MANUAL"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+    # PENDING_APPROVAL: waiting for ops; APPROVED: ops approved it (the rider is planned); REJECTED: ops rejected it (the
+    # rider is not planned until they send a new request)
     ShuttleStopStatus:
-      enum: "PENDING_APPROVAL, APPROVED"
+      enum: "PENDING_APPROVAL, APPROVED, REJECTED"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+    ShuttleStopRequestType:
+      enum: "GIMS_STOP, CUSTOM_LOCATION"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleTripType>
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleLocationSource>
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleStopStatus>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleStopRequestType>
+    - Custom Kernel.Utils.TH.mkHttpInstancesForEnum <ShuttleStopStatus>
 
   beamType:
     daysOfWeek: "[Text]"
@@ -98,11 +114,14 @@ ShuttleInterest:
     stopCode: text
     stopName: text
     stopStatus: text
+    stopRequestType: text
+    stopReviewNote: text
     pickupTime: time
     dropTime: time
     daysOfWeek: "text[]"
     pausedFrom: date
     pausedUntil: date
+    previousForm: json
 
   constraints:
     personId: PrimaryKey

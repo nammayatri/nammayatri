@@ -26,6 +26,7 @@ data PassOrganizationT f = PassOrganizationT
     officeLon :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
     passEnum :: (B.C f Domain.Types.PassType.PassEnum),
     personId :: (B.C f Kernel.Prelude.Text),
+    shuttleAllowAnyLocation :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool)),
     updatedAt :: (B.C f Data.Time.UTCTime)
   }
   deriving (Generic, B.Beamable)
