@@ -99,6 +99,10 @@ handleTollRelatedIssue ride = do
   let tollCounterConfig = BTT.CounterConfig {windowSizeDays = 30, counters = [BTT.ACTION_COUNT], periods = [BTT.mkPeriodConfig "window" 30], hashTagEntityId = False}
   BTRecorder.incrementCounterOnly tollCounterConfig BTT.DRIVER ride.driverId.getId "TOLL_RELATED_ISSUE" BTT.ACTION_COUNT
 
+-- | DEPRECATED, do not set: the old extra-fare counting, which runs only if
+-- transporter_config.issue_breach_config is set (it must stay unset). The complaint's '1' in the
+-- events window is written by RecordOffence above, whatever this config says. To be removed after
+-- the events window is live.
 handleExtraFareMitigation :: Ride -> ServiceTierType -> Flow ()
 handleExtraFareMitigation ride serviceTierType = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)

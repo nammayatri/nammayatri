@@ -22,7 +22,6 @@ import qualified Domain.Types.TransporterConfig as DTC
 import Kernel.Prelude
 import qualified Lib.BehaviorTracker.Types as BTT
 import qualified Lib.Yudhishthira.Types as LYT
-import qualified SharedLogic.BehaviourManagement.IssueBreach as IB
 import SharedLogic.BehaviourManagement.RideFacts (RideFacts, ZeroMoment (..))
 import qualified SharedLogic.DriverPool as DriverPool
 
@@ -64,7 +63,11 @@ data EventsSupport = EventsSupport
     -- and never the trip times: the same function runs at assign (no times yet), at start and at
     -- complaint time, and must give one answer for a ride, or its '0' and '1' disagree. 'SharedRoute'
     -- rides are excluded centrally, not here.
-    isEligibleRide :: RideFacts -> Bool
+    isEligibleRide :: RideFacts -> Bool,
+    -- | True = the behaviour has no daily/weekly counts, so a TIME (daily/weekly) version can't be
+    -- set live (its rungs would never fire). Versions at 0% are not affected, and saved TIME
+    -- versions can still be opened.
+    eventsOnly :: Bool
   }
 
 data BehaviourPack = BehaviourPack
@@ -102,7 +105,9 @@ behaviourPacks =
                 eventsOverlayKeys = ["CANCELLATION_RATE_NUDGE_EVENTS", "CANCELLATION_RATE_WARN_EVENTS"],
                 -- Never read: cancellation keeps its own '0' at assign in Lib.DriverScore.
                 zeroMoment = AtAssign,
-                isEligibleRide = const True
+                isEligibleRide = const True,
+                -- Cancellation runs its own rules, inline at the cancel, with daily/weekly counters.
+                eventsOnly = False
               }
       },
     BehaviourPack
@@ -135,13 +140,31 @@ behaviourPacks =
       },
     BehaviourPack
       { packDomain = LYT.ISSUE_BREACH_BEHAVIOR,
-        requiredOverlayKeys = ["EXTRA_FARE_NUDGE"],
-        configPrereqs = [ConfigPrereq "issue_breach_config (EXTRA_FARE_MITIGATION entry)" hasExtraFareIssueBreachConfig],
+        -- None: these are the daily/weekly overlays, and a daily/weekly version can't go live (eventsOnly below).
+        requiredOverlayKeys = [],
+        -- No prerequisite: extra fare never depends on transporter_config.issue_breach_config (the old,
+        -- deprecated system, which must not be set).
+        configPrereqs = [],
         blockReasonSeeds =
           [ BlockReasonSeed "ExtraFareDaily" (Just "Blocked for repeated extra-fare complaints (daily)") (Just 12),
             BlockReasonSeed "ExtraFareWeekly" (Just "Blocked for repeated extra-fare complaints (weekly)") (Just 24)
           ],
-        eventsSupport = Nothing
+        -- '0' = ride assigned, '1' = an extra-fare complaint about it (SharedLogic.BehaviourManagement.RecordOffence:
+        -- reportIssue, and a rider cancel with DRIVER_DEMANDED_EXTRA). Judged by the judge only. Overlay
+        -- templates: migrations-after-release 0025.
+        eventsSupport =
+          Just
+            EventsSupport
+              { windowEntity = BTT.DRIVER,
+                windowKeyName = "ISSUE_BREACH_EXTRA_FARE",
+                windowMark = BTT.MarkLatestEligible,
+                eventsOverlayKeys = ["EXTRA_FARE_NUDGE_EVENTS", "EXTRA_FARE_WARN_EVENTS"],
+                -- at assign, so a demand at pickup (and a cancel because of it) counts
+                zeroMoment = AtAssign,
+                -- every ride; SharedRoute rides are excluded centrally
+                isEligibleRide = const True,
+                eventsOnly = True
+              }
       },
     BehaviourPack
       { packDomain = LYT.DRUNK_DRIVE_BEHAVIOR,
@@ -179,10 +202,6 @@ behaviourPacks =
         eventsSupport = Nothing
       }
   ]
-
-hasExtraFareIssueBreachConfig :: DTC.TransporterConfig -> Bool
-hasExtraFareIssueBreachConfig tc =
-  maybe False (any ((== IB.EXTRA_FARE_MITIGATION) . (.ibIssueBreachType))) tc.issueBreachConfig
 
 findPack :: LYT.LogicDomain -> Maybe BehaviourPack
 findPack d = find (\p -> p.packDomain == d) behaviourPacks
