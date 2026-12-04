@@ -24,19 +24,18 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("notifyRideInfo" :> PostNotifyRideInfoNotifyRideInfo)
+type API = "notifyRideInfo" :> PostNotifyRideInfoNotifyRideInfo
 
 type PostNotifyRideInfoNotifyRideInfo =
-  ( DashboardUserAuth
-      'APP_BACKEND
-      "RIDER_RIDE_BOOKING/NOTIFY_RIDE_INFO/POST_NOTIFY_RIDE_INFO_NOTIFY_RIDE_INFO"
-      :> API.Types.Dashboard.RideBooking.NotifyRideInfo.PostNotifyRideInfoNotifyRideInfo
-  )
+  DashboardUserAuth
+    'APP_BACKEND
+    "RIDER_RIDE_BOOKING/NOTIFY_RIDE_INFO/POST_NOTIFY_RIDE_INFO_NOTIFY_RIDE_INFO"
+    :> API.Types.Dashboard.RideBooking.NotifyRideInfo.PostNotifyRideInfoNotifyRideInfo
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = postNotifyRideInfoNotifyRideInfo merchantId city
 
-postNotifyRideInfoNotifyRideInfo :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.Person.Person -> API.Types.Dashboard.RideBooking.NotifyRideInfo.NotifyRideInfoRequest -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postNotifyRideInfoNotifyRideInfo :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (API.Types.Dashboard.RideBooking.NotifyRideInfo.NotifyRideInfoRequest -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
 postNotifyRideInfoNotifyRideInfo a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

@@ -25,26 +25,26 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("sos" :> (GetSosTracking :<|> GetSosDetails :<|> PostSosCallExternalSOS :<|> PostSosErssStatusUpdate))
+type API = "sos" :> (GetSosTracking :<|> GetSosDetails :<|> PostSosCallExternalSOS :<|> PostSosErssStatusUpdate)
 
 type GetSosTracking = API.Types.RiderPlatform.Management.Sos.GetSosTracking
 
 type GetSosDetails = API.Types.RiderPlatform.Management.Sos.GetSosDetails
 
-type PostSosCallExternalSOS = (DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/SOS/POST_SOS_CALL_EXTERNAL_SOS" :> API.Types.RiderPlatform.Management.Sos.PostSosCallExternalSOS)
+type PostSosCallExternalSOS = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/SOS/POST_SOS_CALL_EXTERNAL_SOS" :> API.Types.RiderPlatform.Management.Sos.PostSosCallExternalSOS
 
-type PostSosErssStatusUpdate = (DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/SOS/POST_SOS_ERSS_STATUS_UPDATE" :> API.Types.RiderPlatform.Management.Sos.PostSosErssStatusUpdate)
+type PostSosErssStatusUpdate = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/SOS/POST_SOS_ERSS_STATUS_UPDATE" :> API.Types.RiderPlatform.Management.Sos.PostSosErssStatusUpdate
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getSosTracking merchantId city :<|> getSosDetails merchantId city :<|> postSosCallExternalSOS merchantId city :<|> postSosErssStatusUpdate merchantId city
 
-getSosTracking :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Dashboard.Common.Sos -> Environment.FlowHandler API.Types.RiderPlatform.Management.Sos.SosTrackingRes)
+getSosTracking :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (Kernel.Types.Id.Id Dashboard.Common.Sos -> Environment.FlowHandler API.Types.RiderPlatform.Management.Sos.SosTrackingRes))
 getSosTracking a3 a2 a1 = withDashboardFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.Dashboard.Sos.getSosTracking a3 a2 a1
 
-getSosDetails :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Dashboard.Common.Sos -> Environment.FlowHandler API.Types.RiderPlatform.Management.Sos.SosDetailsMaybeRes)
+getSosDetails :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (Kernel.Types.Id.Id Dashboard.Common.Sos -> Environment.FlowHandler API.Types.RiderPlatform.Management.Sos.SosDetailsMaybeRes))
 getSosDetails a3 a2 a1 = withDashboardFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.Dashboard.Sos.getSosDetails a3 a2 a1
 
-postSosCallExternalSOS :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Sos -> API.Types.RiderPlatform.Management.Sos.CallExternalSOSReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postSosCallExternalSOS :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.Sos -> (API.Types.RiderPlatform.Management.Sos.CallExternalSOSReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
 postSosCallExternalSOS a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -53,7 +53,7 @@ postSosCallExternalSOS a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Sos.postSosCallExternalSOS a5 a4 a2 a1
     )
 
-postSosErssStatusUpdate :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.RiderPlatform.Management.Sos.ErssStatusUpdateReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.Sos.ErssStatusUpdateRes)
+postSosErssStatusUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.RiderPlatform.Management.Sos.ErssStatusUpdateReq -> Environment.FlowHandler API.Types.RiderPlatform.Management.Sos.ErssStatusUpdateRes)))
 postSosErssStatusUpdate a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

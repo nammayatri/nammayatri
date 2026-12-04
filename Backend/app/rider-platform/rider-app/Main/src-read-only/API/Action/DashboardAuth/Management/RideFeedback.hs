@@ -24,19 +24,18 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("rideFeedback" :> PostRideFeedbackBookingResponseRetryActions)
+type API = "rideFeedback" :> PostRideFeedbackBookingResponseRetryActions
 
 type PostRideFeedbackBookingResponseRetryActions =
-  ( DashboardUserAuth
-      'APP_BACKEND_MANAGEMENT
-      "RIDER_MANAGEMENT/RIDE_FEEDBACK/POST_RIDE_FEEDBACK_BOOKING_RESPONSE_RETRY_ACTIONS"
-      :> API.Types.RiderPlatform.Management.RideFeedback.PostRideFeedbackBookingResponseRetryActions
-  )
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_MANAGEMENT/RIDE_FEEDBACK/POST_RIDE_FEEDBACK_BOOKING_RESPONSE_RETRY_ACTIONS"
+    :> API.Types.RiderPlatform.Management.RideFeedback.PostRideFeedbackBookingResponseRetryActions
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = postRideFeedbackBookingResponseRetryActions merchantId city
 
-postRideFeedbackBookingResponseRetryActions :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Text -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postRideFeedbackBookingResponseRetryActions :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
 postRideFeedbackBookingResponseRetryActions a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

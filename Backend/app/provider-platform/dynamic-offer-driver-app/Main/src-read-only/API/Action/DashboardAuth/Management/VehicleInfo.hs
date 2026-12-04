@@ -24,26 +24,24 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("vehicleInfo" :> (GetVehicleInfoList :<|> PostVehicleInfoUpdate))
+type API = "vehicleInfo" :> (GetVehicleInfoList :<|> PostVehicleInfoUpdate)
 
 type GetVehicleInfoList =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_MANAGEMENT/VEHICLE_INFO/GET_VEHICLE_INFO_LIST"
-      :> API.Types.ProviderPlatform.Management.VehicleInfo.GetVehicleInfoList
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/VEHICLE_INFO/GET_VEHICLE_INFO_LIST"
+    :> API.Types.ProviderPlatform.Management.VehicleInfo.GetVehicleInfoList
 
 type PostVehicleInfoUpdate =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_MANAGEMENT/VEHICLE_INFO/POST_VEHICLE_INFO_UPDATE"
-      :> API.Types.ProviderPlatform.Management.VehicleInfo.PostVehicleInfoUpdate
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/VEHICLE_INFO/POST_VEHICLE_INFO_UPDATE"
+    :> API.Types.ProviderPlatform.Management.VehicleInfo.PostVehicleInfoUpdate
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getVehicleInfoList merchantId city :<|> postVehicleInfoUpdate merchantId city
 
-getVehicleInfoList :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.VehicleInfo.VehicleExtraInformation)
+getVehicleInfoList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.VehicleInfo.VehicleExtraInformation)))
 getVehicleInfoList a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -51,7 +49,7 @@ getVehicleInfoList a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.VehicleInfo.getVehicleInfoList a4 a3 a1
     )
 
-postVehicleInfoUpdate :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.VehicleInfo.UpdateVehicleInfoReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postVehicleInfoUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.ProviderPlatform.Management.VehicleInfo.UpdateVehicleInfoReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
 postVehicleInfoUpdate a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

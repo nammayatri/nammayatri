@@ -5,14 +5,12 @@ module API.Types.RiderPlatform.Management.Endpoints.FRFSTicket where
 
 import qualified BecknV2.FRFS.Enums
 import qualified Dashboard.Common
-import qualified Data.ByteString.Lazy
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Text
 import qualified Domain.Types.StationType
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Prelude
-import qualified EulerHS.Types
 import qualified Kernel.External.Maps.Types
 import qualified Kernel.Prelude
 import qualified Kernel.ServantMultipart
@@ -23,7 +21,6 @@ import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.TimeBound
 import Servant
-import Servant.Client
 
 data FRFSDashboardRouteAPI = FRFSDashboardRouteAPI
   { code :: Data.Text.Text,
@@ -286,233 +283,95 @@ data UpsertStageFareResp = UpsertStageFareResp {success :: Data.Text.Text, unpro
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = "fRFSTicket" :> (GetFRFSTicketFrfsRoutes :<|> (GetFRFSTicketFrfsRouteFareList :<|> (PutFRFSTicketFrfsRouteFareUpsert :<|> (GetFRFSTicketFrfsStageFareList :<|> (PutFRFSTicketFrfsStageFareUpsert :<|> (GetFRFSTicketFrfsRouteStations :<|> (GetFRFSTicketFrfsGtfs :<|> (PostFRFSTicketFrfsStatusUpdateHelper :<|> (GetFRFSTicketFrfsTripCancelPreview :<|> (PostFRFSTicketFrfsTripCancelHelper :<|> (GetFRFSTicketFrfsTripCancellations :<|> GetFRFSTicketFrfsTripCancelStatus)))))))))))
-
 type GetFRFSTicketFrfsRoutes =
-  "frfs"
-    :> ( "routes"
-           :> ( QueryParam "searchStr" Data.Text.Text
-                  :> ( MandatoryQueryParam "limit" Kernel.Prelude.Int
-                         :> ( MandatoryQueryParam
-                                "offset"
-                                Kernel.Prelude.Int
-                                :> ( MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory
-                                       :> Get
-                                            '[JSON]
-                                            [FRFSDashboardRouteAPI]
-                                   )
-                            )
-                     )
-              )
-       )
+  "frfs" :> "routes" :> QueryParam "searchStr" Data.Text.Text :> MandatoryQueryParam "limit" Kernel.Prelude.Int
+    :> MandatoryQueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory
+    :> Get
+         '[JSON]
+         [FRFSDashboardRouteAPI]
 
 type GetFRFSTicketFrfsRouteFareList =
-  "frfs"
-    :> ( "route"
-           :> ( "fare"
-                  :> ( Capture "routeCode" Data.Text.Text
-                         :> ( "list"
-                                :> ( MandatoryQueryParam
-                                       "integratedBppConfigId"
-                                       (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig)
-                                       :> ( MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory
-                                              :> Get
-                                                   '[JSON]
-                                                   FRFSRouteFareAPI
-                                          )
-                                   )
-                            )
-                     )
-              )
-       )
+  "frfs" :> "route" :> "fare" :> Capture "routeCode" Data.Text.Text :> "list"
+    :> MandatoryQueryParam
+         "integratedBppConfigId"
+         (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig)
+    :> MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory
+    :> Get
+         '[JSON]
+         FRFSRouteFareAPI
 
 type PutFRFSTicketFrfsRouteFareUpsert =
-  "frfs"
-    :> ( "route"
-           :> ( "fare"
-                  :> ( Capture "routeCode" Data.Text.Text
-                         :> ( "upsert"
-                                :> ( MandatoryQueryParam
-                                       "integratedBppConfigId"
-                                       (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig)
-                                       :> ( MandatoryQueryParam
-                                              "vehicleType"
-                                              BecknV2.FRFS.Enums.VehicleCategory
-                                              :> ( Kernel.ServantMultipart.MultipartForm
-                                                     Kernel.ServantMultipart.Tmp
-                                                     UpsertRouteFareReq
-                                                     :> Put
-                                                          '[JSON]
-                                                          UpsertRouteFareResp
-                                                 )
-                                          )
-                                   )
-                            )
-                     )
-              )
-       )
+  "frfs" :> "route" :> "fare" :> Capture "routeCode" Data.Text.Text :> "upsert"
+    :> MandatoryQueryParam
+         "integratedBppConfigId"
+         (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig)
+    :> MandatoryQueryParam
+         "vehicleType"
+         BecknV2.FRFS.Enums.VehicleCategory
+    :> Kernel.ServantMultipart.MultipartForm
+         Kernel.ServantMultipart.Tmp
+         UpsertRouteFareReq
+    :> Put
+         '[JSON]
+         UpsertRouteFareResp
 
-type GetFRFSTicketFrfsStageFareList = "frfs" :> ("stageFare" :> ("list" :> (MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory :> Get '[JSON] [FRFSStageFareAPI])))
+type GetFRFSTicketFrfsStageFareList = "frfs" :> "stageFare" :> "list" :> MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory :> Get '[JSON] [FRFSStageFareAPI]
 
 type PutFRFSTicketFrfsStageFareUpsert =
-  "frfs"
-    :> ( "stageFare"
-           :> ( "upsert"
-                  :> ( MandatoryQueryParam
-                         "integratedBppConfigId"
-                         (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig)
-                         :> ( MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory
-                                :> ( Kernel.ServantMultipart.MultipartForm
-                                       Kernel.ServantMultipart.Tmp
-                                       UpsertStageFareReq
-                                       :> Put
-                                            '[JSON]
-                                            UpsertStageFareResp
-                                   )
-                            )
-                     )
-              )
-       )
+  "frfs" :> "stageFare" :> "upsert"
+    :> MandatoryQueryParam
+         "integratedBppConfigId"
+         (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig)
+    :> MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory
+    :> Kernel.ServantMultipart.MultipartForm
+         Kernel.ServantMultipart.Tmp
+         UpsertStageFareReq
+    :> Put
+         '[JSON]
+         UpsertStageFareResp
 
 type GetFRFSTicketFrfsRouteStations =
-  "frfs"
-    :> ( "route"
-           :> ( "stations"
-                  :> ( QueryParam "searchStr" Data.Text.Text
-                         :> ( MandatoryQueryParam "limit" Kernel.Prelude.Int
-                                :> ( MandatoryQueryParam
-                                       "offset"
-                                       Kernel.Prelude.Int
-                                       :> ( MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory
-                                              :> Get
-                                                   '[JSON]
-                                                   [FRFSStationAPI]
-                                          )
-                                   )
-                            )
-                     )
-              )
-       )
+  "frfs" :> "route" :> "stations" :> QueryParam "searchStr" Data.Text.Text :> MandatoryQueryParam "limit" Kernel.Prelude.Int
+    :> MandatoryQueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory
+    :> Get
+         '[JSON]
+         [FRFSStationAPI]
 
 type GetFRFSTicketFrfsGtfs =
-  "frfs"
-    :> ( "gtfs"
-           :> ( QueryParam "integratedBppConfigId" (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig)
-                  :> ( QueryParam
-                         "platformType"
-                         Dashboard.Common.PlatformType
-                         :> (MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory :> Get '[JSON] FRFSGtfsRes)
-                     )
-              )
-       )
+  "frfs" :> "gtfs" :> QueryParam "integratedBppConfigId" (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig)
+    :> QueryParam
+         "platformType"
+         Dashboard.Common.PlatformType
+    :> MandatoryQueryParam "vehicleType" BecknV2.FRFS.Enums.VehicleCategory
+    :> Get '[JSON] FRFSGtfsRes
 
-type PostFRFSTicketFrfsStatusUpdate = "frfs" :> ("statusUpdate" :> (ReqBody '[JSON] FRFSStatusUpdateReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess))
-
-type PostFRFSTicketFrfsStatusUpdateHelper =
-  "frfs"
-    :> ( "statusUpdate"
-           :> ( QueryParam "requestorId" Data.Text.Text
-                  :> ( ReqBody '[JSON] FRFSStatusUpdateReq
-                         :> Post
-                              '[JSON]
-                              Kernel.Types.APISuccess.APISuccess
-                     )
-              )
-       )
+type PostFRFSTicketFrfsStatusUpdate = "frfs" :> "statusUpdate" :> ReqBody '[JSON] FRFSStatusUpdateReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type GetFRFSTicketFrfsTripCancelPreview =
-  "frfs"
-    :> ( "trip"
-           :> ( Capture "tripId" Data.Text.Text
-                  :> ( "cancel"
-                         :> ( "preview"
-                                :> ( QueryParam "stopCode" Data.Text.Text
-                                       :> Get
-                                            '[JSON]
-                                            TripCancelPreviewResp
-                                   )
-                            )
-                     )
-              )
-       )
+  "frfs" :> "trip" :> Capture "tripId" Data.Text.Text :> "cancel" :> "preview" :> QueryParam "stopCode" Data.Text.Text
+    :> Get
+         '[JSON]
+         TripCancelPreviewResp
 
-type PostFRFSTicketFrfsTripCancel = "frfs" :> ("trip" :> (Capture "tripId" Data.Text.Text :> ("cancel" :> (ReqBody '[JSON] TripCancelReq :> Post '[JSON] TripCancelResp))))
-
-type PostFRFSTicketFrfsTripCancelHelper =
-  "frfs"
-    :> ( "trip"
-           :> ( Capture "tripId" Data.Text.Text
-                  :> ( "cancel"
-                         :> ( QueryParam "requestorId" Data.Text.Text
-                                :> ( ReqBody
-                                       '[JSON]
-                                       TripCancelReq
-                                       :> Post '[JSON] TripCancelResp
-                                   )
-                            )
-                     )
-              )
-       )
+type PostFRFSTicketFrfsTripCancel = "frfs" :> "trip" :> Capture "tripId" Data.Text.Text :> "cancel" :> ReqBody '[JSON] TripCancelReq :> Post '[JSON] TripCancelResp
 
 type GetFRFSTicketFrfsTripCancellations =
-  "frfs"
-    :> ( "trip"
-           :> ( "cancellations"
-                  :> ( QueryParam "limit" Kernel.Prelude.Int
-                         :> ( QueryParam "offset" Kernel.Prelude.Int
-                                :> ( MandatoryQueryParam
-                                       "fromDate"
-                                       Kernel.Prelude.UTCTime
-                                       :> ( MandatoryQueryParam "toDate" Kernel.Prelude.UTCTime
-                                              :> Get
-                                                   '[JSON]
-                                                   [TripCancelOperation]
-                                          )
-                                   )
-                            )
-                     )
-              )
-       )
+  "frfs" :> "trip" :> "cancellations" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
+    :> MandatoryQueryParam
+         "fromDate"
+         Kernel.Prelude.UTCTime
+    :> MandatoryQueryParam "toDate" Kernel.Prelude.UTCTime
+    :> Get
+         '[JSON]
+         [TripCancelOperation]
 
-type GetFRFSTicketFrfsTripCancelStatus = "frfs" :> ("trip" :> (Capture "tripId" Data.Text.Text :> ("cancel" :> ("status" :> Get '[JSON] TripCancelStatusResp))))
-
-data FRFSTicketAPIs = FRFSTicketAPIs
-  { getFRFSTicketFrfsRoutes :: Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Prelude.Int -> (Kernel.Prelude.Int -> (BecknV2.FRFS.Enums.VehicleCategory -> EulerHS.Types.EulerClient [FRFSDashboardRouteAPI]))),
-    getFRFSTicketFrfsRouteFareList :: Data.Text.Text -> (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig -> (BecknV2.FRFS.Enums.VehicleCategory -> EulerHS.Types.EulerClient FRFSRouteFareAPI)),
-    putFRFSTicketFrfsRouteFareUpsert ::
-      Data.Text.Text ->
-      ( Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig ->
-        ( BecknV2.FRFS.Enums.VehicleCategory ->
-          ( ( Data.ByteString.Lazy.ByteString,
-              UpsertRouteFareReq
-            ) ->
-            EulerHS.Types.EulerClient UpsertRouteFareResp
-          )
-        )
-      ),
-    getFRFSTicketFrfsStageFareList :: BecknV2.FRFS.Enums.VehicleCategory -> EulerHS.Types.EulerClient [FRFSStageFareAPI],
-    putFRFSTicketFrfsStageFareUpsert ::
-      Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig ->
-      ( BecknV2.FRFS.Enums.VehicleCategory ->
-        ( ( Data.ByteString.Lazy.ByteString,
-            UpsertStageFareReq
-          ) ->
-          EulerHS.Types.EulerClient UpsertStageFareResp
-        )
-      ),
-    getFRFSTicketFrfsRouteStations :: Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Prelude.Int -> (Kernel.Prelude.Int -> (BecknV2.FRFS.Enums.VehicleCategory -> EulerHS.Types.EulerClient [FRFSStationAPI]))),
-    getFRFSTicketFrfsGtfs :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.IntegratedBPPConfig) -> (Kernel.Prelude.Maybe Dashboard.Common.PlatformType -> (BecknV2.FRFS.Enums.VehicleCategory -> EulerHS.Types.EulerClient FRFSGtfsRes)),
-    postFRFSTicketFrfsStatusUpdate :: Kernel.Prelude.Maybe Data.Text.Text -> (FRFSStatusUpdateReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
-    getFRFSTicketFrfsTripCancelPreview :: Data.Text.Text -> (Kernel.Prelude.Maybe Data.Text.Text -> EulerHS.Types.EulerClient TripCancelPreviewResp),
-    postFRFSTicketFrfsTripCancel :: Data.Text.Text -> (Kernel.Prelude.Maybe Data.Text.Text -> (TripCancelReq -> EulerHS.Types.EulerClient TripCancelResp)),
-    getFRFSTicketFrfsTripCancellations :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.UTCTime -> (Kernel.Prelude.UTCTime -> EulerHS.Types.EulerClient [TripCancelOperation]))),
-    getFRFSTicketFrfsTripCancelStatus :: Data.Text.Text -> EulerHS.Types.EulerClient TripCancelStatusResp
-  }
-
-mkFRFSTicketAPIs :: Client EulerHS.Types.EulerClient API -> FRFSTicketAPIs
-mkFRFSTicketAPIs fRFSTicketClient = (FRFSTicketAPIs {..})
-  where
-    getFRFSTicketFrfsRoutes :<|> getFRFSTicketFrfsRouteFareList :<|> putFRFSTicketFrfsRouteFareUpsert :<|> getFRFSTicketFrfsStageFareList :<|> putFRFSTicketFrfsStageFareUpsert :<|> getFRFSTicketFrfsRouteStations :<|> getFRFSTicketFrfsGtfs :<|> postFRFSTicketFrfsStatusUpdate :<|> getFRFSTicketFrfsTripCancelPreview :<|> postFRFSTicketFrfsTripCancel :<|> getFRFSTicketFrfsTripCancellations :<|> getFRFSTicketFrfsTripCancelStatus = fRFSTicketClient
+type GetFRFSTicketFrfsTripCancelStatus = "frfs" :> "trip" :> Capture "tripId" Data.Text.Text :> "cancel" :> "status" :> Get '[JSON] TripCancelStatusResp
 
 data FRFSTicketUserActionType
   = GET_FRFS_TICKET_FRFS_ROUTES

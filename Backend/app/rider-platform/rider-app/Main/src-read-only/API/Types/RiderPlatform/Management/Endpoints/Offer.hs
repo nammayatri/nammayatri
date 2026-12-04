@@ -7,7 +7,6 @@ import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
@@ -16,7 +15,6 @@ import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Lib.Payment.Domain.Types.Offer
 import Servant
-import Servant.Client
 
 data CreateOfferReq = CreateOfferReq
   { offerCode :: Kernel.Prelude.Text,
@@ -112,38 +110,21 @@ data ValidateOfferEligibilityResp = ValidateOfferEligibilityResp {eligible :: Ke
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("offer" :> (PostOfferCreate :<|> PostOfferUpdate :<|> GetOfferList :<|> PostOfferToggle :<|> PostOfferValidateEligibility :<|> GetOfferEligibilitySchema))
-
-type PostOfferCreate = ("create" :> ReqBody '[JSON] CreateOfferReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostOfferCreate = "create" :> ReqBody '[JSON] CreateOfferReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostOfferUpdate =
-  ( Capture "offerId" (Kernel.Types.Id.Id Lib.Payment.Domain.Types.Offer.Offer) :> "update" :> ReqBody '[JSON] UpdateOfferReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "offerId" (Kernel.Types.Id.Id Lib.Payment.Domain.Types.Offer.Offer) :> "update" :> ReqBody '[JSON] UpdateOfferReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type GetOfferList = ("list" :> Get '[JSON] [OfferResp])
+type GetOfferList = "list" :> Get '[JSON] [OfferResp]
 
-type PostOfferToggle = (Capture "offerId" (Kernel.Types.Id.Id Lib.Payment.Domain.Types.Offer.Offer) :> "toggle" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostOfferToggle = Capture "offerId" (Kernel.Types.Id.Id Lib.Payment.Domain.Types.Offer.Offer) :> "toggle" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostOfferValidateEligibility = ("validateEligibility" :> ReqBody '[JSON] ValidateOfferEligibilityReq :> Post '[JSON] ValidateOfferEligibilityResp)
+type PostOfferValidateEligibility = "validateEligibility" :> ReqBody '[JSON] ValidateOfferEligibilityReq :> Post '[JSON] ValidateOfferEligibilityResp
 
-type GetOfferEligibilitySchema = ("eligibilitySchema" :> Get '[JSON] OfferEligibilitySchemaResp)
-
-data OfferAPIs = OfferAPIs
-  { postOfferCreate :: CreateOfferReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postOfferUpdate :: Kernel.Types.Id.Id Lib.Payment.Domain.Types.Offer.Offer -> UpdateOfferReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getOfferList :: EulerHS.Types.EulerClient [OfferResp],
-    postOfferToggle :: Kernel.Types.Id.Id Lib.Payment.Domain.Types.Offer.Offer -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postOfferValidateEligibility :: ValidateOfferEligibilityReq -> EulerHS.Types.EulerClient ValidateOfferEligibilityResp,
-    getOfferEligibilitySchema :: EulerHS.Types.EulerClient OfferEligibilitySchemaResp
-  }
-
-mkOfferAPIs :: (Client EulerHS.Types.EulerClient API -> OfferAPIs)
-mkOfferAPIs offerClient = (OfferAPIs {..})
-  where
-    postOfferCreate :<|> postOfferUpdate :<|> getOfferList :<|> postOfferToggle :<|> postOfferValidateEligibility :<|> getOfferEligibilitySchema = offerClient
+type GetOfferEligibilitySchema = "eligibilitySchema" :> Get '[JSON] OfferEligibilitySchemaResp
 
 data OfferUserActionType
   = POST_OFFER_CREATE

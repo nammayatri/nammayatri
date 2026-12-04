@@ -30,7 +30,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "payout" :> (GetPayoutPayoutHistory :<|> (GetPayoutPayoutReferralHistory :<|> (GetPayoutPayoutOrder :<|> (GetPayoutPayoutOrderSettledEntries :<|> (GetPayoutPayoutScheduledPayoutConfig :<|> (GetPayoutPayout :<|> (PostPayoutPayoutRetry :<|> (PostPayoutPayoutCancel :<|> (PostPayoutPayoutCash :<|> (PostPayoutPayoutVpaDelete :<|> (PostPayoutPayoutVpaUpdate :<|> (PostPayoutPayoutVpaRefundRegistration :<|> (PostPayoutPayoutScheduledPayoutConfigUpsert :<|> (GetPayoutAdhocLookup :<|> (PostPayoutAdhocInitiate :<|> (GetPayoutBatchList :<|> (GetPayoutBatchOrders :<|> (GetPayoutExcluded :<|> (PostPayoutPayoutReleaseHold :<|> (PostPayoutBatchRecheck :<|> (GetPayoutTransferNeedsReview :<|> PostPayoutTransferResolve)))))))))))))))))))))
+type API = "payout" :> (GetPayoutPayoutHistory :<|> GetPayoutPayoutReferralHistory :<|> GetPayoutPayoutOrder :<|> GetPayoutPayoutOrderSettledEntries :<|> GetPayoutPayoutScheduledPayoutConfig :<|> GetPayoutPayout :<|> PostPayoutPayoutRetry :<|> PostPayoutPayoutCancel :<|> PostPayoutPayoutCash :<|> PostPayoutPayoutVpaDelete :<|> PostPayoutPayoutVpaUpdate :<|> PostPayoutPayoutVpaRefundRegistration :<|> PostPayoutPayoutScheduledPayoutConfigUpsert :<|> GetPayoutAdhocLookup :<|> PostPayoutAdhocInitiate :<|> GetPayoutBatchList :<|> GetPayoutBatchOrders :<|> GetPayoutExcluded :<|> PostPayoutPayoutReleaseHold :<|> PostPayoutBatchRecheck :<|> GetPayoutTransferNeedsReview :<|> PostPayoutTransferResolve)
 
 type GetPayoutPayoutHistory =
   DashboardUserAuth

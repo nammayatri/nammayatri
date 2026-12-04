@@ -29,7 +29,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "permit" :> (GetPermitApplicationList :<|> (GetPermitApplication :<|> (GetPermitApplicationDocument :<|> (PostPermitApplicationDecision :<|> (PostPermitApplicationDcDecision :<|> (PostPermitPassVerify :<|> PostPermitPassReject))))))
+type API = "permit" :> (GetPermitApplicationList :<|> GetPermitApplication :<|> GetPermitApplicationDocument :<|> PostPermitApplicationDecision :<|> PostPermitApplicationDcDecision :<|> PostPermitPassVerify :<|> PostPermitPassReject)
 
 type GetPermitApplicationList =
   DashboardUserAuth

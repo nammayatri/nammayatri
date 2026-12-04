@@ -25,14 +25,14 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("quote" :> GetQuoteResult)
+type API = "quote" :> GetQuoteResult
 
-type GetQuoteResult = (DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/QUOTE/GET_QUOTE_RESULT" :> API.Types.Dashboard.RideBooking.Quote.GetQuoteResult)
+type GetQuoteResult = DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/QUOTE/GET_QUOTE_RESULT" :> API.Types.Dashboard.RideBooking.Quote.GetQuoteResult
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getQuoteResult merchantId city
 
-getQuoteResult :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.SearchRequest.SearchRequest -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Environment.FlowHandler Domain.Action.UI.Quote.GetQuotesRes)
+getQuoteResult :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.SearchRequest.SearchRequest -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> Environment.FlowHandler Domain.Action.UI.Quote.GetQuotesRes))))
 getQuoteResult a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

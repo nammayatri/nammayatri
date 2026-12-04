@@ -24,14 +24,14 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("media" :> GetMediaFile)
+type API = "media" :> GetMediaFile
 
-type GetMediaFile = (DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/MEDIA/GET_MEDIA_FILE" :> API.Types.RiderPlatform.Management.Media.GetMediaFile)
+type GetMediaFile = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/MEDIA/GET_MEDIA_FILE" :> API.Types.RiderPlatform.Management.Media.GetMediaFile
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getMediaFile merchantId city
 
-getMediaFile :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Data.Text.Text -> Environment.FlowHandler API.Types.RiderPlatform.Management.Media.GetMediaFileResponse)
+getMediaFile :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Text.Text -> Environment.FlowHandler API.Types.RiderPlatform.Management.Media.GetMediaFileResponse)))
 getMediaFile a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

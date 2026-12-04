@@ -26,7 +26,7 @@
     };
 
     namma-dsl = {
-      url = "github:nammayatri/namma-dsl";
+      url = "git+file:///home/roman/Projects/namma-dsl?ref=remove-dead-helper-api-code";
     };
 
     beckn-gateway = {

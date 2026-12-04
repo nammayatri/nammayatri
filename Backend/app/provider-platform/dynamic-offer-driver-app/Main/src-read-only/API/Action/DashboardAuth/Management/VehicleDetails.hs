@@ -23,19 +23,18 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = ("vehicleDetails" :> GetVehicleDetailsVehicleModels)
+type API = "vehicleDetails" :> GetVehicleDetailsVehicleModels
 
 type GetVehicleDetailsVehicleModels =
-  ( DashboardUserAuth
-      'DRIVER_OFFER_BPP_MANAGEMENT
-      "PROVIDER_MANAGEMENT/VEHICLE_DETAILS/GET_VEHICLE_DETAILS_VEHICLE_MODELS"
-      :> API.Types.ProviderPlatform.Management.VehicleDetails.GetVehicleDetailsVehicleModels
-  )
+  DashboardUserAuth
+    'DRIVER_OFFER_BPP_MANAGEMENT
+    "PROVIDER_MANAGEMENT/VEHICLE_DETAILS/GET_VEHICLE_DETAILS_VEHICLE_MODELS"
+    :> API.Types.ProviderPlatform.Management.VehicleDetails.GetVehicleDetailsVehicleModels
 
-handler :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
+handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
 handler merchantId city = getVehicleDetailsVehicleModels merchantId city
 
-getVehicleDetailsVehicleModels :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler [API.Types.ProviderPlatform.Management.VehicleDetails.VehicleMakeModelsItem])
+getVehicleDetailsVehicleModels :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler [API.Types.ProviderPlatform.Management.VehicleDetails.VehicleMakeModelsItem]))
 getVehicleDetailsVehicleModels a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do

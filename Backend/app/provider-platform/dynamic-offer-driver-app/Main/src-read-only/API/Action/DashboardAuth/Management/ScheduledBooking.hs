@@ -24,7 +24,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "scheduledBooking" :> (GetScheduledBookingList :<|> (GetScheduledBookingCityWiseCount :<|> (GetScheduledBookingInfo :<|> (GetScheduledBookingDriverDistance :<|> (GetScheduledBookingNearbyDrivers :<|> (PostScheduledBookingAssign :<|> (PostScheduledBookingUnassign :<|> PostScheduledBookingOpsNote)))))))
+type API = "scheduledBooking" :> (GetScheduledBookingList :<|> GetScheduledBookingCityWiseCount :<|> GetScheduledBookingInfo :<|> GetScheduledBookingDriverDistance :<|> GetScheduledBookingNearbyDrivers :<|> PostScheduledBookingAssign :<|> PostScheduledBookingUnassign :<|> PostScheduledBookingOpsNote)
 
 type GetScheduledBookingList =
   DashboardUserAuth

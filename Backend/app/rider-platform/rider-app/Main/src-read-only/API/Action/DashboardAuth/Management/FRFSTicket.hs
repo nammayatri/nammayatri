@@ -27,7 +27,7 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "fRFSTicket" :> (GetFRFSTicketFrfsRoutes :<|> (GetFRFSTicketFrfsRouteFareList :<|> (PutFRFSTicketFrfsRouteFareUpsert :<|> (GetFRFSTicketFrfsStageFareList :<|> (PutFRFSTicketFrfsStageFareUpsert :<|> (GetFRFSTicketFrfsRouteStations :<|> (GetFRFSTicketFrfsGtfs :<|> (PostFRFSTicketFrfsStatusUpdate :<|> (GetFRFSTicketFrfsTripCancelPreview :<|> (PostFRFSTicketFrfsTripCancel :<|> (GetFRFSTicketFrfsTripCancellations :<|> GetFRFSTicketFrfsTripCancelStatus)))))))))))
+type API = "fRFSTicket" :> (GetFRFSTicketFrfsRoutes :<|> GetFRFSTicketFrfsRouteFareList :<|> PutFRFSTicketFrfsRouteFareUpsert :<|> GetFRFSTicketFrfsStageFareList :<|> PutFRFSTicketFrfsStageFareUpsert :<|> GetFRFSTicketFrfsRouteStations :<|> GetFRFSTicketFrfsGtfs :<|> PostFRFSTicketFrfsStatusUpdate :<|> GetFRFSTicketFrfsTripCancelPreview :<|> PostFRFSTicketFrfsTripCancel :<|> GetFRFSTicketFrfsTripCancellations :<|> GetFRFSTicketFrfsTripCancelStatus)
 
 type GetFRFSTicketFrfsRoutes =
   DashboardUserAuth
