@@ -38,10 +38,14 @@ data IssueConfig = IssueConfig
     -- reaching any endpoint not listed here is rejected. Nothing or empty
     -- means no lookups are allowed in this city.
     allowedLookupEndpoints :: Maybe [Text],
+    issueListMaxAgeDays :: Maybe Int,
     createdAt :: UTCTime,
     updatedAt :: UTCTime
   }
   deriving (Show, Generic, Read, Eq, Ord, ToJSON, FromJSON, ToSchema)
+
+defaultIssueListMaxAgeDays :: Int
+defaultIssueListMaxAgeDays = 90
 
 data MessageTransformationConfig = MessageTransformationConfig
   { merchantName :: Maybe Text,
