@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.Dashboard.Management.DriverOnlineTime
   ( postDriverOnlineTimeDriverOnlineTime,
     postDriverOnlineTimeDriverOnlineTimeSingle,
@@ -13,14 +11,17 @@ import qualified Data.Time as Time
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import Domain.Types.TransporterConfig (TransporterConfig (..))
 import qualified Environment
 import Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.DriverOnlineTime as SDOT
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
 
@@ -42,7 +43,7 @@ postDriverOnlineTimeDriverOnlineTime merchantShortId opCity req = do
     throwError (InvalidRequest $ "driverIds limit exceeded, max allowed: " <> show maxBulkDriverIds)
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  (day, fromDate, toDate, maxGapSeconds, _isToday) <- SDOT.resolveDateWindow merchantOpCityId req.date req.maxGapSeconds
+  (day, fromDate, toDate, maxGapSeconds, _isToday) <- resolveWindowForCity merchantOpCityId req.date req.maxGapSeconds
   -- batched scope check: one query, keep only drivers in this merchant + operating city
   let personIds = map (cast @DC.Driver @DP.Person) req.driverIds
   persons <- QPerson.findAllByPersonIds (map getId personIds)
@@ -61,9 +62,22 @@ postDriverOnlineTimeDriverOnlineTimeSingle merchantShortId opCity req = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   verifyDriverScope merchant merchantOpCityId (cast req.driverId)
-  (day, fromDate, toDate, maxGapSeconds, _isToday) <- SDOT.resolveDateWindow merchantOpCityId req.date req.maxGapSeconds
+  (day, fromDate, toDate, maxGapSeconds, _isToday) <- resolveWindowForCity merchantOpCityId req.date req.maxGapSeconds
   res <- SDOT.computeDriverOnlineTime (cast req.driverId) fromDate toDate maxGapSeconds
   pure $ toItem day req.driverId res
+
+-- | One transporterConfig + now per request; resolveDateWindow is pure.
+resolveWindowForCity ::
+  Id DMOC.MerchantOperatingCity ->
+  Maybe Time.Day ->
+  Maybe Int ->
+  Environment.Flow (Time.Day, UTCTime, UTCTime, Int, Bool)
+resolveWindowForCity merchantOpCityId mbDate mbMaxGap = do
+  transporterConfig <-
+    getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
+      >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  now <- getCurrentTime
+  pure $ SDOT.resolveDateWindow transporterConfig.timeDiffFromUtc now mbDate mbMaxGap
 
 -- | Reject with a uniform PersonDoesNotExist unless the driver is in the caller's scope,
 -- so an out-of-scope driver is indistinguishable from a non-existent one.

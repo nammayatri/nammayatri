@@ -372,6 +372,25 @@ validateStreakEndRewardOnMapping mbRewardType mbRewardValue mbRewardExpirationAt
             throwError (InvalidRequest "Streak-end NetOffEarnings requires streakEndRewardValue > 0 or mgAmountSlabs in metadata")
     Just other -> throwError (InvalidRequest $ show other <> " streak-end reward is not supported yet")
 
+-- | NetOffEarnings on any journey milestone forbids streak-end reward on the CJM
+-- (daily MG settle vs periodized/classic streak are mutually exclusive configs).
+assertNoStreakRewardWhenJourneyHasNetOffMilestone ::
+  BeamFlow m r =>
+  ID.Id DIJ.IncentiveJourney ->
+  Maybe DIJC.MilestoneRewardType ->
+  m ()
+assertNoStreakRewardWhenJourneyHasNetOffMilestone journeyId mbStreakRewardType =
+  case mbStreakRewardType of
+    Nothing -> pure ()
+    Just DIJC.NoReward -> pure ()
+    Just _ -> do
+      milestones <- QMilestone.findByJourneyId Nothing Nothing journeyId
+      when (any (\m -> m.rewardType == DIJC.NetOffEarnings) milestones) $
+        throwError
+          ( InvalidRequest
+              "Streak-end reward is not allowed when the journey has a NetOffEarnings milestone"
+          )
+
 getIncentiveJourneyStatsHistory ::
   BeamFlow m r =>
   ServiceHandle m ->
@@ -641,11 +660,13 @@ postIncentiveJourneyCohortJourneyCreate handle merchantShortId opCity req = do
           req.streakEndRewardExpirationAt
           req.streakEndSubscriptionWaiveOff
       streakEndRewardMetadata = streakEndRewardMetadataFromSwo <|> req.streakEndRewardMetadata
+  let streakEndRewardType = toDomainRewardType <$> req.streakEndRewardType
   validateStreakEndRewardOnMapping
-    (toDomainRewardType <$> req.streakEndRewardType)
+    streakEndRewardType
     streakEndRewardValue
     streakEndRewardExpirationAt
     streakEndRewardMetadata
+  assertNoStreakRewardWhenJourneyHasNetOffMilestone journeyId streakEndRewardType
   whenJust req.periodDays $ \d -> do
     when (d <= 0) $ throwError (InvalidRequest "periodDays must be > 0")
     -- Campaign length in days must be divisible by periodDays (Daily journeys: streakRange days).
@@ -671,7 +692,7 @@ postIncentiveJourneyCohortJourneyCreate handle merchantShortId opCity req = do
       enabled
       Nothing
       maxWaiveOffCount
-      (toDomainRewardType <$> req.streakEndRewardType)
+      streakEndRewardType
       streakEndRewardValue
       streakEndRewardExpirationAt
       streakMetaWithPeriod
@@ -757,6 +778,7 @@ putIncentiveJourneyCohortJourneyUpdate handle merchantShortId opCity req = do
           else streakEndRewardMetadataFromSwo <|> req.streakEndRewardMetadata <|> cjm.streakEndRewardMetadata
   when (streakRange <= 0) $ throwError (InvalidRequest "streakRange must be > 0")
   validateStreakEndRewardOnMapping streakEndRewardType streakEndRewardValue streakEndRewardExpirationAt streakEndRewardMetadata
+  assertNoStreakRewardWhenJourneyHasNetOffMilestone cjm.journeyId streakEndRewardType
   let periodDays =
         if clearPeriodDays
           then Nothing

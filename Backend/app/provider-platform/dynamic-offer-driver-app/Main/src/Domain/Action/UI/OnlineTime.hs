@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.OnlineTime (postDriverOnlineTimeRefresh) where
 
 import qualified API.Types.UI.OnlineTime as Common
@@ -7,27 +5,49 @@ import qualified Data.Time as Time
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import Domain.Types.TransporterConfig (TransporterConfig (..))
 import qualified Environment
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
 import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.DriverOnlineTime as SDOT
+import qualified SharedLogic.IncentiveJourney as SIJ
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Tools.Error
 
--- | Driver-app refresh: recompute THIS driver's real online time for a (merchant-local) date
--- (driver id from the auth token, never the body). For today this is incremental — only the pings
--- since the last refresh are recomputed and merged with the cached running total; a past date is
--- computed once and cached. Rate-limited because it reads the analytics store.
+-- | One CH fetch → response totals (sum of credited gaps). Today's campaign ij:bm/stats sync
+-- is forked with the same intervals (no second CH). Rate-limited.
 postDriverOnlineTimeRefresh ::
   (Maybe (Id DP.Person), Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Common.RefreshDriverOnlineTimeReq ->
   Environment.Flow Common.RefreshDriverOnlineTimeResp
-postDriverOnlineTimeRefresh (mbPersonId, _merchantId, merchantOpCityId) req = do
+postDriverOnlineTimeRefresh (mbPersonId, merchantId, merchantOpCityId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found in token")
   checkSlidingWindowLimitWithOptions (refreshHitsKey personId) refreshRateLimitOptions
-  (day, res) <- SDOT.refreshDriverOnlineTime personId merchantOpCityId req.date req.maxGapSeconds
+  transporterConfig <-
+    getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
+      >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  now <- getCurrentTime
+  (day, res, mbIntervals, isToday) <-
+    SDOT.refreshDriverOnlineTimeWithIntervals
+      personId
+      req.date
+      req.maxGapSeconds
+      transporterConfig.timeDiffFromUtc
+      now
+  when isToday $
+    forM_ mbIntervals $ \intervals ->
+      fork "IncentiveJourney:syncTodayPingOnlineMinutes" $
+        SIJ.syncTodayPingOnlineMinutesToCampaign
+          personId
+          merchantId
+          merchantOpCityId
+          transporterConfig
+          day
+          intervals
   pure $ toResp day res
 
 toResp :: Time.Day -> SDOT.OnlineTimeResult -> Common.RefreshDriverOnlineTimeResp
@@ -43,7 +63,7 @@ toResp day r =
       lastPingAt = r.lastPingAt
     }
 
--- | At most 5 refreshes per driver per minute (this call reads ClickHouse).
+-- | At most 5 refreshes per driver per minute (request path reads ClickHouse once).
 refreshRateLimitOptions :: APIRateLimitOptions
 refreshRateLimitOptions = APIRateLimitOptions {limit = 5, limitResetTimeInSec = 60}
 

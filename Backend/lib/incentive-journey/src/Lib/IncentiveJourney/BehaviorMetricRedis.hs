@@ -14,6 +14,7 @@ module Lib.IncentiveJourney.BehaviorMetricRedis
     metricToText,
     campaignBehaviorKey,
     incrCampaignBehaviorMetric,
+    setCampaignBehaviorMetric,
     getCampaignBehaviorMetric,
     getCampaignBehaviorMetrics,
     campaignBehaviorTtlSeconds,
@@ -84,6 +85,24 @@ incrCampaignBehaviorMetric metric personId cjmId periodKey timeBoundKey delta se
     timeBoundKey
     delta
     seedAction
+
+setCampaignBehaviorMetric ::
+  (Hedis.HedisFlow m r, CacheFlow m r) =>
+  CampaignBehaviorMetric ->
+  Id Common.Person ->
+  Id DCJM.CohortJourneyMapping ->
+  Text ->
+  Text ->
+  Int ->
+  m ()
+setCampaignBehaviorMetric metric personId cjmId periodKey timeBoundKey absoluteValue =
+  BTCampaign.setCampaignBehaviorCounter
+    (metricToText metric)
+    personId.getId
+    cjmId.getId
+    periodKey
+    timeBoundKey
+    absoluteValue
 
 getCampaignBehaviorMetric ::
   (Hedis.HedisFlow m r, CacheFlow m r) =>

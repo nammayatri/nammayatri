@@ -95,7 +95,18 @@ data IncentiveJourneyHandle m = IncentiveJourneyHandle
       Id DCJM.CohortJourneyMapping ->
       Text ->
       Maybe IJ.RideDeltas ->
-      m BM.MetricContext
+      m BM.MetricContext,
+    -- | Optional settle SoT: ping-credited local intervals for a closed periodKey.
+    -- Nothing → keep bag. Just intervals → per-milestone split into Inside/OutsideTimebound
+    -- via milestone.timeBounds (flat onlineMinutes = inside + outside).
+    mbSettleOnlineMinutesCap ::
+      Maybe
+        ( Id Common.Person ->
+          Id DCJM.CohortJourneyMapping ->
+          Text -> -- closed periodKey
+          UTCTime -> -- cjm.startDate (period window)
+          m (Maybe [(UTCTime, UTCTime)])
+        )
   }
 
 isJourneyWindowActiveFor :: UTCTime -> DIJ.IncentiveJourney -> DCJM.CohortJourneyMapping -> Bool
@@ -607,10 +618,27 @@ upsertJsonLogicStats ijHandle personId merchantId merchantOpCityId journey cjm p
     -- Terminal check outside the lock (evaluateJsonLogicMilestone) can race another writer
     -- that completes the row; re-read here and keep terminal status/reward (avoids InProgress
     -- regression + double dispatch). Settle may still move RewardPending → Completed / refresh Pending.
-    let mergedCounts =
+    let mergedCounts0 =
           Evaluation.maxMergeCurrentMetrics
             currentMetrics
             (mbExisting >>= (.currentMetrics))
+        -- Settle / refresh ping SoT can lower or re-split onlineMinutes; max-merge alone
+        -- would keep inflated toggle values or an outdated inside/outside split. Prefer the
+        -- incoming split when a concrete metrics payload was provided.
+        incomingInside = maybe 0 round (Evaluation.lookupNumber currentMetrics (Evaluation.metricInsideKey BM.varOnlineMinutes))
+        incomingOutside = maybe 0 round (Evaluation.lookupNumber currentMetrics (Evaluation.metricOutsideKey BM.varOnlineMinutes))
+        mergedInside = maybe 0 round (Evaluation.lookupNumber mergedCounts0 (Evaluation.metricInsideKey BM.varOnlineMinutes))
+        mergedOutside = maybe 0 round (Evaluation.lookupNumber mergedCounts0 (Evaluation.metricOutsideKey BM.varOnlineMinutes))
+        mergedCounts =
+          case currentMetrics of
+            Just _
+              | incomingInside /= mergedInside || incomingOutside /= mergedOutside ->
+                Evaluation.setMetricCountSplitInCurrentMetrics
+                  mergedCounts0
+                  BM.varOnlineMinutes
+                  incomingInside
+                  incomingOutside
+            _ -> mergedCounts0
         meta = RM.parseMilestoneRewardMeta milestone.rewardMetadata
         pct = Deferred.resolvePayoutPercent milestone.timeBounds meta mergedCounts
         mergedMetrics = Evaluation.setSlabPercent mergedCounts pct
@@ -959,6 +987,11 @@ settleDeferredMilestonesForPeriod ijHandle personId merchantId merchantOpCityId 
       if alreadyQuiet
         then runStreakAward
         else do
+          -- One ClickHouse / ping fetch per closed period (not per milestone).
+          mbPingIntervals <-
+            case ijHandle.mbSettleOnlineMinutesCap of
+              Just getCap -> getCap personId cjm.id closedPeriodKey cjm.startDate
+              Nothing -> pure Nothing
           forM_ deferredMs $ \milestone -> do
             let mbExisting = Map.lookup milestone.id rowByMilestone
             case mbExisting of
@@ -966,8 +999,36 @@ settleDeferredMilestonesForPeriod ijHandle personId merchantId merchantOpCityId 
               _ -> do
                 redisMetrics <-
                   ijHandle.buildMetricContext personId cjm.id closedPeriodKey Nothing
-                -- Prefer stats.currentMetrics over wiped Redis zeros for condition + payout.
-                let (metrics, baseMetrics) = milestoneMetrics milestone (mbExisting >>= (.currentMetrics)) redisMetrics
+                -- Main: scoped rule bag + stats merge (includeMetricsAllDay).
+                -- This PR: then overwrite onlineMinutes from ping intervals (SoT) when CH succeeds.
+                let (ruleMetrics0, baseMerged0) =
+                      milestoneMetrics milestone (mbExisting >>= (.currentMetrics)) redisMetrics
+                    mbPingSplit = case mbPingIntervals of
+                      Just ivals ->
+                        let (ins, out) = Window.onlineMinutesInsideOutsideIntervals milestone.timeBounds ivals
+                         in Just (max 0 ins, max 0 out)
+                      Nothing -> Nothing
+                    baseMetrics =
+                      case mbPingSplit of
+                        Just (ins, out) ->
+                          Evaluation.setMetricCountSplitInCurrentMetrics
+                            baseMerged0
+                            BM.varOnlineMinutes
+                            ins
+                            out
+                        Nothing -> baseMerged0
+                    -- Condition/JsonLogic bag: keep includeMetricsAllDay scope; refresh online from ping SoT.
+                    metrics =
+                      case mbPingSplit of
+                        Just _ ->
+                          let scope =
+                                Evaluation.metricScopeFor
+                                  (Evaluation.evaluationIncludeMetricsAllDay milestone.evaluation)
+                                  milestone.timeBounds
+                              online =
+                                Evaluation.lookupOnlineMinutes scope baseMetrics mempty
+                           in ruleMetrics0 {BM.vars = HM.insert BM.varOnlineMinutes online ruleMetrics0.vars}
+                        Nothing -> ruleMetrics0
                     currentValue = BM.metricValueForCondition (Convert.toLibConditionType milestone.conditionType) metrics
                     meta = RM.parseMilestoneRewardMeta milestone.rewardMetadata
                     pct = Deferred.resolvePayoutPercent milestone.timeBounds meta baseMetrics

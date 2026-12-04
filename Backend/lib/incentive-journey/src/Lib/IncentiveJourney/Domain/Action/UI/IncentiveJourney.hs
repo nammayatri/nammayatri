@@ -84,12 +84,12 @@ postIncentiveJourneyOptIn handle (mbPersonId, merchantId, merchantOpCityId) req 
   timeDiffFromUtc <- handle.getTimeDiffFromUtc merchantOpCityId
   localTime <- getLocalCurrentTime timeDiffFromUtc
   let endDate = IJ.computeStreakEndDate cjm.startDate cjm.streakRange journey.journeyType
+      -- Invite UCM.validTill may overshoot exclusive end (e.g. end-of-day after last streak
+      -- day). Clamp so drivers can still opt in on the last active day; == endDate is OK.
+      validTill = min req.validTill endDate
   when (localTime >= endDate) $
     throwError (InvalidRequest "Cohort journey mapping has expired")
-  -- Exclusive endDate: validTill == endDate is OK (same as dashboard opt-in).
-  when (req.validTill > endDate) $
-    throwError (InvalidRequest "validTill must be on or before the cohort journey end")
-  when (req.validTill <= localTime) $
+  when (validTill <= localTime) $
     throwError (InvalidRequest "validTill must be in the future")
   when (Mg.cjmHasControlFeatures cjm) $ do
     assignments <- handle.findAssignmentsByUserId personId
@@ -108,7 +108,7 @@ postIncentiveJourneyOptIn handle (mbPersonId, merchantId, merchantOpCityId) req 
   unless inviteUcm.enabled $
     throwError (InvalidRequest "Invite is disabled; contact support or wait for a new invite")
   let optInPeriod = IJ.resolveCampaignOptInPeriod cjm req.optInPeriod
-  ucm <- QUCMExtra.markUserCohortMappingOptedIn personId cjm.id optInPeriod req.validTill localTime "driver"
+  ucm <- QUCMExtra.markUserCohortMappingOptedIn personId cjm.id optInPeriod validTill localTime "driver"
   handle.clearAssignmentCacheByPersonId personId
   -- Tag: min(campaign end, period end, stored UCM.validTill). Mark keeps max(existing, req).
   let tagValidTill =
