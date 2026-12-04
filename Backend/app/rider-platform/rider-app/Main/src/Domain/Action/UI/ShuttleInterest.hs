@@ -27,7 +27,6 @@ import Data.List (nub, sortOn)
 import qualified Data.Text as T
 import Data.Time (Day, addDays)
 import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
-import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.PassOrganization as DPassOrganization
 import qualified Domain.Types.Person as DP
@@ -263,8 +262,7 @@ postShuttleTripCancel (mbPersonId, _) req = do
   pure Success
 
 -- | The employee's trip on a date and session: cancelled or not; once its plan is fixed, its stop, route, trip and times,
--- whether it can still be cancelled or rescheduled, and (from driverDetailsBeforeSec before boarding) the driver and
--- vehicle from its ticket booking.
+-- and whether it can still be cancelled or rescheduled.
 getShuttleTrip :: (Maybe (Id DP.Person), Id DM.Merchant) -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow API.ShuttleTripResp
 getShuttleTrip (mbPersonId, _) serviceDate session = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
@@ -318,23 +316,16 @@ mkTripResp serviceDate session view =
       stopName = (.name) . (.legStop) <$> view.viewLeg,
       routeId = trip >>= (.routeId),
       tripId = trip >>= (.tripId),
-      ticketId = trip >>= (.ticketId),
       boardingTime = (.boardingAt) <$> view.viewLeg,
       arrivalTime = (.arrivalAt) <$> view.viewLeg,
       showRide = view.viewShowRide,
       changeWindowClosesAt = view.viewChangeClosesAt,
       canCancel = view.viewCanCancel,
       canUndoCancel = view.viewCanUndoCancel,
-      canReschedule = view.viewCanReschedule,
-      driverDetailsFrom = view.viewDriverDetailsFrom,
-      driverName = booking >>= (.driverName),
-      driverMobileNumber = booking >>= (.driverMobileNumber),
-      vehicleNumber = booking >>= (.vehicleNumber)
+      canReschedule = view.viewCanReschedule
     }
   where
     trip = view.viewTrip
-    booking :: Maybe DFRFSTicketBooking.FRFSTicketBooking
-    booking = view.viewBooking
 
 -- | The company's stops as GIMS serves them: every stop on the company's routes (CORP-<ORG>-...) in the city's corporate
 -- feed. The one nearest the company's office is the office stop; the rest are pickups, nearest the employee's home first.

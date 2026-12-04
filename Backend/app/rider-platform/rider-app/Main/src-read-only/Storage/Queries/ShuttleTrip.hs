@@ -80,7 +80,6 @@ updateByPrimaryKey (Domain.Types.ShuttleTrip.ShuttleTrip {..}) = do
       Se.Set Beam.stopLon stopLon,
       Se.Set Beam.stopName stopName,
       Se.Set Beam.stopTime stopTime,
-      Se.Set Beam.ticketId ticketId,
       Se.Set Beam.timeSlot timeSlot,
       Se.Set Beam.tripId tripId,
       Se.Set Beam.updatedAt _now
@@ -111,7 +110,6 @@ instance FromTType' Beam.ShuttleTrip Domain.Types.ShuttleTrip.ShuttleTrip where
             stopLon = stopLon,
             stopName = stopName,
             stopTime = stopTime,
-            ticketId = ticketId,
             timeSlot = timeSlot,
             tripId = tripId,
             updatedAt = updatedAt
@@ -139,7 +137,6 @@ instance ToTType' Beam.ShuttleTrip Domain.Types.ShuttleTrip.ShuttleTrip where
         Beam.stopLon = stopLon,
         Beam.stopName = stopName,
         Beam.stopTime = stopTime,
-        Beam.ticketId = ticketId,
         Beam.timeSlot = timeSlot,
         Beam.tripId = tripId,
         Beam.updatedAt = updatedAt
