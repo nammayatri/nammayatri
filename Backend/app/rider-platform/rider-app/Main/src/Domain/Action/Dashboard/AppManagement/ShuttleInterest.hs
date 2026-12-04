@@ -417,7 +417,7 @@ showMeters m
 
 -- | Where the latest base plan's unserved riders are kept (written with the plan).
 unservedKey :: DMOC.MerchantOperatingCity -> Text
-unservedKey moc = "CorporateShuttle:Unserved:" <> plannerVersion <> ":" <> moc.id.getId
+unservedKey moc = "CorporateShuttle:Unserved:" <> planVersion <> ":" <> moc.id.getId
 
 -- | A planned route: one company's, in the city's corp feed: one direction (a morning route and an evening route are two
 -- routes, two route ids).
@@ -446,7 +446,7 @@ planCity config merchantOperatingCity True = do
   coming <- Set.fromList . map (.personId.getId) <$> comingInterests shuttleCfg interests
   let isComing _ _ r = Set.member r coming
       fingerprint = hash (show (Set.toList coming, [(r.routeCode, map (.stopCode) r.stops, Map.keys r.tripSlots) | (r, _) <- full]) :: Text)
-      cacheKey = "CorporateShuttle:Plan:" <> plannerVersion <> ":coming:" <> merchantOperatingCity.id.getId <> ":" <> plannerKey planner <> ":" <> show fingerprint
+      cacheKey = "CorporateShuttle:Plan:" <> planVersion <> ":coming:" <> merchantOperatingCity.id.getId <> ":" <> plannerKey planner <> ":" <> show fingerprint
   Redis.safeGet cacheKey >>= \case
     Just cached -> pure cached
     Nothing -> do
@@ -465,7 +465,7 @@ planCity config merchantOperatingCity False = do
   -- the plan only changes when a form (or a company's office) does: it is kept until then, so showing the routes again
   -- is instant
   let fingerprint = hash (show [(c.id.getId, c.name, c.officeLat, c.officeLon, [formOf i | i <- is]) | (c, is) <- interestsByCompany] :: Text)
-      cacheKey = "CorporateShuttle:Plan:" <> plannerVersion <> ":" <> merchantOperatingCity.id.getId <> ":" <> plannerKey planner <> ":" <> show fingerprint
+      cacheKey = "CorporateShuttle:Plan:" <> planVersion <> ":" <> merchantOperatingCity.id.getId <> ":" <> plannerKey planner <> ":" <> show fingerprint
   -- planning takes longer than one request may (a minute or two the first time, while the road network is asked about
   -- every stop): it runs on its own, once, and the request waits a few seconds for it, else says it is still planning
   -- (the control centre asks again until the plan is there)
@@ -521,6 +521,10 @@ planningMessage :: Text
 planningMessage = "The shuttle routes are still being planned; they will show in a minute"
 
 -- | Bumped whenever the planner changes, so a plan cached by an older planner is not used.
+planVersion :: Text
+planVersion = "v16"
+
+-- | The version of what is kept beside the plans (the sessions and the saved base): a new planner leaves them as they are.
 plannerVersion :: Text
 plannerVersion = "v15"
 
@@ -562,8 +566,6 @@ planCompany config merchantOperatingCity planner slots company riders = case (co
       (pickups, noPickup) <- pickupPoints planner.walkMeters merchantOperatingCity reachable
       let nearestOther r = minimum (1.0e9 : [RP.metersBetween o.home r.home | o <- riders, o.riderId /= r.riderId])
           isolatedOut = [Unserved r.riderId "NOBODY_NEARBY" ("Nobody else lives within " <> showMeters planner.isolatedMeters <> " (the nearest rider is " <> showMeters (nearestOther r) <> " away), so there is no one to share a pickup with") | r <- alone]
-      let homeOf = Map.fromList [(r.riderId, r.home) | r <- riders]
-          homesAt = IntMap.fromList [(k, mapMaybe (`Map.lookup` homeOf) p.pickupRiders) | (k, p) <- zip [1 :: Int ..] pickups]
       let nodes = IntMap.fromList (zip [0 ..] (officeAt : map (.pickupAt) pickups))
           nodeOf = Map.fromList [(rid, k) | (k, p) <- zip [1 :: Int ..] pickups, rid <- p.pickupRiders]
           served = filter (\r -> Map.member r.riderId nodeOf) reachable
@@ -574,15 +576,13 @@ planCompany config merchantOperatingCity planner slots company riders = case (co
           slotIndex morning w = maybe 0 snd (listToMaybe (sortOn fst [((abs (w - t), t), i) | (i, t) <- zip [0 :: Int ..] (slotsOf morning)]))
           dirOf morning = if morning then (.toOffice) else (.fromOffice)
           waves = [0 .. max 1 (max (length slots.morningSlots) (length slots.eveningSlots)) - 1]
-          -- each slot each way on its own, every shuttle filled to its seats; a route is its path: the same path in
-          -- another slot (or twice in one slot) is the same route, with one more trip
-          filled =
-            [ ((morning, wave), kind, RP.fillWithAutos (PC.baseLimits planner) matrix kind [(nodeOf Map.! r.riderId, r.riderId) | r <- served, (slotIndex morning <$> dirOf morning r) == Just wave])
-              | morning <- [True, False],
-                wave <- waves,
-                let kind = if morning then RP.ToOffice else RP.FromOffice
-            ]
-          shuttlesOf = [((kind, ns), (slot, ids)) | (slot, kind, (shs, _)) <- filled, (ns, ids) <- shs]
+      -- each slot each way on its own, every shuttle filled to its seats; a route is its path: the same path in another
+      -- slot (or twice in one slot) is the same route, with one more trip
+      filled <- forM [(morning, wave) | morning <- [True, False], wave <- waves] $ \(morning, wave) -> do
+        let kind = if morning then RP.ToOffice else RP.FromOffice
+            slotRiders = [(nodeOf Map.! r.riderId, r.riderId) | r <- served, (slotIndex morning <$> dirOf morning r) == Just wave]
+        ((morning, wave),kind,) <$> fillInTime planner merchantOperatingCity (PC.baseLimits planner) (nodes IntMap.!) kind (\lim -> RP.fillWithAutos lim matrix kind slotRiders)
+      let shuttlesOf = [((kind, ns), (slot, ids)) | (slot, kind, (shs, _)) <- filled, (ns, ids) <- shs]
           tooFewNear = nubOrd (concat [dropped | (_, _, (_, dropped)) <- filled])
           slotLabel (morning, wave) = maybe "" minutesToHHMM (listToMaybe (drop wave (slotsOf morning))) <> (if morning then " to office" else " from office")
           tooFewOut =
@@ -597,15 +597,10 @@ planCompany config merchantOperatingCity planner slots company riders = case (co
       unless (null tooFewNear) $ logInfo ("Corporate shuttle: " <> company.name <> ": " <> show (length tooFewNear) <> " riders in a slot with nobody within a 40-minute ride to share a shuttle or an auto with, left off in that slot")
       driven <- forM routes $ \((kind, ps), runs) -> do
         let ns = RP.nodesOf kind ps
-        (points, stopIx, offsets, shape, meters) <- drive planner merchantOperatingCity [(nodes IntMap.! n, if n == 0 then Nothing else Just (IntMap.findWithDefault [] n homesAt)) | n <- ns]
-        let firstNode = IntMap.fromListWith (\_ a -> a) (zip stopIx ns)
-            -- the route's riders at each stop (those of every pickup that became it): a stop nobody coming uses can go
+            -- the route's riders at each stop: a stop nobody coming uses can go
             routeRiders = nubOrd (concatMap snd runs)
-            ridersAtStop = IntMap.fromListWith (flip (<>)) [(i, [rid | rid <- routeRiders, Map.lookup rid nodeOf == Just n]) | (i, n) <- zip stopIx ns, n /= 0]
-        stopNames <- forM (zip [0 :: Int ..] points) $ \(i, (point, moved)) -> case IntMap.lookup i firstNode of
-          Just 0 -> pure (company.name <> " office")
-          Just node | not moved -> pure (IntMap.findWithDefault "Pickup point" node names)
-          _ -> placeLabel merchantOperatingCity point
+            labelOf n = if n == 0 then company.name <> " office" else IntMap.findWithDefault "Pickup point" n names
+        (offsets, shape, meters) <- driveThrough planner merchantOperatingCity (map (nodes IntMap.!) ns)
         let atOffice = fromMaybe 0 (lastMay offsets)
             -- MORNING: the shuttle reaches the office at the slot time; EVENING: it leaves the office then. One
             -- shuttle of a route in one slot is <route>-<HHMM>, a second (another full shuttle) <route>-<HHMM>-2
@@ -620,7 +615,8 @@ planCompany config merchantOperatingCity planner slots company riders = case (co
                   let onDay = [i | i <- ids, Just r <- [Map.lookup i riderById], day `elem` r.riderDays],
                   not (null onDay)
               ]
-        pure (kind, [(point, label, IntMap.lookup i firstNode == Just 0, nubOrd (IntMap.findWithDefault [] i ridersAtStop)) | (i, ((point, _), label)) <- zip [0 :: Int ..] (zip points stopNames)], offsets, shape, meters, trips)
+        -- the stops are the pickup points as they are: someone's stop is the same on every route, both ways
+        pure (kind, [(nodes IntMap.! n, labelOf n, n == 0, [rid | n /= 0, rid <- routeRiders, Map.lookup rid nodeOf == Just n]) | n <- ns], offsets, shape, meters, trips)
       let planned = sortOn (\(kind, _, _, _, _, trips) -> (kind, minimum (1440 : [d | (_, _, d, _, _) <- trips]))) (filter (\(_, _, _, _, _, trips) -> not (null trips)) driven)
           -- a stop is its place: two routes at one place share the stop, and its code is made from where it is, so the
           -- same place keeps the same code in every plan (a recompute, a new feed and GIMS all agree on what a code means)
@@ -786,15 +782,8 @@ waitedMinutes planner stops = round (fromIntegral stops * planner.stopSecs / 60)
 -- line and metres.
 retime :: PC.PlannerConfig -> DMOC.MerchantOperatingCity -> [PlannedStop] -> Environment.Flow ([PlannedStop], [[Double]], Int)
 retime planner merchantOperatingCity sts = do
-  let pts = [Maps.LatLong s.lat s.lon | s <- sts]
-  (secs, meters, line) <- routeThrough merchantOperatingCity pts
-  let alongLine = scanl (+) 0 (zipWith RP.metersBetween line (drop 1 line))
-      alongAt ix = fromMaybe 0 (listToMaybe (drop ix alongLine))
-      total = max 1 (fromMaybe 1 (lastMay alongLine))
-      ixs = anchorIndices line pts
-      -- as drive gives them: along the line, the wait at every stop, always later than the stop before
-      offsets = drop 1 (scanl (\prev (k, ix) -> if k == (0 :: Int) then 0 else max (prev + 1) (round (alongAt ix / total * fromIntegral secs / 60) + waitedMinutes planner k)) 0 (zip [0 ..] ixs))
-  pure (zipWith (\s o -> s {minutesFromStart = o}) sts offsets, [[p.lat, p.lon] | p <- line], meters)
+  (offsets, shape, meters) <- driveThrough planner merchantOperatingCity [Maps.LatLong st.lat st.lon | st <- sts]
+  pure (zipWith (\st o -> st {minutesFromStart = o}) sts offsets, shape, meters)
 
 -- | A rider's latest pass term (purchased_pass_payment), any status.
 latestTerm :: Id.Id DPerson.Person -> Environment.Flow (Maybe DPurchasedPassPayment.PurchasedPassPayment)
@@ -1128,94 +1117,39 @@ chunksOf n xs = case splitAt n xs of
   ([], _) -> []
   (c, rest) -> c : chunksOf n rest
 
--- | Drive the stops in order along the roads, never in and back out the same way and never round a U-turn: (the stops
--- driven, each with whether it was moved; for each given point the stop it became; minutes from the first stop at each
--- stop; road line; metres). Each given point is (where, the homes of its riders: Nothing for the office, which never
--- moves).
---
---   1. through the way  a pickup whose riders can all walk (a kilometre at most) to a main road the shuttle drives anyway,
---                       from the stop before it to the stop after, is not driven to: it moves onto that road (its riders
---                       cross the road if they must), so the shuttle never turns off its way, into a side road or round a
---                       U-turn, for it
---   2. no spurs         the trip is driven through the stops left as one route (the road network never U-turns at a stop
---                       on it); a stop it would drive into and leave by the same road moves to where that road leaves the
---                       route, however far that is, so the shuttle never drives that stretch
---   3. one stop         stops that end up together (or whose riders can all walk to one of them) are one stop
-drive :: PC.PlannerConfig -> DMOC.MerchantOperatingCity -> [(Maps.LatLong, Maybe [Maps.LatLong])] -> Environment.Flow ([(Maps.LatLong, Bool)], [Int], [Int], [[Double]], Int)
-drive planner merchantOperatingCity inputs = do
-  let stops0 = [Stop p hs [i] True | (i, (p, hs)) <- zip [0 ..] inputs]
-  stops1 <- throughTheWay 1 stops0
-  (stops2, (secs, meters, line)) <- noSpurs (4 :: Int) stops1
+-- | The stops driven in order along the roads, every one where it is: minutes from the first at each (the driving, and the
+-- wait at every stop, always later than the stop before), the road line, and the metres.
+driveThrough :: PC.PlannerConfig -> DMOC.MerchantOperatingCity -> [Maps.LatLong] -> Environment.Flow ([Int], [[Double]], Int)
+driveThrough planner merchantOperatingCity pts = do
+  (secs, meters, line) <- routeThrough merchantOperatingCity pts
   let alongLine = scanl (+) 0 (zipWith RP.metersBetween line (drop 1 line))
-      anchorsAt = anchorIndices line (map (.stopAt) (filter (.stopAnchor) stops2))
-      -- every stop at its place on the line: a stop driven to where the line reaches it, any other on the stretch
-      -- between the stops driven before and after it
-      placed = snd (mapAccumL placeStop (0, anchorsAt) stops2)
-      placeStop (fromIx, ixs) st
-        | st.stopAnchor = case ixs of
-          ix : rest -> ((ix, rest), (st, ix))
-          [] -> ((fromIx, []), (st, fromIx))
-        | otherwise =
-          let toIx = fromMaybe (length line - 1) (listToMaybe ixs)
-              stretch = take (toIx - fromIx + 1) (drop fromIx line)
-           in case placeOn planner.walkMeters stretch st of
-                Just (q, k) -> ((fromIx, ixs), (st {stopAt = q}, fromIx + k))
-                Nothing -> ((fromIx, ixs), (st, fromIx))
-      ordered = joinClose planner.walkMeters (sortOn snd placed)
       alongAt ix = fromMaybe 0 (listToMaybe (drop ix alongLine))
       total = max 1 (fromMaybe 1 (lastMay alongLine))
-      offsets = drop 1 (scanl (\prev (k, (_, ix)) -> if k == (0 :: Int) then 0 else max (prev + 1) (round (alongAt ix / total * fromIntegral secs / 60) + waitedMinutes planner k)) 0 (zip [0 ..] ordered))
-      stopOf = IntMap.fromList [(i, k) | (k, (st, _)) <- zip [0 ..] ordered, i <- st.stopInputs]
-      original i = maybe st0 fst (listToMaybe (drop i inputs)) where st0 = Maps.LatLong 0 0
-      movedFrom st = any (\i -> RP.metersBetween st.stopAt (original i) > 30) st.stopInputs
-  pure
-    ( [(st.stopAt, movedFrom st) | (st, _) <- ordered],
-      [IntMap.findWithDefault 0 i stopOf | i <- [0 .. length inputs - 1]],
-      offsets,
-      [[p.lat, p.lon] | p <- line],
-      meters
-    )
+      ixs = anchorIndices line pts
+      offsets = drop 1 (scanl (\prev (k, ix) -> if k == (0 :: Int) then 0 else max (prev + 1) (round (alongAt ix / total * fromIntegral secs / 60) + waitedMinutes planner k)) 0 (zip [0 ..] ixs))
+  pure (offsets, [[p.lat, p.lon] | p <- line], meters)
+
+-- | Shuttles filled within the ride time as they are really driven. The filling goes by the drive between every two stops;
+-- through all its stops a shuttle can take longer (it does not U-turn at one). Those that then take longer than
+-- limitMaxRideSecs are filled again knowing what they take, until none does; one still too long after fillRounds is not
+-- run, its riders are left off.
+fillInTime :: PC.PlannerConfig -> DMOC.MerchantOperatingCity -> RP.PlannerLimits -> (Int -> Maps.LatLong) -> RP.RouteKind -> (RP.PlannerLimits -> ([([Int], [Text])], [Text])) -> Environment.Flow ([([Int], [Text])], [Text])
+fillInTime planner merchantOperatingCity limits pointAt kind fill = go fillRounds limits Set.empty
   where
-    lastIx0 = length inputs - 1
-    -- 1. a pickup the shuttle passes close enough to, between the stops driven before and after it, is not driven to
-    throughTheWay k stops
-      | k >= lastIx0 = pure stops
-      | otherwise = case splitAt k stops of
-        (before, st : after)
-          | st.stopAnchor,
-            isJust st.stopHomes,
-            prevA : _ <- filter (.stopAnchor) (reverse before),
-            nextA : _ <- filter (.stopAnchor) after -> do
-            line <- routeLine prevA.stopAt nextA.stopAt
-            let passing = takeWhile (not . (.stopAnchor)) (reverse before) <> [st] <> takeWhile (not . (.stopAnchor)) after
-                fine = not (null line) && all (isJust . placeOn planner.walkMeters line) passing
-            throughTheWay (k + 1) (if fine then before <> [st {stopAnchor = False}] <> after else stops)
-        _ -> throughTheWay (k + 1) stops
-    -- 2. drive through the stops driven to; one the shuttle would reach and leave along the same road moves to where
-    -- that road leaves the route; again, until there is none
-    noSpurs n stops = do
-      let anchors = filter (.stopAnchor) stops
-      route@(_, _, line) <- routeThrough merchantOperatingCity (map (.stopAt) anchors)
-      let ixs = anchorIndices line (map (.stopAt) anchors)
-          lastA = length anchors - 1
-          moves =
-            IntMap.fromList
-              [ (k, q)
-                | (k, (a, ix)) <- zip [0 ..] (zip anchors ixs),
-                  k > 0,
-                  k < lastA,
-                  isJust a.stopHomes,
-                  Just q <- [spurEntry (take (ix + 1) line) (drop ix line)],
-                  RP.metersBetween q a.stopAt > 5
-              ]
-          anchorNo = snd (mapAccumL (\c st -> if st.stopAnchor then (c + 1, Just c) else (c, Nothing)) (0 :: Int) stops)
-          moved = [maybe st (\q -> st {stopAt = q}) (a >>= (`IntMap.lookup` moves)) | (st, a) <- zip stops anchorNo]
-      if n <= 0 || IntMap.null moves then pure (stops, route) else noSpurs (n - 1 :: Int) moved
-    routeLine a b = do
-      res <- withTryCatch "shuttleRoutes:throughPath" (Maps.getRoutes Nothing (Id.Id "corporate-shuttle-planner") merchantOperatingCity.merchantId (Just merchantOperatingCity.id) Nothing (Maps.GetRoutesReq (a :| [b]) (Just Maps.CAR) True))
-      pure $ case res of
-        Right (r : _) | not (null r.points) -> r.points
-        _ -> []
+    go n lim inTime = do
+      let (shuttles, leftOff) = fill lim
+          unknown = nubOrd [ps | (ps, _) <- shuttles, Set.notMember ps inTime, Map.notMember ps lim.limitDriven]
+      times <- inParallel (\ps -> (\(offsets, _, _) -> (ps, 60 * fromIntegral (fromMaybe 0 (lastMay offsets)))) <$> driveThrough planner merchantOperatingCity (map pointAt (RP.nodesOf kind ps))) unknown
+      let (late, fine) = partition ((> lim.limitMaxRideSecs) . snd) times
+          driven = Map.union (Map.fromList late) lim.limitDriven
+          (tooLong, kept) = partition ((`Map.member` driven) . fst) shuttles
+      if null tooLong || n <= (0 :: Int)
+        then pure (kept, leftOff <> concatMap snd tooLong)
+        else go (n - 1) lim {RP.limitDriven = driven} (Set.union inTime (Set.fromList (map fst fine)))
+
+-- | How often a slot's shuttles are filled again for taking too long.
+fillRounds :: Int
+fillRounds = 40
 
 -- | The whole trip as one route through its stops (so the road network's no-U-turn-at-a-stop rule holds at every stop):
 -- (seconds, metres, road line); estimated from the straight lines when the maps service cannot answer.
@@ -1230,38 +1164,6 @@ routeThrough merchantOperatingCity pts = case pts of
   where
     estimateMeters = round (sum (zipWith RP.metersBetween pts (drop 1 pts)) * 1.4) :: Int
 
--- | A stop while a route is driven: where it is, its riders' homes (Nothing: the office), the given points it serves (more
--- than one when pickups were joined), and whether the shuttle drives to it (else it is on the way, wherever the route
--- between the stops driven passes it).
-data Stop = Stop {stopAt :: Maps.LatLong, stopHomes :: Maybe [Maps.LatLong], stopInputs :: [Int], stopAnchor :: Bool}
-
--- | Where on a road line a pickup goes (and the line point's index): on a main road its riders can all walk to (a
--- kilometre at most), where it already is when the line passes within 150 m of it, else where its riders walk least.
--- Nothing when the line passes nowhere its riders can all walk to.
-placeOn :: Double -> [Maps.LatLong] -> Stop -> Maybe (Maps.LatLong, Int)
-placeOn walkMeters line st = case st.stopHomes of
-  Nothing -> Nothing
-  Just hs ->
-    let pts = MainRoads.densify line
-        -- each densified point's index on the given line
-        ixOf =
-          snd
-            ( mapAccumL
-                ( \(i, rest) q -> case rest of
-                    next : more | RP.metersBetween q next < 0.5 -> ((i + 1, more), i + 1)
-                    _ -> ((i, rest), i)
-                )
-                (0 :: Int, drop 1 line)
-                pts
-            )
-        roadData = isJust (MainRoads.nearestMainRoad 1000 st.stopAt)
-        onMain q = not roadData || isJust (MainRoads.mainRoadAt q)
-        walks q = [RP.walkEstimate h q | h <- hs]
-        fits = [(q, i) | (q, i) <- zip pts ixOf, onMain q, all (<= walkMeters) (walks q)]
-        nearHere = sortOn (RP.metersBetween st.stopAt . fst) [c | c <- fits, RP.metersBetween st.stopAt (fst c) <= 150]
-        leastWalk = sortOn (sum . walks . fst) fits
-     in listToMaybe (nearHere <> leastWalk)
-
 -- | Each stop's index on the trip's line, in order (the first line point that comes within 30 m of it after the previous
 -- stop's, else the nearest one after it).
 anchorIndices :: [Maps.LatLong] -> [Maps.LatLong] -> [Int]
@@ -1274,68 +1176,6 @@ anchorIndices line = snd . mapAccumL next 0
             i : _ -> i
             [] -> maybe from fst (listToMaybe (sortOn (RP.metersBetween p . snd) rest))
        in (ix, ix)
-
--- | Stops next to each other on a route are one when they are mergeMeters apart or less, or when all their riders can
--- walk to one of them (the office never joins a pickup).
-joinClose :: Double -> [(Stop, Int)] -> [(Stop, Int)]
-joinClose walkMeters = reverse . foldl join' []
-  where
-    join' acc cur@(st, _) = case acc of
-      (prev, pix) : rest
-        | Just ph <- prev.stopHomes,
-          Just sh <- st.stopHomes,
-          Just at' <- find (\q -> RP.metersBetween prev.stopAt st.stopAt <= mergeMeters || all (\h -> RP.walkEstimate h q <= walkMeters) (ph <> sh)) [prev.stopAt, st.stopAt] ->
-          (prev {stopAt = at', stopHomes = Just (ph <> sh), stopInputs = prev.stopInputs <> st.stopInputs}, pix) : rest
-      _ -> cur : acc
-
--- | Pickups this close together on a route are one stop.
-mergeMeters :: Double
-mergeMeters = 150
-
--- | Where the shuttle would drive into a road for a stop and come back out the same way: the drive up to the stop (inPath,
--- ending at it) and after it (outPath, starting at it) share their stretch by the stop. The point where they part (the
--- start of that road), when that shared stretch is at least spurMinMeters: the stop moves there, however far, and the
--- shuttle never drives the stretch.
-spurEntry :: [Maps.LatLong] -> [Maps.LatLong] -> Maybe Maps.LatLong
-spurEntry inPath outPath =
-  let back = take 600 (reverse inPath)
-      backSegs = zip back (drop 1 back)
-      -- the shuttle is going back the way it came: within spurToleranceMeters of the road it came by (the other
-      -- carriageway of a divided road too) and heading the opposite way to how it came
-      goingBack (q, q') =
-        RP.metersBetween q q' < 1
-          || case sortOn fst [(distanceToLine q [a, b], (a, b)) | (a, b) <- backSegs, RP.metersBetween a b >= 1] of
-            (d, (a, b)) : _ -> d <= spurToleranceMeters && sameHeading (q, q') (a, b)
-            [] -> False
-      shared = map snd (takeWhile goingBack (zip outPath (drop 1 outPath)))
-      stretch = sum (zipWith RP.metersBetween (take 1 outPath <> shared) shared)
-   in if stretch >= spurMinMeters then lastMay shared else Nothing
-  where
-    sameHeading (p, q) (a, b) =
-      let v x y = ((y.lon - x.lon) * cos (x.lat * pi / 180), y.lat - x.lat)
-          (ux, uy) = v p q
-          (wx, wy) = v a b
-       in (ux * wx + uy * wy) / max 1e-12 (sqrt (ux * ux + uy * uy) * sqrt (wx * wx + wy * wy)) > 0.5
-
--- | A stretch the shuttle would drive in and back out shorter than this is left alone (a U-turn at the stop's own corner).
-spurMinMeters, spurToleranceMeters :: Double
-spurMinMeters = 40
-spurToleranceMeters = 60
-
--- | Metres from a point to a road line (its nearest segment).
-distanceToLine :: Maps.LatLong -> [Maps.LatLong] -> Double
-distanceToLine q line = minimum (1e9 : map (RP.metersBetween q) (take 1 line) <> [toSegment a b | (a, b) <- zip line (drop 1 line)])
-  where
-    -- on a local flat projection around q, in metres
-    xy p = ((p.lon - q.lon) * 111320 * cos (q.lat * pi / 180), (p.lat - q.lat) * 110540)
-    toSegment a b =
-      let (ax, ay) = xy a
-          (bx, by) = xy b
-          (dx, dy) = (bx - ax, by - ay)
-          len2 = dx * dx + dy * dy
-          t = if len2 == 0 then 0 else max 0 (min 1 (negate (ax * dx + ay * dy) / len2))
-          (px, py) = (ax + t * dx, ay + t * dy)
-       in sqrt (px * px + py * py)
 
 -- | The road (or the area) a stop is on, never a house number or an employee's address.
 stopName :: DMOC.MerchantOperatingCity -> Maps.LatLong -> Environment.Flow Text
@@ -2834,9 +2674,11 @@ dynamicRoutePlan cfg config merchantOperatingCity day dir full isComing fixedRou
       Nothing -> pure grp
       Just office -> do
         matrix <- roadMatrix merchantOperatingCity (Maps.LatLong office.lat office.lon : [Maps.LatLong s.lat s.lon | s <- stopsHere])
-        let (shs, leftOver) = RP.fillWithAutos lim matrix kind ridersIn
-            -- whoever no shuttle or auto took still rides, in an auto of their own: still their own stop and slot
-            (shs2, left2) = RP.fillShuttlesWith lim {RP.limitSeats = lim.limitAutoSeats, RP.limitMinSeats = 1} matrix kind [(p, rider) | (p, rider) <- ridersIn, rider `elem` leftOver]
+        let placeOf p = maybe (Maps.LatLong office.lat office.lon) (\st -> Maps.LatLong st.lat st.lon) (IntMap.lookup p grp.grpStops)
+            inTime limits = fillInTime planner merchantOperatingCity limits placeOf kind
+        (shs, leftOver) <- inTime lim (\l -> RP.fillWithAutos l matrix kind ridersIn)
+        -- whoever no shuttle or auto took still rides, in an auto of their own: still their own stop and slot
+        (shs2, left2) <- inTime lim {RP.limitSeats = lim.limitAutoSeats, RP.limitMinSeats = 1} (\l -> RP.fillShuttlesWith l matrix kind [(p, rider) | (p, rider) <- ridersIn, rider `elem` leftOver])
         pure grp {grpShuttles = shs <> shs2, grpLeft = left2}
   -- a rider DR could not seat at all keeps their fixed route
   let fallback = nubOrd (concatMap (.grpLeft) solved)

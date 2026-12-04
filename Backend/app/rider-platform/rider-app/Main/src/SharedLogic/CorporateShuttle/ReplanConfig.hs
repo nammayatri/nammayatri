@@ -120,7 +120,8 @@ dynamicLimits planner cfg =
       RP.limitMaxRideSecs = fromIntegral cfg.dynamic.maxRideMinutes * 60,
       RP.limitStopSecs = planner.stopSecs,
       RP.limitAutoSeats = planner.autoSeats,
-      RP.limitAutoMinSeats = planner.autoMinSeats
+      RP.limitAutoMinSeats = planner.autoMinSeats,
+      RP.limitDriven = mempty
     }
 
 -- | The config with shuttles of at most this many seats (the city's corporateShuttleConfig.seatsPerShuttle): a dynamic route

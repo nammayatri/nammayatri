@@ -42,7 +42,7 @@ import Control.Applicative ((<|>))
 import Data.Containers.ListUtils (nubOrd)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
-import Data.List (sortOn)
+import Data.List (partition, sortOn)
 import qualified Data.Map.Strict as Map
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
@@ -380,11 +380,13 @@ planRoutes seats m boardWaves leaveWaves points = concatMap shapeGroup (improve 
 --
 -- Gives the shuttles (pickup points in driving order, their riders) and the riders left off.
 fillShuttlesWith :: PlannerLimits -> Matrix -> RouteKind -> [(Int, Text)] -> ([([Int], [Text])], [Text])
-fillShuttlesWith lim m kind riders =
+fillShuttlesWith lim m kind allRiders =
   case sortOn score [solve (fill byPoint), solve (savingsFill byPoint)] of
-    (shuttles, leftOff) : _ -> ([(ps, map snd ids) | (ps, ids) <- shuttles], leftOff)
-    [] -> ([], [])
+    (shuttles, leftOff) : _ -> ([(ps, map snd ids) | (ps, ids) <- shuttles], leftOff <> map snd tooFar)
+    [] -> ([], map snd tooFar)
   where
+    -- a point further than the ride time even driven straight is on no shuttle
+    (riders, tooFar) = partition (\(p, _) -> inTime [p]) allRiders
     byPoint = IM.fromListWith (flip (<>)) [(p, [r]) | (p, r) <- riders]
     solve shs0 =
       let (shs1, leftOff) = repair shs0
@@ -463,7 +465,7 @@ fillShuttlesWith lim m kind riders =
                     b' = (psB', idsB'),
                 gain (cost psA + cost psB) (cost psA' + cost psB')
             ]
-    cost ps = pathSecs lim.limitStopSecs m (nodesOf kind ps)
+    cost = rideSecs lim m kind
     inTime ps = cost ps <= lim.limitMaxRideSecs
     farness p = secsOf m p 0 + secsOf m 0 p
     order ps = maybe ps snd (listToMaybe (sortOn fst [(cost o, o) | o <- [vnd cost inTime ps, vnd cost inTime (reverse ps)]]))
@@ -519,7 +521,7 @@ fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
     (shuttles, leftOver) = fillShuttlesWith lim m kind riders
     (autos, alone) = fillShuttlesWith lim {limitSeats = lim.limitAutoSeats, limitMinSeats = lim.limitAutoMinSeats} m kind [x | x@(_, r) <- riders, r `elem` leftOver]
     pointOf = Map.fromList [(r, p) | (p, r) <- riders]
-    cost ps = pathSecs lim.limitStopSecs m (nodesOf kind ps)
+    cost = rideSecs lim m kind
     pairUp (runs, off) r = case sortOn fst (pairings runs r) of
       (_, runs') : _ -> (runs', off)
       [] -> (runs, off <> [r])
@@ -537,9 +539,14 @@ fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
           cost rest <= lim.limitMaxRideSecs
       ]
 
+-- | How long a shuttle takes through these pickup points: as it was driven when that is known, else the drives between them.
+rideSecs :: PlannerLimits -> Matrix -> RouteKind -> [Int] -> Double
+rideSecs lim m kind ps = fromMaybe (pathSecs lim.limitStopSecs m (nodesOf kind ps)) (Map.lookup ps lim.limitDriven)
+
 -- | The limits shuttles are filled within: the seats, the fewest riders one runs with, and the longest from its first stop to
--- the office (or from the office to its last stop), stops included; and an auto's seats and fewest riders. The base routes
+-- the office (or from the office to its last stop), stops included; and an auto's seats and fewest riders;
+-- and the seconds known for pickup points in an order that takes longer than the drives between them say. The base routes
 -- use the city's (SharedLogic.CorporateShuttle.PlannerConfig); a session's dynamic re-plan passes its own
 -- (SharedLogic.CorporateShuttle.ReplanConfig).
-data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double, limitStopSecs :: Double, limitAutoSeats :: Int, limitAutoMinSeats :: Int}
+data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double, limitStopSecs :: Double, limitAutoSeats :: Int, limitAutoMinSeats :: Int, limitDriven :: Map.Map [Int] Double}
   deriving (Show, Eq)

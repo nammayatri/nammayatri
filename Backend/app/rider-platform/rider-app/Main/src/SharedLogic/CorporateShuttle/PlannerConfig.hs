@@ -91,5 +91,6 @@ baseLimits p =
       limitMaxRideSecs = p.maxRideSecs,
       limitStopSecs = p.stopSecs,
       limitAutoSeats = p.autoSeats,
-      limitAutoMinSeats = p.autoMinSeats
+      limitAutoMinSeats = p.autoMinSeats,
+      limitDriven = mempty
     }
