@@ -10,7 +10,6 @@ ALTER TABLE atlas_app.shuttle_trip ADD COLUMN service_date date NOT NULL;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN session text NOT NULL;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN status text NOT NULL;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN stop_code text ;
-ALTER TABLE atlas_app.shuttle_trip ADD COLUMN ticket_id text ;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN trip_id text ;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_app.shuttle_trip ADD PRIMARY KEY ( id);

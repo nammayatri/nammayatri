@@ -115,7 +115,7 @@ types:
     endDate: "Maybe !Text"
     amount: Maybe Double
     # their shuttle_trip row on the trip asked about (with serviceDate and session)
-    tripStatus: "Maybe !Text" # SCHEDULED (base route), CANCELLED, CONFIRMED (final route) or TICKETED
+    tripStatus: "Maybe !Text" # SCHEDULED (base route), CANCELLED or CONFIRMED (final route)
     routeId: "Maybe !Text"
     tripId: "Maybe !Text"
     timeSlot: "Maybe !Text" # HH:MM at the office
@@ -162,18 +162,10 @@ types:
     confirmBy: Maybe UTCTime # when the default plan is confirmed by itself if ops have not confirmed one
     routes: "[!Text]" # the confirmed plan's route ids
     droppedStops: "[!Text]" # stops of the interest forms' plan nobody coming uses: left out of the fixed plan
-    coming: Int # riders with a trip: SCHEDULED, CONFIRMED or TICKETED
+    coming: Int # riders with a trip: SCHEDULED or CONFIRMED
     cancelled: Int
     scheduled: Int # still on their base route
     confirmed: Int # on the session's final route and trip
-    ticketed: Int
-
-  # What fetching the routes from GIMS now did for one date and session (the control centre's Fetch from GIMS button).
-  ShuttleSessionAssignResp:
-    ticketed: Int # tickets issued by this fetch
-    waiting: Int # riders on a route still without a ticket
-    missingRoutes: "[!Text]" # the fixed plan's routes GIMS does not serve yet
-    gimsError: "Maybe !Text" # GIMS could not be reached (or answered with an error)
 
   # Recompute analysis (control centre): one date and session's subscribed riders, the interest forms' plan and the
   # plan recomputed for the riders still coming (the same recompute the finalise job runs), and each rider's time.
@@ -350,16 +342,6 @@ apis:
         - session: ShuttleSession
       response:
         type: ShuttleSessionStatusResp
-  - POST:
-      endpoint: /sessionAssign
-      auth: ApiAuthV2
-      migrate:
-        capability: corporate-shuttle.interest.read
-      mandatoryQuery:
-        - serviceDate: Day
-        - session: ShuttleSession
-      response:
-        type: ShuttleSessionAssignResp
   - GET:
       endpoint: /analysis
       auth: ApiAuthV2

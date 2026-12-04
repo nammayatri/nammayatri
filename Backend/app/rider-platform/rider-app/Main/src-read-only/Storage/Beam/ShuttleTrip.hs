@@ -32,7 +32,6 @@ data ShuttleTripT f = ShuttleTripT
     stopLon :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
     stopName :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
     stopTime :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
-    ticketId :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
     timeSlot :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
     tripId :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
     updatedAt :: (B.C f Data.Time.UTCTime)

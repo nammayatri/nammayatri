@@ -35,10 +35,9 @@ types:
     session: ShuttleSession
     cancel: Bool
 
-  # The employee's trip on a date and session: its route and trip once the session is planned, its ticket once issued.
-  # Once the plan is fixed it is shown like a scheduled ride: the times at the rider's stop and the office, until when it
-  # can be cancelled or rescheduled (the city's changeWindowSec before boarding), and the driver and vehicle from the
-  # ticket booking from driverDetailsBeforeSec before boarding.
+  # The employee's trip on a date and session: its route and trip once the session is planned. Once the plan is fixed it
+  # is shown like a scheduled ride: the times at the rider's stop and the office, and until when it can be cancelled or
+  # rescheduled (the city's changeWindowSec before boarding). The driver and vehicle come with the run's ride booking.
   ShuttleTripResp:
     serviceDate: Day
     session: ShuttleSession
@@ -48,7 +47,6 @@ types:
     stopName: "Maybe !Text" # the rider's own stop: their pickup (morning) or drop (evening)
     routeId: "Maybe !Text"
     tripId: "Maybe !Text"
-    ticketId: "Maybe !Text"
     boardingTime: Maybe UTCTime # when the shuttle is at the stop the rider boards at
     arrivalTime: Maybe UTCTime # when it reaches the stop they leave at
     showRide: Bool # within showRideBeforeSec of boarding and not yet arrived: show it as an upcoming ride
@@ -56,10 +54,6 @@ types:
     canCancel: Bool
     canUndoCancel: Bool # cancelled, the window still open, and a seat still free on the trip
     canReschedule: Bool # the window is open and another time at the rider's stop has a free seat
-    driverDetailsFrom: Maybe UTCTime # the driver and vehicle show from then
-    driverName: "Maybe !Text"
-    driverMobileNumber: "Maybe !Text"
-    vehicleNumber: "Maybe !Text"
 
   # The rides to show on the home screen: every fixed trip of the caller from showRideBeforeSec before boarding until it
   # arrives, soonest first.

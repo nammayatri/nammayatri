@@ -9,8 +9,8 @@ imports:
 # employee, date and session.
 #   SCHEDULED  made ahead for everyone subscribed and riding that session, with their base route, trip and stop
 #   CANCELLED  they cancelled before the window closed: no route, trip or stop
-#   CONFIRMED  the window closed: their final route, trip and times on the session's plan (FR or DR)
-#   TICKETED   a ticket is booked on that trip
+#   CONFIRMED  the window closed: their final route, trip and times on the session's plan (FR or DR). Final: the driver
+#              platform's run of that trip carries the trip's CONFIRMED employees
 # The session's routes are not loaded into GIMS (only the base is): they are these rows. A trip's riders are the rows with its
 # trip_id and service_date, and its stops are theirs in stop_time order with the office (every stop has a rider).
 ShuttleTrip:
@@ -35,7 +35,6 @@ ShuttleTrip:
     timeSlot: Maybe Text # HH:MM slot they ride, at the office
     routeId: Maybe Text # e.g. CORP-NY-1
     tripId: Maybe Text # e.g. CORP-NY-1-0830 (base), CORP-NY-1-0835-D20261204-DR (that date's DR)
-    ticketId: Maybe Text # the FRFS ticket booking, once issued
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     createdAt: UTCTime
@@ -46,7 +45,7 @@ ShuttleTrip:
       enum: "MORNING, EVENING"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
     ShuttleTripStatus:
-      enum: "SCHEDULED, CANCELLED, CONFIRMED, TICKETED"
+      enum: "SCHEDULED, CANCELLED, CONFIRMED"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
 
   domainInstance:

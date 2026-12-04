@@ -34,7 +34,6 @@ data ShuttleTrip = ShuttleTrip
     stopLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    ticketId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     timeSlot :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     updatedAt :: Data.Time.UTCTime
@@ -50,7 +49,6 @@ data ShuttleTripStatus
   = SCHEDULED
   | CANCELLED
   | CONFIRMED
-  | TICKETED
   deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleSession))

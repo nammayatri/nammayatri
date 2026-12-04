@@ -238,10 +238,6 @@ data ShuttleRoutesPublishResp = ShuttleRoutesPublishResp {fileName :: Kernel.Pre
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleSessionAssignResp = ShuttleSessionAssignResp {gimsError :: Kernel.Prelude.Maybe Kernel.Prelude.Text, missingRoutes :: [Kernel.Prelude.Text], ticketed :: Kernel.Prelude.Int, waiting :: Kernel.Prelude.Int}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
 data ShuttleSessionStatusResp = ShuttleSessionStatusResp
   { cancelled :: Kernel.Prelude.Int,
     coming :: Kernel.Prelude.Int,
@@ -254,8 +250,7 @@ data ShuttleSessionStatusResp = ShuttleSessionStatusResp
     routes :: [Kernel.Prelude.Text],
     scheduled :: Kernel.Prelude.Int,
     serviceDate :: Data.Time.Day,
-    session :: Domain.Types.ShuttleTrip.ShuttleSession,
-    ticketed :: Kernel.Prelude.Int
+    session :: Domain.Types.ShuttleTrip.ShuttleSession
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -306,7 +301,7 @@ data ShuttleUnservedRider = ShuttleUnservedRider
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = "shuttleInterest" :> (GetShuttleInterestList :<|> (GetShuttleInterestMapPoints :<|> (GetShuttleInterestPublishedRoutes :<|> (PostShuttleInterestShuttleRoutesPublish :<|> (GetShuttleInterestSubscriptions :<|> (GetShuttleInterestSessionStatus :<|> (PostShuttleInterestSessionAssign :<|> (GetShuttleInterestAnalysis :<|> (PostShuttleInterestAnalysisCancel :<|> (PostShuttleInterestSessionSelect :<|> (PostShuttleInterestSessionReset :<|> (PostShuttleInterestSessionInGims :<|> (GetShuttleInterestHistory :<|> PostShuttleInterestSessionWindow)))))))))))))
+type API = "shuttleInterest" :> (GetShuttleInterestList :<|> (GetShuttleInterestMapPoints :<|> (GetShuttleInterestPublishedRoutes :<|> (PostShuttleInterestShuttleRoutesPublish :<|> (GetShuttleInterestSubscriptions :<|> (GetShuttleInterestSessionStatus :<|> (GetShuttleInterestAnalysis :<|> (PostShuttleInterestAnalysisCancel :<|> (PostShuttleInterestSessionSelect :<|> (PostShuttleInterestSessionReset :<|> (PostShuttleInterestSessionInGims :<|> (GetShuttleInterestHistory :<|> PostShuttleInterestSessionWindow))))))))))))
 
 type GetShuttleInterestList =
   "list"
@@ -375,16 +370,6 @@ type GetShuttleInterestSessionStatus =
                   :> Get
                        ('[JSON])
                        ShuttleSessionStatusResp
-              )
-       )
-
-type PostShuttleInterestSessionAssign =
-  "sessionAssign"
-    :> ( MandatoryQueryParam "serviceDate" Data.Time.Day
-           :> ( MandatoryQueryParam "session" Domain.Types.ShuttleTrip.ShuttleSession
-                  :> Post
-                       ('[JSON])
-                       ShuttleSessionAssignResp
               )
        )
 
@@ -477,7 +462,6 @@ data ShuttleInterestAPIs = ShuttleInterestAPIs
     postShuttleInterestShuttleRoutesPublish :: (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Kernel.Prelude.Maybe (Data.Time.Day) -> EulerHS.Types.EulerClient ShuttleRoutesPublishResp)),
     getShuttleInterestSubscriptions :: (Kernel.Prelude.Maybe (Data.Time.Day) -> (Kernel.Prelude.Maybe (Domain.Types.ShuttleTrip.ShuttleSession) -> EulerHS.Types.EulerClient ShuttleSubscriptionListResp)),
     getShuttleInterestSessionStatus :: (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> EulerHS.Types.EulerClient ShuttleSessionStatusResp)),
-    postShuttleInterestSessionAssign :: (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> EulerHS.Types.EulerClient ShuttleSessionAssignResp)),
     getShuttleInterestAnalysis :: (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> EulerHS.Types.EulerClient ShuttleAnalysisResp))),
     postShuttleInterestAnalysisCancel :: (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> (Kernel.Prelude.Bool -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)))),
     postShuttleInterestSessionSelect :: (Data.Time.Day -> (Domain.Types.ShuttleTrip.ShuttleSession -> (Kernel.Prelude.Text -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess))),
@@ -490,7 +474,7 @@ data ShuttleInterestAPIs = ShuttleInterestAPIs
 mkShuttleInterestAPIs :: Client EulerHS.Types.EulerClient API -> ShuttleInterestAPIs
 mkShuttleInterestAPIs shuttleInterestClient = (ShuttleInterestAPIs {..})
   where
-    getShuttleInterestList :<|> getShuttleInterestMapPoints :<|> getShuttleInterestPublishedRoutes :<|> postShuttleInterestShuttleRoutesPublish :<|> getShuttleInterestSubscriptions :<|> getShuttleInterestSessionStatus :<|> postShuttleInterestSessionAssign :<|> getShuttleInterestAnalysis :<|> postShuttleInterestAnalysisCancel :<|> postShuttleInterestSessionSelect :<|> postShuttleInterestSessionReset :<|> postShuttleInterestSessionInGims :<|> getShuttleInterestHistory :<|> postShuttleInterestSessionWindow = shuttleInterestClient
+    getShuttleInterestList :<|> getShuttleInterestMapPoints :<|> getShuttleInterestPublishedRoutes :<|> postShuttleInterestShuttleRoutesPublish :<|> getShuttleInterestSubscriptions :<|> getShuttleInterestSessionStatus :<|> getShuttleInterestAnalysis :<|> postShuttleInterestAnalysisCancel :<|> postShuttleInterestSessionSelect :<|> postShuttleInterestSessionReset :<|> postShuttleInterestSessionInGims :<|> getShuttleInterestHistory :<|> postShuttleInterestSessionWindow = shuttleInterestClient
 
 data ShuttleInterestUserActionType
   = GET_SHUTTLE_INTEREST_LIST
@@ -499,7 +483,6 @@ data ShuttleInterestUserActionType
   | POST_SHUTTLE_INTEREST_SHUTTLE_ROUTES_PUBLISH
   | GET_SHUTTLE_INTEREST_SUBSCRIPTIONS
   | GET_SHUTTLE_INTEREST_SESSION_STATUS
-  | POST_SHUTTLE_INTEREST_SESSION_ASSIGN
   | GET_SHUTTLE_INTEREST_ANALYSIS
   | POST_SHUTTLE_INTEREST_ANALYSIS_CANCEL
   | POST_SHUTTLE_INTEREST_SESSION_SELECT
