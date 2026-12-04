@@ -14,7 +14,7 @@ import qualified Domain.Action.Dashboard.Media
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
@@ -32,9 +32,9 @@ handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Typ
 handler merchantId city = getMediaFile merchantId city
 
 getMediaFile :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Data.Text.Text -> Environment.FlowHandler API.Types.RiderPlatform.Management.Media.GetMediaFileResponse)))
-getMediaFile a4 a3 a2 a1 =
+getMediaFile merchantShortId opCity dashboardUser filePath =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Media.getMediaFile a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Media.getMediaFile merchantShortId opCity filePath
     )

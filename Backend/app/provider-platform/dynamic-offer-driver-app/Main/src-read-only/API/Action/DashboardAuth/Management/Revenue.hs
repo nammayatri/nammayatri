@@ -13,7 +13,7 @@ import qualified Domain.Action.Dashboard.Management.Revenue
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortBy, sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
@@ -41,17 +41,17 @@ handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Typ
 handler merchantId city = getRevenueCollectionHistory merchantId city :<|> getRevenueAllFeeHistory merchantId city
 
 getRevenueCollectionHistory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.Revenue.CollectionList))))))
-getRevenueCollectionHistory a7 a6 a5 a4 a3 a2 a1 =
+getRevenueCollectionHistory merchantShortId opCity dashboardUser from place to volunteerId =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a5 a7 a6
-        Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.Management.Revenue.getRevenueCollectionHistory a7 a6 a4 a3 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.Revenue.getRevenueCollectionHistory merchantShortId opCity from place to volunteerId
     )
 
 getRevenueAllFeeHistory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Environment.FlowHandler [API.Types.ProviderPlatform.Management.Revenue.AllFees]))))
-getRevenueAllFeeHistory a5 a4 a3 a2 a1 =
+getRevenueAllFeeHistory merchantShortId opCity dashboardUser from to =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.Revenue.getRevenueAllFeeHistory a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.Revenue.getRevenueAllFeeHistory merchantShortId opCity from to
     )

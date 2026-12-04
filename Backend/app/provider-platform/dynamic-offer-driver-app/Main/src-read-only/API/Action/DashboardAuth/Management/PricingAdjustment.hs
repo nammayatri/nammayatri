@@ -14,7 +14,7 @@ import qualified Domain.Action.Dashboard.Management.PricingAdjustment
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortBy, sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
@@ -67,53 +67,53 @@ handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Typ
 handler merchantId city = getPricingAdjustmentList merchantId city :<|> postPricingAdjustmentCreate merchantId city :<|> postPricingAdjustmentUpdate merchantId city :<|> postPricingAdjustmentStatus merchantId city :<|> postPricingAdjustmentPreview merchantId city :<|> getPricingAdjustmentResults merchantId city
 
 getPricingAdjustmentList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.PricingAdjustment.PricingAdjustmentListRes))
-getPricingAdjustmentList a3 a2 a1 =
+getPricingAdjustmentList merchantShortId opCity dashboardUser =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a1 a3 a2
-        Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.Dashboard.Management.PricingAdjustment.getPricingAdjustmentList a3 a2
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.PricingAdjustment.getPricingAdjustmentList merchantShortId opCity
     )
 
 postPricingAdjustmentCreate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.ProviderPlatform.Management.PricingAdjustment.PricingAdjustmentReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.PricingAdjustment.PricingAdjustmentRes)))
-postPricingAdjustmentCreate a4 a3 a2 a1 =
+postPricingAdjustmentCreate merchantShortId opCity dashboardUser req =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PRICING_ADJUSTMENT/POST_PRICING_ADJUSTMENT_CREATE" a2 (Kernel.Prelude.Just a1)
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.PricingAdjustment.postPricingAdjustmentCreate a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PRICING_ADJUSTMENT/POST_PRICING_ADJUSTMENT_CREATE" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.PricingAdjustment.postPricingAdjustmentCreate merchantShortId opCity req
     )
 
 postPricingAdjustmentUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.FareAdjustment -> (API.Types.ProviderPlatform.Management.PricingAdjustment.PricingAdjustmentReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
-postPricingAdjustmentUpdate a5 a4 a3 a2 a1 =
+postPricingAdjustmentUpdate merchantShortId opCity dashboardUser adjustmentId req =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PRICING_ADJUSTMENT/POST_PRICING_ADJUSTMENT_UPDATE" a3 (Kernel.Prelude.Just a1)
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.PricingAdjustment.postPricingAdjustmentUpdate a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PRICING_ADJUSTMENT/POST_PRICING_ADJUSTMENT_UPDATE" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.PricingAdjustment.postPricingAdjustmentUpdate merchantShortId opCity adjustmentId req
     )
 
 postPricingAdjustmentStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.FareAdjustment -> (API.Types.ProviderPlatform.Management.PricingAdjustment.PricingAdjustmentStatusReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))
-postPricingAdjustmentStatus a5 a4 a3 a2 a1 =
+postPricingAdjustmentStatus merchantShortId opCity dashboardUser adjustmentId req =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PRICING_ADJUSTMENT/POST_PRICING_ADJUSTMENT_STATUS" a3 (Kernel.Prelude.Just a1)
-        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Management.PricingAdjustment.postPricingAdjustmentStatus a5 a4 a2 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PRICING_ADJUSTMENT/POST_PRICING_ADJUSTMENT_STATUS" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.PricingAdjustment.postPricingAdjustmentStatus merchantShortId opCity adjustmentId req
     )
 
 postPricingAdjustmentPreview :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.ProviderPlatform.Management.PricingAdjustment.PricingAdjustmentPreviewReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.PricingAdjustment.PricingAdjustmentPreviewRes)))
-postPricingAdjustmentPreview a4 a3 a2 a1 =
+postPricingAdjustmentPreview merchantShortId opCity dashboardUser req =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PRICING_ADJUSTMENT/POST_PRICING_ADJUSTMENT_PREVIEW" a2 (Kernel.Prelude.Just a1)
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.PricingAdjustment.postPricingAdjustmentPreview a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/PRICING_ADJUSTMENT/POST_PRICING_ADJUSTMENT_PREVIEW" dashboardUser (Kernel.Prelude.Just req)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.PricingAdjustment.postPricingAdjustmentPreview merchantShortId opCity req
     )
 
 getPricingAdjustmentResults :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Dashboard.Common.FareAdjustment -> Environment.FlowHandler API.Types.ProviderPlatform.Management.PricingAdjustment.PricingAdjustmentResultsRes)))
-getPricingAdjustmentResults a4 a3 a2 a1 =
+getPricingAdjustmentResults merchantShortId opCity dashboardUser adjustmentId =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Management.PricingAdjustment.getPricingAdjustmentResults a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.PricingAdjustment.getPricingAdjustmentResults merchantShortId opCity adjustmentId
     )

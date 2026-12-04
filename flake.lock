@@ -2925,11 +2925,11 @@
         "common": "common_2"
       },
       "locked": {
-        "lastModified": 1796299412,
-        "narHash": "sha256-qHdZh9wRF+3F2KR6Y1+OLtSgwTXT6gOIK3fT6Oi04JU=",
+        "lastModified": 1796378120,
+        "narHash": "sha256-QCGCQcKciJEzDchZVqB2Mg336+G6VpBh78v/LQS00Zk=",
         "ref": "remove-dead-helper-api-code",
-        "rev": "5b9c45d01605e1f88d6fc856e2b583f3a96fb804",
-        "revCount": 193,
+        "rev": "df59bb8f1d8c820eb6eafe8cfa5e9c46ea7e9fbd",
+        "revCount": 196,
         "type": "git",
         "url": "file:///home/roman/Projects/namma-dsl"
       },
