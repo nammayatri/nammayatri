@@ -23,7 +23,13 @@ data PermitApplicationDocument = PermitApplicationDocument
     s3Path :: Kernel.Prelude.Text,
     sizeBytes :: Kernel.Prelude.Int,
     updatedAt :: Kernel.Prelude.UTCTime,
-    validUntil :: Kernel.Prelude.Maybe Data.Time.Day
+    validUntil :: Kernel.Prelude.Maybe Data.Time.Day,
+    verificationAttempts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    verificationKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    verificationRequestId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    verificationResult :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    verificationStatus :: Kernel.Prelude.Maybe Lib.Permit.Domain.Types.PermitApplicationDocument.PermitVerificationStatus,
+    verifiedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -41,6 +47,15 @@ data PermitDocumentType
   | DRIVER_AADHAAR
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
+data PermitVerificationStatus
+  = PENDING
+  | VERIFIED
+  | FAILED
+  | UNAVAILABLE
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''PermitDocumentType))
 
 $(mkHttpInstancesForEnum (''PermitDocumentType))
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''PermitVerificationStatus))

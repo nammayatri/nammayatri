@@ -7,12 +7,13 @@ import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
-import Data.Time (Day, TimeOfDay (..), UTCTime (..), addUTCTime, fromGregorian, timeOfDayToTime)
+import Data.Time (Day, TimeOfDay (..), UTCTime (..), addDays, addGregorianYearsClip, addUTCTime, fromGregorian, timeOfDayToTime)
 import Kernel.Prelude
 import Kernel.Types.Id (Id (..))
 import Lib.Permit.Config (DocumentFact (..), PermitSettings (..), latestValidUntil)
 import Lib.Permit.Domain.Types.PermitApplication (ApprovalLevel (..), PermitStatus (..))
 import Lib.Permit.Domain.Types.PermitApplicationDocument (PermitDocumentType (..))
+import qualified Lib.Permit.Domain.Types.PermitApplicationDocument as DD
 import Lib.Permit.Domain.Types.PermitApplicationEvent (PermitActorType (APPLICANT), PermitApplicationEvent (PermitApplicationEvent))
 import qualified Lib.Permit.Domain.Types.PermitApplicationEvent as DE
 import Lib.Permit.Domain.Types.PermitConfig (PermitConfig (..))
@@ -28,6 +29,7 @@ import Lib.Permit.Review (checkpointRejectionRefusal, decisionRefusal)
 import qualified Lib.Permit.Rules as Engine
 import Lib.Permit.Types (EmergencyContact (EmergencyContact), PermitRuleOutcome (..), PermitRuleStage (..), PermitType (..), RuleFinding, ScanResult (..), documentFileType, isMobileNumber, isOtpCode)
 import qualified Lib.Permit.Types as Fields
+import qualified Lib.Permit.Verification as Check
 import Test.Hspec
 
 -- A winter date and a summer date.
@@ -250,12 +252,16 @@ goodDriver :: PicnicDriver
 goodDriver = driverNamed "Driver" (Just "Bora")
 
 driverNamed :: Text -> Maybe Text -> PicnicDriver
-driverNamed given family =
+driverNamed given family = driverReachableOn given family "9000000002"
+
+driverReachableOn :: Text -> Maybe Text -> Text -> PicnicDriver
+driverReachableOn given family mobile =
   PicnicDriver
     { firstName = given,
       lastName = family,
-      mobileNumber = "9000000002",
+      mobileNumber = mobile,
       licenceNo = "AS0120200001234",
+      dateOfBirth = Just (fromGregorian 1990 6 15),
       licenceClass = "LMV",
       licenceClassCovers = True
     }
@@ -276,6 +282,34 @@ allDocuments = allDocumentsWith guwahati
 codes :: [RuleFinding] -> [Text]
 codes = map (.code)
 
+hiredTrip :: PicnicDetails
+hiredTrip = withVehicle (\v -> v {usage = HIRED})
+
+vehicleRecord :: Maybe Int -> Maybe Day -> Maybe Day -> Check.RcFacts
+vehicleRecord seats insurance fitness =
+  Check.RcFacts
+    { ownerNameHash = Just (Check.nameHash "OWNER  BORA."),
+      blacklisted = False,
+      vehicleClass = Just "LMV",
+      vehicleCategory = Just "LMV",
+      seatingCapacity = seats,
+      insuranceUntil = insurance,
+      pucUntil = Just (addDays 30 winterDay),
+      taxUntil = Nothing,
+      fitnessUntil = fitness,
+      permitUntil = Nothing
+    }
+
+licenceRecord :: Text -> Maybe Day -> Maybe Day -> Check.DlFacts
+licenceRecord holder privateUntil commercialUntil =
+  Check.DlFacts
+    { holderNameHash = Just (Check.nameHash holder),
+      nonTransportUntil = privateUntil,
+      transportUntil = commercialUntil,
+      classes = ["LMV"],
+      hillUntil = Nothing
+    }
+
 submissionCodesWith :: PermitSettings -> PicnicDetails -> [Text]
 submissionCodesWith settings details = codes (checkNew settings longBefore details (allDocumentsWith settings details))
 
@@ -284,6 +318,9 @@ submissionCodes = submissionCodesWith guwahati
 
 withVehicle :: (PicnicVehicle -> PicnicVehicle) -> PicnicDetails
 withVehicle change = trip {vehicle = change trip.vehicle}
+
+eighteenthBirthday :: Day -> Day
+eighteenthBirthday = addGregorianYearsClip (-18)
 
 withDriver :: PicnicDriver -> PicnicDetails
 withDriver changed = trip {driver = changed}
@@ -925,7 +962,7 @@ main = hspec $ do
       map (\number -> formMessages (withVehicle (\v -> v {ownerMobileNumber = number}))) ["6000000000", "7000000000", "8000000000", "9876543210"] `shouldBe` replicate 4 []
       map (\number -> formMessages (withVehicle (\v -> v {ownerMobileNumber = number}))) ["5123456789", "0987654321", "98765 43210", "+919876543210", "987654321"]
         `shouldBe` replicate 5 [mobileMessage "Vehicle owner mobile"]
-      formMessages (withDriver goodDriver {mobileNumber = "5123456789"}) `shouldBe` [mobileMessage "Driver mobile"]
+      formMessages (withDriver (driverReachableOn "Driver" (Just "Bora") "5123456789")) `shouldBe` [mobileMessage "Driver mobile"]
     it "checks sign-in mobile numbers the same way" $
       map isMobileNumber ["9876543210", "6000000000", "5123456789", "98765432101", "98765-4321"] `shouldBe` [True, True, False, False, False]
     it "accepts only 4-digit OTP codes" $
@@ -934,6 +971,13 @@ main = hspec $ do
       map (\cls -> formMessages (withDriver goodDriver {licenceClass = cls})) ["LMV", "PSV BUS", "Transport (HMV)", "LMV-NT/TR"] `shouldBe` replicate 4 []
     it "refuses another licence class with other characters or the wrong length" $
       map (\cls -> formMessages (withDriver goodDriver {licenceClass = cls})) ["X", "LMV#1", T.replicate 41 "A"] `shouldBe` replicate 3 ["Type the licence class as written on the licence."]
+    it "needs the driver's date of birth, because the licence check against government records uses it" $
+      formMessages (withDriver goodDriver {dateOfBirth = Nothing}) `shouldBe` ["Driver's date of birth is required."]
+    it "accepts a driver who is 18 or older on the travel date" $
+      map (\born -> formMessages (withDriver goodDriver {dateOfBirth = Just born})) [eighteenthBirthday winterDay, fromGregorian 1960 1 1] `shouldBe` [[], []]
+    it "refuses a driver under 18 on the travel date, or a date of birth that cannot be right" $ do
+      formMessages (withDriver goodDriver {dateOfBirth = Just (addDays 1 (eighteenthBirthday winterDay))}) `shouldBe` ["Driver's date of birth: The driver must be 18 or older on the travel date."]
+      map (\born -> formMessages (withDriver goodDriver {dateOfBirth = Just born})) [winterDay, addDays 30 winterDay, fromGregorian 1900 1 1] `shouldBe` replicate 3 ["Driver's date of birth: Enter the date of birth as on the licence."]
     it "needs a seating capacity from 1 to 50" $ do
       map (\seats -> formMessages (withVehicle (\v -> v {seatingCapacity = seats}))) [0, 51, 100] `shouldBe` replicate 3 ["Enter the registered seating capacity, from 1 to 50."]
       map (\seats -> formMessages (withVehicle (\v -> v {seatingCapacity = seats}))) [1, 50] `shouldBe` [[], []]
@@ -1010,3 +1054,21 @@ main = hspec $ do
             _ -> KM.empty
       map (`KM.lookup` written) ["leaderAge", "leaderGender", "adults", "children", "passengers"]
         `shouldBe` [Just (A.Number 35), Just (A.String "FEMALE"), Just (A.Number 3), Just (A.Number 0), Nothing]
+  describe "RC and licence checks against government records" $ do
+    it "verifies a vehicle that is found, flagging a different seat count and dates that end before the trip" $ do
+      let (status, summary) = Check.evaluate trip (Check.RcFound (vehicleRecord (Just 8) (Just (addDays (-1) winterDay)) (Just (addDays (-5) winterDay))))
+      status `shouldBe` DD.VERIFIED
+      summary.flags `shouldBe` [Check.SEATING_DIFFERS, Check.INSURANCE_EXPIRED]
+    it "checks the fitness certificate only for a hired vehicle" $
+      (snd (Check.evaluate hiredTrip (Check.RcFound (vehicleRecord (Just 7) Nothing (Just (addDays (-5) winterDay)))))).flags `shouldBe` [Check.FITNESS_EXPIRED]
+    it "fails a licence that runs out before the trip, reading the commercial validity for a hired vehicle" $ do
+      let licence = Check.DlFound (licenceRecord "Driver Bora" (Just (addDays 365 winterDay)) (Just (addDays (-1) winterDay)))
+      fst (Check.evaluate trip licence) `shouldBe` DD.VERIFIED
+      fst (Check.evaluate hiredTrip licence) `shouldBe` DD.FAILED
+      (snd (Check.evaluate hiredTrip licence)).flags `shouldBe` [Check.LICENCE_EXPIRED]
+    it "flags a licence holder whose name differs from the form" $
+      (snd (Check.evaluate trip (Check.DlFound (licenceRecord "Someone Else" (Just (addDays 365 winterDay)) Nothing)))).flags `shouldBe` [Check.DRIVER_NAME_DIFFERS]
+    it "fails a number that is not found, and marks an outage as unavailable" $
+      map (fst . Check.evaluate trip) [Check.NotFound, Check.SourceDown] `shouldBe` [DD.FAILED, DD.UNAVAILABLE]
+    it "has no licence check without the driver's date of birth" $
+      Check.checkKey (withDriver goodDriver {dateOfBirth = Nothing}) DRIVING_LICENCE `shouldBe` Nothing
