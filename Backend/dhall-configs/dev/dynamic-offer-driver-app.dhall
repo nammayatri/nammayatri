@@ -363,6 +363,7 @@ let AllocatorJobType =
       | ChargeWalletPenalty
       | MaterialiseSharedRuns
       | JudgeBehaviour
+      | CancelUnassignedScheduledBooking
       >
 
 let jobRetryOnExceptionMapx =
@@ -481,6 +482,9 @@ let jobInfoMapx =
         , mapValue = True
         }
       , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
+      , { mapKey = AllocatorJobType.CancelUnassignedScheduledBooking
+        , mapValue = True
+        }
       ]
 
 let LocationTrackingeServiceConfig =
