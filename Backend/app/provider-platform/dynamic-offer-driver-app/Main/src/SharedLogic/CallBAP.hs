@@ -1396,13 +1396,14 @@ sendNewMessageToBAP ::
     HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools]
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
+    Alloc.SchedulerJobFlow r
   ) =>
   DRB.Booking ->
   SRide.Ride ->
   T.Text ->
   m ()
-sendNewMessageToBAP booking ride message = unlessSharedRun booking "sendNewMessageToBAP" $ do
+sendNewMessageToBAP booking ride message = corporateRunOr (CorporateRun.queueRunMessage booking ride.id "NEW_MESSAGE" message) booking "sendNewMessageToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -1501,7 +1502,8 @@ sendSafetyAlertToBAP ::
     HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig]
+    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
+    Alloc.SchedulerJobFlow r
   ) =>
   DRB.Booking ->
   SRide.Ride ->
@@ -1509,7 +1511,7 @@ sendSafetyAlertToBAP ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendSafetyAlertToBAP booking ride reason driver vehicle = unlessSharedRun booking "sendSafetyAlertToBAP" $ do
+sendSafetyAlertToBAP booking ride reason driver vehicle = corporateRunOr (CorporateRun.queueRunMessage booking ride.id "SAFETY_ALERT" (T.pack (show reason))) booking "sendSafetyAlertToBAP" $ do
   logDebug $ "sendSafetyAlertToBAP: reason: " <> T.pack (show reason)
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   -- Re-routes through on_support for pilot cities (everyone else keeps on_update), since ONDC v2.1.0 categorizes this event under on_support, not on_update, for pilot merchants only.

@@ -208,7 +208,8 @@ applyRunEvent req = case (req.event, req.bppRideId) of
         logInfo $ "corporate run " <> rideIdText <> ": " <> show req.event
         -- run events are separate jobs and can arrive out of order (the driver activates at the pickup and marks arrival
         -- moments later): any event of the running ride means it was activated, so a ride still UPCOMING is activated first
-        when (req.event `notElem` [API.CANCELLED, API.DRIVER_DROPPED]) $ activateRun anchorRide bppRideId
+        -- (a chat message can come before activation, so it activates nothing)
+        when (req.event `notElem` [API.CANCELLED, API.DRIVER_DROPPED, API.NEW_MESSAGE]) $ activateRun anchorRide bppRideId
         case req.event of
           API.ACTIVATED -> pure ()
           API.STARTED -> do
@@ -221,6 +222,11 @@ applyRunEvent req = case (req.event, req.bppRideId) of
             RideRunFlow.onRunCompleted bppRideId
             QRide.updateStatus anchorRide.id DRide.COMPLETED
             setAnchorBooking anchorRide.bookingId DRB.COMPLETED
+          -- the driver's chat: everyone still on the run gets it, as on a ride-hailing run (driver chat cannot tell
+          -- which employee it is for)
+          API.NEW_MESSAGE -> whenJust req.message $ RideRunFlow.onRunNewMessage bppRideId
+          -- a safety alert (route deviation, a long stop): those on board are asked if they are safe
+          API.SAFETY_ALERT -> whenJust req.message $ RideRunFlow.onRunSafetyAlert bppRideId
           API.DRIVER_DROPPED -> do
             -- the run is searched again: its employees wait for the next driver, who gets them all on the new ride
             closeRide anchorRide

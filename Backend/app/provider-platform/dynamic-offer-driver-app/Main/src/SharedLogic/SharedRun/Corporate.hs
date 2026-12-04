@@ -22,6 +22,7 @@ module SharedLogic.SharedRun.Corporate
     sendRunAssigned,
     queueRunAssigned,
     queueRunEvent,
+    queueRunMessage,
     retryOrGiveUp,
   )
 where
@@ -121,7 +122,15 @@ sendRunAssigned timeDiffFromUtc booking ride driver vehicle = do
 -- (SharedLogic.Allocator.Jobs.SharedRun.CorporateRunEvent), retrying a failed call. Other bookings: nothing.
 -- ACTIVATED: the driver activated the run at its pickup (its ride UPCOMING -> NEW, now trackable).
 queueRunEvent :: JobCreator r m => DRB.Booking -> Maybe (Id DRide.Ride) -> Text -> Maybe (Double, Double) -> Maybe Text -> m ()
-queueRunEvent booking rideId event mbStop cancelledBy =
+queueRunEvent booking rideId event mbStop cancelledBy = queueRunEvent' booking rideId event mbStop cancelledBy Nothing
+
+-- | An event of the run's ride that carries text for its employees: NEW_MESSAGE (the driver's chat message, broadcast
+-- to everyone on the run) or SAFETY_ALERT (the reason code, for those on board).
+queueRunMessage :: JobCreator r m => DRB.Booking -> Id DRide.Ride -> Text -> Text -> m ()
+queueRunMessage booking rideId event text = queueRunEvent' booking (Just rideId) event Nothing Nothing (Just text)
+
+queueRunEvent' :: JobCreator r m => DRB.Booking -> Maybe (Id DRide.Ride) -> Text -> Maybe (Double, Double) -> Maybe Text -> Maybe Text -> m ()
+queueRunEvent' booking rideId event mbStop cancelledBy message =
   when (isCorporateRun booking) $
     createJobIn @_ @'CorporateRunEvent (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
       CorporateRunEventJobData
@@ -130,7 +139,8 @@ queueRunEvent booking rideId event mbStop cancelledBy =
           event,
           stopLat = fst <$> mbStop,
           stopLon = snd <$> mbStop,
-          cancelledBy
+          cancelledBy,
+          message
         }
 
 -- | After a failed delivery to the rider app (it was down, or the run is not linked there yet), a corporate-run job

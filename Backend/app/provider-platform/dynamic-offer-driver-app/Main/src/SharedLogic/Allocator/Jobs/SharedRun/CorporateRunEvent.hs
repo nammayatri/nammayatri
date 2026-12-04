@@ -51,7 +51,8 @@ deliverCorporateRunEvent Job {id, jobInfo, createdAt} = withLogTag ("JobId-" <> 
             event = jobData.event,
             stopLat = jobData.stopLat,
             stopLon = jobData.stopLon,
-            cancelledBy = jobData.cancelledBy
+            cancelledBy = jobData.cancelledBy,
+            message = jobData.message
           }
   case res of
     Left err -> CorporateRun.retryOrGiveUp what createdAt err

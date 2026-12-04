@@ -40,8 +40,9 @@ driverArrivalNotfHandler :: DANTypeValidationReq -> Flow APISuccess
 driverArrivalNotfHandler (DANTypeValidationReq bppRideId driverIdValue status) = do
   mbRide <- B.runInReplica $ QRide.findAnchorByBPPRideId (Id bppRideId)
   case mbRide of
-    -- the location tracking service reports every BPP ride it tracks, including corporate-shuttle runs, which have no
-    -- ride on this platform (their passengers are FRFS tickets): nothing to notify
+    -- the location tracking service reports every BPP ride it tracks; one with no ride here (e.g. a corporate-shuttle
+    -- run nobody has been linked to yet): nothing to notify. A linked corporate run has its anchor ride, and its
+    -- employees boarding at the run's pickup are told below (RideRun.onRunDriverArrivedAtPickup)
     Nothing -> do
       logInfo $ "driverArrivalNotification: no ride here for BPP ride " <> bppRideId <> " (" <> show status <> "); nothing to notify"
       pure Kernel.Types.APISuccess.Success
