@@ -68,11 +68,13 @@ types:
     vehicleColor: "Maybe !Text"
     vehicleVariant: "!Text"
     vehicleServiceTierType: "!Text"
+    trackingUrl: "Maybe !Text" # the driver platform's tracking URL for the run's ride: every employee's ride tracks it
+    awaitingActivation: Maybe Bool # the ride waits for the driver to activate it at the run's pickup (UPCOMING until ACTIVATED)
   # Something happened to a corporate-shuttle run on the driver platform; its employees' rides follow it. STOP_* carry the
-  # stop's point; DRIVER_DROPPED: the driver gave the run up and it is searched again (its employees wait for the next driver).
+  # stop's point; ACTIVATED: the driver activated the run at its pickup (trackable from now); DRIVER_DROPPED: the driver gave the run up and it is searched again (its employees wait for the next driver).
   # bppBookingId is the run; bppRideId its driver's ride, absent only for CANCELLED of a run with no driver at the time.
   CorporateRunEvent:
-    - enum: "STARTED, DRIVER_ARRIVED, STOP_ARRIVED, STOP_DEPARTED, COMPLETED, CANCELLED, DRIVER_DROPPED"
+    - enum: "ACTIVATED, STARTED, DRIVER_ARRIVED, STOP_ARRIVED, STOP_DEPARTED, COMPLETED, CANCELLED, DRIVER_DROPPED"
   CorporateRunEventReq:
     bppBookingId: "!Text"
     bppRideId: "Maybe !Text"

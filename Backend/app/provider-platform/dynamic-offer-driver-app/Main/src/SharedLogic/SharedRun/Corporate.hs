@@ -90,7 +90,9 @@ notifyRunAssigned timeDiffFromUtc booking ride driver vehicle = do
                 vehicleModel = vehicle.model,
                 vehicleColor = Just vehicle.color,
                 vehicleVariant = show vehicle.variant,
-                vehicleServiceTierType = show booking.vehicleServiceTier
+                vehicleServiceTierType = show booking.vehicleServiceTier,
+                trackingUrl = Just (showBaseUrl ride.trackingUrl),
+                awaitingActivation = Just (ride.status == DRide.UPCOMING)
               }
       res <- withTryCatch "corporateRunAssigned" $ CallBAPInternal.corporateRunAssigned bap.apiKey bap.url req
       case res of
@@ -104,9 +106,10 @@ notifyRunAssigned timeDiffFromUtc booking ride driver vehicle = do
           address = fromMaybe "" (loc.address.fullAddress <|> loc.address.area <|> loc.address.street)
         }
 
--- | Queues one event of a corporate run's ride for the rider app (the rider app's CorporateRunEvent name: STARTED,
+-- | Queues one event of a corporate run's ride for the rider app (the rider app's CorporateRunEvent name: ACTIVATED, STARTED,
 -- DRIVER_ARRIVED, STOP_ARRIVED, STOP_DEPARTED, COMPLETED, CANCELLED, DRIVER_DROPPED). The allocator delivers it
 -- (SharedLogic.Allocator.Jobs.SharedRun.CorporateRunEvent), retrying a failed call. Other bookings: nothing.
+-- ACTIVATED: the driver activated the run at its pickup (its ride UPCOMING -> NEW, now trackable).
 queueRunEvent :: JobCreator r m => DRB.Booking -> Maybe (Id DRide.Ride) -> Text -> Maybe (Double, Double) -> Maybe Text -> m ()
 queueRunEvent booking rideId event mbStop cancelledBy =
   when (isCorporateRun booking) $

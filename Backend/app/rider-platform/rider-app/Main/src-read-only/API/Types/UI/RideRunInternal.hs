@@ -28,7 +28,8 @@ data ConfirmRunPickupReq = ConfirmRunPickupReq {boardedBookingIds :: [Kernel.Pre
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data CorporateRunAssignedReq = CorporateRunAssignedReq
-  { bppBookingId :: Kernel.Prelude.Text,
+  { awaitingActivation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    bppBookingId :: Kernel.Prelude.Text,
     bppRideId :: Kernel.Prelude.Text,
     driverMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverMobileNumber :: Kernel.Prelude.Text,
@@ -38,6 +39,7 @@ data CorporateRunAssignedReq = CorporateRunAssignedReq
     runPickup :: RideRunPoint,
     serviceDate :: Data.Time.Calendar.Day,
     startTime :: Kernel.Prelude.UTCTime,
+    trackingUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tripId :: Kernel.Prelude.Text,
     vehicleColor :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     vehicleModel :: Kernel.Prelude.Text,
@@ -49,7 +51,8 @@ data CorporateRunAssignedReq = CorporateRunAssignedReq
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data CorporateRunEvent
-  = STARTED
+  = ACTIVATED
+  | STARTED
   | DRIVER_ARRIVED
   | STOP_ARRIVED
   | STOP_DEPARTED

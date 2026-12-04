@@ -216,7 +216,11 @@ data CorporateRunAssignedReq = CorporateRunAssignedReq
     vehicleModel :: Text,
     vehicleColor :: Maybe Text,
     vehicleVariant :: Text,
-    vehicleServiceTierType :: Text
+    vehicleServiceTierType :: Text,
+    -- where the run's driver is tracked (the ride's tracking URL): every employee's ride tracks this one driver
+    trackingUrl :: Maybe Text,
+    -- the ride waits for the driver to activate it at the run's pickup (UPCOMING); the ACTIVATED run event follows
+    awaitingActivation :: Maybe Bool
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
