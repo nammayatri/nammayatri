@@ -160,6 +160,11 @@ RiderConfig:
     kaptureQueue: Text # deprecated
     kaptureConfig: IssueManagement.Common.KaptureConfig
     enableXyneSupportBot: Maybe Bool
+    maxFavouriteBusRoutes: Maybe Int
+    busCardLiveEtaThresholdSecs: Maybe Int
+    busCardScheduleEtaThresholdSecs: Maybe Int
+    busCardSecondPushDelaySecs: Maybe Int
+    favouriteBusCardEnabled: Maybe Bool
     emailOtpConfig: Maybe Email.Types.EmailOTPConfig
     emailMagicLinkConfig: Maybe Email.Types.EmailMagicLinkConfig
     emailBusinessVerificationConfig: Maybe Email.Types.EmailBusinessVerificationConfig

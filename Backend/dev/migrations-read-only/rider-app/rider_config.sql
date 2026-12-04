@@ -1031,3 +1031,31 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN flow_status_cancellation_info_wind
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN parking_config json ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN max_favourite_bus_routes integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_schedule_eta_threshold_secs integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_live_eta_threshold_secs integer ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_second_push_delay_secs integer ;
+
+
+------- SQL updates -------
+
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_card_enabled boolean ;

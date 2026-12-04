@@ -984,6 +984,7 @@ buildPerson req identifierType notificationToken clientBundleVersion clientSdkVe
         payoutVpa = Nothing,
         frequentLocGeohashes = Just [],
         liveActivityToken = Nothing,
+        busEtaPushToStartToken = Nothing,
         dateOfBirth = Nothing,
         profilePicture = Nothing,
         verificationChannel = Nothing,
@@ -1398,6 +1399,8 @@ logout ::
 logout personId = do
   cleanCachedTokens personId
   void $ Person.updateDeviceToken Nothing personId
+  -- The favourite-bus card is started remotely through this token, so it must not outlive the login on a shared phone.
+  void $ Person.updateBusEtaPushToStartToken Nothing personId
   void $ RegistrationToken.deleteByPersonId personId
   DOpenMeter.autoEndRunningRides personId
   pure AP.Success

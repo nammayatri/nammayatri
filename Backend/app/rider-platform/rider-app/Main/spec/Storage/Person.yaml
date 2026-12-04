@@ -134,6 +134,7 @@ Person:
     profilePicture: Maybe Text
     verificationChannel: Maybe Text
     liveActivityToken : Maybe Text
+    busEtaPushToStartToken : Maybe Text
     comments: "Maybe [Text]"
     paymentMode: Maybe PaymentMode
     operatorBadgeToken: Maybe Text
@@ -409,6 +410,11 @@ Person:
     updateLiveActivityToken:
       kvFunction: updateWithKV
       params: [liveActivityToken]
+      where: id
+
+    updateBusEtaPushToStartToken:
+      kvFunction: updateWithKV
+      params: [busEtaPushToStartToken]
       where: id
 
     updateLastUsedVehicleServiceTiers:
