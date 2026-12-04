@@ -43,6 +43,7 @@ module Tools.Auth.DashboardUserAuth
     dashboardRequestorId,
     requestorHasFleetMemberHierarchy,
     requestorIsFleetOwner,
+    requestorIsAdmin,
     checkFleetOwnerVerification,
     resolveRequestorTopic,
     updateDashboardPersonRole,
@@ -72,7 +73,7 @@ import Kernel.Prelude
 import Kernel.Utils.Monitoring.Prometheus.Servant (SanitizedUrl (..))
 import Kernel.Utils.Servant.HeaderAuth (VerificationMethod (..))
 import Servant
-import Tools.Auth.DashboardUser (DashboardAccountVerification, DashboardAuthFlow, DashboardUser, FleetOwnerRegistration (..), applyDashboardAccountVerification, auditDashboardAction, beginFleetOwnerRegistration, checkFleetOwnerVerification, completeFleetOwnerRegistration, dashboardRequestorEmail, dashboardRequestorId, dashboardRequestorIdForDriver, dashboardRequestorName, enforceMerchantCityAccessForUser, requestorCityAccess, requestorFleetFlag, requestorHasCapability, requestorHasFleetMemberHierarchy, requestorIsFleetOwner, resolveRequestorTopic, syncDashboardPersonVerified, updateDashboardPersonRole, updateDashboardPersonVerified, validateDashboardAccountVerification)
+import Tools.Auth.DashboardUser (DashboardAccountVerification, DashboardAuthFlow, DashboardUser, FleetOwnerRegistration (..), applyDashboardAccountVerification, auditDashboardAction, beginFleetOwnerRegistration, checkFleetOwnerVerification, completeFleetOwnerRegistration, dashboardRequestorEmail, dashboardRequestorId, dashboardRequestorIdForDriver, dashboardRequestorName, enforceMerchantCityAccessForUser, requestorCityAccess, requestorFleetFlag, requestorHasCapability, requestorHasFleetMemberHierarchy, requestorIsAdmin, requestorIsFleetOwner, resolveRequestorTopic, syncDashboardPersonVerified, updateDashboardPersonRole, updateDashboardPersonVerified, validateDashboardAccountVerification)
 import qualified Tools.Auth.DashboardUser as DashboardUser
 import "lib-dashboard" Tools.Servant.HeaderAuth
 
