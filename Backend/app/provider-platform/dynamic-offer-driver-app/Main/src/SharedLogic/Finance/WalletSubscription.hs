@@ -168,11 +168,12 @@ debitDriverFeeFromWallet ::
   DDF.DriverFee ->
   m ()
 debitDriverFeeFromWallet transporterConfig kind fee = do
-  (counterpartyType, ownerId) <- resolveWalletOwner (cast fee.driverId)
+  (counterpartyType, ownerId) <- resolveWalletOwner fee.fleetOwnerId (cast fee.driverId)
   let taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
       (feeRef, taxRef, penaltyRef) = referenceTypes taxRegime kind
       (feeAmount, gstAmount, penaltyAmount) = feeDebitAmounts fee
-      ctx = buildDriverChargeCtx counterpartyType ownerId fee.merchantId.getId fee.merchantOperatingCityId.getId fee.currency fee.id.getId (fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck)
+      chargeCtx = buildDriverChargeCtx counterpartyType ownerId fee.merchantId.getId fee.merchantOperatingCityId.getId fee.currency fee.id.getId (fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck)
+      ctx = (chargeCtx :: FinanceCtx) {concernedIndividualId = Just fee.driverId.getId}
   withOwnerLock ownerId $ do
     -- Each component is posted only if it is not already in the ledger (under either kind), so a retry after
     -- a crash between the three transfers posts exactly what is missing and never debits twice.
@@ -223,7 +224,7 @@ debitBehaviourPenaltyFromWallet ::
   Text ->
   m ()
 debitBehaviourPenaltyFromWallet transporterConfig merchantIdText merchantOpCityIdText driverId penaltyMoney penaltyChargeRef = do
-  (counterpartyType, ownerId) <- resolveWalletOwner driverId
+  (counterpartyType, ownerId) <- resolveWalletOwner Nothing driverId
   let ctx = buildDriverChargeCtx counterpartyType ownerId merchantIdText merchantOpCityIdText transporterConfig.currency penaltyChargeRef (fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck)
   withOwnerLock ownerId $ do
     existing <- getEntriesByReference walletReferenceBehaviourPenalty penaltyChargeRef
@@ -275,7 +276,7 @@ creditWalletForPaidDriverFees transporterConfig driver paymentOrderId feesBefore
         content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Wallet_AutopayRecharged [("amount", show (feeAmount fee))] ("Wallet recharged", "Rs." <> show (feeAmount fee) <> " has been added to your wallet by Autopay.")
         sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_NOTIFY content driver driver.deviceToken
   forM_ latePaidWalletFees $ \fee -> do
-    owner <- resolveWalletOwner (cast fee.driverId)
+    owner <- resolveWalletOwner fee.fleetOwnerId (cast fee.driverId)
     void $ creditWallet owner walletReferenceLatePaymentCredit (paymentOrderId <> ":" <> fee.id.getId) fee
   where
     feeAmount fee = fee.platformFee.fee + fee.platformFee.cgst + fee.platformFee.sgst + fee.govtCharges + fromMaybe 0 fee.cancellationPenaltyAmount

@@ -22,7 +22,7 @@
 module SharedLogic.Finance.WalletFloor
   ( WalletFloor (..),
     WalletFloorOfflineFlow,
-    getWalletFloor,
+    getDriverWalletFloor,
     isBelowWalletFloor,
     enforceWalletFloorForOwner,
     enforceWalletFloorForDriver,
@@ -58,6 +58,7 @@ import Kernel.Utils.Common
 import qualified Lib.Finance.Domain.Types.Account as FAccount
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
+import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
 import SharedLogic.Finance.WalletAccount
 import SharedLogic.Finance.WalletAutopay (ensureAutopayRecharge)
 import SharedLogic.Finance.WalletBalanceCache (setDriverWalletBalanceInPool)
@@ -65,10 +66,11 @@ import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverPlan as QDPlan
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Mandate as QMandate
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVehicle
-import Tools.Error (DriverError (WalletBalanceBelowMinimum), WalletBalanceBelowMinimumPayload (..), WalletBlockReason (..))
+import Tools.Error (DriverError (FleetWalletBalanceBelowMinimum, WalletBalanceBelowMinimum), WalletBalanceBelowMinimumPayload (..), WalletBlockReason (..))
 import Tools.Notifications (buildMerchantPNContentWithFallback, sendNotificationToDriver)
 
 data WalletFloor = WalletFloor
@@ -79,22 +81,22 @@ data WalletFloor = WalletFloor
 
 -- | The driver's floor, or Nothing when wallet blocking doesn't apply (minimum not enforced in the
 --   city, exempt tag, tier without a minimum).
-getWalletFloor ::
+getDriverWalletFloor ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   DTC.TransporterConfig ->
   DP.Person ->
   Maybe DV.VehicleVariant ->
   m (Maybe WalletFloor)
-getWalletFloor transporterConfig person mbVariant = do
+getDriverWalletFloor transporterConfig person mbVariant = do
   now <- getCurrentTime
-  minBalanceEnforced <- isMinBalanceEnforced transporterConfig
+  minBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
   if not minBalanceEnforced || isWalletMinBalanceExempt now person.driverTag
     then pure Nothing
     else do
       tiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
       pure $ walletFloorFromTiers minBalanceEnforced now person tiers mbVariant
 
--- | 'getWalletFloor' for a caller that already holds the city's tiers and whether the city enforces
+-- | 'getDriverWalletFloor' for a caller that already holds the city's tiers and whether the city enforces
 --   the minimum ('isMinBalanceEnforced').
 walletFloorFromTiers :: Bool -> UTCTime -> DP.Person -> [DVST.VehicleServiceTier] -> Maybe DV.VehicleVariant -> Maybe WalletFloor
 walletFloorFromTiers minBalanceEnforced now person tiers mbVariant
@@ -130,12 +132,14 @@ enforceWalletFloorForOwner ::
   m ()
 enforceWalletFloorForOwner transporterConfig counterpartyType ownerId =
   when (counterpartyType == FAccount.DRIVER) $ do
-    minBalanceEnforced <- isMinBalanceEnforced transporterConfig
+    minBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
     when minBalanceEnforced $
       enforceWalletFloorForDriver transporterConfig counterpartyType ownerId (Id ownerId)
 
 -- | Offline flip for one driver. Only online drivers are touched; a driver on a ride or with an
---   accepted advance booking keeps it -- the pool guard stops new offers.
+--   accepted advance booking keeps it -- the pool guard stops new offers. A driver whose fleet pays
+--   their subscription is held to the fleet wallet (by the pool, never by an offline flip), not to
+--   their own, so a posting on their own wallet leaves them online.
 enforceWalletFloorForDriver ::
   WalletFloorOfflineFlow m r =>
   DTC.TransporterConfig ->
@@ -147,14 +151,17 @@ enforceWalletFloorForDriver transporterConfig counterpartyType ownerId driverId 
   mbDriverInfo <- QDI.findById (cast driverId)
   whenJust mbDriverInfo $ \driverInfo ->
     when (isOnlineAndFree driverInfo) $ do
-      person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-      mbVehicle <- QVehicle.findById driverId
-      mbFloor <- getWalletFloor transporterConfig person ((.variant) <$> mbVehicle)
-      whenJust mbFloor $ \floor' -> do
-        -- The raw balance, as the pool checks it: a hold (the cash-ride GST reservation, posted before
-        -- the driver is marked on the ride) must not take a driver offline while a ride is assigned.
-        balance <- fromMaybe 0 <$> getWalletBalanceByOwner counterpartyType ownerId
-        setOfflineIfBelowFloor transporterConfig person driverInfo floor' balance
+      fleetPays <- isFleetWalletSubscriptionCity transporterConfig
+      mbFleetAssociation <- if fleetPays then QFDA.findByDriverId driverId True else pure Nothing
+      when (isNothing mbFleetAssociation) $ do
+        person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+        mbVehicle <- QVehicle.findById driverId
+        mbFloor <- getDriverWalletFloor transporterConfig person ((.variant) <$> mbVehicle)
+        whenJust mbFloor $ \floor' -> do
+          -- The raw balance, as the pool checks it: a hold (the cash-ride GST reservation, posted before
+          -- the driver is marked on the ride) must not take a driver offline while a ride is assigned.
+          balance <- fromMaybe 0 <$> getWalletBalanceByOwner counterpartyType ownerId
+          setOfflineIfBelowFloor transporterConfig person driverInfo floor' balance
 
 -- | Only online drivers are taken offline; one on a ride or with an accepted advance booking keeps it.
 isOnlineAndFree :: DI.DriverInformation -> Bool
@@ -187,11 +194,11 @@ afterWalletDebit ::
   DP.Person ->
   m ()
 afterWalletDebit transporterConfig driver = do
-  walletSubscription <- isWalletSubscriptionCity transporterConfig
-  minBalanceEnforced <- isMinBalanceEnforced transporterConfig
+  walletSubscription <- isDriverWalletSubscriptionCity transporterConfig
+  minBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
   when (walletSubscription || minBalanceEnforced) $ do
     -- The offline flip for this debit already ran in the post-posting hook (PostActions).
-    (counterpartyType, ownerId) <- resolveWalletOwner driver.id
+    (counterpartyType, ownerId) <- resolveWalletOwner Nothing driver.id
     balance <- fromMaybe 0 <$> getWalletAvailableBalanceByOwner counterpartyType ownerId
     mbVariant <- fmap (.variant) <$> QVehicle.findById driver.id
     tiers <- CQVST.findAllByMerchantOpCityId driver.merchantOperatingCityId Nothing
@@ -228,6 +235,11 @@ afterWalletDebit transporterConfig driver = do
 --   writer of that cache uses). A blocked driver with a mandate in a wallet-subscription city gets a
 --   recharge scheduled before the error is raised, so a driver who didn't ride yesterday (and so had
 --   no nightly trigger) still gets one.
+--
+--   A driver whose fleet pays their subscription is checked on the fleet wallet instead: it must hold
+--   the city's fleetMinWalletBalanceToGoOnline, where the fleet owner wallet class enforces it. With no
+--   fleet minimum set there is no check, at any fleet balance. Nothing is cached or recharged for it:
+--   the pool reads the fleet balance itself.
 checkWalletGoOnlineEligibility ::
   ( MonadFlow m,
     EsqDBFlow m r,
@@ -239,16 +251,33 @@ checkWalletGoOnlineEligibility ::
   DTC.TransporterConfig ->
   DP.Person ->
   Maybe DV.VehicleVariant ->
+  Maybe (Id DP.Person) -> -- the fleet owner paying this driver's subscription
   m ()
-checkWalletGoOnlineEligibility transporterConfig person mbVariant = do
-  minBalanceEnforced <- isMinBalanceEnforced transporterConfig
-  when minBalanceEnforced $ do
-    (counterpartyType, ownerId) <- resolveWalletOwner person.id
+checkWalletGoOnlineEligibility transporterConfig person mbVariant mbPayingFleetOwnerId = do
+  whenJust mbPayingFleetOwnerId $ \fleetOwnerId -> do
+    fleetMinBalanceEnforced <- isMinBalanceEnforced counterpartyFleetOwner transporterConfig
+    when fleetMinBalanceEnforced $
+      whenJust transporterConfig.driverWalletConfig.fleetMinWalletBalanceToGoOnline $ \fleetMinimum -> do
+        fleetBalance <- fromMaybe 0 <$> getWalletAvailableBalanceByOwner counterpartyFleetOwner fleetOwnerId.getId
+        when (fleetBalance < fleetMinimum) $
+          throwError $
+            FleetWalletBalanceBelowMinimum
+              WalletBalanceBelowMinimumPayload
+                { balance = fleetBalance,
+                  requiredBalance = fleetMinimum,
+                  shortfall = fleetMinimum - fleetBalance,
+                  reason = MIN_BALANCE,
+                  autopayActive = False,
+                  nextAutopayRechargeAt = Nothing
+                }
+  minBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
+  when (minBalanceEnforced && isNothing mbPayingFleetOwnerId) $ do
+    (counterpartyType, ownerId) <- resolveWalletOwner Nothing person.id
     balance <- fromMaybe 0 <$> getWalletAvailableBalanceByOwner counterpartyType ownerId
     fork "refresh pool wallet balance on go-online" $ do
       rawBalance <- fromMaybe 0 <$> getWalletBalanceByOwner counterpartyType ownerId
       setDriverWalletBalanceInPool person.id rawBalance
-    mbFloor <- getWalletFloor transporterConfig person mbVariant
+    mbFloor <- getDriverWalletFloor transporterConfig person mbVariant
     whenJust mbFloor $ \floor' ->
       when (isBelowWalletFloor floor' balance) $ do
         -- Scheduling the recharge is best effort here: if it fails, the driver still gets the 402 that
@@ -268,7 +297,7 @@ checkWalletGoOnlineEligibility transporterConfig person mbVariant = do
             withTryCatch "checkWalletGoOnlineEligibility:mandate" (QMandate.findById mandateId) >>= \case
               Right mandate -> pure mandate
               Left _ -> pure Nothing
-        walletSubscription <- isWalletSubscriptionCity transporterConfig
+        walletSubscription <- isDriverWalletSubscriptionCity transporterConfig
         throwError $
           WalletBalanceBelowMinimum
             WalletBalanceBelowMinimumPayload
