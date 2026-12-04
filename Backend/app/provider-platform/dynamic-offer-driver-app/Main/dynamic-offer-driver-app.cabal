@@ -655,6 +655,7 @@ library
       SharedLogic.Allocator.Jobs.Settlement.SAPRideRevenueDispatch
       SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion
       SharedLogic.Allocator.Jobs.Settlement.SubscriptionTotals
+      SharedLogic.Allocator.Jobs.SharedRun.CorporateRunAssigned
       SharedLogic.Allocator.Jobs.SharedRun.CorporateRunEvent
       SharedLogic.Allocator.Jobs.SharedRun.MaterialiseSharedRuns
       SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival

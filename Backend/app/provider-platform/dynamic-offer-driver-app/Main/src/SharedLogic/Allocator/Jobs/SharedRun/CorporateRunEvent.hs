@@ -13,7 +13,7 @@
 -}
 
 -- | Delivers one corporate-shuttle run event to the rider app (SharedLogic.SharedRun.Corporate.queueRunEvent). A failed
--- call throws, so the scheduler retries it.
+-- call (the rider app down, or the run not linked there yet) is tried again in 30 s, until 3 h after it was queued.
 module SharedLogic.Allocator.Jobs.SharedRun.CorporateRunEvent
   ( deliverCorporateRunEvent,
   )
@@ -26,6 +26,7 @@ import Kernel.Utils.Common
 import Lib.Scheduler
 import SharedLogic.Allocator
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
+import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import Tools.Metrics (CoreMetrics)
 
 deliverCorporateRunEvent ::
@@ -37,18 +38,23 @@ deliverCorporateRunEvent ::
   ) =>
   Job 'CorporateRunEvent ->
   m ExecutionResult
-deliverCorporateRunEvent Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
+deliverCorporateRunEvent Job {id, jobInfo, createdAt} = withLogTag ("JobId-" <> id.getId) $ do
   let jobData = jobInfo.jobData
+      what = "corporate run " <> jobData.bookingId.getId <> " (ride " <> maybe "-" (.getId) jobData.rideId <> "): " <> jobData.event
   bap <- asks (.appBackendBapInternal)
-  void $
-    CallBAPInternal.corporateRunEvent bap.apiKey bap.url $
-      CallBAPInternal.CorporateRunEventReq
-        { bppBookingId = jobData.bookingId.getId,
-          bppRideId = (.getId) <$> jobData.rideId,
-          event = jobData.event,
-          stopLat = jobData.stopLat,
-          stopLon = jobData.stopLon,
-          cancelledBy = jobData.cancelledBy
-        }
-  logInfo $ "corporate run " <> jobData.bookingId.getId <> " (ride " <> maybe "-" (.getId) jobData.rideId <> "): " <> jobData.event <> " sent to the rider app"
-  pure Complete
+  res <-
+    withTryCatch "corporateRunEvent" $
+      CallBAPInternal.corporateRunEvent bap.apiKey bap.url $
+        CallBAPInternal.CorporateRunEventReq
+          { bppBookingId = jobData.bookingId.getId,
+            bppRideId = (.getId) <$> jobData.rideId,
+            event = jobData.event,
+            stopLat = jobData.stopLat,
+            stopLon = jobData.stopLon,
+            cancelledBy = jobData.cancelledBy
+          }
+  case res of
+    Left err -> CorporateRun.retryOrGiveUp what createdAt err
+    Right _ -> do
+      logInfo $ what <> " sent to the rider app"
+      pure Complete

@@ -19,8 +19,10 @@
 module SharedLogic.SharedRun.Corporate
   ( corporateRunBapId,
     isCorporateRun,
-    notifyRunAssigned,
+    sendRunAssigned,
+    queueRunAssigned,
     queueRunEvent,
+    retryOrGiveUp,
   )
 where
 
@@ -40,7 +42,8 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Scheduler.Environment (JobCreator)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
-import SharedLogic.Allocator (AllocatorJobType (..), CorporateRunEventJobData (..))
+import Lib.Scheduler.Types (ExecutionResult (..))
+import SharedLogic.Allocator (AllocatorJobType (..), CorporateRunAssignedJobData (..), CorporateRunEventJobData (..))
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import Tools.Metrics (CoreMetrics)
 
@@ -51,9 +54,18 @@ corporateRunBapId = "shared-run"
 isCorporateRun :: DRB.Booking -> Bool
 isCorporateRun booking = DTC.isSharedRouteTrip booking.tripCategory && booking.bapId == corporateRunBapId
 
--- | Tells the rider app the run has this driver and ride, so it puts the trip's employees on it. Never fails the
--- assignment: a run the rider app could not link is logged, and its employees are not on it until the next assignment.
-notifyRunAssigned ::
+-- | A driver took the run: the allocator tells the rider app (SharedLogic.Allocator.Jobs.SharedRun.CorporateRunAssigned),
+-- retrying until it has linked the run. Never fails the assignment.
+queueRunAssigned :: JobCreator r m => DRB.Booking -> DRide.Ride -> m ()
+queueRunAssigned booking ride =
+  when (isCorporateRun booking) $
+    createJobIn @_ @'CorporateRunAssigned (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
+      CorporateRunAssignedJobData {bookingId = booking.id, rideId = ride.id}
+
+-- | Tells the rider app the run has this driver and ride, so it puts the trip's employees on it (anchor booking and
+-- ride, then the trip's CONFIRMED employees). Throws when the rider app did not link it, for the job to try again; a
+-- repeated call links nobody twice.
+sendRunAssigned ::
   ( MonadFlow m,
     EncFlow m r,
     CoreMetrics m,
@@ -67,7 +79,7 @@ notifyRunAssigned ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-notifyRunAssigned timeDiffFromUtc booking ride driver vehicle = do
+sendRunAssigned timeDiffFromUtc booking ride driver vehicle = do
   bap <- asks (.appBackendBapInternal)
   mobile <- maybe (pure "") decrypt driver.mobileNumber
   case booking.tripId of
@@ -94,10 +106,8 @@ notifyRunAssigned timeDiffFromUtc booking ride driver vehicle = do
                 trackingUrl = Just (showBaseUrl ride.trackingUrl),
                 awaitingActivation = Just (ride.status == DRide.UPCOMING)
               }
-      res <- withTryCatch "corporateRunAssigned" $ CallBAPInternal.corporateRunAssigned bap.apiKey bap.url req
-      case res of
-        Right linked -> logInfo $ "corporate run " <> booking.id.getId <> " (ride " <> ride.id.getId <> "): " <> show (length linked.bookingIds) <> " employees on it"
-        Left err -> logError $ "corporate run " <> booking.id.getId <> " (ride " <> ride.id.getId <> "): the rider app did not link its employees: " <> show err
+      linked <- CallBAPInternal.corporateRunAssigned bap.apiKey bap.url req
+      logInfo $ "corporate run " <> booking.id.getId <> " (ride " <> ride.id.getId <> "): " <> show (length linked.bookingIds) <> " employees on it"
   where
     point loc =
       CallBAPInternal.CorporateRunPoint
@@ -122,3 +132,17 @@ queueRunEvent booking rideId event mbStop cancelledBy =
           stopLon = snd <$> mbStop,
           cancelledBy
         }
+
+-- | After a failed delivery to the rider app (it was down, or the run is not linked there yet), a corporate-run job
+-- goes again in 30 s, until 3 h after it was made; then it is given up and logged. Rescheduled by the job itself, so it
+-- does not depend on the scheduler's retry-on-exception setting, and never comes back at once.
+retryOrGiveUp :: (MonadFlow m) => Text -> UTCTime -> SomeException -> m ExecutionResult
+retryOrGiveUp what jobCreatedAt err = do
+  now <- getCurrentTime
+  if diffUTCTime now jobCreatedAt < 3 * 3600
+    then do
+      logWarning $ what <> ": the rider app did not take it, trying again in 30 s: " <> show err
+      pure $ ReSchedule (addUTCTime 30 now)
+    else do
+      logError $ "CORPORATE_RUN_DELIVERY_GIVEN_UP " <> what <> ": still failing 3 h after it was queued: " <> show err
+      pure $ Terminate (show err)

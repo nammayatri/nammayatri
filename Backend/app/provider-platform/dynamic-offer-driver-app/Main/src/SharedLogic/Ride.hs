@@ -330,9 +330,9 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
   notifyRideRelatedNotificationOnEvent ride now DRN.RIDE_ASSIGNED
   notifyRideRelatedNotificationOnEvent ride now DRN.PICKUP_TIME
 
-  -- a corporate-shuttle run's employees ride on this ride: the rider app links them now that it has a driver
-  when (CorporateRun.isCorporateRun booking) $
-    fork "corporateRunAssigned" $ CorporateRun.notifyRunAssigned transporterConfig.timeDiffFromUtc booking ride driver vehicle
+  -- a corporate-shuttle run's employees ride on this ride: the rider app links them now that it has a driver (a job,
+  -- retried until it is linked)
+  CorporateRun.queueRunAssigned booking ride
 
   return (ride, rideDetails, vehicle)
   where
