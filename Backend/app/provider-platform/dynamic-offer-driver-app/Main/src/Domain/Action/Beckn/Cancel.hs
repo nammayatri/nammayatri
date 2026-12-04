@@ -65,6 +65,7 @@ import qualified SharedLogic.OndcCancellationReason as SOCR
 import SharedLogic.Ride
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
+import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
@@ -248,6 +249,9 @@ cancel req merchant booking mbActiveSearchTry = do
         logTagInfo ("bookingId-" <> getId req.bookingId) ("cancellationCharges: " <> show cancelCharges)
 
         whenJust mbActiveSearchTry $ cancelSearch merchant.id
+        -- A customer who gives up while waiting at a queue gate leaves that gate's demand.
+        fork "specialZoneDemandDecrementOnCustomerCancel" $
+          SpecialZoneDriverDemand.runDemandDecrementForBooking booking.id.getId booking.pickupGateId
         -- Reload ride by primary key to pick up persisted cancellationChargesOnCancel
         updatedRide <- case mbRide of
           Just ride -> QRide.findById ride.id

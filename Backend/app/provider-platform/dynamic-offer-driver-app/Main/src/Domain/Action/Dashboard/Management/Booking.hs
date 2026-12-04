@@ -37,6 +37,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.Validation (runRequestValidation)
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import qualified SharedLogic.SyncRide as SyncRide
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Booking as QBooking
@@ -74,6 +75,11 @@ postBookingCancelAllStuck merchantShortId opCity req = do
   QBooking.cancelBookings allStuckBookingIds now
   for_ (bcReasons <> bcReasonsWithRides) QBCR.upsert
   QDrInfo.updateNotOnRideMultiple stuckDriverIds
+  -- Stuck bookings counted as waiting at a queue gate leave that gate's demand.
+  void . withTryCatch "specialZoneDemandReleaseOnStuckCancel" $ do
+    stuckBookings <- QBooking.findAllByIds allStuckBookingIds
+    forM_ stuckBookings $ \booking ->
+      SpecialZoneDriverDemand.runDemandDecrementForBooking booking.id.getId booking.pickupGateId
   logTagInfo "dashboard -> stuckBookingsCancel: " $ show allStuckBookingIds
   pure $ mkStuckBookingsCancelRes stuckBookingIds stuckRideItems
 
@@ -148,6 +154,7 @@ postBookingSyncMultiple merchantShortId opCity req = do
               unless (bookingNewStatus == booking.status) $ do
                 QBooking.updateStatus bookingId bookingNewStatus
                 whenJust mbCancellationReason QBCR.upsert
+              when (bookingNewStatus == DBooking.CANCELLED) $ releaseQueueGateDemand booking
               let updBooking = booking{DBooking.status = bookingNewStatus}
               void $ SyncRide.rideSync (mbCancellationReason <&> (.source)) (Just ride) updBooking merchant True
             Nothing -> do
@@ -158,9 +165,16 @@ postBookingSyncMultiple merchantShortId opCity req = do
               when (booking.status /= DBooking.CANCELLED) $ do
                 QBooking.updateStatus bookingId DBooking.CANCELLED
                 whenJust mbCancellationReason QBCR.upsert
+              releaseQueueGateDemand booking
               let updBooking = booking{DBooking.status = DBooking.CANCELLED}
               void $ SyncRide.rideSync (mbCancellationReason <&> (.source)) Nothing updBooking merchant True
           pure Common.SuccessItem
     pure $ Common.MultipleBookingSyncRespItem {bookingId = reqItem.bookingId, info}
   logTagInfo "dashboard -> multipleBookingSync: " $ show reqBookingIds
   pure $ Common.MultipleBookingSyncResp {list = respItems}
+  where
+    -- A customer who never got a car leaves the queue gate's demand when sync cancels the
+    -- booking. Only a special-zone OTP booking counted at a queue gate is released.
+    releaseQueueGateDemand booking =
+      void . withTryCatch "specialZoneDemandReleaseOnBookingSync" $
+        SpecialZoneDriverDemand.runDemandDecrementForBooking booking.id.getId booking.pickupGateId
