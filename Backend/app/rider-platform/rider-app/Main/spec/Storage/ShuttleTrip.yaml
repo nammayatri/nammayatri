@@ -56,6 +56,7 @@ ShuttleTrip:
   constraints:
     id: PrimaryKey
     personId: SecondaryKey
+    tripId: SecondaryKey # findAllByTripIdAndServiceDate: a run's riders, read through KV (a row just confirmed may not be in Postgres yet)
 
   queries:
     findAllByMerchantOperatingCityIdAndServiceDateAndSession:
