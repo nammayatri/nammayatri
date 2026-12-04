@@ -524,14 +524,12 @@ assignUser handle merchantShortId opCity personId cjmId enabled validTill notFou
   localTime <- getLocalCurrentTime timeDiffFromUtc
   let endDate = IJ.computeStreakEndDate cjm.startDate cjm.streakRange journey.journeyType
       linkType = fromMaybe DCJM.Assigned cjm.campaignUserLinkType
+      -- OptIn: clamp to exclusive streak end (same as optInUser). Assigned keeps long validTill.
+      cappedValidTill = if linkType == DCJM.OptIn then min validTill endDate else validTill
   when (localTime >= endDate) $
     throwError (InvalidRequest "Cohort journey mapping has expired")
-  -- OptIn only: same bound as optInUser. Assigned keeps long validTill (eval still
-  -- streak-gated; list-ensure tags use min(ucmTill, streakEnd)).
-  when (linkType == DCJM.OptIn && validTill > endDate) $
-    throwError (InvalidRequest "validTill must be on or before the cohort journey end")
   assertControlFeaturesSlotAvailable handle personId cjm
-  ucm <- QUCMExtra.upsertUserCohortMapping personId cjmId enabled validTill
+  ucm <- QUCMExtra.upsertUserCohortMapping personId cjmId enabled cappedValidTill
   handle.clearAssignmentCacheByPersonId personId
   -- Disabled UCM: clear tag. Unassign also clears optedInAt — re-invite starts Pending.
   -- Re-enable with enabled=True: OptIn tag only when period-active; Assigned still syncs via mkHotPathSync.
@@ -585,14 +583,14 @@ optInUser handle merchantShortId opCity personId cjmId mbReqOptInPeriod validTil
   localTime <- getLocalCurrentTime timeDiffFromUtc
   let endDate = IJ.computeStreakEndDate cjm.startDate cjm.streakRange journey.journeyType
       optInPeriod = IJ.resolveCampaignOptInPeriod cjm mbReqOptInPeriod
+      -- Same as driver UI: clamp overshooting invite/request validTill to exclusive end.
+      cappedValidTill = min validTill endDate
   when (localTime >= endDate) $
     throwError (InvalidRequest "Cohort journey mapping has expired")
-  when (validTill > endDate) $
-    throwError (InvalidRequest "validTill must be on or before the cohort journey end")
-  when (validTill <= localTime) $
+  when (cappedValidTill <= localTime) $
     throwError (InvalidRequest "validTill must be in the future")
   assertControlFeaturesSlotAvailable handle personId cjm
-  ucm <- QUCMExtra.markUserCohortMappingOptedIn personId cjmId optInPeriod validTill localTime optedInBy
+  ucm <- QUCMExtra.markUserCohortMappingOptedIn personId cjmId optInPeriod cappedValidTill localTime optedInBy
   handle.clearAssignmentCacheByPersonId personId
   -- Tag: min(campaign end, period end, stored UCM.validTill). Mark keeps max(existing, req).
   let tagValidTill =

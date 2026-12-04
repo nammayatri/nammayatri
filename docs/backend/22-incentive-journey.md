@@ -128,7 +128,7 @@ Bulk audit (provider): BulkUserCohortMappingRun
 | maxWaiveOffCount | default 1 |
 | campaignUserLinkType | Maybe `Assigned` \| `OptIn`; **NULL → Assigned**. This is the opt-in gate for UCM / tags / dashboard |
 | controlFeatures | Maybe JSON — cancel / AutoAssign / pooling (empty → behaviour-only) |
-| streakEndReward* | optional campaign completion bonus |
+| streakEndReward* | optional campaign completion bonus. **Dashboard create/update rejects** any real streak-end reward (`Coins` / `Cash` / `NetOffEarnings` / …) when the journey already has a **`NetOffEarnings` milestone** — daily MG settle and streak reward are mutually exclusive configs (`NoReward` / omit streak is fine) |
 
 **Start-date rules:** any calendar day is allowed. Weekly/monthly period keys are always **anchored** to `startDate` (`Week:YYYY-MM-DD` / `Month:YYYY-MM-DD`). See §10.
 
@@ -154,11 +154,19 @@ Bulk audit (provider): BulkUserCohortMappingRun
 |-------|------|----------------|
 | `ij:bm` Redis SoT + bump **policy**/wire names | `Lib.BehaviorTracker` (`CampaignCounters`, `CampaignQuote` / `Cancel` / `Online` / `CampaignNames`) | **Same process** as driver-app — BT is a **library**, not a microservice |
 | Membership / window gating + fork | `SharedLogic.IncentiveJourney` (`CampaignBehaviorBump`, `bumpCampaignBehaviorMetric*`) | driver-app |
-| Stats row sync / settle from ticks | `kafka-ij-behavior-tick-consumer-exe` (Redis stream locally) | **Separate process** — does **not** re-INCR `ij:bm` |
+| Stats row sync / settle from ticks | `kafka-ij-behavior-tick-consumer-exe` (Redis or Kafka via `IJ_BEHAVIOR_TICK_CONSUMER_USE_KAFKA`; topic `ij-behavior-tick`) | **Separate process** — does **not** re-INCR `ij:bm` |
 
 Domain must call SharedLogic entrypoints that use BT policy (no raw `"rrAccepted"` strings). That satisfies “bumps from the library itself, not in domain separately.” Moving more bump **code** into the BT package does **not** reduce driver-app load: Redis INCR still executes in-process. A new producer/consumer for bumps is **only** needed if the hot path must stop talking to Redis (true offload) — **not** planned; keep in-process gated INCR + existing tick consumer for Postgres only.
 
-**Online minutes (open session):** Campaign `onlineMinutes` are credited when a session closes (driver goes offline). Drivers who stay ONLINE across a period boundary would otherwise settle with `onlineMinutes ≈ 0` and pick the wrong MG slab. The list-API settle fork therefore **banks** any open ONLINE slice into `ij:bm` first (debounced ~60s, advances `lastOnlineAt` so offline never double-counts), then runs closed-period settle (which merges `max(stats, redis)`). List response stays non-blocking; stats/UI catch up via the published `ONLINE_MINUTES` tick.
+**Online minutes (ping-primary):** Campaign `onlineMinutes` are **not** banked on the list settle fork (kill/relaunch must not inflate hours). Mid-period writers:
+
+| Path | What happens |
+|------|----------------|
+| Toggle **OFFLINE** | Credit `[lastOnlineAt, now]` via ClickHouse ping gaps (wall-clock fallback on CH error/empty); split by campaign `timeBounds` into Inside/Outside; INCR `ij:bm` (inside) + `ONLINE_MINUTES` tick → StatsSync |
+| Saarthi **`POST /driver/onlineTime/refresh`** (today) | **One CH** → response totals (sum of credited gaps). **Fork** campaign sync with the same local intervals → `ij:bm` + stats Inside/Outside (no second CH). Saarthi campaign UI from **`GET /incentive/journey/list`** (refetch after; list may lag the fork briefly) |
+| List settle fork | Closed-period settle only — **no** open-session online banking |
+
+**Closed-period settle SoT:** one CH fetch of ping-credited local intervals for the periodKey; each deferred milestone overwrites `onlineMinutes` / `*InsideTimebound` / `*OutsideTimebound` from that stream split by **that milestone’s** `timeBounds` (flat = inside + outside). CH miss/empty → keep banked bag. Watermark / NetOff path unchanged. Mid-period Saarthi UI can lag until offline or refresh — intentional.
 
 | Milestone | Trigger | Eval / payout |
 |-----------|---------|----------------|
@@ -186,7 +194,7 @@ Domain must call SharedLogic entrypoints that use BT policy (no raw `"rrAccepted
 
 **Per CJM** (not journey template): `controlFeatures` JSON (cancel allow, auto-assign, pooling priority). NetOff MG amounts live on milestone / streak **`rewardMetadata`** slabs + optional `rewardValue`, not a separate `cjm.mgAmount` column.
 
-**NetOff milestone:** `rewardType = NetOffEarnings` → always deferred. Mid-period: accumulate earnings into `currentMetrics` (`earningInsideTimebound` / `earningOutsideTimebound`) + behaviour sync. After period closes: settle computes `max(0, (MG − earnings) * slabPercent / 100)` and dispatches Cash. MG amount from `mgAmountSlabs` uses period `onlineMinutes` (including open-session minutes banked on the list settle fork before settle).
+**NetOff milestone:** `rewardType = NetOffEarnings` → always deferred. Mid-period: accumulate earnings into `currentMetrics` (`earningInsideTimebound` / `earningOutsideTimebound`) + behaviour sync. After period closes: settle computes `max(0, (MG − earnings) * slabPercent / 100)` and dispatches Cash. MG amount from `mgAmountSlabs` uses period `onlineMinutes` (**ping SoT overwrite** when CH succeeds — Inside/Outside split by milestone `timeBounds`; otherwise the banked bag from OFFLINE / refresh ticks).
 
 **NetOff earnings base (campaign-level):** ride-end nets from final fare with **toll always kept**. Parking is subtracted unless CJM `streakEndRewardMetadata.includeExtraCharges` is **`true`** (default **`false`**). This flag is **CJM metadata**, not milestone `rewardMetadata` — one setting applies to all NetOff accumulation under that campaign (milestone + streak).
 

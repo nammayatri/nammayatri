@@ -462,8 +462,8 @@ library
       Domain.Action.UI.MerchantServiceConfig
       Domain.Action.UI.Message
       Domain.Action.UI.MeterRide
-      Domain.Action.UI.OnlineTime
       Domain.Action.UI.NudgeRide
+      Domain.Action.UI.OnlineTime
       Domain.Action.UI.OnMessage
       Domain.Action.UI.OperationHub
       Domain.Action.UI.Operator
@@ -1430,8 +1430,8 @@ library
       API.Action.UI.Merchant
       API.Action.UI.MerchantDocument
       API.Action.UI.MeterRide
-      API.Action.UI.OnlineTime
       API.Action.UI.NudgeRide
+      API.Action.UI.OnlineTime
       API.Action.UI.OperationHub
       API.Action.UI.Operator
       API.Action.UI.PaymentCustomer
@@ -1639,8 +1639,8 @@ library
       API.Types.UI.Merchant
       API.Types.UI.MerchantDocument
       API.Types.UI.MeterRide
-      API.Types.UI.OnlineTime
       API.Types.UI.NudgeRide
+      API.Types.UI.OnlineTime
       API.Types.UI.OperationHub
       API.Types.UI.PaymentCustomer
       API.Types.UI.Penalty
