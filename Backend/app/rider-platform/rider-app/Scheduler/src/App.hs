@@ -49,6 +49,7 @@ import Kernel.Utils.Servant.SignatureAuth (addAuthManagersToFlowRt, prepareAuthM
 import Lib.Scheduler
 import Lib.Scheduler.InMemManagement (withInMemManagement)
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as QAllJ
+import "rider-app" SharedLogic.FRFSSeller.Common (sellerAuthManagers)
 import SharedLogic.JobScheduler
 import "rider-app" SharedLogic.Scheduler.Jobs.BookingDepositExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.CallPoliceApi
@@ -212,11 +213,14 @@ runRiderAppScheduler configModifier = do
           try QBecknConfig.findAll
             >>= handleLeft @SomeException exitLoadAllProvidersFailure "Exception thrown: "
         let allFRFSSubIds = map ((.subscriberId) &&& (.uniqueKeyId)) frfsBap
+        sellerManagers <- sellerAuthManagers flowRt appEnv frfsBap
+        -- sellerManagers go first: the union is left-biased and a seller's subscriber id is also its merchant's bapId.
         flowRt' <-
           addAuthManagersToFlowRt
             flowRt
             $ catMaybes
-              [ Just (Nothing, prepareAuthManagers flowRt appEnv allSubscriberIds),
+              [ Just (Nothing, sellerManagers),
+                Just (Nothing, prepareAuthManagers flowRt appEnv allSubscriberIds),
                 Just (Nothing, prepareAuthManagers flowRt appEnv allFRFSSubIds),
                 Just (Just 150000, prepareGridlineHttpManager 150000),
                 Just (Just 10000, prepareJourneyMonitoringHttpManager 10000),
