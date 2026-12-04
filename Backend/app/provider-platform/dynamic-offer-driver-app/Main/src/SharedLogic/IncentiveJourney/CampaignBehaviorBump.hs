@@ -142,6 +142,8 @@ bumpIfCampaignMemberDetailedFromMemberships driverId memberships metric delta lo
 --   * cross-midnight session → all minutes on the end day/period
 -- Inside slices also INCR Redis tb keys; outside slices still emit credits/ticks so
 -- StatsSync can fill onlineMinutesOutsideTimebound (Redis tb stays in-window only).
+-- Callers pass the credited window (ping-shrunk on OFFLINE, or wall-clock fallback).
+-- Closed-period settle overwrites with full-period ping SoT when rewarding.
 bumpOnlineMinutesForClosedSession ::
   ( BeamFlow m r,
     EsqDBFlow m r,
