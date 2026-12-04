@@ -30,6 +30,7 @@ module SharedLogic.BehaviourManagement.RecordOffence
     zeroDomains,
     recordZeros,
     recordOffence,
+    cancelReasonDomain,
   )
 where
 
@@ -71,6 +72,13 @@ offenceCode = \case
   LYT.UNHYGIENIC_VEHICLE_BEHAVIOR -> Just "UNHYG"
   LYT.VEHICLE_UNSAFE_BEHAVIOR -> Just "UNSAFE"
   LYT.DRUNK_DRIVE_BEHAVIOR -> Just "DRUNK"
+  _ -> Nothing
+
+-- | The behaviour a rider's cancel reason code reports, if any: a cancel with it is a complaint
+-- about the driver, recorded with 'recordOffence' like any other. Exact codes only.
+cancelReasonDomain :: Text -> Maybe LYT.LogicDomain
+cancelReasonDomain = \case
+  "DRIVER_DEMANDED_EXTRA" -> Just LYT.ISSUE_BREACH_BEHAVIOR
   _ -> Nothing
 
 -- | Why a ride doesn't count for a behaviour, Nothing if it does: the domain is one of the judge's

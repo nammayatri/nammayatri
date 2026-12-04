@@ -51,6 +51,8 @@ import Kernel.Utils.Servant.SignatureAuth (SignatureAuthResult (..))
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.BehaviourManagement.PickupStall as PickupStall
+import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
+import SharedLogic.BehaviourManagement.RideFacts (mkRideFacts)
 import SharedLogic.Booking
 import SharedLogic.Cancel
 import qualified SharedLogic.CancellationOrchestrator as Orchestrator
@@ -65,6 +67,7 @@ import qualified SharedLogic.OndcCancellationReason as SOCR
 import SharedLogic.Ride
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
+import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
@@ -149,6 +152,10 @@ cancel req merchant booking mbActiveSearchTry = do
     bookingCR <- buildBookingCancellationReason transporterConfig disToPickup currentLocation mbRide
     QBCR.upsert bookingCR
     let resolvedReasonCode = (\(DTCR.CancellationReasonCode code) -> code) <$> bookingCR.reasonCode
+    -- A cancel reason that reports the driver (e.g. DRIVER_DEMANDED_EXTRA) is a complaint: its '1' in that
+    -- behaviour's events window, once per ride. Forked; it changes nothing else in the cancel.
+    whenJust ((,) <$> mbRide <*> (resolvedReasonCode >>= RecordOffence.cancelReasonDomain)) $ \(ride, domain) ->
+      fork "RF record offence" $ RecordOffence.recordOffence domain (mkRideFacts ride booking.vehicleServiceTier)
     cityLabel <- SML.getCityLabel booking.merchantOperatingCityId
     let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
     Metrics.incrementRideCancelledCount merchant.shortId.getShortId cityLabel (show booking.vehicleServiceTier) (show bookingCR.source) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) pickupZone dropZone
