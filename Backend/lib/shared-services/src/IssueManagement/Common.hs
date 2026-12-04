@@ -471,17 +471,17 @@ instance {-# OVERLAPPING #-} ToSQLObject CxAgentDetails where
 
 $(mkHttpInstancesForEnum ''IssueReportType)
 
-checkForLOFeedback :: Maybe [Text] -> Maybe [Text] -> Maybe Text -> Bool
-checkForLOFeedback mbSensitiveWords mbSensitiveWordsForExactMatch mbFeedbackDetails =
+containsSensitiveWords :: Maybe [Text] -> Maybe [Text] -> Maybe Text -> Bool
+containsSensitiveWords mbSensitiveWords mbSensitiveWordsForExactMatch mbText =
   let sensitiveWords = fromMaybe [] mbSensitiveWords
       sensitiveWordsForExactMatch = fromMaybe [] mbSensitiveWordsForExactMatch
-   in maybe False (checkSensitiveWords sensitiveWords sensitiveWordsForExactMatch) mbFeedbackDetails
+   in maybe False (checkSensitiveWords sensitiveWords sensitiveWordsForExactMatch) mbText
 
 checkSensitiveWords :: [Text] -> [Text] -> Text -> Bool
-checkSensitiveWords sensitiveWords sensitiveWordsForExactMatch feedbackDetails =
-  let loweredcaseFeedback = T.toLower feedbackDetails
-      splittedFeedback = filter (not . T.null) $ T.words (replacePunctuation loweredcaseFeedback)
-   in not (T.null feedbackDetails) && (any (\word -> T.toLower word `T.isInfixOf` loweredcaseFeedback) sensitiveWords || any (\word -> T.toLower word `elem` map T.toLower splittedFeedback) sensitiveWordsForExactMatch)
+checkSensitiveWords sensitiveWords sensitiveWordsForExactMatch inputText =
+  let loweredText = T.toLower inputText
+      textWords = filter (not . T.null) $ T.words (replacePunctuation loweredText)
+   in not (T.null inputText) && (any (\word -> T.toLower word `T.isInfixOf` loweredText) sensitiveWords || any (\word -> T.toLower word `elem` map T.toLower textWords) sensitiveWordsForExactMatch)
   where
     replacePunctuation :: T.Text -> T.Text
     replacePunctuation = T.map replaceChar

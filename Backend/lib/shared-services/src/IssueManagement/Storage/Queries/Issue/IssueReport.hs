@@ -101,12 +101,13 @@ findById (Id issueReportId) = findOneWithKV [And [Is BeamIR.id $ Eq issueReportI
 findByShortId :: BeamFlow m r => ShortId IssueReport -> m (Maybe IssueReport)
 findByShortId (ShortId issueReportShortId) = findOneWithKV [And [Is BeamIR.shortId $ Eq $ Just issueReportShortId, Is BeamIR.deleted $ Eq False]]
 
-findAllByPerson :: BeamFlow m r => Id Person -> Maybe [IssueStatus] -> Maybe Int -> Maybe Int -> m [IssueReport]
-findAllByPerson (Id personId) mbStatuses mbLimit mbOffset =
+findAllByPerson :: BeamFlow m r => Id Person -> Maybe [IssueStatus] -> Maybe UTCTime -> Maybe Int -> Maybe Int -> m [IssueReport]
+findAllByPerson (Id personId) mbStatuses mbUpdatedFrom mbLimit mbOffset =
   findAllWithOptionsKV
     [ And $
         [Is BeamIR.personId $ Eq personId, Is BeamIR.deleted $ Eq False]
           <> maybe [] (\statuses -> [Is BeamIR.status $ In statuses]) mbStatuses
+          <> maybe [] (\updatedFrom -> [Is BeamIR.updatedAt $ GreaterThanOrEq (T.utcToLocalTime T.utc updatedFrom)]) mbUpdatedFrom
     ]
     (Desc BeamIR.updatedAt)
     mbLimit
