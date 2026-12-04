@@ -41,6 +41,7 @@ module SharedLogic.FRFSSeller.Common
     subscriberSigningKey,
     sellerAuthManagers,
     sellerKeyConfig,
+    sellerKeyRows,
   )
 where
 
@@ -393,6 +394,11 @@ subscriberSigningKey appKey sellerConfig = case sellerConfig.signingPrivateKey o
         logError $ "integrated_bpp_config " <> sellerConfig.id.getId <> ": signingPrivateKey is not a readable base64 32-byte Ed25519 seed, its seller signs with the app key"
         pure appKey
 
+-- | The rows a signing key can sit on, read from the DB and not the config cache: startup
+-- and site verification must see the same rows, including a key set just before a restart.
+sellerKeyRows :: (EsqDBFlow m r, CacheFlow m r, MonadFlow m) => m [DIBC.IntegratedBPPConfig]
+sellerKeyRows = QIBC.findAllByPlatformAndVehicleCategory (show FRFSEnums.FRFS) BecknSpec.METRO DIBC.MULTIMODAL
+
 -- | The config row a seller merchant's signing key is read from: its first row carrying
 -- one. Startup and site verification both choose through this, so they sign with the same
 -- key. A merchant is expected to hold one key; rows with different keys are not supported.
@@ -405,7 +411,7 @@ sellerKeyConfig merchantId = find (\sellerConfig -> sellerConfig.merchantId == m
 sellerAuthManagers :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r, MonadCatch m) => R.FlowRuntime -> AppEnv -> [DBC.BecknConfig] -> m (HM.HashMap Text Http.ManagerSettings)
 sellerAuthManagers flowRt appEnv becknConfigs = do
   sellerConfigs <-
-    try @_ @SomeException (QIBC.findAllByPlatformAndVehicleCategory (show FRFSEnums.FRFS) BecknSpec.METRO DIBC.MULTIMODAL) >>= \case
+    try @_ @SomeException sellerKeyRows >>= \case
       Right configs -> pure configs
       Left err -> do
         logError $ "Could not load seller configs, every seller signs with the app key: " <> show err

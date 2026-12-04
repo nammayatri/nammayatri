@@ -69,7 +69,7 @@ onSubscribe operator req = do
 siteVerification :: Text -> Flow C8.ByteString
 siteVerification operator = do
   becknConfig <- sellerBecknConfig operator
-  sellerConfigs <- SIBC.findAllIntegratedBPPConfigAcrossCities BecknSpec.METRO DIBC.MULTIMODAL
+  sellerConfigs <- Common.sellerKeyRows
   appKey <- asks (.signingKey)
   signingKey <- maybe (pure appKey) (Common.subscriberSigningKey appKey) $ becknConfig.merchantId >>= (`Common.sellerKeyConfig` sellerConfigs)
   case Onboarding.signRequestId signingKey becknConfig.subscriberId of
