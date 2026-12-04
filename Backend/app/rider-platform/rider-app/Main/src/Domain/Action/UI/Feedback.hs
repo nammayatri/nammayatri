@@ -193,12 +193,11 @@ feedback request personId = do
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
   unencryptedMobileNumber <- mapM decrypt person.mobileNumber
   -- A 5 star rating auto-favourites the driver when the city has it enabled, so the
-  -- rider does not have to tap the heart explicitly. An explicit flag from the rider
-  -- always wins, including an explicit False, so opting out is still respected.
+  -- rider does not have to tap the heart explicitly. The apps always send
+  -- shouldFavDriver (False when the heart was never touched), so an explicit False
+  -- cannot be told apart from "no choice" and must not block the auto-favourite.
   let autoFavDriver = riderConfig.autoFavouriteDriverOnFiveStarRating && ratingValue == maxRatingValue
-      shouldFavDriver = case request.shouldFavDriver of
-        Just riderChoice -> Just riderChoice
-        Nothing -> if autoFavDriver then Just True else Nothing
+      shouldFavDriver = if autoFavDriver then Just True else request.shouldFavDriver
   let isLOFeedback = ratingValue <= riderConfig.feedbackAlertRatingThreshold && IC.checkForLOFeedback riderConfig.sensitiveWords riderConfig.sensitiveWordsForExactMatch feedbackDetails
   when isLOFeedback $
     fork "Creating ticket and notifying on slack" $ do
