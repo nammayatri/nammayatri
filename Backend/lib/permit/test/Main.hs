@@ -93,7 +93,7 @@ guwahatiRules =
   zipWith
     (\priority build -> build priority)
     [10, 20 ..]
-    [ rule "LEAD_TIME" [SUBMIT] (compares "<" "trip.daysAhead" (int 7)) BLOCK Nothing (Just "§3.1"),
+    [ rule "LEAD_TIME" [SUBMIT] (compares "<" "trip.daysAhead" (int 5)) BLOCK Nothing (Just "§3.1"),
       rule "TOO_FAR_AHEAD" [SUBMIT] (compares ">" "trip.monthsAhead" (int 6)) BLOCK Nothing (Just "§3.1"),
       rule "EARLY_DEPARTURE" both (compares "<" "trip.departureMinutes" (int 420)) BLOCK Nothing (Just "§2"),
       rule "LATE_RETURN" both (compares ">" "trip.returnMinutes" (int 1080)) BLOCK Nothing (Just "§2"),
@@ -102,20 +102,11 @@ guwahatiRules =
       rule "TOO_MANY_PASSENGERS" [SUBMIT] (compares ">" "group.passengers" (int 80)) BLOCK Nothing (Just "§2"),
       rule "EXCLUDED_VEHICLE" both (operation "in" [var "vehicle.category", A.toJSON ["GOODS", "TRUCK", "TRACTOR", "TRAILER" :: Text]]) BLOCK Nothing (Just "§1"),
       rule "OVER_CAPACITY" both (operation ">" [var "group.peopleOnBoard", var "vehicle.seatingCapacity"]) BLOCK Nothing (Just "§2"),
-      rule "UNPAID_CHALLAN" both (compares ">" "challans.unpaid" (int 0)) BLOCK Nothing (Just "§3.2"),
-      rule "CHALLAN_COUNT" both (compares ">=" "challans.onRecord" (int 3)) BLOCK Nothing (Just "§3.2"),
       licenceRule "CAR" ["LMV", "LMV-NT", "LMV-TR", "TRANS"],
       licenceRule "SUV_VAN" ["LMV", "LMV-NT", "LMV-TR", "TRANS"],
       licenceRule "TRAVELLER" ["LMV-TR", "TRANS", "MPV", "PSV BUS"],
       licenceRule "BUS" ["TRANS", "HPMV", "HMV", "PSV BUS"],
       rule "LICENCE_NOT_COVERED" both (allOf [flagged "driver.licenceClassKnown" False, flagged "driver.licenceClassCovers" False]) BLOCK Nothing (Just "§3.3"),
-      rule "LICENCE_SUSPENDED" both (flagged "driver.suspended" True) BLOCK Nothing (Just "§3.3"),
-      rule "DRIVER_CONVICTION" both (flagged "driver.recentConviction" True) BLOCK Nothing (Just "§3.3"),
-      rule "DRIVER_UNFIT" both (flagged "driver.medicallyFit" False) BLOCK Nothing (Just "§3.3"),
-      rule "ROUTE_UNFAMILIAR" both (flagged "driver.knowsRoute" False) BLOCK Nothing (Just "§3.3"),
-      rule "NEEDS_FITNESS" both (flagged "vehicle.fitnessRequired" True) REQUIRE_DOCUMENT (Just "FITNESS") (Just "§3.2"),
-      rule "NEEDS_VEHICLE_PERMIT" both (flagged "vehicle.permitRequired" True) REQUIRE_DOCUMENT (Just "VEHICLE_PERMIT") (Just "§3.2"),
-      rule "NEEDS_SPEED_LIMITER" both (flagged "vehicle.speedLimiterRequired" True) REQUIRE_DOCUMENT (Just "SPEED_LIMITER") (Just "§3.2"),
       rule "LONG_DRIVE" [SUBMIT] (compares ">" "trip.driveMinutes" (int 90)) BLOCK Nothing (Just "§2"),
       rule "DEPARTURE_PASSED" [REVIEW] (compares "<=" "trip.minutesToDeparture" (int 0)) BLOCK Nothing (Just "§2"),
       rule "NOT_APPROVED" [SCAN] (compares "!=" "application.status" (A.String "APPROVED")) BLOCK Nothing Nothing,
@@ -219,6 +210,7 @@ trip =
       leaderLastName = Just "Das",
       leaderAge = Just 35,
       leaderGender = Just FEMALE,
+      leaderMobileNumber = Just "9000000005",
       travelDate = winterDay,
       endDate = Just winterDay,
       departureTime = "08:00",
@@ -237,12 +229,8 @@ trip =
             seatingCapacity = 7,
             ownerFirstName = "Owner",
             ownerLastName = Just "Bora",
-            ownerMobileNumber = "9000000001",
-            fitnessRequired = False,
-            permitRequired = False,
-            speedLimiterRequired = False
+            ownerMobileNumber = "9000000001"
           },
-      challans = PicnicChallans {onRecord = 0, unpaid = 0, unpaidAmount = Nothing},
       driver = goodDriver,
       handyman = Nothing,
       adults = 3,
@@ -269,11 +257,7 @@ driverNamed given family =
       mobileNumber = "9000000002",
       licenceNo = "AS0120200001234",
       licenceClass = "LMV",
-      licenceClassCovers = True,
-      suspended = False,
-      recentConviction = False,
-      medicallyFit = True,
-      knowsRoute = True
+      licenceClassCovers = True
     }
 
 fact :: PermitDocumentType -> Maybe Day -> DocumentFact
@@ -333,7 +317,7 @@ classesByCategory settings = let limits = picnicLimits settings longBefore Nothi
 checkNew :: PermitSettings -> UTCTime -> PicnicDetails -> [DocumentFact] -> [RuleFinding]
 checkNew settings now = checkSubmission settings now now
 
--- | A history with one event an hour, starting at noon on the day before the seven days' notice begins.
+-- | A history with one event an hour, starting at noon on the day before the five days' notice begins.
 historyOf :: [Text] -> [PermitApplicationEvent]
 historyOf actions =
   [ PermitApplicationEvent
@@ -377,20 +361,20 @@ main = hspec $ do
     it "follows the district's hours" $
       submissionCodesWith (withConditions "LATE_RETURN" (compares ">" "trip.returnMinutes" (int 1020)) guwahati) trip {returnTime = "17:01"} `shouldBe` ["LATE_RETURN"]
 
-  describe "seven days' notice (SOP 3.1), counted in dates" $ do
+  describe "five days' notice (SOP 3.1), counted in dates" $ do
     let early = trip {departureTime = "07:00"}
         submittedAt day hour minute = codes (checkNew guwahati (ist day hour minute) early (allDocuments early))
-    it "allows a 07:00 departure exactly seven days ahead, late in the day" $
-      submittedAt (fromGregorian 2026 11 27) 23 59 `shouldBe` []
-    it "refuses six days ahead" $
-      submittedAt (fromGregorian 2026 11 28) 9 0 `shouldBe` ["LEAD_TIME"]
+    it "allows a 07:00 departure exactly five days ahead, late in the day" $
+      submittedAt (fromGregorian 2026 11 29) 23 59 `shouldBe` []
+    it "refuses four days ahead" $
+      submittedAt (fromGregorian 2026 11 30) 9 0 `shouldBe` ["LEAD_TIME"]
     it "counts today in IST" $
-      submittedAt (fromGregorian 2026 11 28) 0 1 `shouldBe` ["LEAD_TIME"]
+      submittedAt (fromGregorian 2026 11 30) 0 1 `shouldBe` ["LEAD_TIME"]
     it "follows the district's notice" $
       codes (checkNew (withConditions "LEAD_TIME" (compares "<" "trip.daysAhead" (int 3)) guwahati) (ist (fromGregorian 2026 12 1) 12 0) trip (allDocuments trip)) `shouldBe` []
     it "reports the rule with its outcome, clause and conditions, and no message" $
-      case checkNew guwahati (ist (fromGregorian 2026 11 28) 9 0) early (allDocuments early) of
-        [found] -> (found.code, found.outcome, found.clause, found.conditions, found.message) `shouldBe` ("LEAD_TIME", BLOCK, Just "§3.1", Just (compares "<" "trip.daysAhead" (int 7)), Nothing)
+      case checkNew guwahati (ist (fromGregorian 2026 11 30) 9 0) early (allDocuments early) of
+        [found] -> (found.code, found.outcome, found.clause, found.conditions, found.message) `shouldBe` ("LEAD_TIME", BLOCK, Just "§3.1", Just (compares "<" "trip.daysAhead" (int 5)), Nothing)
         other -> expectationFailure (show other)
 
   describe "driving time (SOP 2 and 3.7)" $ do
@@ -462,23 +446,9 @@ main = hspec $ do
     it "follows the district's list" $
       submissionCodesWith (withConditions "EXCLUDED_VEHICLE" (operation "in" [var "vehicle.category", A.toJSON ["SUV_VAN" :: Text]]) guwahati) trip `shouldBe` ["EXCLUDED_VEHICLE"]
 
-  describe "challans (SOP 3.2, both conditions apply)" $ do
-    it "refuses a single unpaid challan" $
-      submissionCodes trip {challans = PicnicChallans 1 1 (Just 500)} `shouldBe` ["UNPAID_CHALLAN"]
-    it "allows two paid challans on record" $
-      submissionCodes trip {challans = PicnicChallans 2 0 (Just 0)} `shouldBe` []
-    it "refuses three on record even when all are paid" $
-      submissionCodes trip {challans = PicnicChallans 3 0 (Just 0)} `shouldBe` ["CHALLAN_COUNT"]
-    it "allows an unpaid challan where the district has switched that rule off" $
-      submissionCodesWith (switchedOff "UNPAID_CHALLAN" guwahati) trip {challans = PicnicChallans 1 1 (Just 500)} `shouldBe` []
-
   describe "driver (SOP 3.3)" $ do
     let cases =
-          [ ("LICENCE_NOT_COVERED", goodDriver {licenceClass = "Transport (HMV)", licenceClassCovers = False}),
-            ("LICENCE_SUSPENDED", goodDriver {suspended = True}),
-            ("DRIVER_CONVICTION", goodDriver {recentConviction = True}),
-            ("DRIVER_UNFIT", goodDriver {medicallyFit = False}),
-            ("ROUTE_UNFAMILIAR", goodDriver {knowsRoute = False})
+          [ ("LICENCE_NOT_COVERED", goodDriver {licenceClass = "Transport (HMV)", licenceClassCovers = False})
           ]
     forM_ cases $ \(expected, changed) ->
       it ("reports " <> T.unpack expected) $
@@ -535,11 +505,11 @@ main = hspec $ do
     it "is allowed until an official opens it" $ do
       reopenRefusal guwahati longBefore trip False `shouldBe` Nothing
       reopenRefusal guwahati longBefore trip True `shouldBe` Just opened
-    it "is allowed while the trip is still seven days away, late in the day" $
-      reopenRefusal guwahati (ist (fromGregorian 2026 11 27) 23 59) trip False `shouldBe` Nothing
-    it "is refused once the trip is less than seven days away, opened or not" $ do
-      reopenRefusal guwahati (ist (fromGregorian 2026 11 28) 0 1) trip False `shouldBe` Just tooClose
-      reopenRefusal guwahati (ist (fromGregorian 2026 11 28) 9 0) trip True `shouldBe` Just tooClose
+    it "is allowed while the trip is still five days away, late in the day" $
+      reopenRefusal guwahati (ist (fromGregorian 2026 11 29) 23 59) trip False `shouldBe` Nothing
+    it "is refused once the trip is less than five days away, opened or not" $ do
+      reopenRefusal guwahati (ist (fromGregorian 2026 11 30) 0 1) trip False `shouldBe` Just tooClose
+      reopenRefusal guwahati (ist (fromGregorian 2026 11 30) 9 0) trip True `shouldBe` Just tooClose
     it "follows the district's notice" $
       reopenRefusal (withConditions "LEAD_TIME" (compares "<" "trip.daysAhead" (int 3)) guwahati) (ist (fromGregorian 2026 12 1) 12 0) trip False `shouldBe` Nothing
 
@@ -591,7 +561,7 @@ main = hspec $ do
       codes (checkSubmission guwahati (historyTime 1) (ist (fromGregorian 2026 11 30) 12 0) distant []) `shouldNotContain` ["TOO_FAR_AHEAD"]
       codes (checkSubmission guwahati (historyTime 1) (ist (fromGregorian 2026 11 30) 12 0) distant {travelDate = fromGregorian 2027 5 31, endDate = Just (fromGregorian 2027 5 31)} []) `shouldContain` ["TOO_FAR_AHEAD"]
     it "still applies every other rule" $
-      codes (checkSubmission guwahati (historyTime 1) threeDaysAhead trip {challans = trip.challans {onRecord = 3}} []) `shouldContain` ["CHALLAN_COUNT"]
+      codes (checkSubmission guwahati (historyTime 1) threeDaysAhead (withVehicle (\v -> v {seatingCapacity = 1})) []) `shouldContain` ["OVER_CAPACITY"]
     it "still needs the documents" $
       codes (checkSubmission guwahati (historyTime 1) threeDaysAhead trip []) `shouldContain` ["DOCUMENT_MISSING"]
     it "still measures time to departure from now" $
@@ -648,17 +618,14 @@ main = hspec $ do
         `shouldBe` replicate 6 Nothing
 
   describe "documents (SOP 3.2)" $ do
-    let everything = withVehicle (\v -> v {fitnessRequired = True, permitRequired = True, speedLimiterRequired = True})
+    let everything = trip
         others kind = filter (\f -> f.documentType /= kind) (allDocuments everything)
         check facts = codes (checkNew guwahati longBefore everything facts)
         required = requiredDocuments guwahati longBefore everything
-    it "asks for every certificate that applies, in display order" $
-      required `shouldBe` [RC, INSURANCE, PUC, ROAD_TAX, DRIVING_LICENCE, CHALLAN_STATUS, APPLICANT_AADHAAR, DRIVER_AADHAAR, FITNESS, VEHICLE_PERMIT, SPEED_LIMITER]
-    it "asks for a certificate only when a rule says it applies" $
-      requiredDocuments guwahati longBefore trip `shouldBe` [RC, INSURANCE, PUC, ROAD_TAX, DRIVING_LICENCE, CHALLAN_STATUS, APPLICANT_AADHAAR, DRIVER_AADHAAR]
+    it "asks for the district's mandatory documents, in display order, and not fitness, vehicle permit or speed limiter" $
+      required `shouldBe` [RC, INSURANCE, PUC, ROAD_TAX, DRIVING_LICENCE, CHALLAN_STATUS, APPLICANT_AADHAAR, DRIVER_AADHAAR]
     it "follows the district's document settings" $ do
       let onlyRcAndFitness = withDocuments (map (\d -> d {DDC.isMandatory = d.documentType `elem` [RC, FITNESS]})) guwahati
-      requiredDocuments onlyRcAndFitness longBefore everything `shouldBe` [RC, FITNESS, VEHICLE_PERMIT, SPEED_LIMITER]
       requiredDocuments onlyRcAndFitness longBefore trip `shouldBe` [RC, FITNESS]
     forM_ required $ \kind ->
       it ("needs a photo of " <> show kind) $
@@ -681,10 +648,10 @@ main = hspec $ do
     let evening = ist (fromGregorian 2026 11 27) 20 30
         limits = picnicLimits guwahati evening (Just winterDay)
         firstDateFrom hour minute = let found = picnicLimits guwahati (ist (fromGregorian 2026 11 27) hour minute) Nothing in found.earliestTravelDate
-    it "gives the date seven days after today in IST, at any time of day" $
-      map (uncurry firstDateFrom) [(0, 5), (9, 0), (20, 30), (23, 59)] `shouldBe` replicate 4 (fromGregorian 2026 12 4)
+    it "gives the date five days after today in IST, at any time of day" $
+      map (uncurry firstDateFrom) [(0, 5), (9, 0), (20, 30), (23, 59)] `shouldBe` replicate 4 (fromGregorian 2026 12 2)
     it "gives the earliest departure on that date" $
-      limits.earliestDepartureAt `shouldBe` ist (fromGregorian 2026 12 4) 7 0
+      limits.earliestDepartureAt `shouldBe` ist (fromGregorian 2026 12 2) 7 0
     it "gives the last date six calendar months after today in IST" $ do
       limits.maxAdvanceMonths `shouldBe` 6
       limits.latestTravelDate `shouldBe` fromGregorian 2027 5 27
@@ -695,20 +662,19 @@ main = hspec $ do
       let undated = picnicLimits guwahati longBefore Nothing
       undated.latestReturnTime `shouldBe` Nothing
     it "reads every value from the district's rules and settings" $ do
-      (limits.leadTimeDays, limits.earliestDepartureTime, limits.returnByTime) `shouldBe` (7, "07:00", "18:00")
+      (limits.leadTimeDays, limits.earliestDepartureTime, limits.returnByTime) `shouldBe` (5, "07:00", "18:00")
       (limits.standardDriveMinutes, limits.maxDriveMinutes) `shouldBe` (60, 90)
-      (limits.maxPassengers, limits.crewTakesSeats, limits.blockingChallanCount, limits.requireZeroUnpaidChallans) `shouldBe` (80, True, 3, True)
+      (limits.maxPassengers, limits.crewTakesSeats) `shouldBe` (80, True)
       limits.excludedVehicleCategories `shouldBe` [GOODS, TRUCK, TRACTOR, TRAILER]
       limits.emergencyContacts `shouldBe` [EmergencyContactInfo "Police" "112", EmergencyContactInfo "Ambulance" "108"]
     it "follows changed rules" $ do
       let changed =
             withConditions "LEAD_TIME" (compares "<=" "trip.daysAhead" (int 2)) $
               withConditions "TOO_FAR_AHEAD" (compares ">" "trip.monthsAhead" (int 1)) $
-                switchedOff "DC_ROUTE" $
-                  switchedOff "UNPAID_CHALLAN" guwahati
+                switchedOff "DC_ROUTE" guwahati
           other = picnicLimits changed evening Nothing
       (other.leadTimeDays, other.maxAdvanceMonths, other.latestTravelDate) `shouldBe` (3, 1, fromGregorian 2026 12 27)
-      (other.standardDriveMinutes, other.requireZeroUnpaidChallans) `shouldBe` (90, False)
+      other.standardDriveMinutes `shouldBe` 90
     it "reads the longest drive from a rule that only warns, where the district has no refusal" $
       (picnicLimits (changeRule "LONG_DRIVE" (\r -> r {DR.outcome = WARN}) guwahati) evening Nothing).maxDriveMinutes `shouldBe` 90
     it "sends the licence classes as an object keyed by vehicle type, and reads them back" $ do
@@ -748,11 +714,24 @@ main = hspec $ do
     it "needs the group leader's gender" $ do
       map (\choice -> formMessages trip {leaderGender = Just choice}) [MALE, FEMALE, OTHER] `shouldBe` replicate 3 []
       formMessages trip {leaderGender = Nothing} `shouldBe` ["Group leader: Choose the gender."]
+    it "needs the group leader's mobile number" $ do
+      formMessages trip {leaderMobileNumber = Nothing} `shouldBe` ["Group leader mobile is required."]
+      formMessages trip {leaderMobileNumber = Just "5123456789"} `shouldBe` ["Group leader mobile: Enter a 10-digit mobile number starting with 6, 7, 8 or 9."]
+    it "saves a blank leader mobile number as none, and trims spaces" $
+      map (\given -> (normaliseDetails trip {leaderMobileNumber = given}).leaderMobileNumber) [Just "  ", Just " 9876543210 "] `shouldBe` [Nothing, Just "9876543210"]
+    it "does not take the group leader's number as the emergency contact" $
+      formMessages trip {emergencyContact = Just PicnicEmergencyContact {name = "Mitali Das", mobileNumber = "9000000005"}}
+        `shouldBe` ["Emergency contact: Choose someone who is not travelling. The group leader's number cannot be used."]
+    it "reads a form saved before the leader's mobile number was asked" $ do
+      let stored = case A.toJSON trip of
+            A.Object fields -> A.Object (KM.delete "leaderMobileNumber" fields)
+            other -> other
+      fmap (.leaderMobileNumber) (A.fromJSON stored :: A.Result PicnicDetails) `shouldBe` A.Success Nothing
     it "compares registration numbers without spaces, punctuation or case" $
       normaliseIdentifier " as-01 ab 1234 " `shouldBe` "AS01AB1234"
 
   describe "approval" $ do
-    it "does not apply the seven days' notice again" $
+    it "does not apply the five days' notice again" $
       codes (checkApproval guwahati (ist (fromGregorian 2026 12 3) 12 0) trip (allDocuments trip)) `shouldBe` []
     it "is refused once departure has passed" $
       codes (checkApproval guwahati (ist winterDay 8 0) trip (allDocuments trip)) `shouldBe` ["DEPARTURE_PASSED"]
@@ -852,7 +831,6 @@ main = hspec $ do
         ageMessage label = label <> ": Enter the age in whole years, from 0 to 120."
         genderMessage label = label <> ": Choose the gender."
         mobileMessage label = label <> ": Enter a 10-digit mobile number starting with 6, 7, 8 or 9."
-        withChallans onRecord unpaid amount = trip {challans = PicnicChallans onRecord unpaid (Just amount)}
     it "accepts state and BH series registration numbers" $
       map (formMessages . withRegistration) ["AS01BC1234", "AS1A1234", "22BH1234AB", "AS 01 BC 1234", "as-01-bc-1234", "AS12345"] `shouldBe` replicate 6 []
     it "saves a registration number with spaces as the normalised value" $
@@ -959,19 +937,6 @@ main = hspec $ do
     it "needs a seating capacity from 1 to 50" $ do
       map (\seats -> formMessages (withVehicle (\v -> v {seatingCapacity = seats}))) [0, 51, 100] `shouldBe` replicate 3 ["Enter the registered seating capacity, from 1 to 50."]
       map (\seats -> formMessages (withVehicle (\v -> v {seatingCapacity = seats}))) [1, 50] `shouldBe` [[], []]
-    it "needs challan counts from 0 to 999, with unpaid no more than on record" $ do
-      formMessages (withChallans 999 0 0) `shouldBe` []
-      formMessages (withChallans 1000 0 0) `shouldBe` ["Challans on record: Enter a number from 0 to 999."]
-      formMessages (withChallans (-1) 0 0) `shouldBe` ["Challans on record: Enter a number from 0 to 999."]
-      formMessages (withChallans 2 3 500) `shouldBe` ["Unpaid challans cannot be more than challans on record."]
-    it "needs an unpaid amount in whole rupees that agrees with the unpaid challans" $ do
-      formMessages (withChallans 1 1 1000000) `shouldBe` []
-      formMessages (withChallans 1 1 1000001) `shouldBe` ["Enter the amount in whole rupees, with no commas."]
-      formMessages (withChallans 0 0 (-5)) `shouldBe` ["Enter the amount in whole rupees, with no commas."]
-      formMessages (withChallans 0 0 500) `shouldBe` ["The unpaid amount must be 0 when there are no unpaid challans."]
-      formMessages (withChallans 1 1 0) `shouldBe` ["Enter the total amount of the unpaid challans, or leave it empty."]
-    it "lets the unpaid amount be left out" $
-      map (\(onRecord, unpaid) -> formMessages trip {challans = PicnicChallans onRecord unpaid Nothing}) [(0, 0), (1, 1)] `shouldBe` [[], []]
     it "accepts a travel date up to six calendar months after today in IST" $ do
       formMessages trip {travelDate = fromGregorian 2027 5 14, endDate = Just (fromGregorian 2027 5 14)} `shouldBe` []
       formMessagesAt (ist (fromGregorian 2026 11 14) 0 30) trip {travelDate = fromGregorian 2027 5 14, endDate = Just (fromGregorian 2027 5 14)} `shouldBe` []

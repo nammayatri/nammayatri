@@ -47,18 +47,7 @@ data PicnicVehicle = PicnicVehicle
     seatingCapacity :: Int,
     ownerFirstName :: Text,
     ownerLastName :: Maybe Text,
-    ownerMobileNumber :: Text,
-    fitnessRequired :: Bool,
-    permitRequired :: Bool,
-    speedLimiterRequired :: Bool
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
-
-data PicnicChallans = PicnicChallans
-  { onRecord :: Int,
-    unpaid :: Int,
-    -- | Optional: rupees owed on the unpaid challans.
-    unpaidAmount :: Maybe Int
+    ownerMobileNumber :: Text
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -70,11 +59,7 @@ data PicnicDriver = PicnicDriver
     mobileNumber :: Text,
     licenceNo :: Text,
     licenceClass :: Text,
-    licenceClassCovers :: Bool,
-    suspended :: Bool,
-    recentConviction :: Bool,
-    medicallyFit :: Bool,
-    knowsRoute :: Bool
+    licenceClassCovers :: Bool
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -98,6 +83,8 @@ data PicnicDetails = PicnicDetails
     leaderLastName :: Maybe Text,
     leaderAge :: Maybe Int,
     leaderGender :: Maybe PicnicGender,
+    -- | Required when the form is checked; optional here so that forms saved before it was asked still load.
+    leaderMobileNumber :: Maybe Text,
     travelDate :: Day,
     -- | The last day of the trip: the travel date itself for a one-day trip.
     endDate :: Maybe Day,
@@ -110,7 +97,6 @@ data PicnicDetails = PicnicDetails
     routeBack :: Maybe Text,
     driveMinutes :: Int,
     vehicle :: PicnicVehicle,
-    challans :: PicnicChallans,
     driver :: PicnicDriver,
     handyman :: Maybe PicnicPerson,
     adults :: Int,
@@ -143,8 +129,6 @@ data PicnicLimits = PicnicLimits
     latestReturnTime :: Maybe Text,
     standardDriveMinutes :: Int,
     maxDriveMinutes :: Int,
-    -- | This many challans on record, or more, blocks approval.
-    blockingChallanCount :: Int,
     excludedVehicleCategories :: [PicnicVehicleCategory],
     -- | Whether the driver and any handyman count against the seats.
     crewTakesSeats :: Bool,
@@ -154,7 +138,6 @@ data PicnicLimits = PicnicLimits
     maxPassengers :: Int,
     -- | The most days a trip can last, counting the first and last day, where a rule limits it.
     maxTripDays :: Maybe Int,
-    requireZeroUnpaidChallans :: Bool,
     licenceClasses :: [Text],
     licenceClassesByCategory :: Map PicnicVehicleCategory [Text],
     emergencyContacts :: [EmergencyContactInfo]

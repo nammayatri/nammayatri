@@ -136,6 +136,7 @@ checkForm now details =
     [ personName "Group leader" details.leaderFirstName details.leaderLastName,
       [invalid "Group leader: Enter the age in whole years. The leader must be an adult, 18 or older." | maybe True (outside 18 120) details.leaderAge],
       [invalid "Group leader: Choose the gender." | isNothing details.leaderGender],
+      maybe (required "Group leader mobile") (mobile "Group leader mobile") details.leaderMobileNumber,
       place "Starting point" details.startPoint,
       textField "Destination district" 80 (madeOf 3 districtChar) "Enter the district name, like Kamrup Metropolitan." details.destinationDistrict,
       place "Picnic spot" details.spot,
@@ -161,13 +162,6 @@ checkForm now details =
       ],
       [invalid "Driving time must be between 1 and 600 minutes." | details.driveMinutes < 1 || details.driveMinutes > 600],
       [invalid "Enter the registered seating capacity, from 1 to 50." | details.vehicle.seatingCapacity < 1 || details.vehicle.seatingCapacity > 50],
-      [invalid "Challans on record: Enter a number from 0 to 999." | outside 0 999 details.challans.onRecord],
-      [invalid "Unpaid challans: Enter a number from 0 to 999." | outside 0 999 details.challans.unpaid],
-      [ invalid "Unpaid challans cannot be more than challans on record."
-        | not (outside 0 999 details.challans.onRecord || outside 0 999 details.challans.unpaid),
-          details.challans.unpaid > details.challans.onRecord
-      ],
-      unpaidAmount,
       [invalid ("Adults: Enter how many adults are travelling, including the group leader, from 1 to " <> show maxListedPassengers <> ".") | outside 1 maxListedPassengers details.adults],
       [invalid ("Children: Enter how many children are travelling, from 0 to " <> show maxListedPassengers <> ".") | outside 0 maxListedPassengers details.children],
       maybe [] (traveller "Handyman") details.handyman,
@@ -231,14 +225,6 @@ checkForm now details =
       | otherwise = []
       where
         chosen = cleanText details.driver.licenceClass
-    -- Optional; an amount that is given must agree with the unpaid challans.
-    unpaidAmount = case details.challans.unpaidAmount of
-      Nothing -> []
-      Just amount
-        | outside 0 1000000 amount -> [invalid "Enter the amount in whole rupees, with no commas."]
-        | details.challans.unpaid == 0 && amount /= 0 -> [invalid "The unpaid amount must be 0 when there are no unpaid challans."]
-        | details.challans.unpaid > 0 && amount == 0 -> [invalid "Enter the total amount of the unpaid challans, or leave it empty."]
-        | otherwise -> []
     mobile label value = [invalid (label <> ": Enter a 10-digit mobile number starting with 6, 7, 8 or 9.") | not (isMobileNumber value)]
     emergencyContact = case details.emergencyContact of
       Nothing -> required "Emergency contact"
@@ -248,6 +234,9 @@ checkForm now details =
           <> [ invalid "Emergency contact: Choose someone who is not travelling. The driver's number cannot be used."
                | contact.mobileNumber == details.driver.mobileNumber
              ]
+          <> [ invalid "Emergency contact: Choose someone who is not travelling. The group leader's number cannot be used."
+               | Just contact.mobileNumber == details.leaderMobileNumber
+             ]
     clock label value = [invalid (label <> ": Enter a time like 07:30, on the 24-hour clock.") | isNothing (parseClock value)]
 
 normaliseDetails :: PicnicDetails -> PicnicDetails
@@ -255,6 +244,7 @@ normaliseDetails PicnicDetails {..} =
   PicnicDetails
     { leaderFirstName = cleanText leaderFirstName,
       leaderLastName = cleanOptional leaderLastName,
+      leaderMobileNumber = mfilter (not . T.null) (T.strip <$> leaderMobileNumber),
       startPoint = cleanText startPoint,
       destinationDistrict = cleanText destinationDistrict,
       spot = cleanText spot,
@@ -369,10 +359,6 @@ picnicLimits settings now mbTravelDate =
       latestReturnTime = homeByTime settings <$ mbTravelDate,
       standardDriveMinutes = fromMaybe maxDriveMinutes standardDriveMinutes,
       maxDriveMinutes,
-      blockingChallanCount = fromMaybe 1000 $ case boundOf settings SUBMIT BLOCK "challans.onRecord" of
-        Just (">=", value) -> numberValue value
-        Just (">", value) -> (+ 1) <$> numberValue value
-        _ -> Nothing,
       excludedVehicleCategories = case boundOf settings SUBMIT BLOCK "vehicle.category" of
         Just ("in", A.Array categories) -> mapMaybe category (V.toList categories)
         _ -> [],
@@ -382,7 +368,6 @@ picnicLimits settings now mbTravelDate =
       returnByTime = homeByTime settings,
       maxPassengers = fromMaybe maxListedPassengers (highest settings BLOCK "group.passengers"),
       maxTripDays = highest settings BLOCK "trip.days",
-      requireZeroUnpaidChallans = isJust (highest settings BLOCK "challans.unpaid"),
       licenceClasses = knownLicenceClasses,
       licenceClassesByCategory = Map.fromList (mapMaybe licenceClassesFor (filter active settings.rules)),
       emergencyContacts = map (\contact -> EmergencyContactInfo {label = contact.name, number = contact.number}) settings.config.emergencyContacts
