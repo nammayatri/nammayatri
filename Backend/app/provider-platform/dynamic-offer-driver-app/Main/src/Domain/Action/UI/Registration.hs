@@ -24,6 +24,8 @@ module Domain.Action.UI.Registration
     auth,
     authWithOtp,
     registerAppAttestKey,
+    resolveAuthMerchantAndCity,
+    resolveSignatureAuthMerchantAndCity,
     verify,
     resend,
     logout,
@@ -366,9 +368,7 @@ runGimsEmployeeLogin req' mbBundleVersion mbClientVersion mbClientConfigVersion 
   smsCfg <- asks (.smsCfg)
   deploymentVersion <- asks (.version)
   mbCloudType <- asks (.cloudType)
-  let merchantId = Id req'.merchantId :: Id DO.Merchant
-  merchant <- QMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant req'.merchantOperatingCity
+  (merchant, merchantOpCityId) <- resolveAuthMerchantAndCity req'.identifierType req'.merchantId req'.merchantOperatingCity
   integratedBPPConfig <- findFirstIbppConfigByCityAndVehicle merchantOpCityId (show BUS)
   baseUrl <- getGimsBaseUrl integratedBPPConfig
   let gtfsId = integratedBPPConfig.feedKey
@@ -430,11 +430,29 @@ legacyPartnerMerchantRemap merchantId mbCity
   | merchantId == "2e8eac28-9854-4f5d-aea6-a2f6502cfe37" = ("7f7896dd-787e-4a0b-8675-e9e6fe93bb8f", Just (City.City "Kochi"))
   | otherwise = (merchantId, mbCity)
 
-registerAppAttestKey :: Maybe Text -> Attestation.RegisterKeyReq -> Flow Attestation.RegisterKeyRes
-registerAppAttestKey mbXForwardedFor attestReq = do
-  let (merchantIdText, mbCity) = legacyPartnerMerchantRemap attestReq.merchantId attestReq.city
+-- | Merchant and city for a login. Shared by the handlers and the cross-cloud proxy.
+-- GIMS logins skip the legacy partner remap, as before.
+resolveAuthMerchantAndCity :: Maybe SP.IdentifierType -> Text -> Maybe Context.City -> Flow (DO.Merchant, Id DMOC.MerchantOperatingCity)
+resolveAuthMerchantAndCity mbIdentifierType merchantIdText mbCity = do
+  let (servedMerchantId, servedCity)
+        | isGimsLogin = (merchantIdText, mbCity)
+        | otherwise = legacyPartnerMerchantRemap merchantIdText mbCity
+  merchant <- QMerchant.findById (Id servedMerchantId) >>= fromMaybeM (MerchantNotFound servedMerchantId)
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant servedCity
+  pure (merchant, merchantOpCityId)
+  where
+    isGimsLogin = mbIdentifierType `elem` [Just SP.GIMS_EMAIL_PASSWORD, Just SP.GIMS_EMPLOYEE_ID_PASSWORD]
+
+-- | Merchant and city for a signature login (no legacy remap). Shared with the proxy.
+resolveSignatureAuthMerchantAndCity :: Text -> Maybe Context.City -> Flow (DO.Merchant, Id DMOC.MerchantOperatingCity)
+resolveSignatureAuthMerchantAndCity merchantIdText mbCity = do
   merchant <- QMerchant.findById (Id merchantIdText) >>= fromMaybeM (MerchantNotFound merchantIdText)
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant mbCity
+  pure (merchant, merchantOpCityId)
+
+registerAppAttestKey :: Maybe Text -> Attestation.RegisterKeyReq -> Flow Attestation.RegisterKeyRes
+registerAppAttestKey mbXForwardedFor attestReq = do
+  (merchant, merchantOpCityId) <- resolveAuthMerchantAndCity Nothing attestReq.merchantId attestReq.city
   mbClientIP <- extractClientIP mbXForwardedFor
   mbAttestationConfig <- SAttestation.findAttestationConfig merchantOpCityId
   Attestation.registerKey (cast merchant.id) (cast merchantOpCityId) mbAttestationConfig mbClientIP attestReq
@@ -462,11 +480,7 @@ authWithOtp isDashboard req' mbBundleVersion mbClientVersion mbClientConfigVersi
   let identifierType = fromMaybe SP.MOBILENUMBER req'.identifierType
 
   smsCfg <- asks (.smsCfg)
-  let merchantId = Id req.merchantId :: Id DO.Merchant
-  merchant <-
-    QMerchant.findById merchantId
-      >>= fromMaybeM (MerchantNotFound merchantId.getId)
-  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant req.merchantOperatingCity
+  (merchant, merchantOpCityId) <- resolveAuthMerchantAndCity req'.identifierType req'.merchantId req'.merchantOperatingCity
   whenJust mbClientIP $ \clientIP -> do
     logInfo $ "Driver auth request from IP: " <> clientIP
     ipBlocked <- isIPBlocked merchantOpCityId.getId clientIP
@@ -557,7 +571,7 @@ authWithOtp isDashboard req' mbBundleVersion mbClientVersion mbClientConfigVersi
       let entityId = getId $ person.id
           useFakeOtpM = (show <$> useFakeSms smsCfg) <|> person.useFakeOtp
           scfg = sessionConfig smsCfg
-          mkId = getId merchantId
+          mkId = getId merchant.id
           medium = castChannelToMedium otpChannel
       token <- makeSession scfg entityId mkId SR.USER useFakeOtpM merchantOpCityId.getId medium SR.OTP
       _ <- QR.create token
@@ -1215,10 +1229,7 @@ signatureAuth req mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVers
   mobileNumber <- req.mobileNumber & fromMaybeM (InvalidRequest "MobileNumber is required for signature auth")
   deploymentVersion <- asks (.version)
   cloudType <- asks (.cloudType)
-  merchant <-
-    QMerchant.findById (Id req.merchantId)
-      >>= fromMaybeM (MerchantNotFound (req.merchantId))
-  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant req.merchantOperatingCity
+  (merchant, merchantOpCityId) <- resolveSignatureAuthMerchantAndCity req.merchantId req.merchantOperatingCity
   mobileNumberDecrypted <- decryptAES128 merchant.cipherText mobileNumber
   let reqWithMobileNumber = req {mobileNumber = Just mobileNumberDecrypted}
   mobileNumberHash <- getDbHash mobileNumberDecrypted
