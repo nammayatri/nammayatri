@@ -28,16 +28,22 @@ module SharedLogic.CorporateShuttle.RunLink
   ( linkAssignedRun,
     applyRunEvent,
     sendConfirmedTrips,
+    requireRunAnchor,
   )
 where
 
 import qualified API.Types.UI.RideRunInternal as API
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
+import qualified Data.ByteString as BS
 import qualified Data.HashMap.Strict as HM
 import Data.List (nubBy, sortOn)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Data.Time (Day, UTCTime (..))
+import qualified Data.UUID as UU
+import qualified Data.UUID.V5 as UUV5
 import qualified Domain.Action.Beckn.Common as Common
+import qualified Domain.Action.UI.Registration as Registration
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as DBCR
 import qualified Domain.Types.BookingStatus as DRB
@@ -68,7 +74,9 @@ import qualified SharedLogic.SharedCabPass as SharedCabPass
 import qualified SharedLogic.Type as BillingCategory
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant as CQM
+import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Booking as QRB
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.ShuttleTrip as QShuttleTrip
 
@@ -79,24 +87,91 @@ linkAssignedRun req = do
   let confirmedRows = filter ((== DShuttleTrip.CONFIRMED) . (.status)) trips
       riding = mapMaybe (passengerOf timeDiff (tripStartMinutes confirmedRows)) confirmedRows
   case trips of
-    [] -> nobody "no shuttle_trip row"
-    trip : _
-      | null riding -> nobody "no CONFIRMED employee with a stop"
-      | otherwise -> do
-        shuttleCfg :: DRC.CorporateShuttleConfig <- SShuttleConfig.getShuttleConfig trip.merchantOperatingCityId
-        anchorPersonId <- shuttleCfg.runAnchorPersonId & fromMaybeM (InvalidRequest "corporateShuttleConfig.runAnchorPersonId is not set: a run's employees cannot be linked")
-        merchant <- CQM.findById trip.merchantId >>= fromMaybeM (MerchantNotFound trip.merchantId.getId)
-        anchor <- ensureAnchor merchant trip.merchantOperatingCityId (Id anchorPersonId) req
-        res <- RideRunFlow.attachPassengers anchor.id API.AttachRunPassengersReq {passengers = riding}
-        logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): " <> show (length res.bookingIds) <> " employees attached"
-        pure res
+    -- every run is made from its trip's rows, so none read means they are not readable yet (or the trip id is wrong):
+    -- fail, and the driver platform tries again
+    [] -> throwError (InvalidRequest $ "corporate run " <> req.bppRideId <> ": no shuttle_trip row for trip " <> req.tripId <> " on " <> show req.serviceDate)
+    trip : _ -> do
+      anchorPersonId <- requireRunAnchor trip.merchantOperatingCityId
+      merchant <- CQM.findById trip.merchantId >>= fromMaybeM (MerchantNotFound trip.merchantId.getId)
+      -- the anchor is made even when nobody rides: the run's events then always find it, so an event without one
+      -- means the run is not linked yet (applyRunEvent)
+      anchor <- ensureAnchor merchant trip.merchantOperatingCityId anchorPersonId req
+      if null riding
+        then do
+          logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): linked, nobody to attach (no CONFIRMED employee with a stop)"
+          pure API.AttachRunPassengersRes {bookingIds = [], bppRideId = req.bppRideId}
+        else do
+          res <- RideRunFlow.attachPassengers anchor.id API.AttachRunPassengersReq {passengers = riding}
+          logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): " <> show (length res.bookingIds) <> " employees attached"
+          pure res
+
+-- | The account that holds each run's anchor booking in the city. Normally the city's own run account
+-- ('systemRunAnchor', made the first time it is needed); corporateShuttleConfig.runAnchorPersonId, when set, names
+-- another one instead, which must exist. Checked before the session's trips are sent to the driver platform (and when
+-- ops confirm a session), not only when a driver takes a run.
+requireRunAnchor :: Id DMOC.MerchantOperatingCity -> Flow (Id DP.Person)
+requireRunAnchor cityId = do
+  shuttleCfg :: DRC.CorporateShuttleConfig <- SShuttleConfig.getShuttleConfig cityId
+  case shuttleCfg.runAnchorPersonId of
+    Just configured -> do
+      let anchorPersonId = Id configured
+      void $ QPerson.findById anchorPersonId >>= fromMaybeM (InvalidRequest $ "corporateShuttleConfig.runAnchorPersonId " <> configured <> " is not a person (city " <> cityId.getId <> ")")
+      pure anchorPersonId
+    Nothing -> systemRunAnchor cityId
+
+-- | The city's own run account: a rider person with no phone, email or device, so nobody can log in as it and its
+-- pushes go nowhere. Its id is fixed by the city (UUID v5 of the city id), so every server finds the same one; it is made
+-- the first time it is needed, and a second call making it at the same moment finds the first one's.
+systemRunAnchor :: Id DMOC.MerchantOperatingCity -> Flow (Id DP.Person)
+systemRunAnchor cityId =
+  QPerson.findById anchorPersonId >>= \case
+    Just _ -> pure anchorPersonId
+    Nothing -> do
+      moc <- CQMOC.findById cityId >>= fromMaybeM (MerchantOperatingCityNotFound cityId.getId)
+      merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
+      person <- Registration.buildPerson (authReq merchant) DP.MOBILENUMBER Nothing Nothing Nothing Nothing Nothing Nothing Nothing merchant moc.city cityId Nothing Nothing
+      withTryCatch "corporateShuttle:runAnchor" (QPerson.create person {DP.id = anchorPersonId, DP.isNew = False}) >>= \case
+        Right () -> do
+          logInfo $ "corporate shuttle: made the run account " <> anchorPersonId.getId <> " of city " <> cityId.getId
+          pure anchorPersonId
+        Left err ->
+          QPerson.findById anchorPersonId >>= \case
+            Just _ -> pure anchorPersonId
+            Nothing -> throwError (InternalError $ "corporate shuttle: the run account of city " <> cityId.getId <> " could not be made: " <> show err)
   where
-    nobody why = do
-      logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): nobody to attach, " <> why
-      pure API.AttachRunPassengersRes {bookingIds = [], bppRideId = req.bppRideId}
+    anchorPersonId = Id (UU.toText (UUV5.generateNamed UU.nil (BS.unpack (TE.encodeUtf8 ("corporate-shuttle-run-anchor:" <> cityId.getId)))))
+    authReq merchant =
+      Registration.AuthReq
+        { mobileNumber = Nothing,
+          mobileCountryCode = Nothing,
+          identifierType = Nothing,
+          merchantId = merchant.shortId,
+          deviceToken = Nothing,
+          notificationToken = Nothing,
+          whatsappNotificationEnroll = Nothing,
+          firstName = Just "Corporate shuttle",
+          middleName = Nothing,
+          lastName = Just "runs",
+          email = Nothing,
+          businessEmail = Nothing,
+          language = Nothing,
+          gender = Nothing,
+          otpChannel = Nothing,
+          registrationLat = Nothing,
+          registrationLon = Nothing,
+          enableOtpLessRide = Just True,
+          allowBlockedUserLogin = Nothing,
+          isOperatorReq = Nothing,
+          reuseToken = Nothing,
+          operatorBadgeToken = Nothing,
+          deviceSerialNumber = Nothing,
+          vehicleType = Nothing
+        }
 
 -- | The run's event, applied to its anchor ride and its employees' rides (SharedLogic.RideRun.Flow does the employees,
--- as for a shared ride-hailing run). A run whose employees were never linked has no anchor ride: nothing to do.
+-- as for a shared ride-hailing run). Every linked run has an anchor ride (linkAssignedRun makes it even when nobody
+-- rides), so an event of a running ride without one came before the link: it fails, and the driver platform sends it
+-- again once the run is linked. A drop or cancel of a run that was never linked has nothing to undo.
 applyRunEvent :: API.CorporateRunEventReq -> Flow ()
 applyRunEvent req = case (req.event, req.bppRideId) of
   (API.CANCELLED, _) -> cancelRun req
@@ -105,7 +180,9 @@ applyRunEvent req = case (req.event, req.bppRideId) of
     let bppRideId = Id rideIdText
         mbPoint = LatLong <$> req.stopLat <*> req.stopLon
     QRide.findAnchorByBPPRideId bppRideId >>= \case
-      Nothing -> logInfo $ "corporate run " <> rideIdText <> ": " <> show req.event <> " for a run with no employees linked; nothing to do"
+      Nothing
+        | req.event == API.DRIVER_DROPPED -> logInfo $ "corporate run " <> rideIdText <> ": DRIVER_DROPPED for a ride never linked; nothing to do"
+        | otherwise -> throwError (InvalidRequest $ "corporate run " <> rideIdText <> ": " <> show req.event <> " before the run is linked; send it again")
       Just anchorRide
         -- a ride already closed was replaced (the next driver's link moved its employees) or has ended: a late event
         -- for it, e.g. the old driver's DRIVER_DROPPED queued before the new link, must not touch the run again
@@ -230,6 +307,8 @@ sendConfirmedTrips moc date session = do
       logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": no confirmed trip to send"
       pure True
     else do
+      -- a run nobody can be linked to is not sent: the session is sent again (FinaliseShuttleSessions) once it is set
+      void $ requireRunAnchor moc.id
       merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
       driverCityId <- moc.driverOfferMerchantOperatingCityId & fromMaybeM (InvalidRequest $ "city " <> moc.id.getId <> " has no driverOfferMerchantOperatingCityId")
       res <- CallBPPInternal.corporatePlannedRuns merchant.driverOfferApiKey merchant.driverOfferBaseUrl merchant.driverOfferMerchantId driverCityId CallBPPInternal.CorporatePlannedRunsReq {serviceDate = date, trips}

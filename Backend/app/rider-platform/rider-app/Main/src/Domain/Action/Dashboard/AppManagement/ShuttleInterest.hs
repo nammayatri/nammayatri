@@ -2643,6 +2643,8 @@ postShuttleInterestSessionSelect :: Id.ShortId DMerchant.Merchant -> Context.Cit
 postShuttleInterestSessionSelect merchantShortId opCity serviceDate session planName = do
   merchantOperatingCity <- findCity merchantShortId opCity
   choice <- parsePlan planName & fromMaybeM (InvalidRequest "plan must be FR or DR")
+  -- the confirmed trips become runs, and a run's employees need the city's anchor account: say so before confirming
+  void $ RunLink.requireRunAnchor merchantOperatingCity.id
   confirmedNow <- confirmSession merchantOperatingCity serviceDate session choice "by ops"
   unless confirmedNow $ do
     chosen <- Redis.safeGet (chosenPlanKey merchantOperatingCity.id serviceDate session)

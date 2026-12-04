@@ -95,7 +95,7 @@ RiderConfig:
       nearestStopsCount: Int # how many nearby stops a rider away from every stop is offered
       confirmBeforeSec: Maybe Int # 7200: a session ops have not confirmed on FR or DR by this long before its first departure is confirmed on the feed's default plan (at most showRideBeforeSec)
       planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
-      runAnchorPersonId: Maybe Text # the city's ops account that holds each assigned run's anchor booking (its employees ride on it); without it a run's employees are not linked
+      runAnchorPersonId: Maybe Text # optional: the account that holds each assigned run's anchor booking (its employees ride on it); unset, the city's own run account is used, made the first time it is needed
     # Corporate shuttle: what the base routes are planned by. Changing one counts the next time they are planned and saved
     # (the autos' two and stopWaitSec also for the next session's dynamic routes).
     ShuttlePlannerConfig:
