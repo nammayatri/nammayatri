@@ -89,6 +89,7 @@ import qualified SharedLogic.ParkingFeeExemption as SPFE
 import qualified SharedLogic.PassengerLuggage as SPL
 import SharedLogic.Ride
 import qualified SharedLogic.RideEditCharge as SRideEditCharge
+import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.Toll ()
 import qualified Storage.CachedQueries.DomainDiscountConfig as CQDDC
@@ -302,6 +303,9 @@ handler (UChangeServiceTierReq ChangeServiceTierReq {..}) = do
         DBooking.tollIds = if tollApplicable then booking.tollIds else Nothing,
         DBooking.tollNames = if tollApplicable then booking.tollNames else Nothing
       }
+  -- A customer waiting at a queue gate moves to the new tier's demand.
+  void . withTryCatch "specialZoneDemandMoveOnTierChange" $
+    SpecialZoneDriverDemand.moveDemandToTier booking.id.getId booking.pickupGateId (show newVehicleServiceTier)
 
   -- NOTE: We skip BookingUpdateRequest for now. The confirm is a single atomic
   -- operation with no driver in the loop (RideOTP: status=NEW, no driver assigned).

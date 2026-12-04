@@ -54,7 +54,6 @@ import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.TransporterConfig as DTC
-import qualified Domain.Types.VehicleVariant as Veh
 import qualified Environment
 import EulerHS.Prelude hiding (whenJust)
 import Kernel.External.Maps
@@ -236,6 +235,16 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
                   pure $ BP.buildVehicleFromRideDetailsSnapshot booking ride rideDetails
                 | otherwise -> throwError (DriverWithoutVehicle ride.driverId.getId)
             cancelRideTransaction booking ride bookingCReason merchant rideEndedBy transporterConfig driver
+            -- Release pickup-zone counters (idempotent). ByDriver triggers reallocation,
+            -- so demand stays live for the next match; every other source terminates the booking.
+            -- Supply for the assigned driver's pickup-zone request is released regardless.
+            -- Runs right after the booking is cancelled so a failure in the consequences below cannot skip it.
+            fork "specialZoneCountersReleaseOnCancel" $
+              SpecialZoneDriverDemand.releasePickupZoneCountersOnCancel
+                (bookingCReason.source == SBCR.ByDriver)
+                booking.id.getId
+                booking.pickupGateId
+                (Just ride.driverId)
             -- the decision above already consumed the live pickup journey; persist it on the ride
             fork "flush pickup journey on cancel" $ PickupStallState.flushPickupJourney ride Nothing
             -- Matrix-row-driven consequences (SharedLogic.CancellationOrchestrator):
@@ -246,16 +255,6 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
             applyImmediateConsequences consequenceCtx doCancellationRateBasedBlocking
             chargesOutcome <- applyTerminalConsequences consequenceCtx (\base feeTax mbCreditDebit -> createCancellationLedgerEntries booking ride base feeTax transporterConfig mbCreditDebit)
             logTagInfo ("rideId-" <> getId rideId) ("Cancellation reason " <> show bookingCReason.source)
-            -- Release pickup-zone counters (idempotent). ByDriver triggers reallocation,
-            -- so demand stays live for the next match; every other source terminates the booking.
-            -- Supply for the assigned driver's pickup-zone request is released regardless.
-            fork "specialZoneCountersReleaseOnCancel" $
-              SpecialZoneDriverDemand.releasePickupZoneCountersOnCancel
-                (bookingCReason.source == SBCR.ByDriver)
-                booking.id.getId
-                booking.pickupGateId
-                (show $ Veh.castServiceTierToVariant booking.vehicleServiceTier)
-                (Just ride.driverId)
 
             fork "cancelRide - Notify driver" $ do
               triggerRideCancelledEvent RideEventData {ride = ride{DRide.status = DRide.CANCELLED}, personId = driver.id, merchantId = merchantId}
