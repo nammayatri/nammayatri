@@ -1095,7 +1095,8 @@ data CorporateRunEventJobData = CorporateRunEventJobData
     event :: Text,
     stopLat :: Maybe Double,
     stopLon :: Maybe Double,
-    cancelledBy :: Maybe Text
+    cancelledBy :: Maybe Text,
+    message :: Maybe Text -- NEW_MESSAGE: the driver's message; SAFETY_ALERT: the reason code
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 

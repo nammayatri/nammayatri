@@ -266,7 +266,8 @@ data CorporateRunEventReq = CorporateRunEventReq
     event :: Text,
     stopLat :: Maybe Double,
     stopLon :: Maybe Double,
-    cancelledBy :: Maybe Text
+    cancelledBy :: Maybe Text,
+    message :: Maybe Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

@@ -74,7 +74,7 @@ types:
   # stop's point; ACTIVATED: the driver activated the run at its pickup (trackable from now); DRIVER_DROPPED: the driver gave the run up and it is searched again (its employees wait for the next driver).
   # bppBookingId is the run; bppRideId its driver's ride, absent only for CANCELLED of a run with no driver at the time.
   CorporateRunEvent:
-    - enum: "ACTIVATED, STARTED, DRIVER_ARRIVED, STOP_ARRIVED, STOP_DEPARTED, COMPLETED, CANCELLED, DRIVER_DROPPED"
+    - enum: "ACTIVATED, STARTED, DRIVER_ARRIVED, STOP_ARRIVED, STOP_DEPARTED, COMPLETED, CANCELLED, DRIVER_DROPPED, NEW_MESSAGE, SAFETY_ALERT"
   CorporateRunEventReq:
     bppBookingId: "!Text"
     bppRideId: "Maybe !Text"
@@ -82,6 +82,7 @@ types:
     stopLat: Maybe Double
     stopLon: Maybe Double
     cancelledBy: "Maybe !Text" # the driver platform's cancellation source, for CANCELLED
+    message: "Maybe !Text" # NEW_MESSAGE: the driver's chat message (sent to everyone on the run); SAFETY_ALERT: the reason code (DEVIATION, RIDE_STOPPAGE, ...)
 apis:
   - POST:
       endpoint: /rideRun/{anchorBookingId}/attachPassengers

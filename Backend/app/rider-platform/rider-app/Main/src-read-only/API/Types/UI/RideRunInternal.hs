@@ -59,6 +59,8 @@ data CorporateRunEvent
   | COMPLETED
   | CANCELLED
   | DRIVER_DROPPED
+  | NEW_MESSAGE
+  | SAFETY_ALERT
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -67,6 +69,7 @@ data CorporateRunEventReq = CorporateRunEventReq
     bppRideId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     cancelledBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     event :: CorporateRunEvent,
+    message :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     stopLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double
   }
