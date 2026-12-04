@@ -5,7 +5,7 @@ Citizen checks need only the driver app and a 'Guwahati' operating city for the 
 Dashboard checks also run when PERMIT_REVIEWER_TOKEN, PERMIT_DC_TOKEN and
 PERMIT_CHECKPOINT_TOKEN hold dashboard session tokens for that city.
 
-A freshly submitted trip is at least 7 days away, so a live scan cannot turn green.
+A freshly submitted trip is at least 5 days away, so a live scan cannot turn green.
 Green and amber timing are not covered here.
 
 Local settings use a fixed test OTP (useFakeSms), so no SMS is sent.
@@ -93,6 +93,7 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
             "leaderLastName": "Leader",
             "leaderAge": 35,
             "leaderGender": "FEMALE",
+            "leaderMobileNumber": mobile(),
             "travelDate": travel_date,
             "endDate": travel_date,
             "departureTime": "07:30",
@@ -111,11 +112,7 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
                 "ownerFirstName": "Test",
                 "ownerLastName": "Owner",
                 "ownerMobileNumber": mobile(),
-                "fitnessRequired": False,
-                "permitRequired": False,
-                "speedLimiterRequired": False,
             },
-            "challans": {"onRecord": 0, "unpaid": 0, "unpaidAmount": 0},
             "driver": {
                 "firstName": "Test",
                 "lastName": "Driver",
@@ -123,10 +120,6 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
                 "licenceNo": licence,
                 "licenceClass": "LMV",
                 "licenceClassCovers": True,
-                "suspended": False,
-                "recentConviction": False,
-                "medicallyFit": True,
-                "knowsRoute": True,
             },
             "handyman": None,
             "emergencyContact": {"name": "Mitali Das", "mobileNumber": "9800000009"},
@@ -202,10 +195,10 @@ def citizen_checks():
     check("an unknown permit token is refused", status in (400, 401), (status, response))
 
     status, limits = call("GET", "/ui/permit/limits?permitType=%s&travelDate=%s" % (PICNIC_TYPE, travel), headers=citizen)
-    week_ahead = (datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30, days=7)).date().isoformat()
-    day_after = (datetime.date.fromisoformat(week_ahead) + datetime.timedelta(days=1)).isoformat()
+    notice_ahead = (datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30, days=5)).date().isoformat()
+    day_after = (datetime.date.fromisoformat(notice_ahead) + datetime.timedelta(days=1)).isoformat()
     check("the limits give the earliest travel date and that day's return deadline",
-          status == 200 and limits["picnic"]["earliestTravelDate"] in (week_ahead, day_after) and len(limits["picnic"]["latestReturnTime"]) == 5, (status, limits))
+          status == 200 and limits["picnic"]["earliestTravelDate"] in (notice_ahead, day_after) and len(limits["picnic"]["latestReturnTime"]) == 5, (status, limits))
     status, response = call("GET", "/ui/permit/limits?permitType=" + PICNIC_TYPE, headers={"x-permit-token": "not-a-token"})
     check("the limits need a signed-in citizen", status == 401, (status, response))
 
