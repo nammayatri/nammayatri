@@ -38,8 +38,10 @@ import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (OwnershipCheckEnabledKey (..), PersonIdKey (..), ValidatedEntityKey (..))
 import qualified Sequelize as Se
 import qualified SharedLogic.LocationMapping as SLM
+import SharedLogic.Ownership (isOwnershipCheckEnabled)
 import qualified Storage.Beam.Booking as BeamB
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.Person as BeamP
@@ -238,6 +240,27 @@ instance BeamBackend.BeamSqlBackend be => B.HasSqlEqualityCheck be Common.Bookin
 
 instance BeamBackend.HasSqlValueSyntax be String => BeamBackend.HasSqlValueSyntax be Common.BookingStatus where
   sqlValueSyntax = autoSqlValueSyntax
+
+instance IsOwner Ride.Ride where
+  isOwner ride = do
+    checkEnabled <- isOwnershipCheckEnabled
+    if not checkEnabled
+      then pure True
+      else do
+        mbCached <- L.getOptionLocal (ValidatedEntityKey ride.id.getId)
+        case mbCached of
+          Just cached -> pure cached
+          Nothing -> do
+            mbUserId <- L.getOptionLocal PersonIdKey
+            result <- case mbUserId of
+              Nothing -> pure True
+              Just userId -> do
+                L.setOptionLocal OwnershipCheckEnabledKey False
+                mbBooking <- QB.findById ride.bookingId
+                L.setOptionLocal OwnershipCheckEnabledKey True
+                pure $ maybe False (\booking -> booking.riderId.getId == userId) mbBooking
+            L.setOptionLocal (ValidatedEntityKey ride.id.getId) result
+            pure result
 
 roundToMidnightUTC :: UTCTime -> UTCTime
 roundToMidnightUTC (UTCTime day _) = UTCTime day 0
