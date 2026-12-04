@@ -40,6 +40,7 @@ payment_intents = {}
 setup_intents = {}
 refunds = {}
 accounts = {}
+account_persons = {}  # account id -> [person]
 payment_methods = {
     "pm_card_visa": {"id": "pm_card_visa", "type": "card", "card": {"brand": "visa", "last4": "4242", "exp_month": 12, "exp_year": 2030, "country": None}},
     "pm_card_mastercard": {"id": "pm_card_mastercard", "type": "card", "card": {"brand": "mastercard", "last4": "5556", "exp_month": 6, "exp_year": 2029, "country": None}},
@@ -593,6 +594,34 @@ def handle(handler, path, body):
             acc.setdefault("requirements", {"currently_due": [], "eventually_due": [], "past_due": [], "pending_verification": [], "disabled_reason": None})
             acc.setdefault("future_requirements", {"currently_due": [], "eventually_due": [], "past_due": [], "pending_verification": [], "disabled_reason": None})
             return handler._json(acc)
+        # Persons on a connected account: a company account (a fleet) registers its
+        # representative / owner here after the account is created.
+        if len(parts) == 3 and parts[2] == "persons":
+            persons = account_persons.setdefault(parts[1], [])
+            if method == "POST":
+                person = {
+                    "id": _gen_id("person"),
+                    "object": "person",
+                    "account": parts[1],
+                    "first_name": params.get("first_name"),
+                    "last_name": params.get("last_name"),
+                    "email": params.get("email"),
+                    "phone": params.get("phone"),
+                    "relationship": {
+                        "representative": params.get("relationship[representative]", "true") == "true",
+                        "owner": params.get("relationship[owner]", "true") == "true",
+                        "director": params.get("relationship[director]") == "true",
+                        "executive": params.get("relationship[executive]") == "true",
+                        "title": params.get("relationship[title]"),
+                    },
+                    "verification": {"status": "verified", "details": None, "details_code": None},
+                    "created": _now(),
+                }
+                persons.append(person)
+                return handler._json(person)
+            if method == "GET":
+                return handler._json({"object": "list", "data": persons, "has_more": False,
+                                      "url": f"/v1/accounts/{parts[1]}/persons"})
 
     # ── Account Links ──
     if resource == "account_links" and method == "POST":
