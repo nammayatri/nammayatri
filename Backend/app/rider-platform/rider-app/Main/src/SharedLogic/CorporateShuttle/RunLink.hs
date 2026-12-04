@@ -302,6 +302,13 @@ sendConfirmedTrips moc date session = do
   let confirmed = [(tid, r) | r <- rows, r.status == DShuttleTrip.CONFIRMED, Just tid <- [r.tripId]]
       byTrip = HM.toList (HM.fromListWith (flip (<>)) [(tid, [r]) | (tid, r) <- confirmed])
       trips = mapMaybe plannedTrip byTrip
+      -- not sent, and not counted as failures: logged so a trip or stop missing from the runs can be traced
+      droppedTrips = [tid | (tid, rs) <- byTrip, isNothing (plannedTrip (tid, rs))]
+      droppedStops = [(tid, r.personId.getId) | (tid, r) <- confirmed, isNothing (riderStop r)]
+  unless (null droppedTrips) $
+    logError $ "corporate shuttle " <> show date <> " " <> show session <> ": trips not sent (no route, office or stop with lat, lon and time): " <> show droppedTrips
+  unless (null droppedStops) $
+    logError $ "corporate shuttle " <> show date <> " " <> show session <> ": riders whose stop is left out of their trip's run (no stop lat, lon or time), as (trip, person): " <> show droppedStops
   if null trips
     then do
       logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": no confirmed trip to send"
