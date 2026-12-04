@@ -126,6 +126,7 @@ IntegratedBPPConfig:
     operatorConfig: Maybe OperatorConfig
     ondcRegistryPublicKey: Maybe Text
     ondcEncryptionPrivateKey: Maybe (EncryptedField 'AsEncrypted Text)
+    signingPrivateKey: Maybe (EncryptedField 'AsEncrypted Text)
     paymentGatewayReferenceId: Maybe Text
 
   beamFields:
@@ -138,6 +139,7 @@ IntegratedBPPConfig:
     # requires on every column, so the column stays text and is wrapped/unwrapped
     # in fromTType/toTType (same shape as driver-app's DriverOnboarding.accessToken).
     ondcEncryptionPrivateKey: Maybe Text
+    signingPrivateKey: Maybe Text
 
   default:
     isTicketValidOnMultipleRoutes: "true"
@@ -161,18 +163,21 @@ IntegratedBPPConfig:
     providerConfig: Storage.Queries.Transformers.IntegratedBPPConfig.getProviderConfig configJSON|EM
     operatorConfig: Kernel.Utils.JSON.valueToMaybe =<< operatorConfig|E
     ondcEncryptionPrivateKey: Encrypted <$> ondcEncryptionPrivateKey|E
+    signingPrivateKey: Encrypted <$> signingPrivateKey|E
 
 
   toTType:
     configJSON: Storage.Queries.Transformers.IntegratedBPPConfig.getProviderConfigJson providerConfig|E
     operatorConfig: Data.Aeson.toJSON <$> operatorConfig|E
     ondcEncryptionPrivateKey: ondcEncryptionPrivateKey <&> unEncrypted|E
+    signingPrivateKey: signingPrivateKey <&> unEncrypted|E
 
   sqlType:
     configJSON: json
     platformType: text
     operatorConfig: jsonb
     ondcEncryptionPrivateKey: text
+    signingPrivateKey: text
 
   constraints:
     id: PrimaryKey
