@@ -730,7 +730,7 @@ makeCancellationReasonAPIEntity BookingCancellationReason {..} = BookingCancella
 
 mkRentalStopsAPIEntity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Booking -> Maybe DRide.Ride -> Bool -> m (Maybe ([RentalStopAPIEntity], Int))
 mkRentalStopsAPIEntity booking mbActiveRide isValueAddNP = case (booking.bookingDetails, mbActiveRide) of
-  (RentalDetails _, Just ride) | isValueAddNP && ride.status == DRide.INPROGRESS -> do
+  (RentalDetails _, Just ride) | isValueAddNP && ride.status `elem` [DRide.INPROGRESS, DRide.COMPLETED] -> do
     mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
     if maybe False (fromMaybe False . (.enableRentalStopUpdates)) mbRiderConfig
       then do
@@ -765,9 +765,11 @@ getCurrentRentalStops booking ride = do
       searchStopsCount <- length <$> QLM.getLatestStopsByEntityId booking.transactionId
       let reachedStops = filter (isJust . (.reachedAt)) rideStops
           bookedPendingStops = if booking.hasStops == Just True then filter (isNothing . (.reachedAt)) (take searchStopsCount rideStops) else []
-          mbSingleStopLocation = case booking.bookingDetails of
-            RentalDetails details -> details.stopLocation
-            _ -> Nothing
+          mbSingleStopLocation
+            | ride.status == DRide.COMPLETED = (.location) <$> listToMaybe (reverse rideStops)
+            | otherwise = case booking.bookingDetails of
+              RentalDetails details -> details.stopLocation
+              _ -> Nothing
           isListed location = location.id `elem` map (.location.id) (reachedStops <> bookedPendingStops)
           mbSinglePendingStop = do
             singleStopLocation <- mbSingleStopLocation

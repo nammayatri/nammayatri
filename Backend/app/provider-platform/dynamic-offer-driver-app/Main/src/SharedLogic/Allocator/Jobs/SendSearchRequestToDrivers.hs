@@ -57,7 +57,7 @@ import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
-import SharedLogic.Allocator (AllocatorJobType (..), SendSearchRequestToDriverJobData (..))
+import SharedLogic.Allocator (AllocatorJobType (..), CancelUnassignedScheduledBookingJobData (..), SendSearchRequestToDriverJobData (..))
 import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle (Handle (..), MetricsHandle (..), handler)
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal as I
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.DriverPoolUnified as UI
@@ -70,6 +70,7 @@ import SharedLogic.GoogleTranslate (TranslateFlow)
 import SharedLogic.MerchantPaymentMethod (mkPaymentMethodInfo)
 import SharedLogic.ScheduledRideTopDrivers (topDriversRoundCutoff)
 import qualified SharedLogic.SearchTry as SST
+import qualified SharedLogic.SearchTryLocker as CS
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -257,6 +258,32 @@ sendScheduledSearchRequestToTopDrivers ::
   Job 'SendScheduledSearchRequestToTopDrivers ->
   m ExecutionResult
 sendScheduledSearchRequestToTopDrivers Job {id, jobInfo} = processSendSearchRequestJobWithMode ScheduledTopDriversDispatch id.getId jobInfo.jobData
+
+cancelUnassignedScheduledBooking ::
+  SendSearchRequestJobFlow m r c =>
+  Job 'CancelUnassignedScheduledBooking ->
+  m ExecutionResult
+cancelUnassignedScheduledBooking Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
+  let bookingId = jobInfo.jobData.bookingId
+  mbBooking <- B.runInMasterRedis $ QRB.findById bookingId
+  case mbBooking of
+    Just booking | booking.status == NEW -> do
+      assignmentInProgress <- CS.isBookingAssignmentInprogress booking.id
+      if assignmentInProgress
+        then do
+          logInfo $ "Booking " <> bookingId.getId <> " is being assigned; checking again in a minute"
+          ReSchedule . addUTCTime 60 <$> getCurrentTime
+        else do
+          merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+          CS.whenBookingCancellable booking.id False $ do
+            mbActiveSearchTry <- QST.findActiveTryByQuoteId booking.quoteId
+            whenJust mbActiveSearchTry $ \activeSearchTry -> QST.updateStatus DST.CANCELLED activeSearchTry.id
+            SBooking.cancelBooking booking Nothing merchant
+          logInfo $ "Cancelled booking " <> bookingId.getId <> ": no driver assigned by its cancel time"
+          pure Complete
+    _ -> do
+      logInfo $ "Booking " <> bookingId.getId <> " is no longer unassigned; nothing to cancel"
+      pure Complete
 
 processSendSearchRequestJob ::
   SendSearchRequestJobFlow m r c =>
