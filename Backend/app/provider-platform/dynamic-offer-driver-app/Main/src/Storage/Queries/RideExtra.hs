@@ -458,6 +458,7 @@ updateAll rideId ride = do
       Se.Set BeamR.cancellationDuesCommission ride.cancellationDuesCommission,
       Se.Set BeamR.cancellationDuesCommissionTaxBreakup (toJSON <$> ride.cancellationDuesCommissionTaxBreakup),
       Se.Set BeamR.discountAmount ride.discountAmount,
+      Se.Set BeamR.offerDriverMessages ride.offerDriverMessages,
       Se.Set BeamR.paymentCharge ride.paymentCharge,
       Se.Set BeamR.paymentChargeBearer ride.paymentChargeBearer,
       Se.Set BeamR.tripEndTime ride.tripEndTime,

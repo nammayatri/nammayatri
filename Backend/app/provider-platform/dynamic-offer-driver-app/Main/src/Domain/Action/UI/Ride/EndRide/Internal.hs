@@ -38,6 +38,7 @@ module Domain.Action.UI.Ride.EndRide.Internal
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified BecknV2.OnDemand.Settlement as Fields
 import qualified Data.HashMap.Strict as HM
@@ -105,6 +106,7 @@ import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import Lib.Scheduler.Environment (JobCreatorEnv)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.Scheduler.Types (SchedulerType)
@@ -607,8 +609,21 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       rawBaseFare = totalFare - taxAmount - tollAmount - tollVatAmount - parkingAmount - parkingVatAmount - airportFeeAmount - airportFeeTaxAmount - fromMaybe 0 fareParams.customerCancellationDues - fromMaybe 0 fareParams.paymentProcessingFee - fromMaybe 0 fareParams.paymentProcessingFeeTax
       customerDiscountAmount = fromMaybe 0 ride.discountAmount
       tipAmount = fromMaybe 0 ride.tipAmount
-      discountSubsidyAmount = min customerDiscountAmount (max 0 rawBaseFare)
-      baseFare = rawBaseFare - discountSubsidyAmount
+      -- A fixed-price discount above the discountable fare pays for the charges it includes, line by line as the
+      -- rider side books it; the rest comes off the ride fare and then the ride tax.
+      chargesDiscount = maybe (pure (0, 0)) (\includedCharges -> FC.includedChargesDiscount includedCharges fareParams customerDiscountAmount) booking.fixedPriceIncludedCharges
+      (tollDiscountAmount, tollVatDiscountAmount) = chargesDiscount.toll
+      (parkingDiscountAmount, parkingVatDiscountAmount) = chargesDiscount.parking
+      (airportFeeDiscountAmount, airportFeeTaxDiscountAmount) = chargesDiscount.airportEntryFee
+      (carriedDuesDiscountAmount, carriedDuesTaxDiscountAmount) = chargesDiscount.cancellationFee
+      chargesDiscountAmount = FB.chargesDiscountTotal chargesDiscount
+      rideDiscountAmount = customerDiscountAmount - chargesDiscountAmount
+      rideFareDiscountAmount = min rideDiscountAmount (max 0 rawBaseFare)
+      rideTaxDiscountAmount = if isJust booking.fixedPriceIncludedCharges then min (rideDiscountAmount - rideFareDiscountAmount) taxAmount else 0
+      discountSubsidyAmount = rideFareDiscountAmount + rideTaxDiscountAmount + chargesDiscountAmount
+      baseFare = rawBaseFare - rideFareDiscountAmount
+      -- A fixed-price ride without a method is paid by hand.
+      isManualOfferRedemption = isJust booking.fixedPriceIncludedCharges && customerDiscountAmount > 0 && booking.fixedPriceRedemptionMethod /= Just DOffer.CREDIT_TO_WALLET
 
   let driverOrFleetPersonId = fromMaybe ride.driverId ride.fleetOwnerId
       (holdCounterparty, holdOwnerId) = case ride.fleetOwnerId of
@@ -650,7 +665,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
         pure (Nothing, rate)
 
     mbPanCard <- QPanCard.findByDriverId driverOrFleetPersonId
-    let tdsBaseAmount = max 0 (baseFare + tollAmount + parkingAmount + airportFeeAmount + carriedDuesBaseAmount)
+    let tdsBaseAmount = max 0 (baseFare + tollAmount - tollDiscountAmount + parkingAmount - parkingDiscountAmount + airportFeeAmount - airportFeeDiscountAmount + carriedDuesBaseAmount - carriedDuesDiscountAmount)
         effectiveTdsRate = computeEffectiveTdsRate mbPanCard mbTdsRate transporterConfig.taxConfig
         fyStartMonth = transporterConfig.analyticsConfig.financialYearStartMonth
     -- Bucket by the ride's own merchant-local date (its end time), never by "now": a retried job that runs
@@ -802,15 +817,15 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       -- driver wallet stay untouched for cash that flowed rider → driver
       -- directly.
       let passThroughTaxComponents =
-            [ (tollVatAmount, walletReferenceTollChargesTax taxRegime),
-              (parkingVatAmount, walletReferenceParkingChargesTax taxRegime),
-              (airportFeeTaxAmount, walletReferenceAirportEntryFeeChargesTax taxRegime)
+            [ (tollVatAmount - tollVatDiscountAmount, walletReferenceTollChargesTax taxRegime),
+              (parkingVatAmount - parkingVatDiscountAmount, walletReferenceParkingChargesTax taxRegime),
+              (airportFeeTaxAmount - airportFeeTaxDiscountAmount, walletReferenceAirportEntryFeeChargesTax taxRegime)
             ]
           passThroughComponents =
             filter ((> 0) . fst) $
-              [ (tollAmount, walletReferenceTollCharges),
-                (parkingAmount, walletReferenceParkingCharges),
-                (airportFeeAmount, walletReferenceAirportEntryFeeCharges)
+              [ (tollAmount - tollDiscountAmount, walletReferenceTollCharges),
+                (parkingAmount - parkingDiscountAmount, walletReferenceParkingCharges),
+                (airportFeeAmount - airportFeeDiscountAmount, walletReferenceAirportEntryFeeCharges)
               ]
                 <> (if isVat then passThroughTaxComponents else [])
           postEarning (amt, ref) =
@@ -825,7 +840,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
         then do
           let rideEarningComponents =
                 [ (baseFare, walletReferenceBaseRide),
-                  (taxAmount, taxRef)
+                  (taxAmount - rideTaxDiscountAmount, taxRef)
                 ]
                   <> passThroughComponents
           forM_ rideEarningComponents postEarning
@@ -835,31 +850,49 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
           forM_ rideEarningComponents postEarning
           -- GST tax: online → BAP routes customer's GST to govt via BPP (2-leg);
           --          cash   → driver remits cash-collected GST from wallet.
-          forM_ ((taxAmount, taxRef) : filter ((> 0) . fst) passThroughTaxComponents) $ \(govtTaxAmount, govtTaxRef) ->
+          -- A tax a fixed-price discount paid for reaches the wallet with the subsidy, so the wallet passes it on. On a cash
+          -- ride the wallet also remits the collected tax, so both parts go in one leg: a leg is posted once per reference.
+          let govtTaxComponents =
+                (taxAmount - rideTaxDiscountAmount, rideTaxDiscountAmount, taxRef) :
+                filter
+                  (\(collectedTax, discountedTax, _) -> collectedTax + discountedTax > 0)
+                  [ (tollVatAmount - tollVatDiscountAmount, tollVatDiscountAmount, walletReferenceTollChargesTax taxRegime),
+                    (parkingVatAmount - parkingVatDiscountAmount, parkingVatDiscountAmount, walletReferenceParkingChargesTax taxRegime),
+                    (airportFeeTaxAmount - airportFeeTaxDiscountAmount, airportFeeTaxDiscountAmount, walletReferenceAirportEntryFeeChargesTax taxRegime)
+                  ]
+          forM_ govtTaxComponents $ \(collectedTax, discountedTax, govtTaxRef) ->
             if isOnline
               then do
-                if shouldSetBapPending
-                  then void $ transferPending BuyerAsset BuyerExternal govtTaxAmount govtTaxRef
-                  else transfer_ BuyerAsset BuyerExternal govtTaxAmount govtTaxRef
-                void $ transfer BuyerExternal GovtIndirect govtTaxAmount govtTaxRef Nothing
-              else void $ transfer OwnerLiability GovtIndirect govtTaxAmount govtTaxRef Nothing
+                when (collectedTax > 0 || discountedTax == 0) $ do
+                  if shouldSetBapPending
+                    then void $ transferPending BuyerAsset BuyerExternal collectedTax govtTaxRef
+                    else transfer_ BuyerAsset BuyerExternal collectedTax govtTaxRef
+                  void $ transfer BuyerExternal GovtIndirect collectedTax govtTaxRef Nothing
+                when (discountedTax > 0) $
+                  void $ transfer OwnerLiability GovtIndirect discountedTax govtTaxRef Nothing
+              else void $ transfer OwnerLiability GovtIndirect (collectedTax + discountedTax) govtTaxRef Nothing
       let carriedDuesTaxRef = walletReferenceCustomerCancellationTax taxRegime
-      when (carriedDuesBaseAmount > 0) $
+          carriedDuesBaseOwed = carriedDuesBaseAmount - carriedDuesDiscountAmount
+          carriedDuesTaxOwed = carriedDuesTaxAmount - carriedDuesTaxDiscountAmount
+      when (carriedDuesBaseOwed > 0) $
         if isOnline
-          then void $ transfer BuyerAsset OwnerLiability carriedDuesBaseAmount walletReferenceCustomerCancellationCharges Nothing
-          else void $ transfer BuyerControl OwnerControl carriedDuesBaseAmount walletReferenceCustomerCancellationCharges Nothing
-      when (carriedDuesTaxAmount > 0) $
-        case (isVat, isOnline) of
-          (True, True) -> void $ transfer BuyerAsset OwnerLiability carriedDuesTaxAmount carriedDuesTaxRef Nothing
-          (True, False) -> void $ transfer BuyerControl OwnerControl carriedDuesTaxAmount carriedDuesTaxRef Nothing
-          (False, True) -> void $ transfer BuyerAsset GovtIndirect carriedDuesTaxAmount carriedDuesTaxRef Nothing
-          (False, False) -> void $ transfer OwnerLiability GovtIndirect carriedDuesTaxAmount carriedDuesTaxRef Nothing
+          then void $ transfer BuyerAsset OwnerLiability carriedDuesBaseOwed walletReferenceCustomerCancellationCharges Nothing
+          else void $ transfer BuyerControl OwnerControl carriedDuesBaseOwed walletReferenceCustomerCancellationCharges Nothing
+      -- On a cash GST ride the wallet remits the collected and the discounted dues tax in one leg, as for the ride tax.
+      case (isVat, isOnline) of
+        (True, True) -> when (carriedDuesTaxOwed > 0) $ void $ transfer BuyerAsset OwnerLiability carriedDuesTaxOwed carriedDuesTaxRef Nothing
+        (True, False) -> when (carriedDuesTaxOwed > 0) $ void $ transfer BuyerControl OwnerControl carriedDuesTaxOwed carriedDuesTaxRef Nothing
+        (False, True) -> do
+          when (carriedDuesTaxOwed > 0) $ void $ transfer BuyerAsset GovtIndirect carriedDuesTaxOwed carriedDuesTaxRef Nothing
+          when (carriedDuesTaxDiscountAmount > 0) $ void $ transfer OwnerLiability GovtIndirect carriedDuesTaxDiscountAmount carriedDuesTaxRef Nothing
+        (False, False) -> when (carriedDuesTaxAmount > 0) $ void $ transfer OwnerLiability GovtIndirect carriedDuesTaxAmount carriedDuesTaxRef Nothing
       -- TDS — driver wallet reduces in both modes (cash driver owes platform).
       whenJust mbTdsAmount $ \tdsAmount ->
         void $ transfer OwnerLiability GovtDirect tdsAmount tdsRef Nothing
       -- BAP subsidy — BAP remits to BPP in both modes (2-leg pass-through); credits driver wallet.
+      -- A cash ride's fixed-price offer amount is paid to the driver by hand, so it stays out of the wallet.
       let discountsRef = walletReferenceDiscounts
-      when (discountSubsidyAmount > 0) $ do
+      when (discountSubsidyAmount > 0 && not (isManualOfferRedemption && not isOnline)) $ do
         if shouldSetBapPending
           then void $ transferPending BuyerAsset BuyerExternal discountSubsidyAmount discountsRef
           else transfer_ BuyerAsset BuyerExternal discountSubsidyAmount discountsRef

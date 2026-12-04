@@ -604,7 +604,7 @@ mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFa
                   offerBasePrice = mkPrice (Just q.estimatedFare.currency) offerBaseAmount
                in (show q.vehicleServiceTierType, mbBreakup, offerBasePrice)
           )
-      products = map (\(_, (productId, _, price)) -> (productId, price)) quoteEntitiesWithCtx
+      products = map (\(_, (productId, mbBreakup, price)) -> (productId, price, SOffer.chargesOutsideOffer mbBreakup)) quoteEntitiesWithCtx
   productOffers <-
     -- No products means no basket to price, and the response is only ever read back by
     -- productId, so the provider can have nothing to say. Skipping saves a full round trip
@@ -613,7 +613,7 @@ mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFa
       then
         withTryCatch
           "getOffers:offerListWithBasket"
-          (SOffer.offerListWithBasket searchReq.merchantId searchReq.riderId searchReq.merchantOperatingCityId DOrder.RideHailing products [] quoteList Nothing Nothing (Just searchReq))
+          (SOffer.offerListWithBasket searchReq.merchantId searchReq.riderId searchReq.merchantOperatingCityId DOrder.RideHailing products [] quoteList Nothing Nothing (Just searchReq) Nothing)
           >>= \case
             Left _ -> pure []
             Right r -> pure r
@@ -671,14 +671,14 @@ getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLooku
         offerBasePrice = mkPrice (Just e.estimatedFare.currency) offerBaseAmount
     pure (e, mbBreakup, offerBasePrice)
   let enableRideHailingOffers = maybe False (.enableRideHailingOffers) riderConfig
-      products = map (\(e, _, price) -> (show e.vehicleServiceTierType, price)) estimatesWithCtx
+      products = map (\(e, mbBreakup, price) -> (show e.vehicleServiceTierType, price, SOffer.chargesOutsideOffer mbBreakup)) estimatesWithCtx
   productOffers <-
     -- Same as the quotes path: an empty basket can only come back empty.
     if enableRideHailingOffers && not (null products)
       then
         withTryCatch
           "getEstimates:offerListWithBasket"
-          (SOffer.offerListWithBasket searchRequest.merchantId searchRequest.riderId searchRequest.merchantOperatingCityId DOrder.RideHailing products sortedEstimates [] Nothing Nothing (Just searchRequest))
+          (SOffer.offerListWithBasket searchRequest.merchantId searchRequest.riderId searchRequest.merchantOperatingCityId DOrder.RideHailing products sortedEstimates [] Nothing Nothing (Just searchRequest) Nothing)
           >>= \case
             Left _ -> pure []
             Right r -> pure r

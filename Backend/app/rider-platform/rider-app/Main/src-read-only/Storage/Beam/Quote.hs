@@ -38,6 +38,7 @@ data QuoteT f = QuoteT
     distanceToNearestDriverValue :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecDistance),
     driverOfferId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     fareProductType :: B.C f Domain.Types.FarePolicy.FareProductType.FareProductType,
+    fixedPriceIncludedCharges :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     meterRideBppQuoteId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     rentalDetailsId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     specialZoneQuoteId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),

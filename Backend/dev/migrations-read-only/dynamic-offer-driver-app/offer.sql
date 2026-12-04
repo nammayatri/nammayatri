@@ -52,3 +52,14 @@ ALTER TABLE atlas_driver_offer_bpp.offer ADD COLUMN valid_from timestamp with ti
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.offer ADD COLUMN show_milestone_card boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.offer ADD COLUMN fixed_price_included_charges text[] ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.offer ADD COLUMN driver_redemption_method text ;
+ALTER TABLE atlas_driver_offer_bpp.offer ADD COLUMN driver_messages json ;

@@ -17,6 +17,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Common
 import qualified Kernel.Utils.Common
+import qualified Lib.Payment.Domain.Types.Offer
 import qualified Lib.Types.SpecialLocation
 import qualified SharedLogic.Type
 import Tools.Beam.UtilsTH
@@ -58,6 +59,8 @@ data BookingT f = BookingT
     fareParametersId :: B.C f Kernel.Prelude.Text,
     fareSettlementType :: B.C f (Kernel.Prelude.Maybe Lib.Types.SpecialLocation.FareSettlementType),
     financeInvoiceId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    fixedPriceIncludedCharges :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
+    fixedPriceRedemptionMethod :: (B.C f (Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Offer.DriverRedemptionMethod)),
     fromLocGeohash :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     fromLocationId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     hasStops :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),

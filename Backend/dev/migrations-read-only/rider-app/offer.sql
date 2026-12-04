@@ -51,3 +51,14 @@ ALTER TABLE atlas_app.offer ADD COLUMN valid_from timestamp with time zone ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.offer ADD COLUMN show_milestone_card boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.offer ADD COLUMN fixed_price_included_charges text[] ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.offer ADD COLUMN driver_redemption_method text ;
+ALTER TABLE atlas_app.offer ADD COLUMN driver_messages json ;

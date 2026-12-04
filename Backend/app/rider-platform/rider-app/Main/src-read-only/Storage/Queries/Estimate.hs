@@ -43,12 +43,13 @@ findBySRIdAndStatus status requestId = do findOneWithKV [Se.And [Se.Is Beam.stat
 updateSelectedOfferId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Types.Id.Id Domain.Types.Estimate.Estimate -> m ()))
-updateSelectedOfferId selectedOfferId selectedOfferDiscountAmount id = do
+  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe [Kernel.Prelude.Text] -> (Kernel.Types.Id.Id Domain.Types.Estimate.Estimate -> m ())))
+updateSelectedOfferId selectedOfferId selectedOfferDiscountAmount fixedPriceIncludedCharges id = do
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.selectedOfferId selectedOfferId,
       Se.Set Beam.selectedOfferDiscountAmount selectedOfferDiscountAmount,
+      Se.Set Beam.fixedPriceIncludedCharges fixedPriceIncludedCharges,
       Se.Set Beam.updatedAt _now
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -99,6 +100,7 @@ updateByPrimaryKey (Domain.Types.Estimate.Estimate {..}) = do
       Se.Set Beam.estimatedStaticDuration estimatedStaticDuration,
       Se.Set Beam.estimatedTotalFare (Kernel.Types.Price.getPriceAmount estimatedTotalFare),
       Se.Set Beam.fareSettlementType fareSettlementType,
+      Se.Set Beam.fixedPriceIncludedCharges fixedPriceIncludedCharges,
       Se.Set Beam.insuredAmount insuredAmount,
       Se.Set Beam.isAirConditioned isAirConditioned,
       Se.Set Beam.isBlockedRoute isBlockedRoute,

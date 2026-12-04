@@ -142,6 +142,7 @@ Estimate:
     insuredAmount: Maybe Text
     selectedOfferId: Maybe Text
     selectedOfferDiscountAmount: Maybe HighPrecMoney
+    fixedPriceIncludedCharges: Maybe [Text]
     isMultimodalSearch: Maybe Bool
     riderTaxRates: Maybe RiderTaxRates
 
@@ -313,7 +314,7 @@ Estimate:
 
     updateSelectedOfferId:
       kvFunction: updateOneWithKV
-      params: [selectedOfferId, selectedOfferDiscountAmount]
+      params: [selectedOfferId, selectedOfferDiscountAmount, fixedPriceIncludedCharges]
       where: id
 
     updateStatusAndProviderUrl:
