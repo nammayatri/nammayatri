@@ -40,6 +40,7 @@ module SharedLogic.FRFSSeller.Common
     prefixFor,
     subscriberSigningKey,
     sellerAuthManagers,
+    sellerKeyConfig,
   )
 where
 
@@ -392,9 +393,15 @@ subscriberSigningKey appKey sellerConfig = case sellerConfig.signingPrivateKey o
         logError $ "integrated_bpp_config " <> sellerConfig.id.getId <> ": signingPrivateKey is not a readable base64 32-byte Ed25519 seed, its seller signs with the app key"
         pure appKey
 
--- | Signing http managers for the beckn_config rows of sellers that carry their own key,
--- keyed like 'prepareAuthManagers' so they can shadow the app-key managers for the same
--- subscriber ids. One key per seller merchant: its first FRFS/METRO/MULTIMODAL row wins.
+-- | The config row a seller merchant's signing key is read from: its first row carrying
+-- one. Startup and site verification both choose through this, so they sign with the same
+-- key. A merchant is expected to hold one key; rows with different keys are not supported.
+sellerKeyConfig :: Id DM.Merchant -> [DIBC.IntegratedBPPConfig] -> Maybe DIBC.IntegratedBPPConfig
+sellerKeyConfig merchantId = find (\sellerConfig -> sellerConfig.merchantId == merchantId && isJust sellerConfig.signingPrivateKey)
+
+-- | Signing http managers for the FRFS metro beckn_config rows (the seller's own identity,
+-- as 'sellerBecknConfig' resolves it) of merchants that carry their own key, keyed like
+-- 'prepareAuthManagers' so they can shadow the app-key managers for the same subscriber ids.
 sellerAuthManagers :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r, MonadCatch m) => R.FlowRuntime -> AppEnv -> [DBC.BecknConfig] -> m (HM.HashMap Text Http.ManagerSettings)
 sellerAuthManagers flowRt appEnv becknConfigs = do
   sellerConfigs <-
@@ -403,12 +410,14 @@ sellerAuthManagers flowRt appEnv becknConfigs = do
       Left err -> do
         logError $ "Could not load seller configs, every seller signs with the app key: " <> show err
         pure []
-  let firstPerMerchant = HM.fromListWith (\_ earlier -> earlier) [(sellerConfig.merchantId.getId, sellerConfig) | sellerConfig <- sellerConfigs]
-  sellerKeys <- forM (HM.filter (isJust . (.signingPrivateKey)) firstPerMerchant) (subscriberSigningKey appEnv.signingKey)
+  let keyConfigs = HM.fromList [(sellerConfig.merchantId.getId, sellerConfig) | merchantId <- (.merchantId) <$> sellerConfigs, Just sellerConfig <- [sellerKeyConfig merchantId sellerConfigs]]
+  sellerKeys <- forM keyConfigs (subscriberSigningKey appEnv.signingKey)
   pure $
     mconcat
       [ prepareAuthManagers flowRt (appEnv {signingKey = key} :: AppEnv) [(cfg.subscriberId, cfg.uniqueKeyId)]
         | cfg <- becknConfigs,
+          cfg.domain == show FRFSEnums.FRFS,
+          cfg.vehicleCategory == BecknSpec.METRO,
           Just merchantId <- [cfg.merchantId],
           Just key <- [HM.lookup merchantId.getId sellerKeys]
       ]
