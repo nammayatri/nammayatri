@@ -96,12 +96,28 @@ linkAssignedRun req = do
       -- the anchor is made even when nobody rides: the run's events then always find it, so an event without one
       -- means the run is not linked yet (applyRunEvent)
       anchor <- ensureAnchor merchant trip.merchantOperatingCityId anchorPersonId req
-      if null riding
+      -- an employee who left the run (cancelled, or did not show up at the pickup) is not put back on it when it is linked
+      -- again (the next driver's ride, or a repeated link): their latest booking on the run is CANCELLED. Those waiting
+      -- for the next driver after a drop are REALLOCATED, and do come back.
+      leaverBookings <- filter ((== DRB.CANCELLED) . (.status)) <$> latestEmployeeBookings anchor
+      let leavers = map (.riderId.getId) leaverBookings
+          toAttach = filter (\p -> p.personId `notElem` leavers) riding
+      unless (null leavers) $ do
+        logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> "): not put back on it, they left: " <> show leavers
+        -- the new ride has every stop of the run again (a leaver's stop was skipped on the ride they left): the
+        -- leavers' stops nobody still riding uses are skipped on it too, as when they left
+        let usedBy p pt = RideRun.samePoint pt (LatLong p.pickup.lat p.pickup.lon) || RideRun.samePoint pt (LatLong p.drop.lat p.drop.lon)
+            leaverPoints = concat [toLatLong b.fromLocation : maybeToList (toLatLong <$> dropOf b) | b <- leaverBookings]
+            unused = nubBy RideRun.samePoint [pt | pt <- leaverPoints, not (any (`usedBy` pt) toAttach)]
+        unless (null unused) $
+          RideRunFlow.safely "skip leavers' stops" $
+            void $ CallBPPInternal.rideRunSkipStops merchant.driverOfferApiKey merchant.driverOfferBaseUrl req.bppRideId (CallBPPInternal.RideRunSkipStopsReq unused)
+      if null toAttach
         then do
-          logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): linked, nobody to attach (no CONFIRMED employee with a stop)"
+          logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): linked, nobody to attach (no CONFIRMED employee with a stop still on the run)"
           pure API.AttachRunPassengersRes {bookingIds = [], bppRideId = req.bppRideId}
         else do
-          res <- RideRunFlow.attachPassengers anchor.id API.AttachRunPassengersReq {passengers = riding}
+          res <- RideRunFlow.attachPassengers anchor.id API.AttachRunPassengersReq {passengers = toAttach}
           logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): " <> show (length res.bookingIds) <> " employees attached"
           pure res
 
@@ -231,15 +247,30 @@ cancelRun req =
       whenJust (find (\r -> r.status `notElem` [DRide.CANCELLED, DRide.COMPLETED]) anchorRides) $ \ride -> do
         RideRunFlow.onRunCancelled ride.bppRideId source
         QRide.updateStatus ride.id DRide.CANCELLED
-      legs <- concat <$> mapM (QRide.findAllByBPPRideId . (.bppRideId)) anchorRides
-      bookings <- catMaybes <$> mapM (QRB.findById . (.bookingId)) (filter ((/= anchorBooking.id) . (.bookingId)) legs)
-      let latestPerRider = HM.elems $ HM.fromListWith (\a b -> if a.createdAt >= b.createdAt then a else b) [(b.riderId.getId, b) | b <- bookings]
-          waiting = filter ((== DRB.REALLOCATED) . (.status)) latestPerRider
+      waiting <- filter ((== DRB.REALLOCATED) . (.status)) <$> latestEmployeeBookings anchorBooking
       forM_ waiting $ \booking ->
         RideRunFlow.safely "cancel waiting employee" $
           Common.cancellationTransaction booking Nothing source Nothing Nothing Nothing Nothing Nothing False False (PaymentCharge.settlementFromTags Nothing)
       QRB.updateStatus anchorBooking.riderId anchorBooking.id DRB.CANCELLED
       logInfo $ "corporate run " <> req.bppBookingId <> ": cancelled; " <> show (length waiting) <> " waiting employees cancelled too"
+
+toLatLong :: DL.Location -> LatLong
+toLatLong loc = LatLong loc.lat loc.lon
+
+dropOf :: DRB.Booking -> Maybe DL.Location
+dropOf booking = case booking.bookingDetails of
+  DRB.OneWayDetails details -> Just details.toLocation
+  _ -> Nothing
+
+-- | Each employee's latest booking on the run, over every driver's ride of it (the anchor booking has one ride per
+-- driver; each ride's employees have their own bookings). Its status says where they are: active on the current ride,
+-- REALLOCATED (waiting for the next driver after a drop), CANCELLED (left or did not show up) or COMPLETED.
+latestEmployeeBookings :: DRB.Booking -> Flow [DRB.Booking]
+latestEmployeeBookings anchorBooking = do
+  anchorRides <- QRide.findAllByRBId anchorBooking.id
+  legs <- concat <$> mapM (QRide.findAllByBPPRideId . (.bppRideId)) anchorRides
+  bookings <- catMaybes <$> mapM (QRB.findById . (.bookingId)) (filter ((/= anchorBooking.id) . (.bookingId)) legs)
+  pure $ HM.elems $ HM.fromListWith (\a b -> if a.createdAt >= b.createdAt then a else b) [(b.riderId.getId, b) | b <- bookings]
 
 setAnchorBooking :: Id DRB.Booking -> DRB.BookingStatus -> Flow ()
 setAnchorBooking bookingId status = do
