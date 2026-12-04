@@ -61,6 +61,7 @@ library
       API.Internal.Cac
       API.Internal.CallCustomerFCM
       API.Internal.CancellationDues
+      API.Internal.CorporateShuttle
       API.Internal.CustomerCancellationDues
       API.Internal.DriverCoordinates
       API.Internal.DriverInactiveFCM
@@ -345,6 +346,7 @@ library
       Domain.Action.Internal.Cac
       Domain.Action.Internal.CallCustomerFCM
       Domain.Action.Internal.CancellationDues
+      Domain.Action.Internal.CorporateShuttle
       Domain.Action.Internal.CustomerCancellationDues
       Domain.Action.Internal.DriverCoordinates
       Domain.Action.Internal.DriverInactiveFCM
@@ -653,6 +655,7 @@ library
       SharedLogic.Allocator.Jobs.Settlement.SAPRideRevenueDispatch
       SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion
       SharedLogic.Allocator.Jobs.Settlement.SubscriptionTotals
+      SharedLogic.Allocator.Jobs.SharedRun.CorporateRunEvent
       SharedLogic.Allocator.Jobs.SharedRun.MaterialiseSharedRuns
       SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival
       SharedLogic.Allocator.Jobs.SpecialZoneQueue.TriggerSpecialZoneNotify
@@ -869,6 +872,7 @@ library
       SharedLogic.Settlement
       SharedLogic.SharedCab.RiderClient
       SharedLogic.SharedRun.Assign
+      SharedLogic.SharedRun.Corporate
       SharedLogic.SharedRun.Fare
       SharedLogic.SharedRun.Knobs
       SharedLogic.SharedRun.Materialise

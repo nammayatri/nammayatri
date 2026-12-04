@@ -69,6 +69,12 @@ ShuttleTrip:
       where:
         and: [personId, serviceDate, session]
 
+    # a trip's riders on one date: the employees a run of that trip carries
+    findAllByTripIdAndServiceDate:
+      kvFunction: findAllWithKV
+      where:
+        and: [tripId, serviceDate]
+
     deleteById:
       kvFunction: deleteWithKV
       where: id

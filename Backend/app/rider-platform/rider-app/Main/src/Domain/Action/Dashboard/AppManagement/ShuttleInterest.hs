@@ -37,6 +37,7 @@ module Domain.Action.Dashboard.AppManagement.ShuttleInterest
     getShuttleInterestHistory,
     postShuttleInterestSessionWindow,
     currentTestWindow,
+    sendRunsIfUnsent,
   )
 where
 
@@ -96,6 +97,7 @@ import qualified SharedLogic.CorporateShuttle.MainRoads as MainRoads
 import qualified SharedLogic.CorporateShuttle.PlannerConfig as PC
 import SharedLogic.CorporateShuttle.ReplanConfig (ReplanPlan (..), SessionReplanConfig, bufferMaxOf, bufferWarnOf, capSeats, dynamicLimits, dynamicSeatsOf, maxPickupShiftOf, minRidersToRunOf, parsePlan, planText, selectedPlanOf, sessionReplanConfigOf, testModeOf)
 import qualified SharedLogic.CorporateShuttle.RoutePlanner as RP
+import qualified SharedLogic.CorporateShuttle.RunLink as RunLink
 import qualified SharedLogic.CorporateShuttle.TransitHubs as TransitHubs
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
 import qualified SharedLogic.CorporateShuttle.TripStops as TS
@@ -1880,7 +1882,7 @@ finaliseSession cityId date session = do
       logEvent merchantOperatingCity date session "FINALISED" Nothing (finalisedSummary plans <> maybe "" ("; on the last saved base, not GIMS's now: " <>) notRefreshed) (Just (plansDetails plans))
 
 -- | Confirm a closed session on FR or DR: every rider's trip is updated to it and they are told their stop and time. Once and
--- for all: drivers get their runs from it. Gives whether this call confirmed it (False: it already was).
+-- for all: drivers get their runs from it (RunLink.sendConfirmedTrips). Gives whether this call confirmed it (False: it already was).
 confirmSession :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> ReplanPlan -> Text -> Environment.Flow Bool
 confirmSession merchantOperatingCity date session choice who = do
   config <- requireCorpConfig merchantOperatingCity
@@ -1898,7 +1900,23 @@ confirmSession merchantOperatingCity date session choice who = do
         pure (Just legs)
   -- outside the session's lock, and not awaited: a push per rider
   whenJust mbLegs $ \legs -> fork "corporateShuttle:tellRiders" $ tellRiders merchantOperatingCity date session legs
+  -- and the session's trips, with their stops and times, become the drivers' runs
+  whenJust mbLegs $ \_ -> fork "corporateShuttle:sendConfirmedTrips" $ sendRunsIfUnsent cityId date session
   pure (isJust mbLegs)
+
+-- | A confirmed session's trips go to the driver platform to become its runs, until it has them all: confirmSession sends
+-- them, and the FinaliseShuttleSessions job sends again a session whose send failed (the driver platform was down, say).
+sendRunsIfUnsent :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow ()
+sendRunsIfUnsent cityId date session = do
+  confirmed <- isJust <$> finalisedPlan cityId date session
+  sent <- fromMaybe False <$> Redis.safeGet (runsSentKey cityId date session)
+  when (confirmed && not sent) $ do
+    merchantOperatingCity <- QMerchantOperatingCity.findById cityId >>= fromMaybeM (InvalidRequest ("City not found: " <> cityId.getId))
+    allMade <- RunLink.sendConfirmedTrips merchantOperatingCity date session
+    when allMade $ Redis.setExp (runsSentKey cityId date session) True sessionTtl
+
+runsSentKey :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
+runsSentKey cityId date session = "CorporateShuttle:RunsSent:" <> cityId.getId <> ":" <> show date <> ":" <> show session
 
 -- | A closed session ops have not confirmed in time is confirmed on the feed's default plan. Nothing when its window is still
 -- open, or it is confirmed.
@@ -2752,7 +2770,7 @@ postShuttleInterestSessionReset merchantShortId opCity serviceDate session = do
     trips <- QShuttleTrip.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId serviceDate session
     -- everyone back to their base route (below), the cancelled ones too
     allInParallel (\t -> changeTrip merchantOperatingCity serviceDate session t.personId (\x -> Just (withLeg Nothing x) {DShuttleTrip.status = DShuttleTrip.SCHEDULED, DShuttleTrip.ticketId = Nothing})) trips
-    forM_ [sessionKey, sessionPlansKey, chosenPlanKey, droppedStopsKey, cutoffKey, confirmByKey] $ \k -> void (Redis.del (k cityId serviceDate session))
+    forM_ [sessionKey, sessionPlansKey, chosenPlanKey, droppedStopsKey, cutoffKey, confirmByKey, runsSentKey] $ \k -> void (Redis.del (k cityId serviceDate session))
     void (Redis.del (testWindowKey cityId))
     scheduleRows config merchantOperatingCity serviceDate session
     logEvent merchantOperatingCity serviceDate session "RESET" Nothing ("Test reset: " <> show (length trips) <> " riders back on their base route, the session's plans forgotten") Nothing

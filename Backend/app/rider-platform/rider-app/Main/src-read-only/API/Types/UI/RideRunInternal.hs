@@ -3,6 +3,7 @@
 module API.Types.UI.RideRunInternal where
 
 import Data.OpenApi (ToSchema)
+import qualified Data.Time.Calendar
 import qualified Domain.Types.BookingStatus
 import qualified Domain.Types.RideStatus
 import EulerHS.Prelude hiding (id)
@@ -10,7 +11,7 @@ import qualified Kernel.Prelude
 import Servant
 import Tools.Auth
 
-data AttachRunPassenger = AttachRunPassenger {drop :: RideRunPoint, personId :: Kernel.Prelude.Text, pickup :: RideRunPoint}
+data AttachRunPassenger = AttachRunPassenger {drop :: RideRunPoint, personId :: Kernel.Prelude.Text, pickup :: RideRunPoint, pickupTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -23,6 +24,49 @@ data AttachRunPassengersRes = AttachRunPassengersRes {bookingIds :: [Kernel.Prel
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ConfirmRunPickupReq = ConfirmRunPickupReq {boardedBookingIds :: [Kernel.Prelude.Text], noShowBookingIds :: [Kernel.Prelude.Text]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data CorporateRunAssignedReq = CorporateRunAssignedReq
+  { bppBookingId :: Kernel.Prelude.Text,
+    bppRideId :: Kernel.Prelude.Text,
+    driverMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    driverMobileNumber :: Kernel.Prelude.Text,
+    driverName :: Kernel.Prelude.Text,
+    routeCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    runDrop :: RideRunPoint,
+    runPickup :: RideRunPoint,
+    serviceDate :: Data.Time.Calendar.Day,
+    startTime :: Kernel.Prelude.UTCTime,
+    tripId :: Kernel.Prelude.Text,
+    vehicleColor :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleModel :: Kernel.Prelude.Text,
+    vehicleNumber :: Kernel.Prelude.Text,
+    vehicleServiceTierType :: Kernel.Prelude.Text,
+    vehicleVariant :: Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data CorporateRunEvent
+  = STARTED
+  | DRIVER_ARRIVED
+  | STOP_ARRIVED
+  | STOP_DEPARTED
+  | COMPLETED
+  | CANCELLED
+  | DRIVER_DROPPED
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data CorporateRunEventReq = CorporateRunEventReq
+  { bppBookingId :: Kernel.Prelude.Text,
+    bppRideId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cancelledBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    event :: CorporateRunEvent,
+    stopLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    stopLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

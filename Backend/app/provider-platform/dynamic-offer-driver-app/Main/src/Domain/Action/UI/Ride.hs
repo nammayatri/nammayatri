@@ -105,6 +105,7 @@ import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
 import SharedLogic.Ride
+import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import qualified SharedLogic.SharedRun.Session as RunSession
 import SharedLogic.Subscription.BillingModel (isExemptFromPostpaidDuesFlag)
 import Storage.Beam.IssueManagement ()
@@ -598,6 +599,7 @@ bookedStopAction rideId pt stopLocId action = do
       let request = CallBAPInternal.StopEventsReq CallBAPInternal.Depart rideId stopLM.order stopInfo.waitingTimeStart (Just now)
       -- a shared-route run has no rider-platform ride; its passengers follow the run through the manifest
       unless (DTrip.isSharedRouteTrip ride.tripCategory) $ void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
+      corporateStopEvent ride "STOP_DEPARTED"
       let mbNextStopFEIndex = if currentStopFEIndex + 1 < length stopsLM then Just (currentStopFEIndex + 1) else Nothing
       fork "FleetEngine:notifyStopDeparted" $
         FleetEngine.notifyStopDeparted ride.merchantOperatingCityId ride.id mbNextStopFEIndex
@@ -625,16 +627,28 @@ bookedStopAction rideId pt stopLocId action = do
       VID.addReachedStop rideId stopLM.order pt nowTs
       let request = CallBAPInternal.StopEventsReq CallBAPInternal.Arrive rideId stopLM.order now Nothing
       unless (DTrip.isSharedRouteTrip ride.tripCategory) $ void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
+      corporateStopEvent ride "STOP_ARRIVED"
       fork "FleetEngine:notifyStopArrived" $
         FleetEngine.notifyStopArrived ride.merchantOperatingCityId ride.id currentStopFEIndex
       -- a shared-route run departs at once from a stop where nobody boards or alights: its passengers are read as the
       -- run's session; the first and last stops are the run's pickup and drop and never come through here
       when (DTrip.isSharedRouteTrip ride.tripCategory) $ do
-        mbStopCode <- (>>= RunSession.stopCodeOf) <$> QLoc.findById stopLocId
-        session <- RunSession.runSession ride
-        whenJust mbStopCode $ \stopCode ->
-          unless (RunSession.boardingAt stopCode session || RunSession.alightingAt stopCode session) $
-            void $ stopAction rideId pt stopLocId DEPART
+        booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+        if CorporateRun.isCorporateRun booking
+          then do
+            -- a corporate run's employees are its ride run on the rider app: a stop none of them boards or alights at
+            -- is departed at once; with nobody listed (or the rider app not answering) the driver handles the stop
+            mbStop <- QLoc.findById stopLocId
+            passengers <- RideCommon.fetchRideRunPassengers ride.id
+            whenJust mbStop $ \stop ->
+              unless (null passengers || any (usesStop stop) passengers) $
+                void $ stopAction rideId pt stopLocId DEPART
+          else do
+            mbStopCode <- (>>= RunSession.stopCodeOf) <$> QLoc.findById stopLocId
+            session <- RunSession.runSession ride
+            whenJust mbStopCode $ \stopCode ->
+              unless (RunSession.boardingAt stopCode session || RunSession.alightingAt stopCode session) $
+                void $ stopAction rideId pt stopLocId DEPART
       pure Success
   where
     -- a stop skipped because a shared-run passenger left may lie ahead of the one being reached; it never blocks it
@@ -645,6 +659,16 @@ bookedStopAction rideId pt stopLocId action = do
     --   let stopInfo = find (\stop -> stop.stopLocId == stopLocId) stopsInfo
     --   isJust stopInfo
     isValidRideStatus status = status == DRide.INPROGRESS
+    -- a corporate run's employees follow its stops on the rider app (SharedLogic.SharedRun.Corporate)
+    corporateStopEvent ride event =
+      when (DTrip.isSharedRouteTrip ride.tripCategory) $ do
+        booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+        mbStop <- QLoc.findById stopLocId
+        whenJust mbStop $ \stop -> CorporateRun.queueRunEvent booking (Just ride.id) event (Just (stop.lat, stop.lon)) Nothing
+    -- an employee boards or alights at a stop when their pickup or drop is that GIMS stop (both come from GIMS)
+    usesStop stop p =
+      let near lat lon = distanceBetweenInMeters (LatLong stop.lat stop.lon) (LatLong lat lon) <= 50
+       in near p.pickupLat p.pickupLon || near p.dropLat p.dropLon
 
 uploadOdometerReading ::
   Id DMOC.MerchantOperatingCity ->

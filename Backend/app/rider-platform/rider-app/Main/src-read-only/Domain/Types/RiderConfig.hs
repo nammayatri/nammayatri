@@ -295,6 +295,7 @@ data CorporateShuttleConfig = CorporateShuttleConfig
     nearestStopsCount :: Kernel.Prelude.Int,
     planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
     requireSubscription :: Kernel.Prelude.Bool,
+    runAnchorPersonId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     seatsPerShuttle :: Kernel.Prelude.Int,
     showRideBeforeSec :: Kernel.Prelude.Int,
     stopSnapMeters :: Kernel.Prelude.Int

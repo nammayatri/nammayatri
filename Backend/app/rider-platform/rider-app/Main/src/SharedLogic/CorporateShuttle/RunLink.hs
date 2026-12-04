@@ -1,0 +1,524 @@
+{-
+ Copyright 2022-23, Juspay India Pvt Ltd
+
+ This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License
+
+ as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. This program
+
+ is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+
+ or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. You should have received a copy of
+
+ the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+-}
+
+-- | Corporate shuttle: puts a trip's employees on its run once the driver platform has a driver for it.
+--
+-- A session's trips are planned here (FR or DR, from the GIMS base) and live only in shuttle_trip. When ops (or the default)
+-- confirm the plan, 'sendConfirmedTrips' sends each trip with its stops and times to the driver platform, which makes it a
+-- run; nothing on this side stands behind the run until a driver is assigned. Then it becomes a ride run like a shared ride-hailing one: an anchor booking and ride, held by the city's
+-- ops account (corporateShuttleConfig.runAnchorPersonId) and carrying the driver platform's booking and ride ids, and one
+-- booking and ride per employee riding that trip that date (their shuttle_trip row, CONFIRMED), on the same BPP ride. Their
+-- pickup and drop are their stop and the office: stop to office in the morning, office to stop in the evening, and their
+-- booking's time is when the shuttle is at their pickup (stop_time in the morning, office_time in the evening). Fare is 0.
+--
+-- When the driver changes (the first driver dropped the run and another took it), the old ride's employees and anchor
+-- ride are closed and everyone rides on the new ride. A repeated call for the same ride attaches nobody twice.
+module SharedLogic.CorporateShuttle.RunLink
+  ( linkAssignedRun,
+    applyRunEvent,
+    sendConfirmedTrips,
+  )
+where
+
+import qualified API.Types.UI.RideRunInternal as API
+import qualified BecknV2.OnDemand.Settlement as PaymentCharge
+import qualified Data.HashMap.Strict as HM
+import Data.List (nubBy, sortOn)
+import qualified Data.Text as T
+import Data.Time (Day, UTCTime (..))
+import qualified Domain.Action.Beckn.Common as Common
+import qualified Domain.Types.Booking as DRB
+import qualified Domain.Types.BookingCancellationReason as DBCR
+import qualified Domain.Types.BookingStatus as DRB
+import qualified Domain.Types.Location as DL
+import Domain.Types.LocationAddress (LocationAddress (..))
+import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Person as DP
+import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.RideStatus as DRide
+import qualified Domain.Types.RiderConfig as DRC
+import qualified Domain.Types.ServiceTierType as ServiceTierType
+import qualified Domain.Types.ShuttleTrip as DShuttleTrip
+import qualified Domain.Types.VehicleVariant as DV
+import Environment
+import Kernel.External.Maps.Types (LatLong (..))
+import Kernel.Prelude
+import Kernel.Types.Common
+import Kernel.Types.Error
+import Kernel.Types.Id
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
+import Kernel.Utils.Common
+import qualified SharedLogic.CallBPPInternal as CallBPPInternal
+import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
+import qualified SharedLogic.RideRun as RideRun
+import qualified SharedLogic.RideRun.Flow as RideRunFlow
+import qualified SharedLogic.SharedCabPass as SharedCabPass
+import qualified SharedLogic.Type as BillingCategory
+import Storage.Beam.SystemConfigs ()
+import qualified Storage.CachedQueries.Merchant as CQM
+import qualified Storage.Queries.Booking as QRB
+import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.ShuttleTrip as QShuttleTrip
+
+linkAssignedRun :: API.CorporateRunAssignedReq -> Flow API.AttachRunPassengersRes
+linkAssignedRun req = do
+  trips <- QShuttleTrip.findAllByTripIdAndServiceDate (Just req.tripId) req.serviceDate
+  timeDiff <- maybe (pure (Seconds 19800)) (SharedCabPass.cityTimeDiff . (.merchantOperatingCityId)) (listToMaybe trips)
+  let confirmedRows = filter ((== DShuttleTrip.CONFIRMED) . (.status)) trips
+      riding = mapMaybe (passengerOf timeDiff (tripStartMinutes confirmedRows)) confirmedRows
+  case trips of
+    [] -> nobody "no shuttle_trip row"
+    trip : _
+      | null riding -> nobody "no CONFIRMED employee with a stop"
+      | otherwise -> do
+        shuttleCfg :: DRC.CorporateShuttleConfig <- SShuttleConfig.getShuttleConfig trip.merchantOperatingCityId
+        anchorPersonId <- shuttleCfg.runAnchorPersonId & fromMaybeM (InvalidRequest "corporateShuttleConfig.runAnchorPersonId is not set: a run's employees cannot be linked")
+        merchant <- CQM.findById trip.merchantId >>= fromMaybeM (MerchantNotFound trip.merchantId.getId)
+        anchor <- ensureAnchor merchant trip.merchantOperatingCityId (Id anchorPersonId) req
+        res <- RideRunFlow.attachPassengers anchor.id API.AttachRunPassengersReq {passengers = riding}
+        logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): " <> show (length res.bookingIds) <> " employees attached"
+        pure res
+  where
+    nobody why = do
+      logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): nobody to attach, " <> why
+      pure API.AttachRunPassengersRes {bookingIds = [], bppRideId = req.bppRideId}
+
+-- | The run's event, applied to its anchor ride and its employees' rides (SharedLogic.RideRun.Flow does the employees,
+-- as for a shared ride-hailing run). A run whose employees were never linked has no anchor ride: nothing to do.
+applyRunEvent :: API.CorporateRunEventReq -> Flow ()
+applyRunEvent req = case (req.event, req.bppRideId) of
+  (API.CANCELLED, _) -> cancelRun req
+  (_, Nothing) -> logInfo $ "corporate run " <> req.bppBookingId <> ": " <> show req.event <> " without a ride; nothing to do"
+  (_, Just rideIdText) -> do
+    let bppRideId = Id rideIdText
+        mbPoint = LatLong <$> req.stopLat <*> req.stopLon
+    QRide.findAnchorByBPPRideId bppRideId >>= \case
+      Nothing -> logInfo $ "corporate run " <> rideIdText <> ": " <> show req.event <> " for a run with no employees linked; nothing to do"
+      Just anchorRide
+        -- a ride already closed was replaced (the next driver's link moved its employees) or has ended: a late event
+        -- for it, e.g. the old driver's DRIVER_DROPPED queued before the new link, must not touch the run again
+        | anchorRide.status `elem` [DRide.CANCELLED, DRide.COMPLETED] ->
+          logInfo $ "corporate run " <> rideIdText <> ": " <> show req.event <> " for a ride already " <> show anchorRide.status <> "; ignored"
+      Just anchorRide -> do
+        logInfo $ "corporate run " <> rideIdText <> ": " <> show req.event
+        case req.event of
+          API.STARTED -> do
+            QRide.updateStatus anchorRide.id DRide.INPROGRESS
+            RideRunFlow.onRunStarted bppRideId
+          API.DRIVER_ARRIVED -> RideRunFlow.onRunDriverArrivedAtPickup bppRideId DRide.DRIVER_REACHED
+          API.STOP_ARRIVED -> whenJust mbPoint $ RideRunFlow.onRunStopArrived bppRideId
+          API.STOP_DEPARTED -> whenJust mbPoint $ RideRunFlow.onRunStopDeparted bppRideId
+          API.COMPLETED -> do
+            RideRunFlow.onRunCompleted bppRideId
+            QRide.updateStatus anchorRide.id DRide.COMPLETED
+            setAnchorBooking anchorRide.bookingId DRB.COMPLETED
+          API.DRIVER_DROPPED -> do
+            -- the run is searched again: its employees wait for the next driver, who gets them all on the new ride
+            closeRide anchorRide
+            setAnchorBooking anchorRide.bookingId DRB.NEW
+
+-- | The run is cancelled: the employees on its driver's ride, and those still waiting for a driver after a drop (their
+-- latest booking on the run REALLOCATED), are cancelled and told, as for a cancelled ride-hailing booking.
+cancelRun :: API.CorporateRunEventReq -> Flow ()
+cancelRun req =
+  QRB.findByBPPBookingId (Id req.bppBookingId) >>= \case
+    Nothing -> logInfo $ "corporate run " <> req.bppBookingId <> ": CANCELLED for a run with no employees linked; nothing to do"
+    Just anchorBooking -> do
+      let source = fromMaybe DBCR.ByMerchant (req.cancelledBy >>= readMaybe . toString)
+      anchorRides <- QRide.findAllByRBId anchorBooking.id
+      whenJust (find (\r -> r.status `notElem` [DRide.CANCELLED, DRide.COMPLETED]) anchorRides) $ \ride -> do
+        RideRunFlow.onRunCancelled ride.bppRideId source
+        QRide.updateStatus ride.id DRide.CANCELLED
+      legs <- concat <$> mapM (QRide.findAllByBPPRideId . (.bppRideId)) anchorRides
+      bookings <- catMaybes <$> mapM (QRB.findById . (.bookingId)) (filter ((/= anchorBooking.id) . (.bookingId)) legs)
+      let latestPerRider = HM.elems $ HM.fromListWith (\a b -> if a.createdAt >= b.createdAt then a else b) [(b.riderId.getId, b) | b <- bookings]
+          waiting = filter ((== DRB.REALLOCATED) . (.status)) latestPerRider
+      forM_ waiting $ \booking ->
+        RideRunFlow.safely "cancel waiting employee" $
+          Common.cancellationTransaction booking Nothing source Nothing Nothing Nothing Nothing Nothing False False (PaymentCharge.settlementFromTags Nothing)
+      QRB.updateStatus anchorBooking.riderId anchorBooking.id DRB.CANCELLED
+      logInfo $ "corporate run " <> req.bppBookingId <> ": cancelled; " <> show (length waiting) <> " waiting employees cancelled too"
+
+setAnchorBooking :: Id DRB.Booking -> DRB.BookingStatus -> Flow ()
+setAnchorBooking bookingId status = do
+  mbBooking <- QRB.findById bookingId
+  whenJust mbBooking $ \booking -> QRB.updateStatus booking.riderId booking.id status
+
+-- | An employee's leg on the run: their stop and the office, in the session's direction.
+passengerOf :: Seconds -> Maybe Int -> DShuttleTrip.ShuttleTrip -> Maybe API.AttachRunPassenger
+passengerOf timeDiff tripStart trip = do
+  stop <- point (fromMaybe "Stop" trip.stopName) <$> trip.stopLat <*> trip.stopLon
+  office <- point (fromMaybe "Office" trip.officeName) <$> trip.officeLat <*> trip.officeLon
+  let (pickup, dropPoint, pickupClock) = case trip.session of
+        DShuttleTrip.MORNING -> (stop, office, trip.stopTime)
+        DShuttleTrip.EVENING -> (office, stop, trip.officeTime)
+  pure API.AttachRunPassenger {personId = trip.personId.getId, pickup, drop = dropPoint, pickupTime = pickupClock >>= clockMinutes >>= localTimeOn timeDiff trip.serviceDate . onTripDay tripStart}
+  where
+    point address lat lon = API.RideRunPoint {lat, lon, address}
+
+-- | Minutes after midnight of an HH:MM clock.
+clockMinutes :: Text -> Maybe Int
+clockMinutes clock = case T.splitOn ":" clock of
+  [h, m] -> do
+    hours <- readMaybe (T.unpack h)
+    minutes <- readMaybe (T.unpack m)
+    guard (hours >= 0 && hours < 24 && minutes >= 0 && minutes < 60)
+    pure (hours * 60 + minutes)
+  _ -> Nothing
+
+-- | Where a trip's first point is on its service day, in minutes: its earliest stop in the morning (the stop farthest
+-- before the office), the office in the evening. A service day's trips start within it (GTFS), so the start is in
+-- [0, 1440) even when the office is reached after midnight. shuttle_trip keeps HH:MM only, so a trip that runs past
+-- midnight reads every time from here: one earlier on the clock than the start is the next day.
+tripStartMinutes :: [DShuttleTrip.ShuttleTrip] -> Maybe Int
+tripStartMinutes rows = do
+  row <- listToMaybe rows
+  office <- row.officeTime >>= clockMinutes
+  case row.session of
+    DShuttleTrip.EVENING -> pure office
+    DShuttleTrip.MORNING ->
+      let before = [(office - m) `mod` 1440 | r <- rows, Just m <- [r.stopTime >>= clockMinutes]]
+       in pure ((if null before then office else office - maximum before) `mod` 1440)
+
+-- | A clock time of the trip, as minutes after its service day's midnight: past 1440 when it is after midnight.
+onTripDay :: Maybe Int -> Int -> Int
+onTripDay tripStart m = case tripStart of
+  Just start -> start + (m - start) `mod` 1440
+  Nothing -> m
+
+-- | Minutes after a service day's local midnight, as UTC.
+localTimeOn :: Seconds -> Day -> Int -> Maybe UTCTime
+localTimeOn timeDiff day minutes = Just $ addUTCTime (fromIntegral (minutes * 60) - secondsToNominalDiffTime timeDiff) (UTCTime day 0)
+
+-- | A confirmed session's trips, sent to the driver platform to become runs (each with its riders' stops in stop_time
+-- order and the office at office_time: office last in the morning, first in the evening). Idempotent on the driver
+-- platform, so sending a session again creates only what is missing. Gives whether every trip is a run now; throws when
+-- the driver platform could not be reached.
+sendConfirmedTrips :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow Bool
+sendConfirmedTrips moc date session = do
+  rows <- QShuttleTrip.findAllByMerchantOperatingCityIdAndServiceDateAndSession moc.id date session
+  let confirmed = [(tid, r) | r <- rows, r.status == DShuttleTrip.CONFIRMED, Just tid <- [r.tripId]]
+      byTrip = HM.toList (HM.fromListWith (flip (<>)) [(tid, [r]) | (tid, r) <- confirmed])
+      trips = mapMaybe plannedTrip byTrip
+  if null trips
+    then do
+      logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": no confirmed trip to send"
+      pure True
+    else do
+      merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
+      driverCityId <- moc.driverOfferMerchantOperatingCityId & fromMaybeM (InvalidRequest $ "city " <> moc.id.getId <> " has no driverOfferMerchantOperatingCityId")
+      res <- CallBPPInternal.corporatePlannedRuns merchant.driverOfferApiKey merchant.driverOfferBaseUrl merchant.driverOfferMerchantId driverCityId CallBPPInternal.CorporatePlannedRunsReq {serviceDate = date, trips}
+      logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": " <> show (length trips) <> " trips sent, " <> show res.created <> " runs created, " <> show res.existing <> " already there"
+      unless (null res.failures) $ logError $ "corporate shuttle " <> show date <> " " <> show session <> ": runs not made: " <> show res.failures
+      pure (null res.failures)
+  where
+    plannedTrip (tid, rs) = do
+      row <- listToMaybe rs
+      routeCode <- row.routeId
+      office <- officeStop row
+      -- in the order the shuttle reaches them, read from the trip's start (a trip past midnight wraps on the clock)
+      let start = tripStartMinutes rs
+          reached st = onTripDay start <$> clockMinutes st.time
+          stops = nubBy ((==) `on` (.code)) . sortOn reached $ mapMaybe riderStop rs
+          ordered = case session of
+            DShuttleTrip.MORNING -> stops <> [office]
+            DShuttleTrip.EVENING -> office : stops
+      guard (not (null stops))
+      pure CallBPPInternal.CorporatePlannedTrip {tripId = tid, routeCode, session = show session, timeSlot = row.timeSlot, stops = ordered}
+    riderStop r = do
+      lat <- r.stopLat
+      lon <- r.stopLon
+      time <- r.stopTime
+      pure CallBPPInternal.CorporatePlannedStop {code = fromMaybe (show lat <> "," <> show lon) r.stopCode, name = r.stopName, lat, lon, time}
+    officeStop r = do
+      lat <- r.officeLat
+      lon <- r.officeLon
+      time <- r.officeTime
+      pure CallBPPInternal.CorporatePlannedStop {code = fromMaybe "OFFICE" r.officeStopCode, name = r.officeName, lat, lon, time}
+
+-- | The run's anchor booking with a live ride on the request's BPP ride: made the first time, given a new ride when
+-- the driver changed (the old ride's employees and anchor ride are closed first).
+ensureAnchor :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> API.CorporateRunAssignedReq -> Flow DRB.Booking
+ensureAnchor merchant cityId anchorPersonId req = do
+  booking <-
+    QRB.findByBPPBookingId (Id req.bppBookingId) >>= \case
+      Just booking -> pure booking
+      Nothing -> do
+        booking <- buildAnchorBooking merchant cityId anchorPersonId req
+        QRB.createBooking booking
+        pure booking
+  QRide.findActiveByRBId booking.id >>= \case
+    Just ride | ride.bppRideId == Id req.bppRideId -> pure ()
+    Just oldRide -> do
+      closeRide oldRide
+      createAnchorRide booking req
+    Nothing -> createAnchorRide booking req
+  unless (booking.status == DRB.TRIP_ASSIGNED) $ QRB.updateStatus booking.riderId booking.id DRB.TRIP_ASSIGNED
+  pure booking {DRB.status = DRB.TRIP_ASSIGNED}
+
+-- | The previous driver's ride: its employees' bookings and rides and the anchor ride are closed, so they ride on the new one.
+closeRide :: DRide.Ride -> Flow ()
+closeRide oldRide = do
+  mbRun <- RideRun.loadRun oldRide.bppRideId
+  forM_ (maybe [] RideRun.activePassengers mbRun) $ \member -> do
+    QRide.updateStatus member.ride.id DRide.CANCELLED
+    QRB.updateStatus member.booking.riderId member.booking.id DRB.REALLOCATED
+  QRide.updateStatus oldRide.id DRide.CANCELLED
+  logInfo $ "corporate run: driver changed, closed ride " <> oldRide.bppRideId.getId <> " and its employees"
+
+buildAnchorBooking :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> API.CorporateRunAssignedReq -> Flow DRB.Booking
+buildAnchorBooking merchant cityId anchorPersonId req = do
+  now <- getCurrentTime
+  bookingId <- generateGUID
+  transactionId <- generateGUID
+  pickup <- buildLocation merchant.id cityId now req.runPickup
+  dropLoc <- buildLocation merchant.id cityId now req.runDrop
+  let distance = convertHighPrecMetersToDistance Meter $ distanceBetweenInMeters (LatLong pickup.lat pickup.lon) (LatLong dropLoc.lat dropLoc.lon)
+      tier = fromMaybe ServiceTierType.SEDAN (readMaybe (toString req.vehicleServiceTierType))
+      zeroFare = Price {amount = 0, amountInt = 0, currency = INR}
+  pure
+    DRB.Booking
+      { id = bookingId,
+        transactionId = transactionId,
+        bppBookingId = Just (Id req.bppBookingId),
+        bppEstimateId = req.bppBookingId,
+        riderId = anchorPersonId,
+        merchantId = merchant.id,
+        merchantOperatingCityId = cityId,
+        providerId = merchant.driverOfferMerchantId,
+        providerUrl = merchant.driverOfferBaseUrl,
+        primaryExophone = "",
+        status = DRB.TRIP_ASSIGNED,
+        startTime = req.startTime,
+        isScheduled = True,
+        fromLocation = pickup,
+        initialPickupLocation = pickup,
+        bookingDetails = DRB.OneWayDetails DRB.OneWayBookingDetails {distance, isUpgradedToCab = Nothing, stops = [], toLocation = dropLoc},
+        estimatedDistance = Just distance,
+        estimatedFare = zeroFare,
+        estimatedTotalFare = zeroFare,
+        distanceUnit = Meter,
+        vehicleServiceTierType = tier,
+        hasStops = Just False,
+        billingCategory = BillingCategory.PERSONAL,
+        configInExperimentVersions = [],
+        isBookingUpdated = False,
+        isInsured = False,
+        isPetRide = False,
+        preferSafetyPlus = False,
+        requiresPaymentBeforeConfirm = False,
+        createdAt = now,
+        updatedAt = now,
+        backendAppVersion = Nothing,
+        backendConfigVersion = Nothing,
+        betterDriverAbortRadiusMeters = Nothing,
+        bookingDepositAmount = Nothing,
+        clientBundleVersion = Nothing,
+        clientConfigVersion = Nothing,
+        clientDevice = Nothing,
+        clientId = Nothing,
+        clientSdkVersion = Nothing,
+        commission = Nothing,
+        dashboardAgentId = Nothing,
+        disabilityTag = Nothing,
+        discount = Nothing,
+        displayBookingId = Nothing,
+        driverCancellationNotAllowed = Nothing,
+        driverInsuredAmount = Nothing,
+        driverPreference = Nothing,
+        eligibleForBetterDriverSearch = Nothing,
+        estimatedDuration = Nothing,
+        estimatedStaticDuration = Nothing,
+        fareSettlementType = Nothing,
+        fulfillmentId = Nothing,
+        initiatedBy = Nothing,
+        insuredAmount = Nothing,
+        isAirConditioned = Nothing,
+        isDashboardRequest = Nothing,
+        isMultimodalSearch = Nothing,
+        isReferredRide = Nothing,
+        isWhatsappRequest = Nothing,
+        issuedByAddress = Nothing,
+        issuedByGstin = Nothing,
+        issuedById = Nothing,
+        issuedByLogoUrl = Nothing,
+        issuedByName = Nothing,
+        issuedByTaxNo = Nothing,
+        multimodalSearchRequestId = Nothing,
+        numberOfCabinBags = Nothing,
+        numberOfCheckInBags = Nothing,
+        numberOfPassengers = Nothing,
+        offersFraudCheckFailureReason = Nothing,
+        parentSearchRequestLocationInfo = Nothing,
+        paymentCharge = Nothing,
+        paymentChargeBearer = Nothing,
+        paymentInstrument = Nothing,
+        paymentMethodId = Nothing,
+        paymentMode = Nothing,
+        paymentStatus = Nothing,
+        paymentUrl = Nothing,
+        pickupArea = Nothing,
+        quoteId = Nothing,
+        recentLocationId = Nothing,
+        returnTime = Nothing,
+        riderTaxRates = Nothing,
+        roundTrip = Nothing,
+        selectedOfferId = Nothing,
+        serviceTierName = Nothing,
+        serviceTierShortDesc = Nothing,
+        specialLocationName = Nothing,
+        specialLocationSupportNumber = Nothing,
+        specialLocationTag = Nothing,
+        supersededByBookingId = Nothing,
+        supplierAddress = Nothing,
+        supplierGSTIN = Nothing,
+        supplierId = Nothing,
+        supplierName = Nothing,
+        supplierTaxNo = Nothing,
+        tripCategory = Nothing,
+        vehicleCategory = Nothing,
+        vehicleIconUrl = Nothing,
+        vehicleServiceTierAirConditioned = Nothing,
+        vehicleServiceTierLuggageCapacity = Nothing,
+        vehicleServiceTierSeatingCapacity = Nothing
+      }
+
+createAnchorRide :: DRB.Booking -> API.CorporateRunAssignedReq -> Flow ()
+createAnchorRide booking req = do
+  now <- getCurrentTime
+  rideId <- generateGUID
+  shortId <- generateShortId
+  let variant = fromMaybe (DV.castServiceTierToVariant booking.vehicleServiceTierType) (readMaybe (toString req.vehicleVariant))
+  let ride :: DRide.Ride
+      ride =
+        DRide.Ride
+          { id = rideId,
+            shortId = shortId,
+            bookingId = booking.id,
+            bppRideId = Id req.bppRideId,
+            merchantId = Just booking.merchantId,
+            merchantOperatingCityId = Just booking.merchantOperatingCityId,
+            status = DRide.NEW,
+            otp = "",
+            enableOtpLessRide = Just True,
+            driverName = req.driverName,
+            driverMobileNumber = Just req.driverMobileNumber,
+            driverMobileCountryCode = req.driverMobileCountryCode,
+            vehicleNumber = req.vehicleNumber,
+            vehicleModel = req.vehicleModel,
+            vehicleColor = req.vehicleColor,
+            vehicleVariant = variant,
+            vehicleServiceTierType = Just booking.vehicleServiceTierType,
+            fromLocation = booking.fromLocation,
+            toLocation = case booking.bookingDetails of
+              DRB.OneWayDetails details -> Just details.toLocation
+              _ -> Nothing,
+            stops = [],
+            hasStops = Just False,
+            distanceUnit = booking.distanceUnit,
+            billingCategory = booking.billingCategory,
+            paymentStatus = DRide.NotInitiated,
+            feedbackSkipped = False,
+            isInsured = False,
+            isPetRide = False,
+            isSafetyPlus = False,
+            onlinePayment = False,
+            showDriversPreviousRideDropLoc = False,
+            createdAt = now,
+            updatedAt = now,
+            allowedEditLocationAttempts = Nothing,
+            allowedEditPickupLocationAttempts = Nothing,
+            assignedServiceTierName = Nothing,
+            backendAppVersion = Nothing,
+            backendConfigVersion = Nothing,
+            cancellationChargesOnCancel = Nothing,
+            cancellationFeeIfCancelled = Nothing,
+            cancellationFeeImmediateCapture = Nothing,
+            cancellationFeeStatus = Nothing,
+            cancellationPaymentCharge = Nothing,
+            cancellationPaymentChargeTaxBreakup = Nothing,
+            chargeableDistance = Nothing,
+            clientBundleVersion = Nothing,
+            clientConfigVersion = Nothing,
+            clientDevice = Nothing,
+            clientId = Nothing,
+            clientSdkVersion = Nothing,
+            cloudType = Nothing,
+            collectedFare = Nothing,
+            collectedFareAt = Nothing,
+            collectedFareTollPendingConfirmation = Nothing,
+            commission = Nothing,
+            destinationReachedAt = Nothing,
+            driverAccountId = Nothing,
+            driverAlternateNumber = Nothing,
+            driverArrivalStatus = Nothing,
+            driverArrivalTime = Nothing,
+            driverCallIdentity = Nothing,
+            driverImage = Nothing,
+            driverPhoneNumber = Nothing,
+            driverRating = Nothing,
+            driverRegisteredAt = Nothing,
+            driversPreviousRideDropLoc = Nothing,
+            endOdometerReading = Nothing,
+            endOtp = Nothing,
+            estimatedEndTimeRange = Nothing,
+            fare = Nothing,
+            favCount = Nothing,
+            insuredAmount = Nothing,
+            isAlreadyFav = Nothing,
+            isFreeRide = Nothing,
+            isTierUpgrade = Nothing,
+            offersFraudCheckFailureReason = Nothing,
+            paymentCharge = Nothing,
+            paymentChargeBearer = Nothing,
+            pickupEtaLogicVersion = Nothing,
+            pickupRouteCallCount = Nothing,
+            pickupSpeedInMPS = Nothing,
+            refundRequestStatus = Nothing,
+            returnOtp = Nothing,
+            returnStartedAt = Nothing,
+            rideEndTime = Nothing,
+            rideRating = Nothing,
+            rideStartTime = Nothing,
+            rideTags = Nothing,
+            safetyCheckStatus = Nothing,
+            safetyJourneyStatus = Nothing,
+            sosId = Nothing,
+            startOdometerReading = Nothing,
+            talkedWithDriver = Nothing,
+            tipAmount = Nothing,
+            tollConfidence = Nothing,
+            totalFare = Nothing,
+            trackingUrl = Nothing,
+            traveledDistance = Nothing,
+            vehicleAge = Nothing,
+            wasRideSafe = Nothing
+          }
+  QRide.createRide ride
+
+buildLocation :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> UTCTime -> API.RideRunPoint -> Flow DL.Location
+buildLocation merchantId cityId now point = do
+  locId <- generateGUID
+  pure
+    DL.Location
+      { id = locId,
+        lat = point.lat,
+        lon = point.lon,
+        address = LocationAddress {street = Nothing, door = Nothing, city = Nothing, state = Nothing, country = Nothing, building = Nothing, areaCode = Nothing, area = Just point.address, ward = Nothing, placeId = Nothing, instructions = Nothing, title = Just point.address, extras = Nothing},
+        createdAt = now,
+        updatedAt = now,
+        merchantId = Just merchantId,
+        merchantOperatingCityId = Just cityId
+      }

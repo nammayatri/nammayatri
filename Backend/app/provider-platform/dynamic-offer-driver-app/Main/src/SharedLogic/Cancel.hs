@@ -69,6 +69,7 @@ import SharedLogic.Ride (multipleRouteKey, searchRequestKey)
 import qualified SharedLogic.Ride as SRide
 import SharedLogic.SearchTry
 import qualified SharedLogic.SearchTryLocker as CS
+import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import qualified SharedLogic.SharedRun.Search as SharedRunSearch
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.IncentiveJourney ()
@@ -188,6 +189,8 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
           case result of
             Right _ -> do
               logInfo $ "shared run " <> booking.id.getId <> " dropped by " <> show bookingCReason.source <> "; back to NEW and searched again"
+              -- a corporate run's employees wait for the next driver on the rider app
+              CorporateRun.queueRunEvent booking (Just ride.id) "DRIVER_DROPPED" Nothing Nothing
               return True
             Left err -> do
               logError $ "UNASSIGNED_SHUTTLE_RUN: shared run " <> booking.id.getId <> " could not be searched again: " <> show err

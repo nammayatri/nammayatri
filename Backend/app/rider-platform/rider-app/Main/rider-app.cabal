@@ -603,6 +603,7 @@ library
       SharedLogic.CorporateShuttle.PlannerConfig
       SharedLogic.CorporateShuttle.ReplanConfig
       SharedLogic.CorporateShuttle.RoutePlanner
+      SharedLogic.CorporateShuttle.RunLink
       SharedLogic.CorporateShuttle.TransitHubs
       SharedLogic.CorporateShuttle.TripRules
       SharedLogic.CorporateShuttle.TripStops

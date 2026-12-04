@@ -26,6 +26,7 @@ import qualified Data.HashMap.Strict as HM
 import qualified Data.Text
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TE
+import Data.Time.Calendar (Day)
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.FareParameters as DFP
 import qualified Domain.Types.MultimodalTicketVerify as TicketVerifyExtra
@@ -188,6 +189,110 @@ getRideRunPassengers ::
 getRideRunPassengers apiKey internalUrl bppRideId = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunPassengersClient bppRideId (Just apiKey)) "GetRideRunPassengers" rideRunPassengersApi
+
+-- | A point of a corporate-shuttle run, as the rider app's RideRunPoint.
+data CorporateRunPoint = CorporateRunPoint
+  { lat :: Double,
+    lon :: Double,
+    address :: Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+-- | A driver was assigned to a corporate-shuttle run (see the rider app's RideRunInternal corporateShuttle/runAssigned):
+-- the rider app puts the trip's employees for that date on the run's ride.
+data CorporateRunAssignedReq = CorporateRunAssignedReq
+  { bppBookingId :: Text,
+    bppRideId :: Text,
+    tripId :: Text,
+    serviceDate :: Day,
+    startTime :: UTCTime,
+    routeCode :: Maybe Text,
+    runPickup :: CorporateRunPoint,
+    runDrop :: CorporateRunPoint,
+    driverName :: Text,
+    driverMobileNumber :: Text,
+    driverMobileCountryCode :: Maybe Text,
+    vehicleNumber :: Text,
+    vehicleModel :: Text,
+    vehicleColor :: Maybe Text,
+    vehicleVariant :: Text,
+    vehicleServiceTierType :: Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data CorporateRunAssignedRes = CorporateRunAssignedRes
+  { bookingIds :: [Text],
+    bppRideId :: Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+type CorporateRunAssignedAPI =
+  "internal"
+    :> "corporateShuttle"
+    :> "runAssigned"
+    :> Header "token" Text
+    :> ReqBody '[JSON] CorporateRunAssignedReq
+    :> Post '[JSON] CorporateRunAssignedRes
+
+corporateRunAssignedClient :: Maybe Text -> CorporateRunAssignedReq -> EulerClient CorporateRunAssignedRes
+corporateRunAssignedClient = client (Proxy @CorporateRunAssignedAPI)
+
+corporateRunAssignedApi :: Proxy CorporateRunAssignedAPI
+corporateRunAssignedApi = Proxy
+
+corporateRunAssigned ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  CorporateRunAssignedReq ->
+  m CorporateRunAssignedRes
+corporateRunAssigned apiKey internalUrl req = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (corporateRunAssignedClient (Just apiKey) req) "CorporateRunAssigned" corporateRunAssignedApi
+
+-- | Something happened to a corporate-shuttle run (see the rider app's RideRunInternal corporateShuttle/runEvent): its
+-- employees' rides follow it. The event is the rider app's CorporateRunEvent constructor name.
+data CorporateRunEventReq = CorporateRunEventReq
+  { bppBookingId :: Text,
+    bppRideId :: Maybe Text,
+    event :: Text,
+    stopLat :: Maybe Double,
+    stopLon :: Maybe Double,
+    cancelledBy :: Maybe Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+type CorporateRunEventAPI =
+  "internal"
+    :> "corporateShuttle"
+    :> "runEvent"
+    :> Header "token" Text
+    :> ReqBody '[JSON] CorporateRunEventReq
+    :> Post '[JSON] APISuccess
+
+corporateRunEventClient :: Maybe Text -> CorporateRunEventReq -> EulerClient APISuccess
+corporateRunEventClient = client (Proxy @CorporateRunEventAPI)
+
+corporateRunEventApi :: Proxy CorporateRunEventAPI
+corporateRunEventApi = Proxy
+
+corporateRunEvent ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  CorporateRunEventReq ->
+  m APISuccess
+corporateRunEvent apiKey internalUrl req = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (corporateRunEventClient (Just apiKey) req) "CorporateRunEvent" corporateRunEventApi
 
 -- | The driver confirmed who got in at a pickup of a ride run (see the rider app's RideRunInternal confirmPickup).
 data ConfirmRunPickupReq = ConfirmRunPickupReq

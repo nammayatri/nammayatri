@@ -11,6 +11,7 @@ import qualified Domain.Types.ShuttleTrip
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
+import qualified Kernel.Prelude
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
@@ -38,6 +39,9 @@ findAllByMerchantOperatingCityIdAndServiceDateAndSession merchantOperatingCityId
           Se.Is Beam.session $ Se.Eq session
         ]
     ]
+
+findAllByTripIdAndServiceDate :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Data.Time.Day -> m [Domain.Types.ShuttleTrip.ShuttleTrip])
+findAllByTripIdAndServiceDate tripId serviceDate = do findAllWithKV [Se.And [Se.Is Beam.tripId $ Se.Eq tripId, Se.Is Beam.serviceDate $ Se.Eq serviceDate]]
 
 findByPersonIdAndServiceDateAndSession ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>

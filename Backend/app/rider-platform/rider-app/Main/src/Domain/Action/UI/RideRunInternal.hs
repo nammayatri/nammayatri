@@ -3,6 +3,8 @@ module Domain.Action.UI.RideRunInternal
     getRideRunPassengers,
     postRideRunPassengerLeave,
     postRideRunConfirmPickup,
+    postCorporateShuttleRunAssigned,
+    postCorporateShuttleRunEvent,
   )
 where
 
@@ -15,6 +17,7 @@ import qualified Kernel.Types.APISuccess as APISuccess
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified SharedLogic.CorporateShuttle.RunLink as RunLink
 import qualified SharedLogic.RideRun.Flow as RideRun
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.Queries.Booking as QRB
@@ -47,4 +50,17 @@ postRideRunConfirmPickup :: Text -> Maybe Text -> API.ConfirmRunPickupReq -> Env
 postRideRunConfirmPickup bppRideId mbToken req = do
   checkToken mbToken
   RideRun.confirmPickup (Id bppRideId) req.boardedBookingIds req.noShowBookingIds
+  pure APISuccess.Success
+
+-- | The driver platform assigned a driver to a corporate-shuttle run: its employees ride on it (SharedLogic.CorporateShuttle.RunLink).
+postCorporateShuttleRunAssigned :: Maybe Text -> API.CorporateRunAssignedReq -> Environment.Flow API.AttachRunPassengersRes
+postCorporateShuttleRunAssigned mbToken req = do
+  checkToken mbToken
+  RunLink.linkAssignedRun req
+
+-- | Something happened to a corporate-shuttle run on the driver platform: its employees' rides follow it.
+postCorporateShuttleRunEvent :: Maybe Text -> API.CorporateRunEventReq -> Environment.Flow APISuccess.APISuccess
+postCorporateShuttleRunEvent mbToken req = do
+  checkToken mbToken
+  RunLink.applyRunEvent req
   pure APISuccess.Success

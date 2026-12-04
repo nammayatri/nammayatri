@@ -21,6 +21,7 @@ module Domain.Action.UI.Ride.Common
     mkDriverRideRes,
     translatedTierName,
     withSharedRunPassengers,
+    fetchRideRunPassengers,
     withRideRunPassengers,
     applyRideRunOtpLessAtActivation,
     CallingNumberType (..),
@@ -139,6 +140,7 @@ import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoice
 import SharedLogic.ManualTollCharge (isManualTollChargeEnabled)
 import qualified SharedLogic.RideFootnotes as RFN
 import SharedLogic.Settlement (driverTaxRates, netTaxExclusive, netTaxInclusive, netTotalTaxInclusive)
+import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import SharedLogic.Type (BillingCategory)
 import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.Translations as CQTranslations
@@ -1060,7 +1062,7 @@ pickSlabBy threshold value slabs = do
 
 withSharedRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes -> Flow DriverRideRes
 withSharedRunPassengers fetch ride booking res
-  | fetch && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
+  | fetch && DTC.isSharedRouteTrip booking.tripCategory && not (CorporateRun.isCorporateRun booking) && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
     passengers <- fetchSharedRunPassengers ride.id
     pure res {sharedRunPassengers = Just passengers}
   | otherwise = pure res
@@ -1079,7 +1081,7 @@ fetchSharedRunPassengers runRideId = do
 -- has no stops, but is always OTP-less). Normal rides that ask get an empty list back and stay unmarked.
 withRideRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes -> Flow DriverRideRes
 withRideRunPassengers fetch ride booking res
-  | fetch && not (DTC.isSharedRouteTrip booking.tripCategory) && couldBeRun && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
+  | fetch && couldBeRun && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
     passengers <- fetchRideRunPassengers ride.id
     pure $
       if null passengers
@@ -1087,7 +1089,10 @@ withRideRunPassengers fetch ride booking res
         else res {rideRunPassengers = Just passengers, isSharedRun = Just True}
   | otherwise = pure res
   where
-    couldBeRun = not (null booking.stops) || ride.enableOtpLessRide == Just True
+    -- a corporate-shuttle run's employees are a ride run on the rider app (SharedRun.Corporate); other shared-route runs are not
+    couldBeRun
+      | DTC.isSharedRouteTrip booking.tripCategory = CorporateRun.isCorporateRun booking
+      | otherwise = not (null booking.stops) || ride.enableOtpLessRide == Just True
 
 -- | A scheduled ride run's ride is created when the driver accepts, without the OTP-less choice the anchor sent at
 -- confirm (see 'RideRunInternal.rememberConfirmOtpLess'). At activation the passengers are on the run, so if this ride
@@ -1126,9 +1131,12 @@ confirmRideRunPickup driverId rideId req = do
   when (ride.status `notElem` [DRide.NEW, DRide.INPROGRESS]) $
     throwError $ InvalidRequest ("Pickups can only be confirmed on an active ride: " <> T.pack (show ride.status))
   booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  -- a corporate-shuttle run has no rider-platform ride run behind it (its passengers are FRFS tickets), so only a
-  -- rider ride run is confirmed with the rider platform
-  unless (DTC.isSharedRouteTrip booking.tripCategory) $ do
+  -- a corporate-shuttle run's employees are a ride run on the rider platform: confirmed there when the driver named
+  -- anyone (a run nobody rides has nothing to confirm); other shared-route runs have no ride run behind them
+  let confirmWithRiderPlatform
+        | CorporateRun.isCorporateRun booking = not (null req.boardedBookingIds && null req.noShowBookingIds)
+        | otherwise = not (DTC.isSharedRouteTrip booking.tripCategory)
+  when confirmWithRiderPlatform $ do
     bap <- asks (.appBackendBapInternal)
     _ <- CallBAPInternal.confirmRunPickup bap.apiKey bap.url rideId.getId req
     pure ()

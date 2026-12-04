@@ -362,6 +362,7 @@ let AllocatorJobType =
       | WalletIntegrityCheck
       | ChargeWalletPenalty
       | MaterialiseSharedRuns
+      | CorporateRunEvent
       >
 
 let jobRetryOnExceptionMapx =
@@ -480,6 +481,7 @@ let jobInfoMapx =
         , mapValue = True
         }
       , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
+      , { mapKey = AllocatorJobType.CorporateRunEvent, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =

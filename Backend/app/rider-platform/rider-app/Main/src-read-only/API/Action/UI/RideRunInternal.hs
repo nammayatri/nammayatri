@@ -69,30 +69,62 @@ type API =
                                   )
                            )
                     )
-                      :<|> ( "rideRun"
-                               :> ( Capture
-                                      "bppRideId"
-                                      Kernel.Prelude.Text
-                                      :> ( "confirmPickup"
-                                             :> ( Header
-                                                    "token"
-                                                    Kernel.Prelude.Text
-                                                    :> ( ReqBody
-                                                           ('[JSON])
-                                                           API.Types.UI.RideRunInternal.ConfirmRunPickupReq
-                                                           :> Post
-                                                                ('[JSON])
-                                                                Kernel.Types.APISuccess.APISuccess
-                                                       )
-                                                )
-                                         )
-                                  )
+                      :<|> ( ( "rideRun"
+                                 :> ( Capture
+                                        "bppRideId"
+                                        Kernel.Prelude.Text
+                                        :> ( "confirmPickup"
+                                               :> ( Header
+                                                      "token"
+                                                      Kernel.Prelude.Text
+                                                      :> ( ReqBody
+                                                             ('[JSON])
+                                                             API.Types.UI.RideRunInternal.ConfirmRunPickupReq
+                                                             :> Post
+                                                                  ('[JSON])
+                                                                  Kernel.Types.APISuccess.APISuccess
+                                                         )
+                                                  )
+                                           )
+                                    )
+                             )
+                               :<|> ( ( "corporateShuttle"
+                                          :> ( "runAssigned"
+                                                 :> ( Header
+                                                        "token"
+                                                        Kernel.Prelude.Text
+                                                        :> ( ReqBody
+                                                               ('[JSON])
+                                                               API.Types.UI.RideRunInternal.CorporateRunAssignedReq
+                                                               :> Post
+                                                                    ('[JSON])
+                                                                    API.Types.UI.RideRunInternal.AttachRunPassengersRes
+                                                           )
+                                                    )
+                                             )
+                                      )
+                                        :<|> ( "corporateShuttle"
+                                                 :> ( "runEvent"
+                                                        :> ( Header
+                                                               "token"
+                                                               Kernel.Prelude.Text
+                                                               :> ( ReqBody
+                                                                      ('[JSON])
+                                                                      API.Types.UI.RideRunInternal.CorporateRunEventReq
+                                                                      :> Post
+                                                                           ('[JSON])
+                                                                           Kernel.Types.APISuccess.APISuccess
+                                                                  )
+                                                           )
+                                                    )
+                                             )
+                                    )
                            )
                   )
          )
 
 handler :: Environment.FlowServer API
-handler = postRideRunAttachPassengers :<|> getRideRunPassengers :<|> postRideRunPassengerLeave :<|> postRideRunConfirmPickup
+handler = postRideRunAttachPassengers :<|> getRideRunPassengers :<|> postRideRunPassengerLeave :<|> postRideRunConfirmPickup :<|> postCorporateShuttleRunAssigned :<|> postCorporateShuttleRunEvent
 
 postRideRunAttachPassengers :: Kernel.Types.Id.Id Domain.Types.Booking.Booking -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (API.Types.UI.RideRunInternal.AttachRunPassengersReq -> Environment.FlowHandler API.Types.UI.RideRunInternal.AttachRunPassengersRes))
 postRideRunAttachPassengers a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.RideRunInternal.postRideRunAttachPassengers a3 a2 a1
@@ -105,3 +137,9 @@ postRideRunPassengerLeave a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withReque
 
 postRideRunConfirmPickup :: Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (API.Types.UI.RideRunInternal.ConfirmRunPickupReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))
 postRideRunConfirmPickup a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.RideRunInternal.postRideRunConfirmPickup a3 a2 a1
+
+postCorporateShuttleRunAssigned :: Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (API.Types.UI.RideRunInternal.CorporateRunAssignedReq -> Environment.FlowHandler API.Types.UI.RideRunInternal.AttachRunPassengersRes)
+postCorporateShuttleRunAssigned a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.RideRunInternal.postCorporateShuttleRunAssigned a2 a1
+
+postCorporateShuttleRunEvent :: Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (API.Types.UI.RideRunInternal.CorporateRunEventReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)
+postCorporateShuttleRunEvent a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.UI.RideRunInternal.postCorporateShuttleRunEvent a2 a1

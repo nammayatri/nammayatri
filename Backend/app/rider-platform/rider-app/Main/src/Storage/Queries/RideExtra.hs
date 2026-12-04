@@ -143,6 +143,10 @@ updateMultiple rideId ride = do
 findActiveByRBId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Booking -> m (Maybe Ride)
 findActiveByRBId (Id rbId) = findOneWithKV [Se.And [Se.Is BeamR.bookingId $ Se.Eq rbId, Se.Is BeamR.status $ Se.Not $ Se.Eq Ride.CANCELLED]]
 
+-- | Every ride of a booking, cancelled ones included (a corporate-shuttle run's anchor booking has one per driver).
+findAllByRBId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Booking -> m [Ride]
+findAllByRBId (Id rbId) = findAllWithKV [Se.Is BeamR.bookingId $ Se.Eq rbId]
+
 findLatestCompletedRide :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe Ride)
 findLatestCompletedRide riderId = do
   booking <- findAllWithOptionsKV [Se.Is BeamB.riderId $ Se.Eq $ getId riderId] (Se.Desc BeamB.createdAt) Nothing Nothing

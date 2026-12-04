@@ -2112,3 +2112,65 @@ rideRunSkipStops ::
 rideRunSkipStops apiKey internalUrl bppRideId req = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunSkipStopsClient bppRideId (Just apiKey) req) "RideRunSkipStops" rideRunSkipStopsApi
+
+-- | The corporate shuttle: a confirmed session's trips, each with its stops and times (shuttle_trip), sent to the BPP,
+-- which makes them its runs (dynamic-offer-driver-app's API.Internal.CorporateShuttle).
+data CorporatePlannedStop = CorporatePlannedStop
+  { code :: Text,
+    name :: Maybe Text,
+    lat :: Double,
+    lon :: Double,
+    time :: Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data CorporatePlannedTrip = CorporatePlannedTrip
+  { tripId :: Text,
+    routeCode :: Text,
+    session :: Text,
+    timeSlot :: Maybe Text,
+    stops :: [CorporatePlannedStop]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data CorporatePlannedRunsReq = CorporatePlannedRunsReq
+  { serviceDate :: Day,
+    trips :: [CorporatePlannedTrip]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data CorporatePlannedRunsRes = CorporatePlannedRunsRes
+  { created :: Int,
+    existing :: Int,
+    failures :: [Text]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+type CorporatePlannedRunsAPI =
+  "internal"
+    :> "corporateShuttle"
+    :> Capture "merchantId" Text
+    :> Capture "merchantOperatingCityId" Text
+    :> "plannedRuns"
+    :> Header "token" Text
+    :> ReqBody '[JSON] CorporatePlannedRunsReq
+    :> Post '[JSON] CorporatePlannedRunsRes
+
+corporatePlannedRunsClient :: Text -> Text -> Maybe Text -> CorporatePlannedRunsReq -> EulerClient CorporatePlannedRunsRes
+corporatePlannedRunsClient = client (Proxy @CorporatePlannedRunsAPI)
+
+corporatePlannedRuns ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Text ->
+  CorporatePlannedRunsReq ->
+  m CorporatePlannedRunsRes
+corporatePlannedRuns apiKey internalUrl driverMerchantId driverCityId req = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (corporatePlannedRunsClient driverMerchantId driverCityId (Just apiKey) req) "CorporatePlannedRuns" (Proxy @CorporatePlannedRunsAPI)

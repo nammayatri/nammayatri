@@ -5,6 +5,7 @@
 --   its first shuttle leaves. FR and DR are computed from the base in GIMS for the riders still coming, for ops to confirm one
 --   in the control centre. Nobody can cancel or move after it;
 -- * confirms a closed session nobody confirmed by confirmBeforeSec before its first shuttle on the feed's default plan;
+-- * sends a confirmed session's trips to the driver platform again until they are all its runs;
 -- * does not issue tickets.
 --
 -- Morning and evening are processed apart. Runs on the rider-app environment (ticket booking is an app-level flow).
@@ -61,6 +62,8 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
   forM_ open $ \(date, session) -> step "schedule" date session (DShuttleSession.scheduleSession cityId date session)
   forM_ closed $ \(date, session) -> step "finalise" date session (DShuttleSession.finaliseSession cityId date session)
   forM_ [(d, s) | (d, s, _, confirmBy) <- windows, now >= confirmBy] $ \(date, session) -> step "confirm" date session (DShuttleSession.confirmDefaultPlan cityId date session)
+  -- a confirmed session whose trips did not all reach the driver platform as runs is sent again
+  forM_ closed $ \(date, session) -> step "runs" date session (DShuttleSession.sendRunsIfUnsent cityId date session)
   -- stops planned for riders' own locations that GIMS now serves are approved (and the riders told)
   withTryCatch "FinaliseShuttleSessions:approveStops" (DShuttleSession.approveServedStops cityId) >>= \case
     Right () -> pure ()

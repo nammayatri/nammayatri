@@ -32,6 +32,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.FareCalculator as FC
+import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import qualified SharedLogic.SharedRun.Knobs as Knobs
 import qualified SharedLogic.SharedRun.Session as RunSession
 
@@ -39,8 +40,11 @@ import qualified SharedLogic.SharedRun.Session as RunSession
 -- time and surcharge component the quote carried is cleared, so the fare breakup shows what the run really earned.
 runFareAtEnd :: RunSession.RunSessionFlow m r => DRB.Booking -> DRide.Ride -> m (HighPrecMoney, DFP.FareParameters)
 runFareAtEnd booking ride = do
-  session <- RunSession.runSession ride
-  let fare = fromMaybe 0 session.tripEarnings
+  -- a corporate-shuttle run is not charged for now: its fare is 0 and nothing is read from the rider platform
+  fare <-
+    if CorporateRun.isCorporateRun booking
+      then pure 0
+      else fromMaybe 0 . (.tripEarnings) <$> RunSession.runSession ride
   logInfo $ "shared run " <> ride.id.getId <> " ends with fare " <> show fare <> " from its passengers' tickets"
   fareParamsId <- generateGUID
   now <- getCurrentTime

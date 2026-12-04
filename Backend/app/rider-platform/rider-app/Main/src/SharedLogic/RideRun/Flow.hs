@@ -142,6 +142,8 @@ attachOne anchorBooking anchorRide fareShare p = do
             DRB.supersededByBookingId = Nothing,
             -- a passenger follows the anchor: on a scheduled run they hold a scheduled booking for the same time
             DRB.isScheduled = anchorBooking.isScheduled,
+            -- their own pickup time when the run says it (a corporate employee's stop_time), else the run's
+            DRB.startTime = fromMaybe anchorBooking.startTime p.pickupTime,
             DRB.createdAt = now,
             DRB.updatedAt = now
           }

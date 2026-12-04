@@ -1,4 +1,6 @@
 imports:
+  Day: Data.Time.Calendar
+  UTCTime: Kernel.Prelude
   Booking: Domain.Types.Booking
   RideStatus: Domain.Types.RideStatus
   BookingStatus: Domain.Types.BookingStatus
@@ -18,6 +20,7 @@ types:
     personId: "!Text"
     pickup: RideRunPoint
     drop: RideRunPoint
+    pickupTime: Maybe UTCTime # when the run is at their pickup (a corporate employee's stop_time); the run's start when absent
 
   AttachRunPassengersReq:
     passengers: "[AttachRunPassenger]"
@@ -46,6 +49,37 @@ types:
     boardedBookingIds: "[!Text]"
     noShowBookingIds: "[!Text]"
 
+  # The driver platform assigned a driver to a corporate-shuttle run (a GIMS trip on one date): the run's anchor booking
+  # and ride are made (or moved to the new ride when the driver changed) and the trip's confirmed employees ride on it.
+  CorporateRunAssignedReq:
+    bppBookingId: "!Text"
+    bppRideId: "!Text"
+    tripId: "!Text"
+    serviceDate: Day
+    startTime: UTCTime
+    routeCode: "Maybe !Text"
+    runPickup: RideRunPoint
+    runDrop: RideRunPoint
+    driverName: "!Text"
+    driverMobileNumber: "!Text"
+    driverMobileCountryCode: "Maybe !Text"
+    vehicleNumber: "!Text"
+    vehicleModel: "!Text"
+    vehicleColor: "Maybe !Text"
+    vehicleVariant: "!Text"
+    vehicleServiceTierType: "!Text"
+  # Something happened to a corporate-shuttle run on the driver platform; its employees' rides follow it. STOP_* carry the
+  # stop's point; DRIVER_DROPPED: the driver gave the run up and it is searched again (its employees wait for the next driver).
+  # bppBookingId is the run; bppRideId its driver's ride, absent only for CANCELLED of a run with no driver at the time.
+  CorporateRunEvent:
+    - enum: "STARTED, DRIVER_ARRIVED, STOP_ARRIVED, STOP_DEPARTED, COMPLETED, CANCELLED, DRIVER_DROPPED"
+  CorporateRunEventReq:
+    bppBookingId: "!Text"
+    bppRideId: "Maybe !Text"
+    event: CorporateRunEvent
+    stopLat: Maybe Double
+    stopLon: Maybe Double
+    cancelledBy: "Maybe !Text" # the driver platform's cancellation source, for CANCELLED
 apis:
   - POST:
       endpoint: /rideRun/{anchorBookingId}/attachPassengers
@@ -85,5 +119,23 @@ apis:
         bppRideId: Text
       request:
         type: ConfirmRunPickupReq
+      response:
+        type: APISuccess
+  - POST:
+      endpoint: /corporateShuttle/runAssigned
+      auth: NoAuth
+      headers:
+        token: Text
+      request:
+        type: CorporateRunAssignedReq
+      response:
+        type: AttachRunPassengersRes
+  - POST:
+      endpoint: /corporateShuttle/runEvent
+      auth: NoAuth
+      headers:
+        token: Text
+      request:
+        type: CorporateRunEventReq
       response:
         type: APISuccess

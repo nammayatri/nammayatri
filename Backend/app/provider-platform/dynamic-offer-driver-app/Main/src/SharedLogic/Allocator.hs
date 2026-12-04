@@ -133,6 +133,7 @@ data AllocatorJobType
   | WalletIntegrityCheck
   | ChargeWalletPenalty
   | MaterialiseSharedRuns
+  | CorporateRunEvent
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -224,6 +225,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
   restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
+  restoreAnyJobInfo SCorporateRunEvent jobData = AnyJobInfo <$> restoreJobInfo SCorporateRunEvent jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -1082,3 +1084,19 @@ data MaterialiseSharedRunsJobData = MaterialiseSharedRunsJobData
 instance JobInfoProcessor 'MaterialiseSharedRuns
 
 type instance JobContent 'MaterialiseSharedRuns = MaterialiseSharedRunsJobData
+
+-- | One event of a corporate-shuttle run for the rider app (SharedLogic.SharedRun.Corporate): queued where it happens,
+-- delivered by the allocator, which holds the rider app's internal API.
+data CorporateRunEventJobData = CorporateRunEventJobData
+  { bookingId :: Id DB.Booking,
+    rideId :: Maybe (Id DRide.Ride), -- absent only for CANCELLED of a run with no driver at the time
+    event :: Text,
+    stopLat :: Maybe Double,
+    stopLon :: Maybe Double,
+    cancelledBy :: Maybe Text
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CorporateRunEvent
+
+type instance JobContent 'CorporateRunEvent = CorporateRunEventJobData
