@@ -9,6 +9,7 @@ imports:
   LatLong : Kernel.External.Maps.Types
   ExternalSOSConfig : Domain.Types.RiderConfig
   Integer: EulerHS.Prelude
+  UTCTime: Kernel.Prelude
 
 module: Sos
 types:
@@ -19,8 +20,8 @@ types:
   SosRes:
     sosId: Id Sos
     externalSOSSuccess: Maybe Bool
-    ticketId: Maybe Text
-    kaptureTicketId: Maybe Text # DEPRECATED: use ticketId; kept for backward compat until frontend migrates
+    ticketId: "Maybe !Text"
+    kaptureTicketId: "Maybe !Text" # DEPRECATED: use ticketId; kept for backward compat until frontend migrates
 
   SosDetailsRes:
     sos: Maybe Sos
@@ -67,6 +68,17 @@ types:
     sosState: Maybe SosState
     status: SosStatus
 
+  SosTrailPoint:
+    lat: Double
+    lon: Double
+    accuracy: Maybe Double
+    timestamp: UTCTime
+
+  SosTrailRes:
+    points: "[SosTrailPoint]"
+    sosState: Maybe SosState
+    status: SosStatus
+
   StartTrackingReq:
     contacts: "[Text]"
     durationInMinutes: Int
@@ -76,7 +88,7 @@ types:
 
   StartTrackingRes:
     sosId: Id Sos
-    trackingUrl: Text
+    trackingUrl: "!Text"
 
   UpdateStateReq:
     sosState: SosState
@@ -85,8 +97,8 @@ types:
     rideId: Id Ride
 
   SosTrackingDetailsRes:
-    personName: Text
-    mobileNumber: Text
+    personName: "!Text"
+    mobileNumber: "!Text"
 
   ErssStatusUpdateReq:
     - idSource: Maybe Text
@@ -97,11 +109,11 @@ types:
     - lastUpdatedTime: Maybe Integer
 
   ErssStatusUpdateRes:
-    - resultCode: Text
-    - resultString: Maybe Text
-    - errorMsg: Maybe Text
-    - message: Maybe Text
-    - payLoad: Maybe Text
+    - resultCode: "!Text"
+    - resultString: "Maybe !Text"
+    - errorMsg: "Maybe !Text"
+    - message: "Maybe !Text"
+    - payLoad: "Maybe !Text"
 
 apis:
   # GET /sos/getDetails
@@ -193,6 +205,17 @@ apis:
         sosId: Id Sos
       response:
         type: API.Types.UI.Sos.SosTrackingRes
+
+  # GET /sos/{sosId}/trail
+  - GET:
+      endpoint: /sos/{sosId}/trail
+      auth: NoAuth
+      params:
+        sosId: Id Sos
+      query:
+        since: UTCTime
+      response:
+        type: API.Types.UI.Sos.SosTrailRes
 
   # POST /sos/startTracking
   - POST:

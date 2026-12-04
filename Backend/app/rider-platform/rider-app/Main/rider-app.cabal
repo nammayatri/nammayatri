@@ -2264,6 +2264,7 @@ test-suite rider-app-test
       SharedCabSessionTests
       SharedCabStopProgressTests
       SharedCabWalkUpTests
+      SosTrailTests
       Paths_rider_app
   hs-source-dirs:
       test

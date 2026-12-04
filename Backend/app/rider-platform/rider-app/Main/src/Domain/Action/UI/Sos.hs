@@ -241,6 +241,7 @@ postSosCreate (mbPersonId, _merchantId) req = do
 
       whenJust req.customerLocation $ \location -> do
         SOSLocation.updateSosRiderLocation sosDetails.id location Nothing (Just trackingExpiresAt)
+        SOSLocation.recordSosTrailPoint sosDetails location Nothing (Just trackingExpiresAt)
       mbNonRideTicketId <-
         if riderConfig.enableSupportForSafety
           && ( case req.triggerApiList of
@@ -791,6 +792,7 @@ postSosUpdateLocation (mbPersonId, _) sosId req = do
 
   let location = Maps.LatLong {lat = req.lat, lon = req.lon}
   SOSLocation.updateSosRiderLocation sosId location req.accuracy sosDetails.trackingExpiresAt
+  SOSLocation.recordSosTrailPoint sosDetails location req.accuracy sosDetails.trackingExpiresAt
 
   fork "sendExternalSOSTrace" $ sendExternalSOSTrace sosDetails req
   pure APISuccess.Success
@@ -923,6 +925,42 @@ getSosTracking sosId = do
           accuracy = loc.accuracy
         }
 
+getSosTrail :: Id SafetyDSos.Sos -> Maybe UTCTime -> Flow SosTrailRes
+getSosTrail sosId mbSince = do
+  sosTrackingRateLimitOptions <- asks (.sosTrackingRateLimitOptions)
+  checkSlidingWindowLimitWithOptions (sosTrailHitsCountKey sosId) sosTrackingRateLimitOptions
+
+  sosDetails <- runInReplica $ SafetySos.findSosById sosId >>= fromMaybeM (SosIdDoesNotExist sosId.getId)
+  unless (sosDetails.flow == SafetyDSos.SafetyFlow && sosDetails.entityType == Just SafetyDSos.NonRide) $
+    throwError $ InvalidRequest "Invalid SOS for tracking"
+
+  now <- getCurrentTime
+  let isTrackingActive =
+        sosDetails.status == SafetyDSos.Pending && case sosDetails.trackingExpiresAt of
+          Just expiry -> expiry > now
+          Nothing -> False
+
+  trail <-
+    if isTrackingActive
+      then SOSLocation.getSosTrailPoints sosId mbSince
+      else return []
+
+  return $
+    SosTrailRes
+      { points = convertToTrailPoint <$> trail,
+        sosState = sosDetails.sosState,
+        status = sosDetails.status
+      }
+  where
+    convertToTrailPoint :: SOSLocation.SosLocationData -> SosTrailPoint
+    convertToTrailPoint loc =
+      SosTrailPoint
+        { lat = loc.lat,
+          lon = loc.lon,
+          accuracy = loc.accuracy,
+          timestamp = loc.timestamp
+        }
+
 getSosTrackingDetails :: (Maybe (Id Person.Person), Id Merchant.Merchant) -> Id SafetyDSos.Sos -> Flow SosTrackingDetailsRes
 getSosTrackingDetails (mbPersonId, _) sosId = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
@@ -954,6 +992,9 @@ getSosTrackingDetails (mbPersonId, _) sosId = do
 sosTrackingHitsCountKey :: Id SafetyDSos.Sos -> Text
 sosTrackingHitsCountKey sosId = "SosTrackingHits:" <> sosId.getId <> ":hitsCount"
 
+sosTrailHitsCountKey :: Id SafetyDSos.Sos -> Text
+sosTrailHitsCountKey sosId = "SosTrailHits:" <> sosId.getId <> ":hitsCount"
+
 erssStatusUpdateHitsCountKey :: Text
 erssStatusUpdateHitsCountKey = "ErssStatusUpdateHits:hitsCount"
 
@@ -975,6 +1016,14 @@ postSosStartTracking (mbPersonId, merchantId) StartTrackingReq {..} = do
   finalSosId <- SafetySos.startSosTracking mbSafetySosId safetyPersonId (Just (cast person.merchantId)) (Just (cast person.merchantOperatingCityId)) expiryTimeStamp externalReferenceId SafetyDSos.SafetyFlow -- Handle location updates (rider-app specific)
   whenJust customerLocation $ \location -> do
     SOSLocation.updateSosRiderLocation (cast finalSosId) location Nothing (Just expiryTimeStamp)
+  -- An existing session may have a new end time, with or without a new location
+  SOSLocation.refreshSosTrailExpiry (cast finalSosId) expiryTimeStamp
+  whenJust customerLocation $ \location -> do
+    -- The record decides whether it gets a trail; a failed read must not fail the request
+    withTryCatch "startTracking:findSosForTrail" (SafetySos.findSosById (cast finalSosId)) >>= \case
+      Right (Just sosDetails) -> SOSLocation.recordSosTrailPoint sosDetails location Nothing (Just expiryTimeStamp)
+      Right Nothing -> logError $ "SOS trail: no SOS record for sosId=" <> finalSosId.getId
+      Left err -> logError $ "SOS trail: could not read sosId=" <> finalSosId.getId <> ": " <> show err
 
   -- Build tracking URL (rider-app specific)
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist person.merchantOperatingCityId.getId)
@@ -1030,6 +1079,7 @@ postSosUpdateState (mbPersonId, _) sosId UpdateStateReq {..} = do
 
           -- Get the calculated expiry time from the updated SOS
           let newExpiryTime = result.trackingExpiresAt
+          whenJust newExpiryTime $ SOSLocation.refreshSosTrailExpiry sosId
 
           mbCurrentLocation <- SOSLocation.getSosRiderLocation sosId
           whenJust mbCurrentLocation $ \locationData -> do
