@@ -107,6 +107,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceWalletIncentive,
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
+    walletReferenceNudgePayout,
     walletCreditRefs,
     alwaysRedeemableWalletRefs,
     counterpartyFromRole,
@@ -393,6 +394,9 @@ walletReferenceMinimumGuaranteeBonus = "MinimumGuaranteeBonus"
 walletReferenceIncentiveBonus :: Text
 walletReferenceIncentiveBonus = "IncentiveBonus"
 
+walletReferenceNudgePayout :: Text
+walletReferenceNudgePayout = "NudgePayout"
+
 -- Per-component refund refTypes. Same string values as the BAP side
 -- (SharedLogic.Finance.RidePayment) so cap/settlement reconcile across BAP+BPP.
 -- All-caps VAT matches the ride-side 'TollVAT'.
@@ -492,6 +496,7 @@ walletCreditRefs =
     walletReferenceWalletIncentive,
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
+    walletReferenceNudgePayout,
     walletReferenceTips,
     walletReferenceDiscounts,
     walletReferenceDeductedAtPaymentByPlatform,

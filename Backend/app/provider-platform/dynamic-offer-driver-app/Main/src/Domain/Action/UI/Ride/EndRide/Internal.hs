@@ -228,7 +228,8 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
       Metrics.observeCongestionCharge merchantLabel cityLabel vstLabel distBucketLabel "completed" (realToFrac congestionChargeVal)
     whenJust ride.distanceToPickup $ \pickupDistanceVal ->
       Metrics.observePickupDistanceMeters merchantLabel cityLabel vstLabel distBucketLabel "completed" (realToFrac pickupDistanceVal)
-  updateOnRideStatusWithAdvancedRideCheck ride.driverId (Just ride)
+  unless (booking.bookingType == SRB.NudgeRide) $
+    updateOnRideStatusWithAdvancedRideCheck ride.driverId (Just ride)
   oldDriverInfo <- QDI.findById (cast ride.driverId) >>= fromMaybeM (PersonNotFound ride.driverId.getId)
   let newFlowStatus = DDriverMode.getDriverFlowStatus oldDriverInfo.mode oldDriverInfo.active
   DDriverMode.updateDriverModeAndFlowStatus driverId thresholdConfig oldDriverInfo.active Nothing newFlowStatus oldDriverInfo (Just False) Nothing

@@ -130,7 +130,7 @@ data DashboardStartRideReq = DashboardStartRideReq
 data ServiceHandle m = ServiceHandle
   { findRideById :: Id DRide.Ride -> m (Maybe DRide.Ride),
     findBookingById :: Id SRB.Booking -> m (Maybe SRB.Booking),
-    startRideAndUpdateLocation :: Id DP.Person -> DRide.Ride -> Id SRB.Booking -> LatLong -> Id DM.Merchant -> Maybe DRide.OdometerReading -> DTConf.TransporterConfig -> DDI.DriverInformation -> m (),
+    startRideAndUpdateLocation :: Id DP.Person -> DRide.Ride -> Id SRB.Booking -> LatLong -> Id DM.Merchant -> Maybe DRide.OdometerReading -> DTConf.TransporterConfig -> DDI.DriverInformation -> Bool -> m (),
     notifyBAPRideStarted :: SRB.Booking -> DRide.Ride -> Maybe LatLong -> m (),
     rateLimitStartRide :: Id DP.Person -> Id DRide.Ride -> m (),
     initializeDistanceCalculation :: Id DRide.Ride -> Id DP.Person -> LatLong -> m (),
@@ -145,7 +145,8 @@ buildStartRideHandle merchantId merchantOpCityId rideId = do
     ServiceHandle
       { findRideById = QRide.findById,
         findBookingById = QRB.findById,
-        startRideAndUpdateLocation = SInternal.startRideTransaction,
+        startRideAndUpdateLocation = \driverId' ride' bookingId' point' merchantId' odometer' cfg' driverInfo' isNudgeRide' ->
+          SInternal.startRideTransaction driverId' ride' bookingId' point' merchantId' odometer' cfg' driverInfo' isNudgeRide',
         notifyBAPRideStarted = sendRideStartedUpdateToBAP,
         rateLimitStartRide = \personId' rideId' -> checkSlidingWindowLimit (getId personId' <> "_" <> getId rideId'),
         initializeDistanceCalculation = LocUpd.initializeDistanceCalculation defaultRideInterpolationHandler,
@@ -247,6 +248,8 @@ startRideHandler ServiceHandle {..} rideId req = do
   driverInfo <- QDI.findById (cast driverId) >>= fromMaybeM (PersonNotFound driverId.getId)
   booking <- findBookingById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
   L.setOptionLocal TxnIdKey booking.transactionId
+  let isNudgeRide = booking.bookingType == SRB.NudgeRide
+  when isNudgeRide $ QRB.updateStatus booking.id SRB.TRIP_ASSIGNED
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound (getId ride.merchantOperatingCityId))
   when (fromMaybe False transporterConfig.airportEntryFeeCheckAtStartRide) $
     AirportEntryFee.checkAirportEntryFeeBalanceBeforeStartRide (fromMaybe False transporterConfig.airportEntryFeeEnabled) driverId booking
@@ -260,11 +263,12 @@ startRideHandler ServiceHandle {..} rideId req = do
   when (includeDriverCurrentlyOnRide && driverInfo.hasAdvanceBooking) do throwError $ CurrentRideInprogress driverId.getId
   let driverKey = makeStartRideIdKey driverId
   Redis.setExp driverKey ride.id 60
-  rateLimitStartRide driverId ride.id -- do we need it for dashboard?
+  unless isNudgeRide $ rateLimitStartRide driverId ride.id
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   let isPrepaidEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
-  unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled ((.getId) <$> ride.fleetOwnerId) driverInfo.rideBillingModel) $
-    unless (driverInfo.subscribed || openMarketAllow || isKaaliPeeliBooking booking) $ throwError DriverUnsubscribed
+  unless isNudgeRide $
+    unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled ((.getId) <$> ride.fleetOwnerId) driverInfo.rideBillingModel) $
+      unless (driverInfo.subscribed || openMarketAllow || isKaaliPeeliBooking booking) $ throwError DriverUnsubscribed
   case req of
     DriverReq driverReq -> do
       let requestor = driverReq.requestor
@@ -310,37 +314,42 @@ startRideHandler ServiceHandle {..} rideId req = do
             return $ ride {DRide.endOtp = endOtp, DRide.startOdometerReading = odometer, DRide.tripStartTime = Just now, DRide.estimatedEndTimeRange = estimatedEndTimeRange}
           else pure ride {DRide.tripStartTime = Just now, DRide.estimatedEndTimeRange = estimatedEndTimeRange}
 
-      rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.START_TIME}) Nothing
-      forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updatedRide now driverId)
+      unless isNudgeRide $ do
+        rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.START_TIME}) Nothing
+        forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updatedRide now driverId)
 
       void $ Redis.del (StopDetection.mkStopCountRedisKey rideId.getId)
       whenWithLocationUpdatesLock driverId $ do
         withTimeAPI "startRide" "initializeDistanceCalculation" $ initializeDistanceCalculation updatedRide.id driverId point
-        withTimeAPI "startRide" "startRideAndUpdateLocation" $ startRideAndUpdateLocation driverId updatedRide booking.id point booking.providerId odometer transporterConfig driverInfo
+        withTimeAPI "startRide" "startRideAndUpdateLocation" $ startRideAndUpdateLocation driverId updatedRide booking.id point booking.providerId odometer transporterConfig driverInfo isNudgeRide
+        when isNudgeRide $
+          Redis.setExp ("nudgeRide:" <> driverId.getId) ride.id.getId (2 * 60 * 60 :: Int)
         when booking.isScheduled $
           -- recompute the gate under the per-driver hold lock to avoid racing an accept/release
           CS.withDriverScheduledHoldLock (cast driverId) $ do
             mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig (cast driverId) booking.id
             void $ QDI.updateOnRideAndLatestScheduledBookingAndPickup True (fst <$> mbNextHold) (snd <$> mbNextHold) (cast driverId)
 
-      fork "finalize distance to pickup" $ finalizePickupDistance ride.id driverId
+      unless isNudgeRide $ fork "finalize distance to pickup" $ finalizePickupDistance ride.id driverId
 
-      fork "notify customer for ride start" $ notifyBAPRideStarted booking updatedRide (Just point)
+      unless (booking.bookingType == SRB.NudgeRide) $
+        fork "notify customer for ride start" $ notifyBAPRideStarted booking updatedRide (Just point)
+
       fork "startRide - Notify driver" $ Notify.notifyOnRideStarted ride booking
-      fork "startRide - Complete pickup zone request and add driver to active list" $ do
-        ADL.addDriverToActiveList driverId (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc)
-      fork "startRide - Complete pickup zone request" $
-        SpecialZoneDriverDemand.completePickupZoneRequestsForDriver driverId booking.id.getId booking.pickupGateId (show $ Veh.castServiceTierToVariant booking.vehicleServiceTier)
-      if isInterCityTrip booking.tripCategory || isRentalTrip booking.tripCategory
-        then logTagInfo "IffcoTokio driver insurance skipped" ("tripCategory=" <> show booking.tripCategory <> ", rideId=" <> ride.id.getId)
-        else fork "IffcoTokio driver insurance" $ IffcoInsurance.triggerIffcoTokioInsurance driverId booking.providerId ride.merchantOperatingCityId
-
-      DSC.recordOnRideChange booking.merchantOperatingCityId True
-      fork "Push Start Ride Metric" $ do
-        incrementRideStartCounter "startRide"
-        (merchantLabel, cityLabel) <- SML.getMetricsLabels booking.providerId booking.merchantOperatingCityId
-        let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
-        TMetrics.incrementRideStartedCount merchantLabel cityLabel (show booking.vehicleServiceTier) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) pickupZone dropZone
+      unless isNudgeRide $ do
+        fork "startRide - Complete pickup zone request and add driver to active list" $ do
+          ADL.addDriverToActiveList driverId (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc)
+        fork "startRide - Complete pickup zone request" $
+          SpecialZoneDriverDemand.completePickupZoneRequestsForDriver driverId booking.id.getId booking.pickupGateId (show $ Veh.castServiceTierToVariant booking.vehicleServiceTier)
+        if isInterCityTrip booking.tripCategory || isRentalTrip booking.tripCategory
+          then logTagInfo "IffcoTokio driver insurance skipped" ("tripCategory=" <> show booking.tripCategory <> ", rideId=" <> ride.id.getId)
+          else fork "IffcoTokio driver insurance" $ IffcoInsurance.triggerIffcoTokioInsurance driverId booking.providerId ride.merchantOperatingCityId
+        DSC.recordOnRideChange booking.merchantOperatingCityId True
+        fork "Push Start Ride Metric" $ do
+          incrementRideStartCounter "startRide"
+          (merchantLabel, cityLabel) <- SML.getMetricsLabels booking.providerId booking.merchantOperatingCityId
+          let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
+          TMetrics.incrementRideStartedCount merchantLabel cityLabel (show booking.vehicleServiceTier) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) pickupZone dropZone
       -- Schedule payout for special zone rides if enabled
       -- Online pays out as UPI did before it existed.
       let paymentInstrument = DMPM.bookablePaymentInstrument $ fromMaybe DMPM.Cash booking.paymentInstrument
@@ -419,28 +428,29 @@ startRideHandler ServiceHandle {..} rideId req = do
                 let jobData = SpecialZonePayoutJobData {payoutRequestId = Just payoutRequestId, scheduledPayoutId = Nothing}
                 QAllJ.createJobByTime @_ @'SpecialZonePayout (Just booking.providerId) (Just ride.merchantOperatingCityId) scheduledTime jobData
 
-      fork "remove demand hotspot on ride start" $ do
-        -- booking.quoteId is DriverQuote.id for estimate/init (on-demand) and Quote.id for static offers.
-        mbSearchRequestId <- do
-          mbDriverQuote <- QDQ.findById (Id booking.quoteId)
-          case mbDriverQuote of
-            Just driverQuote -> pure (Just driverQuote.requestId)
-            Nothing -> fmap (.searchRequestId) <$> QQuote.findById (Id booking.quoteId)
-        case mbSearchRequestId of
-          Nothing -> logWarning $ "Demand hotspot not removed; quote missing for booking " <> booking.id.getId
-          Just searchRequestId -> do
-            mbSearchReq <- QSR.findById searchRequestId
-            -- Prefer search-time pickup / trip / schedule so geohash + member match the write.
-            let pickup = maybe booking.fromLocation (.fromLocation) mbSearchReq
-                tripCategories = maybe [booking.tripCategory] (\sr -> maybe [booking.tripCategory] (: []) sr.tripCategory) mbSearchReq
-                isScheduled = maybe booking.isScheduled (.isScheduled) mbSearchReq
-            DemandHotspots.removeDemandHotspot
-              searchRequestId
-              booking.merchantOperatingCityId
-              transporterConfig
-              (LatLong pickup.lat pickup.lon)
-              (Just (DemandHotspots.tripOptionFromCategories tripCategories))
-              isScheduled
+      unless isNudgeRide $
+        fork "remove demand hotspot on ride start" $ do
+          -- booking.quoteId is DriverQuote.id for estimate/init (on-demand) and Quote.id for static offers.
+          mbSearchRequestId <- do
+            mbDriverQuote <- QDQ.findById (Id booking.quoteId)
+            case mbDriverQuote of
+              Just driverQuote -> pure (Just driverQuote.requestId)
+              Nothing -> fmap (.searchRequestId) <$> QQuote.findById (Id booking.quoteId)
+          case mbSearchRequestId of
+            Nothing -> logWarning $ "Demand hotspot not removed; quote missing for booking " <> booking.id.getId
+            Just searchRequestId -> do
+              mbSearchReq <- QSR.findById searchRequestId
+              -- Prefer search-time pickup / trip / schedule so geohash + member match the write.
+              let pickup = maybe booking.fromLocation (.fromLocation) mbSearchReq
+                  tripCategories = maybe [booking.tripCategory] (\sr -> maybe [booking.tripCategory] (: []) sr.tripCategory) mbSearchReq
+                  isScheduled = maybe booking.isScheduled (.isScheduled) mbSearchReq
+              DemandHotspots.removeDemandHotspot
+                searchRequestId
+                booking.merchantOperatingCityId
+                transporterConfig
+                (LatLong pickup.lat pickup.lon)
+                (Just (DemandHotspots.tripOptionFromCategories tripCategories))
+                isScheduled
 
       pure APISuccess.Success
   where
