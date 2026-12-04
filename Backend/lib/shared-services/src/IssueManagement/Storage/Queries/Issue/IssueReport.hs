@@ -99,8 +99,16 @@ findById (Id issueReportId) = findOneWithKV [And [Is BeamIR.id $ Eq issueReportI
 findByShortId :: BeamFlow m r => ShortId IssueReport -> m (Maybe IssueReport)
 findByShortId (ShortId issueReportShortId) = findOneWithKV [And [Is BeamIR.shortId $ Eq $ Just issueReportShortId, Is BeamIR.deleted $ Eq False]]
 
-findAllByPerson :: BeamFlow m r => Id Person -> m [IssueReport]
-findAllByPerson (Id personId) = findAllWithOptionsKV [And [Is BeamIR.personId $ Eq personId, Is BeamIR.deleted $ Eq False]] (Desc BeamIR.updatedAt) Nothing Nothing
+findAllByPerson :: BeamFlow m r => Id Person -> Maybe UTCTime -> m [IssueReport]
+findAllByPerson (Id personId) mbUpdatedFrom =
+  findAllWithOptionsKV
+    [ And $
+        [Is BeamIR.personId $ Eq personId, Is BeamIR.deleted $ Eq False]
+          <> maybe [] (\updatedFrom -> [Is BeamIR.updatedAt $ GreaterThanOrEq (T.utcToLocalTime T.utc updatedFrom)]) mbUpdatedFrom
+    ]
+    (Desc BeamIR.updatedAt)
+    Nothing
+    Nothing
 
 findAllByPersonAndRideId :: BeamFlow m r => Id Person -> Id Ride -> m [IssueReport]
 findAllByPersonAndRideId (Id personId) (Id rideId) = findAllWithOptionsKV [And [Is BeamIR.personId $ Eq personId, Is BeamIR.rideId $ Eq (Just rideId), Is BeamIR.deleted $ Eq False]] (Desc BeamIR.updatedAt) Nothing Nothing

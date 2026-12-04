@@ -334,10 +334,12 @@ issueReportList ::
   m Common.IssueReportListRes
 issueReportList (personId, _, merchantOpCityId) mbLanguage issueHandle identifier = do
   language <- getLanguage personId mbLanguage issueHandle
-  issueReports <- QIR.findAllByPerson personId
-  let validIssueReports = filter (\r -> isJust r.categoryId || isJust r.categoryName) issueReports
   issueConfig <- issueHandle.findIssueConfig merchantOpCityId identifier >>= fromMaybeM (IssueConfigNotFound merchantOpCityId.getId)
   now <- getCurrentTime
+  let maxAgeDays = fromMaybe D.defaultIssueListMaxAgeDays issueConfig.issueListMaxAgeDays
+      updatedFrom = addUTCTime (negate $ fromIntegral maxAgeDays * 86400) now
+  issueReports <- QIR.findAllByPerson personId (Just updatedFrom)
+  let validIssueReports = filter (\r -> isJust r.categoryId || isJust r.categoryName) issueReports
   let rideIds = mapMaybe (.rideId) validIssueReports
   rideInfoMap <- case issueHandle.mbGetRideCardInfoByRideIds of
     Just getRideCardInfo | not (null rideIds) -> Map.fromList <$> getRideCardInfo rideIds
@@ -816,6 +818,14 @@ botTranscriptHistory now description
       | (c, prev) : rest <- acc = (c, prev <> "\n" <> l) : rest
       | otherwise = acc
 
+-- | The note the customer wrote. For a bot transcript that is only the
+-- "Customer note:" line (empty when there is none), so bot lines and the
+-- customer's chat replies are left out; any other description is taken as is.
+customerNoteText :: UTCTime -> Text -> Text
+customerNoteText now description = case botTranscriptHistory now description of
+  Just (_, mbNote) -> fromMaybe "" mbNote
+  Nothing -> description
+
 createIssueReportImpl ::
   ( EsqDBReplicaFlow m r,
     EncFlow m r,
@@ -859,10 +869,15 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
       >>= fromMaybeM (MerchantOperatingCityNotFound $ "MerchantOpCityId - " <> show mocId)
   language <- getLanguage personId mbLanguage issueHandle
   issueConfig <- issueHandle.findIssueConfig mocId identifier >>= fromMaybeM (IssueConfigNotFound mocId.getId)
+  config <- issueHandle.findMerchantConfig merchantId mocId (Just personId)
+  now <- getCurrentTime
+  let hasSensitiveWords = identifier == CUSTOMER && containsSensitiveWords config.sensitiveWords config.sensitiveWordsForExactMatch (Just $ customerNoteText now description)
+      isSensitiveFeedback = hasSensitiveWords && fromMaybe False isFeedback && botLabel /= Just "CLOSED"
+      ticketBotLabel = if isSensitiveFeedback then Just "CREATE_TICKET" else botLabel
   -- FEEDBACK_TICKET: stored as CLOSED; the desk ticket is still raised so the
   -- feedback is visible to agents, then closed right away (see below).
-  let isFeedbackFlow = fromMaybe False isFeedback || botLabel == Just "CLOSED"
-      shouldCreateTicket = not isFeedbackFlow && (isNothing createTicket || fromJust createTicket)
+  let isFeedbackFlow = not isSensitiveFeedback && (fromMaybe False isFeedback || botLabel == Just "CLOSED")
+      shouldCreateTicket = not isFeedbackFlow && (isSensitiveFeedback || isNothing createTicket || fromJust createTicket)
       -- auto reply: the submitted-from message's onSubmitReplyMsgs, else IssueConfig (tickets only)
       submitLabels
         | isFeedbackFlow = ["FEEDBACK_TICKET"]
@@ -879,13 +894,14 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
       -- prefer the labelled message the customer was actually shown (present in chats)
       messageOverride = (.onSubmitReplyMsgs) =<< (listToMaybe [m | m <- labelled, m.id.getId `elem` shownIds] <|> listToMaybe labelled)
       -- label of the last labelled message in the chat; stored as is so new labels need no schema change
-      submitLabel = botLabel <|> listToMaybe [l | shownId <- reverse shownIds, m <- submitMessages, m.id.getId == shownId, Just l <- [m.label]] <|> listToMaybe submitLabels
+      submitLabel
+        | isSensitiveFeedback = ticketBotLabel
+        | otherwise = botLabel <|> listToMaybe [l | shownId <- reverse shownIds, m <- submitMessages, m.id.getId == shownId, Just l <- [m.label]] <|> listToMaybe submitLabels
       onCreateIssueMsgs
         | isFeedbackFlow = fromMaybe [] messageOverride
         | shouldCreateTicket = fromMaybe issueConfig.onCreateIssueMsgs messageOverride
         | otherwise = []
   issueMessageTranslationList <- mapM (\messageId -> CQIM.findByIdAndLanguage messageId language identifier) onCreateIssueMsgs
-  now <- getCurrentTime
   mbRideInfoRes <- traverse (getRideInfoWithFareLabels issueHandle language merchantId mocId) rideId
   let messages = mkIssueMessageList (Just $ catMaybes issueMessageTranslationList) language issueConfig mbRideInfoRes
       chats_ = fromMaybe [] chats
@@ -893,15 +909,13 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
       -- 'chats'; still record the on-create reply so the customer sees it when
       -- reopening the ticket.
       hasCategoryName = isJust categoryName
-      updatedChats = updateChats chats_ (shouldCreateTicket || isFeedbackFlow) (isFeedbackFlow || hasCategoryName) messages uploadedMediaFiles now
+      updatedChats = updateChats chats_ (shouldCreateTicket || isFeedbackFlow) (isFeedbackFlow || isSensitiveFeedback || hasCategoryName) messages uploadedMediaFiles now
   mbSubCategoryOptionId <- resolveSubCategoryOptionId chats_ optionId categoryText identifier
   mbSubCategoryOption <- maybe (pure Nothing) (`CQIO.findById` identifier) mbSubCategoryOptionId
-  config <- issueHandle.findMerchantConfig merchantId mocId (Just personId)
   let mbIssueReportType = mbOption >>= (.label) >>= A.decode . A.encode
   processIssueReportTypeActions (personId, merchantId) mbIssueReportType mbRide (Just config) True identifier issueHandle
   issueReport <- mkIssueReport mocId updatedChats shouldCreateTicket isFeedbackFlow submitLabel now
-  let isLOFeedback = (identifier == CUSTOMER) && checkForLOFeedback config.sensitiveWords config.sensitiveWordsForExactMatch (Just description)
-  when isLOFeedback $
+  when hasSensitiveWords $
     fork "notify on slack" $ do
       slackConfig <- asks (.slackNotificationConfig)
       msg <- generateMsg moCity mbRide mbRideInfoRes person description
