@@ -120,6 +120,7 @@ data RiderConfigT f = RiderConfigT
     fareCacheRentalsConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     feedbackAlertRatingThreshold :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     filterWalkAndUnspecifiedTransitModes :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    flowStatusCancellationInfoWindowSec :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),
     flowStatusFeedbackWindowSec :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),
     flowStatusLiveJourneyWindowSec :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),
     flowStatusStaleJourneyLookbackSec :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),

@@ -31,6 +31,7 @@ BookingCancellationReason:
     driverDistToPickup : Maybe Distance
     distanceUnit : DistanceUnit
     riderId: Maybe (Id Person)
+    riderAcknowledgedAt: Maybe UTCTime
     createdAt: UTCTime
     updatedAt: UTCTime
 
@@ -79,6 +80,11 @@ BookingCancellationReason:
   queries:
     findByRideBookingId:
       kvFunction: findOneWithKV
+      where: bookingId
+
+    updateRiderAcknowledgedAt:
+      kvFunction: updateOneWithKV
+      params: [riderAcknowledgedAt]
       where: bookingId
 
   extraOperations:

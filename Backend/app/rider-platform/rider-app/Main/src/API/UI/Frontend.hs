@@ -40,6 +40,7 @@ type API =
            :> TokenAuth
            :> QueryParam "isPolling" Bool
            :> QueryParam "checkForActiveBooking" Bool
+           :> QueryParam "supportsCancellationInfo" Bool
            :> Get '[JSON] DFrontend.GetPersonFlowStatusRes
            :<|> "notifyEvent"
              :> TokenAuth
@@ -52,8 +53,8 @@ handler =
   getPersonFlowStatus
     :<|> notifyEvent
 
-getPersonFlowStatus :: (Id Person.Person, Id Merchant.Merchant) -> Maybe Bool -> Maybe Bool -> FlowHandler DFrontend.GetPersonFlowStatusRes
-getPersonFlowStatus (personId, merchantId) isPolling checkForActiveBooking = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DFrontend.getPersonFlowStatus personId merchantId isPolling checkForActiveBooking
+getPersonFlowStatus :: (Id Person.Person, Id Merchant.Merchant) -> Maybe Bool -> Maybe Bool -> Maybe Bool -> FlowHandler DFrontend.GetPersonFlowStatusRes
+getPersonFlowStatus (personId, merchantId) isPolling checkForActiveBooking supportsCancellationInfo = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DFrontend.getPersonFlowStatus personId merchantId isPolling checkForActiveBooking supportsCancellationInfo
 
 notifyEvent :: (Id Person.Person, Id Merchant.Merchant) -> DFrontend.NotifyEventReq -> FlowHandler DFrontend.NotifyEventResp
 notifyEvent (personId, merchantId) req = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DFrontend.notifyEvent personId merchantId req

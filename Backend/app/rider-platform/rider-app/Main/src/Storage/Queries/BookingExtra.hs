@@ -102,14 +102,14 @@ addActiveBookingAvailableInCache personId rbId = do
         Hedis.setExp cacheKey (getId <$> updatedIds) ttl
     Nothing -> do
       ttl <- activeBookingCacheTtl [rbId]
-      Hedis.setExp cacheKey [(getId rbId)] ttl
+      Hedis.setExp cacheKey [getId rbId] ttl
 
 removeActiveBookingAvailableInCache :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> m ()
 removeActiveBookingAvailableInCache personId rbId = do
   let cacheKey = mkActiveRidePersonIdCacheKey (getId personId)
   getActiveRideAvailableFromCacheKey personId >>= \case
     Just existingBookingIds -> do
-      let remainingIds = (filter (/= rbId) existingBookingIds)
+      let remainingIds = filter (/= rbId) existingBookingIds
       if null remainingIds
         then Hedis.del cacheKey
         else do
@@ -121,7 +121,7 @@ getActiveRideAvailableFromCacheKey :: (MonadFlow m, CacheFlow m r) => Id Person 
 getActiveRideAvailableFromCacheKey personId = do
   let cacheKey = mkActiveRidePersonIdCacheKey (getId personId)
   mbBookingIds :: Maybe [Text] <- Hedis.get cacheKey
-  return $ (map (Id)) <$> mbBookingIds
+  return $ map Id <$> mbBookingIds
 
 bookingTerminalStatuses :: [BookingStatus]
 bookingTerminalStatuses = [DRB.COMPLETED, DRB.CANCELLED] <> DRB.replacedBookingStatuses
@@ -244,6 +244,12 @@ updateOffersFraudCheckFailureReason rbId failureReason = do
     [ Se.Is BeamB.id (Se.Eq $ getId rbId),
       Se.Is BeamB.offersFraudCheckFailureReason (Se.Eq Nothing)
     ]
+
+-- | The rider's most recently created booking, any status. One row, no ride or fare lookups.
+findLatestByRiderId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe Booking)
+findLatestByRiderId (Id riderId) =
+  findAllWithOptionsKV [Se.Is BeamB.riderId $ Se.Eq riderId] (Se.Desc BeamB.createdAt) (Just 1) Nothing
+    <&> listToMaybe
 
 findLatestSelfAndPartyBookingByRiderId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe Booking)
 findLatestSelfAndPartyBookingByRiderId (Id riderId) =

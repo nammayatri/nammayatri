@@ -1501,6 +1501,10 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
     mFraudDetected <- SMC.anyFraudDetected booking.riderId merchantOperatingCityId merchantConfigs Nothing
     whenJust mFraudDetected $ \mc -> SMC.blockCustomer booking.riderId (Just mc.id) (Just "Blocked by fraud detection") DCBT.Application Nothing
   triggerBookingCancelledEvent BookingEventData {booking = booking{DRB.status = DRB.CANCELLED}}
+  -- Saved before the booking turns CANCELLED, so a flowStatus call in between never sees a
+  -- cancelled booking without its reason (it would miss CANCELLATION_INFO).
+  unless (cancellationSource == DBCR.ByUser) $
+    QBCR.upsert bookingCancellationReason
   QPFS.updateStatus booking.riderId DPFS.IDLE
   otherParties <- Notify.getAllOtherRelatedPartyPersons booking
   unless (booking.status == DRB.CANCELLED) $
@@ -1622,8 +1626,6 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
           else void $ RidePaymentFinance.voidRidePaymentEntriesAndInvoice ride.id.getId
   -- Ledger entries are voided inside cancelPaymentIntent (online) or voidRidePaymentEntriesAndInvoice (cash)
 
-  unless (cancellationSource == DBCR.ByUser) $
-    QBCR.upsert bookingCancellationReason
   fork "Update namma tags and cancellation rate for customer cancellation" $ do
     when (cancellationSource == DBCR.ByUser) $ do
       case mbRide of
@@ -1729,6 +1731,7 @@ mkBookingCancellationReason booking mbRideId cancellationSource mbFaultParty mbR
         driverCancellationLocation = Nothing,
         driverDistToPickup = Nothing,
         riderId = Just booking.riderId,
+        riderAcknowledgedAt = Nothing,
         createdAt = now,
         updatedAt = now
       }

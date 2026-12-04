@@ -29,6 +29,11 @@ createMany = traverse_ create
 findByRideBookingId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Booking.Booking -> m (Maybe Domain.Types.BookingCancellationReason.BookingCancellationReason)
 findByRideBookingId bookingId = do findOneWithKV [Se.Is Beam.bookingId $ Se.Eq (Kernel.Types.Id.getId bookingId)]
 
+updateRiderAcknowledgedAt :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Domain.Types.Booking.Booking -> m ())
+updateRiderAcknowledgedAt riderAcknowledgedAt bookingId = do
+  _now <- getCurrentTime
+  updateOneWithKV [Se.Set Beam.riderAcknowledgedAt riderAcknowledgedAt, Se.Set Beam.updatedAt (Just _now)] [Se.Is Beam.bookingId $ Se.Eq (Kernel.Types.Id.getId bookingId)]
+
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Booking.Booking -> m (Maybe Domain.Types.BookingCancellationReason.BookingCancellationReason)
 findByPrimaryKey bookingId = do findOneWithKV [Se.And [Se.Is Beam.bookingId $ Se.Eq (Kernel.Types.Id.getId bookingId)]]
 
@@ -47,6 +52,7 @@ updateByPrimaryKey (Domain.Types.BookingCancellationReason.BookingCancellationRe
       Se.Set Beam.reasonCode reasonCode,
       Se.Set Beam.reasonStage reasonStage,
       Se.Set Beam.rideId (Kernel.Types.Id.getId <$> rideId),
+      Se.Set Beam.riderAcknowledgedAt riderAcknowledgedAt,
       Se.Set Beam.riderId (Kernel.Types.Id.getId <$> riderId),
       Se.Set Beam.source source,
       Se.Set Beam.updatedAt (Just _now)

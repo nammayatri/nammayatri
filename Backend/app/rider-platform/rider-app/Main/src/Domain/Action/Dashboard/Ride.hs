@@ -685,6 +685,7 @@ buildBookingCancellationReason booking mbRideId = do
         faultParty = Nothing,
         driverDistToPickup = Nothing,
         riderId = Just booking.riderId,
+        riderAcknowledgedAt = Nothing,
         createdAt = now,
         updatedAt = now
       }
