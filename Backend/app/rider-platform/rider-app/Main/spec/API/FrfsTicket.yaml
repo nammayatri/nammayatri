@@ -71,7 +71,7 @@ types:
   FRFSSearchAPIRes:
     searchId: Id FRFSSearch
     quotes: [FRFSQuoteAPIRes] # For Sync Search API, we return the quotes for the search.
-    crisSdkToken: Maybe Text
+    crisSdkToken: "Maybe !Text"
 
   FRFSQuoteAPIRes:
     quoteId: Id FRFSQuote
@@ -92,22 +92,22 @@ types:
     categories: [CategoryInfoResponse]
     observingFailures: Maybe Bool
     serviceTierType: Maybe ServiceTierType
-    routeCode: Maybe Text
-    serviceTierName: Maybe Text
+    routeCode: "Maybe !Text"
+    serviceTierName: "Maybe !Text"
     offer: Maybe CumulativeOfferResp
     applicablePasses: "[FRFSPassOptionAPIEntity]"
-    providerRouteId: Maybe Text
-    ticketTypeCode: Maybe Text
-    routeGroupKey: Maybe Text # Quotes sharing this key are the service tier variants of one journey
+    providerRouteId: "Maybe !Text"
+    ticketTypeCode: "Maybe !Text"
+    routeGroupKey: "Maybe !Text" # Quotes sharing this key are the service tier variants of one journey
 
     derive: "Show"
 
   FRFSRouteDetailsAPI:
-    startStationCode: Text
-    endStationCode: Text
-    routeCode: Maybe Text
+    startStationCode: "!Text"
+    endStationCode: "!Text"
+    routeCode: "Maybe !Text"
     serviceTier: Maybe ServiceTierType
-    color: Maybe Text
+    color: "Maybe !Text"
     derive: "Show"
 
   FRFSDiscountRes:
@@ -134,7 +134,7 @@ types:
   FRFSPassOptionAPIEntity:
     purchasedPassPaymentId: Id PurchasedPassPayment
     passId: Id Pass
-    passName: Maybe Text
+    passName: "Maybe !Text"
     # Per ticket, to be read against the sibling `price`/`quantity` on the quote.
     overriddenUnitPrice: PriceAPIEntity
     overriddenTotalPrice: PriceAPIEntity
@@ -152,7 +152,7 @@ types:
     categoryFinalPrice: Maybe PriceAPIEntity
     categorySelectedQuantity: Int
     seatIds: Maybe [(Id Seat)]
-    seatLabels: Maybe [Text]
+    seatLabels: "Maybe [!Text]"
     derive: "Show"
 
   FRFSCategorySelectionReq:
@@ -184,8 +184,8 @@ types:
     recentBookingIds: "[Id FRFSTicketBooking]"
     isRecentBooking: Bool
     inProgress: Bool
-    routeCode: Maybe Text
-    applicableRouteCodes: Maybe [Text]
+    routeCode: "Maybe !Text"
+    applicableRouteCodes: "Maybe [!Text]"
 
   FRFSQuoteConfirmReq:
     offered: Maybe [FRFSCategorySelectionReq]
@@ -210,19 +210,19 @@ types:
     routeCode: Maybe Text
 
   FRFSTicketCategoryMetadataAPIEntity:
-    title: Text
-    description: Text
-    tnc: Text
+    title: "!Text"
+    description: "!Text"
+    tnc: "!Text"
     category: FRFSQuoteCategoryType
     derive: "Show"
 
   FRFSQuoteCategoryAPIEntity:
-    bppItemId: Text
+    bppItemId: "!Text"
     categoryMetadata: Maybe FRFSTicketCategoryMetadataAPIEntity
     price: PriceAPIEntity # Single Item Quantity Price without any passes or offers determined in OnSearch.
     offeredPrice: PriceAPIEntity # Single Item Quantity Discounted Price determined in OnSearch that would be less than or equal to `price`.
     seatIds: Maybe [(Id Seat)]
-    seatLabels: Maybe [Text]
+    seatLabels: "Maybe [!Text]"
     finalPrice: Maybe PriceAPIEntity # Single Item Quantity Final Price determined in OnInit that the customer would actually pay.
     selectedQuantity: Int
     derive: "Show"
@@ -247,10 +247,10 @@ types:
     discountedTickets: Maybe Int
     eventDiscountAmount: Maybe HighPrecMoney
     isFareChanged: Maybe Bool
-    googleWalletJWTUrl: Maybe Text
+    googleWalletJWTUrl: "Maybe !Text"
     integratedBppConfigId: Id IntegratedBPPConfig
-    bppOrderId: Maybe Text
-    txnId: Maybe Text
+    bppOrderId: "Maybe !Text"
+    txnId: "Maybe !Text"
     selectedQuoteCategories: [FRFSQuoteCategoryAPIEntity]
     isSpotBooking: Maybe Bool
     overrideType: Maybe OverrideType
@@ -258,7 +258,7 @@ types:
     overriddenTotalPrice: Maybe PriceAPIEntity
     appliedPurchasedPassPaymentId: Maybe (Id PurchasedPassPayment)
     appliedPassId: Maybe (Id Pass)
-    appliedPassName: Maybe Text
+    appliedPassName: "Maybe !Text"
     startTime: Maybe UTCTime
     derive: "Show"
 
@@ -307,20 +307,20 @@ types:
 
   FRFSVehicleServiceTierAPI:
     _type: ServiceTierType
-    providerCode: Text
-    shortName: Text
-    longName: Text
-    description: Text
+    providerCode: "!Text"
+    shortName: "!Text"
+    longName: "!Text"
+    description: "!Text"
     isAirConditioned: Maybe Bool
     derive: "Show"
 
   FRFSRouteStationsAPI:
-    code: Text
-    shortName: Text
-    longName: Text
+    code: "!Text"
+    shortName: "!Text"
+    longName: "!Text"
     startPoint: LatLong
     endPoint: LatLong
-    color: Maybe Text
+    color: "Maybe !Text"
     stations: [FRFSStationAPI]
     travelTime: Maybe Seconds
     vehicleServiceTier: Maybe FRFSVehicleServiceTierAPI
@@ -367,11 +367,11 @@ types:
 
   FRFSTicketAPI:
     status: FRFSTicketStatus
-    scannedByVehicleNumber: Maybe Text
-    qrData: Text
+    scannedByVehicleNumber: "Maybe !Text"
+    qrData: "!Text"
     validTill: UTCTime
-    ticketNumber: Text
-    description: Maybe Text
+    ticketNumber: "!Text"
+    description: "Maybe !Text"
     createdAt: UTCTime
     isReturnTicket: Maybe Bool
     qrEncoding: Maybe Domain.Types.IntegratedBPPConfig.QREncoding
@@ -380,28 +380,28 @@ types:
   FRFSBookingPaymentAPI:
     status: FRFSBookingPaymentStatusAPI
     paymentOrder: Maybe CreateOrderResp
-    transactionId: Maybe Text
+    transactionId: "Maybe !Text"
     derive: "Show"
 
   FRFSBookingPaymentStatusAPI:
     enum: "NEW, PENDING, SUCCESS, FAILURE, REFUND_PENDING, REFUNDED, REFUND_FAILED, REFUND_INITIATED"
 
   FRFSStationAPI:
-    name: Maybe Text
-    code: Text
-    routeCodes: Maybe [Text]
+    name: "Maybe !Text"
+    code: "!Text"
+    routeCodes: "Maybe [!Text]"
     lat: Maybe Double
     lon: Maybe Double
     timeTakenToTravelUpcomingStop: Maybe Seconds
-    address: Maybe Text
+    address: "Maybe !Text"
     stationType: Maybe StationType
-    color: Maybe Text
-    routeDetails: Maybe Text # Route long name for the route boarded at this stop.
+    color: "Maybe !Text"
+    routeDetails: "Maybe !Text" # Route long name for the route boarded at this stop.
     distance: Maybe Meters
     sequenceNum: Maybe Int
-    towards: Maybe Text
+    towards: "Maybe !Text"
     integratedBppConfigId: Id IntegratedBPPConfig
-    parentStopCode: Maybe Text
+    parentStopCode: "Maybe !Text"
     derive: "Show"
 
   FRFSCanCancelStatus:
@@ -411,8 +411,8 @@ types:
     cancellationsUsed: Maybe Int
     maxCancellationCount: Maybe Int
     cancelOverrideEntityType: Maybe OverrideType
-    cancelOverrideEntityId: Maybe Text
-    cancelOverrideEntityName: Maybe Text
+    cancelOverrideEntityId: "Maybe !Text"
+    cancelOverrideEntityName: "Maybe !Text"
 
   FRFSCancelStatus:
     cancellationCharges: Maybe HighPrecMoney
@@ -425,21 +425,21 @@ types:
     oneWayTicketLimit: Int
     metroStationTtl: Int
     discount: Int
-    customDates: [Text]
-    customEndTime: Text
+    customDates: "[!Text]"
+    customEndTime: "!Text"
     isEventOngoing: Bool
     isCancellationAllowed: Bool
     freeTicketInterval: Maybe Int
     maxFreeTicketCashback: Maybe Int
     ticketsBookedInEvent: Int
-    providerId: Maybe Text
+    providerId: "Maybe !Text"
     cityId: Id MerchantOperatingCity
     derive: "Show"
 
   FRFSRouteAPI:
-    code: Text
-    shortName: Text
-    longName: Text
+    code: "!Text"
+    shortName: "!Text"
+    longName: "!Text"
     startPoint: LatLong
     endPoint: LatLong
     totalStops: Maybe Int
@@ -447,6 +447,15 @@ types:
     waypoints: Maybe [LatLong]
     timeBounds: Maybe TimeBound
     integratedBppConfigId: Id IntegratedBPPConfig
+    derive: "Show"
+
+  FRFSRouteLegAPI:
+    legRoute: FRFSRouteAPI
+    interchangeStopCode: "Maybe !Text"
+    derive: "Show"
+
+  FRFSJourneyRouteAPI:
+    legs: "[FRFSRouteLegAPI]"
     derive: "Show"
 
   AutocompleteRes:
@@ -501,12 +510,12 @@ types:
     allowUpcomingTrips: Maybe Bool
 
   ActiveRouteRes:
-    routeId: Text
-    lastScheduleTime: Text
+    routeId: "!Text"
+    lastScheduleTime: "!Text"
   PassengerInfo:
     personId: Id Person
-    name: Text
-    phone: Text
+    name: "!Text"
+    phone: "!Text"
     bookingId: Id FRFSTicketBooking
     checkedIn: Bool
     quantity: Int
@@ -517,8 +526,8 @@ types:
     derive: "Show"
 
   PassengerStopManifest:
-    stopCode: Text
-    stopName: Maybe Text
+    stopCode: "!Text"
+    stopName: "Maybe !Text"
     boardingPassengers: "[PassengerInfo]"
     alightingPassengers: "[PassengerInfo]"
     derive: "Show"
@@ -547,20 +556,20 @@ types:
 
   OperatorTripInfo:
     tripNumber: Int
-    routeId: Text
-    routeNumber: Text
-    routeName: Text
+    routeId: "!Text"
+    routeNumber: "!Text"
+    routeName: "!Text"
     isActiveTrip: Bool
-    dutyDate: Maybe Text
-    startTime: Maybe Text
-    endTime: Maybe Text
+    dutyDate: "Maybe !Text"
+    startTime: "Maybe !Text"
+    endTime: "Maybe !Text"
     derive: "Show"
 
   FleetOperatorCurrentOperationResp:
-    waybillNo: Text
-    vehicleNumber: Text
-    conductorToken: Maybe Text
-    driverToken: Maybe Text
+    waybillNo: "!Text"
+    vehicleNumber: "!Text"
+    conductorToken: "Maybe !Text"
+    driverToken: "Maybe !Text"
     history: "[OperatorTripInfo]"
     current: Maybe OperatorTripInfo
     upcoming: "[OperatorTripInfo]"
@@ -605,6 +614,22 @@ apis:
         platformType: PlatformType
       response:
         type: "[API.Types.UI.FRFSTicketService.FRFSRouteAPI]"
+
+  # GET metro/bus routes for the merchant city, with metro interchange support
+  - GET:
+      endpoint: /frfs/routesV2
+      name: getFrfsRoutesV2
+      auth: TokenAuth
+      mandatoryQuery:
+        vehicleType: VehicleCategory
+        city: City
+      query:
+        startStationCode: Text
+        endStationCode: Text
+        platformType: PlatformType
+        serviceTier: ServiceTierType
+      response:
+        type: "[API.Types.UI.FRFSTicketService.FRFSJourneyRouteAPI]"
 
   # GET metro/bus stops for the merchant city
   # - Get all stations when routeCode and startStationCode is Unknown.
