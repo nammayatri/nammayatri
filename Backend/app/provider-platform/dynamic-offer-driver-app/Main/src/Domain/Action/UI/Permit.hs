@@ -103,7 +103,8 @@ getPermitApplication applicationId mbToken = do
 postPermitApplicationDocument :: Id DPermit.PermitApplication -> Maybe Text -> PermitDocumentUploadReq -> Flow APISuccess
 postPermitApplicationDocument applicationId mbToken req = do
   session <- PermitAuth.authenticate mbToken
-  Permit.uploadDocument session applicationId req
+  host <- hostFor session
+  Permit.uploadDocument host session applicationId req
 
 postPermitApplicationUndertakingOtp :: Id DPermit.PermitApplication -> Maybe Text -> Flow PermitUndertakingOtpRes
 postPermitApplicationUndertakingOtp applicationId mbToken = do

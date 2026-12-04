@@ -12,18 +12,23 @@ where
 
 import Crypto.Hash (Digest, SHA256, hash)
 import qualified Data.Text.Encoding as TE
+import Data.Time (Day)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Error
 import Kernel.Utils.Common
 import Lib.Permit.Types (isOtpCode)
 
--- | What the hosting service provides for sending OTPs.
+-- | What the hosting service provides: OTP SMS, and the RC and licence checks.
 data PermitHost m = PermitHost
   { -- | Mobile country code, mobile number and code.
     sendOtpSms :: Text -> Text -> Text -> m (),
     -- | Set only by local or test configuration. When present no SMS is sent.
-    fakeOtp :: Maybe Text
+    fakeOtp :: Maybe Text,
+    -- | Group id, registration number. The check's request id, or Nothing when it could not be started.
+    verifyRc :: Text -> Text -> m (Maybe Text),
+    -- | Group id, licence number, date of birth. The check's request id, or Nothing when it could not be started.
+    verifyDl :: Text -> Text -> Day -> m (Maybe Text)
   }
 
 data StoredOtp = StoredOtp

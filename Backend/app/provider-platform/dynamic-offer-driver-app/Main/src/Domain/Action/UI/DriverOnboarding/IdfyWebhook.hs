@@ -53,6 +53,7 @@ import SharedLogic.Allocator
 import qualified SharedLogic.DriverOnboarding as SLogicOnboarding
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.Permit as SLPermit
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Driver.OnBoarding as CQO
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -183,6 +184,10 @@ onVerify (Idfy.VerificationResponse rsp) respDump = do
       <> " status="
       <> rsp.status
   case rsp.result of
+    _
+      | "permit:" `T.isPrefixOf` rsp.group_id -> do
+        SLPermit.onIdfyResult rsp
+        return Ack
     Just (Idfy.CRCResult resSrcOp) -> do
       logInfo $ "IdfyWebhook.onVerify: CRC result -> storing court record for driverId(group_id)=" <> rsp.group_id
       CourtRecordCheck.onVerifyCRC (Id rsp.group_id) resSrcOp.source_output

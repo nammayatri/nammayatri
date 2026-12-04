@@ -123,6 +123,8 @@ PermitApplicationDocument:
     PermitDocumentType:
       enum: "RC, INSURANCE, PUC, ROAD_TAX, FITNESS, VEHICLE_PERMIT, SPEED_LIMITER, DRIVING_LICENCE, CHALLAN_STATUS, APPLICANT_AADHAAR, DRIVER_AADHAAR"
       derive: "HttpInstance"
+    PermitVerificationStatus:
+      enum: "PENDING, VERIFIED, FAILED, UNAVAILABLE"
 
   fields:
     id: Id PermitApplicationDocument
@@ -134,8 +136,17 @@ PermitApplicationDocument:
     fileHash: Text
     validUntil: Maybe Day
     lifetime: Bool
+    verificationStatus: Maybe PermitVerificationStatus
+    verificationRequestId: Maybe Text
+    verificationKey: Maybe Text
+    verificationAttempts: Maybe Int
+    verificationResult: Maybe Value
+    verifiedAt: Maybe UTCTime
     createdAt: UTCTime
     updatedAt: UTCTime
+
+  sqlType:
+    verificationResult: json
 
   constraints:
     id: PrimaryKey
@@ -145,6 +156,14 @@ PermitApplicationDocument:
     findAllByApplicationId:
       kvFunction: findAllWithKV
       where: applicationId
+    updateVerification:
+      kvFunction: updateWithKV
+      params: [verificationStatus, verificationRequestId, verificationKey, verificationAttempts, verificationResult, verifiedAt]
+      where: id
+    updateFile:
+      kvFunction: updateWithKV
+      params: [s3Path, contentType, sizeBytes, fileHash, validUntil, lifetime]
+      where: id
 
   extraOperations:
     - EXTRA_QUERY_FILE

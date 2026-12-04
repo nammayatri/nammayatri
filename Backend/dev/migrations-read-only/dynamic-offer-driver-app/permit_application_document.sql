@@ -14,3 +14,13 @@ ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN valid_
 ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD PRIMARY KEY ( id);
 CREATE INDEX CONCURRENTLY permit_application_document_idx_application_id ON atlas_driver_offer_bpp.permit_application_document USING btree (application_id);
 ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD CONSTRAINT permit_application_document_unique_idx_application_id_document_type UNIQUE (application_id, document_type);
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verified_at timestamp with time zone ;
+ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verification_status text ;
+ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verification_result json ;
+ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verification_request_id text ;
+ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verification_key text ;
+ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verification_attempts integer ;

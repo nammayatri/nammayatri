@@ -64,7 +64,12 @@ documentInfo document =
     { documentType = document.documentType,
       validUntil = document.validUntil,
       lifetime = document.lifetime,
-      uploadedAt = document.updatedAt
+      uploadedAt = document.updatedAt,
+      verificationStatus = document.verificationStatus,
+      verification =
+        document.verificationResult >>= \stored -> case A.fromJSON stored of
+          A.Success summary -> Just summary
+          A.Error _ -> Nothing
     }
 
 listItem :: PermitApplication -> PicnicDetails -> PermitApplicationListItem

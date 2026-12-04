@@ -150,6 +150,7 @@ checkForm now details =
       maybe (required "Vehicle owner last name") (ownerName (madeOf 1 ownerChar)) (cleanOptional details.vehicle.ownerLastName),
       personName "Driver" details.driver.firstName details.driver.lastName,
       identifier "Driving licence number" (licenceProblem currentYear) details.driver.licenceNo,
+      driverBirth,
       licenceClass,
       mobile "Vehicle owner mobile" details.vehicle.ownerMobileNumber,
       mobile "Driver mobile" details.driver.mobileNumber,
@@ -218,6 +219,16 @@ checkForm now details =
       | otherwise = maybe [] (pure . invalid) (problem value)
       where
         value = normaliseIdentifier raw
+    driverBirth = case details.driver.dateOfBirth of
+      Nothing -> required "Driver's date of birth"
+      Just born
+        | born >= details.travelDate || yearsOld born > 100 -> [invalid "Driver's date of birth: Enter the date of birth as on the licence."]
+        | yearsOld born < 18 -> [invalid "Driver's date of birth: The driver must be 18 or older on the travel date."]
+        | otherwise -> []
+    yearsOld born =
+      let (bornYear, bornMonth, bornDay) = toGregorian born
+          (onYear, onMonth, onDay) = toGregorian details.travelDate
+       in onYear - bornYear - (if (onMonth, onDay) < (bornMonth, bornDay) then 1 else 0)
     licenceClass
       | T.null chosen = required "Licence class"
       | chosen `elem` knownLicenceClasses = []

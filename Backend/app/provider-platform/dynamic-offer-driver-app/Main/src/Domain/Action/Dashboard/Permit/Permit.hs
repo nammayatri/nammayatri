@@ -53,8 +53,10 @@ getPermitApplicationList merchantShortId city mbStatus mbDate mbLimit mbOffset p
 
 getPermitApplication :: ShortId DM.Merchant -> Context.City -> Id DPermit.PermitApplication -> Text -> Text -> Flow PermitApplicationDetailsRes
 getPermitApplication merchantShortId city applicationId requestorId requestorName = do
-  scope <- scopeOf merchantShortId city
-  Review.getForReview scope (official requestorId requestorName) applicationId
+  (merchantId, cityId) <- SLPermit.resolveCity merchantShortId city
+  scope <- Review.scopeFor (cast merchantId) (cast cityId) PICNIC
+  host <- SLPermit.mkPermitHost merchantId cityId
+  Review.getForReview host scope (official requestorId requestorName) applicationId
 
 getPermitApplicationDocument ::
   ShortId DM.Merchant ->

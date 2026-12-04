@@ -8,10 +8,11 @@ import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.HideSecrets
 import Kernel.Types.Id
 import Lib.Permit.Domain.Types.PermitApplication
-import Lib.Permit.Domain.Types.PermitApplicationDocument (PermitDocumentType)
+import Lib.Permit.Domain.Types.PermitApplicationDocument (PermitDocumentType, PermitVerificationStatus)
 import Lib.Permit.Domain.Types.PermitApplicationEvent (PermitActorType)
 import Lib.Permit.Picnic.Types
 import Lib.Permit.Types
+import Lib.Permit.Verification.Types (CheckSummary)
 
 newtype PermitDetails = PermitDetails
   { picnic :: Maybe PicnicDetails
@@ -49,7 +50,10 @@ data PermitDocumentInfo = PermitDocumentInfo
   { documentType :: PermitDocumentType,
     validUntil :: Maybe Day,
     lifetime :: Bool,
-    uploadedAt :: UTCTime
+    uploadedAt :: UTCTime,
+    -- | RC and licence only: the check against government records.
+    verificationStatus :: Maybe PermitVerificationStatus,
+    verification :: Maybe CheckSummary
   }
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
 

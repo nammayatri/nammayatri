@@ -3,6 +3,7 @@
 
 module Lib.Permit.Storage.Beam.PermitApplicationDocument where
 
+import qualified Data.Aeson
 import qualified Data.Time
 import qualified Database.Beam as B
 import Kernel.Beam.Lib.UtilsTH
@@ -22,7 +23,13 @@ data PermitApplicationDocumentT f = PermitApplicationDocumentT
     s3Path :: (B.C f Kernel.Prelude.Text),
     sizeBytes :: (B.C f Kernel.Prelude.Int),
     updatedAt :: (B.C f Kernel.Prelude.UTCTime),
-    validUntil :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day))
+    validUntil :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
+    verificationAttempts :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int)),
+    verificationKey :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    verificationRequestId :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    verificationResult :: (B.C f (Kernel.Prelude.Maybe Data.Aeson.Value)),
+    verificationStatus :: (B.C f (Kernel.Prelude.Maybe Lib.Permit.Domain.Types.PermitApplicationDocument.PermitVerificationStatus)),
+    verifiedAt :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime))
   }
   deriving (Generic, B.Beamable)
 

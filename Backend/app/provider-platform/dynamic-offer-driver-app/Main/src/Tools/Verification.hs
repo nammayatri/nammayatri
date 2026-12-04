@@ -42,6 +42,7 @@ module Tools.Verification
     getVerifiedAadhaarXML,
     getOCRResultPAN,
     detectImage,
+    getServiceConfig,
   )
 where
 
