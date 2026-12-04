@@ -113,7 +113,11 @@ applyRunEvent req = case (req.event, req.bppRideId) of
           logInfo $ "corporate run " <> rideIdText <> ": " <> show req.event <> " for a ride already " <> show anchorRide.status <> "; ignored"
       Just anchorRide -> do
         logInfo $ "corporate run " <> rideIdText <> ": " <> show req.event
+        -- run events are separate jobs and can arrive out of order (the driver activates at the pickup and marks arrival
+        -- moments later): any event of the running ride means it was activated, so a ride still UPCOMING is activated first
+        when (req.event `notElem` [API.CANCELLED, API.DRIVER_DROPPED]) $ activateRun anchorRide bppRideId
         case req.event of
+          API.ACTIVATED -> pure ()
           API.STARTED -> do
             QRide.updateStatus anchorRide.id DRide.INPROGRESS
             RideRunFlow.onRunStarted bppRideId
@@ -128,6 +132,15 @@ applyRunEvent req = case (req.event, req.bppRideId) of
             -- the run is searched again: its employees wait for the next driver, who gets them all on the new ride
             closeRide anchorRide
             setAnchorBooking anchorRide.bookingId DRB.NEW
+
+-- | The driver activated the run at its pickup (the driver platform's ride UPCOMING -> NEW, and it is now trackable):
+-- the anchor ride and the employees still UPCOMING become NEW and are told the driver is on the way. A no-op for a ride
+-- already past UPCOMING, so a replayed or late ACTIVATED changes nothing.
+activateRun :: DRide.Ride -> Id DRide.BPPRide -> Flow ()
+activateRun anchorRide bppRideId =
+  when (anchorRide.status == DRide.UPCOMING) $ do
+    QRide.updateStatus anchorRide.id DRide.NEW
+    RideRunFlow.onRunActivated bppRideId
 
 -- | The run is cancelled: the employees on its driver's ride, and those still waiting for a driver after a drop (their
 -- latest booking on the run REALLOCATED), are cancelled and told, as for a cancelled ride-hailing booking.
@@ -410,7 +423,9 @@ createAnchorRide booking req = do
             bppRideId = Id req.bppRideId,
             merchantId = Just booking.merchantId,
             merchantOperatingCityId = Just booking.merchantOperatingCityId,
-            status = DRide.NEW,
+            -- a scheduled run's ride waits for the driver to activate it at the pickup (ACTIVATED), as on the driver
+            -- platform: until then its employees see an upcoming ride, not live tracking that cannot work yet
+            status = if fromMaybe False req.awaitingActivation then DRide.UPCOMING else DRide.NEW,
             otp = "",
             enableOtpLessRide = Just True,
             driverName = req.driverName,
@@ -501,7 +516,8 @@ createAnchorRide booking req = do
             tipAmount = Nothing,
             tollConfidence = Nothing,
             totalFare = Nothing,
-            trackingUrl = Nothing,
+            -- the driver platform's tracking URL: every employee's ride is copied from this one, so all track the driver
+            trackingUrl = req.trackingUrl >>= parseBaseUrl,
             traveledDistance = Nothing,
             vehicleAge = Nothing,
             wasRideSafe = Nothing
