@@ -208,9 +208,9 @@ routeFixedSecs = 30 * 60
 maxStops :: Int
 maxStops = 12
 
--- | Driving the nodes in order, with a minute at every pickup.
-pathSecs :: Matrix -> [Int] -> Double
-pathSecs m ns = sum (zipWith (secsOf m) ns (drop 1 ns)) + dwellSecs * fromIntegral (length (filter (/= 0) ns))
+-- | Driving the nodes in order, with this long (seconds) at every pickup.
+pathSecs :: Double -> Matrix -> [Int] -> Double
+pathSecs stopSecs m ns = sum (zipWith (secsOf m) ns (drop 1 ns)) + stopSecs * fromIntegral (length (filter (/= 0) ns))
 
 -- | Arrival times at each node, from the first.
 arrivals :: Matrix -> [Int] -> [(Double, Int)]
@@ -223,7 +223,7 @@ rideOk direct onboard = onboard <= max (maxDetour * direct) (direct + maxExtraSe
 -- | Within the stop and length limits, and every rider's ride within rideOk.
 feasible :: Matrix -> (Int -> Bool) -> (Int -> Bool) -> RouteKind -> [Int] -> Bool
 feasible m boardsTo leavesFrom kind ps =
-  length ps <= maxStops && pathSecs m ns <= maxRouteSecs && okTo && okFrom
+  length ps <= maxStops && pathSecs dwellSecs m ns <= maxRouteSecs && okTo && okFrom
   where
     ns = nodesOf kind ps
     times = arrivals m ns
@@ -338,7 +338,7 @@ planRoutes seats m boardWaves leaveWaves points = concatMap shapeGroup (improve 
     shapeGroup g =
       let ms = filter boardsTo g
           es = filter leavesFrom g
-          cost kind = pathSecs m . nodesOf kind
+          cost kind = pathSecs dwellSecs m . nodesOf kind
           ordered kind xs = if null xs then [] else best kind [vnd (cost kind) (feasible m boardsTo leavesFrom kind) o | o <- [xs, reverse xs]]
           best kind = maybe [] snd . listToMaybe . sortOn fst . map (\o -> ((cost kind o, riderSecs kind o), o))
           to = ordered ToOffice ms
@@ -463,7 +463,7 @@ fillShuttlesWith lim m kind riders =
                     b' = (psB', idsB'),
                 gain (cost psA + cost psB) (cost psA' + cost psB')
             ]
-    cost ps = pathSecs m (nodesOf kind ps)
+    cost ps = pathSecs lim.limitStopSecs m (nodesOf kind ps)
     inTime ps = cost ps <= lim.limitMaxRideSecs
     farness p = secsOf m p 0 + secsOf m 0 p
     order ps = maybe ps snd (listToMaybe (sortOn fst [(cost o, o) | o <- [vnd cost inTime ps, vnd cost inTime (reverse ps)]]))
@@ -519,7 +519,7 @@ fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
     (shuttles, leftOver) = fillShuttlesWith lim m kind riders
     (autos, alone) = fillShuttlesWith lim {limitSeats = lim.limitAutoSeats, limitMinSeats = lim.limitAutoMinSeats} m kind [x | x@(_, r) <- riders, r `elem` leftOver]
     pointOf = Map.fromList [(r, p) | (p, r) <- riders]
-    cost ps = pathSecs m (nodesOf kind ps)
+    cost ps = pathSecs lim.limitStopSecs m (nodesOf kind ps)
     pairUp (runs, off) r = case sortOn fst (pairings runs r) of
       (_, runs') : _ -> (runs', off)
       [] -> (runs, off <> [r])
@@ -541,5 +541,5 @@ fillWithAutos lim m kind riders = foldl pairUp (shuttles <> autos, []) alone
 -- the office (or from the office to its last stop), stops included; and an auto's seats and fewest riders. The base routes
 -- use the city's (SharedLogic.CorporateShuttle.PlannerConfig); a session's dynamic re-plan passes its own
 -- (SharedLogic.CorporateShuttle.ReplanConfig).
-data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double, limitAutoSeats :: Int, limitAutoMinSeats :: Int}
+data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double, limitStopSecs :: Double, limitAutoSeats :: Int, limitAutoMinSeats :: Int}
   deriving (Show, Eq)

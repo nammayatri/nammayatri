@@ -597,7 +597,7 @@ planCompany config merchantOperatingCity planner slots company riders = case (co
       unless (null tooFewNear) $ logInfo ("Corporate shuttle: " <> company.name <> ": " <> show (length tooFewNear) <> " riders in a slot with nobody within a 40-minute ride to share a shuttle or an auto with, left off in that slot")
       driven <- forM routes $ \((kind, ps), runs) -> do
         let ns = RP.nodesOf kind ps
-        (points, stopIx, offsets, shape, meters) <- drive planner.walkMeters merchantOperatingCity [(nodes IntMap.! n, if n == 0 then Nothing else Just (IntMap.findWithDefault [] n homesAt)) | n <- ns]
+        (points, stopIx, offsets, shape, meters) <- drive planner merchantOperatingCity [(nodes IntMap.! n, if n == 0 then Nothing else Just (IntMap.findWithDefault [] n homesAt)) | n <- ns]
         let firstNode = IntMap.fromListWith (\_ a -> a) (zip stopIx ns)
             -- the route's riders at each stop (those of every pickup that became it): a stop nobody coming uses can go
             routeRiders = nubOrd (concatMap snd runs)
@@ -685,7 +685,7 @@ comingPlanWith refillOn config merchantOperatingCity isComing full = do
         (sts, shape, meters) <-
           if not d.draftGrown && length kept == length route.stops
             then pure (kept, route.shape, route.distanceMeters)
-            else retime merchantOperatingCity kept
+            else retime planner merchantOperatingCity kept
         let route' =
               PlannedRoute
                 { routeCode = route.routeCode,
@@ -744,7 +744,7 @@ refill planner drafts (i, tid) = fromMaybe drafts $ do
                 (j, tid') /= (i, tid),
                 any ((== tid') . fst) (Map.keys d'.draftTrips),
                 all (\day -> length (Map.findWithDefault [] (tid', day) d'.draftTrips) + length (moving day) <= planner.seats) days,
-                Just (cost, grow) <- [insertStop planner.maxRideSecs d' st rs]
+                Just (cost, grow) <- [insertStop planner d' st rs]
             ]
        in case sortOn fst candidates of
             (_, (j, tid', grow)) : _ ->
@@ -752,13 +752,13 @@ refill planner drafts (i, tid) = fromMaybe drafts $ do
             [] -> Nothing
 
 -- | A stop's riders added to a route: at the stop when the route has it already (no more driving), else where the stop
--- adds the least driving (never past the office), when the route stays within maxRideSecs (the extra driving estimated
--- from the straight line, at the route's own pace, and a minute at the stop). The extra metres, and the change.
-insertStop :: Double -> Draft -> PlannedStop -> [Text] -> Maybe (Double, Draft -> Draft)
-insertStop maxRideSecs d st rs
+-- adds the least driving (never past the office), when the route stays within the longest ride (the extra driving estimated
+-- from the straight line, at the route's own pace, and the wait at the stop). The extra metres, and the change.
+insertStop :: PC.PlannerConfig -> Draft -> PlannedStop -> [Text] -> Maybe (Double, Draft -> Draft)
+insertStop planner d st rs
   | any ((== st.stopCode) . (.stopCode)) d.draftStops =
     Just (0, \x -> x {draftStops = [if s.stopCode == st.stopCode then s {stopRiders = nubOrd (s.stopRiders <> rs)} else s | s <- x.draftStops]})
-  | lo > hi || fromIntegral lastMin * 60 + d.draftExtraSecs + extra > maxRideSecs = Nothing
+  | lo > hi || fromIntegral lastMin * 60 + d.draftExtraSecs + extra > planner.maxRideSecs = Nothing
   | otherwise =
     Just (best, \x -> x {draftStops = take pos x.draftStops <> [st {stopRiders = rs}] <> drop pos x.draftStops, draftExtraSecs = x.draftExtraSecs + extra, draftGrown = True})
   where
@@ -776,20 +776,24 @@ insertStop maxRideSecs d st rs
     (best, pos) = minimum ((1e12, lo) : [(detour p, p) | p <- [lo .. hi]])
     lastMin = maybe 0 (.minutesFromStart) (lastMay d.draftRoute.stops)
     secsPerMeter = if d.draftRoute.distanceMeters > 0 && lastMin > 0 then fromIntegral lastMin * 60 / fromIntegral d.draftRoute.distanceMeters else 0.18
-    extra = best * 1.3 * secsPerMeter + 60
+    extra = best * 1.3 * secsPerMeter + planner.stopSecs
+
+-- | The minutes waited at this many stops.
+waitedMinutes :: PC.PlannerConfig -> Int -> Int
+waitedMinutes planner stops = round (fromIntegral stops * planner.stopSecs / 60)
 
 -- | A route through these stops (where they are), driven again: the stops with their minutes from the first, the road
 -- line and metres.
-retime :: DMOC.MerchantOperatingCity -> [PlannedStop] -> Environment.Flow ([PlannedStop], [[Double]], Int)
-retime merchantOperatingCity sts = do
+retime :: PC.PlannerConfig -> DMOC.MerchantOperatingCity -> [PlannedStop] -> Environment.Flow ([PlannedStop], [[Double]], Int)
+retime planner merchantOperatingCity sts = do
   let pts = [Maps.LatLong s.lat s.lon | s <- sts]
   (secs, meters, line) <- routeThrough merchantOperatingCity pts
   let alongLine = scanl (+) 0 (zipWith RP.metersBetween line (drop 1 line))
       alongAt ix = fromMaybe 0 (listToMaybe (drop ix alongLine))
       total = max 1 (fromMaybe 1 (lastMay alongLine))
       ixs = anchorIndices line pts
-      -- as drive gives them: along the line, a minute at every stop, always later than the stop before
-      offsets = drop 1 (scanl (\prev (k, ix) -> if k == (0 :: Int) then 0 else max (prev + 1) (round (alongAt ix / total * fromIntegral secs / 60) + k)) 0 (zip [0 ..] ixs))
+      -- as drive gives them: along the line, the wait at every stop, always later than the stop before
+      offsets = drop 1 (scanl (\prev (k, ix) -> if k == (0 :: Int) then 0 else max (prev + 1) (round (alongAt ix / total * fromIntegral secs / 60) + waitedMinutes planner k)) 0 (zip [0 ..] ixs))
   pure (zipWith (\s o -> s {minutesFromStart = o}) sts offsets, [[p.lat, p.lon] | p <- line], meters)
 
 -- | A rider's latest pass term (purchased_pass_payment), any status.
@@ -1137,8 +1141,8 @@ chunksOf n xs = case splitAt n xs of
 --                       on it); a stop it would drive into and leave by the same road moves to where that road leaves the
 --                       route, however far that is, so the shuttle never drives that stretch
 --   3. one stop         stops that end up together (or whose riders can all walk to one of them) are one stop
-drive :: Double -> DMOC.MerchantOperatingCity -> [(Maps.LatLong, Maybe [Maps.LatLong])] -> Environment.Flow ([(Maps.LatLong, Bool)], [Int], [Int], [[Double]], Int)
-drive walkMeters merchantOperatingCity inputs = do
+drive :: PC.PlannerConfig -> DMOC.MerchantOperatingCity -> [(Maps.LatLong, Maybe [Maps.LatLong])] -> Environment.Flow ([(Maps.LatLong, Bool)], [Int], [Int], [[Double]], Int)
+drive planner merchantOperatingCity inputs = do
   let stops0 = [Stop p hs [i] True | (i, (p, hs)) <- zip [0 ..] inputs]
   stops1 <- throughTheWay 1 stops0
   (stops2, (secs, meters, line)) <- noSpurs (4 :: Int) stops1
@@ -1154,13 +1158,13 @@ drive walkMeters merchantOperatingCity inputs = do
         | otherwise =
           let toIx = fromMaybe (length line - 1) (listToMaybe ixs)
               stretch = take (toIx - fromIx + 1) (drop fromIx line)
-           in case placeOn walkMeters stretch st of
+           in case placeOn planner.walkMeters stretch st of
                 Just (q, k) -> ((fromIx, ixs), (st {stopAt = q}, fromIx + k))
                 Nothing -> ((fromIx, ixs), (st, fromIx))
-      ordered = joinClose walkMeters (sortOn snd placed)
+      ordered = joinClose planner.walkMeters (sortOn snd placed)
       alongAt ix = fromMaybe 0 (listToMaybe (drop ix alongLine))
       total = max 1 (fromMaybe 1 (lastMay alongLine))
-      offsets = drop 1 (scanl (\prev (k, (_, ix)) -> if k == (0 :: Int) then 0 else max (prev + 1) (round (alongAt ix / total * fromIntegral secs / 60) + k)) 0 (zip [0 ..] ordered))
+      offsets = drop 1 (scanl (\prev (k, (_, ix)) -> if k == (0 :: Int) then 0 else max (prev + 1) (round (alongAt ix / total * fromIntegral secs / 60) + waitedMinutes planner k)) 0 (zip [0 ..] ordered))
       stopOf = IntMap.fromList [(i, k) | (k, (st, _)) <- zip [0 ..] ordered, i <- st.stopInputs]
       original i = maybe st0 fst (listToMaybe (drop i inputs)) where st0 = Maps.LatLong 0 0
       movedFrom st = any (\i -> RP.metersBetween st.stopAt (original i) > 30) st.stopInputs
@@ -1184,7 +1188,7 @@ drive walkMeters merchantOperatingCity inputs = do
             nextA : _ <- filter (.stopAnchor) after -> do
             line <- routeLine prevA.stopAt nextA.stopAt
             let passing = takeWhile (not . (.stopAnchor)) (reverse before) <> [st] <> takeWhile (not . (.stopAnchor)) after
-                fine = not (null line) && all (isJust . placeOn walkMeters line) passing
+                fine = not (null line) && all (isJust . placeOn planner.walkMeters line) passing
             throughTheWay (k + 1) (if fine then before <> [st {stopAnchor = False}] <> after else stops)
         _ -> throughTheWay (k + 1) stops
     -- 2. drive through the stops driven to; one the shuttle would reach and leave along the same road moves to where
@@ -2858,7 +2862,7 @@ dynamicRoutePlan cfg config merchantOperatingCity day dir full isComing fixedRou
       let idSet = Set.fromList ids
           inOrder = [st {stopRiders = filter (`Set.member` idSet) (IntMap.findWithDefault [] p g.grpRidersAt)} | p <- ps, Just st <- [IntMap.lookup p g.grpStops]]
           ordered = if kind == RP.ToOffice then inOrder <> [office {stopRiders = []}] else office {stopRiders = []} : inOrder
-      (sts, shape, meters) <- retime merchantOperatingCity ordered
+      (sts, shape, meters) <- retime planner merchantOperatingCity ordered
       let atOffice = maybe 0 (.minutesFromStart) (lastMay sts)
           slotAt = fromMaybe 0 (parseHHMM g.grpSlot)
           dep = if kind == RP.ToOffice then max 0 (slotAt - atOffice) else slotAt
@@ -3153,7 +3157,7 @@ placeOnBase merchantOperatingCity kinds trips riders oldLines notInGims = do
       routes = Map.toList (Map.fromList [(t.routeCode, t) | t <- trips])
       lineOf (code, t) = case Map.lookup code oldLines of
         Just line | line.lineStops == lineSpots (callStops t) -> pure (code, line)
-        _ -> (\(_, shape, meters) -> (code, RoadLine {lineStops = lineSpots (callStops t), lineShape = shape, lineMeters = meters})) <$> retime merchantOperatingCity (callStops t)
+        _ -> (\(_, shape, meters) -> (code, RoadLine {lineStops = lineSpots (callStops t), lineShape = shape, lineMeters = meters})) <$> retime planner merchantOperatingCity (callStops t)
   roadLines <- inParallel lineOf routes
   when (length roadLines /= length routes) $ throwError (InternalError "Corporate shuttle: some base routes' road lines could not be made")
   pure (BaseCopy {copyTrips = trips, copyRiders = placed, copyLines = Map.fromList roadLines, copyAt = now, copyNotInGims = notInGims}, morningLeft <> eveningLeft)

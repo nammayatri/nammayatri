@@ -41,6 +41,7 @@ noSettings =
     { maxWalkMeters = Nothing,
       isolatedMeters = Nothing,
       maxRideMinutes = Nothing,
+      stopWaitSec = Nothing,
       minRidersPerShuttle = Nothing,
       autoSeats = Nothing,
       minRidersPerAuto = Nothing,
@@ -138,7 +139,8 @@ tests =
         P.plannerConfigOf cfg {DRC.planner = Just noSettings} @?= P.defaultPlannerConfig,
       testCase "a planner setting changes only itself" $ do
         P.plannerConfigOf cfg {DRC.planner = Just noSettings {DRC.maxWalkMeters = Just 500}} @?= P.defaultPlannerConfig {P.walkMeters = 500}
-        P.plannerConfigOf cfg {DRC.planner = Just noSettings {DRC.maxRideMinutes = Just 50}} @?= P.defaultPlannerConfig {P.maxRideSecs = 3000},
+        P.plannerConfigOf cfg {DRC.planner = Just noSettings {DRC.maxRideMinutes = Just 50}} @?= P.defaultPlannerConfig {P.maxRideSecs = 3000}
+        P.plannerConfigOf cfg {DRC.planner = Just noSettings {DRC.stopWaitSec = Just 30}} @?= P.defaultPlannerConfig {P.stopSecs = 30},
       testCase "planner settings nobody could ride by are refused" $
         R.configProblems cfg {DRC.planner = Just noSettings {DRC.maxWalkMeters = Just 0, DRC.autoSeats = Just 1}}
           @?= ["planner.maxWalkMeters must be from 50 to 2000", "planner.minRidersPerAuto must be from 1 to planner.autoSeats"],

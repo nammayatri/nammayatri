@@ -118,6 +118,7 @@ dynamicLimits planner cfg =
     { RP.limitSeats = cfg.dynamic.seats,
       RP.limitMinSeats = cfg.dynamic.minSeats,
       RP.limitMaxRideSecs = fromIntegral cfg.dynamic.maxRideMinutes * 60,
+      RP.limitStopSecs = planner.stopSecs,
       RP.limitAutoSeats = planner.autoSeats,
       RP.limitAutoMinSeats = planner.autoMinSeats
     }

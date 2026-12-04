@@ -401,7 +401,8 @@ data ShuttlePlannerConfig = ShuttlePlannerConfig
     maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersPerAuto :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersPerShuttle :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    seatFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
+    seatFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 

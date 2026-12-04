@@ -96,12 +96,13 @@ RiderConfig:
       confirmBeforeSec: Maybe Int # 7200: a session ops have not confirmed on FR or DR by this long before its first departure is confirmed on the feed's default plan (at most showRideBeforeSec)
       planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
     # Corporate shuttle: what the base routes are planned by. Changing one counts the next time they are planned and saved
-    # (the autos' two also for the next session's dynamic routes).
+    # (the autos' two and stopWaitSec also for the next session's dynamic routes).
     ShuttlePlannerConfig:
       derive: "Eq"
       maxWalkMeters: Maybe Int # 300: the furthest anyone walks to their pickup point
       isolatedMeters: Maybe Int # 6000: someone with nobody else living this close gets no route
       maxRideMinutes: Maybe Int # 40: the longest a route takes from its first stop to the office, or from it to the last
+      stopWaitSec: Maybe Int # 60: how long the shuttle waits at each stop
       minRidersPerShuttle: Maybe Int # 4: the fewest riders a shuttle runs with
       autoSeats: Maybe Int # 3: riders one auto carries
       minRidersPerAuto: Maybe Int # 2: the fewest riders an auto runs with
