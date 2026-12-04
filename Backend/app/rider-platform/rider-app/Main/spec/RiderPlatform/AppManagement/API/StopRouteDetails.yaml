@@ -2,6 +2,8 @@ imports:
   VehicleCategory: BecknV2.OnDemand.Enums
   Station: Domain.Types.Station
   RouteStopMapping: Domain.Types.RouteStopMapping
+  ServiceTierType: BecknV2.FRFS.Enums
+  LatLong: Kernel.External.Maps.Types
 
 importPackageOverrides:
   BecknV2.OnDemand.Enums: "beckn-spec"
@@ -16,11 +18,36 @@ types:
     station: Maybe Station
   RouteStopMappingWithPolyline:
     routeStopMappings: "[RouteStopMapping]"
-    polyline: Maybe Text
-    routeShortName: Maybe Text
-    routeLongName: Maybe Text
+    polyline: "Maybe !Text"
+    routeShortName: "Maybe !Text"
+    routeLongName: "Maybe !Text"
+  StopRouteDetailsRoute:
+    code: "!Text"
+    shortName: "!Text"
+    longName: "!Text"
+    color: "Maybe !Text"
+    polyline: "Maybe !Text"
+    startPoint: LatLong
+    endPoint: LatLong
+    stopCount: Maybe Int
+    dailyTripCount: Maybe Int
+    serviceTierType: Maybe ServiceTierType
+    routeTag: "Maybe !Text"
 
 apis:
+  - GET:
+      endpoint: /routes
+      name: StopRouteDetailsGetRoutes
+      auth: ApiAuthV2
+      migrate:
+        capability: transit-config.stops.read
+      mandatoryQuery:
+        vehicleCategory: VehicleCategory
+      query:
+        includePolyline: Bool
+      response:
+        type: "[StopRouteDetailsRoute]"
+
   - GET:
       endpoint: /stops
       name: StopRouteDetailsGetStops

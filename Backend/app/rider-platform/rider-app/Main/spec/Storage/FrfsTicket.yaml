@@ -392,6 +392,7 @@ FRFSTicketBooking:
     overrideType: Maybe OverrideType
     overriddenAmount: Maybe HighPrecMoney
     overrideAppliedEntityId: Maybe Text
+    settleableAmount: Maybe HighPrecMoney
     id: Id FRFSTicketBooking
     searchId: Id FRFSSearch
     bppOrderId: Maybe Text
@@ -481,6 +482,8 @@ FRFSTicketBooking:
     isSpotBooking: Maybe Bool
     vehicleTripId: Maybe Text
     sharedCabNoShows: Int
+    cancellationReason: Maybe Text
+    cancellationOperationId: Maybe Text
 
   default:
     customerCancelled: "false"
@@ -601,7 +604,7 @@ FRFSTicketBooking:
       where: id
     updatePassOverrideById:
       kvFunction: updateWithKV
-      params: [overrideType, overriddenAmount, overrideAppliedEntityId, updatedAt]
+      params: [overrideType, overriddenAmount, overrideAppliedEntityId, settleableAmount, updatedAt]
       where: id
     updateBppBankDetailsById:
       kvFunction: updateWithKV
@@ -651,6 +654,10 @@ FRFSTicketBooking:
     updateFailureReasonById:
       kvFunction: updateOneWithKV
       params: [failureReason]
+      where: id
+    updateOperatorCancellationById:
+      kvFunction: updateOneWithKV
+      params: [customerCancelled, cancellationReason, cancellationOperationId, updatedAt]
       where: id
     updateTotalPriceById:
       kvFunction: updateOneWithKV
