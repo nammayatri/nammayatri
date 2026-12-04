@@ -390,7 +390,7 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
   docConfigs <- case mbDocConfigs of
     Just cfgs -> pure cfgs
     Nothing -> do
-      let fetchDocConfigs docType = getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
+      let fetchDocConfigs docType = getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
       direct <- fetchDocConfigs imageType
       if null direct && imageType `elem` VDocs.vehicleDocsByRcIdList
         then fetchDocConfigs DVC.VehicleInspectionForm
@@ -655,7 +655,7 @@ tryVehicleImageGridBatch ::
 tryVehicleImageGridBatch merchantId merchantOpCityId rcId vehicleCategory imageType
   | imageType `notElem` VDocs.vehicleDocsByRcIdList = pure BatchUnavailable
   | otherwise = do
-    categoryConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just vehicleCategory}) Nothing
+    categoryConfigs <- getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just vehicleCategory}) Nothing
     let aiEligibleTypes = [c.documentType | c <- categoryConfigs, c.documentType `elem` VDocs.vehicleDocsByRcIdList, c.aiImageVerificationEnabled == Just True]
     case NE.nonEmpty aiEligibleTypes of
       Nothing -> pure BatchUnavailable

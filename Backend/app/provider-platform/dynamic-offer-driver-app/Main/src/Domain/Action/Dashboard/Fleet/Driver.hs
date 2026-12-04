@@ -172,6 +172,7 @@ import Domain.Types.FleetBookingInformation ()
 import qualified Domain.Types.FleetBookingInformation as Fields
 import qualified Domain.Types.FleetConfig as DFC
 import Domain.Types.FleetDriverAssociation
+import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetMemberAssociation as Fields
 import qualified Domain.Types.FleetOperatorAssociation as Fields
 import qualified Domain.Types.FleetOperatorStats as Fields
@@ -2521,7 +2522,7 @@ postDriverFleetVehicleEdit merchantShortId opCity requestorId _mbFleetOwnerId _m
   rcIdText <- mbRcId & fromMaybeM (InvalidRequest "rcId is required")
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  vrcConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just DDoc.VehicleRegistrationCertificate, vehicleCategory = Nothing}) Nothing
+  vrcConfigs <- getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just DDoc.VehicleRegistrationCertificate, vehicleCategory = Nothing}) Nothing
   when (any (\cfg -> cfg.isImageValidationRequired || cfg.doStrictVerifcation) vrcConfigs) $
     throwError (InvalidRequest "Fleet vehicle edit requires isImageValidationRequired and doStrictVerifcation to be false")
   rc <- RCQuery.findById (Id rcIdText) >>= fromMaybeM (RCNotFound rcIdText)
@@ -3804,7 +3805,7 @@ postDriverFleetAddDrivers merchantShortId opCity mbRequestorId req = do
               when (merchant.overwriteAssociation == Just True) $
                 DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig person.id
             let onboardedOperatorId = if isNew then mbOperatorId else Nothing
-            FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
+            FDV.createFleetDriverAssociationIfNotExists person.id fleetOwner.id onboardedOperatorId (fromMaybe DVC.CAR req_.driverOnboardingVehicleCategory) False DFDA.Fleet Nothing (Just merchant.id) (Just moc.id) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
             whenJust req_.badgeType $ createOrUpdateFleetBadge merchant moc person req_ fleetOwner
             fork "Sending onboarding link SMS to Driver" $
               SOnbCommon.sendOnboardingLinkSms moc transporterConfig person (Just fleetOwner)
@@ -4544,7 +4545,7 @@ postDriverFleetApproveDriver merchantShortId opCity fleetOwnerId req = do
   driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
 
   fleetDriverAssociation <- QFDV.findByDriverIdAndFleetOwnerId driverId fleetOwnerId False >>= fromMaybeM (InvalidRequest "No pending fleet association found")
-  when (isNothing fleetDriverAssociation.requestReason) $ throwError $ InvalidRequest "Cannot approve or reject fleet-initiated request. Driver must consent first."
+  when (QFDV.fleetLinkRequestedBy fleetDriverAssociation == DFDA.Fleet) $ throwError $ InvalidRequest "Cannot approve or reject fleet-initiated request. Driver must consent first."
 
   (pnType, messageBuilder) <- case req.approve of
     Just True -> do
@@ -4609,7 +4610,7 @@ postDriverFleetDriverChangeFleetOwner merchantShortId opCity driverId req = do
     -- system total drifts down on every reassignment. Guarded on linkAsActive because an
     -- inactive row is not part of ACTIVE_DRIVER_COUNT, and hung off onCreated so a pre-existing
     -- link cannot double-count.
-    FDV.createFleetDriverAssociationIfNotExists personId newFleetOwner.id Nothing (fromMaybe DVC.CAR driverInfo.onboardingVehicleCategory) linkAsActive req.reason (Just merchant.id) (Just moc.id) $
+    FDV.createFleetDriverAssociationIfNotExists personId newFleetOwner.id Nothing (fromMaybe DVC.CAR driverInfo.onboardingVehicleCategory) linkAsActive (maybe DFDA.Fleet (const DFDA.Driver) req.reason) req.reason (Just merchant.id) (Just moc.id) $
       when (linkAsActive && transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics) $
         Analytics.incrementFleetOwnerAnalyticsActiveDriverCount transporterConfig (Just newFleetOwner.id.getId) personId
     when linkAsActive $ fork "applyFleetSettings" $ FDS.applyFleetSettingsToDriver personId moc.id

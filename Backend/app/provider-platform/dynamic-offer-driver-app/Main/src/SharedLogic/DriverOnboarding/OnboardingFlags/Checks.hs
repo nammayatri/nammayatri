@@ -5,6 +5,7 @@ import qualified Domain.Types.DriverOperatorAssociation as DDOA
 import qualified Domain.Types.DriverRCAssociation as DDRCA
 import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.TransporterConfig as DTC
@@ -582,8 +583,10 @@ onboardingFlow = do
       ensure (not driverCtx.dcInfo.blocked) "DI-9" "driver is blocked"
       ensure (isNothing driverCtx.dcInfo.disabledReasonFlag) "DI-10" "driver is disabled"
     driverOnboardingSettableByFleet :: ActorFleetCtx -> DriverCtx -> Either GuardViolation ()
-    driverOnboardingSettableByFleet _ driverCtx =
-      ensure (driverCtx.dcInfo.onboardingAs /= Just DI.INDIVIDUAL) "OA-ADMIN" "driver is self-employed; only an admin can change the onboarding type"
+    driverOnboardingSettableByFleet actorFleet driverCtx =
+      -- A rental fleet takes self-employed drivers (they rent its vehicles); other fleets need an admin.
+      unless (((.fleetType) <$> actorFleet.afInfo) == Just DFO.RENTAL_FLEET) $
+        ensure (driverCtx.dcInfo.onboardingAs /= Just DI.INDIVIDUAL) "OA-ADMIN" "driver is self-employed; only an admin can change the onboarding type"
     driverNotSelfEmployed :: () -> DriverCtx -> Either GuardViolation ()
     driverNotSelfEmployed _ driverCtx =
       ensure (driverCtx.dcInfo.onboardingAs /= Just DI.INDIVIDUAL) "FD-INDIVIDUAL" "driver is onboarded as self-employed; change the onboarding type before linking to a fleet"

@@ -1,6 +1,7 @@
 module Storage.Queries.DocumentVerificationConfigExtra where
 
 import Domain.Types.DocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.VehicleCategory as DTV
 import Kernel.Beam.Functions
@@ -19,11 +20,12 @@ findByDimensions ::
   Id MerchantOperatingCity ->
   Maybe DocumentType ->
   Maybe DTV.VehicleCategory ->
+  DFO.FleetType ->
   m [DocumentVerificationConfig]
-findByDimensions merchantOperatingCityId mbDocumentType mbVehicleCategory =
+findByDimensions merchantOperatingCityId mbDocumentType mbVehicleCategory fleetType =
   findAllWithKV
     [ Se.And $
-        [Se.Is BeamODC.merchantOperatingCityId $ Se.Eq (getId merchantOperatingCityId)]
+        [Se.Is BeamODC.merchantOperatingCityId $ Se.Eq (getId merchantOperatingCityId), Se.Is BeamODC.fleetType $ Se.Eq (Just fleetType)]
           <> [Se.Is BeamODC.documentType $ Se.Eq dt | Just dt <- [mbDocumentType]]
           <> [Se.Is BeamODC.vehicleCategory $ Se.Eq vc | Just vc <- [mbVehicleCategory]]
     ]
@@ -40,7 +42,7 @@ update config = do
       Se.Set BeamODC.maxRetryCount (config.maxRetryCount),
       Se.Set BeamODC.updatedAt now
     ]
-    [Se.Is BeamODC.merchantOperatingCityId $ Se.Eq $ getId config.merchantOperatingCityId, Se.Is BeamODC.documentType $ Se.Eq config.documentType]
+    [Se.Is BeamODC.merchantOperatingCityId $ Se.Eq $ getId config.merchantOperatingCityId, Se.Is BeamODC.documentType $ Se.Eq config.documentType, Se.Is BeamODC.fleetType $ Se.Eq (Just config.fleetType)]
 
 updateSupportedVehicleClassesJSON :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> SupportedVehicleClasses -> DTV.VehicleCategory -> m ()
 updateSupportedVehicleClassesJSON merchantOperatingCityId supportedVehicleClasses vehicleCategory = do

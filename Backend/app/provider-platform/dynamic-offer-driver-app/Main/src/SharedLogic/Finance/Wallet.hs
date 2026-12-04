@@ -238,6 +238,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverGstin as QDG
 import qualified Storage.Queries.DriverIdentityInfo as QDII
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QPerson
 import Tools.Encryption (decryptWithDefault)
@@ -567,11 +568,12 @@ buildFinanceCtx ::
   Maybe Lib.Finance.Domain.Types.LedgerEntry.SettlementStatus ->
   m FinanceCtx
 buildFinanceCtx booking ride mbDriver mbPanCard mbDriverInfo transporterConfig isOnline initialSettlementStatus = do
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId ride.driverId ((.getId) <$> ride.fleetOwnerId)
   let merchantId = fromMaybe booking.providerId ride.merchantId
       mid = merchantId.getId
       mocid = booking.merchantOperatingCityId.getId
-      (cType, cId) = case ride.fleetOwnerId of
-        Just fleetOwnerId -> (FLEET_OWNER, fleetOwnerId.getId)
+      (cType, cId) = case mbFinanceFleetOwnerId of
+        Just fleetOwnerId -> (FLEET_OWNER, fleetOwnerId)
         Nothing -> (DRIVER, ride.driverId.getId)
   -- Resolve merchant info
   mbMerchant <- CQM.findById merchantId
@@ -585,9 +587,9 @@ buildFinanceCtx booking ride mbDriver mbPanCard mbDriverInfo transporterConfig i
           fromMaybe (show city.city <> ", " <> show city.state <> ", " <> show city.country) city.address
   -- Resolve supplier info (fleet owner or driver) and detect LDC custom rate
   let configDefaultTdsRate = (.rate) <$> transporterConfig.taxConfig.defaultTdsRate
-  (sName, sGSTIN, sVatNumber, sAddress, sId, hasCustomRate) <- case ride.fleetOwnerId of
+  (sName, sGSTIN, sVatNumber, sAddress, sId, hasCustomRate) <- case mbFinanceFleetOwnerId of
     Just fleetOwnerId -> do
-      mbFleetInfo <- QFOI.findByPrimaryKey (cast fleetOwnerId)
+      mbFleetInfo <- QFOI.findByPrimaryKey (Id fleetOwnerId)
       -- The GSTIN lives in the encrypted column; gstNumberDec maps to the legacy plaintext column, which is always written as NULL.
       mbFleetGstin <- decryptWithDefault (mbFleetInfo >>= (.gstNumber)) (mbFleetInfo >>= (.gstNumberDec))
       let customRate = mbFleetInfo >>= (.tdsRate) >>= \r -> if configDefaultTdsRate == Just r then Nothing else Just r
@@ -597,7 +599,7 @@ buildFinanceCtx booking ride mbDriver mbPanCard mbDriverInfo transporterConfig i
           mbFleetGstin,
           mbFleetInfo >>= (.vatNumber),
           formattedAddress,
-          Just fleetOwnerId.getId,
+          Just fleetOwnerId,
           isJust customRate
         )
     Nothing -> do
@@ -691,11 +693,12 @@ resolveIsOnlineFromBooking booking = do
 
 -- | Build a minimal FinanceCtx without invoice fields (for callers that
 --   only need transfers, not invoices).
-financeCtxFromRide :: (EncFlow m r, MonadFlow m) => SRB.Booking -> DRide.Ride -> Maybe DPanCard.DriverPanCard -> Bool -> m FinanceCtx
+financeCtxFromRide :: (EncFlow m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r) => SRB.Booking -> DRide.Ride -> Maybe DPanCard.DriverPanCard -> Bool -> m FinanceCtx
 financeCtxFromRide booking ride mbPanCard isOnline = do
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId ride.driverId ((.getId) <$> ride.fleetOwnerId)
   let merchantId = fromMaybe booking.providerId ride.merchantId
-      (cType, cId) = case ride.fleetOwnerId of
-        Just fleetOwnerId -> (FLEET_OWNER, fleetOwnerId.getId)
+      (cType, cId) = case mbFinanceFleetOwnerId of
+        Just fleetOwnerId -> (FLEET_OWNER, fleetOwnerId)
         Nothing -> (DRIVER, ride.driverId.getId)
   panDecrypted <- traverse (decrypt . (.panCardNumber)) mbPanCard
   let panTypeText = mbPanCard >>= (fmap show . (.docType))

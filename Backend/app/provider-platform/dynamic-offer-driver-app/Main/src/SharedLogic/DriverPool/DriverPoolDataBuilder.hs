@@ -143,6 +143,7 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
   -- below (same rule as 'QFDA.findByDriverId')
   allFleetAssocs <- DL.sortOn (.createdAt) <$> QFDA.findAllByDriverIds personIds
   let fleetOwnerIdMap = HashMap.fromList $ map (\fa -> (cast fa.driverId, fa.fleetOwnerId)) allFleetAssocs
+      companyOwnershipMap = HashMap.fromList $ map (\fa -> (cast fa.driverId, QFDA.driverCompanyOwnership (Just fa))) allFleetAssocs
       fleetAssocs = if isPrepaidEnabled || onlinePayment then allFleetAssocs else []
       faMap = HashMap.fromList $ map (\fa -> (cast fa.driverId, fa)) fleetAssocs
       fleetOwnerPersonIds = DL.nub $ map (\fa -> Id @Person.Person fa.fleetOwnerId) fleetAssocs
@@ -160,15 +161,15 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
 
   now <- getClockTimeInMs
   nowUtc <- getCurrentTime
-  pure $ mapMaybe (buildOne now nowUtc diMap vMap pMap baMap faMap fleetOwnerIdMap fleetOwnerFOIMap walletBalances) driverIds
+  pure $ mapMaybe (buildOne now nowUtc diMap vMap pMap baMap faMap fleetOwnerIdMap companyOwnershipMap fleetOwnerFOIMap walletBalances) driverIds
   where
-    buildOne now nowUtc diMap vMap pMap baMap faMap fleetOwnerIdMap fleetOwnerFOIMap walletBalances did = do
+    buildOne now nowUtc diMap vMap pMap baMap faMap fleetOwnerIdMap companyOwnershipMap fleetOwnerFOIMap walletBalances did = do
       di <- HashMap.lookup did diMap
       v <- HashMap.lookup did vMap
       p <- HashMap.lookup did pMap
       let fa = HashMap.lookup did faMap
-      let effectiveBa = case fa of
-            Just assoc -> HashMap.lookup (Id @Person.Person assoc.fleetOwnerId) baMap
+      let effectiveBa = case fa >>= QFDA.financeFleetOwnerId of
+            Just fleetOwnerId -> HashMap.lookup (Id @Person.Person fleetOwnerId) baMap
             Nothing -> HashMap.lookup (cast did :: Id Person.Person) baMap
       let fleetOwnerEnableCashRide = fa >>= \assoc -> HashMap.lookup (Id @Person.Person assoc.fleetOwnerId) fleetOwnerFOIMap >>= (.enableCashRide)
           cashRideEnabled = QFDA.effectiveEnableCashRide nowUtc di.enableCashRide fa fleetOwnerEnableCashRide
@@ -222,6 +223,7 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
             mYManufacturing = v.mYManufacturing,
             safetyPlusEnabled = Just False,
             fleetOwnerId = HashMap.lookup did fleetOwnerIdMap,
+            companyOwnership = HashMap.lookup did companyOwnershipMap,
             driverTripEndLocation = di.driverTripEndLocation,
             hasRideStarted = di.hasRideStarted,
             airConditionScore = di.airConditionScore,

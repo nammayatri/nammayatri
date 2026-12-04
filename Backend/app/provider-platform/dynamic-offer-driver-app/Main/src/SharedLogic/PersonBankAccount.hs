@@ -6,7 +6,7 @@ import qualified Data.Text as T
 import qualified Data.Time as DT
 import qualified Domain.Types.DriverBankAccount as DDBA
 import qualified Domain.Types.DriverSSN as Fields
-import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFOI
 import qualified Domain.Types.InitiatedBy as DIB
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
@@ -225,6 +225,7 @@ castBusinessType = \case
   DFOI.NORMAL_FLEET -> Payment.Individual
   DFOI.RENTAL_FLEET -> Payment.Individual
   DFOI.BUSINESS_FLEET -> Payment.Company
+  DFOI.ALL -> Payment.Individual -- ALL tags config rows; a fleet never has it
 
 getPersonRegisterBankAccountStatus ::
   ( ServiceFlow m r,

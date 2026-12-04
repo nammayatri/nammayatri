@@ -78,8 +78,10 @@ import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.DriverSSN as Fields
 import qualified Domain.Types.DriverUdyam as DUdyam
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
+import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as FODVC
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.HyperVergeVerification as Fields
 import qualified Domain.Types.Image as Fields
 import qualified Domain.Types.Merchant as DM
@@ -150,7 +152,6 @@ import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Storage.Queries.VehicleRegistrationCertificate as RCQuery
 import qualified Tools.BackgroundVerification as BackgroundVerification
 import Tools.Error (DocumentVerificationConfigError (..))
-import qualified Tools.Fields as Fields
 import qualified Tools.Plasma as TPlasma
 import qualified Tools.Verification as Verification
 
@@ -162,7 +163,8 @@ data PersonStatusContext = PersonStatusContext
 data VehicleDocsContext = VehicleDocsContext
   { allDocVerificationConfigs :: DocVerificationConfigs,
     driverDocConfigs :: [DVC.DocumentVerificationConfig],
-    vehicleDocumentsUnverified :: [VehicleDocumentItem]
+    vehicleDocumentsUnverified :: [VehicleDocumentItem],
+    isRentalDriver :: Bool -- most recent fleet link is to a RENTAL_FLEET
   }
 
 -- PENDING means "pending verification"
@@ -291,7 +293,7 @@ fetchVehicleDocStatusesForRC rc merchantOperatingCity transporterConfig language
   entityImages <- IQuery.findAllByEntityId transporterConfig entity
   now <- getCurrentTime
   let entityImagesInfo = IQuery.EntityImagesInfo {entity, merchantOperatingCity, entityImages, transporterConfig, now, enableDocumentMetadata}
-  allDocumentVerificationConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId, documentType = Nothing, vehicleCategory = Nothing}) (Just (CQDVC.findAllByMerchantOpCityId merchantOperatingCity.id Nothing))
+  allDocumentVerificationConfigs <- getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOperatingCity.id.getId, documentType = Nothing, vehicleCategory = Nothing}) (Just (CQDVC.findAllForEveryDriverByMerchantOpCityId merchantOperatingCity.id Nothing))
   vehicleDocumentsUnverified <- fetchVehicleDocuments entityImagesInfo allDocumentVerificationConfigs language (Just reqRegistrationNo) onlyMandatoryDocs skipMessages
   vehicleDoc <-
     find (\doc -> doc.registrationNo == reqRegistrationNo) vehicleDocumentsUnverified
@@ -554,11 +556,27 @@ buildVehicleDocsContext ::
   m VehicleDocsContext
 buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipMessages mbReqRegistrationNo = do
   let merchantOpCityId = entityImagesInfo.merchantOperatingCity.id
-  allDocVerificationConfigs <-
+  baseConfigs <-
     if SDO.isFleetRole person.role
       then Left <$> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Nothing}) Nothing
-      else Right <$> getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing}) Nothing
-  let baseDriverDocConfigs = fromRight [] allDocVerificationConfigs :: [DVC.DocumentVerificationConfig]
+      else Right <$> getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing}) Nothing
+  let baseDriverDocConfigs = fromRight [] baseConfigs :: [DVC.DocumentVerificationConfig]
+  -- Rental-fleet scoping (no change for anyone else):
+  --  * a fleet owner gets the document rows for its fleet type;
+  --  * a fleet driver whose most recent fleet link is to a RENTAL_FLEET gets the
+  --    self-employed document set without vehicle documents, plus the rows tagged RENTAL_FLEET. Only the driver's own configs are scoped;
+  --    vehicle checks below keep the full list.
+  (allDocVerificationConfigs, isRentalDriver) <- case baseConfigs of
+    Left fleetConfigs -> do
+      fleetType <- maybe DFO.NORMAL_FLEET (.fleetType) <$> QFOI.findByPrimaryKey person.id
+      pure (Left (fleetConfigsForFleetType fleetType fleetConfigs), False)
+    Right driverConfigs -> do
+      isRental <- (== Just DFO.RENTAL_FLEET) <$> (maybe (pure Nothing) QFDA.findDriverFleetType =<< DIQuery.findById (cast person.id))
+      if isRental
+        then do
+          rentalConfigs <- getConfig (DocumentVerificationConfigDimensions {fleetType = Just DFO.RENTAL_FLEET, merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing}) Nothing
+          pure (Right (scopeRentalDriverConfigs driverConfigs rentalConfigs), True)
+        else pure (Right driverConfigs, False)
   (driverDocConfigs, vehicleDocumentsUnverified) <-
     case (SDO.isFleetRole person.role, mbReqRegistrationNo) of
       (True, Just reqRegistrationNo) -> do
@@ -566,7 +584,7 @@ buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipM
         pure (vehicleDocConfigs, [vehicleDocItem])
       (True, Nothing) -> pure (baseDriverDocConfigs, [])
       (False, _) -> (baseDriverDocConfigs,) <$> fetchVehicleDocuments entityImagesInfo baseDriverDocConfigs language mbReqRegistrationNo onlyMandatoryDocs skipMessages
-  pure VehicleDocsContext {allDocVerificationConfigs, driverDocConfigs, vehicleDocumentsUnverified}
+  pure VehicleDocsContext {allDocVerificationConfigs, driverDocConfigs, vehicleDocumentsUnverified, isRentalDriver}
   where
     fetchFleetOwnerVehicleDocs reqRegistrationNo = do
       let merchantOperatingCity = entityImagesInfo.merchantOperatingCity
@@ -607,7 +625,7 @@ statusHandler' mbLanguage person entityImagesInfo makeSelfieAadhaarPanMandatory 
   let language = fromMaybe merchantOperatingCity.language (mbLanguage <|> person.language)
 
   let mbFetchScopedRegistrationNo = if SDO.isFleetRole person.role then mbReqRegistrationNo else Nothing
-  VehicleDocsContext {allDocVerificationConfigs, driverDocConfigs, vehicleDocumentsUnverified} <-
+  VehicleDocsContext {allDocVerificationConfigs, driverDocConfigs, vehicleDocumentsUnverified, isRentalDriver} <-
     buildVehicleDocsContext person entityImagesInfo language onlyMandatoryDocs skipMessages mbFetchScopedRegistrationNo
 
   let vehicleCategoryWithoutMandatoryConfigs = case onboardingVehicleCategory <|> (mDL >>= (.vehicleCategory)) of
@@ -645,6 +663,8 @@ statusHandler' mbLanguage person entityImagesInfo makeSelfieAadhaarPanMandatory 
         getVehicleDocuments driverDocConfigs person.role vehicleDocumentsUnverified transporterConfig.requiresOnboardingInspection transporterConfig.vehicleCategoryExcludedFromVerification True driverDocuments merchantOpCityId
       else -- Legacy enablement (unchanged): conditional on separateDriverVehicleEnablement.
 
+      -- A driver renting the fleet's vehicle is enabled on driver documents alone, like separate enablement.
+
         if SDO.isFleetRole person.role || transporterConfig.separateDriverVehicleEnablement == Just True
           then do
             -- Fleet owner enablement/disablement (uses FleetOwnerInformation)
@@ -664,7 +684,9 @@ statusHandler' mbLanguage person entityImagesInfo makeSelfieAadhaarPanMandatory 
             when (person.role == DP.DRIVER) $ do
               let vehicleCategory = fromMaybe DVC.CAR $ onboardingVehicleCategory <|> listToMaybe possibleVehicleCategories
                   allDriverDocsVerified = checkAllDriverDocsValidForEnabling allDocVerificationConfigs person.role driverDocuments vehicleCategory makeSelfieAadhaarPanMandatory
-              when allDriverDocsVerified $ do
+              -- A driver renting a fleet's vehicle is enabled only once the fleet has accepted them (active link).
+              rentalConsentOk <- if isRentalDriver then hasActiveFleetAssociation personId else pure True
+              when (allDriverDocsVerified && rentalConsentOk) $ do
                 driverInfo <- DIQuery.findById (cast personId) >>= fromMaybeM (PersonNotFound personId.getId)
                 let driverInspectionNotRequired = transporterConfig.requiresDriverOnboardingInspection /= Just True || driverInfo.approved == Just True
                     -- Allow first-time auto-enable even when dontAutoEnableDriver=true (enabledAt=Nothing means never enabled before)
@@ -1494,6 +1516,7 @@ getInProgressDriverDocuments role driverId entityImagesInfo docType possibleVehi
         mbStatus <- getBotApprovalStatusForPerson role driverId
         return (fromMaybe NO_DOC_AVAILABLE mbStatus, Nothing, Nothing)
       DDVC.BusinessLicense -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.BusinessLicense onlyImageLookup filteredDocVerificationConfigs
+      DDVC.BusinessAgreement -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.BusinessAgreement onlyImageLookup filteredDocVerificationConfigs
       DDVC.TaxiTransportLicense -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.TaxiTransportLicense onlyImageLookup filteredDocVerificationConfigs
       DDVC.BusinessRegistrationExtract -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.BusinessRegistrationExtract onlyImageLookup filteredDocVerificationConfigs
       DDVC.TAXDetails -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.TAXDetails onlyImageLookup filteredDocVerificationConfigs
@@ -1723,7 +1746,9 @@ getRecentFleetDriverAssociationInfo driverId = do
                   createdAt = fda.createdAt,
                   isActive = fda.isActive,
                   isAssociated = maybe False (> now) fda.associatedTill,
-                  associatedTill = fda.associatedTill
+                  associatedTill = fda.associatedTill,
+                  requestedBy = Just (QFDA.fleetLinkRequestedBy fda),
+                  consentGiven = QFDA.fleetConsentGiven fda
                 }
 
 getDigilockerDocStatusMap :: OnboardingFlow m r => Id DP.Person -> m DocStatus.DocStatusMap

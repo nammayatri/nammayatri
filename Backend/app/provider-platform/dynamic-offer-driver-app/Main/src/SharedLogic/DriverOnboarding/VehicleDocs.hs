@@ -18,6 +18,7 @@ import qualified Domain.Types.DriverPanCard as DPan
 import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as FODVC
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.HyperVergeVerification as HV
 import qualified Domain.Types.IdfyVerification as IV
 import qualified Domain.Types.Image as DImage
@@ -313,6 +314,29 @@ isVehicleSideDocType category docType = case category of
   Just DDVC.Vehicle -> True
   Just _ -> False
   Nothing -> docType `elem` SDO.defaultVehicleDocumentTypes
+
+-- | A rental fleet driver's document rows: the rows for every driver (fleet_type ALL), scoped to the
+-- self-employed set, plus the rows tagged RENTAL_FLEET; a tagged row replaces the ALL row of the same
+-- vehicle category and document type. Never vehicle documents: the fleet owns the vehicle.
+scopeRentalDriverConfigs :: [DVC.DocumentVerificationConfig] -> [DVC.DocumentVerificationConfig] -> [DVC.DocumentVerificationConfig]
+scopeRentalDriverConfigs configs rentalConfigs =
+  map (\config -> config {DVC.applicableTo = DVC.FLEET_AND_INDIVIDUAL}) $
+    filter ((`notElem` map rowKey rentalDriverSide) . rowKey) (concatMap scopeCategory (nub $ map (.vehicleCategory) configs))
+      <> rentalDriverSide
+  where
+    rowKey config = (config.vehicleCategory, config.documentType)
+    rentalDriverSide = filter (\config -> not (isVehicleSideDocType config.documentCategory config.documentType)) rentalConfigs
+    scopeCategory category =
+      -- TODO : Discuss with khuzema @dhruv-1010
+      let driverSide = filter (\config -> config.vehicleCategory == category && not (isVehicleSideDocType config.documentCategory config.documentType)) configs
+          selfEmployed = filter ((/= DVC.FLEET) . (.applicableTo)) driverSide
+       in if null selfEmployed then driverSide else selfEmployed
+
+fleetConfigsForFleetType :: DFO.FleetType -> [FODVC.FleetOwnerDocumentVerificationConfig] -> [FODVC.FleetOwnerDocumentVerificationConfig]
+fleetConfigsForFleetType fleetType configs =
+  let untagged = filter (isNothing . (.fleetType)) configs
+      taggedForType = filter ((== Just fleetType) . (.fleetType)) configs
+   in if fleetType == DFO.RENTAL_FLEET && not (null taggedForType) then taggedForType else untagged <> taggedForType
 
 getVehicleDocTypes ::
   (Monad m, Log m) =>

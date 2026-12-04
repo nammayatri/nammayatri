@@ -99,6 +99,7 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverQuote as QDQ
 import qualified Storage.Queries.DriverRidePayoutBankAccount as QDRPB
 import qualified Storage.Queries.FareParameters as QFP
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRideD
@@ -176,9 +177,10 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
       isSharedRun = DTrip.isSharedRouteTrip booking.tripCategory
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
   mbSearchTryId <- fmap ((.getId) . (.searchTryId)) <$> QDQ.findById (Id booking.quoteId)
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId driver.id ((.getId) <$> mFleetOwnerId)
   when isPrepaidSubscriptionAndWalletEnabled $ do
-    let (counterpartyType, ownerId) = case mFleetOwnerId of
-          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
+    let (counterpartyType, ownerId) = case mbFinanceFleetOwnerId of
+          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId)
           Nothing -> (counterpartyDriver, driver.id.getId)
         vehicleCategoryScopedPrepaidEnabled = fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled
         mbVehicleCategory = if vehicleCategoryScopedPrepaidEnabled then Just (castServiceTierToVehicleCategory booking.vehicleServiceTier) else Nothing
@@ -203,7 +205,7 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
         otherPrepaidOfferHolds <- getPrepaidOfferHoldTotalExcluding ownerId mbSearchTryId
         existingBookingHold <- maybe 0 (.amount) <$> findPendingPrepaidHoldByReference account.id prepaidRideDebitReferenceType booking.id.getId
         let rideFare = FC.netRideFare booking.fareParams booking.estimatedFare
-            threshold = fromMaybe 0 $ case mFleetOwnerId of
+            threshold = fromMaybe 0 $ case mbFinanceFleetOwnerId of
               Just _ -> transporterConfig.subscriptionConfig.fleetPrepaidSubscriptionThreshold
               Nothing -> transporterConfig.subscriptionConfig.prepaidSubscriptionThreshold
             balance = fromMaybe 0 mbAvailableBalance
@@ -226,7 +228,7 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
             mbVehicleCategory
             >>= fromEitherM (\err -> InternalError ("Failed to create prepaid hold: " <> show err))
         whenJust mbSearchTryId $ removePrepaidOfferHold ownerId
-  reserveWalletForCashRide transporterConfig driver booking ((.getId) <$> mFleetOwnerId) mbSearchTryId
+  reserveWalletForCashRide transporterConfig driver booking mbFinanceFleetOwnerId mbSearchTryId
   otpCode <-
     case mbOtpCode of
       Just otp -> pure otp
@@ -419,8 +421,9 @@ releaseBookingHolds ::
   m ()
 releaseBookingHolds booking driverId mbFleetOwnerId reason failureLogTag = do
   result <- try $ do
-    let (counterpartyType, ownerId) = case mbFleetOwnerId of
-          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
+    mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId driverId ((.getId) <$> mbFleetOwnerId)
+    let (counterpartyType, ownerId) = case mbFinanceFleetOwnerId of
+          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId)
           Nothing -> (counterpartyDriver, driverId.getId)
     mbMerchant <- CQM.findById booking.providerId
     mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing

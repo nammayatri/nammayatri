@@ -4,6 +4,7 @@
 module API.Types.Dashboard.RideBooking.Endpoints.Driver where
 
 import qualified API.Types.ProviderPlatform.Fleet.Driver
+import qualified API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2
 import qualified Dashboard.Common
 import qualified Dashboard.Common.Driver
 import Data.OpenApi (ToSchema)
@@ -11,6 +12,7 @@ import qualified Data.Singletons.TH
 import qualified Domain.Types.Common
 import qualified Domain.Types.DriverPanCard
 import qualified Domain.Types.Ride
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Types
 import qualified Kernel.External.Verification.Types
@@ -46,13 +48,13 @@ data ActionType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data CourtRecordResult = CourtRecordResult {result :: Kernel.Prelude.Maybe Kernel.External.Verification.Types.CRCVerificationResponse, errorMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+data CourtRecordResult = CourtRecordResult {result :: Kernel.Prelude.Maybe Kernel.External.Verification.Types.CRCVerificationResponse, errorMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data DriverBlockTransactions = DriverBlockTransactions
   { reasonCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    blockReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    blockReason :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     blockTimeInHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     reportedAt :: Kernel.Prelude.UTCTime,
     blockLiftTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
@@ -68,8 +70,8 @@ data DriverBlockTransactions = DriverBlockTransactions
 data DriverFeedbackAPIEntity = DriverFeedbackAPIEntity
   { rideId :: Kernel.Types.Id.Id Domain.Types.Ride.Ride,
     createdAt :: Kernel.Prelude.UTCTime,
-    feedbackText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    feedbackDetails :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    feedbackText :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    feedbackDetails :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -85,7 +87,7 @@ data DriverInfoRes = DriverInfoRes
     mobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     enabled :: Kernel.Prelude.Bool,
     blocked :: Kernel.Prelude.Bool,
-    blockedReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    blockedReason :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     blockLiftTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     verified :: Kernel.Prelude.Bool,
     subscribed :: Kernel.Prelude.Bool,
@@ -116,7 +118,7 @@ data DriverInfoRes = DriverInfoRes
     totalAcRestrictionUnblockCount :: Kernel.Prelude.Int,
     lastACStatusCheckedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     currentACStatus :: Kernel.Prelude.Bool,
-    downgradeReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    downgradeReason :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     assignedCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     cancelledCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     cancellationRate :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -137,8 +139,11 @@ data DriverInfoRes = DriverInfoRes
     driverMode :: Kernel.Prelude.Maybe Domain.Types.Common.DriverMode,
     lastOfflineTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     onboardingAs :: Kernel.Prelude.Maybe Dashboard.Common.Driver.OnboardingAs,
+    fleetType :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.RegistrationV2.FleetType,
+    companyOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverCompanyOwnership,
     activeFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     recentFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
+    lastEndedFleetInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     operatorInfo :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverAssociationInfo,
     panAadhaarLinkedFlag :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     gstinApplicableFlag :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -268,7 +273,8 @@ data VehicleRegistrationCertificateAPIEntity = VehicleRegistrationCertificateAPI
     manufacturerModel :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     verificationStatus :: Dashboard.Common.VerificationStatus,
     fleetOwnerId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    vehicleVariant :: Kernel.Prelude.Maybe Dashboard.Common.VehicleVariant
+    vehicleVariant :: Kernel.Prelude.Maybe Dashboard.Common.VehicleVariant,
+    vehicleOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverVehicleOwnership
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

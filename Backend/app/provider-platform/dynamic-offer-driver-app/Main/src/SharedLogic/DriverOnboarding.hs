@@ -46,6 +46,7 @@ import Domain.Types.DriverRCAssociation
 import Domain.Types.Extra.IdfyVerification (docTypeToText, faceCompareDocTag, inProgressIdfyStatuses, parseDocType)
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.FleetRCAssociation as FRCA
 import qualified Domain.Types.HyperVergeVerification as DHV
 import qualified Domain.Types.IdfyVerification as DIdfy
@@ -354,13 +355,14 @@ createFleetRCAssociationIfPossible ::
 createFleetRCAssociationIfPossible transporterConfig fleetOwnerId rc = do
   if canCreateRCAssociation transporterConfig rc
     then do
-      fleetRCAssoc <- makeFleetRCAssociation transporterConfig.merchantId transporterConfig.merchantOperatingCityId rc.id defaultAssociationEnd
+      vehicleOwnership <- maybe DFO.Owned (DFO.vehicleOwnershipOf . (.fleetType)) <$> FOI.findByPrimaryKey fleetOwnerId
+      fleetRCAssoc <- makeFleetRCAssociation transporterConfig.merchantId transporterConfig.merchantOperatingCityId rc.id defaultAssociationEnd vehicleOwnership
       FRCAssoc.create fleetRCAssoc
     else do
       logWarning $ "Unable to create fleet rc association: " <> "; fleetOwnerId: " <> fleetOwnerId.getId <> "; rcId: " <> rc.id.getId <> "; verification status: " <> show rc.verificationStatus
   where
-    makeFleetRCAssociation :: (MonadFlow m) => Id DTM.Merchant -> Id DMOC.MerchantOperatingCity -> Id VehicleRegistrationCertificate -> Maybe UTCTime -> m FRCA.FleetRCAssociation
-    makeFleetRCAssociation merchantId merchantOperatingCityId rcId end = do
+    makeFleetRCAssociation :: (MonadFlow m) => Id DTM.Merchant -> Id DMOC.MerchantOperatingCity -> Id VehicleRegistrationCertificate -> Maybe UTCTime -> DFO.VehicleOwnership -> m FRCA.FleetRCAssociation
+    makeFleetRCAssociation merchantId merchantOperatingCityId rcId end vehicleOwnership = do
       id <- generateGUID
       now <- getCurrentTime
       return $
@@ -370,6 +372,7 @@ createFleetRCAssociationIfPossible transporterConfig fleetOwnerId rc = do
             fleetOwnerId,
             associatedOn = now,
             associatedTill = end,
+            vehicleOwnership = Just vehicleOwnership,
             merchantId = Just merchantId,
             merchantOperatingCityId = Just merchantOperatingCityId,
             createdAt = now,
@@ -461,8 +464,14 @@ makeVehicleFromRC driverId merchantId certificateNumber rc merchantOpCityId now 
       vehicleImageId = rc.vehicleImageId
     }
 
-makeVehicleAPIEntity :: Maybe DVST.ServiceTierType -> Vehicle -> VehicleAPIEntity
-makeVehicleAPIEntity serviceTierType Vehicle {..} = VehicleAPIEntity {..}
+makeVehicleAPIEntity :: Maybe DVST.ServiceTierType -> DFO.VehicleOwnership -> Vehicle -> VehicleAPIEntity
+makeVehicleAPIEntity serviceTierType ownership Vehicle {..} = VehicleAPIEntity {vehicleOwnership = Just ownership, ..}
+
+rcVehicleOwnership :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id VehicleRegistrationCertificate -> m DFO.VehicleOwnership
+rcVehicleOwnership rcId = fromMaybe DFO.Owned . (\fras -> listToMaybe fras >>= (.vehicleOwnership)) <$> FRCAssoc.findAllActiveAssociationByRCId rcId
+
+getVehicleOwnership :: (MonadFlow m, EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Vehicle -> m DFO.VehicleOwnership
+getVehicleOwnership vehicle = VRCExtra.findLastVehicleRCWrapper vehicle.registrationNo >>= maybe (pure DFO.Owned) (rcVehicleOwnership . (.id))
 
 data CreateRCInput = CreateRCInput
   { registrationNumber :: Maybe Text,
@@ -514,7 +523,7 @@ buildRC :: VerificationFlow m r => Id DTM.Merchant -> Id DMOC.MerchantOperatingC
 buildRC merchantId merchantOperatingCityId input failedRules = do
   now <- getCurrentTime
   id <- generateGUID
-  rCConfigs <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Just DVC.VehicleRegistrationCertificate, vehicleCategory = Just (fromMaybe DVC.CAR input.vehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOperatingCityId.getId (show DVC.VehicleRegistrationCertificate))
+  rCConfigs <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Just DVC.VehicleRegistrationCertificate, vehicleCategory = Just (fromMaybe DVC.CAR input.vehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOperatingCityId.getId (show DVC.VehicleRegistrationCertificate))
   mEncryptedRC <- encrypt `mapM` input.registrationNumber
   let mbFitnessExpiry = input.fitnessUpto <|> input.permitValidityUpto <|> Just (UTCTime (TO.fromOrdinalDate 1900 1) 0)
   mbRC <- case (mEncryptedRC, mbFitnessExpiry) of
@@ -1000,6 +1009,7 @@ castDocumentType = \case
   Domain.Types.DocumentVerificationConfig.LegalEntityCompanyDetails -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.LegalEntityCompanyDetails
   Domain.Types.DocumentVerificationConfig.TermsAndConditions -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.TermsAndConditions
   Domain.Types.DocumentVerificationConfig.LedgerAdjustmentProof -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.LedgerAdjustmentProof
+  Domain.Types.DocumentVerificationConfig.BusinessAgreement -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.BusinessAgreement
 
 -- Shared document-onboarding helpers (moved from Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate):
 -- these are used across RC, PAN, Aadhaar, DL, GST and Idfy webhook flows.
@@ -1201,7 +1211,7 @@ resolveFaceMatchVerificationStatus person config docImageId mbDocImage mbPlainDo
 -- | On selfie upload, face-match earlier non-SDK doc images: skip while the doc's webhook is pending (the handler resolves it), else run now and promote PENDING->VALID or flip INVALID.
 faceMatchBoundConfigs :: OnboardingFlow m r => Person.Person -> m [ODC.DocumentVerificationConfig]
 faceMatchBoundConfigs person =
-  DL.nubBy (\a b -> a.documentType == b.documentType) . filter (\c -> isJust c.faceMatchSourceDoc && isJust (faceCompareDocTag c.documentType)) <$> getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Nothing, vehicleCategory = Nothing}) (Just (CQDVC.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing))
+  DL.nubBy (\a b -> a.documentType == b.documentType) . filter (\c -> isJust c.faceMatchSourceDoc && isJust (faceCompareDocTag c.documentType)) <$> getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Nothing, vehicleCategory = Nothing}) (Just (CQDVC.findAllForEveryDriverByMerchantOpCityId person.merchantOperatingCityId Nothing))
 
 runDeferredFaceMatchOnSelfie :: OnboardingFlow m r => Person.Person -> UTCTime -> m ()
 runDeferredFaceMatchOnSelfie person selfieCreatedAt = do
@@ -1566,7 +1576,7 @@ checkAndUpdateDocEnabledStatus merchantOpCityId docType person = do
               when blocksVerified $ FOI.updateFleetOwnerEnabledStatus False person.id
               pure blocksVerified
     Person.DRIVER -> do
-      mbCfg <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Just DVC.CAR}) Nothing
+      mbCfg <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Just DVC.CAR}) Nothing
       let blocksVerified = maybe False (.isMandatory) mbCfg
           blocksEnabled = maybe False (\c -> fromMaybe c.isMandatory c.isMandatoryForEnabling) mbCfg
       if unifiedRecompute

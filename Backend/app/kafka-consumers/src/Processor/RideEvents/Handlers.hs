@@ -664,7 +664,8 @@ handleDeferredPanVerification ev = withRideAndBooking ev $ \ride booking -> do
             ( DocumentVerificationConfigDimensions
                 { merchantOperatingCityId = booking.merchantOperatingCityId.getId,
                   documentType = Just DTO.PanCard,
-                  vehicleCategory = Just DVC.CAR
+                  vehicleCategory = Just DVC.CAR,
+                  fleetType = Nothing
                 }
             )
             Nothing

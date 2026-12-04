@@ -10,14 +10,20 @@ module Domain.Action.Dashboard.Common
     checkFleetOwnerVerification,
     checkFleetOwnerRole,
     castDashboardVehicleVariantToDomain,
+    castRequestedBy,
+    castDriverVehicleOwnership,
+    castDriverCompanyOwnership,
   )
 where
 
 import qualified "this" API.Types.ProviderPlatform.Fleet.Driver as Common
+import qualified "lib-dashboard" Dashboard.Common.Driver as CD
 import qualified Data.Text as T
 import Data.Time hiding (getCurrentTime, secondsToNominalDiffTime)
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import Domain.Types.DriverFee as DDF
+import qualified Domain.Types.FleetDriverAssociation as DFDA
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantMessage (MediaChannel (..), MessageKey (..))
 import qualified Domain.Types.MerchantMessage as Fields
@@ -241,3 +247,19 @@ castDashboardVehicleVariantToDomain = \case
   Common.EV_SEDAN -> DV.EV_SEDAN
   Common.EV_SUV -> DV.EV_SUV
   Common.SHARED_CAB -> DV.SHARED_CAB
+
+castRequestedBy :: DFDA.RequestedBy -> CD.RequestedBy
+castRequestedBy = \case
+  DFDA.Driver -> CD.Driver
+  DFDA.Fleet -> CD.Fleet
+
+castDriverVehicleOwnership :: DFO.VehicleOwnership -> CD.DriverVehicleOwnership
+castDriverVehicleOwnership = \case
+  DFO.Owned -> CD.Owned
+  DFO.Rented -> CD.Rented
+
+castDriverCompanyOwnership :: DFO.CompanyOwnership -> CD.DriverCompanyOwnership
+castDriverCompanyOwnership = \case
+  DFO.NoCompany -> CD.NoCompany
+  DFO.DriverOwned -> CD.DriverOwned
+  DFO.FleetOwned -> CD.FleetOwned

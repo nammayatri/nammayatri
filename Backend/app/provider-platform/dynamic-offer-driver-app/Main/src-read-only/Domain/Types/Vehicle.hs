@@ -6,6 +6,7 @@ module Domain.Types.Vehicle where
 import Data.Aeson
 import qualified Data.Time.Calendar
 import qualified Domain.Types.Common
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -53,7 +54,12 @@ data Vehicle = Vehicle
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data RegistrationCategory = COMMERCIAL | PERSONAL | OTHER | PUBLIC deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data RegistrationCategory
+  = COMMERCIAL
+  | PERSONAL
+  | OTHER
+  | PUBLIC
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data VehicleAPIEntity = VehicleAPIEntity
   { capacity :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -66,7 +72,8 @@ data VehicleAPIEntity = VehicleAPIEntity
     serviceTierType :: Kernel.Prelude.Maybe Domain.Types.Common.ServiceTierType,
     variant :: Domain.Types.VehicleVariant.VehicleVariant,
     vehicleImageId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile),
-    vehicleName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    vehicleName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleOwnership :: Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleOwnership
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

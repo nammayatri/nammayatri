@@ -19,6 +19,8 @@ instance FromTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociat
         Domain.Types.FleetDriverAssociation.FleetDriverAssociation
           { associatedOn = associatedOn,
             associatedTill = associatedTill,
+            companyOwnership = companyOwnership,
+            consentGiven = consentGiven,
             createdAt = createdAt,
             docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
             driverId = Kernel.Types.Id.Id driverId,
@@ -31,6 +33,7 @@ instance FromTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociat
             onboardedOperatorId = Kernel.Types.Id.Id <$> onboardedOperatorId,
             onboardingVehicleCategory = onboardingVehicleCategory,
             requestReason = requestReason,
+            requestedBy = requestedBy,
             responseReason = responseReason,
             updatedAt = updatedAt
           }
@@ -40,6 +43,8 @@ instance ToTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociatio
     Beam.FleetDriverAssociationT
       { Beam.associatedOn = associatedOn,
         Beam.associatedTill = associatedTill,
+        Beam.companyOwnership = companyOwnership,
+        Beam.consentGiven = consentGiven,
         Beam.createdAt = createdAt,
         Beam.docsVerificationStatusUpdatedAt = docsVerificationStatusUpdatedAt,
         Beam.driverId = Kernel.Types.Id.getId driverId,
@@ -52,6 +57,7 @@ instance ToTType' Beam.FleetDriverAssociation Domain.Types.FleetDriverAssociatio
         Beam.onboardedOperatorId = Kernel.Types.Id.getId <$> onboardedOperatorId,
         Beam.onboardingVehicleCategory = onboardingVehicleCategory,
         Beam.requestReason = requestReason,
+        Beam.requestedBy = requestedBy,
         Beam.responseReason = responseReason,
         Beam.updatedAt = updatedAt
       }

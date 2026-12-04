@@ -43,6 +43,8 @@ import Domain.Types.DriverSSN
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
 import Domain.Types.FarePolicy
 import qualified Domain.Types.FleetConfig as Fields
+import qualified Domain.Types.FleetDriverAssociation as DFDA
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.FleetRCAssociation as Fields
 import qualified Domain.Types.HyperVergeSdkLogs as DomainHVSdkLogs
 import qualified Domain.Types.HyperVergeVerification as Fields
@@ -104,6 +106,7 @@ import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.VehicleDocs as SVehicleDocs
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.FareCalculator
 import SharedLogic.FarePolicy
@@ -282,7 +285,9 @@ getOnboardingConfigs (mbPersonId, _, merchantOpCityId) makeSelfieAadhaarPanManda
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let personLanguage = fromMaybe ENGLISH person.language
-  fst <$> getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle (Just person.role)
+  -- A driver who rents the vehicle (recent fleet link to a RENTAL_FLEET) sees the self-employed documents without the vehicle section.
+  isRentalDriver <- (== Just DFO.RENTAL_FLEET) <$> (maybe (pure Nothing) FDA.findDriverFleetType =<< QDI.findById (cast personId))
+  fst <$> getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle (Just person.role) isRentalDriver
 
 stagesDocumentCategoryFor ::
   Kernel.Prelude.Maybe Domain.Types.Person.Role ->
@@ -299,21 +304,26 @@ getOnboardingConfigs' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Domain.Types.Person.Role ->
+  Kernel.Prelude.Bool ->
   Environment.Flow (API.Types.UI.DriverOnboardingV2.DocumentVerificationConfigList, [API.Types.UI.DriverOnboardingV2.DocumentOnboardingStageAPIEntity])
-getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle mbRequestorRole = do
+getOnboardingConfigs' personLanguage merchantOpCityId makeSelfieAadhaarPanMandatory mbOnlyVehicle mbRequestorRole isRentalDriver = do
   let stagesDocumentCategory = stagesDocumentCategoryFor mbRequestorRole mbOnlyVehicle
   mbMerchantServiceUsageConfig <- getOneConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
   let verificationProvidersPriorityList = (.verificationProvidersPriorityList) <$> mbMerchantServiceUsageConfig
-  let mkDims cat = DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just cat}
+  let mkDims cat = DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just cat}
       mkFallback cat = Just (CQDVC.findByMerchantOpCityIdAndCategory merchantOpCityId cat Nothing)
-  cabConfigsRaw <- getConfig (mkDims DVC.CAR) (mkFallback DVC.CAR)
-  autoConfigsRaw <- getConfig (mkDims DVC.AUTO_CATEGORY) (mkFallback DVC.AUTO_CATEGORY)
-  bikeConfigsRaw <- getConfig (mkDims DVC.MOTORCYCLE) (mkFallback DVC.MOTORCYCLE)
-  ambulanceConfigsRaw <- getConfig (mkDims DVC.AMBULANCE) (mkFallback DVC.AMBULANCE)
-  truckConfigsRaw <- getConfig (mkDims DVC.TRUCK) (mkFallback DVC.TRUCK)
-  boatConfigsRaw <- getConfig (mkDims DVC.BOAT) (mkFallback DVC.BOAT)
-  busConfigsRaw <- getConfig (mkDims DVC.BUS) (mkFallback DVC.BUS)
-  totoConfigsRaw <- getConfig (mkDims DVC.TOTO) (mkFallback DVC.TOTO)
+      -- A rental fleet driver: self-employed rows without vehicle documents, plus the rows tagged RENTAL_FLEET.
+      scoped cat raw
+        | isRentalDriver = SVehicleDocs.scopeRentalDriverConfigs raw <$> getConfig (DocumentVerificationConfigDimensions {fleetType = Just DFO.RENTAL_FLEET, merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just cat}) Nothing
+        | otherwise = pure raw
+  cabConfigsRaw <- scoped DVC.CAR =<< getConfig (mkDims DVC.CAR) (mkFallback DVC.CAR)
+  autoConfigsRaw <- scoped DVC.AUTO_CATEGORY =<< getConfig (mkDims DVC.AUTO_CATEGORY) (mkFallback DVC.AUTO_CATEGORY)
+  bikeConfigsRaw <- scoped DVC.MOTORCYCLE =<< getConfig (mkDims DVC.MOTORCYCLE) (mkFallback DVC.MOTORCYCLE)
+  ambulanceConfigsRaw <- scoped DVC.AMBULANCE =<< getConfig (mkDims DVC.AMBULANCE) (mkFallback DVC.AMBULANCE)
+  truckConfigsRaw <- scoped DVC.TRUCK =<< getConfig (mkDims DVC.TRUCK) (mkFallback DVC.TRUCK)
+  boatConfigsRaw <- scoped DVC.BOAT =<< getConfig (mkDims DVC.BOAT) (mkFallback DVC.BOAT)
+  busConfigsRaw <- scoped DVC.BUS =<< getConfig (mkDims DVC.BUS) (mkFallback DVC.BUS)
+  totoConfigsRaw <- scoped DVC.TOTO =<< getConfig (mkDims DVC.TOTO) (mkFallback DVC.TOTO)
   stagesRaw <- getConfig (DocumentVerificationStagesConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, applicableTo = Nothing, documentCategory = Just stagesDocumentCategory}) (Just (CQDVSC.findByMerchantOpCityIdAndDocumentCategory merchantOpCityId stagesDocumentCategory Nothing))
   onboardingStages <- mapM (mkOnboardingStageAPIEntity personLanguage) (sortOn (.order) $ filter (not . (.isHidden)) stagesRaw)
   let mkDocumentVerificationConfigAPIEntity = mkDocumentVerificationConfigAPIEntityWithStage onboardingStages
@@ -980,7 +990,8 @@ postDriverRegisterPancardHelper (mbPersonId, merchantId, merchantOpCityId) isDas
       ( DocumentVerificationConfigDimensions
           { merchantOperatingCityId = merchantOpCityId.getId,
             documentType = Just DTO.PanCard,
-            vehicleCategory = Just DVC.CAR
+            vehicleCategory = Just DVC.CAR,
+            fleetType = Nothing
           }
       )
       Nothing
@@ -1669,7 +1680,7 @@ postDriverLinkToFleet (mbDriverId, merchantId, merchantOperatingCityId) req = do
           driver <- PersonQuery.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
           SOnboardingComms.setOnboardingAs transporterConfig SGuard.None driver DI.FLEET_DRIVER
           SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver req.fleetOwnerId driverId) SGuard.LinkToFleet (SGuard.TargetDriver driverId) $
-            FDA.createFleetDriverAssociationIfNotExists driverId req.fleetOwnerId Nothing (fromMaybe DVC.CAR req.onboardingVehicleCategory) False (Just requestReason) (Just merchantId) (Just merchantOperatingCityId) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
+            FDA.createFleetDriverAssociationIfNotExists driverId req.fleetOwnerId Nothing (fromMaybe DVC.CAR req.onboardingVehicleCategory) False DFDA.Driver (Just requestReason) (Just merchantId) (Just merchantOperatingCityId) (pure ()) -- created inactive: not part of ACTIVE_DRIVER_COUNT
   return Success
 
 postDriverOnboardingShareLink ::

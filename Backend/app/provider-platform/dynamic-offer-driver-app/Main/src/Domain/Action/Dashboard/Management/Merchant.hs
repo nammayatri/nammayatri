@@ -148,6 +148,7 @@ import qualified Domain.Types.FarePolicy.FarePolicyInterCityDetailsPricingSlabs 
 import qualified Domain.Types.FarePolicy.FarePolicyRentalDetails.FarePolicyRentalDetailsDistanceBuffer as FPRDDB
 import qualified Domain.Types.FarePolicy.FarePolicyRentalDetails.FarePolicyRentalDetailsPricingSlabs as FPRDPS
 import qualified Domain.Types.FareProduct as DFareProduct
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Geometry as DGEO
 import qualified Domain.Types.GoHomeConfig as DGoHomeConfig
 import qualified Domain.Types.LeaderBoardConfigs as DLC
@@ -1223,7 +1224,7 @@ getMerchantConfigOnboardingDocument :: ShortId DM.Merchant -> Context.City -> Ma
 getMerchantConfigOnboardingDocument merchantShortId opCity mbReqDocumentType mbCategory = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  configs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory}) Nothing
+  configs <- getConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory}) Nothing
   pure $ mkDocumentVerificationConfigRes <$> configs
 
 mkDocumentVerificationConfigRes :: DVC.DocumentVerificationConfig -> Common.DocumentVerificationConfigItem
@@ -1334,6 +1335,7 @@ castDDocumentType = \case
   DVC.LegalEntityCompanyDetails -> Common.LegalEntityCompanyDetails
   DVC.TermsAndConditions -> Common.TermsAndConditions
   DVC.LedgerAdjustmentProof -> Common.LedgerAdjustmentProof
+  DVC.BusinessAgreement -> Common.BusinessAgreement
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentUpdate ::
@@ -1348,7 +1350,7 @@ postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity reqDocumentTyp
   merchant <- findMerchantByShortId merchantShortId
   let documentType = castDocumentType reqDocumentType
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
+  config <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
   let updConfig =
         config{DVC.checkExtraction = maybe config.checkExtraction (.value) req.checkExtraction,
                DVC.checkExpiry = maybe config.checkExpiry (.value) req.checkExpiry,
@@ -1455,6 +1457,7 @@ castDocumentType = \case
   Common.LegalEntityCompanyDetails -> DVC.LegalEntityCompanyDetails
   Common.TermsAndConditions -> DVC.TermsAndConditions
   Common.LedgerAdjustmentProof -> DVC.LedgerAdjustmentProof
+  Common.BusinessAgreement -> DVC.BusinessAgreement
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentCreate ::
@@ -1469,7 +1472,7 @@ postMerchantConfigOnboardingDocumentCreate merchantShortId opCity reqDocumentTyp
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let documentType = castDocumentType reqDocumentType
-  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory}) Nothing
+  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory}) Nothing
   whenJust mbConfig $ \_ -> throwError (DocumentVerificationConfigAlreadyExists merchantOpCityId.getId $ show documentType)
   newConfig <- buildDocumentVerificationConfig merchant.id merchantOpCityId documentType req
   _ <- CQDVC.create newConfig
@@ -1490,6 +1493,7 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
   pure
     DVC.DocumentVerificationConfig
       { aiImageVerificationEnabled = Nothing,
+        fleetType = DFO.ALL, -- the dashboard creates rows for every driver; fleet-type rows go in by config migration
         merchantId = merchantId,
         merchantOperatingCityId = merchantOpCityId,
         vehicleClassCheckType = castVehicleClassCheckType vehicleClassCheckType,

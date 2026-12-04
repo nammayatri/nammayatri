@@ -196,7 +196,7 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
   where
     callIdfy :: Person.Person -> Maybe DPan.DriverPanCard -> DriverDocument -> DTC.TransporterConfig -> Flow APISuccess
     callIdfy person mdriverPanInformation driverDocument transporterConfig = do
-      documentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just DTO.PanCard, vehicleCategory = Just CAR}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show DTO.PanCard))
+      documentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just DTO.PanCard, vehicleCategory = Just CAR}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show DTO.PanCard))
       image1 <- getValidDocumentImage person.id req.imageId ODC.PanCard
       let extractReq =
             Verification.ExtractImageReq
@@ -327,7 +327,7 @@ onVerifyPanHandler person imageId1 imageId2 output = do
         when ((mbImg >>= (.verificationStatus)) `notElem` [Just Documents.VALID, Just Documents.INVALID]) $
           whenJust mbImgId $ ImageQuery.updateVerificationStatusAndFailureReason Documents.VALID (ImageNotValid "verificationStatus updated to VALID by dashboard.")
       when (isvalid == Just True && not docImageInvalid) $ do
-        panConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just DTO.PanCard, vehicleCategory = Just CAR}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show DTO.PanCard))
+        panConfig <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just DTO.PanCard, vehicleCategory = Just CAR}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show DTO.PanCard))
         -- Record stays PENDING until the face match passes; reuses a recorded result when the match already ran.
         finalStatus <- resolveFaceMatchVerificationStatus person panConfig imageId1 Nothing (Just details.inputPanNumber)
         DPQuery.updateVerificationStatus finalStatus person.id
@@ -338,7 +338,8 @@ onVerifyPanHandler person imageId1 imageId2 output = do
             ( DocumentVerificationConfigDimensions
                 { merchantOperatingCityId = person.merchantOperatingCityId.getId,
                   documentType = Just DTO.PanCard,
-                  vehicleCategory = Just CAR
+                  vehicleCategory = Just CAR,
+                  fleetType = Nothing
                 }
             )
             Nothing

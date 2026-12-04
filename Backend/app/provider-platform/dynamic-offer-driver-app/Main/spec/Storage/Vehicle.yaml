@@ -9,6 +9,7 @@ imports:
   UpgradedTier: Domain.Types.UpgradedTier
   Value: Data.Aeson
   MediaFile: IssueManagement.Domain.Types.MediaFile
+  VehicleOwnership: Domain.Types.FleetOwnership
 Vehicle:
   tableName: vehicle
 
@@ -28,6 +29,7 @@ Vehicle:
       capacity: Maybe Int
       createdAt: UTCTime
       vehicleImageId: Maybe (Id MediaFile)
+      vehicleOwnership: Maybe VehicleOwnership
 
   fields:
     driverId: Id Person

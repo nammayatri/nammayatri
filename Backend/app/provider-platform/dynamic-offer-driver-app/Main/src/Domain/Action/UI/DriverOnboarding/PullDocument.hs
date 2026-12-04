@@ -260,7 +260,7 @@ verifyAndStoreDL session person pdfBytes extractedDL = do
   logInfo $ "PullDocument - Using vehicle category from session: " <> show vehicleCategory
 
   documentVerificationConfig <-
-    getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just DVC.DriverLicense, vehicleCategory = Just vehicleCategory}) Nothing
+    getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just DVC.DriverLicense, vehicleCategory = Just vehicleCategory}) Nothing
       >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show DVC.DriverLicense <> " for category " <> show vehicleCategory))
 
   logInfo $ "PullDocument - Retrieved DocumentVerificationConfig for category: " <> show vehicleCategory

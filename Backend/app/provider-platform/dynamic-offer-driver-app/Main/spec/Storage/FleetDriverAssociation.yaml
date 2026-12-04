@@ -3,9 +3,15 @@ imports:
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   Person: Domain.Types.Person
   VehicleCategory: Domain.Types.VehicleCategory
+  CompanyOwnership: Domain.Types.FleetOwnership
 
 FleetDriverAssociation:
   tableName: fleet_driver_association
+
+  types:
+    RequestedBy:
+      enum: "Driver,Fleet"
+      derive: "HttpInstance"
 
   fields:
     id: Id FleetDriverAssociation
@@ -17,6 +23,9 @@ FleetDriverAssociation:
     onboardingVehicleCategory: Maybe VehicleCategory
     onboardedOperatorId: Maybe (Id Person)
     requestReason: Maybe Text
+    requestedBy: Maybe RequestedBy
+    companyOwnership: Maybe CompanyOwnership
+    consentGiven: Maybe Bool # set when the link is accepted / rejected; Nothing on older rows -> read isActive (FleetDriverAssociationExtra.fleetConsentGiven)
     enableCashRide: Maybe Bool
     responseReason: Maybe Text
     docsVerificationStatusUpdatedAt: Maybe UTCTime # Copy of driver_information's, kept in step by its flag writers; a fleet's driver list without other filters sorts by it.

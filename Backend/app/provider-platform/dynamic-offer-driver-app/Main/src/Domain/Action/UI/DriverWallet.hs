@@ -298,9 +298,9 @@ getWalletTransactions' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) 
 --   HIDDEN nothing (Nothing).
 walletOwnerFor :: DP.Person -> DTConf.TransporterConfig -> Environment.Flow (Maybe (FAccount.CounterpartyType, Text, Maybe Text))
 walletOwnerFor person transporterConfig = do
-  mbActiveFleetAssoc <- QFDA.findByDriverId person.id True
+  mbFinanceFleetOwnerId <- (>>= QFDA.financeFleetOwnerId) <$> QFDA.findByDriverId person.id True
   let walletView = fromMaybe DTConf.FLEET_ACCOUNT transporterConfig.driverWalletConfig.fleetLinkedDriverWalletView
-  pure $ case (.fleetOwnerId) <$> mbActiveFleetAssoc of
+  pure $ case mbFinanceFleetOwnerId of
     Just fleetOwnerId
       | walletView == DTConf.FLEET_ACCOUNT -> Just (counterpartyFleetOwner, fleetOwnerId, Just person.id.getId)
       | walletView == DTConf.HIDDEN -> Nothing

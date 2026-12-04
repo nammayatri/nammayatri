@@ -110,7 +110,7 @@ validateDocumentImage isDashboard (personId, merchantId, merchantOpCityId) Valid
         mbDocConfig <- SStatus.findFleetDocVerificationConfig merchantOpCityId imageType person.role
         return $ maybe True (.isImageValidationRequired) mbDocConfig
       else do
-        docConfigs <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just imageType, vehicleCategory = Just (fromMaybe CAR vehicleCategory)}) Nothing
+        docConfigs <- getOneConfig (DocumentVerificationConfigDimensions {fleetType = Nothing, merchantOperatingCityId = merchantOpCityId.getId, documentType = Just imageType, vehicleCategory = Just (fromMaybe CAR vehicleCategory)}) Nothing
         return $ maybe True (.isImageValidationRequired) docConfigs
   logDebug $ "DocumentRegistration.validateDocument: isImageValidationRequired=" <> show isImageValidationRequired
   if not isImageValidationRequired

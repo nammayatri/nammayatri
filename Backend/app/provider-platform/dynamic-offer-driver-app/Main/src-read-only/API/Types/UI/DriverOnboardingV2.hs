@@ -14,6 +14,7 @@ import qualified Domain.Types.DriverPanCard
 import qualified Domain.Types.Extra.MerchantPaymentMethod
 import qualified Domain.Types.FareParameters
 import qualified Domain.Types.FarePolicy
+import qualified Domain.Types.FleetDriverAssociation
 import qualified Domain.Types.Image
 import qualified Domain.Types.Person
 import qualified Domain.Types.TranslationKey
@@ -249,6 +250,7 @@ data FleetInfo = FleetInfo
   { address :: Kernel.Prelude.Maybe Kernel.External.Payment.Stripe.Types.Address,
     associatedTill :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     chargesEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    consentGiven :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
     fleetName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Prelude.Text,
@@ -257,6 +259,7 @@ data FleetInfo = FleetInfo
     ownerName :: Kernel.Prelude.Text,
     phoneNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     requestReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    requestedBy :: Kernel.Prelude.Maybe Domain.Types.FleetDriverAssociation.RequestedBy,
     responseReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)

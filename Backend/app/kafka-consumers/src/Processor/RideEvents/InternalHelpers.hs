@@ -33,7 +33,6 @@ import qualified "dynamic-offer-driver-app" Domain.Types.Booking as SRB
 import qualified "dynamic-offer-driver-app" Domain.Types.DailyStats as DDS
 import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.DriverStats as Fields
-import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified "dynamic-offer-driver-app" Domain.Types.LeaderBoardConfigs as LConfig
 import "dynamic-offer-driver-app" Domain.Types.Merchant (Merchant)
 import qualified "dynamic-offer-driver-app" Domain.Types.MerchantOperatingCity as DMOC
@@ -390,10 +389,9 @@ creditReferralWallet ::
   m ()
 creditReferralWallet amount driverId_ dailyStatsId refereeId earningKey currency merchantId merchantOperatingCityId =
   when (amount > 0) $ do
-    mbFleetDriverAssociation <- QFDAE.findByDriverId driverId_ True
-    let mbFleetOwnerId = (\fda -> Id fda.fleetOwnerId) <$> mbFleetDriverAssociation
-    let (counterparty, ownerId) = case mbFleetOwnerId of
-          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
+    mbFinanceFleetOwnerId <- (>>= QFDAE.financeFleetOwnerId) <$> QFDAE.findByDriverId driverId_ True
+    let (counterparty, ownerId) = case mbFinanceFleetOwnerId of
+          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId)
           Nothing -> (counterpartyDriver, driverId_.getId)
         (d2cReferralEarnings, d2dReferralEarnings) = case earningKey of
           D2CReferralEarnings -> (Just amount, Nothing)

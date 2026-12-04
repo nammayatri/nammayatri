@@ -237,7 +237,8 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
     QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
   whenJust mbFareParams QFare.create
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
-  let settlementOwnerId = maybe ride.driverId.getId (.getId) ride.fleetOwnerId
+  mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  let settlementOwnerId = maybe ride.driverId.getId (.getId) mbFinanceFleetOwnerId
   when (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled) $
     markPrepaidSettlementPending settlementOwnerId ride.id.getId
   QRB.updateStatus booking.id SRB.COMPLETED
@@ -359,10 +360,11 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
       mbVehicleCategory = if vehicleCategoryScopedPrepaidEnabled then Just (Variant.castServiceTierToVehicleCategory booking.vehicleServiceTier) else Nothing
 
   -- Determine owner type and subscription
-  mbPerson <- case ride.fleetOwnerId of
+  mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  mbPerson <- case mbFinanceFleetOwnerId of
     Just _ -> pure Nothing
     Nothing -> Just <$> (QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId))
-  (ownerType, ownerId) <- case ride.fleetOwnerId of
+  (ownerType, ownerId) <- case mbFinanceFleetOwnerId of
     Just fleetOwnerId -> pure (DSP.FLEET_OWNER, fleetOwnerId.getId)
     Nothing -> do
       person <- fromMaybeM (PersonNotFound driverId.getId) mbPerson
@@ -395,7 +397,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
 
   -- 1. Subscription Flow — route by serviceName.
   case serviceName of
-    PREPAID_SUBSCRIPTION -> processEndRidePrepaidSubscription baseFare mbVehicleCategory expiredPrepaidPurchases
+    PREPAID_SUBSCRIPTION -> processEndRidePrepaidSubscription mbFinanceFleetOwnerId baseFare mbVehicleCategory expiredPrepaidPurchases
     _ | thresholdConfig.subscription -> do
       -- createDriverFee adds this ride onto the day's ongoing fee; the marker keeps a retried
       -- end-ride finance job from adding it twice. createDriverFee sets it right after the fee write, so a
@@ -415,10 +417,8 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
   when walletFinanceEnabled $ do
     createDriverWalletTransaction ride booking newFareParams driverInfo thresholdConfig mbPerson
   where
-    settlementOwnerId = maybe ride.driverId.getId (.getId) ride.fleetOwnerId
-
     finalizeDeferredExpiry expiredPurchases ownerId ownerType mbVC = do
-      clearPrepaidSettlementPending settlementOwnerId ride.id.getId
+      clearPrepaidSettlementPending ownerId ride.id.getId
       unless (null expiredPurchases) $ do
         logInfo $ "Finalizing deferred subscription expiry after end-ride debit for: " <> show ((.getId) . (.id) <$> expiredPurchases)
         anyExpired <- handleSubscriptionExpiries expiredPurchases
@@ -434,11 +434,11 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
                 { subscriptionPurchaseId = nextPurchaseId
                 }
 
-    processEndRidePrepaidSubscription fare mbVC expiredPurchases = do
-      case ride.fleetOwnerId of
+    processEndRidePrepaidSubscription mbFinanceFleetOwnerId fare mbVC expiredPurchases = do
+      case mbFinanceFleetOwnerId of
         Just fleetOwnerId -> do
           Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey fleetOwnerId.getId) 10 10 50000 $ do
-            revenueAmount <- getPrepaidRevenueAmount fare mbVC
+            revenueAmount <- getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC
             mbMetadata <- mkRideDebitAllocationMetadata counterpartyFleetOwner fleetOwnerId.getId DSP.FLEET_OWNER fare mbVC
             _ <-
               debitPrepaidBalance
@@ -471,7 +471,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
             finalizeDeferredExpiry expiredPurchases fleetOwnerId.getId DSP.FLEET_OWNER mbVC
         Nothing -> do
           Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ride.driverId.getId) 10 10 50000 $ do
-            revenueAmount <- getPrepaidRevenueAmount fare mbVC
+            revenueAmount <- getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC
             mbMetadata <- mkRideDebitAllocationMetadata counterpartyDriver ride.driverId.getId DSP.DRIVER fare mbVC
             newBalance <-
               debitPrepaidBalance
@@ -533,8 +533,8 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
                   dailyStatsId = Nothing
                 }
 
-    getPrepaidRevenueAmount fare mbVC = do
-      (ownerType', ownerId') <- case ride.fleetOwnerId of
+    getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC = do
+      (ownerType', ownerId') <- case mbFinanceFleetOwnerId of
         Just fleetOwnerId -> pure (DSP.FLEET_OWNER, fleetOwnerId.getId)
         Nothing -> do
           person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
@@ -610,8 +610,9 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       discountSubsidyAmount = min customerDiscountAmount (max 0 rawBaseFare)
       baseFare = rawBaseFare - discountSubsidyAmount
 
-  let driverOrFleetPersonId = fromMaybe ride.driverId ride.fleetOwnerId
-      (holdCounterparty, holdOwnerId) = case ride.fleetOwnerId of
+  mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  let driverOrFleetPersonId = fromMaybe ride.driverId mbFinanceFleetOwnerId
+      (holdCounterparty, holdOwnerId) = case mbFinanceFleetOwnerId of
         Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
         Nothing -> (counterpartyDriver, ride.driverId.getId)
   let requireBapConfirm = fromMaybe False transporterConfig.driverWalletConfig.requireBapSettlementConfirmation
@@ -640,7 +641,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
     -- the cohort when the column is empty, so the rate charged here and the rate
     -- recorded against the person can never disagree. Legacy merchants (cohort
     -- off) still get the one-time defaultTdsRate backfill.
-    (mbFleetInfo, mbTdsRate) <- case ride.fleetOwnerId of
+    (mbFleetInfo, mbTdsRate) <- case mbFinanceFleetOwnerId of
       Just fleetOwnerId -> do
         mbFleetInfo' <- QFOI.findByPrimaryKey (cast fleetOwnerId)
         rate <- STds.ensureTdsRateFor transporterConfig fleetOwnerId True (mbFleetInfo' >>= (.tdsRate))
@@ -895,13 +896,13 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
     let commissionAlreadyCollectedAtBooth = SL.commissionCollectedAtBooth booking.fareSettlementType
         existingCommissionInvoice = find (\inv -> inv.invoiceType == BeckInvoice.Commission) existingRideInvoices
     when (commissionAmount + cancellationCommissionAmount > 0) $ do
-      (commissionPartyName, commissionPartyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
+      (commissionPartyName, commissionPartyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId mbFinanceFleetOwnerId
       let commissionRef = walletReferenceCommission
           commissionVatRef = walletReferenceCommissionTax taxRegime
           commissionInvoiceConfig =
             InvoiceConfig
               { invoiceType = BeckInvoice.Commission,
-                issuedToType = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER,
+                issuedToType = if isJust mbFinanceFleetOwnerId then FLEET_OWNER else DRIVER,
                 issuedToId = driverOrFleetPersonId.getId,
                 issuedToName = commissionPartyName,
                 issuedToAddress = commissionPartyAddress,
@@ -1142,8 +1143,8 @@ createDriverFee ::
 createDriverFee merchantId merchantOpCityId driverId rideFare currency newFareParams govtCharges driverInfo booking serviceName markAccrued = do
   unless (newFareParams.platformFeeChargesBy == DFP.None) $ do
     transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-    fleetDriverAssoc <- QFDAE.findByDriverId driverId True
-    fleetOwnerInfo <- maybe (pure Nothing) (\fda -> QFOI.findByPrimaryKey (Id fda.fleetOwnerId)) fleetDriverAssoc
+    mbFinanceFleetOwnerId <- (>>= QFDAE.financeFleetOwnerId) <$> QFDAE.findByDriverId driverId True
+    fleetOwnerInfo <- maybe (pure Nothing) (QFOI.findByPrimaryKey . Id) mbFinanceFleetOwnerId
     let fleetIsSubscriptionEligble = maybe True (.isEligibleForSubscription) fleetOwnerInfo
     freeTrialDaysLeft' <- getFreeTrialDaysLeft transporterConfig.freeTrialDays driverInfo
     let chargeBy = if not fleetIsSubscriptionEligble then DFP.NoCharge else newFareParams.platformFeeChargesBy
