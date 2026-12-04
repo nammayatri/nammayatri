@@ -198,7 +198,7 @@ feedback request personId = do
   -- cannot be told apart from "no choice" and must not block the auto-favourite.
   let autoFavDriver = riderConfig.autoFavouriteDriverOnFiveStarRating && ratingValue == maxRatingValue
       shouldFavDriver = if autoFavDriver then Just True else request.shouldFavDriver
-  let isLOFeedback = ratingValue <= riderConfig.feedbackAlertRatingThreshold && IC.checkForLOFeedback riderConfig.sensitiveWords riderConfig.sensitiveWordsForExactMatch feedbackDetails
+  let isLOFeedback = ratingValue <= riderConfig.feedbackAlertRatingThreshold && IC.containsSensitiveWords riderConfig.sensitiveWords riderConfig.sensitiveWordsForExactMatch feedbackDetails
   when isLOFeedback $
     fork "Creating ticket and notifying on slack" $ do
       phoneNumber <- mapM decrypt person.mobileNumber
