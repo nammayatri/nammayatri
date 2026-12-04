@@ -1,4 +1,5 @@
 imports:
+  DriverRedemptionMethod: Lib.Payment.Domain.Types.Offer
   TripCategory: Domain.Types.Common
   Area: Lib.Types.SpecialLocation
   Merchant: Domain.Types.Merchant
@@ -130,6 +131,8 @@ Booking:
     paymentCharge: Maybe HighPrecMoney
     paymentChargeBearer: Maybe Text
     discountAmount: Maybe HighPrecMoney
+    fixedPriceIncludedCharges: Maybe [Text]
+    fixedPriceRedemptionMethod: Maybe DriverRedemptionMethod
     displayBookingId: Maybe Text
     searchTryId: Maybe (Id SearchTry)
     dqDurationToPickup: Maybe Seconds
