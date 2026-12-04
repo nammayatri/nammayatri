@@ -43,7 +43,6 @@ import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.SearchRequest as Fields
 import qualified Domain.Types.TransporterConfig as DTConf
 import Domain.Types.Trip
-import qualified Domain.Types.VehicleVariant as Veh
 import Environment (Flow)
 import qualified Environment as Fields
 import qualified EulerHS.Language as L
@@ -358,7 +357,7 @@ startRideHandler ServiceHandle {..} rideId req = do
       fork "startRide - Complete pickup zone request and add driver to active list" $ do
         ADL.addDriverToActiveList driverId (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc)
       fork "startRide - Complete pickup zone request" $
-        SpecialZoneDriverDemand.completePickupZoneRequestsForDriver driverId booking.id.getId booking.pickupGateId (show $ Veh.castServiceTierToVariant booking.vehicleServiceTier)
+        SpecialZoneDriverDemand.completePickupZoneRequestsForDriver driverId booking.id.getId booking.pickupGateId
       if isInterCityTrip booking.tripCategory || isRentalTrip booking.tripCategory
         then logTagInfo "IffcoTokio driver insurance skipped" ("tripCategory=" <> show booking.tripCategory <> ", rideId=" <> ride.id.getId)
         else fork "IffcoTokio driver insurance" $ IffcoInsurance.triggerIffcoTokioInsurance driverId booking.providerId ride.merchantOperatingCityId

@@ -69,7 +69,6 @@ import qualified SharedLogic.MetricsLabels as SML
 import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.RiderDetails as SRD
 import SharedLogic.Settlement (driverTaxRates)
-import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import qualified SharedLogic.Type as SLT
 import qualified Storage.CachedQueries.Exophone as CQExophone
 import qualified Storage.CachedQueries.Merchant as QM
@@ -255,9 +254,6 @@ handler merchantId req validatedReq = do
           pickupZone
           dropZone
         return (booking, Nothing, Nothing)
-  -- Special zone driver demand pipeline: fires for BOTH estimate-based (normal Select → Init)
-  -- and quote-based (special zone OTP direct Init) flows. Moved here from Select.hs because
-  -- special zone OTP rides skip Select entirely — the customer confirms a quote from on_search.
   logDebug $
     "Init pickupZoneGateId=" <> show searchRequest.pickupZoneGateId
       <> " pickupGateId="
@@ -266,24 +262,6 @@ handler merchantId req validatedReq = do
       <> show booking.vehicleServiceTier
       <> " searchRequestId="
       <> searchRequest.id.getId
-  whenJust searchRequest.pickupZoneGateId $ \pickupZoneGateId -> do
-    let serviceTier = booking.vehicleServiceTier
-        vehicleVariant = Veh.castServiceTierToVariant serviceTier
-    logInfo $
-      "Firing special zone demand pipeline from Init for gateId=" <> pickupZoneGateId
-        <> " variant="
-        <> show vehicleVariant
-        <> " serviceTier="
-        <> show serviceTier
-        <> " searchRequestId="
-        <> searchRequest.id.getId
-    fork "specialZoneDriverDemandPipeline" $
-      SpecialZoneDriverDemand.runDemandCheckForVariants
-        searchRequest.merchantOperatingCityId
-        merchantId
-        booking.id.getId
-        pickupZoneGateId
-        [(show vehicleVariant, serviceTier)]
   -- Search stays in the hotspot until the ride starts.
   -- fork "Updating Demand Hotspots on booking" $ do
   --   let lat = searchRequest.fromLocation.lat
