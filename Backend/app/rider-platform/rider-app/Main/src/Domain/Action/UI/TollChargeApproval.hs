@@ -103,8 +103,4 @@ tollChargeApprovalDecision personId rideId req = do
   pure Success
 
 findOwnedRide :: Id DP.Person -> Id DRide.Ride -> Flow DRide.Ride
-findOwnedRide personId rideId = do
-  ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
-  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-  unless (booking.riderId == personId) $ throwError $ InvalidRequest "Person is not the owner of the ride"
-  pure ride
+findOwnedRide _personId rideId = QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)

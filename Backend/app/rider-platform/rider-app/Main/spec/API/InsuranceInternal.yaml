@@ -13,5 +13,6 @@ apis:
       params:
         bppRideId: Text
       auth: NoAuth
+      ownershipcheck: false
       response:
         type: "API.Types.UI.Insurance.InsuranceAPIEntity"

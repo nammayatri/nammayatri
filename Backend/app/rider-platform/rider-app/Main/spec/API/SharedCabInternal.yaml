@@ -9,17 +9,17 @@ module: SharedCabInternal
 # SharedCabSession lives in SharedLogic.SharedCab.SessionView because its `route` field clashes with Servant.route.
 types:
   NearbyStandDemand:
-    stopCode: Text
+    stopCode: "!Text"
     lat: Double
     lon: Double
     searching: Int
 
   SharedRunPassenger:
-    ticketBookingId: Text
-    firstName: Text
+    ticketBookingId: "!Text"
+    firstName: "!Text"
     seats: Int
-    boardStopCode: Text
-    dropStopCode: Text
+    boardStopCode: "!Text"
+    dropStopCode: "!Text"
     boarded: Bool
     fare: HighPrecMoney
 
@@ -75,6 +75,7 @@ apis:
   - POST:
       endpoint: /sharedCab/booking/{bookingId}/operations
       auth: NoAuth
+      ownershipcheck: false
       headers:
         token: Text
       params:

@@ -22,12 +22,12 @@ types:
     derive': Generic,Show,ToSchema
 
   BookingStatementRes:
-    responseCode: Text
-    outcomeCode: Text
-    responseMessage: Text
-    mobileNumber: Text
-    emailId: Text
-    partnerCustomerId: Maybe Text
+    responseCode: "!Text"
+    outcomeCode: "!Text"
+    responseMessage: "!Text"
+    mobileNumber: "!Text"
+    emailId: "!Text"
+    partnerCustomerId: "Maybe !Text"
     item: "[BookingStatementItem]"
     derive': Generic,Show,ToSchema
 
@@ -35,15 +35,15 @@ types:
     bookingId: Id Booking
     bookingDatetime: UTCTime
     bookingType: Maybe VehicleCategory
-    provider: Text
-    providerCode: Text
+    provider: "!Text"
+    providerCode: "!Text"
     paymentAmount: HighPrecMoney
-    paymentAmountCurrencyCode: Text
-    serviceStartAddress: Text
-    serviceStartPincode: Maybe Text
+    paymentAmountCurrencyCode: "!Text"
+    serviceStartAddress: "!Text"
+    serviceStartPincode: "Maybe !Text"
     serviceStartDatetime: UTCTime
-    serviceEndAddress: Text
-    serviceEndPincode: Maybe Text
+    serviceEndAddress: "!Text"
+    serviceEndPincode: "Maybe !Text"
     serviceEndDatetime: UTCTime
     derive': Generic,Show,ToSchema
 
@@ -55,17 +55,17 @@ types:
     derive': Generic,Show,ToSchema
 
   InvoiceDataRes:
-    responseCode: Text
-    outcomeCode: Text
-    responseMessage: Text
-    partnerCustomerId: Text
-    emailId: Text
-    mobileNumber: Text
+    responseCode: "!Text"
+    outcomeCode: "!Text"
+    responseMessage: "!Text"
+    partnerCustomerId: "!Text"
+    emailId: "!Text"
+    mobileNumber: "!Text"
     bookingId: Id Booking
     bookingDatetime: UTCTime
     bookingStatus: BookingStatus
-    employerName: Text
-    employerGst: Text
+    employerName: "!Text"
+    employerGst: "!Text"
     item: "[InvoiceItem]"
     person: "[InvoicePerson]"
     unitPricing: "[InvoiceUnitPricing]"
@@ -76,81 +76,81 @@ types:
     derive': Generic,Show,ToSchema
 
   InvoiceItem:
-    itemId: Text # Ride short ID
-    itemName: Text # Vehicle Model Name
+    itemId: "!Text" # Ride short ID
+    itemName: "!Text" # Vehicle Model Name
     bookingType: Maybe VehicleCategory
     bookingClass: ServiceTierType
-    provider: Text # NammaYatri
-    providerCode: Text # Vehicle number
-    providerPriceCategory:  Text # Vehicle Varaint if available
-    itemQuantity: Text
-    personCount: Text
-    bookingQuota: Text
-    serviceStartAddress:  Text
-    serviceStartPincode: Maybe Text
+    provider: "!Text" # NammaYatri
+    providerCode: "!Text" # Vehicle number
+    providerPriceCategory:  "!Text" # Vehicle Varaint if available
+    itemQuantity: "!Text"
+    personCount: "!Text"
+    bookingQuota: "!Text"
+    serviceStartAddress:  "!Text"
+    serviceStartPincode: "Maybe !Text"
     serviceStartDatetime: Maybe UTCTime
-    serviceEndAddress: Text
-    serviceEndPincode: Maybe Text
+    serviceEndAddress: "!Text"
+    serviceEndPincode: "Maybe !Text"
     serviceEndDatetime: Maybe UTCTime
     derive': Generic,Show,ToSchema
 
   InvoicePerson:
-    personId: Text
-    gender: Text
-    prefix: Text
-    firstName:  Text
-    middleName:  Text
-    lastName: Text
-    dob: Text
+    personId: "!Text"
+    gender: "!Text"
+    prefix: "!Text"
+    firstName:  "!Text"
+    middleName:  "!Text"
+    lastName: "!Text"
+    dob: "!Text"
     derive': Generic,Show,ToSchema
 
   InvoiceUnitPricing:
-    itemId: Text # Ride short ID
-    personId: Text
+    itemId: "!Text" # Ride short ID
+    personId: "!Text"
     itemAmount: HighPrecMoney
     shippingFee: HighPrecMoney
     platformFee: HighPrecMoney
     discountAmount: HighPrecMoney
     taxableAmount: HighPrecMoney
     taxAmount: HighPrecMoney
-    loyaltyProvider: Text
-    loyaltyNumber: Text
+    loyaltyProvider: "!Text"
+    loyaltyNumber: "!Text"
     priceMultipler: Double
     derive': Generic,Show,ToSchema
 
   InvoiceGST:
-    merchantGst: Maybe Text
-    sac: Maybe Text
+    merchantGst: "Maybe !Text"
+    sac: "Maybe !Text"
     sgst: Maybe HighPrecMoney
     cgst: Maybe HighPrecMoney
     igst: Maybe HighPrecMoney
     derive': Generic,Show,ToSchema
 
   InvoicePaymentMode:
-    paymentMode: Text
-    cardStart: Text
-    cardEnd: Text
-    issuerName: Text
+    paymentMode: "!Text"
+    cardStart: "!Text"
+    cardEnd: "!Text"
+    issuerName: "!Text"
     amount:  HighPrecMoney
     derive': Generic,Show,ToSchema
 
   InvoiceBilling:
     itemAmount:  HighPrecMoney
     addonAmount:  HighPrecMoney
-    couponCode: Text
+    couponCode: "!Text"
     couponAmount: HighPrecMoney
     discountAmount:  HighPrecMoney
     taxableAmount: HighPrecMoney
     paymentAmount: HighPrecMoney
-    paymentAmountCurrencyName: Maybe Text
+    paymentAmountCurrencyName: "Maybe !Text"
     paidByPoint: HighPrecMoney
     derive': Generic,Show,ToSchema
 
   InvoiceInvoice:
     invoiceDatetime: Maybe UTCTime
     invoiceAmount: HighPrecMoney
-    invoiceAmountCurrencyName: Maybe Text
-    invoiceLink: Text
+    invoiceAmountCurrencyName: "Maybe !Text"
+    invoiceLink: "!Text"
     derive': Generic,Show,ToSchema
 
 apis:
@@ -167,6 +167,7 @@ apis:
   - POST:
       endpoint: /corporate/invoiceData
       auth: NoAuth
+      ownershipcheck: false
       headers:
         - X-Partner-API-Key: Text
       request:

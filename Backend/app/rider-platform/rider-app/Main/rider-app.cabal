@@ -657,6 +657,7 @@ library
       SharedLogic.OfferTypes
       SharedLogic.OpenMeter
       SharedLogic.OTP
+      SharedLogic.Ownership
       SharedLogic.Pass.Eligibility
       SharedLogic.PassengerLuggage
       SharedLogic.PassExpiryReminder
@@ -1001,6 +1002,7 @@ library
       Tools.Metrics.BAPMetrics
       Tools.Metrics.BAPMetrics.Types
       Tools.MultiModal
+      Tools.NoOwnershipCheck
       Tools.Notifications
       Tools.OndcOnboarding
       Tools.PartnerSdk
