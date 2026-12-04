@@ -136,17 +136,20 @@ PermitApplicationDocument:
     fileHash: Text
     validUntil: Maybe Day
     lifetime: Bool
+    uploadedAt: Maybe UTCTime
     verificationStatus: Maybe PermitVerificationStatus
     verificationRequestId: Maybe Text
     verificationKey: Maybe Text
     verificationAttempts: Maybe Int
     verificationResult: Maybe Value
+    verificationFacts: Maybe Value
     verifiedAt: Maybe UTCTime
     createdAt: UTCTime
     updatedAt: UTCTime
 
   sqlType:
     verificationResult: json
+    verificationFacts: json
 
   constraints:
     id: PrimaryKey
@@ -158,11 +161,11 @@ PermitApplicationDocument:
       where: applicationId
     updateVerification:
       kvFunction: updateWithKV
-      params: [verificationStatus, verificationRequestId, verificationKey, verificationAttempts, verificationResult, verifiedAt]
+      params: [verificationStatus, verificationRequestId, verificationKey, verificationAttempts, verificationResult, verificationFacts, verifiedAt]
       where: id
     updateFile:
       kvFunction: updateWithKV
-      params: [s3Path, contentType, sizeBytes, fileHash, validUntil, lifetime]
+      params: [s3Path, contentType, sizeBytes, fileHash, validUntil, lifetime, uploadedAt]
       where: id
 
   extraOperations:

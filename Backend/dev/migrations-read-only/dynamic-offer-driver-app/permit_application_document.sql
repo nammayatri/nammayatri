@@ -24,3 +24,9 @@ ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verifi
 ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verification_request_id text ;
 ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verification_key text ;
 ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verification_attempts integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN verification_facts json ;
+ALTER TABLE atlas_driver_offer_bpp.permit_application_document ADD COLUMN uploaded_at timestamp with time zone ;
