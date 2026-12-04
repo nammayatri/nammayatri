@@ -1031,3 +1031,9 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN flow_status_cancellation_info_wind
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN parking_config json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN route_serviceability_max_public_transport_legs integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN drop_schedules_past_source_stop boolean ;
