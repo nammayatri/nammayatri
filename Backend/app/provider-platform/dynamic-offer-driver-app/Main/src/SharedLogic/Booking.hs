@@ -16,7 +16,6 @@ import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.Ride as SRide
 import Domain.Types.Trip
-import Domain.Types.VehicleVariant
 import Kernel.External.Encryption
 import Kernel.External.Maps.Types
 import Kernel.Prelude
@@ -131,6 +130,16 @@ cancelBooking' notifyBAP booking mbDriver transporter = do
     whenJust mbDriver $ \driver ->
       when (isNothing mbRide) $ updateOnRideStatusWithAdvancedRideCheck driver.id mbRide
     QRB.updateStatus booking.id DRB.CANCELLED
+    -- Terminal system/error cancel (ByApplication source): drop demand and release the
+    -- assigned driver's pickup-zone supply commitment. Idempotent on bookingId/requestId,
+    -- so it's safe even if a sibling cancel path also fires the helper for the same booking.
+    -- Runs right after the status write so a failure in the steps below cannot skip it.
+    fork "specialZoneCountersReleaseOnApplicationCancel" $
+      SpecialZoneDriverDemand.releasePickupZoneCountersOnCancel
+        False
+        booking.id.getId
+        booking.pickupGateId
+        ((.id) <$> mbDriver)
     when booking.isScheduled $ removeBookingFromRedis booking
     QBCR.upsert bookingCancellationReason
     cityLabel <- SML.getCityLabel booking.merchantOperatingCityId
@@ -151,17 +160,6 @@ cancelBooking' notifyBAP booking mbDriver transporter = do
           mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig (cast ride.driverId) booking.id
           QDI.updateLatestScheduledBookingAndPickup (fst <$> mbNextHold) (snd <$> mbNextHold) (cast ride.driverId)
       void $ LF.rideDetails ride.id SRide.CANCELLED transporter.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = Nothing}))
-
-    -- Terminal system/error cancel (ByApplication source): drop demand and release the
-    -- assigned driver's pickup-zone supply commitment. Idempotent on bookingId/requestId,
-    -- so it's safe even if a sibling cancel path also fires the helper for the same booking.
-    fork "specialZoneCountersReleaseOnApplicationCancel" $
-      SpecialZoneDriverDemand.releasePickupZoneCountersOnCancel
-        False
-        booking.id.getId
-        booking.pickupGateId
-        (show $ castServiceTierToVariant booking.vehicleServiceTier)
-        ((.id) <$> mbDriver)
 
     when notifyBAP $
       fork "cancelBooking - Notify BAP" $ do

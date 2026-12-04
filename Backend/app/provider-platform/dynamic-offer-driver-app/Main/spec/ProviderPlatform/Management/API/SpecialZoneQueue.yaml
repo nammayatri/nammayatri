@@ -1,5 +1,6 @@
 imports:
   Driver: Dashboard.Common
+  VehicleVariant: Dashboard.Common
 
 module: SpecialZoneQueue
 
@@ -85,11 +86,11 @@ types:
     - derive: "'HideSecrets"
 
   TriggerSpecialZoneQueueNotifyRes:
-    - requestId: Text
+    - requestId: "!Text"
 
   TriggerSpecialZoneQueueNotifyStatus:
-    - requestId: Text
-    - gateId: Text
+    - requestId: "!Text"
+    - gateId: "!Text"
     - requiredAccepts: Int
     - totalRequested: Int
     - accepted: Int
@@ -114,7 +115,7 @@ types:
     - derive: "'HideSecrets"
 
   QueueDriverDetail:
-    - driverId: Text
+    - driverId: "!Text"
     - lat: Double
     - lon: Double
     - queuePosition: Maybe Int
@@ -123,8 +124,8 @@ types:
     - committedToPickup: Bool
 
   VehicleQueueStats:
-    - vehicleType: Text
-    - specialZoneTierLabel: Text
+    - vehicleType: "!Text"
+    - specialZoneTierLabel: "!Text"
     - totalInQueue: Int
     - inPickupZone: Int
     - outsidePickupZone: Int
@@ -135,11 +136,12 @@ types:
     - minDriverThreshold: Maybe Int
     - maxDriverThreshold: Maybe Int
     - drivers: "[QueueDriverDetail]"
+    - queueVariants: "[VehicleVariant]"
 
   SpecialZoneQueueStatsRes:
-    - gateId: Text
-    - gateName: Text
-    - specialLocationName: Text
+    - gateId: "!Text"
+    - gateName: "!Text"
+    - specialLocationName: "!Text"
     - canQueueUpOnGate: Bool
     - vehicleStats: "[VehicleQueueStats]"
     - totalDriversInQueue: Int
@@ -154,14 +156,14 @@ types:
     - queueSize: Int
 
   QueueTrackingState:
-    - specialLocationId: Text
-    - vehicleType: Text
+    - specialLocationId: "!Text"
+    - vehicleType: "!Text"
     - consecutiveExitPings: Int
     - lastRecordedRank: Int
 
   QueueHistoryEvent:
     - timestamp: Double
-    - value: Text
+    - value: "!Text"
 
   DriverQueueHistoryRes:
     - trackingState: Maybe QueueTrackingState
@@ -178,17 +180,17 @@ types:
     - enum: "App, Dashboard"
 
   DriverQueueRequestInfo:
-    - requestId: Text
+    - requestId: "!Text"
     - driverId: Id Driver
-    - gateId: Text
-    - gateName: Text
-    - specialLocationId: Text
-    - specialLocationName: Text
-    - vehicleType: Text
+    - gateId: "!Text"
+    - gateName: "!Text"
+    - specialLocationId: "!Text"
+    - specialLocationName: "!Text"
+    - vehicleType: "!Text"
     - status: QueueRequestStatus
     - response: Maybe QueueRequestResponse
     - triggerSource: Maybe QueueRequestTriggerSource
-    - triggerRequestId: Maybe Text
+    - triggerRequestId: "Maybe !Text"
     - createdAt: UTCTime
     - updatedAt: UTCTime
     - validTill: UTCTime
@@ -205,7 +207,7 @@ types:
 
   DriverQueueRequestsRes:
     - driverId: Id Driver
-    - driverName: Text
+    - driverName: "!Text"
     - fromTime: UTCTime
     - toTime: UTCTime
     - totalCount: Int

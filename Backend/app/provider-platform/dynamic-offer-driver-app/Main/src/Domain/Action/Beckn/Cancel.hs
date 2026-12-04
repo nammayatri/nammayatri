@@ -67,6 +67,7 @@ import qualified SharedLogic.OndcCancellationReason as SOCR
 import SharedLogic.Ride
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
+import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as QM
@@ -162,6 +163,10 @@ cancel req merchant booking mbActiveSearchTry = do
     let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
     Metrics.incrementRideCancelledCount merchant.shortId.getShortId cityLabel (show booking.vehicleServiceTier) (show bookingCR.source) (SML.distanceBucketLabel (SML.distanceBucketEdges transporterConfig) booking.estimatedDistance) pickupZone dropZone
     QRB.updateStatus booking.id SRB.CANCELLED
+    -- A customer who gives up while waiting at a queue gate leaves that gate's demand. Runs
+    -- right after the status write so a failure in the consequences below cannot skip it.
+    fork "specialZoneDemandDecrementOnCustomerCancel" $
+      SpecialZoneDriverDemand.runDemandDecrementForBooking booking.id.getId booking.pickupGateId
     when booking.isScheduled $ removeBookingFromRedis booking
     -- ONE decision (signals → fault verdict → consequence-matrix row), resolved up front
     -- and Redis-cached per ride. The orchestrator then applies the immediate consequences
