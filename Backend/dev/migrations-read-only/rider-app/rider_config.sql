@@ -1020,3 +1020,9 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN early_ride_end_safety_check_thresh
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN dynamic_link_tag_validity_hours integer ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN flow_status_cancellation_info_window_sec integer ;

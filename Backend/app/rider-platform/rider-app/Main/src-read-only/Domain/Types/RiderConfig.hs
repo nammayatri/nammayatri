@@ -123,6 +123,7 @@ data RiderConfig = RiderConfig
     fareCacheRentalsConfig :: Kernel.Prelude.Maybe [Domain.Types.RentalsIntercityCache.RentalsConfig],
     feedbackAlertRatingThreshold :: Kernel.Prelude.Int,
     filterWalkAndUnspecifiedTransitModes :: Kernel.Prelude.Bool,
+    flowStatusCancellationInfoWindowSec :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     flowStatusFeedbackWindowSec :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     flowStatusLiveJourneyWindowSec :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     flowStatusStaleJourneyLookbackSec :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
