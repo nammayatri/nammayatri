@@ -50,11 +50,6 @@ import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
 import qualified Prelude as P
 
--- | Fetch yesterday's IST day of portal transactions. Idempotent per day via
--- @settlement_file_info@: returns @(bs, Just meta)@ when new data was pulled
--- (ingestion will flip PENDING → COMPLETED on the returned trackedFileId);
--- returns @(\"\", Nothing)@ when today's window is already COMPLETED, so the
--- ingestion pipeline safely no-ops.
 fetchSettlementFile ::
   (BeamFlow m r, EncFlow m r, MonadIO m) =>
   Text ->
@@ -80,22 +75,13 @@ fetchSettlementFile merchantId merchantOperatingCityId paymentGatewayName config
       trackerFileName
   case mbExisting of
     Just row | row.status == COMPLETED -> do
-      logInfo $
-        "JuspayApi.fetchSettlementFile: window already COMPLETED, skipping. "
-          <> "fileName="
-          <> trackerFileName
-          <> " trackedFileId="
-          <> getId row.id
+      logInfo $ "JuspayApi: day " <> trackerFileName <> " already COMPLETED"
+      pure $ Right ("", Nothing)
+    Just row | row.status == FAILED -> do
+      logInfo $ "JuspayApi: day " <> trackerFileName <> " FAILED (terminal)"
       pure $ Right ("", Nothing)
     Just row -> do
-      logInfo $
-        "JuspayApi.fetchSettlementFile: reusing PENDING tracker "
-          <> "fileName="
-          <> trackerFileName
-          <> " trackedFileId="
-          <> getId row.id
-          <> " previousStatus="
-          <> T.pack (show row.status)
+      logInfo $ "JuspayApi: reusing tracker " <> trackerFileName <> " status=" <> T.pack (show row.status)
       pullAndReturn config startUtc endUtc row.id
     Nothing -> do
       newIdRaw <- generateGUID
@@ -105,20 +91,17 @@ fetchSettlementFile merchantId merchantOperatingCityId paymentGatewayName config
               { id = sfId,
                 paymentGatewayName,
                 fileName = trackerFileName,
-                status = PENDING,
+                s3Key = Nothing,
+                status = LANDED,
                 lastProcessedIndex = -1,
+                retryCount = Just 0,
                 merchantId,
                 merchantOperatingCityId,
                 createdAt = now,
                 updatedAt = now
               }
       QSFI.create row
-      logInfo $
-        "JuspayApi.fetchSettlementFile: created new tracker "
-          <> "fileName="
-          <> trackerFileName
-          <> " trackedFileId="
-          <> getId sfId
+      logInfo $ "JuspayApi: created LANDED tracker " <> trackerFileName <> " id=" <> getId sfId
       pullAndReturn config startUtc endUtc sfId
 
 pullAndReturn ::

@@ -5,6 +5,9 @@ module Lib.Finance.Settlement.Ingestion
 where
 
 import qualified Data.Aeson as Aeson
+import qualified Data.Char as Char
+import qualified Data.List as List
+import qualified Data.Text as T
 import qualified EulerHS.Language as L
 import Kernel.Beam.Functions (ToTType' (..))
 import Kernel.External.Encryption (EncFlow)
@@ -15,6 +18,7 @@ import Kernel.External.Settlement.Types (JuspayOrderStatusConfig, SettlementServ
 import Kernel.Prelude
 import Kernel.Tools.Metrics.CoreMetrics as Metrics
 import qualified Kernel.Types.ActorInfo as Fields
+import Kernel.Types.Common (HighPrecMoney)
 import qualified Kernel.Types.Id as Fields
 import Kernel.Utils.Common (logInfo, logWarning)
 import Kernel.Utils.Logging (logDebug)
@@ -27,7 +31,8 @@ import qualified Lib.Finance.Domain.Types.AuditEntry as AuditDomain
 import Lib.Finance.Domain.Types.PgPaymentSettlementReport (PgPaymentSettlementReport (..))
 import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as Dom
 import Lib.Finance.Domain.Types.SettlementFileInfo (SettlementFileStatus (..))
-import Lib.Finance.Settlement.Fetch (SftpFetchMeta (..), fetchSettlementCsv)
+import Lib.Finance.Settlement.Fetch (FetchError (..), SftpFetchMeta (..), fetchSettlementCsv)
+import Lib.Finance.Settlement.S3Handle (SettlementS3Handle)
 import qualified Lib.Finance.Settlement.Transformer as Transformer
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Beam.PgPaymentSettlementReport as BeamPgReport
@@ -78,7 +83,10 @@ data IngestionResult = IngestionResult
     totalDuplicates :: Int,
     totalFailed :: Int,
     parseErrors :: [Text],
-    storeErrors :: [Text]
+    storeErrors :: [Text],
+    totalPaidAmount :: HighPrecMoney,
+    totalRefundAmount :: HighPrecMoney,
+    totalChargebackAmount :: HighPrecMoney
   }
   deriving (Show, Generic, ToJSON)
 
@@ -92,17 +100,32 @@ ingestPaymentSettlementReport ::
     MonadReader r m,
     HasActorInfo m r
   ) =>
+  Maybe (SettlementS3Handle m) ->
   SettlementServiceConfig ->
   Maybe JuspayOrderStatusConfig ->
   Text ->
   Text ->
   (Text -> m (Maybe Dom.OrderType, Maybe Bool, Maybe Text)) ->
   m IngestionResult
-ingestPaymentSettlementReport cfg mbJuspayCfg merchantId merchantOperatingCityId resolveOrderType = do
+ingestPaymentSettlementReport mbS3Handle cfg mbJuspayCfg merchantId merchantOperatingCityId resolveOrderType = do
   logInfo $ "Starting settlement report ingestion for merchant: " <> merchantId
-  fetchResult <- fetchSettlementCsv cfg merchantId merchantOperatingCityId Nothing Nothing
+  fetchResult <- fetchSettlementCsv mbS3Handle cfg merchantId merchantOperatingCityId Nothing Nothing
   case fetchResult of
-    Left err -> do
+    Left (FetchNothingAvailable reason) -> do
+      logInfo $ "Nothing to fetch: " <> reason
+      pure
+        IngestionResult
+          { totalParsed = 0,
+            totalStored = 0,
+            totalDuplicates = 0,
+            totalFailed = 0,
+            parseErrors = [],
+            storeErrors = [],
+            totalPaidAmount = 0,
+            totalRefundAmount = 0,
+            totalChargebackAmount = 0
+          }
+    Left (FetchFailed err) -> do
       logWarning $ "Failed to fetch settlement CSV: " <> err
       pure
         IngestionResult
@@ -111,7 +134,10 @@ ingestPaymentSettlementReport cfg mbJuspayCfg merchantId merchantOperatingCityId
             totalDuplicates = 0,
             totalFailed = 1,
             parseErrors = [err],
-            storeErrors = []
+            storeErrors = [],
+            totalPaidAmount = 0,
+            totalRefundAmount = 0,
+            totalChargebackAmount = 0
           }
     Right (csvBytes, mbSftpMeta, mbSplitCustomerTy) -> do
       logDebug $ "ingestPaymentSettlementReport: csvBytes=" <> show csvBytes
@@ -150,7 +176,10 @@ ingestPaymentSettlementReport cfg mbJuspayCfg merchantId merchantOperatingCityId
                       totalDuplicates = 0,
                       totalFailed = max 1 (failedRows parseResult + length (errors parseResult)),
                       parseErrors = errors parseResult,
-                      storeErrors = []
+                      storeErrors = [],
+                      totalPaidAmount = 0,
+                      totalRefundAmount = 0,
+                      totalChargebackAmount = 0
                     }
               else do
                 -- Empty payload from fetch (or CSV with header only). Treat as success: nothing to ingest.
@@ -162,31 +191,35 @@ ingestPaymentSettlementReport cfg mbJuspayCfg merchantId merchantOperatingCityId
                       totalDuplicates = 0,
                       totalFailed = 0,
                       parseErrors = [],
-                      storeErrors = []
+                      storeErrors = [],
+                      totalPaidAmount = 0,
+                      totalRefundAmount = 0,
+                      totalChargebackAmount = 0
                     }
           else storeParseResult merchantId merchantOperatingCityId cfg.bankCode resolveOrderType parseResult
-      finalizeSftpFileCursor mbSftpMeta parseHadNoReports
+      finalizeSftpFileCursor mbSftpMeta parseHadNoReports parseHadErrors
       pure result
 
 finalizeSftpFileCursor ::
   (BeamFlow.BeamFlow m r) =>
   Maybe SftpFetchMeta ->
   Bool ->
+  Bool ->
   m ()
-finalizeSftpFileCursor mbMeta parseHadNoReports = do
+finalizeSftpFileCursor mbMeta parseHadNoReports parseHadErrors = do
   logInfo $
     "finalizeSftpFileCursor: mbMeta=" <> show mbMeta
       <> " parseHadNoReports="
       <> show parseHadNoReports
+      <> " parseHadErrors="
+      <> show parseHadErrors
   maybe (logInfo "finalizeSftpFileCursor: mbMeta=Nothing → no-op") finalize mbMeta
   where
     finalize meta@SftpFetchMeta {..}
-      -- Atomic pulls (Juspay portal API's whole-day fetch) always land in the
-      -- COMPLETED branch: there's no row-index resume protocol for them.
       | not atomicPull && not parseHadNoReports && dataRowsDelivered > 0 = do
         let newIndex = firstDataRowIndex + dataRowsDelivered - 1
         logInfo $
-          "finalizeSftpFileCursor: branch=updateProgress(PENDING)"
+          "finalizeSftpFileCursor: branch=updateProgress(IN_PROGRESS)"
             <> " trackedFileId="
             <> show trackedFileId
             <> " firstDataRowIndex="
@@ -195,19 +228,20 @@ finalizeSftpFileCursor mbMeta parseHadNoReports = do
             <> show dataRowsDelivered
             <> " newLastProcessedIndex="
             <> show newIndex
-        QSFI.updateProgress PENDING newIndex trackedFileId
+        QSFI.updateProgress IN_PROGRESS newIndex (Just 0) trackedFileId
         logInfo $ "finalizeSftpFileCursor: updateProgress done meta=" <> show meta
+      | parseHadErrors = do
+        logWarning $
+          "finalizeSftpFileCursor: parse had errors, marking TRANSIENT_FAILED for retry, trackedFileId="
+            <> show trackedFileId
+        QSFI.updateStatus TRANSIENT_FAILED trackedFileId
       | otherwise = do
         logInfo $
           "finalizeSftpFileCursor: branch=updateStatus(COMPLETED)"
             <> " trackedFileId="
             <> show trackedFileId
-            <> " parseHadNoReports="
-            <> show parseHadNoReports
-            <> " dataRowsDelivered="
-            <> show dataRowsDelivered
         QSFI.updateStatus COMPLETED trackedFileId
-        logInfo $ "finalizeSftpFileCursor: updateStatus done meta=" <> show meta -- here we need to fix even if the parser breaks it marks it as completed
+        logInfo $ "finalizeSftpFileCursor: updateStatus done meta=" <> show meta
 
 storeParseResult ::
   (BeamFlow.BeamFlow m r, HasActorInfo m r) =>
@@ -235,14 +269,21 @@ storeParseResult merchantId merchantOperatingCityId mbBankCode resolveOrderType 
     case result of
       Right _ -> do
         auditPgPaymentSettlementReportCreate actorInfo pgReport
-        pure (Just pgReport, Nothing)
-      Left err -> pure (Nothing, Just $ "Store error for orderId " <> report.orderId <> ": " <> show err)
+        pure (True, Nothing, False)
+      Left err ->
+        let errMsg = show err
+         in if isUniqueViolation errMsg
+              then pure (False, Nothing, True)
+              else pure (False, Just $ "Store error for orderId " <> report.orderId <> ": " <> T.pack errMsg, False)
 
-  let stored = length [() | (Just _, _) <- results]
-      storeErrs = [e | (_, Just e) <- results]
+  let stored = length [() | (True, _, _) <- results]
+      duplicates = length [() | (_, _, True) <- results]
+      storeErrs = [e | (_, Just e, _) <- results]
 
   logInfo $
     "Ingestion complete. Stored: " <> show stored
+      <> ", Duplicates: "
+      <> show duplicates
       <> ", Store errors: "
       <> show (length storeErrs)
 
@@ -250,8 +291,17 @@ storeParseResult merchantId merchantOperatingCityId mbBankCode resolveOrderType 
     IngestionResult
       { totalParsed = totalRows parseResult,
         totalStored = stored,
-        totalDuplicates = 0,
+        totalDuplicates = duplicates,
         totalFailed = failedRows parseResult + length storeErrs,
         parseErrors = errors parseResult,
-        storeErrors = storeErrs
+        storeErrors = storeErrs,
+        totalPaidAmount = 0,
+        totalRefundAmount = 0,
+        totalChargebackAmount = 0
       }
+
+isUniqueViolation :: String -> Bool
+isUniqueViolation msg =
+  let lower = map Char.toLower msg
+   in "unique" `List.isInfixOf` lower
+        || "duplicate key" `List.isInfixOf` lower

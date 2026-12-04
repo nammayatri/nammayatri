@@ -18,13 +18,18 @@ module SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion
   )
 where
 
+import qualified AWS.S3 as S3
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, tryTakeMVar)
+import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Map.Strict as M
+import qualified Data.Text as T
 import Data.Time.Calendar (addDays)
 import Data.Time.Clock (UTCTime (UTCTime), secondsToDiffTime, utctDay)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.MerchantServiceConfig as DMSC
 import qualified Domain.Types.SubscriptionPurchase as DSP
+import Domain.Types.TransporterConfig (absoluteMaxPgRetryCount, defaultCsvSliceSize)
 import qualified EulerHS.Language as L
 import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.External.Encryption ()
@@ -42,7 +47,9 @@ import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as PgDom
 import Lib.Finance.Settlement.Ingestion (ingestPaymentSettlementReport)
 import qualified Lib.Finance.Settlement.Ingestion as Fields
 import Lib.Finance.Settlement.Pipeline (PipelineResult (..), runSettlementPipeline)
+import Lib.Finance.Settlement.S3Handle (SettlementS3Handle (..))
 import qualified Lib.Finance.Settlement.Store as Fields
+import Lib.Finance.Settlement.Types (PgSettlementPipelineConfig (..), defaultPipelineConfig)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Payment.Domain.Types.PaymentOrder as Fields
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPO
@@ -52,11 +59,49 @@ import qualified Lib.Scheduler.JobStorageType.SchedulerType as JC
 import SharedLogic.Allocator (AllocatorJobType (..), PgSettlementIngestionJobData (..), SettlementReportIngestionJobData (..))
 import Storage.Beam.SchedulerJob ()
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.SubscriptionPurchase as QSP
 
--- | Lock TTL reduced from 3600s to 600s (10 minutes) to avoid long lock holds
 lockTTLSeconds :: Int
-lockTTLSeconds = 600
+lockTTLSeconds = 120
+
+withLockAndHeartbeat ::
+  ( MonadMask m,
+    MonadIO m,
+    MonadFlow m,
+    CacheFlow m r
+  ) =>
+  Text ->
+  m a ->
+  m (Either () a)
+withLockAndHeartbeat lockKey action = do
+  locked <- Hedis.tryLockRedis lockKey lockTTLSeconds
+  if locked
+    then do
+      let renewIntervalMicros = (lockTTLSeconds * 1000000) `div` 3
+          pollIntervalMicros = 500000
+      wakeSignal <- liftIO newEmptyMVar
+      heartbeatDone <- liftIO newEmptyMVar
+      fork "settlement-lock-heartbeat" $ do
+        let renewLoop elapsed = do
+              liftIO $ threadDelay pollIntervalMicros
+              mbWake <- liftIO $ tryTakeMVar wakeSignal
+              case mbWake of
+                Just () -> liftIO $ putMVar heartbeatDone ()
+                Nothing -> do
+                  let newElapsed = elapsed + pollIntervalMicros
+                  if newElapsed >= renewIntervalMicros
+                    then do
+                      Hedis.expire lockKey lockTTLSeconds
+                      renewLoop 0
+                    else renewLoop newElapsed
+        renewLoop 0 `catch` \(_ :: SomeException) -> liftIO $ putMVar heartbeatDone ()
+      res <- finally action $ do
+        liftIO $ putMVar wakeSignal ()
+        liftIO $ takeMVar heartbeatDone
+        Hedis.unlockRedis lockKey
+      pure $ Right res
+    else pure $ Left ()
 
 -- ---------------------------------------------------------------------------
 -- Old job: CSV/SFTP settlement ingestion (unchanged from main)
@@ -79,6 +124,7 @@ runSettlementReportIngestionJob ::
     HasField "schedulerType" r SchedulerType,
     HasField "jobInfoMap" r (M.Map Text Bool),
     HasField "blackListedJobs" r [Text],
+    HasField "s3Env" r (S3.S3Env m),
     JobCreatorEnv r,
     HasSchemaName SchedulerJobT,
     Finance.HasActorInfo m r
@@ -93,7 +139,7 @@ runSettlementReportIngestionJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.g
   let lockKey = "SettlementIngestion:" <> merchantId.getId <> ":" <> merchantOperatingCityId.getId
 
   -- Acquire lock only for the ingestion phase, not for scheduling
-  mbResult <- Hedis.whenWithLockRedisAndReturnValue lockKey lockTTLSeconds $ do
+  mbResult <- withLockAndHeartbeat lockKey $ do
     logInfo "Starting settlement report ingestion, fetching configs from MerchantServiceConfig"
 
     settlementConfigs <- getSettlementConfigs merchantId merchantOperatingCityId
@@ -114,7 +160,7 @@ runSettlementReportIngestionJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.g
                   else Nothing
           serviceResult <-
             try @_ @SomeException $
-              ingestPaymentSettlementReport settlementSvcCfg mbJuspayCfgForService merchantId.getId merchantOperatingCityId.getId resolveOrderType
+              ingestPaymentSettlementReport (Just mkSettlementS3Handle) settlementSvcCfg mbJuspayCfgForService merchantId.getId merchantOperatingCityId.getId resolveOrderType
           case serviceResult of
             Left err -> do
               logError $ "Settlement ingestion for " <> show settlementSvcCfg.settlementService <> " threw exception: " <> show err
@@ -180,6 +226,7 @@ runPgSettlementIngestionJob ::
     HasField "schedulerType" r SchedulerType,
     HasField "jobInfoMap" r (M.Map Text Bool),
     HasField "blackListedJobs" r [Text],
+    HasField "s3Env" r (S3.S3Env m),
     JobCreatorEnv r,
     HasSchemaName SchedulerJobT,
     Finance.HasActorInfo m r
@@ -200,16 +247,22 @@ runPgSettlementIngestionJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId
         pure Complete
       _ -> do
         logInfo $ "Running settlement pipeline for " <> show (length configs) <> " provider(s)"
+        mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
+        let pipelineCfg =
+              PgSettlementPipelineConfig
+                { csvSliceSize = fromMaybe defaultPipelineConfig.csvSliceSize (mbTransporterConfig >>= defaultCsvSliceSize),
+                  maxRetryCount = fromMaybe defaultPipelineConfig.maxRetryCount (mbTransporterConfig >>= absoluteMaxPgRetryCount)
+                }
         results <- forM configs $ \cfg -> do
           let providerName = show cfg.settlementService
               lockKey = "settlement:ingestion:" <> providerName <> ":" <> merchantId.getId <> ":" <> merchantOperatingCityId.getId
-          mbResult <- Hedis.whenWithLockRedisAndReturnValue lockKey lockTTLSeconds $ do
+          mbResult <- withLockAndHeartbeat lockKey $ do
             mbJuspayCfg <- case jobData.juspayServiceName of
               Just svcName
                 | fromMaybe False cfg.useJuspayOrderStatus ->
                   getJuspayOrderStatusConfig merchantOperatingCityId svcName
               _ -> pure Nothing
-            pipelineResult <- runSettlementPipeline cfg mbJuspayCfg merchantId.getId merchantOperatingCityId.getId jobData.startTime jobData.endTime resolveOrderType
+            pipelineResult <- runSettlementPipeline (Just mkSettlementS3Handle) pipelineCfg cfg mbJuspayCfg merchantId.getId merchantOperatingCityId.getId jobData.startTime jobData.endTime resolveOrderType
             case pipelineResult of
               PipelineSuccess ingResult -> do
                 logInfo $ "Pipeline success for " <> providerName <> ": " <> show ingResult
@@ -224,7 +277,10 @@ runPgSettlementIngestionJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId
                 logInfo $ "Pipeline skipped for " <> providerName <> ": " <> reason
                 pure (Just True)
               PipelineFailed err -> do
-                logError $ "Pipeline failed for " <> providerName <> ": " <> err
+                logError $ "Pipeline FAILED (terminal) for " <> providerName <> ": " <> err
+                pure (Just False)
+              PipelineTransientFailed err -> do
+                logWarning $ "Pipeline transient failure for " <> providerName <> ": " <> err <> " (will retry next run)"
                 pure Nothing
           case mbResult of
             Left () -> do
@@ -249,7 +305,7 @@ runPgSettlementIngestionJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId
     Right execResult -> pure execResult
     Left err -> do
       logError $ "PgSettlementIngestion job crashed with exception: " <> show err
-      pure Complete
+      pure Retry
 
 -- ---------------------------------------------------------------------------
 -- Helpers for the new PgSettlementIngestion job
@@ -317,6 +373,27 @@ extractPaymentServiceConfig = \case
   _ -> Nothing
 
 -- ---------------------------------------------------------------------------
+-- S3 Handle
+-- ---------------------------------------------------------------------------
+
+mkSettlementS3Handle ::
+  (MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
+  SettlementS3Handle m
+mkSettlementS3Handle =
+  SettlementS3Handle
+    { uploadCsv = \logicalName csvBytes -> do
+        let s3Path = "settlement/" <> T.unpack logicalName
+        S3.putRaw s3Path (LBS.toStrict csvBytes) "text/csv"
+        pure $ T.pack s3Path,
+      downloadCsv = \s3Key -> do
+        LBS.fromStrict <$> S3.getRaw (T.unpack s3Key),
+      archiveFile = \srcKey dstKey -> do
+        content <- S3.getRaw (T.unpack srcKey)
+        S3.putRaw (T.unpack dstKey) content "text/csv"
+        S3.delete (T.unpack srcKey)
+    }
+
+-- ---------------------------------------------------------------------------
 -- Scheduling helpers
 -- ---------------------------------------------------------------------------
 
@@ -362,7 +439,7 @@ scheduleNextPgIngestionJob mId mOpCityId jd = do
       tomorrowRunTime = addUTCTime (negate ist) $ UTCTime tomorrowIst (secondsToDiffTime 7200)
       scheduleAfter = diffUTCTime tomorrowRunTime now
       nextStartTime = addUTCTime (negate ist) $ UTCTime todayIst 0
-      nextEndTime = addUTCTime (negate ist) $ UTCTime todayIst (secondsToDiffTime 86399)
+      nextEndTime = addUTCTime (negate ist) $ UTCTime (addDays 1 todayIst) 0
       nextJobData = jd {startTime = nextStartTime, endTime = nextEndTime, scheduleNextJob = True}
       minScheduleTime = tomorrowRunTime
       maxScheduleTime = addUTCTime 3600 tomorrowRunTime
@@ -373,3 +450,12 @@ scheduleNextPgIngestionJob mId mOpCityId jd = do
       <> " endTime="
       <> show nextEndTime
   JC.createJobInWithCheck @_ @'PgSettlementIngestion (Just mId) (Just mOpCityId) scheduleAfter minScheduleTime maxScheduleTime "PgSettlementIngestion" (Just 1) nextJobData
+
+  forM_ (zip [1 :: Int ..] (fromMaybe [] jd.lookbackDays)) $ \(idx, d) -> do
+    let lookbackDay = addDays (negate $ fromIntegral d) todayIst
+        lbStart = addUTCTime (negate ist) $ UTCTime lookbackDay 0
+        lbEnd = addUTCTime (negate ist) $ UTCTime (addDays 1 lookbackDay) 0
+        lbJobData = jd {startTime = lbStart, endTime = lbEnd, scheduleNextJob = False, lookbackDays = Nothing}
+        lbScheduleAfter = scheduleAfter + 60 * fromIntegral idx
+    logInfo $ "Scheduling lookback T-" <> show d <> " job: " <> show lbStart <> " to " <> show lbEnd
+    JC.createJobIn @_ @'PgSettlementIngestion (Just mId) (Just mOpCityId) lbScheduleAfter lbJobData

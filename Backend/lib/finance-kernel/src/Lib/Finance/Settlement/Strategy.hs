@@ -5,33 +5,43 @@ module Lib.Finance.Settlement.Strategy
   )
 where
 
+import qualified Data.ByteString.Lazy as LBS
 import qualified EulerHS.Language as L
 import Kernel.External.Encryption (EncFlow)
-import Kernel.External.Settlement.Interface (parseAndEnrichPaymentSettlementCsv)
-import Kernel.External.Settlement.Interface.Types (ParsePaymentSettlementResult, ParseResult (..))
-import Kernel.External.Settlement.Types (JuspayOrderStatusConfig, SettlementServiceConfig (..), SettlementSourceConfig (..))
+import Kernel.External.Settlement.Interface.Types (ParsePaymentSettlementResult)
+import Kernel.External.Settlement.Types (JuspayOrderStatusConfig, SettlementServiceConfig (..), SettlementSourceConfig (..), SplitSettlementCustomerType)
 import Kernel.Prelude
 import Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common (logInfo)
-import Kernel.Utils.Logging (logDebug)
 import Kernel.Utils.Servant.Client (HasRequestId)
 import qualified Lib.Finance.Domain.Types.PgSettlementBatch as PSB
-import Lib.Finance.Domain.Types.SettlementFileInfo (SettlementFileStatus (..))
-import Lib.Finance.Settlement.Fetch (SftpFetchMeta (..), fetchSettlementCsv)
+import Lib.Finance.Domain.Types.SettlementFileInfo (SettlementFileInfo (..), SettlementFileStatus (..))
+import Lib.Finance.Settlement.Fetch (FetchError (..), SftpFetchMeta (..), fetchSettlementCsv)
 import Lib.Finance.Settlement.Helpers (dayLevelDedupKey)
+import Lib.Finance.Settlement.S3Handle (SettlementS3Handle)
 import Lib.Finance.Settlement.Sources.BillDeskApi (fetchBillDeskSettlementData)
 import Lib.Finance.Settlement.Store (IngestionResult (..))
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.PgSettlementBatch as QPgSB
 import qualified Lib.Finance.Storage.Queries.SettlementFileInfo as QSFI
 
-data FetchResult m = FetchResult
-  { parseResult :: ParsePaymentSettlementResult,
-    bankCode :: Maybe Text,
-    dedupKey :: Maybe Text,
-    finalize :: IngestionResult -> m ()
-  }
+data FetchResult m
+  = CsvFetchResult
+      { s3Key :: Maybe Text,
+        trackerId :: Id SettlementFileInfo,
+        csvBytes :: LBS.ByteString,
+        bankCode :: Maybe Text,
+        splitCustomerType :: Maybe SplitSettlementCustomerType,
+        finalize :: IngestionResult -> m ()
+      }
+  | ParsedFetchResult
+      { parseResult :: ParsePaymentSettlementResult,
+        bankCode_ :: Maybe Text,
+        dedupKey :: Maybe Text,
+        finalize_ :: IngestionResult -> m ()
+      }
+  | NothingToProcess Text
 
 resolveAndFetch ::
   ( BeamFlow.BeamFlow m r,
@@ -42,6 +52,7 @@ resolveAndFetch ::
     HasRequestId r,
     MonadReader r m
   ) =>
+  Maybe (SettlementS3Handle m) ->
   SettlementServiceConfig ->
   Maybe JuspayOrderStatusConfig ->
   Text ->
@@ -49,7 +60,7 @@ resolveAndFetch ::
   UTCTime ->
   UTCTime ->
   m (Either Text (FetchResult m))
-resolveAndFetch cfg mbJuspayCfg merchantId mocId startTime endTime =
+resolveAndFetch mbS3Handle cfg mbJuspayCfg merchantId mocId startTime endTime =
   case cfg.sourceConfig of
     BillDeskApiSourceConfig apiCfg ->
       fetchViaApi
@@ -59,7 +70,7 @@ resolveAndFetch cfg mbJuspayCfg merchantId mocId startTime endTime =
         (fetchBillDeskSettlementData apiCfg merchantId mocId startTime endTime)
         (\batchIds result -> when (null result.storeErrors) $ markBatchesCompleted batchIds)
     _csvSource ->
-      fetchViaCsv cfg mbJuspayCfg merchantId mocId startTime endTime
+      fetchViaCsv mbS3Handle cfg mbJuspayCfg merchantId mocId startTime endTime
 
 fetchViaApi ::
   (BeamFlow.BeamFlow m r, MonadIO m) =>
@@ -78,11 +89,11 @@ fetchViaApi prefix bankCode dedupTime fetchAction mkFinalize = do
     Right (parseResult, metadata) ->
       pure $
         Right
-          FetchResult
+          ParsedFetchResult
             { parseResult = parseResult,
-              bankCode = bankCode,
+              bankCode_ = bankCode,
               dedupKey = Just key,
-              finalize = mkFinalize metadata
+              finalize_ = mkFinalize metadata
             }
 
 fetchViaCsv ::
@@ -94,6 +105,7 @@ fetchViaCsv ::
     HasRequestId r,
     MonadReader r m
   ) =>
+  Maybe (SettlementS3Handle m) ->
   SettlementServiceConfig ->
   Maybe JuspayOrderStatusConfig ->
   Text ->
@@ -101,56 +113,58 @@ fetchViaCsv ::
   UTCTime ->
   UTCTime ->
   m (Either Text (FetchResult m))
-fetchViaCsv cfg mbJuspayCfg merchantId mocId startTime endTime = do
-  csvResult <- fetchSettlementCsv cfg merchantId mocId (Just startTime) (Just endTime)
+fetchViaCsv mbS3Handle cfg _mbJuspayCfg merchantId mocId startTime endTime = do
+  csvResult <- fetchSettlementCsv mbS3Handle cfg merchantId mocId (Just startTime) (Just endTime)
   case csvResult of
-    Left err -> pure $ Left err
+    Left (FetchNothingAvailable reason) -> pure $ Right $ NothingToProcess reason
+    Left (FetchFailed err) -> pure $ Left err
     Right (csvBytes, mbSftpMeta, mbSplitCustomerTy) -> do
-      logDebug $ "CSV strategy: csvBytes=" <> show csvBytes
-      logDebug $ "CSV strategy: mbSftpMeta=" <> show mbSftpMeta
-      logDebug $ "CSV strategy: mbSplitCustomerTy=" <> show mbSplitCustomerTy
-      let sftpDeliveredZeroRows = case mbSftpMeta of
-            Just meta -> not meta.atomicPull && meta.dataRowsDelivered == 0
-            Nothing -> False
-      parseResult <-
-        if sftpDeliveredZeroRows
-          then do
-            logInfo "SFTP delivered 0 data rows past cursor; skipping parse and treating file as complete"
-            pure $ ParseResult {reports = [], totalRows = 0, failedRows = 0, errors = []}
-          else parseAndEnrichPaymentSettlementCsv cfg mbJuspayCfg mbSplitCustomerTy csvBytes
-      pure $
-        Right
-          FetchResult
-            { parseResult = parseResult,
-              bankCode = cfg.bankCode,
-              dedupKey = Nothing,
-              finalize = \result -> finalizeCsvTracking mbSftpMeta (result.totalParsed == 0)
-            }
+      let mbTrackerId = case mbSftpMeta of
+            Just meta -> Just meta.trackedFileId
+            Nothing -> Nothing
+      case mbTrackerId of
+        Nothing -> do
+          pure $ Right $ NothingToProcess "No tracker available — source already completed or failed"
+        Just tid -> do
+          mbTrackerRow <- QSFI.findById tid
+          pure $
+            Right
+              CsvFetchResult
+                { s3Key = mbTrackerRow >>= (.s3Key),
+                  trackerId = tid,
+                  csvBytes = csvBytes,
+                  bankCode = cfg.bankCode,
+                  splitCustomerType = mbSplitCustomerTy,
+                  finalize = \result -> finalizeCsvTracking True mbSftpMeta (result.totalParsed == 0)
+                }
 
 markBatchesCompleted ::
   (BeamFlow.BeamFlow m r) =>
   [Id PSB.PgSettlementBatch] ->
   m ()
-markBatchesCompleted batchIds =
+markBatchesCompleted batchIds = do
   forM_ batchIds $ \bId -> do
     QPgSB.updateIngestionStatus PSB.INGESTED bId
     logInfo $ "Marked batch as INGESTED: " <> bId.getId
 
 finalizeCsvTracking ::
   (BeamFlow.BeamFlow m r) =>
+  Bool ->
   Maybe SftpFetchMeta ->
   Bool ->
   m ()
-finalizeCsvTracking Nothing _ = logInfo "finalizeCsvTracking: no meta → no-op"
-finalizeCsvTracking (Just SftpFetchMeta {..}) hadNoReports
+finalizeCsvTracking _ Nothing _ = logInfo "finalizeCsvTracking: no meta → no-op"
+finalizeCsvTracking suppressTerminalStatus (Just SftpFetchMeta {..}) hadNoReports
   | not atomicPull && not hadNoReports && dataRowsDelivered > 0 = do
     let newIndex = firstDataRowIndex + dataRowsDelivered - 1
     logInfo $
-      "finalizeCsvTracking: updateProgress(PENDING) trackedFileId="
+      "finalizeCsvTracking: updateProgress(IN_PROGRESS) trackedFileId="
         <> show trackedFileId
         <> " newIndex="
         <> show newIndex
-    QSFI.updateProgress PENDING newIndex trackedFileId
+    QSFI.updateProgress IN_PROGRESS newIndex (Just 0) trackedFileId
+  | suppressTerminalStatus = do
+    logInfo $ "finalizeCsvTracking: terminal status suppressed (pipeline owns it), trackedFileId=" <> show trackedFileId
   | otherwise = do
     logInfo $
       "finalizeCsvTracking: updateStatus(COMPLETED) trackedFileId="
