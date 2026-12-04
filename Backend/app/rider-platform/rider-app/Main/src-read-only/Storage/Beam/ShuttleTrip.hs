@@ -44,6 +44,6 @@ instance B.Table ShuttleTripT where
 
 type ShuttleTrip = ShuttleTripT Identity
 
-$(enableKVPG (''ShuttleTripT) [('id)] [[('personId)]])
+$(enableKVPG (''ShuttleTripT) [('id)] [[('personId)], [('tripId)]])
 
 $(mkTableInstances (''ShuttleTripT) "shuttle_trip")
