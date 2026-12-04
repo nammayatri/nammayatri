@@ -61,24 +61,12 @@ tripPairs appliedAt now details =
     "vehicle"
       .=? [ "category" .= details.vehicle.category,
             "usage" .= details.vehicle.usage,
-            "seatingCapacity" .= details.vehicle.seatingCapacity,
-            "fitnessRequired" .= details.vehicle.fitnessRequired,
-            "permitRequired" .= details.vehicle.permitRequired,
-            "speedLimiterRequired" .= details.vehicle.speedLimiterRequired
+            "seatingCapacity" .= details.vehicle.seatingCapacity
           ],
     "driver"
       .=? [ "licenceClass" .= licenceClass,
             "licenceClassKnown" .= (licenceClass `elem` knownLicenceClasses),
-            "licenceClassCovers" .= details.driver.licenceClassCovers,
-            "suspended" .= details.driver.suspended,
-            "recentConviction" .= details.driver.recentConviction,
-            "medicallyFit" .= details.driver.medicallyFit,
-            "knowsRoute" .= details.driver.knowsRoute
-          ],
-    "challans"
-      .=? [ "onRecord" .= details.challans.onRecord,
-            "unpaid" .= details.challans.unpaid,
-            "unpaidAmount" .= details.challans.unpaidAmount
+            "licenceClassCovers" .= details.driver.licenceClassCovers
           ]
   ]
   where
