@@ -48,6 +48,7 @@ import qualified Lib.Permit.Storage.Queries.PermitApplicationDocumentExtra as QD
 import qualified Lib.Permit.Storage.Queries.PermitApplicationExtra as QApplicationExtra
 import Lib.Permit.Store
 import Lib.Permit.Types
+import qualified Lib.Permit.Verification as Verification
 
 maxDrafts, maxDocumentBytes :: Int
 maxDrafts = 10
@@ -287,12 +288,13 @@ getMine session applicationId = do
       }
 
 uploadDocument ::
-  (BeamFlow m r, MonadMask m, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
+  (BeamFlow m r, EncFlow m r, MonadMask m, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
+  PermitHost m ->
   PermitSession ->
   Id PermitApplication ->
   PermitDocumentUploadReq ->
   m APISuccess
-uploadDocument session applicationId req = do
+uploadDocument host session applicationId req = do
   limitHits ("upload:" <> session.applicantId.getId) 60 600
   -- Four base64 characters carry three bytes, so oversize input is refused before decoding.
   when (T.length req.imageBase64 > (maxDocumentBytes `div` 3 + 1) * 4) $
@@ -322,15 +324,7 @@ uploadDocument session applicationId req = do
     now <- getCurrentTime
     case existing of
       Just document -> do
-        QDocument.updateByPrimaryKey
-          document
-            { s3Path = path,
-              contentType = detectedType,
-              sizeBytes = BS.length bytes,
-              fileHash = fileHash,
-              validUntil = req.validUntil,
-              lifetime = req.lifetime
-            }
+        QDocument.updateFile path detectedType (BS.length bytes) fileHash req.validUntil req.lifetime document.id
         S3.delete (T.unpack document.s3Path)
       Nothing -> do
         documentId <- generateGUID
@@ -345,10 +339,20 @@ uploadDocument session applicationId req = do
               fileHash,
               validUntil = req.validUntil,
               lifetime = req.lifetime,
+              verificationStatus = Nothing,
+              verificationRequestId = Nothing,
+              verificationKey = Nothing,
+              verificationAttempts = Nothing,
+              verificationResult = Nothing,
+              verifiedAt = Nothing,
               createdAt = now,
               updatedAt = now
             }
     recordEvent applicationId APPLICANT session.applicantId.getId Nothing "DOCUMENT_UPLOADED" (Just (show req.documentType))
+    when (req.documentType `elem` [RC, DRIVING_LICENCE]) $ do
+      (_, details) <- loadDetails application
+      saved <- find (\d -> d.documentType == req.documentType) <$> findDocuments applicationId
+      whenJust saved $ Verification.startCheck host application details
   pure Success
 
 -- | Everything that stops submission: SOP rules and an existing booking of the same
@@ -400,6 +404,7 @@ requestUndertakingOtps host session applicationId = do
     else do
       limitHits ("undertakingOtp:" <> applicationId.getId) 3 600
       limitHits ("ownerOtp:" <> sha256Hex details.vehicle.ownerMobileNumber) 10 3600
+      Verification.ensureChecks host application details
       applicant <- QApplicant.findById session.applicantId >>= fromMaybeM (InternalError "Permit applicant missing")
       applicantMobile <- decrypt applicant.mobileNumber
       issueOtp host (applicantSlot applicationId) otpContext applicant.mobileCountryCode applicantMobile

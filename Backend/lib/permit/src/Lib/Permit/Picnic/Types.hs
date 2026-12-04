@@ -58,6 +58,7 @@ data PicnicDriver = PicnicDriver
     lastName :: Maybe Text,
     mobileNumber :: Text,
     licenceNo :: Text,
+    dateOfBirth :: Maybe Day,
     licenceClass :: Text,
     licenceClassCovers :: Bool
   }
