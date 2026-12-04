@@ -35,8 +35,8 @@ findAllByApplicationId applicationId = do findAllWithKV [Se.Is Beam.applicationI
 updateFile ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.Prelude.Text ->
-  (Kernel.Prelude.Text -> (Kernel.Prelude.Int -> (Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Data.Time.Day -> (Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicationDocument.PermitApplicationDocument -> m ()))))))
-updateFile s3Path contentType sizeBytes fileHash validUntil lifetime id = do
+  (Kernel.Prelude.Text -> (Kernel.Prelude.Int -> (Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Data.Time.Day -> (Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicationDocument.PermitApplicationDocument -> m ())))))))
+updateFile s3Path contentType sizeBytes fileHash validUntil lifetime uploadedAt id = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.s3Path s3Path,
@@ -45,6 +45,7 @@ updateFile s3Path contentType sizeBytes fileHash validUntil lifetime id = do
       Se.Set Beam.fileHash fileHash,
       Se.Set Beam.validUntil validUntil,
       Se.Set Beam.lifetime lifetime,
+      Se.Set Beam.uploadedAt uploadedAt,
       Se.Set Beam.updatedAt _now
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -52,8 +53,8 @@ updateFile s3Path contentType sizeBytes fileHash validUntil lifetime id = do
 updateVerification ::
   (Lib.Permit.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.Prelude.Maybe Lib.Permit.Domain.Types.PermitApplicationDocument.PermitVerificationStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Data.Aeson.Value -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicationDocument.PermitApplicationDocument -> m ()))))))
-updateVerification verificationStatus verificationRequestId verificationKey verificationAttempts verificationResult verifiedAt id = do
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Data.Aeson.Value -> (Kernel.Prelude.Maybe Data.Aeson.Value -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Lib.Permit.Domain.Types.PermitApplicationDocument.PermitApplicationDocument -> m ())))))))
+updateVerification verificationStatus verificationRequestId verificationKey verificationAttempts verificationResult verificationFacts verifiedAt id = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.verificationStatus verificationStatus,
@@ -61,6 +62,7 @@ updateVerification verificationStatus verificationRequestId verificationKey veri
       Se.Set Beam.verificationKey verificationKey,
       Se.Set Beam.verificationAttempts verificationAttempts,
       Se.Set Beam.verificationResult verificationResult,
+      Se.Set Beam.verificationFacts verificationFacts,
       Se.Set Beam.verifiedAt verifiedAt,
       Se.Set Beam.updatedAt _now
     ]
@@ -84,8 +86,10 @@ updateByPrimaryKey (Lib.Permit.Domain.Types.PermitApplicationDocument.PermitAppl
       Se.Set Beam.s3Path s3Path,
       Se.Set Beam.sizeBytes sizeBytes,
       Se.Set Beam.updatedAt _now,
+      Se.Set Beam.uploadedAt uploadedAt,
       Se.Set Beam.validUntil validUntil,
       Se.Set Beam.verificationAttempts verificationAttempts,
+      Se.Set Beam.verificationFacts verificationFacts,
       Se.Set Beam.verificationKey verificationKey,
       Se.Set Beam.verificationRequestId verificationRequestId,
       Se.Set Beam.verificationResult verificationResult,
