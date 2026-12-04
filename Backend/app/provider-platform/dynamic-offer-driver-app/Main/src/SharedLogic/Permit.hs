@@ -9,9 +9,10 @@ where
 import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
 import qualified Data.Text as T
-import Data.Time (Day, UTCTime (..), defaultTimeLocale, parseTimeM)
+import Data.Time (Day, UTCTime (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import Domain.Utils (convertTextToUTC)
 import Environment (Flow)
 import qualified Environment as Fields
 import qualified Kernel.External.Verification as KV
@@ -80,13 +81,12 @@ onIdfyResult rsp = PermitCheck.recordResult rsp.group_id rsp.request_id facts
       Just (Idfy.DLResult (Idfy.SourceOutput o)) -> byLookup o.status (PermitCheck.DlFound (dlFacts o))
       _ -> PermitCheck.SourceDown
     byLookup lookupStatus found = case lookupStatus of
+      Just "id_found" -> found
       Just "id_not_found" -> PermitCheck.NotFound
-      Just "source_down" -> PermitCheck.SourceDown
-      _ -> found
+      _ -> PermitCheck.SourceDown
     rcFacts o =
       PermitCheck.RcFacts
         { ownerNameHash = PermitCheck.nameHash <$> o.owner_name,
-          blacklisted = maybe False isBlacklisted o.blacklist_status,
           vehicleClass = o.vehicle_class,
           vehicleCategory = o.vehicle_category,
           seatingCapacity = o.seating_capacity >>= asInt,
@@ -102,21 +102,15 @@ onIdfyResult rsp = PermitCheck.recordResult rsp.group_id rsp.request_id facts
           nonTransportUntil = day o.nt_validity_to,
           transportUntil = day o.t_validity_to,
           classes = maybe [] (map (.cov)) o.cov_details,
-          hillUntil = day o.hill_valid_till
+          hillUntil = day o.hill_valid_till,
+          licenceStatus = o.dl_status
         }
 
 day :: Maybe Text -> Maybe Day
-day = (>>= parseTimeM True defaultTimeLocale "%Y-%-m-%-d" . T.unpack . T.strip)
+day = fmap utctDay . convertTextToUTC . fmap T.strip
 
 asInt :: A.Value -> Maybe Int
 asInt = \case
   A.Number n -> Just (round n)
   A.String text -> readMaybe (T.unpack (T.strip text))
   _ -> Nothing
-
--- | Vahan's blacklist field has no fixed shape; only a clear "blacklisted" counts.
-isBlacklisted :: A.Value -> Bool
-isBlacklisted = \case
-  A.Bool flag -> flag
-  A.String text -> let upper = T.toUpper text in "BLACKLISTED" `T.isInfixOf` upper && not ("NOT" `T.isInfixOf` upper)
-  _ -> False

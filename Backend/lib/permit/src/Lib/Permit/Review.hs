@@ -119,7 +119,9 @@ getForReview :: (BeamFlow m r, EncFlow m r, MonadMask m) => PermitHost m -> Scop
 getForReview host scope official applicationId = do
   application <- findReviewable scope applicationId >>= openForReview scope official
   (_, details) <- loadDetails application
-  findDocuments applicationId >>= mapM_ (Verification.retryUnavailable host details)
+  when (application.status `elem` [SUBMITTED, AWAITING_DC]) $ do
+    Verification.refreshPending host applicationId
+    Verification.retryUnavailable host applicationId
   documents <- findDocuments applicationId
   events <- findEvents applicationId
   now <- getCurrentTime
