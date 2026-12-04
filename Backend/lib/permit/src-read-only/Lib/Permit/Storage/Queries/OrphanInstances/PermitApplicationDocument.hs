@@ -27,7 +27,13 @@ instance FromTType' Beam.PermitApplicationDocument Lib.Permit.Domain.Types.Permi
             s3Path = s3Path,
             sizeBytes = sizeBytes,
             updatedAt = updatedAt,
-            validUntil = validUntil
+            validUntil = validUntil,
+            verificationAttempts = verificationAttempts,
+            verificationKey = verificationKey,
+            verificationRequestId = verificationRequestId,
+            verificationResult = verificationResult,
+            verificationStatus = verificationStatus,
+            verifiedAt = verifiedAt
           }
 
 instance ToTType' Beam.PermitApplicationDocument Lib.Permit.Domain.Types.PermitApplicationDocument.PermitApplicationDocument where
@@ -43,5 +49,11 @@ instance ToTType' Beam.PermitApplicationDocument Lib.Permit.Domain.Types.PermitA
         Beam.s3Path = s3Path,
         Beam.sizeBytes = sizeBytes,
         Beam.updatedAt = updatedAt,
-        Beam.validUntil = validUntil
+        Beam.validUntil = validUntil,
+        Beam.verificationAttempts = verificationAttempts,
+        Beam.verificationKey = verificationKey,
+        Beam.verificationRequestId = verificationRequestId,
+        Beam.verificationResult = verificationResult,
+        Beam.verificationStatus = verificationStatus,
+        Beam.verifiedAt = verifiedAt
       }

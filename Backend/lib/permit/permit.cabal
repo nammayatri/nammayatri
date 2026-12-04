@@ -44,6 +44,8 @@ library
       Lib.Permit.Storage.Queries.PermitApplicationExtra
       Lib.Permit.Store
       Lib.Permit.Types
+      Lib.Permit.Verification
+      Lib.Permit.Verification.Types
       Tools.Beam.UtilsTH
       API.Types.ProviderPlatform.Permit
       API.Types.ProviderPlatform.Permit.Endpoints.Permit

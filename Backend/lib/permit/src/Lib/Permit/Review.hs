@@ -38,12 +38,14 @@ import Lib.Permit.Domain.Types.PermitApplicationDocument
 import Lib.Permit.Domain.Types.PermitApplicationEvent
 import qualified Lib.Permit.Domain.Types.PermitConfig as Fields
 import qualified Lib.Permit.History as History
+import Lib.Permit.Otp (PermitHost)
 import qualified Lib.Permit.Picnic.Rules as Picnic
 import Lib.Permit.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Permit.Storage.Queries.PermitApplication as QApplication
 import qualified Lib.Permit.Storage.Queries.PermitApplicationExtra as QApplicationExtra
 import Lib.Permit.Store
 import Lib.Permit.Types
+import qualified Lib.Permit.Verification as Verification
 
 data Official = Official
   { officialId :: Text,
@@ -113,10 +115,11 @@ openForReview scope official application
           recordEvent current.id OFFICIAL official.officialId (Just official.officialName) History.reviewOpenedAction Nothing
         pure current
 
-getForReview :: (BeamFlow m r, EncFlow m r, MonadMask m) => Scope -> Official -> Id PermitApplication -> m PermitApplicationDetailsRes
-getForReview scope official applicationId = do
+getForReview :: (BeamFlow m r, EncFlow m r, MonadMask m) => PermitHost m -> Scope -> Official -> Id PermitApplication -> m PermitApplicationDetailsRes
+getForReview host scope official applicationId = do
   application <- findReviewable scope applicationId >>= openForReview scope official
   (_, details) <- loadDetails application
+  findDocuments applicationId >>= mapM_ (Verification.retryUnavailable host details)
   documents <- findDocuments applicationId
   events <- findEvents applicationId
   now <- getCurrentTime

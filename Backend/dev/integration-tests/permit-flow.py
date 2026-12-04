@@ -118,6 +118,7 @@ def picnic(travel_date, registration, licence, drive_minutes=40):
                 "lastName": "Driver",
                 "mobileNumber": mobile(),
                 "licenceNo": licence,
+                "dateOfBirth": "1990-06-15",
                 "licenceClass": "LMV",
                 "licenceClassCovers": True,
             },
