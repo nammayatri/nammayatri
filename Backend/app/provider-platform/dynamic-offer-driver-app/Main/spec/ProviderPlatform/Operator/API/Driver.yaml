@@ -272,6 +272,7 @@ types:
     - rating: Maybe Double
     - cancellationRate: Maybe Double
     - acceptanceRate: Maybe Double
+    - fulfilmentRate: Maybe Double
     - totalActiveDrivers: Maybe Int
     - totalAssociatedDriver: Maybe Int
     - totalEnabledDriver: Maybe Int
