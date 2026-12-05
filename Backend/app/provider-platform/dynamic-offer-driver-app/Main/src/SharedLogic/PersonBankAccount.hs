@@ -84,9 +84,10 @@ resolvePaymentModeFromTags mbTags = do
 getPersonRegisterBankAccountLink ::
   PersonRegisterBankAccountLinkHandle ->
   Maybe DIB.InitiatedBy ->
+  Maybe Text ->
   Domain.Types.Person.Person ->
   Environment.Flow API.Types.UI.DriverOnboardingV2.BankAccountLinkResp
-getPersonRegisterBankAccountLink h mbInitiatedBy person = withDynamicLogLevel "payment-mode" $ do
+getPersonRegisterBankAccountLink h mbInitiatedBy mbReturnUrlHost person = withDynamicLogLevel "payment-mode" $ do
   mPersonBankAccount <- runInReplica $ QDBA.findByPrimaryKey person.id
   taggedMode <- resolvePaymentModeFromTags person.driverTag
   paymentMode <- case mPersonBankAccount of
@@ -112,7 +113,8 @@ getPersonRegisterBankAccountLink h mbInitiatedBy person = withDynamicLogLevel "p
         TPayment.retryAccountLink person.merchantOperatingCityId (Just paymentMode) $
           Payment.RetryAccountLinkReq
             { accountId = bankAccount.accountId,
-              returnUrlKey = show <$> mbInitiatedBy
+              returnUrlKey = show <$> mbInitiatedBy,
+              returnUrlHost = mbReturnUrlHost
             }
       accountUrl <- Kernel.Prelude.parseBaseUrl resp.accountUrl
       QDBA.updateAccountLink (Just accountUrl) (Just resp.accountUrlExpiry) person.id
@@ -180,7 +182,8 @@ getPersonRegisterBankAccountLink h mbInitiatedBy person = withDynamicLogLevel "p
                 mobileNumber = mobileE164,
                 businessType = Just businessType,
                 companyDetails = mbCompanyDetails,
-                returnUrlKey = show <$> mbInitiatedBy
+                returnUrlKey = show <$> mbInitiatedBy,
+                returnUrlHost = mbReturnUrlHost
               }
       resp <- TPayment.createConnectAccount person.merchantOperatingCityId (Just paymentMode) createAccountReq
       accountUrl <- Kernel.Prelude.parseBaseUrl resp.accountUrl
