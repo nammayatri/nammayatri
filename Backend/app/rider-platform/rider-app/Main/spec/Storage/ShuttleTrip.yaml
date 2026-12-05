@@ -35,6 +35,8 @@ ShuttleTrip:
     timeSlot: Maybe Text # HH:MM slot they ride, at the office
     routeId: Maybe Text # e.g. CORP-NY-1
     tripId: Maybe Text # e.g. CORP-NY-1-0830 (base), CORP-NY-1-0835-D20261204-DR (that date's DR)
+    chosenPlan: Maybe Text # FR or DR: the plan the session was confirmed on (the session's history, per rider)
+    bppRideId: Maybe Text # the driver platform's ride of the run carrying them, once a driver took it (its driver and vehicle)
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     createdAt: UTCTime

@@ -15,7 +15,9 @@ import qualified Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data ShuttleTrip = ShuttleTrip
-  { createdAt :: Data.Time.UTCTime,
+  { bppRideId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    chosenPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    createdAt :: Data.Time.UTCTime,
     id :: Kernel.Types.Id.Id Domain.Types.ShuttleTrip.ShuttleTrip,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,

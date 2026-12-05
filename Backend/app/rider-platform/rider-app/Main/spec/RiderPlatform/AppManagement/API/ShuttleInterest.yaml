@@ -123,6 +123,8 @@ types:
     stopTime: "Maybe !Text" # HH:MM pickup (morning) or drop (evening)
     officeName: "Maybe !Text"
     officeTime: "Maybe !Text" # HH:MM reaching the office (morning) or leaving it (evening)
+    plan: "Maybe !Text" # FR or DR: the plan the session was confirmed on
+    driverAssigned: Bool # a driver took the run of their trip
     sourceStopCode: "Maybe !Text"
     destinationStopCode: "Maybe !Text"
     pickupAddress: "!Text"
@@ -263,19 +265,31 @@ types:
     baseReadAt: Maybe UTCTime # when the base was read from GIMS
     baseNotInGims: "[!Text]" # planned base routes GIMS did not serve when the base was read (left out of it)
 
-  # The history of a date and session (shuttle_session_event).
-  ShuttleHistoryEvent:
-    id: "!Text"
+  # One rider's trip of a date and session, as shuttle_trip keeps it: the session's history, rider by rider.
+  ShuttleHistoryRider:
+    personId: "!Text"
+    name: "Maybe !Text"
+    status: "!Text" # SCHEDULED, CANCELLED or CONFIRMED
+    plan: "Maybe !Text" # FR or DR: the plan the session was confirmed on
+    tripId: "Maybe !Text"
+    stopName: "Maybe !Text"
+    stopTime: "Maybe !Text" # HH:MM at their stop
+    officeTime: "Maybe !Text" # HH:MM at the office
+    driverAssigned: Bool # a driver took the run of their trip
+
+  # A date and session's history: the plan it was confirmed on and every rider's trip.
+  ShuttleHistorySession:
     serviceDate: Day
     session: ShuttleSession
-    event: "!Text" # BASE_IN_GIMS, WINDOW_OPENED, FINALISED, CONFIRMED, RESET (older ones: SELECTED, GTFS_DOWNLOADED, UPLOADED_TO_GIMS)
-    plan: "Maybe !Text"
-    summary: "!Text"
-    details: "Maybe !Text" # JSON
-    createdAt: UTCTime
+    plan: "Maybe !Text" # FR or DR once confirmed
+    confirmed: Int
+    cancelled: Int
+    scheduled: Int
+    withDriver: Int # confirmed riders whose run has a driver
+    riders: "[ShuttleHistoryRider]"
 
   ShuttleHistoryResp:
-    events: "[ShuttleHistoryEvent]"
+    sessions: "[ShuttleHistorySession]" # newest first; only dates and sessions with a trip
 
 apis:
   - GET:

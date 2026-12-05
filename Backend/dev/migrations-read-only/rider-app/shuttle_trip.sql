@@ -28,3 +28,9 @@ ALTER TABLE atlas_app.shuttle_trip ADD COLUMN office_stop_code text ;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN office_name text ;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN office_lon double precision ;
 ALTER TABLE atlas_app.shuttle_trip ADD COLUMN office_lat double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN chosen_plan text ;
+ALTER TABLE atlas_app.shuttle_trip ADD COLUMN bpp_ride_id text ;

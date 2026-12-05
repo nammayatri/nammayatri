@@ -1538,7 +1538,6 @@ library
       Domain.Types.SharedCabSlotCapacity
       Domain.Types.ShuttleInterest
       Domain.Types.ShuttlePublishedTrip
-      Domain.Types.ShuttleSessionEvent
       Domain.Types.ShuttleTrip
       Domain.Types.SpecialOccasion
       Domain.Types.SpecialZoneQuote
@@ -1723,7 +1722,6 @@ library
       Storage.Beam.SharedCabSlotCapacity
       Storage.Beam.ShuttleInterest
       Storage.Beam.ShuttlePublishedTrip
-      Storage.Beam.ShuttleSessionEvent
       Storage.Beam.ShuttleTrip
       Storage.Beam.SpecialOccasion
       Storage.Beam.SpecialZoneQuote
@@ -1995,7 +1993,6 @@ library
       Storage.Queries.SharedCabSlotCapacity
       Storage.Queries.ShuttleInterest
       Storage.Queries.ShuttlePublishedTrip
-      Storage.Queries.ShuttleSessionEvent
       Storage.Queries.ShuttleTrip
       Storage.Queries.SpecialOccasion
       Storage.Queries.SpecialZoneQuote

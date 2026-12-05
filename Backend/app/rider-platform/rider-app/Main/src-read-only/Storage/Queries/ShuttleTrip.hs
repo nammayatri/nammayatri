@@ -63,7 +63,9 @@ updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Type
 updateByPrimaryKey (Domain.Types.ShuttleTrip.ShuttleTrip {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
+    [ Se.Set Beam.bppRideId bppRideId,
+      Se.Set Beam.chosenPlan chosenPlan,
+      Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId merchantOperatingCityId),
       Se.Set Beam.officeLat officeLat,
       Se.Set Beam.officeLon officeLon,
@@ -91,7 +93,9 @@ instance FromTType' Beam.ShuttleTrip Domain.Types.ShuttleTrip.ShuttleTrip where
     pure $
       Just
         Domain.Types.ShuttleTrip.ShuttleTrip
-          { createdAt = createdAt,
+          { bppRideId = bppRideId,
+            chosenPlan = chosenPlan,
+            createdAt = createdAt,
             id = Kernel.Types.Id.Id id,
             merchantId = Kernel.Types.Id.Id merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id merchantOperatingCityId,
@@ -118,7 +122,9 @@ instance FromTType' Beam.ShuttleTrip Domain.Types.ShuttleTrip.ShuttleTrip where
 instance ToTType' Beam.ShuttleTrip Domain.Types.ShuttleTrip.ShuttleTrip where
   toTType' (Domain.Types.ShuttleTrip.ShuttleTrip {..}) = do
     Beam.ShuttleTripT
-      { Beam.createdAt = createdAt,
+      { Beam.bppRideId = bppRideId,
+        Beam.chosenPlan = chosenPlan,
+        Beam.createdAt = createdAt,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.merchantId = Kernel.Types.Id.getId merchantId,
         Beam.merchantOperatingCityId = Kernel.Types.Id.getId merchantOperatingCityId,

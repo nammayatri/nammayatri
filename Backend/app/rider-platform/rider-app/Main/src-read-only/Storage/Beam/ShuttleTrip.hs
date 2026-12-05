@@ -13,7 +13,9 @@ import qualified Kernel.Prelude
 import Tools.Beam.UtilsTH
 
 data ShuttleTripT f = ShuttleTripT
-  { createdAt :: (B.C f Data.Time.UTCTime),
+  { bppRideId :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    chosenPlan :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    createdAt :: (B.C f Data.Time.UTCTime),
     id :: (B.C f Kernel.Prelude.Text),
     merchantId :: (B.C f Kernel.Prelude.Text),
     merchantOperatingCityId :: (B.C f Kernel.Prelude.Text),

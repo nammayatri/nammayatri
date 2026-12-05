@@ -78,20 +78,34 @@ data ShuttleAnalysisRider = ShuttleAnalysisRider
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleHistoryEvent = ShuttleHistoryEvent
-  { createdAt :: Data.Time.UTCTime,
-    details :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    event :: Kernel.Prelude.Text,
-    id :: Kernel.Prelude.Text,
+data ShuttleHistoryResp = ShuttleHistoryResp {sessions :: [ShuttleHistorySession]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleHistoryRider = ShuttleHistoryRider
+  { driverAssigned :: Kernel.Prelude.Bool,
+    name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    officeTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    personId :: Kernel.Prelude.Text,
     plan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    serviceDate :: Data.Time.Day,
-    session :: Domain.Types.ShuttleTrip.ShuttleSession,
-    summary :: Kernel.Prelude.Text
+    status :: Kernel.Prelude.Text,
+    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleHistoryResp = ShuttleHistoryResp {events :: [ShuttleHistoryEvent]}
+data ShuttleHistorySession = ShuttleHistorySession
+  { cancelled :: Kernel.Prelude.Int,
+    confirmed :: Kernel.Prelude.Int,
+    plan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    riders :: [ShuttleHistoryRider],
+    scheduled :: Kernel.Prelude.Int,
+    serviceDate :: Data.Time.Day,
+    session :: Domain.Types.ShuttleTrip.ShuttleSession,
+    withDriver :: Kernel.Prelude.Int
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -261,6 +275,7 @@ data ShuttleSubscriptionItem = ShuttleSubscriptionItem
     companyName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
     destinationStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    driverAssigned :: Kernel.Prelude.Bool,
     dropTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
     employeeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     endDate :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -271,6 +286,7 @@ data ShuttleSubscriptionItem = ShuttleSubscriptionItem
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     pickupAddress :: Kernel.Prelude.Text,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    plan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     routeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     sourceStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     startDate :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

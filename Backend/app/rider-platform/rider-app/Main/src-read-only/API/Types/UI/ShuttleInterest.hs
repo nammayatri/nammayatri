@@ -167,7 +167,11 @@ data ShuttleTripResp = ShuttleTripResp
     canReschedule :: Kernel.Prelude.Bool,
     canUndoCancel :: Kernel.Prelude.Bool,
     changeWindowClosesAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    driverMobileNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    driverName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     finalised :: Kernel.Prelude.Bool,
+    officeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    plan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     routeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     serviceDate :: Data.Time.Day,
     session :: Domain.Types.ShuttleTrip.ShuttleSession,
@@ -175,7 +179,9 @@ data ShuttleTripResp = ShuttleTripResp
     status :: Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleTripStatus,
     stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleModel :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vehicleNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

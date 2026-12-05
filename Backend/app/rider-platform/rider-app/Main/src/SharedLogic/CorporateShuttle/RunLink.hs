@@ -127,6 +127,11 @@ linkAssignedRun req = withRunLock req.bppBookingId $ do
           pure API.AttachRunPassengersRes {bookingIds = [], bppRideId = req.bppRideId}
         else do
           res <- RideRunFlow.attachPassengers anchor.id API.AttachRunPassengersReq {passengers = toAttach}
+          -- each employee's row keeps the run's ride: their trip card reads its driver and vehicle from it
+          now <- getCurrentTime
+          let attached = map (.personId) toAttach
+          forM_ [r | r <- confirmedRows, r.personId.getId `elem` attached, r.bppRideId /= Just req.bppRideId] $ \r ->
+            QShuttleTrip.updateByPrimaryKey r {DShuttleTrip.bppRideId = Just req.bppRideId, DShuttleTrip.updatedAt = now}
           logInfo $ "corporate run " <> req.bppRideId <> " (trip " <> req.tripId <> ", " <> show req.serviceDate <> "): " <> show (length res.bookingIds) <> " employees attached"
           pure res
 

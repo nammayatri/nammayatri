@@ -32,6 +32,7 @@ import qualified Domain.Types.PassOrganization as DPassOrganization
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
+import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.ShuttleInterest as DShuttleInterest
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
@@ -313,19 +314,27 @@ mkTripResp serviceDate session view =
       status = (.status) <$> trip,
       finalised = view.viewFinalised,
       stopCode = trip >>= (.stopCode),
-      stopName = (.name) . (.legStop) <$> view.viewLeg,
+      stopName = ((.name) . (.legStop) <$> view.viewLeg) <|> (trip >>= (.stopName)),
       routeId = trip >>= (.routeId),
       tripId = trip >>= (.tripId),
-      boardingTime = (.boardingAt) <$> view.viewLeg,
-      arrivalTime = (.arrivalAt) <$> view.viewLeg,
+      boardingTime = fst <$> view.viewTimes,
+      arrivalTime = snd <$> view.viewTimes,
       showRide = view.viewShowRide,
       changeWindowClosesAt = view.viewChangeClosesAt,
       canCancel = view.viewCanCancel,
       canUndoCancel = view.viewCanUndoCancel,
-      canReschedule = view.viewCanReschedule
+      canReschedule = view.viewCanReschedule,
+      officeName = trip >>= (.officeName),
+      plan = trip >>= (.chosenPlan),
+      driverName = (.driverName) <$> ride,
+      driverMobileNumber = ride >>= (.driverMobileNumber),
+      vehicleNumber = (.vehicleNumber) <$> ride,
+      vehicleModel = (.vehicleModel) <$> ride
     }
   where
     trip = view.viewTrip
+    ride :: Maybe DRide.Ride
+    ride = view.viewDriverRide
 
 -- | The company's stops as GIMS serves them: every stop on the company's routes (CORP-<ORG>-...) in the city's corporate
 -- feed. The one nearest the company's office is the office stop; the rest are pickups, nearest the employee's home first.

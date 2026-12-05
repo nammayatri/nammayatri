@@ -54,9 +54,15 @@ types:
     canCancel: Bool
     canUndoCancel: Bool # cancelled, the window still open, and a seat still free on the trip
     canReschedule: Bool # the window is open and another time at the rider's stop has a free seat
+    officeName: "Maybe !Text" # the office end of the trip
+    plan: "Maybe !Text" # FR or DR: the plan the session was confirmed on
+    driverName: "Maybe !Text" # once a driver took the run of the rider's trip
+    driverMobileNumber: "Maybe !Text"
+    vehicleNumber: "Maybe !Text"
+    vehicleModel: "Maybe !Text"
 
-  # The rides to show on the home screen: every fixed trip of the caller from showRideBeforeSec before boarding until it
-  # arrives, soonest first.
+  # The rides to show on the shuttle screen, soonest first: every trip of the caller in the coming week whose cancellation
+  # window is open (to cancel it or take the cancellation back), and every confirmed trip until it arrives.
   ShuttleUpcomingTripsResp:
     trips: "[ShuttleTripResp]"
 
