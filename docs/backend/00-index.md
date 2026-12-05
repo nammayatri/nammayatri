@@ -35,6 +35,7 @@ registry encryption/signatures). File paths inside the docs are relative to
 | `16-status-definitions.md` | All status enums with state transition diagrams | Understanding booking/ride/ticket state machines |
 | `17-testing-framework.md` | Test-stack index → `Backend/dev/test-tool/README.md` | Running / extending the integration test stack |
 | `18-finance-module-guide.md` | Double-entry ledger, account types, driver wallet flow | Working on earnings, payouts, invoices, cancellation/refund accounting |
+| `19-stcl-membership-topup.md` | STCL Membership share top-up, one row per purchase, `POST /buyAdditionalShares`, cap checks, and `stclConfig` tunables | Working on additional share purchases, contiguous share allocation, or the multi-allotment `get`/`update` API contract |
 | `20-onboarding-action-guard.md` | Actor/verb/target guard, admin-vs-fleet matrix, API map | Adding a guarded onboarding action, or debugging a `<Verb> not allowed` error |
 | `21-driver-pool-debugging.md` | Driver pool filter gates, table/column reference, ready-to-run SQL | Debugging why a specific driver never got a `NEW_RIDE_AVAILABLE` notification |
 | `22-incentive-journey.md` | Journey/milestone schemas, APIs, eval/streak/assignment, bulk S3 | Working on Incentive Journey, cohort assign, or ride-end journey rewards |
@@ -48,6 +49,7 @@ registry encryption/signatures). File paths inside the docs are relative to
 - **FRFS feature**: Read `10-frfs-public-transport.md` → `05-beckn-protocol-flow.md`
 - **Multi-cloud bug**: Read `12-multi-cloud.md` → `08-database-patterns.md`
 - **Driver earnings / wallet / ledger**: Read `18-finance-module-guide.md` → `06-ride-flow.md`
+- **STCL membership share top-up**: Read `19-stcl-membership-topup.md` → `18-finance-module-guide.md` → `04-driver-app.md`
 - **Driver / vehicle / fleet onboarding permissions**: Read `20-onboarding-action-guard.md` → `09-dashboards.md`
 - **Driver not receiving ride requests**: Read `21-driver-pool-debugging.md` → `06-ride-flow.md`
 - **Incentive journey / milestones / cohort assign**: Read `22-incentive-journey.md` → `04-driver-app.md` → `06-ride-flow.md`
