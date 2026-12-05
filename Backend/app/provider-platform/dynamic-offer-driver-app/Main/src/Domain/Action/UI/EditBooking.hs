@@ -120,7 +120,7 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
           let estimatedDistance = highPrecMetersToMeters <$> bookingUpdateReq.estimatedDistance
           QB.updateMultipleById bookingUpdateReq.estimatedFare bookingUpdateReq.maxEstimatedDistance estimatedDistance bookingUpdateReq.estimatedDuration bookingUpdateReq.estimatedStaticDuration bookingUpdateReq.fareParamsId.getId bookingUpdateReq.bookingId
           promoteEditFarePolicyToQuote booking bookingUpdateReq
-          recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq
+          recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq ((\dropLocation -> LatLong {lat = dropLocation.lat, lon = dropLocation.lon}) <$> mbDropLocation)
           updatedBooking <- QB.findById bookingUpdateReq.bookingId >>= fromMaybeM (BookingDoesNotExist bookingUpdateReq.bookingId.getId)
           CallBAP.sendUpdateEditDestToBAP updatedBooking (Just ride) bookingUpdateReq Nothing Nothing OU.CONFIRM_UPDATE
           void $ Redis.unlockRedis (editDestinationLockKey driverId)

@@ -1063,7 +1063,7 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
   -- the offer carries a payout.
   let onlinePayment = SPayment.isOnlinePayment mbMerchant booking
   mbOfferStatsInput <- if onlinePayment then pure Nothing else Just <$> SPayment.buildOfferStatsInput person
-  mbRideOfferEntity <- SOffer.processRideOffer mbOfferStatsInput booking person updRide offerBasePrice fareCtx
+  mbRideOfferEntity <- SOffer.processRideOffer mbOfferStatsInput booking person updRide offerBasePrice fareCtx tripEndLocation
   let rideDiscountAmount = maybe 0 (.discountAmount) mbRideOfferEntity
       -- What Stripe must take off is larger than the offer's face value:
       -- discounting the fare also removes the payment charge that sat on it.

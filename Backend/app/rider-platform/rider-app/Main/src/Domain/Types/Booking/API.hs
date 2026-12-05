@@ -920,8 +920,14 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
       mbBookingOfferEntity <- QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
       mbOfferEntity <-
         if status `notElem` [DRide.COMPLETED, DRide.CANCELLED]
-          then pure mbBookingOfferEntity
-          else QOfferEntity.findByEntityIdAndEntityType id.getId DOfferEntity.RIDE |<|>| pure mbBookingOfferEntity
+          then case mbBookingOfferEntity >>= (.fixedPriceIncludedCharges) of
+            -- A fixed price is not shown once the destination has moved out of the drop it was booked to.
+            Just includedCharges -> do
+              dropInBookedZone <- SOffer.bookingDropInBookedZone booking includedCharges
+              pure $ if dropInBookedZone then mbBookingOfferEntity else Nothing
+            Nothing -> pure mbBookingOfferEntity
+          else -- A fixed price holds only for a completed ride that kept it, so the booked one is not shown otherwise.
+            QOfferEntity.findByEntityIdAndEntityType id.getId DOfferEntity.RIDE |<|>| pure (mfilter (isNothing . (.fixedPriceIncludedCharges)) mbBookingOfferEntity)
       let currency = booking.estimatedFare.currency
           mkPriceEntity = mkRoundedPriceAPIEntity . mkPrice (Just currency)
       case mbOfferEntity of
