@@ -7,6 +7,7 @@ import Data.Aeson
 import qualified Domain.Types.Common
 import qualified Domain.Types.DriverFlowStatus
 import qualified Domain.Types.Extra.Plan
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.InitiatedBy
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -96,6 +97,7 @@ data DriverInformationE e = DriverInformation
     onRide :: Kernel.Prelude.Bool,
     onRideTripCategory :: Kernel.Prelude.Maybe Domain.Types.Common.TripCategory,
     onboardingAs :: Kernel.Prelude.Maybe Domain.Types.DriverInformation.OnboardingAs,
+    onboardingType :: Kernel.Prelude.Maybe Domain.Types.FleetOwnership.OnboardingType,
     onboardingVehicleCategory :: Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory,
     onlineDurationRefreshedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     panNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
@@ -223,6 +225,7 @@ instance EncryptedItem DriverInformation where
           onRide = onRide entity,
           onRideTripCategory = onRideTripCategory entity,
           onboardingAs = onboardingAs entity,
+          onboardingType = onboardingType entity,
           onboardingVehicleCategory = onboardingVehicleCategory entity,
           onlineDurationRefreshedAt = onlineDurationRefreshedAt entity,
           panNumber = panNumber_,
@@ -342,6 +345,7 @@ instance EncryptedItem DriverInformation where
             onRide = onRide entity,
             onRideTripCategory = onRideTripCategory entity,
             onboardingAs = onboardingAs entity,
+            onboardingType = onboardingType entity,
             onboardingVehicleCategory = onboardingVehicleCategory entity,
             onlineDurationRefreshedAt = onlineDurationRefreshedAt entity,
             panNumber = panNumber_,

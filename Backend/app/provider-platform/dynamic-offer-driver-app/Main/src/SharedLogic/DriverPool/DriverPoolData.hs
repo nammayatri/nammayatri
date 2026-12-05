@@ -5,6 +5,7 @@ module SharedLogic.DriverPool.DriverPoolData
     setDriverPoolDataByCloud,
     driverPoolDataKey,
     defaultDriverPoolData,
+    financeFleetOwnerIdOf,
     mkParallelSearchRequestKey,
     driverRequestCountKey,
     getDriverRequestCountLimit,
@@ -21,6 +22,7 @@ import qualified Domain.Types.DriverInformation as DI
 import Domain.Types.DriverPoolConfig (DriverPoolConfig (..))
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import Domain.Types.Extra.Plan (ServiceNames)
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.Merchant (Merchant)
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person (Driver, Gender (..))
@@ -95,6 +97,7 @@ data DriverPoolData = DriverPoolData
     -- a value still deserialise. New records leave it Nothing.
     safetyPlusEnabled :: Maybe Bool,
     fleetOwnerId :: Maybe Text,
+    companyOwnership :: Maybe DFO.CompanyOwnership,
     -- On-ride / forward batching fields
     driverTripEndLocation :: Maybe Maps.LatLong,
     hasRideStarted :: Maybe Bool,
@@ -126,6 +129,9 @@ data DriverPoolData = DriverPoolData
 
 instance FromJSON DriverPoolData where
   parseJSON = A.genericParseJSON A.defaultOptions
+
+financeFleetOwnerIdOf :: DriverPoolData -> Maybe Text
+financeFleetOwnerIdOf dpd = if dpd.companyOwnership == Just DFO.DriverOwned then Nothing else dpd.fleetOwnerId
 
 driverPoolDataKey :: Id Driver -> Text
 driverPoolDataKey driverId = "driver-pool-data:" <> driverId.getId
@@ -245,6 +251,7 @@ defaultDriverPoolData dId =
       mYManufacturing = Nothing,
       safetyPlusEnabled = Just False,
       fleetOwnerId = Nothing,
+      companyOwnership = Nothing,
       driverTripEndLocation = Nothing,
       hasRideStarted = Nothing,
       airConditionScore = Nothing,

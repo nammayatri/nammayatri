@@ -10,11 +10,13 @@ import qualified Domain.Types.Person
 import qualified Domain.Types.VehicleCategory
 import Kernel.Prelude
 import qualified Kernel.Types.Id
+import Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data FleetDriverAssociation = FleetDriverAssociation
   { associatedOn :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     associatedTill :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    consentGiven :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
     docsVerificationStatusUpdatedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     driverId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -27,7 +29,17 @@ data FleetDriverAssociation = FleetDriverAssociation
     onboardedOperatorId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
     onboardingVehicleCategory :: Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory,
     requestReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    requestedBy :: Kernel.Prelude.Maybe Domain.Types.FleetDriverAssociation.RequestedBy,
     responseReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     updatedAt :: Kernel.Prelude.UTCTime
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data RequestedBy
+  = Driver
+  | Fleet
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''RequestedBy)
+
+$(mkHttpInstancesForEnum ''RequestedBy)

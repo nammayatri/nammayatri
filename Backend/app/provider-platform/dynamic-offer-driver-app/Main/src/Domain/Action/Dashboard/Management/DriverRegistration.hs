@@ -142,7 +142,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.Validation
-import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as Fields
 import qualified Lib.Finance.Domain.Types.Invoice as Fields
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTaxExtra
@@ -156,6 +156,7 @@ import qualified SharedLogic.Association.Change as AC
 import qualified SharedLogic.DriverFleetOperatorAssociation as DFOA
 import qualified SharedLogic.DriverOnboarding as SDO
 import qualified SharedLogic.DriverOnboarding.Common as SOnbCommon
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
@@ -169,13 +170,13 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified Storage.CachedQueries.SubscriptionConfig as CQSC
 import qualified Storage.CachedQueries.Translations as CQTranslations
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.BusinessLicense as QBL
 import qualified Storage.Queries.BusinessLicenseExtra as QBLExtra
 import qualified Storage.Queries.CommonDriverOnboardingDocuments as QCommonDriverOnboardingDocuments
 import qualified Storage.Queries.CommonDriverOnboardingDocumentsExtra as QCommonDriverOnboardingDocumentsExtra
+import qualified Storage.Queries.DocumentVerificationConfigExtra as QDVCExtra
 import qualified Storage.Queries.DocumentVersionMetadata as QDVM
 import qualified Storage.Queries.DriverGstin as QGstin
 import qualified Storage.Queries.DriverIdentityInfo as QDII
@@ -762,16 +763,33 @@ mapDocumentType Common.LegalEntityTAXDetails = DVC.LegalEntityTAXDetails
 mapDocumentType Common.LegalEntityCompanyDetails = DVC.LegalEntityCompanyDetails
 mapDocumentType Common.TermsAndConditions = DVC.TermsAndConditions
 mapDocumentType Common.LedgerAdjustmentProof = DVC.LedgerAdjustmentProof
+mapDocumentType Common.BusinessAgreement = DVC.BusinessAgreement
 
 postDriverRegistrationDocumentUpload :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Common.UploadDocumentReq -> Flow Common.UploadDocumentResp
 postDriverRegistrationDocumentUpload merchantShortId opCity driverId_ req = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let docType = mapDocumentType req.imageType
-  directDocConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
+  directDocConfigs <-
+    DocConfigs.findDocConfigs
+      DocConfigs.DocConfigContext
+        { merchantOperatingCityId = merchantOpCityId,
+          requestorId = cast driverId_,
+          docsRequired = DocConfigs.All,
+          documentType = Just docType,
+          vehicleCategory = Nothing
+        }
   docConfigs <-
     if null directDocConfigs && docType `elem` VDocs.vehicleDocsByRcIdList
-      then getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just DVC.VehicleInspectionForm, vehicleCategory = Nothing}) Nothing
+      then
+        DocConfigs.findDocConfigs
+          DocConfigs.DocConfigContext
+            { merchantOperatingCityId = merchantOpCityId,
+              requestorId = cast driverId_,
+              docsRequired = DocConfigs.All,
+              documentType = Just DVC.VehicleInspectionForm,
+              vehicleCategory = Nothing
+            }
       else pure directDocConfigs
   -- Nothing or empty list = no role restriction (all allowed); non-empty = only those roles can upload (enforced in validateImageHandler)
   let mbRolesAllowed = listToMaybe docConfigs >>= (.rolesAllowedToUploadDocument)
@@ -848,7 +866,16 @@ createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreate
   whenJust imageId $ \imgId -> do
     void $ QImage.findById (cast imgId) >>= fromMaybeM (InvalidRequest "Image not found")
 
-  mbDocConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just (mapDocumentType documentType), vehicleCategory = Just (fromMaybe DVCat.CAR vehicleCategory)}) Nothing
+  mbDocConfig <-
+    listToMaybe
+      <$> DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = driverPersonId,
+            docsRequired = DocConfigs.All,
+            documentType = Just (mapDocumentType documentType),
+            vehicleCategory = Just (fromMaybe DVCat.CAR vehicleCategory)
+          }
   let isVehicleDoc = ((.documentCategory) =<< mbDocConfig) == Just DVC.Vehicle
   mbVehicleRcId <- forM registrationNo $ \rcNo -> do
     rc <- QRC.findLastVehicleRCWrapper rcNo >>= fromMaybeM (InvalidRequest $ "RC not found for registrationNo: " <> rcNo)
@@ -1203,7 +1230,16 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
 
     docRegisterStatus :: Id DMOC.MerchantOperatingCity -> DVC.DocumentType -> Maybe DVCat.VehicleCategory -> Flow VerificationStatus
     docRegisterStatus merchantOpCityId docType mbVehicleCategory = do
-      mbDocConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = mbVehicleCategory}) Nothing
+      mbDocConfig <-
+        listToMaybe
+          <$> DocConfigs.findDocConfigs
+            DocConfigs.DocConfigContext
+              { merchantOperatingCityId = merchantOpCityId,
+                requestorId = cast driverId_,
+                docsRequired = DocConfigs.All,
+                documentType = Just docType,
+                vehicleCategory = mbVehicleCategory
+              }
       pure $
         if maybe False (.doStrictVerifcation) mbDocConfig
           then Documents.PENDING
@@ -1326,7 +1362,10 @@ castMgmtFleetInfoToAssociationInfo f =
       isActive = f.isActive,
       isAssociated = f.isAssociated,
       associatedTill = f.associatedTill,
-      requestReason = f.requestReason
+      requestReason = f.requestReason,
+      responseReason = f.responseReason,
+      requestedBy = DCommon.castRequestedBy <$> f.requestedBy,
+      consentGiven = f.consentGiven
     }
 
 castDocStatusItem :: SStatus.DocumentStatusItem -> Common.DocumentStatusItem
@@ -2493,7 +2532,15 @@ castReqTypeToDomain = \case
 
 handleMandatoryDocRejection :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> DVC.DocumentType -> Id DImage.Image -> Flow ()
 handleMandatoryDocRejection _merchantId merchantOperatingCityId personId docType imageId = do
-  docConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
+  docConfigs <-
+    DocConfigs.findDocConfigs
+      DocConfigs.DocConfigContext
+        { merchantOperatingCityId = merchantOperatingCityId,
+          requestorId = personId,
+          docsRequired = DocConfigs.All,
+          documentType = Just docType,
+          vehicleCategory = Nothing
+        }
   let blocksVerified = Kernel.Prelude.any (.isMandatory) docConfigs
       blocksEnabled = Kernel.Prelude.any (\cfg -> fromMaybe cfg.isMandatory cfg.isMandatoryForEnabling) docConfigs
   when (blocksEnabled || blocksVerified) $ do
@@ -2502,7 +2549,7 @@ handleMandatoryDocRejection _merchantId merchantOperatingCityId personId docType
     let isFleet = DCommon.checkFleetOwnerRole person.role
         enableBotFlow = transporterConfig.enableBotFlow == Just True
         unifiedRecompute = transporterConfig.unifiedOnboardingFlagsRecompute == Just True
-        isVehicleDoc = docType `elem` SDO.defaultVehicleDocumentTypes
+        isVehicleDoc = docType `elem` QDVCExtra.defaultVehicleDocumentTypes
         separateEnablement = transporterConfig.separateDriverVehicleEnablement == Just True
         downgradePerson
           | isFleet =
@@ -2587,6 +2634,7 @@ getImageIdsFromApproveDetails = \case
   Common.OdometerImg imgId -> [imgId]
   Common.LocalResidenceProofApprove req -> [req.documentImageId]
   Common.PoliceVerificationCertificateImg imgId -> [imgId]
+  Common.BusinessAgreementImg imgId -> [imgId]
   Common.DriverVehicleNOCImg imgId -> [imgId]
   Common.SSNApprove _ -> []
   Common.CommonDocument _ -> []
@@ -2685,6 +2733,7 @@ handleApproveRequest approveReq merchantId merchantOperatingCityId =
       Common.OdometerImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.Odometer
       Common.LocalResidenceProofApprove req -> approveAndUpdateLocalResidenceProof req merchantId merchantOperatingCityId
       Common.PoliceVerificationCertificateImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.PoliceVerificationCertificate
+      Common.BusinessAgreementImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.BusinessAgreement
       Common.DriverVehicleNOCImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.DriverVehicleNOC
       Common.UDYAMApprove req -> approveAndUpdateUdyamDocument req merchantId merchantOperatingCityId
       Common.LDCApprove req -> approveAndUpdateLdcDocument req merchantId merchantOperatingCityId
@@ -2759,7 +2808,7 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
       let imageId = image.id
           reason = imageRejectReq.reason
           rejectImage = rejectImageWith reason
-          imageOnlyRejectTypes = [DVC.ProfilePhoto, DVC.UploadProfile, DVC.VehicleInspectionForm, DVC.VehicleFront, DVC.VehicleBack, DVC.VehicleRight, DVC.VehicleLeft, DVC.VehicleFrontInterior, DVC.VehicleBackInterior, DVC.Odometer, DVC.PoliceVerificationCertificate, DVC.DriverVehicleNOC, DVC.TANCertificate] -- TODO Jitu: Fetch through config (onlyImageVerificationStatusLookupRequired)
+          imageOnlyRejectTypes = [DVC.ProfilePhoto, DVC.UploadProfile, DVC.VehicleInspectionForm, DVC.VehicleFront, DVC.VehicleBack, DVC.VehicleRight, DVC.VehicleLeft, DVC.VehicleFrontInterior, DVC.VehicleBackInterior, DVC.Odometer, DVC.PoliceVerificationCertificate, DVC.DriverVehicleNOC, DVC.TANCertificate, DVC.BusinessAgreement] -- TODO Jitu: Fetch through config (onlyImageVerificationStatusLookupRequired)
       case image.imageType of
         DVC.VehicleFitnessCertificate -> do
           rejectImage imageId
@@ -3080,7 +3129,15 @@ postDriverRegistrationDocumentsUpdate _merchantShortId _opCity _req = do
         mbDocType <- getRejectTargetDocumentType rejectReq
         isMandatoryDoc <- case mbDocType of
           Just docType -> do
-            docConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
+            docConfigs <-
+              DocConfigs.findDocConfigs
+                DocConfigs.DocConfigContext
+                  { merchantOperatingCityId = merchantOpCityId,
+                    requestorId = personId,
+                    docsRequired = DocConfigs.All,
+                    documentType = Just docType,
+                    vehicleCategory = Nothing
+                  }
             pure $ Kernel.Prelude.any (\config -> fromMaybe config.isMandatory config.isMandatoryForEnabling) docConfigs
           Nothing -> pure False
         when isMandatoryDoc $ AC.guardNoLiveRideByDriver personId
@@ -3089,7 +3146,7 @@ postDriverRegistrationDocumentsUpdate _merchantShortId _opCity _req = do
       processPostUpdate mbPersonIdRaw mbRcId
   where
     isVehicleDocType :: DVC.DocumentType -> Bool
-    isVehicleDocType docType = docType `elem` SDO.defaultVehicleDocumentTypes
+    isVehicleDocType docType = docType `elem` QDVCExtra.defaultVehicleDocumentTypes
 
     getApproveTargetRcId :: Common.ApproveDetails -> Flow (Maybe (Id DRC.VehicleRegistrationCertificate))
     getApproveTargetRcId = \case

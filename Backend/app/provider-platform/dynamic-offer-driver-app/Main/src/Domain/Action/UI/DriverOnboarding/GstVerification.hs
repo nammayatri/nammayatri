@@ -34,7 +34,7 @@ import qualified Domain.Types.DriverGstin as DGst
 import qualified Domain.Types.DriverPanCard as DPan
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as Fields
-import qualified Domain.Types.FleetOwnerInformation as FOI
+import qualified Domain.Types.FleetOwnership as FOI
 import qualified Domain.Types.IdfyVerification as DIdfy
 import qualified Domain.Types.IdfyVerification as Domain
 import qualified Domain.Types.Image as Image
@@ -58,8 +58,8 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.Common as SCommonOnb
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -70,6 +70,7 @@ import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.IdfyVerification as IVQuery
 import qualified Storage.Queries.Image as ImageQuery
 import qualified Storage.Queries.Person as Person
+import qualified Tools.Auth.DashboardUser as DashboardUser
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Utils as Utils
@@ -161,8 +162,10 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
             QFOI.updateGstImage (Just gstin) (Just req.imageId) person.id
             -- GST upload is the first business-fleet signal; promote so later role-gated checks are correct (register API resets if individual).
             when (person.role == Person.FLEET_OWNER) $ do
+              mbRoleSwitch <- DashboardUser.fleetOwnerRoleSwitch person.id.getId FOI.BUSINESS_FLEET
               Person.updatePersonRole person.id Person.FLEET_BUSINESS
               QFOI.updateFleetType FOI.BUSINESS_FLEET person.id
+              whenJust mbRoleSwitch DashboardUser.setFleetOwnerRole
           _ -> pure ()
   if isNameCompareRequired transporterConfig verifyBy || gstPanLinkCheckRequired
     then Redis.withWaitAndLockRedisWithTimeout (makeDocumentVerificationLockKey personId.getId) 10 10 50000 runBody
@@ -226,7 +229,15 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
             pure fodvc.checkExtraction
           else do
             dvc <-
-              listToMaybe <$> getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just ODC.GSTCertificate, vehicleCategory = Nothing}) Nothing
+              listToMaybe
+                <$> DocConfigs.findDocConfigs
+                  DocConfigs.DocConfigContext
+                    { merchantOperatingCityId = person.merchantOperatingCityId,
+                      requestorId = person.id,
+                      docsRequired = DocConfigs.Driver,
+                      documentType = Just ODC.GSTCertificate,
+                      vehicleCategory = Nothing
+                    }
                 >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show ODC.GSTCertificate))
             pure dvc.checkExtraction
       image1 <- getValidDocumentImage person.id req.imageId ODC.GSTCertificate

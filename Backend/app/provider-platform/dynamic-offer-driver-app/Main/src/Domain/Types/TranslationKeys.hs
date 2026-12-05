@@ -18,6 +18,8 @@ module Domain.Types.TranslationKeys
   ( TranslationKey (..),
     EarningsLabel (..),
     AcUsageMessage (..),
+    DummyRideSkipReason (..),
+    dummyRideSkipReasonText,
     PushWord (..),
     RcRuleFailure (..),
     DocumentRejectReason (..),
@@ -36,9 +38,11 @@ import qualified Domain.Types.Alert.OnboardingAlertAction as DOAA
 import Domain.Types.DocumentOnboardingStage (DocumentOnboardingStage (..), LegalStructure (..))
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.DriverInformation as DI
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.ServiceTierType as DST
 import Domain.Types.TranslationKey
+import qualified Domain.Types.VehicleCategory as DVehicleCategory
 import qualified IssueManagement.Common as IC
 import qualified Kernel.External.Notification.FCM.Types as FCM
 import Kernel.Prelude
@@ -59,6 +63,8 @@ data TranslationKey
   | OnboardingStage_GuidelineText DocumentOnboardingStage Text
   | OnboardingStage_MediaTitle DocumentOnboardingStage Text
   | OnboardingStage_MediaDescription DocumentOnboardingStage Text
+  | OnboardingFlow_Title DVehicleCategory.VehicleCategory DFO.OnboardingType
+  | OnboardingFlow_Content DVehicleCategory.VehicleCategory DFO.OnboardingType
   | Document_DisableWarning DVC.DocumentType
   | FleetOwnerDocument_DisableWarning DVC.DocumentType
   | Verification_Message VerificationMessage
@@ -66,6 +72,7 @@ data TranslationKey
   | DocumentDecision_Body DMM.MessageKey
   | Earnings_Label EarningsLabel
   | AcUsage_Message AcUsageMessage
+  | DummyRide_SkipReason DummyRideSkipReason
   | RcRule_Failure RcRuleFailure
   | DocumentReason_Text DocumentRejectReason
   | Coins_MetroMessage DCoins.MetroRideType
@@ -102,6 +109,8 @@ instance Show TranslationKey where
     OnboardingStage_GuidelineText s n -> dotted ["OnboardingStage", "GuidelineText", keyName s, n]
     OnboardingStage_MediaTitle s n -> dotted ["OnboardingStage", "MediaTitle", keyName s, n]
     OnboardingStage_MediaDescription s n -> dotted ["OnboardingStage", "MediaDescription", keyName s, n]
+    OnboardingFlow_Title vehicleCategory onboardingType -> dotted ["OnboardingFlow", "Title", keyName vehicleCategory, keyName onboardingType]
+    OnboardingFlow_Content vehicleCategory onboardingType -> dotted ["OnboardingFlow", "Content", keyName vehicleCategory, keyName onboardingType]
     Document_DisableWarning d -> dotted ["Document", "DisableWarning", keyName d]
     FleetOwnerDocument_DisableWarning d -> dotted ["FleetOwnerDocument", "DisableWarning", keyName d]
     Verification_Message m -> dotted ["Verification", "Message", verificationMessageText m]
@@ -109,6 +118,7 @@ instance Show TranslationKey where
     DocumentDecision_Body k -> dotted ["DocumentDecision", "Body", keyName k]
     Earnings_Label l -> dotted ["Earnings", "Label", keyName l]
     AcUsage_Message m -> dotted ["AcUsage", "Message", keyName m]
+    DummyRide_SkipReason r -> dotted ["DummyRide", "SkipReason", keyName r]
     RcRule_Failure f -> dotted ["RcRule", "Failure", keyName f]
     DocumentReason_Text r -> dotted ["DocumentReason", "Text", keyName r]
     Coins_MetroMessage m -> dotted ["Coins", "MetroMessage", keyName m]
@@ -147,6 +157,7 @@ instance IsTranslationKey TranslationKey where
         map DocumentDecision_Body documentDecisions,
         map Earnings_Label [minBound .. maxBound],
         map AcUsage_Message [minBound .. maxBound],
+        map DummyRide_SkipReason [minBound .. maxBound],
         map RcRule_Failure [minBound .. maxBound],
         map DocumentReason_Text [minBound .. maxBound],
         map Coins_MetroMessage [minBound .. maxBound],
@@ -176,6 +187,8 @@ instance IsTranslationKey TranslationKey where
     OnboardingStage_GuidelineText {} -> Nothing
     OnboardingStage_MediaTitle {} -> Nothing
     OnboardingStage_MediaDescription {} -> Nothing
+    OnboardingFlow_Title {} -> Nothing
+    OnboardingFlow_Content {} -> Nothing
     Document_DisableWarning _ -> Nothing
     FleetOwnerDocument_DisableWarning _ -> Nothing
     Verification_Message m -> Just (keyName m)
@@ -184,6 +197,7 @@ instance IsTranslationKey TranslationKey where
     Earnings_Label l -> Just (earningsLabelText l)
     AcUsage_Message Restricted -> Just "AC_RESTRICTION_MESSAGE"
     AcUsage_Message Working -> Just "AC_WORKING_MESSAGE"
+    DummyRide_SkipReason _ -> Nothing
     RcRule_Failure f -> Just (keyName f)
     DocumentReason_Text _ -> Nothing
     Coins_MetroMessage m -> Just (keyName m)
@@ -284,6 +298,20 @@ earningsLabelText = \case
 -- | The AC-usage note on the driver's vehicle details.
 data AcUsageMessage = Restricted | Working
   deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | Why a test ride request was not sent to the driver.
+data DummyRideSkipReason = DriverBlocked | DriverNotSubscribed | DriverOffline | DriverAlreadyOnRide | GpsIssue | UnknownReason
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The English text of a skip reason: the fallback when no translation row exists.
+dummyRideSkipReasonText :: DummyRideSkipReason -> Text
+dummyRideSkipReasonText = \case
+  DriverBlocked -> "Driver blocked"
+  DriverNotSubscribed -> "Driver not subscribed"
+  DriverOffline -> "Driver offline"
+  DriverAlreadyOnRide -> "Driver on ride"
+  GpsIssue -> "GPS issue"
+  UnknownReason -> "Unknown error"
 
 -- | The praise word in the ride-started push.
 data PushWord = OfferAdjective

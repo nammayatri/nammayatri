@@ -49,6 +49,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverOnboarding as SDO
+import qualified Storage.CachedQueries.DocumentOnboardingFlowConfig as CQDOFC
 import qualified Storage.CachedQueries.DocumentVerificationConfig as CQDVC
 import qualified Storage.CachedQueries.DocumentVerificationStagesConfig as CQDVSC
 import qualified Storage.CachedQueries.FleetOwnerDocumentVerificationConfig as CQFODVC
@@ -97,8 +98,8 @@ bodyField = "body"
 domains :: [Domain]
 domains =
   map translationsDomain ["Document", "FleetOwnerDocument"]
-    <> [onboardingStageDomain]
-    <> map translationsDomain ["Verification", "ServiceTier", "OnboardingAs", "DocumentDecision", "RcRule", "DocumentReason", "AcUsage", "Coins", "Earnings", "PushValue"]
+    <> [onboardingStageDomain, onboardingFlowDomain]
+    <> map translationsDomain ["Verification", "ServiceTier", "OnboardingAs", "DocumentDecision", "RcRule", "DocumentReason", "AcUsage", "DummyRide", "Coins", "Earnings", "PushValue"]
     <> [walletDomain, documentFieldDomain, pushDomain, smsDomain]
 
 findDomain :: Text -> Flow Domain
@@ -307,6 +308,17 @@ onboardingStageDomain =
       pure . map keyRef . List.nub $
         [k | k <- allKeys @TranslationKey, keyDomain (keyName k) == "OnboardingStage"]
           <> concatMap SDO.stageTextKeys stageConfigs
+
+onboardingFlowDomain :: Domain
+onboardingFlowDomain =
+  Domain
+    { domainName = "OnboardingFlow",
+      domainFields = [messageField],
+      domainDimensions = [],
+      domainKeys = \cityId -> map keyRef . concatMap SDO.onboardingFlowTextKeys <$> CQDOFC.findAllByMerchantOpCityId cityId,
+      readRows = readTranslations,
+      writeEntry = mapM_ . writeTranslation
+    }
 
 readTranslations :: [KeyRef] -> Id DMOC.MerchantOperatingCity -> Flow [Row]
 readTranslations refs cityId = do

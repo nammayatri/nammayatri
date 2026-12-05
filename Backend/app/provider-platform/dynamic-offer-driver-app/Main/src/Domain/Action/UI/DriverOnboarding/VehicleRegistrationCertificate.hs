@@ -96,6 +96,7 @@ import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
 import qualified SharedLogic.Analytics as Analytics
 import SharedLogic.DriverOnboarding
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
@@ -108,7 +109,6 @@ import qualified Storage.CachedQueries.Driver.OnBoarding as CQO
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as DIQuery
 import Storage.Queries.DriverRCAssociation (buildRcHM)
@@ -234,7 +234,17 @@ verifyRC isDashboard autoApproved mbMerchant (personId, _, merchantOpCityId) req
   person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
 
   let isTtenCertificate = isJust req.udinNumber
-  documentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just ODC.VehicleRegistrationCertificate, vehicleCategory = Just (fromMaybe DVC.CAR req.vehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show ODC.VehicleRegistrationCertificate))
+  documentVerificationConfig <-
+    listToMaybe
+      <$> DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = fromMaybe personId mbFleetOwnerId,
+            docsRequired = DocConfigs.Vehicle,
+            documentType = Just ODC.VehicleRegistrationCertificate,
+            vehicleCategory = Just (fromMaybe DVC.CAR req.vehicleCategory)
+          }
+      >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show ODC.VehicleRegistrationCertificate))
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   unless isTtenCertificate $ do
     let regexRules = getRegexRulesFromDocumentConfig documentVerificationConfig
@@ -551,7 +561,17 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
       rcInput = createRCInput mbVehicleCategory mbFleetOwnerId mbDocumentImageId mbDocumentImageId2 mbDateOfRegistration mbVehicleModelYear mbGrossVehicleWeight mbUnladdenWeight
       expiryFailures = getExpiryFailures transporterConfig rcInput now
       allFailures = failures <> expiryFailures
-  rcDocumentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just ODC.VehicleRegistrationCertificate, vehicleCategory = Just (fromMaybe DVC.CAR mbVehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show ODC.VehicleRegistrationCertificate))
+  rcDocumentVerificationConfig <-
+    listToMaybe
+      <$> DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = person.merchantOperatingCityId,
+            requestorId = maybe person.id Id mbFleetOwnerId,
+            docsRequired = DocConfigs.Vehicle,
+            documentType = Just ODC.VehicleRegistrationCertificate,
+            vehicleCategory = Just (fromMaybe DVC.CAR mbVehicleCategory)
+          }
+      >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show ODC.VehicleRegistrationCertificate))
   let nonTransportRejected = rcDocumentVerificationConfig.allowNonTransportVehicle == Just False && rcInput.rcVehicleType == Just VT.NonTransport
   mVehicleRC <- do
     case mbVehicleVariant of
@@ -560,7 +580,7 @@ onVerifyRCHandler person rcVerificationResponse mbVehicleCategory mbAirCondition
           (return Nothing)
           ((Just <$>) . createVehicleRC nonTransportRejected person.merchantId person.merchantOperatingCityId rcInput vehicleVariant allFailures)
           (encrypt `mapM` rcVerificationResponse.registrationNumber)
-      Nothing -> buildRC person.merchantId person.merchantOperatingCityId rcInput allFailures
+      Nothing -> buildRC person.merchantId person.merchantOperatingCityId rcDocumentVerificationConfig rcInput allFailures
   if isNothing mbVehicleVariant && mbRemPriorityList /= Just [] && isJust mbRemPriorityList && (mVehicleRC <&> (.verificationStatus)) == Just Documents.MANUAL_VERIFICATION_REQUIRED
     then do
       flip (maybe (logError "imageExtrationValidation flag or encryptedRC or registrationNumber is null in onVerifyRCHandler. Not proceeding with alternate service providers !!!!!!!!!" >> initiateRCCreation transporterConfig mVehicleRC now mbFleetOwnerId allFailures)) ((,,,) <$> mbImageExtractionValidation <*> mbEncryptedRC <*> mbRemPriorityList <*> rcVerificationResponse.registrationNumber) $
@@ -1193,10 +1213,11 @@ getAllLinkedRCs (driverId, _, _) = do
   where
     getCombinedRcData activeRcs rc = do
       rcNo <- decrypt rc.certificateNumber
+      ownership <- rcDims driverId rc
       return $
         LinkedRC
           { rcActive = fromMaybe False $ HM.lookup rc.id.getId activeRcs <&> (.isRcActive),
-            rcDetails = makeRCAPIEntity rc rcNo,
+            rcDetails = makeRCAPIEntity ownership rc rcNo,
             isFleetRC = isJust rc.fleetOwnerId,
             isValid = Nothing
           }

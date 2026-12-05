@@ -192,14 +192,14 @@ types:
     - summary: Summary
   OperationHub:
     id : Id OperationHub
-    name : Text
-    address : Text
+    name : "!Text"
+    address : "!Text"
     lat: Double
     lon: Double
-    mobileNumber: Text
-    description: Maybe Text
-    merchantId: Text
-    merchantOperatingCityId: Text
+    mobileNumber: "!Text"
+    description: "Maybe !Text"
+    merchantId: "!Text"
+    merchantOperatingCityId: "!Text"
   DriverOperationHubRequest:
     requestType: RequestType
     operationHubId: Id OperationHub
@@ -217,19 +217,19 @@ types:
     - requests: [OperationHubDriverRequest]
     - summary: Summary
   OperationHubDriverRequest:
-    id: Text
+    id: "!Text"
     operationHubId: Id OperationHub
-    operationHubName: Text
-    driverPhoneNo: Maybe Text
-    creatorPhoneNo: Maybe Text
+    operationHubName: "!Text"
+    driverPhoneNo: "Maybe !Text"
+    creatorPhoneNo: "Maybe !Text"
     driverId: Maybe (Id Driver)
-    rcId: Maybe Text
-    registrationNo: Maybe Text
+    rcId: "Maybe !Text"
+    registrationNo: "Maybe !Text"
     requestType: RequestType
     requestStatus: RequestStatus
     requestTime: UTCTime
-    remarks: Maybe Text
-    operatorPhoneNo: Maybe Text
+    remarks: Maybe TranslatedText
+    operatorPhoneNo: "Maybe !Text"
     fulfilledAt: Maybe UTCTime
     inspectionResponse: Maybe [InspectionResponseItem]
   RespondHubRequest:
@@ -237,24 +237,29 @@ types:
     operationHubRequestId: Text
     operatorId: Text
     remarks: Text
-    responses: Maybe [InspectionResponseItem]
+    responses: Maybe [InspectionResponseItemReq]
     derive: "'HideSecrets"
-  InspectionResponseItem:
+  InspectionResponseItemReq:
     questionId: Text
     question: Text
     answer: Text
     mediaFileId: Maybe Text
+  InspectionResponseItem:
+    questionId: "!Text"
+    question: TranslatedText
+    answer: TranslatedText
+    mediaFileId: "Maybe !Text"
   DriverInfo:
     - driverId: Id Driver
-    - firstName: Text
-    - middleName: Maybe Text
-    - lastName: Maybe Text
+    - firstName: "!Text"
+    - middleName: "Maybe !Text"
+    - lastName: "Maybe !Text"
     - status: Maybe DriverMode
     - isActive: Bool
-    - mobileCountryCode: Text
-    - mobileNumber: Text
-    - vehicle: Maybe Text
-    - vehicleNo: Maybe Text
+    - mobileCountryCode: "!Text"
+    - mobileNumber: "!Text"
+    - vehicle: "Maybe !Text"
+    - vehicleNo: "Maybe !Text"
     - isRcActive: Bool
     - approved: Maybe Bool
     - verified: Maybe Bool
@@ -305,21 +310,21 @@ types:
     - rejectedDriverInspection: Int
   EntityDetails:
     - entityType: EntityType
-    - entityId: Text
-    - name: Maybe Text
-    - mobileNumber: Maybe Text
-    - rcNo: Maybe Text
+    - entityId: "!Text"
+    - name: "Maybe !Text"
+    - mobileNumber: "Maybe !Text"
+    - rcNo: "Maybe !Text"
     - courtRecord: Maybe CourtRecordResult
     - pendingChallan: Maybe PendingChallanResult
     - fleetType: Maybe FleetType
 
   CourtRecordResult:
     - result: Maybe CRCVerificationResponse
-    - errorMessage: Maybe Text
+    - errorMessage: Maybe TranslatedText
 
   PendingChallanResult:
     - pendingChallanCount: Maybe Int
-    - errorMessage: Maybe Text
+    - errorMessage: Maybe TranslatedText
 
   ReviewQueueResp:
     - reviewQueue : [ReviewQueue]
@@ -337,24 +342,24 @@ types:
   EntityType:
     enum: "DRIVER,VEHICLE,FLEET_OWNER"
   FleetType:
-    enum: "RENTAL_FLEET,NORMAL_FLEET,BUSINESS_FLEET"
+    enum: "RENTAL_FLEET,NORMAL_FLEET,BUSINESS_FLEET,NORMAL_PRIVATE_VEHICLE_FLEET"
   SubmitReviewRequest:
     - entityType: EntityType
     - entityId: Text
-    - rejectDocumentUpdateReq: [DocumentDetail]
+    - rejectDocumentUpdateReq: [DocumentDetailReq]
     - derive: "'HideSecrets"
   ReviewRequestHistoryList:
     - reviewHistory : [ReviewRequestHistory]
   ReviewRequestHistory:
-    - id: Text
+    - id: "!Text"
     - requestType: ReviewRequestType
     - entityDetails: EntityDetails
     - requestStatus: ReviewRequestStatus
-    - reviewerId: Maybe Text
+    - reviewerId: "Maybe !Text"
     - documentDetails: Maybe [DocumentDetail]
     - createdAt: UTCTime
     - updatedAt: UTCTime
-  DocumentDetail:
+  DocumentDetailReq:
     - documentType: DocumentType
     - documentDescription: Maybe Text
     - rejectedReason: Text
@@ -363,3 +368,11 @@ types:
     - imageId2: Maybe (Id Image)
     - mediaId: Maybe Text
     - derive: "Show"
+  DocumentDetail:
+    - documentType: DocumentType
+    - documentDescription: Maybe TranslatedText
+    - rejectedReason: TranslatedText
+    - remarks: Maybe TranslatedText
+    - imageId1: Maybe (Id Image)
+    - imageId2: Maybe (Id Image)
+    - mediaId: "Maybe !Text"

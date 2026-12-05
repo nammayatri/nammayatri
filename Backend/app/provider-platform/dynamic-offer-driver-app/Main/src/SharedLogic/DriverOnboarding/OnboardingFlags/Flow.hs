@@ -54,6 +54,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Checks as SGuard
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.VehicleDocs
 import Storage.Beam.IncentiveJourney ()
+import qualified Storage.Queries.DocumentVerificationConfigExtra as QDVCExtra
 import qualified Storage.Queries.DriverInformation as DIQuery
 import qualified Storage.Queries.DriverInformation.Internal as DIIQuery
 import qualified Storage.Queries.DriverInformationExtra as DIQueryExtra
@@ -206,7 +207,7 @@ recomputeDriverFlagsArm merchantOpCityId merchantId person allDocVerificationCon
   let driverDocConfigs = case allDocVerificationConfigs of Right configs -> configs; Left _ -> []
       unavailableVehicleDocs =
         map mkUnavailableDoc . nub . map (.documentType) $
-          filter (\config -> config.vehicleCategory == vehicleCategory && isVehicleSideDocType config.documentCategory config.documentType) driverDocConfigs
+          filter (\config -> config.vehicleCategory == vehicleCategory && QDVCExtra.isVehicleSideDocType config.documentCategory config.documentType) driverDocConfigs
       checkDriverDocs mode = checkAllDocsValid mode (Just isFleetDriver) allDocVerificationConfigs person.role driverDocuments vehicleCategory makeSelfieAadhaarPanMandatory
       checkVehicleDocs mode category docs = checkAllDocsValid mode (Just isFleetDriver) (Right driverDocConfigs) DP.DRIVER docs category makeSelfieAadhaarPanMandatory
       mbValidVehicleDoc mode = find (\item -> checkVehicleDocs mode (vehicleDocCategory item) item.documents) vehicleDocuments

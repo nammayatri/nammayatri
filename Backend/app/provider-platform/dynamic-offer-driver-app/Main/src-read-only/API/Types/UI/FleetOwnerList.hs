@@ -4,7 +4,7 @@ module API.Types.UI.FleetOwnerList where
 
 import Data.OpenApi (ToSchema)
 import qualified Domain.Types.DriverInformation
-import qualified Domain.Types.FleetOwnerInformation
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -20,7 +20,7 @@ data FleetOwnerListItem = FleetOwnerListItem
     fleetOwnerName :: Kernel.Prelude.Text,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
-    fleetType :: Domain.Types.FleetOwnerInformation.FleetType,
+    fleetType :: Domain.Types.FleetOwnership.FleetType,
     enabled :: Kernel.Prelude.Bool,
     verified :: Kernel.Prelude.Bool,
     approved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

@@ -130,6 +130,7 @@ import qualified Domain.Types.DriverPlan as DDPlan
 import Domain.Types.DriverRCAssociation
 import qualified Domain.Types.FleetDriverAssociation as FDA
 import qualified Domain.Types.FleetOwnerInformation as DFOI
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.HyperVergeSdkLogs as DomainHVSdkLogs
 import qualified Domain.Types.IdfyVerification as IV
 import qualified Domain.Types.Image as DImage
@@ -140,6 +141,7 @@ import qualified Domain.Types.Person as DP
 import Domain.Types.Plan
 import qualified Domain.Types.RegistrationToken as Fields
 import qualified Domain.Types.Ride as SRide
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.Vehicle as DVehicle (Vehicle (..))
@@ -152,6 +154,7 @@ import Kernel.Beam.Functions as B
 import Kernel.External.Encryption
 import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.External.Payment.Interface.Types as PaymentTypes
+import Kernel.External.Types (Language (ENGLISH))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.APISuccess (APISuccess (Success))
@@ -193,6 +196,7 @@ import Storage.Beam.Yudhishthira ()
 import Storage.CachedQueries.DriverBlockReason as DBR
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.PlanExtra as CQP
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Clickhouse.DriverPlan as CHDriverPlan
 import qualified Storage.Clickhouse.SearchRequestForDriver as CHSearchRequestForDriver
@@ -389,8 +393,8 @@ approvalStatusToFilter Common.ApprovedOnly = Just True
 approvalStatusToFilter Common.RejectedOnly = Just False
 approvalStatusToFilter Common.PendingOnly = Nothing
 
-getDriverList :: ShortId DM.Merchant -> Context.City -> Maybe Int -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Common.ApprovalStatusFilter -> Maybe Common.OnboardingAs -> Maybe Text -> Maybe UTCTime -> Maybe UTCTime -> Maybe Bool -> Flow Common.DriverListRes
-getDriverList merchantShortId opCity mbLimit mbOffset mbVerified mbEnabled mbBlocked mbSubscribed mbSearchPhone mbVehicleNumberSearchString mbNameSearchString mbApprovalStatus mbOnboardingAs mbFleetOwnerId mbFrom mbTo mbFleetSeeker = do
+getDriverList :: ShortId DM.Merchant -> Context.City -> Maybe Int -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Common.ApprovalStatusFilter -> Maybe Common.OnboardingAs -> Maybe Text -> Maybe UTCTime -> Maybe UTCTime -> Maybe Bool -> Maybe Bool -> Flow Common.DriverListRes
+getDriverList merchantShortId opCity mbLimit mbOffset mbVerified mbEnabled mbBlocked mbSubscribed mbSearchPhone mbVehicleNumberSearchString mbNameSearchString mbApprovalStatus mbOnboardingAs mbFleetOwnerId mbFrom mbTo mbFleetSeeker mbConsentPending = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
   let limit = min maxLimit . fromMaybe defaultLimit $ mbLimit
@@ -411,6 +415,7 @@ getDriverList merchantShortId opCity mbLimit mbOffset mbVerified mbEnabled mbBlo
             QDriverList.dlfOnboardingAs = mbOnboardingAsDom,
             QDriverList.dlfFleetOwnerId = mbFleetOwnerId,
             QDriverList.dlfFleetSeeker = mbFleetSeeker,
+            QDriverList.dlfConsentPending = mbConsentPending,
             QDriverList.dlfFrom = mbFrom,
             QDriverList.dlfTo = mbTo
           }
@@ -427,7 +432,7 @@ getDriverList merchantShortId opCity mbLimit mbOffset mbVerified mbEnabled mbBlo
       linkedAssocsByDriver = HM.fromListWith (<>) $ map (\dra -> (dra.driverId, [dra])) linkedRcAssocs
       fleetOwnerIds = nub $ map (.fleetOwnerId) fleetAssocs
   fleetOwners <- B.runInReplica $ QPerson.findAllByPersonIds fleetOwnerIds
-  fleetOwnerInfos <- B.runInReplica $ QFOI.findAllByPrimaryKeys (Id <$> fleetOwnerIds)
+  fleetOwnerInfos <- B.runInReplica $ QFOI.findAllByPrimaryKeys (Id <$> nub (fleetOwnerIds <> mapMaybe (.fleetOwnerId) linkedRcs))
   let fleetOwnerById = HM.fromList $ map (\p -> (p.id.getId, p)) fleetOwners
       fleetOwnerInfoById = HM.fromList $ map (\foi -> (foi.fleetOwnerPersonId.getId, foi)) fleetOwnerInfos
   items <- mapM (buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver rcById fleetOwnerById fleetOwnerInfoById now) driversWithInfo
@@ -439,7 +444,7 @@ getDriverList merchantShortId opCity mbLimit mbOffset mbVerified mbEnabled mbBlo
     defaultLimit = 10
 
 buildDriverListItem ::
-  EncFlow m r =>
+  (EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
   HM.HashMap (Id DP.Person) FDA.FleetDriverAssociation ->
   HS.HashSet (Id DP.Person) ->
   HM.HashMap (Id DP.Person) [DriverRCAssociation] ->
@@ -451,9 +456,10 @@ buildDriverListItem ::
   m Common.DriverListItem
 buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver rcById fleetOwnerById fleetOwnerInfoById now (person, driverInformation, mbVehicle) = do
   phoneNo <- mapM decrypt person.mobileNumber
-  linkedVehicleInfo <- mapM (mkLinkedVehicleInfo rcById) (HM.lookupDefault [] person.id linkedAssocsByDriver)
   let mbFda = HM.lookup person.id fleetAssocByDriver
+      mbActiveFda = mfilter (QFDA.isActiveFleetAssociation now) mbFda
       mbFleetOwnerCashRide = mbFda >>= \fda -> HM.lookup fda.fleetOwnerId fleetOwnerInfoById >>= (.enableCashRide)
+  linkedVehicleInfo <- mapM (mkLinkedVehicleInfo rcById fleetOwnerInfoById (fromMaybe DFO.individualBaseOnboardingType driverInformation.onboardingType)) (HM.lookupDefault [] person.id linkedAssocsByDriver)
   mbRecentFleetInfo <- case mbFda of
     Nothing -> pure Nothing
     Just fda -> case HM.lookup fda.fleetOwnerId fleetOwnerById of
@@ -474,7 +480,10 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
                 isActive = fda.isActive,
                 isAssociated = maybe False (> now) fda.associatedTill,
                 associatedTill = fda.associatedTill,
-                requestReason = fda.requestReason
+                requestReason = fda.requestReason,
+                responseReason = fda.responseReason,
+                requestedBy = Just (DCommon.castRequestedBy (QFDA.fleetLinkRequestedBy fda)),
+                consentGiven = QFDA.fleetConsentGiven fda
               }
   pure $
     Common.DriverListItem
@@ -497,6 +506,7 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
         docsVerificationStatusUpdatedAt = fromMaybe driverInformation.createdAt driverInformation.docsVerificationStatusUpdatedAt,
         approved = driverInformation.approved,
         onboardingAs = castOnboardingAs <$> driverInformation.onboardingAs,
+        companyOwnership = DCommon.castDriverCompanyOwnership <$> QFDA.companyOwnershipWith driverInformation mbActiveFda (mbActiveFda >>= \fda -> HM.lookup fda.fleetOwnerId fleetOwnerInfoById),
         recentFleetInfo = mbRecentFleetInfo,
         hasActiveRc = HS.member person.id driversWithActiveRc,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInformation.disabledReasonFlag,
@@ -510,9 +520,11 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
     castDisabledReasonFlag DrInfo.AdminDisabled = Common.AdminDisabled
     castDisabledReasonFlag DrInfo.DriverDisabled = Common.DriverDisabled
 
-mkLinkedVehicleInfo :: EncFlow m r => HM.HashMap (Id VehicleRegistrationCertificate) VehicleRegistrationCertificate -> DriverRCAssociation -> m Common.LinkedVehicleInfo
-mkLinkedVehicleInfo rcById dra = do
+mkLinkedVehicleInfo :: EncFlow m r => HM.HashMap (Id VehicleRegistrationCertificate) VehicleRegistrationCertificate -> HM.HashMap Text DFOI.FleetOwnerInformation -> DFO.OnboardingType -> DriverRCAssociation -> m Common.LinkedVehicleInfo
+mkLinkedVehicleInfo rcById fleetOwnerInfoById driverOwnOnboardingType dra = do
   let mbRc = HM.lookup dra.rcId rcById
+      rcOnboardingType = maybe driverOwnOnboardingType (\fleetOwnerId -> DFO.FleetOnboarding $ maybe DFO.AnyFleet (DFO.Fleet . (.fleetType)) (HM.lookup fleetOwnerId fleetOwnerInfoById)) (mbRc >>= (.fleetOwnerId))
+      (vehicleOwnership, vehicleType) = SDO.onboardingVehicleDims rcOnboardingType
   vehicleNumber <- maybe (pure Nothing) (fmap Just . decrypt . (.certificateNumber)) mbRc
   pure
     Common.LinkedVehicleInfo
@@ -525,7 +537,9 @@ mkLinkedVehicleInfo rcById dra = do
         verified = mbRc >>= (.verified),
         approved = mbRc >>= (.approved),
         isActive = dra.isRcActive,
-        associatedTill = dra.associatedTill
+        associatedTill = dra.associatedTill,
+        vehicleOwnership,
+        vehicleType = DCommon.castDriverVehicleType <$> vehicleType
       }
 
 ---------------------------------------------------------------------
@@ -698,18 +712,19 @@ postDriverBlock merchantShortId opCity reqDriverId = do
 ---------------------------------------------------------------------
 getDriverBlockReasonList :: ShortId DM.Merchant -> Context.City -> Flow [Common.BlockReason]
 getDriverBlockReasonList _ _ = do
-  convertToBlockReasonList <$> DBR.findAll
+  DBR.findAll >>= mapM convertToCommon
 
-convertToBlockReasonList :: [DBR.DriverBlockReason] -> [Common.BlockReason]
-convertToBlockReasonList = map convertToCommon
-
-convertToCommon :: DBR.DriverBlockReason -> Common.BlockReason
-convertToCommon res =
-  Common.BlockReason
-    { reasonCode = cast res.reasonCode,
-      blockReason = res.blockReason,
-      blockTimeInHours = res.blockTimeInHours
-    }
+-- | Block reasons are ops-configured rows: their text is looked up by the row's reasonCode
+--   as the ops key, with the stored text as the fallback.
+convertToCommon :: DBR.DriverBlockReason -> Flow Common.BlockReason
+convertToCommon res = do
+  blockReason <- traverse (CQTranslations.findTranslatedTextByOpsKey Nothing ENGLISH res.reasonCode.getId) res.blockReason
+  pure
+    Common.BlockReason
+      { reasonCode = cast res.reasonCode,
+        blockReason,
+        blockTimeInHours = res.blockTimeInHours
+      }
 
 ---------------------------------------------------------------------
 postDriverUnblock :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Text -> Maybe UTCTime -> Maybe UTCTime -> Maybe Bool -> Flow APISuccess
@@ -1582,6 +1597,7 @@ getDriverPanAadharSelfieDetailsList merchantShortId _opCity docType' driverID = 
         Common.PanAadharSelfieDetailsListResp
           { transactionId = txnId,
             verificationStatus = convertToVerificationStatus <$> status,
+            failureReason = textAsReceived <$> failureReason,
             imageId1 = image1 <&> getId . (.id),
             imageId2 = image2 <&> getId . (.id),
             ..
@@ -2060,7 +2076,7 @@ getDriverAirportPreference merchantShortId _opCity mbPhoneNumber mbVehicleNumber
     toHistoryItem :: DTDBT.DriverBlockTransactions -> Common.AirportBlockHistoryItem
     toHistoryItem h =
       Common.AirportBlockHistoryItem
-        { blockReason = h.blockReason,
+        { blockReason = textAsReceived <$> h.blockReason,
           blockLiftTime = h.blockLiftTime,
           blockedBy = h.requestorId,
           actionType = show <$> h.actionType,

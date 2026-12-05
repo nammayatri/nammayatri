@@ -86,3 +86,8 @@ ALTER TABLE atlas_driver_offer_bpp.vehicle ADD COLUMN exempt_parking_fee boolean
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+

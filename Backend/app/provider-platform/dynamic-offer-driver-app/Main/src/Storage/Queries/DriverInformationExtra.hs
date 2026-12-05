@@ -8,6 +8,7 @@ import qualified Domain.Types.DriverBlockTransactions as DTDBT
 import qualified Domain.Types.DriverFlowStatus as DFS
 import Domain.Types.DriverInformation as DriverInfo
 import Domain.Types.DriverLocation as DriverLocation
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.Merchant (Merchant)
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person as Person
@@ -668,6 +669,15 @@ updateOnboardingAs onboardingAs driverId = do
   now <- getCurrentTime
   updateOneWithKV
     [ Se.Set BeamDI.onboardingAs onboardingAs,
+      Se.Set BeamDI.updatedAt now
+    ]
+    [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]
+
+updateOnboardingType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe DFO.OnboardingType -> Id Person.Driver -> m ()
+updateOnboardingType onboardingType driverId = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamDI.onboardingType onboardingType,
       Se.Set BeamDI.updatedAt now
     ]
     [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]

@@ -330,6 +330,7 @@ updateByPrimaryKey (Domain.Types.DriverInformation.DriverInformation {..}) = do
       Se.Set Beam.onRide onRide,
       Se.Set Beam.onRideTripCategory onRideTripCategory,
       Se.Set Beam.onboardingAs onboardingAs,
+      Se.Set Beam.onboardingType onboardingType,
       Se.Set Beam.onboardingVehicleCategory onboardingVehicleCategory,
       Se.Set Beam.onlineDurationRefreshedAt onlineDurationRefreshedAt,
       Se.Set Beam.panNumberEncrypted (Storage.Queries.Transformers.FleetOwnerInformation.mkFieldEncrypted panNumber),

@@ -46,6 +46,9 @@ module Tools.Auth.DashboardUser
     FleetOwnerRegistration (..),
     beginFleetOwnerRegistration,
     completeFleetOwnerRegistration,
+    fleetOwnerAccessType,
+    fleetOwnerRoleSwitch,
+    setFleetOwnerRole,
     requestorCityAccess,
     requestorHasCapability,
   )
@@ -55,6 +58,7 @@ import "lib-dashboard" Dashboard.Common ()
 import qualified DashboardAlert.Domain.Types.Audience as Fields
 import qualified Data.Text as T
 import qualified "lib-dashboard" Domain.Types.Capability as DDashboardCapability
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified "lib-dashboard" Domain.Types.Person.Type as DDashboardPersonE (PersonE (..))
@@ -399,15 +403,15 @@ completeFleetOwnerRegistration ::
   Maybe Text ->
   Text ->
   Text ->
-  Bool ->
+  Maybe DFO.FleetType ->
   Bool ->
   m ()
-completeFleetOwnerRegistration fleetOwnerId mbNormalizedEmail firstName lastName isRentalFleet enabled = do
+completeFleetOwnerRegistration fleetOwnerId mbNormalizedEmail firstName lastName mbFleetType enabled = do
   encEmail :: Maybe (EncryptedHashed Text) <- forM mbNormalizedEmail encrypt
   runInDashboardDb $ do
     fleetOwner <- QDashboardPerson.findById (Id fleetOwnerId) >>= fromMaybeM (PersonDoesNotExist fleetOwnerId)
-    let fleetRole = if isRentalFleet then DDashboardRole.RENTAL_FLEET_OWNER else DDashboardRole.FLEET_OWNER
-    fleetOwnerRole <-
+    let mbFleetRole = mfilter (\fleetRole -> Just fleetRole /= fleetOwner.dashboardAccessType) (fleetOwnerAccessType <$> mbFleetType)
+    mbFleetOwnerRole <- forM mbFleetRole $ \fleetRole ->
       QDashboardRole.findByDashboardAccessType fleetRole
         >>= fromMaybeM (DashboardError.RoleDoesNotExist $ show fleetRole)
     when enabled $
@@ -415,8 +419,31 @@ completeFleetOwnerRegistration fleetOwnerId mbNormalizedEmail firstName lastName
         QDashboardPerson.updatePersonVerifiedStatus fleetOwner.id True
     let updFleetOwner = fleetOwner {DDashboardPersonE.firstName = firstName, DDashboardPersonE.lastName = lastName, DDashboardPersonE.email = maybe fleetOwner.email Just encEmail} :: DDashboardPerson.Person
     QDashboardPerson.updatePerson updFleetOwner.id updFleetOwner
-    unless (Just fleetRole == updFleetOwner.dashboardAccessType) $
+    whenJust mbFleetOwnerRole $ \fleetOwnerRole -> do
       QDashboardPerson.updatePersonRole updFleetOwner.id fleetOwnerRole
+      DashboardCapability.invalidatePerson updFleetOwner.id
+
+fleetOwnerAccessType :: DFO.FleetType -> DDashboardRole.DashboardAccessType
+fleetOwnerAccessType = \case
+  DFO.RENTAL_FLEET -> DDashboardRole.RENTAL_FLEET_OWNER
+  DFO.NORMAL_FLEET -> DDashboardRole.FLEET_OWNER
+  DFO.BUSINESS_FLEET -> DDashboardRole.FLEET_OWNER
+  DFO.NORMAL_PRIVATE_VEHICLE_FLEET -> DDashboardRole.FLEET_OWNER
+
+-- | The role a fleet login moves to for its new type, read before the type is saved so a missing role refuses the save.
+--   Nothing when the login has it already or is no fleet (an operator or an admin keeps its role).
+fleetOwnerRoleSwitch :: (DashboardAuthFlow m r, BeamFlow m r) => Text -> DFO.FleetType -> m (Maybe (Id DDashboardPerson.Person, DDashboardRole.Role))
+fleetOwnerRoleSwitch fleetOwnerId fleetType = runInDashboardDb $ do
+  let fleetRole = fleetOwnerAccessType fleetType
+  mbFleetOwner <- QDashboardPerson.findById (Id fleetOwnerId)
+  forM (mfilter (\fleetOwner -> DDashboardPerson.isFleetOwner fleetOwner && fleetOwner.dashboardAccessType /= Just fleetRole) mbFleetOwner) $ \fleetOwner ->
+    (fleetOwner.id,) <$> (QDashboardRole.findByDashboardAccessType fleetRole >>= fromMaybeM (DashboardError.RoleDoesNotExist $ show fleetRole))
+
+setFleetOwnerRole :: (DashboardAuthFlow m r, BeamFlow m r) => (Id DDashboardPerson.Person, DDashboardRole.Role) -> m ()
+setFleetOwnerRole (fleetOwnerId, fleetOwnerRole) = runInDashboardDb $ do
+  QDashboardPerson.updatePersonRole fleetOwnerId fleetOwnerRole
+  -- The cached capabilities are per person; the next call reads the new role's.
+  DashboardCapability.invalidatePerson fleetOwnerId
 
 -- | The caller's display name, as the joining-OTP endpoints expect it.
 --

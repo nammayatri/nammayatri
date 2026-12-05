@@ -57,6 +57,7 @@ library
       Dashboard.Common.RideDebug
       Dashboard.Common.RSFReconciliation
       Dashboard.Common.SpecialZone
+      Dashboard.Common.VehicleOwnership
       Domain.Action.Dashboard.AccessMatrix
       Domain.Action.Dashboard.Capability
       Domain.Action.Dashboard.EmailVerification

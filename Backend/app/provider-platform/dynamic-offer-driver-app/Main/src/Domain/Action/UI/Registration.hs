@@ -688,6 +688,7 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
             dailyExtraKms = Nothing,
             weeklyExtraKms = Nothing,
             onboardingAs = Nothing,
+            onboardingType = Nothing,
             tollRouteBlockedTill = Nothing,
             approved = Nothing,
             docsVerificationStatusUpdatedAt = Just now,

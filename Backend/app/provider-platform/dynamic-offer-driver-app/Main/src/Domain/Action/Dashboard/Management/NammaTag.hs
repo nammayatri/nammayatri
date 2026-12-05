@@ -86,6 +86,7 @@ import qualified Domain.Types.DriverBlockReason as DDBR
 import qualified Domain.Types.DriverPoolConfig as DTD
 import qualified Domain.Types.Exophone as DTEXO
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as DFODVC
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.GoHomeConfig as DGHC
 import qualified "beckn-spec" Domain.Types.Invoice as DTI
 import qualified Domain.Types.LeaderBoardConfigs as DLBC
@@ -235,6 +236,9 @@ instance YTH.GenericDefaults DDVC.FieldInfo where
           DDVC.images = Just [DDVC.ImageInfo {DDVC.title = "defaultText", DDVC.text = Just "defaultText", DDVC.imageUrl = Just "defaultUrl"}]
         }
     ]
+
+instance YTH.GenericDefaults DFO.OnboardingType where
+  genDef _ = [DFO.individualBaseOnboardingType]
 
 instance YTH.GenericDefaults DDVSC.MediaInfo where
   genDef _ =
@@ -1156,7 +1160,7 @@ postNammaTagConfigPilotGetConfigWithDimensions _merchantShortId _opCity configTy
       cfg <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = mocId}) Nothing
       pure LYT.TableDataResp {configs = map A.toJSON (maybeToList cfg)}
     LYT.DocumentVerificationConfig -> do
-      cfgs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = mocId, documentType = dimLookup "documentType" dims, vehicleCategory = dimLookup "vehicleCategory" dims}) (Just (SQDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId))
+      cfgs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = mocId, documentType = dimLookup "documentType" dims, vehicleCategory = dimLookup "vehicleCategory" dims, onboardingType = dimLookup "onboardingType" dims}) (Just (SQDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId))
       pure LYT.TableDataResp {configs = map A.toJSON cfgs}
     LYT.GoHomeConfig -> do
       cfg <- getConfig (GoHomeConfigDimensions {merchantOperatingCityId = mocId}) Nothing

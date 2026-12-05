@@ -21,6 +21,7 @@ imports:
   Meters: Kernel.Types.Common
   UpgradedTier: Domain.Types.UpgradedTier
   InitiatedBy: Domain.Types.InitiatedBy
+  OnboardingType: Domain.Types.FleetOwnership
 DriverInformation:
   tableName: driver_information
   types:
@@ -171,6 +172,7 @@ DriverInformation:
     dailyExtraKms: Maybe HighPrecMeters
     weeklyExtraKms: Maybe HighPrecMeters
     onboardingAs: Maybe OnboardingAs
+    onboardingType: Maybe OnboardingType
     approved: Maybe Bool
     isNew: Maybe Bool
     preferredMapProvider: Maybe MapProvider

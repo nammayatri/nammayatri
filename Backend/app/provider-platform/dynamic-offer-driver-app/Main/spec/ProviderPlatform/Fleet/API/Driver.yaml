@@ -1759,6 +1759,7 @@ types:
     - nomineeRel: Maybe Text
     - addressState: Maybe IndianState
     - onboardingAs: Maybe OnboardingAs
+    - onboardingType: Maybe Text
     - derive: "'HideSecrets"
   DriverDetailsRes:
     - driverId: Id Driver
