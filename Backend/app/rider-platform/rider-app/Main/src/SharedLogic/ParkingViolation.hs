@@ -19,9 +19,6 @@ import qualified API.Types.Dashboard.AppManagement.Tickets as API
 import qualified AWS.S3 as S3
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import qualified DashboardAlert.Storage.Queries.DashboardAlert as QDA
-import qualified Data.Aeson as A
-import qualified Data.Aeson.Key as AK
-import qualified Data.Aeson.Types as A
 import qualified Data.List as L
 import qualified Data.Text as T
 import qualified Domain.Action.UI.TicketService as TicketService
@@ -131,15 +128,19 @@ prepare merchantId place req = do
 create :: DDA.DashboardAlert -> Flow ()
 create = QDA.create
 
-cityParkingConfig :: DTP.TicketPlace -> Flow (Maybe A.Value)
+cityParkingConfig :: DTP.TicketPlace -> Flow (Maybe DRC.ParkingConfig)
 cityParkingConfig place =
   (\(config :: DRC.RiderConfig) -> config.parkingConfig) <$> (getConfig (RiderConfigDimensions {merchantOperatingCityId = place.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist place.merchantOperatingCityId.getId))
 
--- | rider_config.parkingConfig.violationFines, e.g. {"Clamping": 200, "Towing": 1000}; a missing type and Warning are 0.
-violationFine :: Maybe A.Value -> VehicleViolationType -> HighPrecMoney
-violationFine _ Warning = 0
+-- | rider_config.parkingConfig.violationFines, e.g. {"clamping": 200, "towing": 1000}; a missing type and Warning are 0.
+violationFine :: Maybe DRC.ParkingConfig -> VehicleViolationType -> HighPrecMoney
 violationFine mbCfg violationType =
-  fromMaybe 0 $ mbCfg >>= A.parseMaybe (A.withObject "parkingConfig" $ \o -> o A..: "violationFines" >>= (A..: AK.fromString (show violationType)))
+  fromMaybe 0 $ do
+    fines <- mbCfg >>= (.violationFines)
+    case violationType of
+      Warning -> Nothing
+      Clamping -> fines.clamping
+      Towing -> fines.towing
 
 -- | A live parking place of the rider's city.
 citizenPlace :: Id DP.Person -> Id DTP.TicketPlace -> Flow DTP.TicketPlace
@@ -155,11 +156,12 @@ citizenPlace personId placeId = do
 checkCitizenLimits :: Id DP.Person -> DTP.TicketPlace -> Text -> Flow ()
 checkCitizenLimits personId place vehicleNumber = do
   parkingConfig <- cityParkingConfig place
-  let limitOf name def = fromMaybe def $ parkingConfig >>= A.parseMaybe (A.withObject "parkingConfig" $ \o -> o A..: "citizenReportLimits" >>= (A..: name))
+  let limits = parkingConfig >>= (.citizenReportLimits)
+      limitOf field def = fromMaybe def (limits >>= field)
       key = ("ParkingViolationReport:" <>)
-  checkSlidingWindowLimitWithOptions (key "hour:" <> personId.getId) APIRateLimitOptions {limit = limitOf "perHour" 5, limitResetTimeInSec = 3600}
-  checkSlidingWindowLimitWithOptions (key "day:" <> personId.getId) APIRateLimitOptions {limit = limitOf "perDay" 20, limitResetTimeInSec = 86400}
-  checkSlidingWindowLimitWithOptions (key "plate:" <> place.id.getId <> ":" <> TicketService.normalizePlate vehicleNumber) APIRateLimitOptions {limit = 1, limitResetTimeInSec = limitOf "plateCooldownSeconds" 3600}
+  checkSlidingWindowLimitWithOptions (key "hour:" <> personId.getId) APIRateLimitOptions {limit = limitOf (.perHour) 5, limitResetTimeInSec = 3600}
+  checkSlidingWindowLimitWithOptions (key "day:" <> personId.getId) APIRateLimitOptions {limit = limitOf (.perDay) 20, limitResetTimeInSec = 86400}
+  checkSlidingWindowLimitWithOptions (key "plate:" <> place.id.getId <> ":" <> TicketService.normalizePlate vehicleNumber) APIRateLimitOptions {limit = 1, limitResetTimeInSec = limitOf (.plateCooldownSeconds) 3600}
 
 list ::
   Id DMOC.MerchantOperatingCity ->
