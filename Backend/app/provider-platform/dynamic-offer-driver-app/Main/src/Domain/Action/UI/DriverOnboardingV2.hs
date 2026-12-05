@@ -1422,10 +1422,11 @@ getDriverRegisterBankAccountLink ::
     ) ->
     Maybe DIB.InitiatedBy ->
     Maybe DMPM.PaymentMode ->
+    Maybe Text ->
     Environment.Flow API.Types.UI.DriverOnboardingV2.BankAccountLinkResp
   )
 -- paymentMode query param is intentionally ignored: the mode comes from the PaymentTest Namma Tag.
-getDriverRegisterBankAccountLink (mbPersonId, _, _) mbInitiatedBy _paymentMode = do
+getDriverRegisterBankAccountLink (mbPersonId, _, _) mbInitiatedBy _paymentMode mbReturnUrlHost = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let fetchPersonStripeInfo = do
@@ -1441,7 +1442,7 @@ getDriverRegisterBankAccountLink (mbPersonId, _, _) mbInitiatedBy _paymentMode =
               businessRegistrationNumber = Nothing
             }
   let driverRegisterBankAccountLinkHandle = SPBA.PersonRegisterBankAccountLinkHandle {fetchPersonStripeInfo}
-  SPBA.getPersonRegisterBankAccountLink driverRegisterBankAccountLinkHandle (Just $ fromMaybe DIB.DriverApp mbInitiatedBy) person
+  SPBA.getPersonRegisterBankAccountLink driverRegisterBankAccountLinkHandle (Just $ fromMaybe DIB.DriverApp mbInitiatedBy) mbReturnUrlHost person
 
 getDriverRegisterBankAccountStatus ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
