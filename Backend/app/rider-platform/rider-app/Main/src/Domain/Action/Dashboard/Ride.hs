@@ -797,7 +797,7 @@ postRidePayoutOfferSync merchantShortId _ _mbRequestorId req = withDynamicLogLev
               let (fareCtx, discountApplicableFareAmountTaxIncl) = SOffer.offerFareCtx booking.fareSettlementType totalFare.amount breakups
                   offerBasePrice = mkPrice (Just totalFare.currency) discountApplicableFareAmountTaxIncl
               offerStatsInput <- SPayment.buildOfferStatsInput person
-              mbRideOfferEntity <- SOffer.processRideOffer (Just offerStatsInput) booking person ride offerBasePrice fareCtx
+              mbRideOfferEntity <- SOffer.processRideOffer (Just offerStatsInput) booking person ride offerBasePrice fareCtx Nothing
               let ridePayoutAmount = maybe 0 (.payoutAmount) mbRideOfferEntity
                   cashLedgerCtx =
                     RidePaymentFinance.applyBookingProviderFieldsToCtx booking $

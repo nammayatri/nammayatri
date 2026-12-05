@@ -311,17 +311,24 @@ recomputeRideFinancialsForFareUpdate ::
   DBooking.Booking ->
   DRide.Ride ->
   DBUR.BookingUpdateRequest ->
+  -- | The drop the ride is moving to.
+  Maybe LatLong ->
   Flow ()
-recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq = do
+recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq mbNewDrop = do
   newFareParams <- QFP.findById bookingUpdateReq.fareParamsId >>= fromMaybeM (FareParametersNotFound bookingUpdateReq.fareParamsId.getId)
   mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
   newCommission <- FC.calculateCommission newFareParams mbFarePolicy
   let newCancellationDuesCommission = FC.calculateCancellationDuesCommission booking.cancellationDuesCommission newFareParams
   let softStaleAgainstBooking = booking.estimatedFare /= bookingUpdateReq.oldEstimatedFare
-      currentDiscount = if softStaleAgainstBooking then ride.discountAmount else bookingUpdateReq.discountAmount <|> ride.discountAmount
+      -- A fixed price is priced on the edit's drop: an edit out of its zone carries no discount, and an edit back in prices it again.
+      fixedPriceBookedDiscount = booking.discountAmount <* booking.fixedPriceIncludedCharges
+      currentDiscount
+        | softStaleAgainstBooking = ride.discountAmount <|> fixedPriceBookedDiscount
+        | isJust booking.fixedPriceIncludedCharges = bookingUpdateReq.discountAmount
+        | otherwise = bookingUpdateReq.discountAmount <|> ride.discountAmount
   rawDiscountAmount <-
     if softStaleAgainstBooking
-      then CallBAPInternal.refreshOfferDiscount booking currentDiscount Nothing booking.fareParams newFareParams
+      then (.discountAmount) <$> CallBAPInternal.refreshOfferDiscountWithTerms mbNewDrop booking currentDiscount Nothing booking.fareParams newFareParams
       else pure currentDiscount
   let finalDiscount = FC.clampDiscountToDiscountable booking.fixedPriceIncludedCharges newFareParams rawDiscountAmount
   QRide.updateCommissionAndDiscount newCommission newCancellationDuesCommission (FC.calculateCancellationDuesCommissionTax booking.cancellationDuesCommissionTaxBreakup newFareParams) finalDiscount ride.id

@@ -579,7 +579,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
             QFP.create fareParameters
             let validTill = addUTCTime (fromIntegral transporterConfig.editLocTimeThreshold) now
                 currentDiscount = (mbRide >>= (.discountAmount)) <|> booking.discountAmount
-            rawDiscountAmount <- CallBAPInternal.refreshOfferDiscount booking currentDiscount Nothing booking.fareParams fareParameters
+            rawDiscountAmount <- (.discountAmount) <$> CallBAPInternal.refreshOfferDiscountWithTerms (Just dropLatLong) booking currentDiscount Nothing booking.fareParams fareParameters
             let clampedDiscount = FC.clampDiscountToDiscountable booking.fixedPriceIncludedCharges fareParameters rawDiscountAmount
             bookingUpdateReq <- buildbookingUpdateRequest booking merchantOperatingCity.merchantId bapBookingUpdateRequestId fareParameters farePolicy.id maxEstimatedDist currentPoint estimatedDistance duration shortestRoute.staticDuration validTill mapsRouteReqInText routeInfoInText snapToRoadFailed clampedDiscount
             startLocMapping <- QLM.getLatestStartByEntityId bookingId.getId >>= fromMaybeM (InternalError $ "Latest start location mapping not found for bookingId: " <> bookingId.getId)
