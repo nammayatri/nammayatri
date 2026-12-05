@@ -24,6 +24,7 @@ VERBOSE=false
 VERBOSE_PRETTY=false
 DEBUG_MODE=false
 DEBUG_ERRORS_ONLY=false
+WAIT_READY=true
 args=()
 for arg in "$@"; do
     case "$arg" in
@@ -31,6 +32,7 @@ for arg in "$@"; do
         --verbose-pretty|-vp) VERBOSE=true; VERBOSE_PRETTY=true ;;
         -de) DEBUG_MODE=true; DEBUG_ERRORS_ONLY=true ;;
         -d) DEBUG_MODE=true ;;
+        --no-wait-ready) WAIT_READY=false ;;
         *) args+=("$arg") ;;
     esac
 done
@@ -57,6 +59,7 @@ INTERCITY_DIR="$SCRIPT_DIR/collections/IntercityRideFlow"
 RENTAL_DIR="$SCRIPT_DIR/collections/RentalRideFlow"
 SCHEDULED_DIR="$SCRIPT_DIR/collections/ScheduledBookingFlow"
 FLEET_DIR="$SCRIPT_DIR/collections/FleetManagementFlow"
+INTL_ONBOARDING_DIR="$SCRIPT_DIR/collections/InternationalOnboardingFlow"
 SMS_DIR="$SCRIPT_DIR/collections/KaleyraSmsFlow"
 OPHUB_DIR="$SCRIPT_DIR/collections/OperationHubFlow"
 # Login / OTP rules (e.g. SMS OTP country restriction).
@@ -762,6 +765,7 @@ run_intercity() { run_frfs "$INTERCITY_DIR" "INTERCITY" "${1:-}" "${2:-}"; }
 run_rental() { run_frfs "$RENTAL_DIR" "RENTAL" "${1:-}" "${2:-}"; }
 run_scheduled() { run_frfs "$SCHEDULED_DIR" "SCHEDULED BOOKING" "${1:-}" "${2:-}"; }
 run_fleet() { run_frfs "$FLEET_DIR" "FLEET MANAGEMENT" "${1:-}" "${2:-}"; }
+run_intl_onboarding() { run_frfs "$INTL_ONBOARDING_DIR" "INTERNATIONAL ONBOARDING" "${1:-}" "${2:-}"; }
 run_sms() {
     echo ""
     echo "  NOTE: OTP tests run with useFakeSms (no real SMS sent)."
@@ -922,6 +926,7 @@ show_help() {
     echo "  intercity           Run intercity ride suites (Bangalore -> Mysore, normal + airport OTP)"
     echo "  rental              Run rental ride suites (Bangalore 4hr/40km, normal + airport OTP)"
     echo "  fleet               Run fleet management suites (driver name, association)"
+    echo "  intl-onboarding     Run international onboarding suites (rental fleet, business fleet, self-employed)"
     echo "  sms|kaleyra         Run Kaleyra SMS integration tests (non-OTP needs test_phone_number in env)"
     echo "  ophub               Run operation hub suites (hub requests, driver mobile search)"
     echo "  airport             Run airport taxi booth flow suites (Delhi BHARAT_TAXI)"
@@ -949,6 +954,7 @@ show_help() {
     echo "  --check             Check for stuck DB entities"
     echo "  -d                  Debug: capture per-API service logs to assets/test-logs/"
     echo "  -de                 Debug errors: capture service logs only for failed APIs"
+    echo "  --no-wait-ready     Run even when process-compose reports required processes not up"
     echo "  --verbose, -v       Show API request/response details"
     echo "  --verbose-pretty, -vp  Full request/response JSON pretty-printed"
     echo "  --help, -h          Show this help"
@@ -988,7 +994,65 @@ show_help() {
     echo "  ./run-tests.sh online BF_Helsinki -de             # Debug: per-API service logs for errors only"
 }
 
+STACK_OPTIONAL_PROCESSES="test-dashboard control-centre db-manager-frontend db-manager-backend metabase metabase-setup victoria-metrics log-cleaner"
+
+stack_not_ready() {
+    local sock="$1"
+    curl -s --max-time 10 --unix-socket "$sock" http://localhost/processes \
+        | OPTIONAL="$STACK_OPTIONAL_PROCESSES" python3 -c '
+import json, os, sys
+optional = set(os.environ["OPTIONAL"].split())
+try:
+    body = json.load(sys.stdin)
+except ValueError:
+    print("process-compose (no answer on its socket)")
+    sys.exit()
+for p in sorted(body.get("data", body) if isinstance(body, dict) else body, key=lambda p: p["name"]):
+    name, status, ready, code = p["name"], p.get("status"), p.get("is_ready"), p.get("exit_code")
+    if name in optional or status == "Disabled":
+        continue
+    if status == "Running" and ready != "Not Ready":
+        continue
+    if status == "Completed" and code == 0:
+        continue
+    detail = f", exit {code}" if status == "Completed" else (", not ready" if ready == "Not Ready" else "")
+    print(f"{name} ({status}{detail})")
+'
+}
+
+ensure_stack_ready() {
+    local root sock timeout waited=0 not_ready
+    root="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+    sock="${PC_SOCKET_PATH:-$root/data/process-compose.sock}"
+    if [ ! -S "$sock" ]; then
+        echo "Stack readiness: no process-compose socket at $sock, not checked"
+        return 0
+    fi
+    timeout="${READY_TIMEOUT_SECONDS:-300}"
+    while :; do
+        not_ready=$(stack_not_ready "$sock")
+        [ -z "$not_ready" ] && { echo "Stack readiness: all required processes up"; return 0; }
+        if echo "$not_ready" | grep -qE "\((Skipped|Error|Completed)" || [ "$waited" -ge "$timeout" ]; then
+            echo "Stack not ready, tests not started. Required processes not up:"
+            echo "$not_ready" | sed 's/^/  /'
+            echo "Reset the stack in place (stops every process, wipes data/, starts them in dependency order, syncs config):"
+            echo "  curl -X POST http://localhost:7082/api/stack/reset -H 'Content-Type: application/json' -d '{\"syncFrom\":\"master\",\"version\":\"v21\"}'"
+            echo "Restarting a single Pending process can wedge it in Terminating; reset the stack instead."
+            echo "Skip this check with --no-wait-ready."
+            return 1
+        fi
+        [ "$waited" -eq 0 ] && echo "Stack readiness: waiting up to ${timeout}s for: $(echo "$not_ready" | tr '\n' ' ')"
+        sleep 5
+        waited=$((waited + 5))
+    done
+}
+
 # ── Main ──
+
+case "${1:-}" in
+    --help|-h|--setup|sync-config|--list|--check) ;;
+    *) [ "$WAIT_READY" = true ] && { ensure_stack_ready || exit 1; } ;;
+esac
 
 case "${1:-}" in
     --help|-h)
@@ -1073,6 +1137,9 @@ case "${1:-}" in
         ;;
     fleet)
         run_fleet "${2:-}" "${3:-}"
+        ;;
+    intl-onboarding)
+        run_intl_onboarding "${2:-}" "${3:-}"
         ;;
     sms|kaleyra)
         run_sms "${2:-}" "${3:-}"

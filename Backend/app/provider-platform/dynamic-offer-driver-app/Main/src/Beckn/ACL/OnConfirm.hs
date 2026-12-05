@@ -30,7 +30,7 @@ import Domain.Types
 import Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.FarePolicy as FarePolicyD
-import qualified Domain.Types.Person as DP
+import qualified Domain.Types.FleetOwnership as DFO
 import Environment (Flow)
 import qualified Environment as Fields
 import qualified Kernel.External.Payment.Stripe.Types as Stripe
@@ -84,10 +84,8 @@ resolveBPPInvoiceInfo res = do
       merchantGstin = (mbMerchantOpCity >>= (.gstin)) <|> merchant.gstin
   mbFleetInfo <- case res.rideInfo of
     Just rideInfo -> do
-      mFleetAssoc <- QFDA.findByDriverId rideInfo.driver.id True
-      case mFleetAssoc of
-        Just assoc -> QFOI.findByPrimaryKey (Id assoc.fleetOwnerId :: Id DP.Person)
-        Nothing -> pure Nothing
+      mbFleetOwnerInfo <- maybe (pure Nothing) (QFOI.findByPrimaryKey . Id . (.fleetOwnerId)) =<< QFDA.findByDriverId rideInfo.driver.id True
+      pure $ mfilter (\fleetInfo -> QFDA.companyOwnershipOfFleet (Just fleetInfo) /= DFO.DriverOwned) mbFleetOwnerInfo
     Nothing -> pure Nothing
   mbFleetGstin <- decryptWithDefault (mbFleetInfo >>= (.gstNumber)) (mbFleetInfo >>= (.gstNumberDec))
   pure $ case mbFleetInfo of

@@ -46,99 +46,91 @@ type API =
          )
   )
     :<|> ( ( TokenAuth
-               :> ( "driver"
-                      :> ( "rateCard"
-                             :> ( QueryParam
-                                    "distance"
-                                    Kernel.Types.Common.Meters
-                                    :> ( QueryParam
-                                           "durationInMin"
-                                           Kernel.Types.Common.Minutes
-                                           :> ( QueryParam
-                                                  "tripCategory"
-                                                  Domain.Types.Common.TripCategory
-                                                  :> ( QueryParam
-                                                         "vehicleServiceTier"
-                                                         Domain.Types.Common.ServiceTierType
-                                                         :> Get
-                                                              '[JSON]
-                                                              [API.Types.UI.DriverOnboardingV2.RateCardResp]
-                                                     )
-                                              )
-                                       )
-                                )
+               :> ( "onboarding"
+                      :> ( "flows"
+                             :> Get
+                                  '[JSON]
+                                  [API.Types.UI.DriverOnboardingV2.OnboardingFlowAPIEntity]
                          )
                   )
            )
              :<|> ( ( TokenAuth
                         :> ( "driver"
-                               :> ( "vehiclePhotos"
-                                      :> ( MandatoryQueryParam
-                                             "rcNo"
-                                             Kernel.Prelude.Text
-                                             :> Get
-                                                  '[JSON]
-                                                  API.Types.UI.DriverOnboardingV2.VehiclePhotosResp
+                               :> ( "rateCard"
+                                      :> ( QueryParam
+                                             "distance"
+                                             Kernel.Types.Common.Meters
+                                             :> ( QueryParam
+                                                    "durationInMin"
+                                                    Kernel.Types.Common.Minutes
+                                                    :> ( QueryParam
+                                                           "tripCategory"
+                                                           Domain.Types.Common.TripCategory
+                                                           :> ( QueryParam
+                                                                  "vehicleServiceTier"
+                                                                  Domain.Types.Common.ServiceTierType
+                                                                  :> Get
+                                                                       '[JSON]
+                                                                       [API.Types.UI.DriverOnboardingV2.RateCardResp]
+                                                              )
+                                                       )
+                                                )
                                          )
                                   )
                            )
                     )
                       :<|> ( ( TokenAuth
                                  :> ( "driver"
-                                        :> ( "vehiclePhotosB64"
-                                               :> ( QueryParam
-                                                      "back"
-                                                      Kernel.Prelude.Bool
-                                                      :> ( QueryParam
-                                                             "backInterior"
-                                                             Kernel.Prelude.Bool
-                                                             :> ( QueryParam
-                                                                    "front"
-                                                                    Kernel.Prelude.Bool
-                                                                    :> ( QueryParam
-                                                                           "frontInterior"
-                                                                           Kernel.Prelude.Bool
-                                                                           :> ( QueryParam
-                                                                                  "left"
-                                                                                  Kernel.Prelude.Bool
-                                                                                  :> ( QueryParam
-                                                                                         "odometer"
-                                                                                         Kernel.Prelude.Bool
-                                                                                         :> ( QueryParam
-                                                                                                "onlyLatest"
-                                                                                                Kernel.Prelude.Bool
-                                                                                                :> ( QueryParam
-                                                                                                       "right"
-                                                                                                       Kernel.Prelude.Bool
-                                                                                                       :> ( MandatoryQueryParam
-                                                                                                              "rcNo"
-                                                                                                              Kernel.Prelude.Text
-                                                                                                              :> Get
-                                                                                                                   '[JSON]
-                                                                                                                   API.Types.UI.DriverOnboardingV2.VehiclePhotosResp
-                                                                                                          )
-                                                                                                   )
-                                                                                            )
-                                                                                     )
-                                                                              )
-                                                                       )
-                                                                )
-                                                         )
+                                        :> ( "vehiclePhotos"
+                                               :> ( MandatoryQueryParam
+                                                      "rcNo"
+                                                      Kernel.Prelude.Text
+                                                      :> Get
+                                                           '[JSON]
+                                                           API.Types.UI.DriverOnboardingV2.VehiclePhotosResp
                                                   )
                                            )
                                     )
                              )
                                :<|> ( ( TokenAuth
                                           :> ( "driver"
-                                                 :> ( "rc"
-                                                        :> ( "takeover"
-                                                               :> ( "verifyPhoto"
-                                                                      :> ( ReqBody
-                                                                             '[JSON]
-                                                                             API.Types.UI.DriverOnboardingV2.RCTakeoverPhotoReq
-                                                                             :> Post
-                                                                                  '[JSON]
-                                                                                  API.Types.UI.DriverOnboardingV2.RCTakeoverPhotoResp
+                                                 :> ( "vehiclePhotosB64"
+                                                        :> ( QueryParam
+                                                               "back"
+                                                               Kernel.Prelude.Bool
+                                                               :> ( QueryParam
+                                                                      "backInterior"
+                                                                      Kernel.Prelude.Bool
+                                                                      :> ( QueryParam
+                                                                             "front"
+                                                                             Kernel.Prelude.Bool
+                                                                             :> ( QueryParam
+                                                                                    "frontInterior"
+                                                                                    Kernel.Prelude.Bool
+                                                                                    :> ( QueryParam
+                                                                                           "left"
+                                                                                           Kernel.Prelude.Bool
+                                                                                           :> ( QueryParam
+                                                                                                  "odometer"
+                                                                                                  Kernel.Prelude.Bool
+                                                                                                  :> ( QueryParam
+                                                                                                         "onlyLatest"
+                                                                                                         Kernel.Prelude.Bool
+                                                                                                         :> ( QueryParam
+                                                                                                                "right"
+                                                                                                                Kernel.Prelude.Bool
+                                                                                                                :> ( MandatoryQueryParam
+                                                                                                                       "rcNo"
+                                                                                                                       Kernel.Prelude.Text
+                                                                                                                       :> Get
+                                                                                                                            '[JSON]
+                                                                                                                            API.Types.UI.DriverOnboardingV2.VehiclePhotosResp
+                                                                                                                   )
+                                                                                                            )
+                                                                                                     )
+                                                                                              )
+                                                                                       )
+                                                                                )
                                                                          )
                                                                   )
                                                            )
@@ -147,141 +139,133 @@ type API =
                                       )
                                         :<|> ( ( TokenAuth
                                                    :> ( "driver"
-                                                          :> ( "updateAirCondition"
-                                                                 :> ( ReqBody
-                                                                        '[JSON]
-                                                                        API.Types.UI.DriverOnboardingV2.UpdateAirConditionUpdateRequest
-                                                                        :> Post
-                                                                             '[JSON]
-                                                                             Kernel.Types.APISuccess.APISuccess
+                                                          :> ( "rc"
+                                                                 :> ( "takeover"
+                                                                        :> ( "verifyPhoto"
+                                                                               :> ( ReqBody
+                                                                                      '[JSON]
+                                                                                      API.Types.UI.DriverOnboardingV2.RCTakeoverPhotoReq
+                                                                                      :> Post
+                                                                                           '[JSON]
+                                                                                           API.Types.UI.DriverOnboardingV2.RCTakeoverPhotoResp
+                                                                                  )
+                                                                           )
                                                                     )
                                                              )
                                                       )
                                                )
                                                  :<|> ( ( TokenAuth
                                                             :> ( "driver"
-                                                                   :> ( "vehicleServiceTiers"
-                                                                          :> Get
-                                                                               '[JSON]
-                                                                               API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
+                                                                   :> ( "updateAirCondition"
+                                                                          :> ( ReqBody
+                                                                                 '[JSON]
+                                                                                 API.Types.UI.DriverOnboardingV2.UpdateAirConditionUpdateRequest
+                                                                                 :> Post
+                                                                                      '[JSON]
+                                                                                      Kernel.Types.APISuccess.APISuccess
+                                                                             )
                                                                       )
                                                                )
                                                         )
                                                           :<|> ( ( TokenAuth
                                                                      :> ( "driver"
-                                                                            :> ( "updateServiceTiers"
-                                                                                   :> ( ReqBody
-                                                                                          '[JSON]
-                                                                                          API.Types.UI.DriverOnboardingV2.UpdateServiceTiersReq
-                                                                                          :> Post
-                                                                                               '[JSON]
-                                                                                               Kernel.Types.APISuccess.APISuccess
-                                                                                      )
+                                                                            :> ( "vehicleServiceTiers"
+                                                                                   :> Get
+                                                                                        '[JSON]
+                                                                                        API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
                                                                                )
                                                                         )
                                                                  )
                                                                    :<|> ( ( TokenAuth
                                                                               :> ( "driver"
-                                                                                     :> ( "register"
-                                                                                            :> ( "ssn"
-                                                                                                   :> ( ReqBody
-                                                                                                          '[JSON]
-                                                                                                          API.Types.UI.DriverOnboardingV2.SSNReq
-                                                                                                          :> Post
-                                                                                                               '[JSON]
-                                                                                                               Kernel.Types.APISuccess.APISuccess
-                                                                                                      )
+                                                                                     :> ( "updateServiceTiers"
+                                                                                            :> ( ReqBody
+                                                                                                   '[JSON]
+                                                                                                   API.Types.UI.DriverOnboardingV2.UpdateServiceTiersReq
+                                                                                                   :> Post
+                                                                                                        '[JSON]
+                                                                                                        Kernel.Types.APISuccess.APISuccess
                                                                                                )
                                                                                         )
                                                                                  )
                                                                           )
                                                                             :<|> ( ( TokenAuth
                                                                                        :> ( "driver"
-                                                                                              :> ( "verify"
-                                                                                                     :> ( "bankAccount"
+                                                                                              :> ( "register"
+                                                                                                     :> ( "ssn"
                                                                                                             :> ( ReqBody
                                                                                                                    '[JSON]
-                                                                                                                   API.Types.UI.DriverOnboardingV2.VerifyBankAccReq
+                                                                                                                   API.Types.UI.DriverOnboardingV2.SSNReq
                                                                                                                    :> Post
                                                                                                                         '[JSON]
-                                                                                                                        Kernel.External.Verification.Interface.Types.VerifyAsyncResp
+                                                                                                                        Kernel.Types.APISuccess.APISuccess
                                                                                                                )
                                                                                                         )
                                                                                                  )
                                                                                           )
                                                                                    )
                                                                                      :<|> ( ( TokenAuth
-                                                                                                :> ( Capture
-                                                                                                       "requestId"
-                                                                                                       Kernel.Prelude.Text
-                                                                                                       :> ( "info"
+                                                                                                :> ( "driver"
+                                                                                                       :> ( "verify"
                                                                                                               :> ( "bankAccount"
-                                                                                                                     :> ( MandatoryQueryParam
-                                                                                                                            "driverId"
-                                                                                                                            (Kernel.Types.Id.Id Domain.Types.Person.Driver)
-                                                                                                                            :> Get
+                                                                                                                     :> ( ReqBody
+                                                                                                                            '[JSON]
+                                                                                                                            API.Types.UI.DriverOnboardingV2.VerifyBankAccReq
+                                                                                                                            :> Post
                                                                                                                                  '[JSON]
-                                                                                                                                 Kernel.External.Verification.Types.BankAccountVerificationResponse
+                                                                                                                                 Kernel.External.Verification.Interface.Types.VerifyAsyncResp
                                                                                                                         )
                                                                                                                  )
                                                                                                           )
                                                                                                    )
                                                                                             )
                                                                                               :<|> ( ( TokenAuth
-                                                                                                         :> ( "driver"
-                                                                                                                :> ( "delete"
+                                                                                                         :> ( Capture
+                                                                                                                "requestId"
+                                                                                                                Kernel.Prelude.Text
+                                                                                                                :> ( "info"
                                                                                                                        :> ( "bankAccount"
-                                                                                                                              :> Post
-                                                                                                                                   '[JSON]
-                                                                                                                                   Kernel.Types.APISuccess.APISuccess
+                                                                                                                              :> ( MandatoryQueryParam
+                                                                                                                                     "driverId"
+                                                                                                                                     (Kernel.Types.Id.Id Domain.Types.Person.Driver)
+                                                                                                                                     :> Get
+                                                                                                                                          '[JSON]
+                                                                                                                                          Kernel.External.Verification.Types.BankAccountVerificationResponse
+                                                                                                                                 )
                                                                                                                           )
                                                                                                                    )
                                                                                                             )
                                                                                                      )
                                                                                                        :<|> ( ( TokenAuth
                                                                                                                   :> ( "driver"
-                                                                                                                         :> ( "backgroundVerification"
-                                                                                                                                :> Post
-                                                                                                                                     '[JSON]
-                                                                                                                                     Kernel.Types.APISuccess.APISuccess
+                                                                                                                         :> ( "delete"
+                                                                                                                                :> ( "bankAccount"
+                                                                                                                                       :> Post
+                                                                                                                                            '[JSON]
+                                                                                                                                            Kernel.Types.APISuccess.APISuccess
+                                                                                                                                   )
                                                                                                                             )
                                                                                                                      )
                                                                                                               )
                                                                                                                 :<|> ( ( TokenAuth
                                                                                                                            :> ( "driver"
-                                                                                                                                  :> ( "register"
-                                                                                                                                         :> ( "pancard"
-                                                                                                                                                :> ( ReqBody
-                                                                                                                                                       '[JSON]
-                                                                                                                                                       API.Types.UI.DriverOnboardingV2.DriverPanReq
-                                                                                                                                                       :> Post
-                                                                                                                                                            '[JSON]
-                                                                                                                                                            Kernel.Types.APISuccess.APISuccess
-                                                                                                                                                   )
-                                                                                                                                            )
+                                                                                                                                  :> ( "backgroundVerification"
+                                                                                                                                         :> Post
+                                                                                                                                              '[JSON]
+                                                                                                                                              Kernel.Types.APISuccess.APISuccess
                                                                                                                                      )
                                                                                                                               )
                                                                                                                        )
                                                                                                                          :<|> ( ( TokenAuth
                                                                                                                                     :> ( "driver"
                                                                                                                                            :> ( "register"
-                                                                                                                                                  :> ( "bankAccount"
-                                                                                                                                                         :> ( "link"
-                                                                                                                                                                :> ( QueryParam
-                                                                                                                                                                       "initiatedBy"
-                                                                                                                                                                       Domain.Types.InitiatedBy.InitiatedBy
-                                                                                                                                                                       :> ( QueryParam
-                                                                                                                                                                              "paymentMode"
-                                                                                                                                                                              Domain.Types.Extra.MerchantPaymentMethod.PaymentMode
-                                                                                                                                                                              :> ( QueryParam
-                                                                                                                                                                                     "returnUrlHost"
-                                                                                                                                                                                     Kernel.Prelude.Text
-                                                                                                                                                                                     :> Get
-                                                                                                                                                                                          '[JSON]
-                                                                                                                                                                                          API.Types.UI.DriverOnboardingV2.BankAccountLinkResp
-                                                                                                                                                                                 )
-                                                                                                                                                                          )
-                                                                                                                                                                   )
+                                                                                                                                                  :> ( "pancard"
+                                                                                                                                                         :> ( ReqBody
+                                                                                                                                                                '[JSON]
+                                                                                                                                                                API.Types.UI.DriverOnboardingV2.DriverPanReq
+                                                                                                                                                                :> Post
+                                                                                                                                                                     '[JSON]
+                                                                                                                                                                     Kernel.Types.APISuccess.APISuccess
                                                                                                                                                             )
                                                                                                                                                      )
                                                                                                                                               )
@@ -291,13 +275,21 @@ type API =
                                                                                                                                              :> ( "driver"
                                                                                                                                                     :> ( "register"
                                                                                                                                                            :> ( "bankAccount"
-                                                                                                                                                                  :> ( "status"
+                                                                                                                                                                  :> ( "link"
                                                                                                                                                                          :> ( QueryParam
-                                                                                                                                                                                "forceRefresh"
-                                                                                                                                                                                Kernel.Prelude.Bool
-                                                                                                                                                                                :> Get
-                                                                                                                                                                                     '[JSON]
-                                                                                                                                                                                     API.Types.UI.DriverOnboardingV2.BankAccountResp
+                                                                                                                                                                                "initiatedBy"
+                                                                                                                                                                                Domain.Types.InitiatedBy.InitiatedBy
+                                                                                                                                                                                :> ( QueryParam
+                                                                                                                                                                                       "paymentMode"
+                                                                                                                                                                                       Domain.Types.Extra.MerchantPaymentMethod.PaymentMode
+                                                                                                                                                                                       :> ( QueryParam
+                                                                                                                                                                                              "returnUrlHost"
+                                                                                                                                                                                              Kernel.Prelude.Text
+                                                                                                                                                                                              :> Get
+                                                                                                                                                                                                   '[JSON]
+                                                                                                                                                                                                   API.Types.UI.DriverOnboardingV2.BankAccountLinkResp
+                                                                                                                                                                                          )
+                                                                                                                                                                                   )
                                                                                                                                                                             )
                                                                                                                                                                      )
                                                                                                                                                               )
@@ -307,13 +299,15 @@ type API =
                                                                                                                                            :<|> ( ( TokenAuth
                                                                                                                                                       :> ( "driver"
                                                                                                                                                              :> ( "register"
-                                                                                                                                                                    :> ( "getLiveSelfie"
-                                                                                                                                                                           :> ( MandatoryQueryParam
-                                                                                                                                                                                  "status"
-                                                                                                                                                                                  Domain.Types.Image.SelfieFetchStatus
-                                                                                                                                                                                  :> Get
-                                                                                                                                                                                       '[JSON]
-                                                                                                                                                                                       API.Types.UI.DriverOnboardingV2.GetLiveSelfieResp
+                                                                                                                                                                    :> ( "bankAccount"
+                                                                                                                                                                           :> ( "status"
+                                                                                                                                                                                  :> ( QueryParam
+                                                                                                                                                                                         "forceRefresh"
+                                                                                                                                                                                         Kernel.Prelude.Bool
+                                                                                                                                                                                         :> Get
+                                                                                                                                                                                              '[JSON]
+                                                                                                                                                                                              API.Types.UI.DriverOnboardingV2.BankAccountResp
+                                                                                                                                                                                     )
                                                                                                                                                                               )
                                                                                                                                                                        )
                                                                                                                                                                 )
@@ -322,13 +316,13 @@ type API =
                                                                                                                                                     :<|> ( ( TokenAuth
                                                                                                                                                                :> ( "driver"
                                                                                                                                                                       :> ( "register"
-                                                                                                                                                                             :> ( "aadhaarCard"
-                                                                                                                                                                                    :> ( ReqBody
-                                                                                                                                                                                           '[JSON]
-                                                                                                                                                                                           API.Types.UI.DriverOnboardingV2.AadhaarCardReq
-                                                                                                                                                                                           :> Post
+                                                                                                                                                                             :> ( "getLiveSelfie"
+                                                                                                                                                                                    :> ( MandatoryQueryParam
+                                                                                                                                                                                           "status"
+                                                                                                                                                                                           Domain.Types.Image.SelfieFetchStatus
+                                                                                                                                                                                           :> Get
                                                                                                                                                                                                 '[JSON]
-                                                                                                                                                                                                Kernel.Types.APISuccess.APISuccess
+                                                                                                                                                                                                API.Types.UI.DriverOnboardingV2.GetLiveSelfieResp
                                                                                                                                                                                        )
                                                                                                                                                                                 )
                                                                                                                                                                          )
@@ -337,10 +331,10 @@ type API =
                                                                                                                                                              :<|> ( ( TokenAuth
                                                                                                                                                                         :> ( "driver"
                                                                                                                                                                                :> ( "register"
-                                                                                                                                                                                      :> ( "logHvSdkCall"
+                                                                                                                                                                                      :> ( "aadhaarCard"
                                                                                                                                                                                              :> ( ReqBody
                                                                                                                                                                                                     '[JSON]
-                                                                                                                                                                                                    API.Types.UI.DriverOnboardingV2.HVSdkCallLogReq
+                                                                                                                                                                                                    API.Types.UI.DriverOnboardingV2.AadhaarCardReq
                                                                                                                                                                                                     :> Post
                                                                                                                                                                                                          '[JSON]
                                                                                                                                                                                                          Kernel.Types.APISuccess.APISuccess
@@ -352,10 +346,10 @@ type API =
                                                                                                                                                                       :<|> ( ( TokenAuth
                                                                                                                                                                                  :> ( "driver"
                                                                                                                                                                                         :> ( "register"
-                                                                                                                                                                                               :> ( "commonDocument"
+                                                                                                                                                                                               :> ( "logHvSdkCall"
                                                                                                                                                                                                       :> ( ReqBody
                                                                                                                                                                                                              '[JSON]
-                                                                                                                                                                                                             API.Types.UI.DriverOnboardingV2.CommonDocumentReq
+                                                                                                                                                                                                             API.Types.UI.DriverOnboardingV2.HVSdkCallLogReq
                                                                                                                                                                                                              :> Post
                                                                                                                                                                                                                   '[JSON]
                                                                                                                                                                                                                   Kernel.Types.APISuccess.APISuccess
@@ -366,22 +360,14 @@ type API =
                                                                                                                                                                              )
                                                                                                                                                                                :<|> ( ( TokenAuth
                                                                                                                                                                                           :> ( "driver"
-                                                                                                                                                                                                 :> ( "fleet"
-                                                                                                                                                                                                        :> ( "rcs"
-                                                                                                                                                                                                               :> ( QueryParam
-                                                                                                                                                                                                                      "limit"
-                                                                                                                                                                                                                      Kernel.Prelude.Int
-                                                                                                                                                                                                                      :> ( QueryParam
-                                                                                                                                                                                                                             "offset"
-                                                                                                                                                                                                                             Kernel.Prelude.Int
-                                                                                                                                                                                                                             :> ( QueryParam
-                                                                                                                                                                                                                                    "searchString"
-                                                                                                                                                                                                                                    Kernel.Prelude.Text
-                                                                                                                                                                                                                                    :> Get
-                                                                                                                                                                                                                                         '[JSON]
-                                                                                                                                                                                                                                         API.Types.UI.DriverOnboardingV2.FleetRCListRes
-                                                                                                                                                                                                                                )
-                                                                                                                                                                                                                         )
+                                                                                                                                                                                                 :> ( "register"
+                                                                                                                                                                                                        :> ( "commonDocument"
+                                                                                                                                                                                                               :> ( ReqBody
+                                                                                                                                                                                                                      '[JSON]
+                                                                                                                                                                                                                      API.Types.UI.DriverOnboardingV2.CommonDocumentReq
+                                                                                                                                                                                                                      :> Post
+                                                                                                                                                                                                                           '[JSON]
+                                                                                                                                                                                                                           Kernel.Types.APISuccess.APISuccess
                                                                                                                                                                                                                   )
                                                                                                                                                                                                            )
                                                                                                                                                                                                     )
@@ -389,76 +375,100 @@ type API =
                                                                                                                                                                                       )
                                                                                                                                                                                         :<|> ( ( TokenAuth
                                                                                                                                                                                                    :> ( "driver"
-                                                                                                                                                                                                          :> ( "linkToFleet"
-                                                                                                                                                                                                                 :> ( ReqBody
-                                                                                                                                                                                                                        '[JSON]
-                                                                                                                                                                                                                        API.Types.UI.DriverOnboardingV2.LinkToFleetReq
-                                                                                                                                                                                                                        :> Post
-                                                                                                                                                                                                                             '[JSON]
-                                                                                                                                                                                                                             Kernel.Types.APISuccess.APISuccess
+                                                                                                                                                                                                          :> ( "fleet"
+                                                                                                                                                                                                                 :> ( "rcs"
+                                                                                                                                                                                                                        :> ( QueryParam
+                                                                                                                                                                                                                               "limit"
+                                                                                                                                                                                                                               Kernel.Prelude.Int
+                                                                                                                                                                                                                               :> ( QueryParam
+                                                                                                                                                                                                                                      "offset"
+                                                                                                                                                                                                                                      Kernel.Prelude.Int
+                                                                                                                                                                                                                                      :> ( QueryParam
+                                                                                                                                                                                                                                             "searchString"
+                                                                                                                                                                                                                                             Kernel.Prelude.Text
+                                                                                                                                                                                                                                             :> Get
+                                                                                                                                                                                                                                                  '[JSON]
+                                                                                                                                                                                                                                                  API.Types.UI.DriverOnboardingV2.FleetRCListRes
+                                                                                                                                                                                                                                         )
+                                                                                                                                                                                                                                  )
+                                                                                                                                                                                                                           )
                                                                                                                                                                                                                     )
                                                                                                                                                                                                              )
                                                                                                                                                                                                       )
                                                                                                                                                                                                )
                                                                                                                                                                                                  :<|> ( ( TokenAuth
                                                                                                                                                                                                             :> ( "driver"
-                                                                                                                                                                                                                   :> ( "onboarding"
-                                                                                                                                                                                                                          :> ( "shareLink"
+                                                                                                                                                                                                                   :> ( "linkToFleet"
+                                                                                                                                                                                                                          :> ( ReqBody
+                                                                                                                                                                                                                                 '[JSON]
+                                                                                                                                                                                                                                 API.Types.UI.DriverOnboardingV2.LinkToFleetReq
                                                                                                                                                                                                                                  :> Post
                                                                                                                                                                                                                                       '[JSON]
-                                                                                                                                                                                                                                      API.Types.UI.DriverOnboardingV2.ShareLinkRes
+                                                                                                                                                                                                                                      Kernel.Types.APISuccess.APISuccess
                                                                                                                                                                                                                              )
                                                                                                                                                                                                                       )
                                                                                                                                                                                                                )
                                                                                                                                                                                                         )
                                                                                                                                                                                                           :<|> ( ( TokenAuth
                                                                                                                                                                                                                      :> ( "driver"
-                                                                                                                                                                                                                            :> ( "register"
-                                                                                                                                                                                                                                   :> ( "vehicleStatus"
-                                                                                                                                                                                                                                          :> ( QueryParam
-                                                                                                                                                                                                                                                 "registrationNo"
-                                                                                                                                                                                                                                                 Kernel.Prelude.Text
-                                                                                                                                                                                                                                                 :> ( QueryParam
-                                                                                                                                                                                                                                                        "rcId"
-                                                                                                                                                                                                                                                        Kernel.Prelude.Text
-                                                                                                                                                                                                                                                        :> Get
-                                                                                                                                                                                                                                                             '[JSON]
-                                                                                                                                                                                                                                                             API.Types.UI.DriverOnboardingV2.RcVerifyStatusResp
-                                                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                                             )
+                                                                                                                                                                                                                            :> ( "onboarding"
+                                                                                                                                                                                                                                   :> ( "shareLink"
+                                                                                                                                                                                                                                          :> Post
+                                                                                                                                                                                                                                               '[JSON]
+                                                                                                                                                                                                                                               API.Types.UI.DriverOnboardingV2.ShareLinkRes
                                                                                                                                                                                                                                       )
                                                                                                                                                                                                                                )
                                                                                                                                                                                                                         )
                                                                                                                                                                                                                  )
                                                                                                                                                                                                                    :<|> ( ( TokenAuth
                                                                                                                                                                                                                               :> ( "driver"
-                                                                                                                                                                                                                                     :> ( "digilocker"
-                                                                                                                                                                                                                                            :> ( "initiate"
-                                                                                                                                                                                                                                                   :> ( ReqBody
-                                                                                                                                                                                                                                                          '[JSON]
-                                                                                                                                                                                                                                                          API.Types.UI.DriverOnboardingV2.DigiLockerInitiateReq
-                                                                                                                                                                                                                                                          :> Post
-                                                                                                                                                                                                                                                               '[JSON]
-                                                                                                                                                                                                                                                               API.Types.UI.DriverOnboardingV2.DigiLockerInitiateResp
+                                                                                                                                                                                                                                     :> ( "register"
+                                                                                                                                                                                                                                            :> ( "vehicleStatus"
+                                                                                                                                                                                                                                                   :> ( QueryParam
+                                                                                                                                                                                                                                                          "registrationNo"
+                                                                                                                                                                                                                                                          Kernel.Prelude.Text
+                                                                                                                                                                                                                                                          :> ( QueryParam
+                                                                                                                                                                                                                                                                 "rcId"
+                                                                                                                                                                                                                                                                 Kernel.Prelude.Text
+                                                                                                                                                                                                                                                                 :> Get
+                                                                                                                                                                                                                                                                      '[JSON]
+                                                                                                                                                                                                                                                                      API.Types.UI.DriverOnboardingV2.RcVerifyStatusResp
+                                                                                                                                                                                                                                                             )
                                                                                                                                                                                                                                                       )
                                                                                                                                                                                                                                                )
                                                                                                                                                                                                                                         )
                                                                                                                                                                                                                                  )
                                                                                                                                                                                                                           )
-                                                                                                                                                                                                                            :<|> ( TokenAuth
-                                                                                                                                                                                                                                     :> ( "driver"
-                                                                                                                                                                                                                                            :> ( "digilocker"
-                                                                                                                                                                                                                                                   :> ( "pullDocuments"
-                                                                                                                                                                                                                                                          :> ( ReqBody
-                                                                                                                                                                                                                                                                 '[JSON]
-                                                                                                                                                                                                                                                                 API.Types.UI.DriverOnboardingV2.PullDocumentReq
-                                                                                                                                                                                                                                                                 :> Post
-                                                                                                                                                                                                                                                                      '[JSON]
-                                                                                                                                                                                                                                                                      Kernel.Types.APISuccess.APISuccess
-                                                                                                                                                                                                                                                             )
-                                                                                                                                                                                                                                                      )
-                                                                                                                                                                                                                                               )
-                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                            :<|> ( ( TokenAuth
+                                                                                                                                                                                                                                       :> ( "driver"
+                                                                                                                                                                                                                                              :> ( "digilocker"
+                                                                                                                                                                                                                                                     :> ( "initiate"
+                                                                                                                                                                                                                                                            :> ( ReqBody
+                                                                                                                                                                                                                                                                   '[JSON]
+                                                                                                                                                                                                                                                                   API.Types.UI.DriverOnboardingV2.DigiLockerInitiateReq
+                                                                                                                                                                                                                                                                   :> Post
+                                                                                                                                                                                                                                                                        '[JSON]
+                                                                                                                                                                                                                                                                        API.Types.UI.DriverOnboardingV2.DigiLockerInitiateResp
+                                                                                                                                                                                                                                                               )
+                                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                                                 )
+                                                                                                                                                                                                                                          )
+                                                                                                                                                                                                                                   )
+                                                                                                                                                                                                                                     :<|> ( TokenAuth
+                                                                                                                                                                                                                                              :> ( "driver"
+                                                                                                                                                                                                                                                     :> ( "digilocker"
+                                                                                                                                                                                                                                                            :> ( "pullDocuments"
+                                                                                                                                                                                                                                                                   :> ( ReqBody
+                                                                                                                                                                                                                                                                          '[JSON]
+                                                                                                                                                                                                                                                                          API.Types.UI.DriverOnboardingV2.PullDocumentReq
+                                                                                                                                                                                                                                                                          :> Post
+                                                                                                                                                                                                                                                                               '[JSON]
+                                                                                                                                                                                                                                                                               Kernel.Types.APISuccess.APISuccess
+                                                                                                                                                                                                                                                                      )
+                                                                                                                                                                                                                                                               )
+                                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                                                 )
+                                                                                                                                                                                                                                          )
                                                                                                                                                                                                                                  )
                                                                                                                                                                                                                         )
                                                                                                                                                                                                                )
@@ -486,7 +496,7 @@ type API =
          )
 
 handler :: Environment.FlowServer API
-handler = getOnboardingConfigs :<|> getDriverRateCard :<|> getDriverVehiclePhotos :<|> getDriverVehiclePhotosB64 :<|> postDriverRcTakeoverVerifyPhoto :<|> postDriverUpdateAirCondition :<|> getDriverVehicleServiceTiers :<|> postDriverUpdateServiceTiers :<|> postDriverRegisterSsn :<|> postDriverVerifyBankAccount :<|> getInfoBankAccount :<|> postDriverDeleteBankAccount :<|> postDriverBackgroundVerification :<|> postDriverRegisterPancard :<|> getDriverRegisterBankAccountLink :<|> getDriverRegisterBankAccountStatus :<|> getDriverRegisterGetLiveSelfie :<|> postDriverRegisterAadhaarCard :<|> postDriverRegisterLogHvSdkCall :<|> postDriverRegisterCommonDocument :<|> getDriverFleetRcs :<|> postDriverLinkToFleet :<|> postDriverOnboardingShareLink :<|> getDriverRegisterVehicleStatus :<|> postDriverDigilockerInitiate :<|> postDriverDigilockerPullDocuments
+handler = getOnboardingConfigs :<|> getOnboardingFlows :<|> getDriverRateCard :<|> getDriverVehiclePhotos :<|> getDriverVehiclePhotosB64 :<|> postDriverRcTakeoverVerifyPhoto :<|> postDriverUpdateAirCondition :<|> getDriverVehicleServiceTiers :<|> postDriverUpdateServiceTiers :<|> postDriverRegisterSsn :<|> postDriverVerifyBankAccount :<|> getInfoBankAccount :<|> postDriverDeleteBankAccount :<|> postDriverBackgroundVerification :<|> postDriverRegisterPancard :<|> getDriverRegisterBankAccountLink :<|> getDriverRegisterBankAccountStatus :<|> getDriverRegisterGetLiveSelfie :<|> postDriverRegisterAadhaarCard :<|> postDriverRegisterLogHvSdkCall :<|> postDriverRegisterCommonDocument :<|> getDriverFleetRcs :<|> postDriverLinkToFleet :<|> postDriverOnboardingShareLink :<|> getDriverRegisterVehicleStatus :<|> postDriverDigilockerInitiate :<|> postDriverDigilockerPullDocuments
 
 getOnboardingConfigs ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -495,6 +505,14 @@ getOnboardingConfigs ::
   ) ->
   (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler API.Types.UI.DriverOnboardingV2.DocumentVerificationConfigList))
 getOnboardingConfigs a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.DriverOnboardingV2.getOnboardingConfigs (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+
+getOnboardingFlows ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Environment.FlowHandler [API.Types.UI.DriverOnboardingV2.OnboardingFlowAPIEntity]
+getOnboardingFlows a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.DriverOnboardingV2.getOnboardingFlows (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
 
 getDriverRateCard ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

@@ -1,6 +1,12 @@
 imports:
   Person: Domain.Types.Person
   Role: Domain.Types.Person
+  FleetType: Domain.Types.FleetOwnership
+  VehicleOwnership: Dashboard.Common.VehicleOwnership
+  VehicleType: Domain.Types.FleetOwnership
+  CompanyOwnership: Domain.Types.FleetOwnership
+  OnboardingType: Domain.Types.FleetOwnership
+  FleetOnboardingType: Domain.Types.FleetOwnership
   Merchant: Domain.Types.Merchant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   UTCTime: Kernel.Prelude
@@ -729,7 +735,7 @@ DocumentVerificationConfig:
     SupportedVehicleClasses:
       enum: "DLValidClasses [Text],RCValidClasses [VehicleClassVariantMap]"
     DocumentType:
-      enum: "DriverLicense,VehicleRegistrationCertificate,Permissions,SubscriptionPlan,ProfilePhoto,AadhaarCard,PanCard,VehiclePermit,VehicleFitnessCertificate,VehicleInsurance,VehiclePUC,ProfileDetails,SocialSecurityNumber,VehicleInspectionForm,DriverInspectionForm,TrainingForm,UploadProfile,GSTCertificate,BackgroundVerification,VehicleFront,VehicleBack,VehicleRight,VehicleLeft,VehicleFrontInterior,VehicleBackInterior,VehicleNOC,BusinessLicense,Odometer,InspectionHub,DriverInspectionHub,KIWADriverCard,KIWATaxiPermit,KvKChamberOfCommerceRegistration,TAXDetails,BankingDetails,VehicleDetails,SchipolAirportAgreement,SchipolSmartcardProof,TXQualityMark,TaxiDriverPermit,TaxiTransportLicense,FinnishIDResidencePermit,BusinessRegistrationExtract,PersonalId,LDCCertificate,TDSCertificate,TANCertificate,UDYAMCertificate,LocalResidenceProof,PoliceVerificationCertificate,DrivingSchoolCertificate,PanAadhaarLinkage,VoterIdCard,OperatorPartnerCode,MedicalCertificate,Rating,BotApproval,NomineeDetails,DriverVehicleNOC,FleetRegistration,NationalID,WorkingHoursMeter,IndividualLegalEntityId,IndividualTAXDetails,IndividualCompanyDetails,LegalEntityLegalEntityId,LegalEntityTAXDetails,LegalEntityCompanyDetails,TermsAndConditions,LedgerAdjustmentProof"
+      enum: "DriverLicense,VehicleRegistrationCertificate,Permissions,SubscriptionPlan,ProfilePhoto,AadhaarCard,PanCard,VehiclePermit,VehicleFitnessCertificate,VehicleInsurance,VehiclePUC,ProfileDetails,SocialSecurityNumber,VehicleInspectionForm,DriverInspectionForm,TrainingForm,UploadProfile,GSTCertificate,BackgroundVerification,VehicleFront,VehicleBack,VehicleRight,VehicleLeft,VehicleFrontInterior,VehicleBackInterior,VehicleNOC,BusinessLicense,Odometer,InspectionHub,DriverInspectionHub,KIWADriverCard,KIWATaxiPermit,KvKChamberOfCommerceRegistration,TAXDetails,BankingDetails,VehicleDetails,SchipolAirportAgreement,SchipolSmartcardProof,TXQualityMark,TaxiDriverPermit,TaxiTransportLicense,FinnishIDResidencePermit,BusinessRegistrationExtract,PersonalId,LDCCertificate,TDSCertificate,TANCertificate,UDYAMCertificate,LocalResidenceProof,PoliceVerificationCertificate,DrivingSchoolCertificate,PanAadhaarLinkage,VoterIdCard,OperatorPartnerCode,MedicalCertificate,Rating,BotApproval,NomineeDetails,DriverVehicleNOC,FleetRegistration,NationalID,WorkingHoursMeter,IndividualLegalEntityId,IndividualTAXDetails,IndividualCompanyDetails,LegalEntityLegalEntityId,LegalEntityTAXDetails,LegalEntityCompanyDetails,TermsAndConditions,LedgerAdjustmentProof,BusinessAgreement"
       derive: "HttpInstance, Bounded, Enum"
     VehicleClassCheckType:
       enum: "Infix,Prefix,Suffix,Exact"
@@ -739,6 +745,7 @@ DocumentVerificationConfig:
       enum: "COMMON,STANDARD"
     DocumentApplicableType:
       enum: "FLEET,INDIVIDUAL,FLEET_AND_INDIVIDUAL"
+      derive: "HttpInstance"
     FieldType:
       # FieldObject: this node has no value of its own; its `fields` become a nested JSON object under `requestKey`.
       # FieldArray:  this node is a JSON array under `requestKey`; its `fields` describe the shape of EACH element.
@@ -838,7 +845,8 @@ DocumentVerificationConfig:
     documentCategory: Maybe DocumentCategory
     documentFlowGrouping: Maybe DocumentFlowGrouping
     documentOnboardingStage: Maybe DocumentOnboardingStage
-    applicableTo: DocumentApplicableType
+    applicableTo: DocumentApplicableType # deprecated: read only for rows the backfill has not moved yet; use onboardingType
+    onboardingType: OnboardingType # Individual_<VehicleType>_<VehicleOwnership>_<CompanyOwnership> = individual drivers of that type (Individual_Commercial_DriverOwned_NoCompany = every individual); AnyFleet = every fleet driver; Fleet_<FleetType> = drivers of that fleet type
     documentFields: Maybe [FieldInfo]
     allowLicenseTransfer: Maybe Bool
     forceImageVerification: Maybe Bool
@@ -859,10 +867,12 @@ DocumentVerificationConfig:
     filterForOldApks: false
     applicableTo: "'FLEET_AND_INDIVIDUAL'"
     documentFlowGrouping: "'STANDARD'"
+    onboardingType: "'Individual_Commercial_DriverOwned_NoCompany'"
   constraints:
     merchantOperatingCityId: PrimaryKey
     vehicleCategory: PrimaryKey
     documentType: PrimaryKey
+    onboardingType: PrimaryKey
   sqlType:
     dependencyDocumentType: text[]
     supportedVehicleClassesJSON: json
@@ -1497,15 +1507,19 @@ FleetOwnerDocumentVerificationConfig:
     isApprovalSupported: Maybe Bool
     onlyImageVerificationStatusLookupRequired: Maybe Bool
     documentFields: Maybe [Domain.Types.DocumentVerificationConfig.FieldInfo]
+    fleetType: FleetOnboardingType
   default:
     order: "0"
     role: "'FLEET_OWNER'"
+    fleetType: "'AnyFleet'"
   constraints:
     merchantOperatingCityId: PrimaryKey
     documentType: PrimaryKey
     role: PrimaryKey
+    fleetType: PrimaryKey
   sqlType:
     role: text
+    fleetType: text
     dependencyDocumentType: text[]
     rolesAllowedToUploadDocumentText: text[]
     documentFieldsJSON: json
@@ -1594,6 +1608,34 @@ DocumentVerificationStagesConfig:
   fromTType:
     media: Storage.Queries.Transformers.DocumentVerificationStagesConfig.getMediaFromJSON|M
     guidelines: Storage.Queries.Transformers.DocumentVerificationStagesConfig.getGuidelinesFromJSON|M
+  queries:
+    findAllByMerchantOpCityId:
+      kvFunction: findAllWithOptionsKV
+      where: merchantOperatingCityId
+      orderBy:
+        field: order
+        order: asc
+
+DocumentOnboardingFlowConfig:
+  tableName: document_onboarding_flow_config
+  fields:
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    vehicleCategory: VehicleCategory|NoRelation
+    onboardingType: OnboardingType|NoRelation
+    title: Text
+    content: Text
+    iconUrl: Maybe Text
+    order: Int
+    isHidden: Bool
+  default:
+    order: "0"
+    isHidden: "false"
+    onboardingType: "'Individual_Commercial_DriverOwned_NoCompany'"
+  constraints:
+    merchantOperatingCityId: PrimaryKey
+    vehicleCategory: PrimaryKey
+    onboardingType: PrimaryKey
   queries:
     findAllByMerchantOpCityId:
       kvFunction: findAllWithOptionsKV

@@ -50,11 +50,11 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (ActorType (UNKNOWN))
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
-import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.DriverOnboarding
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified Storage.CachedQueries.Driver.DriverImage as CQDI
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.AadhaarOtpReq as QueryAR
@@ -438,7 +438,16 @@ verifyAadhaar verifyBy mbMerchant (personId, merchantId, merchantOpCityId) req a
                 )
                 person.id
               throwError $ DocumentAlreadyValidated "Aadhaar"
-        aadhaarDocConfig <- listToMaybe <$> getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just ODC.AadhaarCard, vehicleCategory = Nothing}) Nothing
+        aadhaarDocConfig <-
+          listToMaybe
+            <$> DocConfigs.findDocConfigs
+              DocConfigs.DocConfigContext
+                { merchantOperatingCityId = person.merchantOperatingCityId,
+                  requestorId = person.id,
+                  docsRequired = DocConfigs.Driver,
+                  documentType = Just ODC.AadhaarCard,
+                  vehicleCategory = Nothing
+                }
         faceMatchOutcome <- maybe (pure FMSkip) (\cfg -> runDocFaceMatch person cfg (Id req.aadhaarFrontImageId) (Just image1) req.aadhaarNumber) aadhaarDocConfig
         when (faceMatchOutcome == FMFail) $ throwError FaceMatchFailed
         resp <- Verification.extractAadhaarImage person.merchantId merchantOpCityId extractReq

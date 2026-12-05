@@ -593,6 +593,19 @@ def handle(handler, path, body):
             acc.setdefault("requirements", {"currently_due": [], "eventually_due": [], "past_due": [], "pending_verification": [], "disabled_reason": None})
             acc.setdefault("future_requirements", {"currently_due": [], "eventually_due": [], "past_due": [], "pending_verification": [], "disabled_reason": None})
             return handler._json(acc)
+        if len(parts) == 3 and parts[2] == "persons":
+            person = {
+                "id": f"person_{uuid.uuid4().hex[:24]}",
+                "object": "person",
+                "first_name": params.get("first_name"),
+                "last_name": params.get("last_name"),
+                "relationship": None,
+                "verification": None,
+            }
+            if method == "POST":
+                return handler._json(person)
+            if method == "GET":
+                return handler._json({"object": "list", "data": [], "has_more": False})
 
     # ── Account Links ──
     if resource == "account_links" and method == "POST":

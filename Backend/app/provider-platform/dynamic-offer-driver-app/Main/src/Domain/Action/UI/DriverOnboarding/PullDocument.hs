@@ -47,7 +47,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.DriverOnboarding.Digilocker as DigilockerLockerShared
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DigilockerVerification as QDV
 import qualified Storage.Queries.DriverLicenseExtra as QDLE
@@ -260,7 +260,15 @@ verifyAndStoreDL session person pdfBytes extractedDL = do
   logInfo $ "PullDocument - Using vehicle category from session: " <> show vehicleCategory
 
   documentVerificationConfig <-
-    getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just DVC.DriverLicense, vehicleCategory = Just vehicleCategory}) Nothing
+    listToMaybe
+      <$> DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = person.merchantOperatingCityId,
+            requestorId = person.id,
+            docsRequired = DocConfigs.Driver,
+            documentType = Just DVC.DriverLicense,
+            vehicleCategory = Just vehicleCategory
+          }
       >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show DVC.DriverLicense <> " for category " <> show vehicleCategory))
 
   logInfo $ "PullDocument - Retrieved DocumentVerificationConfig for category: " <> show vehicleCategory

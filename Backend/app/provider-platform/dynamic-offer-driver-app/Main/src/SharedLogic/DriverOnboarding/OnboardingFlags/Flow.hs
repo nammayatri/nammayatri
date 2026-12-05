@@ -54,6 +54,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Checks as SGuard
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.VehicleDocs
 import Storage.Beam.IncentiveJourney ()
+import qualified Storage.Queries.DocumentVerificationConfigExtra as QDVCExtra
 import qualified Storage.Queries.DriverInformation as DIQuery
 import qualified Storage.Queries.DriverInformation.Internal as DIIQuery
 import qualified Storage.Queries.DriverInformationExtra as DIQueryExtra
@@ -206,7 +207,7 @@ recomputeDriverFlagsArm merchantOpCityId merchantId person allDocVerificationCon
   let driverDocConfigs = case allDocVerificationConfigs of Right configs -> configs; Left _ -> []
       unavailableVehicleDocs =
         map mkUnavailableDoc . nub . map (.documentType) $
-          filter (\config -> config.vehicleCategory == vehicleCategory && isVehicleSideDocType config.documentCategory config.documentType) driverDocConfigs
+          filter (\config -> config.vehicleCategory == vehicleCategory && QDVCExtra.isVehicleSideDocType config.documentCategory config.documentType) driverDocConfigs
       checkDriverDocs mode = checkAllDocsValid mode (Just isFleetDriver) allDocVerificationConfigs person.role driverDocuments vehicleCategory makeSelfieAadhaarPanMandatory
       checkVehicleDocs mode category docs = checkAllDocsValid mode (Just isFleetDriver) (Right driverDocConfigs) DP.DRIVER docs category makeSelfieAadhaarPanMandatory
       mbValidVehicleDoc mode = find (\item -> checkVehicleDocs mode (vehicleDocCategory item) item.documents) vehicleDocuments
@@ -321,10 +322,10 @@ recomputeDriverFlagsArm merchantOpCityId merchantId person allDocVerificationCon
         SDO.disableDriverWithAnalytics merchantOpCityId person.id Nothing
   let mbFleetOwnerId = if effectiveOnboardingAs == DI.FLEET_DRIVER then (.fleetOwnerId) <$> mbFleetAssoc else Nothing
   when (useUnifiedOnboardingFlagsRecompute && driverInfo.isNew /= Just False) $ DIQuery.updateIsNew (Just False) (cast person.id)
-  adjustOnboardingCounters
+  adjustDriverCounters
     useUnifiedOnboardingFlagsRecompute
-    CounterDriver
     merchantOpCityId
+    person.id
     mbFleetOwnerId
     (asAlreadyCounted driverInfo.isNew $ bucketsOfFlags' driverInfo.verified driverInfo.approved driverInfo.enabled driverInfo.blocked (isJust driverInfo.disabledReasonFlag))
     (bucketsOfFlags' verifiedToWrite approvedAfterWrites shouldEnable driverInfo.blocked (isJust effectiveDisabledReasonFlag))
@@ -473,6 +474,7 @@ data OnboardingBuckets = OnboardingBuckets
     obBlocked :: Bool,
     obDisabled :: Bool
   }
+  deriving (Generic, ToJSON, FromJSON)
 
 bucketsOfFlags :: Bool -> Maybe Bool -> Bool -> OnboardingBuckets
 bucketsOfFlags verified approved enabled = (bucketsOfFlags' verified approved enabled False False)
@@ -519,9 +521,12 @@ adjustOnboardingCounters ::
   m ()
 adjustOnboardingCounters useUnifiedOnboardingFlagsRecompute entity merchantOpCityId mbFleetOwnerId old new =
   when useUnifiedOnboardingFlagsRecompute $
-    forM_ changed $ \(bucket, delta) -> do
-      let scopedKeys = mkOnboardingCounterKey entity merchantOpCityId Nothing bucket : maybe [] (\fleetOwnerId -> [mkOnboardingCounterKey entity merchantOpCityId (Just fleetOwnerId) bucket]) mbFleetOwnerId
-      forM_ scopedKeys $ \key -> void $ Hedis.incrby key delta
+    incrementCounterKeys (mkOnboardingCounterKey entity merchantOpCityId Nothing : maybe [] (\fleetOwnerId -> [mkOnboardingCounterKey entity merchantOpCityId (Just fleetOwnerId)]) mbFleetOwnerId) old new
+
+incrementCounterKeys :: OnboardingFlow m r => [Text -> Text] -> OnboardingBuckets -> OnboardingBuckets -> m ()
+incrementCounterKeys keysFor old new =
+  forM_ changed $ \(bucket, delta) ->
+    forM_ keysFor $ \keyFor -> void $ Hedis.incrby (keyFor bucket) delta
   where
     step o n
       | o == n = 0
@@ -537,6 +542,23 @@ adjustOnboardingCounters useUnifiedOnboardingFlagsRecompute entity merchantOpCit
           ("blocked", step old.obBlocked new.obBlocked),
           ("disabled", step old.obDisabled new.obDisabled)
         ]
+
+driverCountedStateKey :: Id DMOC.MerchantOperatingCity -> Id DP.Person -> Text
+driverCountedStateKey merchantOpCityId personId = mkOnboardingCounterKey CounterDriver merchantOpCityId Nothing ("counted:" <> personId.getId)
+
+adjustDriverCounters :: OnboardingFlow m r => Bool -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> Maybe Text -> OnboardingBuckets -> OnboardingBuckets -> m ()
+adjustDriverCounters useUnifiedOnboardingFlagsRecompute merchantOpCityId personId mbFleetOwnerId old new =
+  when useUnifiedOnboardingFlagsRecompute $
+    Hedis.withWaitAndLockRedis (stateKey <> ":lock") 10 50000 $ do
+      (countedScope, counted) <- fromMaybe (mbFleetOwnerId, old) <$> Hedis.get @(Maybe Text, OnboardingBuckets) stateKey
+      when (countedScope /= mbFleetOwnerId) $ do
+        whenJust countedScope $ \fleetOwnerId -> incrementCounterKeys (fleetKeys fleetOwnerId) counted emptyOnboardingBuckets
+        whenJust mbFleetOwnerId $ \fleetOwnerId -> incrementCounterKeys (fleetKeys fleetOwnerId) emptyOnboardingBuckets counted
+      adjustOnboardingCounters True CounterDriver merchantOpCityId mbFleetOwnerId counted new
+      Hedis.set stateKey (mbFleetOwnerId, new)
+  where
+    stateKey = driverCountedStateKey merchantOpCityId personId
+    fleetKeys fleetOwnerId = [mkOnboardingCounterKey CounterDriver merchantOpCityId (Just fleetOwnerId)]
 
 emptyOnboardingBuckets :: OnboardingBuckets
 emptyOnboardingBuckets =
@@ -562,13 +584,14 @@ removeDriverFromOnboardingCounters useUnifiedOnboardingFlagsRecompute transporte
     if effectiveOnboardingAs == DI.FLEET_DRIVER
       then QFDA.findOneByDriverIdWithStatus person.id
       else pure Nothing
-  adjustOnboardingCounters
+  adjustDriverCounters
     useUnifiedOnboardingFlagsRecompute
-    CounterDriver
     person.merchantOperatingCityId
+    person.id
     ((.fleetOwnerId) <$> mbFleetAssoc)
     (asAlreadyCounted driverInfo.isNew $ bucketsOfFlags' driverInfo.verified driverInfo.approved driverInfo.enabled driverInfo.blocked (isJust driverInfo.disabledReasonFlag))
     emptyOnboardingBuckets
+  when useUnifiedOnboardingFlagsRecompute $ void $ Hedis.del (driverCountedStateKey person.merchantOperatingCityId person.id)
 
 -- | 'removeDriverFromOnboardingCounters' for a fleet owner.
 removeFleetOwnerFromOnboardingCounters :: OnboardingFlow m r => Bool -> DP.Person -> DFOI.FleetOwnerInformation -> m ()
@@ -595,10 +618,10 @@ adjustDriverOnboardingCounters transporterConfig person oldInfo newInfo = do
       then QFDA.findOneByDriverIdWithStatus person.id
       else pure Nothing
   when (useUnifiedOnboardingFlagsRecompute && oldInfo.isNew /= Just False) $ DIQuery.updateIsNew (Just False) (cast person.id)
-  adjustOnboardingCounters
+  adjustDriverCounters
     useUnifiedOnboardingFlagsRecompute
-    CounterDriver
     person.merchantOperatingCityId
+    person.id
     ((.fleetOwnerId) <$> mbFleetAssoc)
     (asAlreadyCounted oldInfo.isNew $ bucketsOf oldInfo)
     (bucketsOf newInfo)

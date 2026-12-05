@@ -35,6 +35,7 @@ import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoice
 import Storage.Beam.Payment ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SubscriptionPurchase as QSubscriptionPurchase
@@ -176,7 +177,7 @@ getFinanceInvoicePdf (mbDriverId, _, merchantOpCityId) mbFrom mbInvoiceType mbLi
     Just rideId -> do
       ride <- QRide.findById (Id rideId) >>= fromMaybeM (RideDoesNotExist rideId)
       unless (ride.driverId == driverId) $ throwError (RideDoesNotExist rideId)
-      let partyId = maybe driverId.getId (.getId) ride.fleetOwnerId
+      partyId <- maybe driverId.getId (.getId) <$> QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
       filter (\i -> i.issuedToId == partyId || i.supplierId == Just partyId)
         <$> QFinanceInvoiceExtra.findByReferenceIdWithStatusFallback ride.bookingId.getId mbInvoiceType Nothing
     Nothing ->

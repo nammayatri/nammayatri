@@ -116,6 +116,7 @@ data FleetType
   = RENTAL_FLEET
   | NORMAL_FLEET
   | BUSINESS_FLEET
+  | NORMAL_PRIVATE_VEHICLE_FLEET
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 

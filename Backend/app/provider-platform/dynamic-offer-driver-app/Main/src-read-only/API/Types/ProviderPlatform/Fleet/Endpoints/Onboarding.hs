@@ -8,11 +8,13 @@ import qualified API.Types.ProviderPlatform.Management.Endpoints.Account
 import qualified API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration
 import qualified Dashboard.Common
 import qualified Dashboard.Common.Driver
+import qualified Dashboard.Common.VehicleOwnership
 import Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time
 import qualified Domain.Types.DocumentFieldConstraints
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.TranslationKey
 import qualified Domain.Types.VehicleCategory
 import EulerHS.Prelude hiding (id, state)
@@ -56,7 +58,7 @@ data DocumentApplicableType
   | INDIVIDUAL
   | FLEET_AND_INDIVIDUAL
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
 data DocumentCategory
   = Driver
@@ -147,6 +149,7 @@ data DocumentVerificationConfigAPIEntity = DocumentVerificationConfigAPIEntity
     isMandatoryForEnabling :: Kernel.Prelude.Bool,
     isReminderSupported :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     onboardingStage :: Kernel.Prelude.Maybe DocumentOnboardingStageAPIEntity,
+    onboardingType :: Kernel.Prelude.Text,
     rcNumberPrefixList :: [Kernel.Prelude.Text],
     rolesAllowedToUploadDocument :: Kernel.Prelude.Maybe [API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType],
     title :: Domain.Types.TranslationKey.TranslatedText
@@ -200,6 +203,17 @@ data FieldType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data FleetTypeAPIEntity = FleetTypeAPIEntity
+  { companyOwnership :: Domain.Types.FleetOwnership.CompanyOwnership,
+    description :: Domain.Types.TranslationKey.TranslatedText,
+    fleetType :: Domain.Types.FleetOwnership.FleetType,
+    title :: Domain.Types.TranslationKey.TranslatedText,
+    vehicleOwnership :: Dashboard.Common.VehicleOwnership.VehicleOwnership,
+    vehicleType :: Domain.Types.FleetOwnership.VehicleType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data GSTDocumentMetadata = GSTDocumentMetadata {gstNumber :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -233,6 +247,17 @@ data NomineeDetailsDocumentMetadata = NomineeDetailsDocumentMetadata
   { nomineeDob :: Kernel.Prelude.Maybe Data.Time.Day,
     nomineeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     nomineeRelationship :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data OnboardingFlowAPIEntity = OnboardingFlowAPIEntity
+  { content :: Domain.Types.TranslationKey.TranslatedText,
+    iconUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    onboardingType :: Kernel.Prelude.Text,
+    order :: Kernel.Prelude.Int,
+    title :: Domain.Types.TranslationKey.TranslatedText,
+    vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -282,6 +307,8 @@ data ResponseStatus
 data Role
   = NORMAL_FLEET
   | BUSINESS_FLEET
+  | RENTAL_FLEET
+  | NORMAL_PRIVATE_VEHICLE_FLEET
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
@@ -375,141 +402,210 @@ data VerifyType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
-type API = ("onboarding" :> (GetOnboardingDocumentConfigsHelper :<|> GetOnboardingRegisterStatusHelper :<|> GetOnboardingRegisterVehicleStatus :<|> PostOnboardingVerifyHelper :<|> GetOnboardingVehicleDocuments :<|> GetOnboardingGetReferralDetailsHelper))
+type API = "onboarding" :> (GetOnboardingDocumentConfigsHelper :<|> (GetOnboardingDocumentFlowsHelper :<|> (GetOnboardingFleetTypes :<|> (GetOnboardingRegisterStatusHelper :<|> (GetOnboardingRegisterVehicleStatus :<|> (PostOnboardingVerifyHelper :<|> (GetOnboardingVehicleDocuments :<|> GetOnboardingGetReferralDetailsHelper)))))))
 
 type GetOnboardingDocumentConfigs =
-  ( "document" :> "configs" :> QueryParam "makeSelfieAadhaarPanMandatory" Kernel.Prelude.Bool :> QueryParam "onlyVehicle" Kernel.Prelude.Bool
-      :> QueryParam
-           "role"
-           Role
-      :> QueryParam
-           "documentOnboardingStage"
-           API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra.DocumentOnboardingStage
-      :> Get
-           '[JSON]
-           DocumentVerificationConfigList
-  )
+  "document"
+    :> ( "configs"
+           :> ( QueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver)
+                  :> ( QueryParam
+                         "makeSelfieAadhaarPanMandatory"
+                         Kernel.Prelude.Bool
+                         :> ( QueryParam "onlyVehicle" Kernel.Prelude.Bool
+                                :> ( QueryParam "role" Role
+                                       :> ( QueryParam
+                                              "documentOnboardingStage"
+                                              API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra.DocumentOnboardingStage
+                                              :> Get
+                                                   '[JSON]
+                                                   DocumentVerificationConfigList
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type GetOnboardingDocumentConfigsHelper =
-  ( "document" :> "configs" :> Capture "fleetOwnerId" Kernel.Prelude.Text
-      :> QueryParam
-           "makeSelfieAadhaarPanMandatory"
-           Kernel.Prelude.Bool
-      :> QueryParam "onlyVehicle" Kernel.Prelude.Bool
-      :> QueryParam "role" Role
-      :> QueryParam
-           "documentOnboardingStage"
-           API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra.DocumentOnboardingStage
-      :> Get
-           '[JSON]
-           DocumentVerificationConfigList
-  )
+  "document"
+    :> ( "configs"
+           :> ( Capture "fleetOwnerId" Kernel.Prelude.Text
+                  :> ( QueryParam
+                         "driverId"
+                         (Kernel.Types.Id.Id Dashboard.Common.Driver)
+                         :> ( QueryParam "makeSelfieAadhaarPanMandatory" Kernel.Prelude.Bool
+                                :> ( QueryParam
+                                       "onlyVehicle"
+                                       Kernel.Prelude.Bool
+                                       :> ( QueryParam
+                                              "role"
+                                              Role
+                                              :> ( QueryParam
+                                                     "documentOnboardingStage"
+                                                     API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra.DocumentOnboardingStage
+                                                     :> Get
+                                                          '[JSON]
+                                                          DocumentVerificationConfigList
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
+
+type GetOnboardingDocumentFlows = "document" :> ("flows" :> Get '[JSON] [OnboardingFlowAPIEntity])
+
+type GetOnboardingDocumentFlowsHelper = "document" :> ("flows" :> (Capture "fleetOwnerId" Kernel.Prelude.Text :> Get '[JSON] [OnboardingFlowAPIEntity]))
+
+type GetOnboardingFleetTypes = "fleetTypes" :> Get '[JSON] [FleetTypeAPIEntity]
 
 type GetOnboardingRegisterStatus =
-  ( "register" :> "status" :> QueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver)
-      :> QueryParam
-           "makeSelfieAadhaarPanMandatory"
-           Kernel.Prelude.Bool
-      :> QueryParam "onboardingVehicleCategory" Domain.Types.VehicleCategory.VehicleCategory
-      :> QueryParam
-           "providePrefillDetails"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "onlyMandatoryDocs"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "enableDocumentMetadata"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "rcNo"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           StatusRes
-  )
+  "register"
+    :> ( "status"
+           :> ( QueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver)
+                  :> ( QueryParam
+                         "makeSelfieAadhaarPanMandatory"
+                         Kernel.Prelude.Bool
+                         :> ( QueryParam "onboardingVehicleCategory" Domain.Types.VehicleCategory.VehicleCategory
+                                :> ( QueryParam
+                                       "providePrefillDetails"
+                                       Kernel.Prelude.Bool
+                                       :> ( QueryParam
+                                              "onlyMandatoryDocs"
+                                              Kernel.Prelude.Bool
+                                              :> ( QueryParam
+                                                     "enableDocumentMetadata"
+                                                     Kernel.Prelude.Bool
+                                                     :> ( QueryParam
+                                                            "rcNo"
+                                                            Kernel.Prelude.Text
+                                                            :> Get
+                                                                 '[JSON]
+                                                                 StatusRes
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type GetOnboardingRegisterStatusHelper =
-  ( "register" :> "status" :> Capture "fleetOwnerId" Kernel.Prelude.Text
-      :> QueryParam
-           "driverId"
-           (Kernel.Types.Id.Id Dashboard.Common.Driver)
-      :> QueryParam "makeSelfieAadhaarPanMandatory" Kernel.Prelude.Bool
-      :> QueryParam
-           "onboardingVehicleCategory"
-           Domain.Types.VehicleCategory.VehicleCategory
-      :> QueryParam
-           "providePrefillDetails"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "onlyMandatoryDocs"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "enableDocumentMetadata"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "rcNo"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           StatusRes
-  )
+  "register"
+    :> ( "status"
+           :> ( Capture "fleetOwnerId" Kernel.Prelude.Text
+                  :> ( QueryParam
+                         "driverId"
+                         (Kernel.Types.Id.Id Dashboard.Common.Driver)
+                         :> ( QueryParam "makeSelfieAadhaarPanMandatory" Kernel.Prelude.Bool
+                                :> ( QueryParam
+                                       "onboardingVehicleCategory"
+                                       Domain.Types.VehicleCategory.VehicleCategory
+                                       :> ( QueryParam
+                                              "providePrefillDetails"
+                                              Kernel.Prelude.Bool
+                                              :> ( QueryParam
+                                                     "onlyMandatoryDocs"
+                                                     Kernel.Prelude.Bool
+                                                     :> ( QueryParam
+                                                            "enableDocumentMetadata"
+                                                            Kernel.Prelude.Bool
+                                                            :> ( QueryParam
+                                                                   "rcNo"
+                                                                   Kernel.Prelude.Text
+                                                                   :> Get
+                                                                        '[JSON]
+                                                                        StatusRes
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type GetOnboardingRegisterVehicleStatus =
-  ( "register" :> "vehicleStatus" :> QueryParam "registrationNo" Kernel.Prelude.Text
-      :> QueryParam
-           "rcId"
-           Kernel.Prelude.Text
-      :> QueryParam "enableDocumentMetadata" Kernel.Prelude.Bool
-      :> Get '[JSON] RcVerifyStatusResp
-  )
+  "register"
+    :> ( "vehicleStatus"
+           :> ( QueryParam "registrationNo" Kernel.Prelude.Text
+                  :> ( QueryParam
+                         "rcId"
+                         Kernel.Prelude.Text
+                         :> (QueryParam "enableDocumentMetadata" Kernel.Prelude.Bool :> Get '[JSON] RcVerifyStatusResp)
+                     )
+              )
+       )
 
-type PostOnboardingVerify = ("verify" :> Capture "verifyType" VerifyType :> ReqBody '[JSON] VerifyReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostOnboardingVerify = "verify" :> (Capture "verifyType" VerifyType :> (ReqBody '[JSON] VerifyReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess))
 
 type PostOnboardingVerifyHelper =
-  ( "verify" :> Capture "verifyType" VerifyType
-      :> QueryParam
-           "accessType"
-           API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType
-      :> QueryParam "adminApprovalRequired" Kernel.Prelude.Bool
-      :> ReqBody '[JSON] VerifyReq
-      :> Post
-           '[JSON]
-           VerifyDocumentRes
-  )
+  "verify"
+    :> ( Capture "verifyType" VerifyType
+           :> ( QueryParam
+                  "accessType"
+                  API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType
+                  :> ( QueryParam "adminApprovalRequired" Kernel.Prelude.Bool
+                         :> ( ReqBody '[JSON] VerifyReq
+                                :> Post
+                                     '[JSON]
+                                     VerifyDocumentRes
+                            )
+                     )
+              )
+       )
 
 type GetOnboardingVehicleDocuments =
-  ( "vehicle" :> "documents" :> QueryParam "rcNo" Kernel.Prelude.Text :> QueryParam "rcId" Kernel.Prelude.Text
-      :> QueryParam
-           "enableDocumentMetadata"
-           Kernel.Prelude.Bool
-      :> Get '[JSON] VehicleDocumentStatusRes
-  )
+  "vehicle"
+    :> ( "documents"
+           :> ( QueryParam "rcNo" Kernel.Prelude.Text
+                  :> ( QueryParam "rcId" Kernel.Prelude.Text
+                         :> ( QueryParam
+                                "enableDocumentMetadata"
+                                Kernel.Prelude.Bool
+                                :> Get '[JSON] VehicleDocumentStatusRes
+                            )
+                     )
+              )
+       )
 
-type GetOnboardingGetReferralDetails = ("get" :> "referralDetails" :> MandatoryQueryParam "referralCode" Kernel.Prelude.Text :> Get '[JSON] ReferralInfoRes)
+type GetOnboardingGetReferralDetails = "get" :> ("referralDetails" :> (MandatoryQueryParam "referralCode" Kernel.Prelude.Text :> Get '[JSON] ReferralInfoRes))
 
 type GetOnboardingGetReferralDetailsHelper =
-  ( "get" :> "referralDetails" :> Capture "requestorId" Kernel.Prelude.Text :> MandatoryQueryParam "referralCode" Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           ReferralInfoRes
-  )
+  "get"
+    :> ( "referralDetails"
+           :> ( Capture "requestorId" Kernel.Prelude.Text
+                  :> ( MandatoryQueryParam "referralCode" Kernel.Prelude.Text
+                         :> Get
+                              '[JSON]
+                              ReferralInfoRes
+                     )
+              )
+       )
 
 data OnboardingAPIs = OnboardingAPIs
-  { getOnboardingDocumentConfigs :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Role -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra.DocumentOnboardingStage -> EulerHS.Types.EulerClient DocumentVerificationConfigList,
-    getOnboardingRegisterStatus :: Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient StatusRes,
-    getOnboardingRegisterVehicleStatus :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> EulerHS.Types.EulerClient RcVerifyStatusResp,
-    postOnboardingVerify :: VerifyType -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> VerifyReq -> EulerHS.Types.EulerClient VerifyDocumentRes,
-    getOnboardingVehicleDocuments :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> EulerHS.Types.EulerClient VehicleDocumentStatusRes,
-    getOnboardingGetReferralDetails :: Kernel.Prelude.Text -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient ReferralInfoRes
+  { getOnboardingDocumentConfigs :: Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Role -> (Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra.DocumentOnboardingStage -> EulerHS.Types.EulerClient DocumentVerificationConfigList))))),
+    getOnboardingDocumentFlows :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient [OnboardingFlowAPIEntity],
+    getOnboardingFleetTypes :: EulerHS.Types.EulerClient [FleetTypeAPIEntity],
+    getOnboardingRegisterStatus :: Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient StatusRes))))))),
+    getOnboardingRegisterVehicleStatus :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> EulerHS.Types.EulerClient RcVerifyStatusResp)),
+    postOnboardingVerify :: VerifyType -> (Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (VerifyReq -> EulerHS.Types.EulerClient VerifyDocumentRes))),
+    getOnboardingVehicleDocuments :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> EulerHS.Types.EulerClient VehicleDocumentStatusRes)),
+    getOnboardingGetReferralDetails :: Kernel.Prelude.Text -> (Kernel.Prelude.Text -> EulerHS.Types.EulerClient ReferralInfoRes)
   }
 
-mkOnboardingAPIs :: (Client EulerHS.Types.EulerClient API -> OnboardingAPIs)
+mkOnboardingAPIs :: Client EulerHS.Types.EulerClient API -> OnboardingAPIs
 mkOnboardingAPIs onboardingClient = (OnboardingAPIs {..})
   where
-    getOnboardingDocumentConfigs :<|> getOnboardingRegisterStatus :<|> getOnboardingRegisterVehicleStatus :<|> postOnboardingVerify :<|> getOnboardingVehicleDocuments :<|> getOnboardingGetReferralDetails = onboardingClient
+    getOnboardingDocumentConfigs :<|> getOnboardingDocumentFlows :<|> getOnboardingFleetTypes :<|> getOnboardingRegisterStatus :<|> getOnboardingRegisterVehicleStatus :<|> postOnboardingVerify :<|> getOnboardingVehicleDocuments :<|> getOnboardingGetReferralDetails = onboardingClient
 
 data OnboardingUserActionType
   = GET_ONBOARDING_DOCUMENT_CONFIGS
+  | GET_ONBOARDING_DOCUMENT_FLOWS
+  | GET_ONBOARDING_FLEET_TYPES
   | GET_ONBOARDING_REGISTER_STATUS
   | GET_ONBOARDING_REGISTER_VEHICLE_STATUS
   | POST_ONBOARDING_VERIFY
@@ -517,6 +613,8 @@ data OnboardingUserActionType
   | GET_ONBOARDING_GET_REFERRAL_DETAILS
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+$(mkHttpInstancesForEnum ''DocumentApplicableType)
 
 $(mkHttpInstancesForEnum ''Role)
 

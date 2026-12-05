@@ -17,6 +17,7 @@ import qualified Domain.Types.DriverGoHomeRequest as DDGR
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import Domain.Types.Extra.Plan (ServiceNames)
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.Person (Driver, Gender)
 import Domain.Types.ServiceTierType (ServiceTierType)
 import Domain.Types.VehicleVariant (VehicleVariant)
@@ -91,6 +92,7 @@ data DriverPoolDataUpdate = DriverPoolDataUpdate
     vehicleTags :: SetField (Maybe [Text]),
     mYManufacturing :: SetField (Maybe Days.Day),
     fleetOwnerId :: SetField (Maybe Text),
+    companyOwnership :: SetField (Maybe DFO.CompanyOwnership),
     -- On-ride / forward batching fields
     driverTripEndLocation :: SetField (Maybe Maps.LatLong),
     hasRideStarted :: SetField (Maybe Bool),
@@ -152,6 +154,7 @@ emptyUpdate =
       vehicleTags = Unchanged,
       mYManufacturing = Unchanged,
       fleetOwnerId = Unchanged,
+      companyOwnership = Unchanged,
       driverTripEndLocation = Unchanged,
       hasRideStarted = Unchanged,
       lastRideEndedAt = Unchanged,
@@ -311,6 +314,7 @@ applyUpdate now u d =
       DPD.vehicleTags = applyField u.vehicleTags d.vehicleTags,
       DPD.mYManufacturing = applyField u.mYManufacturing d.mYManufacturing,
       DPD.fleetOwnerId = applyField u.fleetOwnerId d.fleetOwnerId,
+      DPD.companyOwnership = applyField u.companyOwnership d.companyOwnership,
       DPD.driverTripEndLocation = applyField u.driverTripEndLocation d.driverTripEndLocation,
       DPD.hasRideStarted = applyField u.hasRideStarted d.hasRideStarted,
       DPD.lastRideEndedAt = applyField u.lastRideEndedAt d.lastRideEndedAt,
