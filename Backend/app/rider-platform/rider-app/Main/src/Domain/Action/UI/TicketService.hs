@@ -1543,6 +1543,11 @@ postTicketBookingsVerify _ = processBookingService
     verificationMsg CancelledBooking = "Booking Cancelled!"
     verificationMsg VehicleMismatch = "Vehicle number does not match this ticket!"
 
+-- | Ticket back-office operations are shared with the ticket dashboard, which calls them with no
+-- person; the rider routes pass the caller's id, and a rider may not run them.
+ticketDashboardOnly :: Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) -> Environment.Flow ()
+ticketDashboardOnly mbPersonId = when (isJust mbPersonId) $ throwError AccessDenied
+
 postTicketBookingsVerifyV2 ::
   (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
   Kernel.Types.Id.Id Domain.Types.TicketService.TicketService ->
