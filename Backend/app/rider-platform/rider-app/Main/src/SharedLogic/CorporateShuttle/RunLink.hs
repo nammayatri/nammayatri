@@ -61,6 +61,7 @@ import qualified Domain.Types.VehicleVariant as DV
 import Environment
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -80,8 +81,16 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.ShuttleTrip as QShuttleTrip
 
+-- | One run is linked, and its events applied, one at a time: a retried link that overlaps one still running (the
+-- driver platform's call timed out) would otherwise make a second anchor booking for the same BPP booking, after which
+-- the run has two anchors and none of its events reach the employees; two events at once would both activate it.
+-- Keyed by the run (the driver platform's booking id), so it covers every driver's ride of it. The lock expires on
+-- its own, so a crashed holder blocks the run for at most that long.
+withRunLock :: Text -> Flow a -> Flow a
+withRunLock bppBookingId = Redis.withWaitAndLockRedis ("CorporateShuttle:RunLink:" <> bppBookingId) 120 200000
+
 linkAssignedRun :: API.CorporateRunAssignedReq -> Flow API.AttachRunPassengersRes
-linkAssignedRun req = do
+linkAssignedRun req = withRunLock req.bppBookingId $ do
   trips <- QShuttleTrip.findAllByTripIdAndServiceDate (Just req.tripId) req.serviceDate
   timeDiff <- maybe (pure (Seconds 19800)) (SharedCabPass.cityTimeDiff . (.merchantOperatingCityId)) (listToMaybe trips)
   let confirmedRows = filter ((== DShuttleTrip.CONFIRMED) . (.status)) trips
@@ -189,7 +198,7 @@ systemRunAnchor cityId =
 -- rides), so an event of a running ride without one came before the link: it fails, and the driver platform sends it
 -- again once the run is linked. A drop or cancel of a run that was never linked has nothing to undo.
 applyRunEvent :: API.CorporateRunEventReq -> Flow ()
-applyRunEvent req = case (req.event, req.bppRideId) of
+applyRunEvent req = withRunLock req.bppBookingId $ case (req.event, req.bppRideId) of
   (API.CANCELLED, _) -> cancelRun req
   (_, Nothing) -> logInfo $ "corporate run " <> req.bppBookingId <> ": " <> show req.event <> " without a ride; nothing to do"
   (_, Just rideIdText) -> do

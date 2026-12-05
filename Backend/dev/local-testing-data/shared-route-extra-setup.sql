@@ -114,3 +114,33 @@ ON CONFLICT DO NOTHING;
 UPDATE atlas_app.pass_organization SET email_domains = '{acme.example}' WHERE id = md5('e2e-corp-org-acme')::uuid::text;
 -- and its office (the drop of every to-office trip; every planned route ends there): without it no routes are planned
 UPDATE atlas_app.pass_organization SET office_lat = 12.8251, office_lon = 80.2182 WHERE id = md5('e2e-corp-org-acme')::uuid::text;
+
+-- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+-- 6. Check: what corporate runs need before a session's trips can become runs (RunLink.sendConfirmedTrips and the
+--    driver side's materialisePlannedRuns fail without each one). Sections 1 and 4 clone their rows from other seed rows
+--    and insert nothing when those are missing, so a gap is reported here instead of at the first confirmed session.
+--    WARNING, not an error, so the stack's automatic apply of local-testing-data is not stopped.
+-- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM atlas_driver_offer_bpp.fare_product
+                 WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da'
+                   AND trip_category LIKE 'SharedRoute%' AND enabled) THEN
+    RAISE WARNING 'corporate runs: no enabled SharedRoute fare_product in driver city f8e9db0a-… (section 4 found no OneWay_OneWayOnDemandDynamicOffer row to clone)';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM atlas_driver_offer_bpp.transporter_config
+                 WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da'
+                   AND shared_run_config IS NOT NULL
+                   AND json_array_length(shared_run_config -> 'feeds') > 0) THEN
+    RAISE WARNING 'corporate runs: transporter_config.shared_run_config.feeds is empty or missing in driver city f8e9db0a-… (section 2)';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM atlas_driver_offer_bpp.integrated_bpp_config
+                 WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da' AND feed_key = 'corp_chennai') THEN
+    RAISE WARNING 'corporate runs: no driver-side integrated_bpp_config for feed corp_chennai in city f8e9db0a-… (section 1 found no chennai_bus row to clone)';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM atlas_app.merchant_operating_city
+                 WHERE id = 'c7e3c3eb-cc15-46d4-ba04-5af55ac87874'
+                   AND driver_offer_merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da') THEN
+    RAISE WARNING 'corporate runs: rider city c7e3c3eb-… has no driver_offer_merchant_operating_city_id f8e9db0a-… (the seed sets it; check the config sync)';
+  END IF;
+END $$;
