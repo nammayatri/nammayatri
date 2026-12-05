@@ -21,6 +21,7 @@ module SharedLogic.DriverFleetOperatorAssociation
     adjustOperatorAnalytics,
     AssociationChangeType (..),
     performAssociationChange,
+    notifyOnFleetSubscriptionActivated,
   )
 where
 
@@ -471,3 +472,28 @@ performAssociationChange merchant merchantOpCity requestorId subjectId operatorC
             when allowCacheDriverFlowStatus $ do
               whenJust mbActiveAssociation $ \old -> DDriverMode.decrementOperatorStatusKeyForFleetOwner old.operatorId fleetOwnerId
               DDriverMode.incrementOperatorStatusKeyForFleetOwner newOperator.id.getId fleetOwnerId
+
+-- | Sent when a driver with no active fleet link -- however long they have been driving
+-- individually -- becomes an active member of a fleet: from then on their rides run on the
+-- fleet owner's subscription (see "SharedLogic.Subscription.BillingModel"). Callers call this
+-- only for such a driver, checked before they end the driver's old links.
+--
+-- The text is the city's @merchant_push_notification@ row for this key; a city without one
+-- gets the English below, so the push is always sent.
+notifyOnFleetSubscriptionActivated :: Id DMOC.MerchantOperatingCity -> DP.Person -> Text -> Flow ()
+notifyOnFleetSubscriptionActivated merchantOpCityId driver fleetOwnerId = do
+  content <-
+    TN.buildMerchantPNContentWithFallback
+      merchantOpCityId
+      driver.language
+      DriverPush_Driver_FleetSubscriptionActivated
+      []
+      ("Fleet subscription active", "You have successfully been associated with a fleet. The fleet subscription is now active")
+  let entityData =
+        TN.OnboardingChangeEntityData
+          { driverId = driver.id.getId,
+            driverName = driver.firstName <> maybe "" (" " <>) driver.lastName,
+            fleetOwnerId = Just fleetOwnerId,
+            onboardingAs = Just (show DI.FLEET_DRIVER)
+          }
+  TN.notifyDriverWithProviders merchantOpCityId Notification.DRIVER_NOTIFY content driver driver.deviceToken Nothing entityData
