@@ -129,6 +129,28 @@ findActiveByUserId userId now =
         ]
     ]
 
+-- | A page of a campaign's enabled, unexpired members in user-id order, after the cursor.
+findActiveUserIdsByCohortMappingIdAfter ::
+  (BeamFlow m r) =>
+  Id DCJM.CohortJourneyMapping ->
+  UTCTime ->
+  Maybe (Id Common.Person) ->
+  Int ->
+  m [Id Common.Person]
+findActiveUserIdsByCohortMappingIdAfter cohortMappingId now mbAfterUserId limit =
+  map (.userId)
+    <$> findAllWithOptionsKV
+      [ Se.And $
+          [ Se.Is Beam.cohortMappingId $ Se.Eq (getId cohortMappingId),
+            Se.Is Beam.enabled $ Se.Eq True,
+            Se.Is Beam.validTill $ Se.GreaterThanOrEq now
+          ]
+            <> [Se.Is Beam.userId $ Se.GreaterThan afterUserId.getId | Just afterUserId <- [mbAfterUserId]]
+      ]
+      (Se.Asc Beam.userId)
+      (Just limit)
+      Nothing
+
 insertUserCohortMappingIgnoringConflict ::
   (BeamFlow m r) =>
   Id Common.Person ->

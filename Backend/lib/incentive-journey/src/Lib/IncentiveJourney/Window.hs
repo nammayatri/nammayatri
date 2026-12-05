@@ -10,11 +10,12 @@ module Lib.IncentiveJourney.Window
     mkPeakWindowKey,
     isJourneyWindowActive,
     isWithinTimeBound,
+    nextPeakStart,
     onlineMinuteCreditSegments,
   )
 where
 
-import Data.List (sortOn)
+import Data.List (nub, sort, sortOn)
 import qualified Data.Text as T
 import Data.Time (Day, DiffTime, TimeOfDay (..), UTCTime (UTCTime), addDays, addUTCTime, diffUTCTime, timeOfDayToTime, utctDay, utctDayTime)
 import Data.Time.Calendar.WeekDate (toWeekDate)
@@ -49,6 +50,17 @@ isWithinTimeBound localTime (Just tb) =
   case mkPeakWindowKey localTime tb of
     TimeBoundWindow _ -> True
     DayWindow -> False
+
+-- | The next peak start strictly after @localTime@ (city local), within a week, or on a listed day of a day-bound.
+-- A start that only continues a window (after midnight, or an overlap) counts too: a harmless extra run.
+nextPeakStart :: UTCTime -> TB.TimeBound -> Maybe UTCTime
+nextPeakStart localTime tb =
+  listToMaybe [t | day <- days, t <- sort [UTCTime day (timeOfDayToTime start) | (start, _) <- peaksOnLocalDay tb day], t > localTime]
+  where
+    today = utctDay localTime
+    days = case tb of
+      TB.BoundedByDay listed -> sort (nub (filter (>= today) (map fst listed)))
+      _ -> [today .. addDays 7 today]
 
 -- | Split a closed online session [startLocal, endLocal] into (sampleLocalTime, minutes) credits.
 -- Unbounded / missing bounds: one segment per local calendar day (fixes midnight attribution).

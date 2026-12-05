@@ -246,6 +246,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as SVehicleDocs
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.Finance.Wallet as FWallet
@@ -5373,7 +5374,8 @@ getDriverFleetConfig merchantShortId opCity requestorId mbFleetOwnerId = do
         allowDriverToToggleAutoAssign = autoAssign.allowDriverToToggle,
         allowCancellationByDriver = maybe True (.allowCancellationByDriver) mbFleetConfig,
         ignoreDriverAreaAndDistancePreference = autoAssign.disableDriverAreaAndDistancePreference,
-        fleetPoolingPriority = mbFleetConfig >>= (.fleetPoolingPriority)
+        fleetPoolingPriority = mbFleetConfig >>= (.fleetPoolingPriority),
+        preferencePolicy = Just $ DPP.withImplicitRules (mbFleetConfig >>= (.preferencePolicy))
       }
 
 postDriverFleetConfigUpdate ::
@@ -5386,6 +5388,7 @@ postDriverFleetConfigUpdate ::
 postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId req = do
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId
   whenJust req.fleetPoolingPriority $ validatePoolingPrioritySpecialLocations merchantOpCityId
+  whenJust (req.preferencePolicy >>= DPP.policyError) $ throwError . InvalidPreferencePolicy
   mbExisting <- QFC.findByPrimaryKey fleetOwner.id
   let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
       autoAssign =
@@ -5397,15 +5400,16 @@ postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId re
       nonEmptyPriority (FleetPoolingPriority priorities) = if Map.null priorities then Nothing else Just (FleetPoolingPriority priorities)
       poolingPriority stored = maybe stored nonEmptyPriority req.fleetPoolingPriority
   case mbExisting of
-    Just existing ->
-      QFC.updateByPrimaryKey
-        existing
-          { DFC.autoAssign = Just autoAssign,
-            DFC.allowCancellationByDriver = fromMaybe existing.allowCancellationByDriver req.allowCancellationByDriver,
-            DFC.fleetPoolingPriority = poolingPriority existing.fleetPoolingPriority,
-            DFC.merchantId = existing.merchantId <|> Just merchant.id,
-            DFC.merchantOperatingCityId = existing.merchantOperatingCityId <|> Just merchantOpCityId
-          }
+    Just existing -> do
+      QFC.updateDriverControls
+        (Just autoAssign)
+        (fromMaybe existing.allowCancellationByDriver req.allowCancellationByDriver)
+        (poolingPriority existing.fleetPoolingPriority)
+        (existing.merchantId <|> Just merchant.id)
+        (existing.merchantOperatingCityId <|> Just merchantOpCityId)
+        fleetOwner.id
+      -- Written only when sent, so a save never re-encodes stored entries this build can't read.
+      whenJust req.preferencePolicy $ \policy -> QFC.updatePreferencePolicy (Just policy) fleetOwner.id
     Nothing -> do
       now <- getCurrentTime
       QFC.create
@@ -5422,6 +5426,7 @@ postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId re
             autoAssign = Just autoAssign,
             allowCancellationByDriver = fromMaybe True req.allowCancellationByDriver,
             fleetPoolingPriority = poolingPriority Nothing,
+            preferencePolicy = req.preferencePolicy,
             merchantId = Just merchant.id,
             merchantOperatingCityId = Just merchantOpCityId,
             createdAt = now,
@@ -5429,6 +5434,7 @@ postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId re
           }
   -- ConfigPilot caches each city's fleet configs (in-memory and Redis); a direct write must clear them.
   invalidateConfigInMem LYT.FleetConfig
+  whenJust req.preferencePolicy $ DPP.onFleetPolicySaved merchant.id merchantOpCityId fleetOwner.id (mbExisting >>= (.preferencePolicy))
   pure Success
 
 validatePoolingPrioritySpecialLocations :: Id DMOC.MerchantOperatingCity -> FleetPoolingPriority -> Flow ()
@@ -5492,13 +5498,19 @@ postDriverFleetDriverAutoAssign ::
 postDriverFleetDriverAutoAssign merchantShortId opCity requestorId driverId mbFleetOwnerId req = do
   (_, _, validatedDriver, cityTiers) <- getFleetAutoAssignDriver merchantShortId opCity requestorId driverId mbFleetOwnerId
   let personId = validatedDriver.id
-  Redis.withWaitAndLockRedisWithTimeout (SVST.selectedServiceTiersLockKey personId) 5 10 50000 $ do
-    driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
-    vehicle <- QVehicle.findById personId >>= fromMaybeM (VehicleNotFound personId.getId)
-    let tiers = FDS.vehicleAutoAcceptTiers cityTiers vehicle
-    if req.enable
-      then do
-        when (null tiers) $ throwError NoAutoAcceptTierForVehicle
-        FDS.applyFleetSettings True cityTiers driver vehicle
-      else FDS.removeAutoAssign tiers driver vehicle
+  context <- DPP.readDriverFleetContext personId validatedDriver.merchantOperatingCityId
+  when context.campaignMember $ throwError FleetAutoAssignControlledByCampaign
+  let readDriverAndTiers = do
+        driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+        vehicle <- QVehicle.findById personId >>= fromMaybeM (VehicleNotFound personId.getId)
+        pure (driver, vehicle, FDS.vehicleAutoAcceptTiers cityTiers vehicle)
+  if req.enable
+    then do
+      -- applyFleetSettings takes the selectedServiceTiers lock itself.
+      (driver, vehicle, tiers) <- readDriverAndTiers
+      when (null tiers) $ throwError NoAutoAcceptTierForVehicle
+      FDS.applyFleetSettings True cityTiers driver vehicle
+    else Redis.withWaitAndLockRedisWithTimeout (SVST.selectedServiceTiersLockKey personId) 5 10 50000 $ do
+      (driver, vehicle, tiers) <- readDriverAndTiers
+      FDS.removeAutoAssign tiers driver vehicle
   pure Success

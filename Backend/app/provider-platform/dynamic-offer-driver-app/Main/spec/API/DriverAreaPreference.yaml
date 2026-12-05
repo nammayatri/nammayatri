@@ -20,8 +20,8 @@ types:
     enabled: Maybe Bool
 
   SelectedGeohashArea:
-    geohash: Text
-    areaName: Maybe Text
+    geohash: "!Text"
+    areaName: "Maybe !Text"
 
   AreaPreferenceInfoRes:
     selectedGeohashAreas: "[SelectedGeohashArea]"
@@ -29,10 +29,11 @@ types:
     minCells: Int
     enabled: Bool
     lockedByFleet: Maybe Bool
+    lockMessage: Maybe TranslatedText
 
   GeohashAreaItem:
-    geohash: Text
-    areaName: Text
+    geohash: "!Text"
+    areaName: "!Text"
 
 apis:
   - GET:
