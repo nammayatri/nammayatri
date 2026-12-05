@@ -145,7 +145,7 @@ addIndividualOrFleetSeekerDrivers merchantShortId opCity onboardingAs file = do
       (person, isNew) <- fetchOrCreatePerson merchantOpCity req_
       -- Only the OTP flow may change an existing driver's type, so bulk leaves existing numbers untouched.
       unless isNew $ throwError (InvalidRequest "Driver already exists")
-      SOnboardingComms.setOnboardingAs transporterConfig SGuard.None person (castCommonOnboardingAsToDomain onboardingAs)
+      SOnboardingComms.chooseOnboardingAs transporterConfig SGuard.None person (castCommonOnboardingAsToDomain onboardingAs)
       fork "Sending onboarding link SMS to Driver" $
         SOnbCommon.sendOnboardingLinkSms merchantOpCity transporterConfig person Nothing
       pure person.id

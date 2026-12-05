@@ -162,7 +162,7 @@ types:
     - adminApprovalRequired: Maybe Bool
     - setIsEnabled: Maybe Bool
   FleetType:
-    - enum: "RENTAL_FLEET,NORMAL_FLEET,BUSINESS_FLEET"
+    - enum: "RENTAL_FLEET,NORMAL_FLEET,BUSINESS_FLEET,NORMAL_PRIVATE_VEHICLE_FLEET"
     - derive: "HttpInstance"
   FleetOwnerRegisterResV2:
     - enabled: Bool

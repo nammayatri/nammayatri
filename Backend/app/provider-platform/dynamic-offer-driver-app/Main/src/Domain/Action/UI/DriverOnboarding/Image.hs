@@ -79,13 +79,13 @@ import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverFleetOperatorAssociation as DFOA
 import SharedLogic.DriverOnboarding
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (readDocument, readDocumentIfAvailable, storeDocument)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
 import qualified SharedLogic.DriverOnboarding.VehicleImageGridVerification as VehicleImageGrid
 import qualified Storage.CachedQueries.Merchant as CQM
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverRCAssociation as QDRCA
@@ -390,7 +390,16 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
   docConfigs <- case mbDocConfigs of
     Just cfgs -> pure cfgs
     Nothing -> do
-      let fetchDocConfigs docType = getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just docType, vehicleCategory = Nothing}) Nothing
+      resolvedConfigs <-
+        DocConfigs.findDocConfigs
+          DocConfigs.DocConfigContext
+            { merchantOperatingCityId = merchantOpCityId,
+              requestorId = personId,
+              docsRequired = DocConfigs.All,
+              documentType = Nothing,
+              vehicleCategory = Nothing
+            }
+      let fetchDocConfigs docType = pure (filter ((== docType) . (.documentType)) resolvedConfigs)
       direct <- fetchDocConfigs imageType
       if null direct && imageType `elem` VDocs.vehicleDocsByRcIdList
         then fetchDocConfigs DVC.VehicleInspectionForm
@@ -529,7 +538,7 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
             if gridVerificationEnabled
               then case mbRcId of
                 Nothing -> pure BatchUnavailable
-                Just rcId -> tryVehicleImageGridBatch merchantId merchantOpCityId rcId (fromMaybe CAR vehicleCategory) imageType
+                Just rcId -> tryVehicleImageGridBatch merchantId merchantOpCityId person.id rcId (fromMaybe CAR vehicleCategory) imageType
               else pure BatchUnavailable
           case batchOutcome of
             BatchComplete verdict batchImageIds ->
@@ -648,14 +657,23 @@ data BatchOutcome
 tryVehicleImageGridBatch ::
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
+  Id Person.Person ->
   Id DVRC.VehicleRegistrationCertificate ->
   VehicleCategory ->
   DVC.DocumentType ->
   Flow BatchOutcome
-tryVehicleImageGridBatch merchantId merchantOpCityId rcId vehicleCategory imageType
+tryVehicleImageGridBatch merchantId merchantOpCityId uploaderId rcId vehicleCategory imageType
   | imageType `notElem` VDocs.vehicleDocsByRcIdList = pure BatchUnavailable
   | otherwise = do
-    categoryConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Just vehicleCategory}) Nothing
+    categoryConfigs <-
+      DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = uploaderId,
+            docsRequired = DocConfigs.Vehicle,
+            documentType = Nothing,
+            vehicleCategory = Just vehicleCategory
+          }
     let aiEligibleTypes = [c.documentType | c <- categoryConfigs, c.documentType `elem` VDocs.vehicleDocsByRcIdList, c.aiImageVerificationEnabled == Just True]
     case NE.nonEmpty aiEligibleTypes of
       Nothing -> pure BatchUnavailable

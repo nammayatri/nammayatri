@@ -69,19 +69,19 @@ findTranslatedTexts mbCityId language keys = do
 findTranslatedTextByOpsKey :: (CacheFlow m r, EsqDBFlow m r) => Maybe (Id DMOC.MerchantOperatingCity) -> Language -> Text -> Text -> m TranslatedText
 findTranslatedTextByOpsKey mbCityId language key fallback = textReadByKey . maybe fallback (.message) <$> findByOpsKey mbCityId language key
 
--- | Many keys of one owner (a document type, a stage) as the translatable text of API fields:
+-- | Many keys (a document type's, a stage's) as the translatable text of API fields:
 -- the first function for a field that always has text, the second for an optional one. Each key
 -- reads in the reader's language where it has a row, else its English row, a city row before a
--- shared one, else the given text. One cached read per owner and city, in every language, rather
+-- shared one, else the given text. One cached read per key set and city, in every language, rather
 -- than one per key; none when there are no keys. The cache is named under the driver
 -- translations' config-pilot prefix, so a save that clears the translations' cache (the dashboard
 -- translation editor, NammaTag) clears it on every pod too. A digest of the keys is part of the
 -- name: one document type has a form per vehicle category and a fleet-owner form, each with its
 -- own fields, and the name stays short enough for that clear to match it.
-findTranslatedTextsCached :: (CacheFlow m r, EsqDBFlow m r) => Text -> Id DMOC.MerchantOperatingCity -> Language -> [TranslationKey] -> m (TranslationKey -> Text -> TranslatedText, TranslationKey -> Maybe Text -> Maybe TranslatedText)
-findTranslatedTextsCached owner merchantOpCityId language keys = do
+findTranslatedTextsCached :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> [TranslationKey] -> m (TranslationKey -> Text -> TranslatedText, TranslationKey -> Maybe Text -> Maybe TranslatedText)
+findTranslatedTextsCached merchantOpCityId language keys = do
   let keysDigest = show $ Hash.hashWith Hash.SHA256 (TE.encodeUtf8 (T.intercalate "," (DL.sort (map keyName keys))))
-  rows <- if null keys then pure [] else IM.withInMemCache ["ConfigPilot", show LYT.TranslationDriver, merchantOpCityId.getId, owner, keysDigest] 3600 $ findAllRowsByKeys keys
+  rows <- if null keys then pure [] else IM.withInMemCache ["ConfigPilot", show LYT.TranslationDriver, merchantOpCityId.getId, keysDigest] 3600 $ findAllRowsByKeys keys
   let wanted r = r.language `elem` [language, ENGLISH] && (isNothing r.merchantOperatingCityId || r.merchantOperatingCityId == Just merchantOpCityId)
       rank r = (if r.language == language then 0 else 1 :: Int, if isJust r.merchantOperatingCityId then 0 else 1 :: Int)
       best = Map.fromListWith (\a b -> if rank a <= rank b then a else b) [(r.messageKey, r) | r <- rows, wanted r]

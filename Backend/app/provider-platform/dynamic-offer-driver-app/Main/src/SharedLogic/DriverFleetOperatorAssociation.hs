@@ -337,7 +337,7 @@ endAssociationsForOperatorLink merchantOpCityId transporterConfig driver operato
   leavesFleet <- not . null <$> QFDA.findAllByDriverId driver.id True
   endDriverAssociationsKeepingInviteFrom merchantOpCityId transporterConfig driver (Just operatorId)
   when leavesFleet $
-    DomainRC.endAllRCAssociationsAndRemoveVehicle transporterConfig driver.id
+    DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig DomainRC.All driver.id
 
 sendOperatorDeepLinkForAuth :: DP.Person -> Text -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Context.Country -> DP.Person -> Flow ()
 sendOperatorDeepLinkForAuth person mobileNumber merchantId merchantOpCityId country operator = do

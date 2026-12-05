@@ -8,6 +8,7 @@ import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.VehicleCategory
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -49,6 +50,7 @@ data DocumentVerificationConfigT f = DocumentVerificationConfigT
     maxRetryCount :: B.C f Kernel.Prelude.Int,
     merchantId :: B.C f Kernel.Prelude.Text,
     merchantOperatingCityId :: B.C f Kernel.Prelude.Text,
+    onboardingType :: B.C f Domain.Types.FleetOwnership.OnboardingType,
     onlyImageVerificationStatusLookupRequired :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     order :: B.C f Kernel.Prelude.Int,
     rcNumberPrefixList :: B.C f [Kernel.Prelude.Text],
@@ -64,12 +66,16 @@ data DocumentVerificationConfigT f = DocumentVerificationConfigT
 
 instance B.Table DocumentVerificationConfigT where
   data PrimaryKey DocumentVerificationConfigT f
-    = DocumentVerificationConfigId (B.C f Domain.Types.DocumentVerificationConfig.DocumentType) (B.C f Kernel.Prelude.Text) (B.C f Domain.Types.VehicleCategory.VehicleCategory)
+    = DocumentVerificationConfigId
+        (B.C f Domain.Types.DocumentVerificationConfig.DocumentType)
+        (B.C f Kernel.Prelude.Text)
+        (B.C f Domain.Types.FleetOwnership.OnboardingType)
+        (B.C f Domain.Types.VehicleCategory.VehicleCategory)
     deriving (Generic, B.Beamable)
-  primaryKey = DocumentVerificationConfigId <$> documentType <*> merchantOperatingCityId <*> vehicleCategory
+  primaryKey = DocumentVerificationConfigId <$> documentType <*> merchantOperatingCityId <*> onboardingType <*> vehicleCategory
 
 type DocumentVerificationConfig = DocumentVerificationConfigT Identity
 
-$(enableKVPG ''DocumentVerificationConfigT ['documentType, 'merchantOperatingCityId, 'vehicleCategory] [])
+$(enableKVPG ''DocumentVerificationConfigT ['documentType, 'merchantOperatingCityId, 'onboardingType, 'vehicleCategory] [])
 
 $(mkTableInstances ''DocumentVerificationConfigT "document_verification_config")

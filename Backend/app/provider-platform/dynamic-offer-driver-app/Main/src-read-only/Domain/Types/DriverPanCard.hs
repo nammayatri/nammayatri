@@ -102,11 +102,25 @@ instance EncryptedItem' DriverPanCard where
   toUnencrypted a salt = (a, salt)
   fromUnencrypted = fst
 
-data PanAadhaarLinkage = PAN_AADHAAR_LINKED | AADHAAR_LINKED_TO_OTHER_PAN | PAN_AADHAAR_NOT_LINKED | PAN_DOES_NOT_EXIST deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PanAadhaarLinkage
+  = PAN_AADHAAR_LINKED
+  | AADHAAR_LINKED_TO_OTHER_PAN
+  | PAN_AADHAAR_NOT_LINKED
+  | PAN_DOES_NOT_EXIST
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data PanType = INDIVIDUAL | BUSINESS deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PanType
+  = INDIVIDUAL
+  | BUSINESS
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data VerifiedBy = FRONTEND_SDK | DASHBOARD | DASHBOARD_ADMIN | DASHBOARD_USER | DIGILOCKER deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data VerifiedBy
+  = FRONTEND_SDK
+  | DASHBOARD
+  | DASHBOARD_ADMIN
+  | DASHBOARD_USER
+  | DIGILOCKER
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PanAadhaarLinkage)
 
