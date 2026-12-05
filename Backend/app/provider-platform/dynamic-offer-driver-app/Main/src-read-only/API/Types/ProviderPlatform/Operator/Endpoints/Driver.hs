@@ -29,6 +29,7 @@ data AllTimeOperatorAnalyticsRes = AllTimeOperatorAnalyticsRes
   { rating :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     cancellationRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     acceptanceRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    fulfilmentRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     totalActiveDrivers :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     totalAssociatedDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     totalEnabledDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

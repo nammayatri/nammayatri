@@ -801,6 +801,10 @@ getDriverOperatorDashboardAnalyticsAllTime merchantShortId opCity requestorId = 
         acceptationCount >>= \ac ->
           totalRequestCount >>= \trc ->
             if trc > 0 then Just (fromIntegral ac / fromIntegral trc * 100) else Nothing
+      fulfilmentRate =
+        totalRides >>= \tr ->
+          acceptationCount >>= \ac ->
+            if ac > 0 then Just (fromIntegral tr / fromIntegral ac * 100) else Nothing
   -- Optional KPIs must not take down Redis/PG all-time metrics on CH/PG failure.
   kpiResult <- withTryCatch "computeOperatorAllTimeKpis" $ Analytics.computeOperatorAllTimeKpis transporterConfig operator.id.getId
   kpis <- case kpiResult of
@@ -813,6 +817,7 @@ getDriverOperatorDashboardAnalyticsAllTime merchantShortId opCity requestorId = 
       { rating,
         cancellationRate,
         acceptanceRate,
+        fulfilmentRate,
         totalActiveDrivers = mbTotalActiveDrivers,
         totalAssociatedDriver = mbTotalAssociatedDriver,
         totalEnabledDriver = mbTotalEnabledDrivers,
