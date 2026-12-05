@@ -30,6 +30,7 @@ import qualified Domain.Types.VehicleVariant as DV
 import qualified Domain.Types.Yudhishthira as Y
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Encryption as Fields
+import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.External.Payment.Interface.Types as Payment
 import Kernel.External.Types (Language (ENGLISH), SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
@@ -53,6 +54,7 @@ import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.Offer as QOffer
 import qualified Lib.Payment.Storage.Queries.OfferStats as QOfferStats
 import qualified Lib.Payment.Storage.Queries.PersonDailyOfferStats as QPersonDailyOfferStats
+import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified Lib.Types.SpecialLocation as SL
 import Lib.Yudhishthira.Storage.Beam.BeamFlow
@@ -64,6 +66,7 @@ import SharedLogic.JobScheduler (ExecuteCashRideCashbackPayoutJobData (..), Ride
 import SharedLogic.OfferTypes as Reexport
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
+import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -73,6 +76,7 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PersonStats as QPersonStats
 import qualified Storage.Queries.RideExtra as QRide
 import qualified Storage.Queries.SearchRequestExtra as QSearchRequest
+import qualified Storage.Queries.Transformers.Booking as TBooking
 import qualified Tools.DynamicLogic as TDL
 import Tools.Error
 import qualified Tools.Fields as Fields
@@ -448,6 +452,24 @@ fixedPriceSearchRequest booking includedCharges
     when (isNothing mbSearchRequest) $ logError $ "Search request " <> booking.transactionId <> " not found for the fixed-price offer of booking " <> booking.id.getId
     pure mbSearchRequest
 
+-- | A fixed price holds only for a ride that ended inside the special location it was booked to, such as an airport, so
+--   a ride ended elsewhere, after a changed destination or an early end, is priced without it. A ride with no end point
+--   yet, or not booked to a special location, keeps it.
+isInBookedDropZone :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => Maybe SSR.SearchRequest -> Maybe LatLong -> m Bool
+isInBookedDropZone mbSearchRequest mbTripEndLocation = case (mbSearchRequest >>= (.discoveredDropSpecialLocationId), mbTripEndLocation) of
+  (Just bookedDropId, Just tripEndLocation) -> (== Just bookedDropId) . fmap (.id.getId) <$> QSpecialLocation.findSpecialLocationByLatLong' tripEndLocation
+  _ -> pure True
+
+-- | Whether a fixed-price booking's drop, after any destination edit, is still inside the special location it was booked to.
+bookingDropInBookedZone :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> [Text] -> m Bool
+bookingDropInBookedZone booking includedCharges = do
+  mbSearchRequest <- fixedPriceSearchRequest booking (Just includedCharges)
+  isInBookedDropZone mbSearchRequest (bookingDropLatLong booking)
+
+-- | The booking's drop, after any destination edit.
+bookingDropLatLong :: DRB.Booking -> Maybe LatLong
+bookingDropLatLong booking = (\dropLocation -> LatLong {lat = dropLocation.lat, lon = dropLocation.lon}) <$> TBooking.getToLocation booking.bookingDetails
+
 offerEntityIncludedCharges :: Maybe DOfferEntity.OfferEntity -> Maybe [Text]
 offerEntityIncludedCharges = (>>= (.fixedPriceIncludedCharges))
 
@@ -494,14 +516,22 @@ processRideOffer ::
   DRide.Ride ->
   Price ->
   OfferFareCtx ->
+  -- | Where the ride ended, when known.
+  Maybe LatLong ->
   m (Maybe DOfferEntity.OfferEntity)
-processRideOffer mbOfferStatsInput booking person ride offerBasePrice mbFareCtx = do
+processRideOffer mbOfferStatsInput booking person ride offerBasePrice mbFareCtx mbTripEndLocation = do
   mbRideOfferEntity <-
     case booking.selectedOfferId of
       Just offerId -> do
         includedCharges <- bookingIncludedCharges booking offerId
         mbSearchRequest <- fixedPriceSearchRequest booking includedCharges
-        mbOfferDetails <- getSelectedOfferDetailsWithBasket booking.merchantId person.id booking.merchantOperatingCityId DOrder.RideHailing (show booking.vehicleServiceTierType) offerBasePrice offerId includedCharges mbFareCtx (Just ride) (Just booking) mbSearchRequest
+        rideEndedAtBookedDrop <- isInBookedDropZone mbSearchRequest mbTripEndLocation
+        mbOfferDetails <-
+          if rideEndedAtBookedDrop
+            then getSelectedOfferDetailsWithBasket booking.merchantId person.id booking.merchantOperatingCityId DOrder.RideHailing (show booking.vehicleServiceTierType) offerBasePrice offerId includedCharges mbFareCtx (Just ride) (Just booking) mbSearchRequest
+            else do
+              logInfo $ "Fixed-price offer " <> offerId <> " not applied to ride " <> ride.id.getId <> ": the ride ended outside its booked drop special location"
+              pure Nothing
         case mbOfferDetails of
           Just (offerDetails, computed) -> do
             rideOfferId <- generateGUID
