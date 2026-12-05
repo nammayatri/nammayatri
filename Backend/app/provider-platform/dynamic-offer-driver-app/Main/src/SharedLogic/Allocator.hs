@@ -135,6 +135,7 @@ data AllocatorJobType
   | MaterialiseSharedRuns
   | JudgeBehaviour
   | CancelUnassignedScheduledBooking
+  | ApplyPreferencePolicy
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -228,6 +229,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
+  restoreAnyJobInfo SApplyPreferencePolicy jobData = AnyJobInfo <$> restoreJobInfo SApplyPreferencePolicy jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -1109,3 +1111,19 @@ newtype CancelUnassignedScheduledBookingJobData = CancelUnassignedScheduledBooki
 instance JobInfoProcessor 'CancelUnassignedScheduledBooking
 
 type instance JobContent 'CancelUnassignedScheduledBooking = CancelUnassignedScheduledBookingJobData
+
+-- | One page of a fleet's preference-policy apply; each page queues the next. 'generation': the fleet's policy
+-- generation this run was queued for, a newer save stops it.
+data ApplyPreferencePolicyJobData = ApplyPreferencePolicyJobData
+  { fleetOwnerId :: Text,
+    merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    afterDriverId :: Maybe (Id DP.Person),
+    attempt :: Int,
+    generation :: Integer
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'ApplyPreferencePolicy
+
+type instance JobContent 'ApplyPreferencePolicy = ApplyPreferencePolicyJobData
