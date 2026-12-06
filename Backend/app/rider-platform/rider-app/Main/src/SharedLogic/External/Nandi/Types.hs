@@ -1058,6 +1058,12 @@ data BusScheduleDetail = BusScheduleDetail
 
 type BusScheduleDetails = [BusScheduleDetail]
 
+data BusTripCancelResp = BusTripCancelResp
+  { found :: Bool,
+    cancelled :: Bool
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema, Show)
+
 data NandiTrip = NandiTrip
   { id :: Text,
     direction :: Maybe Text
