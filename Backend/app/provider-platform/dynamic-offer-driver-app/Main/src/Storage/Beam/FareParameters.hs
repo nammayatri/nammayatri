@@ -89,6 +89,7 @@ data FareParametersT f = FareParametersT
     fareSettlementType :: B.C f (Maybe SL.FareSettlementType),
     negotiatedFareDelta :: B.C f (Maybe HighPrecMoney),
     addOnCharges :: B.C f (Maybe HighPrecMoney),
+    rideEditCharge :: B.C f (Maybe HighPrecMoney),
     bufferedFare :: B.C f (Maybe HighPrecMoney),
     rideTaxCgst :: B.C f (Maybe HighPrecMoney),
     rideTaxSgst :: B.C f (Maybe HighPrecMoney),

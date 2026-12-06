@@ -1394,3 +1394,8 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN wallet_item_gro
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN app_attestation_config jsonb ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN max_stops_on_one_way_ride integer ;

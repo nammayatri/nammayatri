@@ -48,6 +48,7 @@ import qualified Lib.Permit.Storage.Queries.PermitApplicationDocumentExtra as QD
 import qualified Lib.Permit.Storage.Queries.PermitApplicationExtra as QApplicationExtra
 import Lib.Permit.Store
 import Lib.Permit.Types
+import qualified Lib.Permit.Verification as Verification
 
 maxDrafts, maxDocumentBytes :: Int
 maxDrafts = 10
@@ -174,11 +175,12 @@ createDraft session req = do
 
 updateDraft ::
   (BeamFlow m r, EncFlow m r, MonadMask m, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
+  PermitHost m ->
   PermitSession ->
   Id PermitApplication ->
   PermitUpdateApplicationReq ->
   m APISuccess
-updateDraft session applicationId req = withApplicationLock applicationId $ do
+updateDraft host session applicationId req = withApplicationLock applicationId $ do
   application <- findOwned session applicationId
   settings <- openSettings session.merchantOperatingCityId application.permitType
   reopening <- reopensSubmitted settings application
@@ -208,6 +210,7 @@ updateDraft session applicationId req = withApplicationLock applicationId $ do
         consentAt = Nothing,
         submittedAt = if rejected then application.submittedAt else Nothing
       }
+  Verification.refreshChecks host application details
   -- Once for each rejection, however often the form is saved.
   when rejected $ do
     events <- findEvents applicationId
@@ -247,9 +250,10 @@ removePhotos session application kinds = do
     forM_ stale $ \document -> S3.delete (T.unpack document.s3Path)
     recordEvent application.id APPLICANT session.applicantId.getId Nothing "DOCUMENTS_REMOVED" (Just (T.intercalate ", " (map show staleKinds)))
 
-getMine :: (BeamFlow m r, EncFlow m r) => PermitSession -> Id PermitApplication -> m PermitMyApplicationRes
-getMine session applicationId = do
+getMine :: (BeamFlow m r, EncFlow m r, MonadMask m) => PermitHost m -> PermitSession -> Id PermitApplication -> m PermitMyApplicationRes
+getMine host session applicationId = do
   application <- findOwned session applicationId
+  Verification.refreshPending host applicationId
   settings <- settingsFor session.merchantOperatingCityId application.permitType
   (_, details) <- loadDetails application
   documents <- findDocuments applicationId
@@ -275,7 +279,7 @@ getMine session applicationId = do
         status = application.status,
         approvalLevel = application.approvalLevel,
         details = PermitDetails {picnic = Just details},
-        documents = map documentInfo documents,
+        documents = map applicantDocumentInfo documents,
         requiredDocuments = Picnic.requiredDocuments settings now details,
         ruleFailures = draftFailures,
         decisionReason = application.decisionReason,
@@ -287,12 +291,13 @@ getMine session applicationId = do
       }
 
 uploadDocument ::
-  (BeamFlow m r, MonadMask m, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
+  (BeamFlow m r, EncFlow m r, MonadMask m, MonadReader r m, HasField "s3Env" r (S3.S3Env m)) =>
+  PermitHost m ->
   PermitSession ->
   Id PermitApplication ->
   PermitDocumentUploadReq ->
   m APISuccess
-uploadDocument session applicationId req = do
+uploadDocument host session applicationId req = do
   limitHits ("upload:" <> session.applicantId.getId) 60 600
   -- Four base64 characters carry three bytes, so oversize input is refused before decoding.
   when (T.length req.imageBase64 > (maxDocumentBytes `div` 3 + 1) * 4) $
@@ -322,15 +327,7 @@ uploadDocument session applicationId req = do
     now <- getCurrentTime
     case existing of
       Just document -> do
-        QDocument.updateByPrimaryKey
-          document
-            { s3Path = path,
-              contentType = detectedType,
-              sizeBytes = BS.length bytes,
-              fileHash = fileHash,
-              validUntil = req.validUntil,
-              lifetime = req.lifetime
-            }
+        QDocument.updateFile path detectedType (BS.length bytes) fileHash req.validUntil req.lifetime (Just now) document.id
         S3.delete (T.unpack document.s3Path)
       Nothing -> do
         documentId <- generateGUID
@@ -345,10 +342,22 @@ uploadDocument session applicationId req = do
               fileHash,
               validUntil = req.validUntil,
               lifetime = req.lifetime,
+              uploadedAt = Just now,
+              verificationStatus = Nothing,
+              verificationRequestId = Nothing,
+              verificationKey = Nothing,
+              verificationAttempts = Nothing,
+              verificationResult = Nothing,
+              verificationFacts = Nothing,
+              verifiedAt = Nothing,
               createdAt = now,
               updatedAt = now
             }
     recordEvent applicationId APPLICANT session.applicantId.getId Nothing "DOCUMENT_UPLOADED" (Just (show req.documentType))
+    when (req.documentType `elem` [RC, DRIVING_LICENCE]) $ do
+      (_, details) <- loadDetails application
+      saved <- find (\d -> d.documentType == req.documentType) <$> findDocuments applicationId
+      whenJust saved $ Verification.refreshCheck host application details
   pure Success
 
 -- | Everything that stops submission: SOP rules and an existing booking of the same
@@ -389,7 +398,7 @@ applicantSlot, ownerSlot :: Id PermitApplication -> OtpSlot
 applicantSlot applicationId = OtpSlot ("undertaking:" <> applicationId.getId)
 ownerSlot applicationId = OtpSlot ("owner:" <> applicationId.getId)
 
-requestUndertakingOtps :: (BeamFlow m r, EncFlow m r) => PermitHost m -> PermitSession -> Id PermitApplication -> m PermitUndertakingOtpRes
+requestUndertakingOtps :: (BeamFlow m r, EncFlow m r, MonadMask m) => PermitHost m -> PermitSession -> Id PermitApplication -> m PermitUndertakingOtpRes
 requestUndertakingOtps host session applicationId = do
   application <- findOwned session applicationId
   settings <- openSettings session.merchantOperatingCityId application.permitType
@@ -400,6 +409,10 @@ requestUndertakingOtps host session applicationId = do
     else do
       limitHits ("undertakingOtp:" <> applicationId.getId) 3 600
       limitHits ("ownerOtp:" <> sha256Hex details.vehicle.ownerMobileNumber) 10 3600
+      whenApplicationFree applicationId $ do
+        current <- findOwned session applicationId
+        (_, latest) <- loadDetails current
+        Verification.refreshChecks host current latest
       applicant <- QApplicant.findById session.applicantId >>= fromMaybeM (InternalError "Permit applicant missing")
       applicantMobile <- decrypt applicant.mobileNumber
       issueOtp host (applicantSlot applicationId) otpContext applicant.mobileCountryCode applicantMobile

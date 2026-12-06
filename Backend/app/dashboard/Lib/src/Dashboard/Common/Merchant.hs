@@ -715,8 +715,11 @@ parseMaybeJsonInput fieldName form = case lookupInput fieldName form of
       Left err -> Left err
   Left _ -> Right Nothing
 
-newtype CreateMerchantOperatingCityRes = CreateMerchantOperatingCityRes
-  { cityId :: Text
+data CreateMerchantOperatingCityRes = CreateMerchantOperatingCityRes
+  { cityId :: Text,
+    merchantId :: Text,
+    subscriberId :: Text,
+    uniqueKeyId :: Text
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

@@ -42,3 +42,8 @@ ALTER TABLE atlas_app.payout_config ADD COLUMN currency text  default 'INR';
 
 ALTER TABLE atlas_app.payout_config ADD COLUMN payout_status_check_max_attempts integer ;
 ALTER TABLE atlas_app.payout_config ADD COLUMN payout_status_check_interval integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.payout_config ADD COLUMN d2r_referred_by_reward_amount double precision ;

@@ -54,10 +54,14 @@ postRideSafetyNotification Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId)
   person <- B.runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
   when (isNothing ride.wasRideSafe && isNothing ride.rideRating) $ do
     riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist person.merchantOperatingCityId.getId)
-    (title, message) <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language RiderPush_Safety_PostRideCheck [] ("Did you have a safe journey?", "Thank you for riding with us. Please share your ride experience.")
-    let entityData = NotifReq {title, message}
-    logDebug "Triggering notification for post ride safety check"
-    notifyPersonOnEvents person entityData POST_RIDE_SAFETY_CHECK Nothing
+    riderAlreadyAskedOnEarlyRideEnd <- wasEarlyRideEndSafetyCheckSent ride.id
+    if riderAlreadyAskedOnEarlyRideEnd
+      then logInfo $ "Skipping post ride safety check notification for ride " <> ride.id.getId <> ": the early ride end safety check already asked the rider"
+      else do
+        (title, message) <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language RiderPush_Safety_PostRideCheck [] ("Did you have a safe journey?", "Thank you for riding with us. Please share your ride experience.")
+        let entityData = NotifReq {title, message}
+        logDebug "Triggering notification for post ride safety check"
+        notifyPersonOnEvents person entityData POST_RIDE_SAFETY_CHECK Nothing
     let scheduleAfter = riderConfig.ivrTriggerDelay
         safetyIvrJobData = SafetyIVRJobData {rideId = ride.id, personId = personId}
     createJobIn @_ @'SafetyIVR ride.merchantId ride.merchantOperatingCityId scheduleAfter (safetyIvrJobData :: SafetyIVRJobData)

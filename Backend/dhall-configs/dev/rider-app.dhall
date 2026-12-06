@@ -501,13 +501,13 @@ in  { esqDBCfg
     , loginRateLimitOptions = dashboardLoginRateLimitOptions
     , merchantUserAccountNumber = +100
     , enforceStrongPasswordPolicy = False
-    , is2faMandatory = False
-    , twoFaEnforcementDeadlineText = Some "2026-08-15T00:00:00Z"
+    , is2faMandatory = True
     , twoFaOtpTTLInSecs = Some +900
     , twoFaMaxOtpVerifyAttempts = Some +5
     , totpStepSize = Some +30
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
+    , controlCentreUrl = Some "http://localhost:5173"
     , hedisCfg = hcfg
     , hedisClusterCfgs =
       [ { hedisCloud = common.CloudType.AWS, hedisCloudCfg = hccfg }

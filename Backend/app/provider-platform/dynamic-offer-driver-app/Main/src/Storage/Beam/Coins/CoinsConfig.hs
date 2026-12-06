@@ -28,6 +28,7 @@ data CoinsConfigT f = CoinsConfigT
   { id :: B.C f Text,
     eventFunction :: B.C f DCT.DriverCoinsFunctionType,
     eventName :: B.C f Text,
+    displayName :: B.C f (Maybe Text),
     merchantId :: B.C f Text,
     merchantOptCityId :: B.C f Text,
     coins :: B.C f Int,

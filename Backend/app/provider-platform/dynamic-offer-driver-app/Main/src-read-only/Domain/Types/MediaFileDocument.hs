@@ -29,6 +29,12 @@ data MediaFileDocument = MediaFileDocument
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data MediaFileDocumentStatus = PENDING | DELETED | FAILED | CONFIRMED | COMPLETED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data MediaFileDocumentStatus
+  = PENDING
+  | DELETED
+  | FAILED
+  | CONFIRMED
+  | COMPLETED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''MediaFileDocumentStatus)

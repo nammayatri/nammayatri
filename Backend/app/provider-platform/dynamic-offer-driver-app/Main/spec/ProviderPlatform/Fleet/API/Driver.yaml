@@ -40,6 +40,7 @@ imports:
   ApprovalStatusFilter: Dashboard.Common.Driver
   DriverAssociationInfo: Dashboard.Common.Driver
   DisabledReasonFlag: Dashboard.Common.Driver
+  DriverCompanyOwnership: Dashboard.Common.Driver
 module: Driver
 
 apis:
@@ -1498,6 +1499,8 @@ apis:
         type: ChangeFleetOwnerReq
       response:
         type: APISuccess
+      migrate:
+        capability: city-operations.onboarding.write
 
   - POST: # ChangeVehicleFleetOwnerAPI
       endpoint: /fleet/vehicle/{rcNo}/changeFleetOwner
@@ -1759,6 +1762,7 @@ types:
     - nomineeRel: Maybe Text
     - addressState: Maybe IndianState
     - onboardingAs: Maybe OnboardingAs
+    - onboardingType: Maybe Text
     - derive: "'HideSecrets"
   DriverDetailsRes:
     - driverId: Id Driver
@@ -2293,6 +2297,7 @@ types:
     - addressDocumentType: Maybe AddressDocumentType
     - approved: Maybe Bool
     - enableCashRide: Maybe Bool
+    - companyOwnership: Maybe DriverCompanyOwnership
     - derive: "'HideSecrets"
   FleetConfig:
     - allowAutomaticRoundTripAssignment: Bool

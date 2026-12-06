@@ -522,8 +522,8 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                       _ -> pure (Nothing, False)
                 fst <$> computeTrackedDistanceFare EndRideMode handle booking updRide tripEndPoint thresholdConfig pickupDropOutsideOfThreshold resolveManualToll
     -- Discount, commission and payment charge on top of the computed fare (shared with the collect-payment preview).
-    FinalisedRideFare {baseFareParams, discountAmount, mbFarePolicy, commission = finalCommission, chargeRes, mbFareParamsToPersist} <-
-      finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy
+    FinalisedRideFare {baseFareParams, discountAmount, offerDiscountResp, mbFarePolicy, commission = finalCommission, chargeRes, mbFareParamsToPersist} <-
+      finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
     let finalCancellationDuesCommission = Fare.calculateCancellationDuesCommission booking.cancellationDuesCommission baseFareParams
     -- SHADOW MODE: the legacy ladder above did the billing; this evaluates the
     -- unified decision core on the same inputs, persists its reason on the
@@ -533,6 +533,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
         mbPaymentCharge = chargeRes.paymentCharge
         mbPaymentChargeBearer = chargeRes.paymentChargeBearer
         rideFareParams = chargeRes.adjustedFareParams
+        mbOfferDriverMessages = offerDiscountResp.driverMessages <* mfilter (> 0) discountAmount
     clearEditDestinationWayAndSnappedPointsFork <- awaitableFork "endRide->clearEditDestinationWayAndSnappedPoints" $ withTimeAPI "endRide" "clearEditDestinationWayAndSnappedPoints" $ clearEditDestinationWayAndSnappedPoints driverId
     clearReachedStopLocationsFork <- awaitableFork "endRide->clearReachedStopLocations" $ withTimeAPI "endRide" "clearReachedStopLocations" $ clearReachedStopLocations rideOld.id
     let updRide' =
@@ -555,6 +556,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                DRide.paymentCharge = mbPaymentCharge,
                DRide.paymentChargeBearer = mbPaymentChargeBearer,
                DRide.discountAmount = discountAmount,
+               DRide.offerDriverMessages = mbOfferDriverMessages,
                DRide.recomputeReason = (\d -> RD.mkShadowRecordText d chargeableDistance) <$> mbRecomputeDecision
               }
     let mbDriverFromReq = case req of
@@ -871,6 +873,7 @@ data FinalisedRideFare = FinalisedRideFare
   { -- | Recomputed fare params, or the booking's when the fare was not recomputed.
     baseFareParams :: FareParameters,
     discountAmount :: Maybe HighPrecMoney,
+    offerDiscountResp :: CallBAPInternal.OfferDiscountResp,
     mbFarePolicy :: Maybe DFP.FullFarePolicy,
     commission :: Maybe HighPrecMoney,
     -- | adjustedFare is the fare the rider pays (ride.fare); adjustedFareParams is its breakup.
@@ -888,11 +891,13 @@ finaliseRideFare ::
   Maybe FareParameters ->
   -- | Fare policy the fare was recomputed with, if it was; otherwise the booking's is looked up.
   Maybe DFP.FullFarePolicy ->
+  -- | Where the ride ended.
+  LatLong ->
   m FinalisedRideFare
-finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy = do
+finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint = do
   let baseFareParams = fromMaybe booking.fareParams mbUpdatedFareParams
-  rawDiscountAmount <- CallBAPInternal.refreshOfferDiscount booking booking.discountAmount Nothing booking.fareParams baseFareParams
-  let discountAmount = Fare.clampDiscountToDiscountable baseFareParams rawDiscountAmount
+  offerDiscountResp <- CallBAPInternal.refreshOfferDiscountWithTerms (Just tripEndPoint) booking booking.discountAmount Nothing booking.fareParams baseFareParams
+  let discountAmount = Fare.clampDiscountToDiscountable booking.fixedPriceIncludedCharges baseFareParams offerDiscountResp.discountAmount
   -- Airport/parking charge is already in fareParams and finalFare from estimate/quote.
   mbFarePolicy <- maybe (FarePolicy.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId) (pure . Just) mbRecalcFarePolicy
   commission <-
@@ -991,7 +996,7 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
             thresholdConfig
             pickupDropOutsideOfThreshold
             (ManualTollCharge.resolveManualTollChargeForPreview thresholdConfig ride booking.tripCategory booking.vehicleServiceTier)
-  FinalisedRideFare {chargeRes} <- finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy
+  FinalisedRideFare {chargeRes} <- finaliseRideFare thresholdConfig booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
   let rcfg = RD.mkRecomputeConfig thresholdConfig
       fareChangeReasons =
         FareChangeReason.fareChangeReasons
@@ -1289,6 +1294,8 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
               petCharges = booking.fareParams.petCharges,
               addOnCharges = booking.fareParams.addOnCharges,
               negotiatedFareDelta = booking.fareParams.negotiatedFareDelta,
+              -- An accepted edit's charge, fixed when the driver accepted it.
+              rideEditCharge = booking.fareParams.rideEditCharge,
               estimatedCongestionCharge = endRideCongestionCharge,
               isScheduled = booking.isScheduled,
               customerCancellationDues = booking.fareParams.customerCancellationDues,

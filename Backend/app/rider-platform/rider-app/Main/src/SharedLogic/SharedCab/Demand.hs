@@ -8,6 +8,8 @@ module SharedLogic.SharedCab.Demand
     StandDemand (..),
     nearbyStandDemand,
     routeStandDemand,
+    activeDemandRoutesKey,
+    sessionSeenKey,
   )
 where
 
@@ -26,7 +28,6 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Utils.Common
 import SharedLogic.SharedCab.Booking (shared)
 import qualified SharedLogic.SharedCab.Config as Config
-import SharedLogic.SharedCab.Keys (activeDemandRoutesKey, demandKey, demandStandsKey, sessionSeenKey, waitHitsKey)
 
 bucketSec, bucketCount, bucketTtlSec :: Int
 bucketSec = 300
@@ -173,3 +174,18 @@ searchedAtStops cityId now stopCodes = do
     Redis.runPipelined "sharedCabDemandSearches" RawRedis.smembers prefixed
   let members = either (const (map (const []) keys)) (map (either (const []) (mapMaybe A.decodeStrict))) replies
   pure [(stopCode, Set.unions [Set.fromList ms | ((code, _), ms) <- zip keys members, code == stopCode]) | stopCode <- stopCodes]
+
+demandKey :: Text -> Text -> Int -> Text
+demandKey cityId stopCode bucket = "sharedcab:demand:" <> cityId <> ":" <> stopCode <> ":" <> show bucket
+
+demandStandsKey :: Text -> Int -> Text
+demandStandsKey cityId bucket = "sharedcab:demand:stands:" <> cityId <> ":" <> show bucket
+
+waitHitsKey :: Text -> Text -> Int -> Text
+waitHitsKey cityId stopCode bucket = "sharedcab:waithits:" <> cityId <> ":" <> stopCode <> ":" <> show bucket
+
+activeDemandRoutesKey :: Text -> Text
+activeDemandRoutesKey cityId = "sharedcab:demand:active:" <> cityId
+
+sessionSeenKey :: Text -> Text
+sessionSeenKey cityId = "sharedcab:sessionseen:" <> cityId

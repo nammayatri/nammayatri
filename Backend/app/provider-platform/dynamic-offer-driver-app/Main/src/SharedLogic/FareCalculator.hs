@@ -46,6 +46,7 @@ module SharedLogic.FareCalculator
     buildComponentMap,
     componentAmount,
     clampDiscountToDiscountable,
+    includedChargesDiscount,
     ComponentMap,
     entryFeeForGateId,
     parseCodeValue,
@@ -207,6 +208,9 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       schedulingChargeCaption = show Enums.SCHEDULING_CHARGE
       mbSchedulingChargeItem = mkBreakupItem schedulingChargeCaption . mkPrice <$> fareParams.schedulingCharge
 
+      rideEditChargeCaption = show Enums.RIDE_EDIT_CHARGE
+      mbRideEditChargeItem = mkBreakupItem rideEditChargeCaption . mkPrice <$> fareParams.rideEditCharge
+
       detailsBreakups = processFareParamsDetails fareParams.fareParametersDetails
       additionalChargesBreakup = map (\addCharges -> mkBreakupItem (show $ castAdditionalChargeCategoriesToEnum addCharges.chargeCategory) $ mkPrice addCharges.charge) fareParams.conditionalCharges
       gateFeeItemsBreakup =
@@ -242,6 +246,7 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       mbReturnFeeChargeItem,
       mbBoothChargeItem,
       mbSchedulingChargeItem,
+      mbRideEditChargeItem,
       mbAirportEntryFeeItem
     ]
     <> detailsBreakups
@@ -394,6 +399,7 @@ fareSum fareParams conditionalChargeCategories =
         + fromMaybe 0.0 fareParams.returnFeeCharge
         + fromMaybe 0.0 fareParams.boothCharge
         + fromMaybe 0.0 fareParams.schedulingCharge
+        + fromMaybe 0.0 fareParams.rideEditCharge
         + fromMaybe 0.0 (fareParams.cardCharge >>= (.onFare))
         + fromMaybe 0.0 (fareParams.cardCharge >>= (.fixed))
         + fromMaybe 0.0 fareParams.paymentProcessingFee
@@ -478,6 +484,8 @@ data CalculateFareParametersParams = CalculateFareParametersParams
     addOnCharges :: Maybe HighPrecMoney,
     -- | Delta of the fare negotiated at /select from the originally quoted fare, passed through unchanged so a recalculation does not drop it -- see FareParameters.negotiatedFareDelta.
     negotiatedFareDelta :: Maybe HighPrecMoney,
+    -- | Charge for a rider's edit during the ride (no ride tax, commission or discount; otherwise the driver's ride earnings) -- see FareParameters.rideEditCharge.
+    rideEditCharge :: Maybe HighPrecMoney,
     shouldApplyBusinessDiscount :: Bool,
     shouldApplyPersonalDiscount :: Bool,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
@@ -699,6 +707,7 @@ calculateFareParametersHandler transporterConfig params = do
             fareSettlementType = params.fareSettlementType,
             negotiatedFareDelta = params.negotiatedFareDelta,
             addOnCharges = params.addOnCharges,
+            rideEditCharge = params.rideEditCharge,
             -- Filled in by 'calculateFareParameters' once the full params exist.
             bufferedFare = Nothing,
             rideTaxCgst = Nothing,
@@ -1199,7 +1208,8 @@ applyRideTaxWith transporterConfig policyRideTaxConfig fareParams =
     taxRegime = fromMaybe Tax.GST transporterConfig.taxConfig.taxRegime
     (_, _, platformFee) = countFullFareOfParamsDetails fareParams.fareParametersDetails
     cardCharges = fromMaybe 0 (fareParams.cardCharge >>= (.onFare)) + fromMaybe 0 (fareParams.cardCharge >>= (.fixed))
-    taxableRideFare = max 0 (customerCancellationFareBasis fareParams (fareSum fareParams Nothing) - platformFee - cardCharges)
+    -- No ride tax on the ride edit charge.
+    taxableRideFare = max 0 (customerCancellationFareBasis fareParams (fareSum fareParams Nothing) - platformFee - cardCharges - fromMaybe 0 fareParams.rideEditCharge)
     rideTax = Tax.taxOn taxRegime (rideTaxConfigWith transporterConfig policyRideTaxConfig) (Tax.Exclusive taxableRideFare)
 
 rideTaxConfigFor :: DTC.TransporterConfig -> FullFarePolicy -> Maybe Tax.TaxConfig
@@ -1573,12 +1583,23 @@ finalisePaymentCharge mbDetails currentFare appliedCharge mbDiscount fareParams 
           paymentChargeBearer = show <$> mbBearer
         }
 
-clampDiscountToDiscountable :: FareParameters -> Maybe HighPrecMoney -> Maybe HighPrecMoney
-clampDiscountToDiscountable fareParams mbRaw = do
+-- | Caps an offer discount at the discountable fare, plus the charges a fixed-price offer also pays for.
+clampDiscountToDiscountable :: Maybe [Text] -> FareParameters -> Maybe HighPrecMoney -> Maybe HighPrecMoney
+clampDiscountToDiscountable fixedPriceIncludedCharges fareParams mbRaw = do
   raw <- mbRaw
-  let edcCollects = FB.RideTaxRates {rideFare = False, toll = False, parking = True, airportEntryFee = True, cancellationFee = False, platformFee = False, paymentCharge = False}
-      edcLine l collects isCharge titles = collects && (isCharge l.title || l.title `elem` titles)
-      edcCollected l = SL.edcCollectsParking fareParams.fareSettlementType && or (edcLine l <$> edcCollects <*> FB.isChargeTitle <*> FB.taxTitles)
-      breakupLines = filter (not . edcCollected) (mkFareParamsBreakups True (\amount -> amount) FB.BreakupLine fareParams)
-      clamped = FB.clampDiscount (fareSum fareParams Nothing) breakupLines raw
+  let clamped = FB.clampOfferDiscount fixedPriceIncludedCharges (fareSum fareParams Nothing) (offerBreakupLines fareParams) raw
   if clamped > 0 then Just clamped else Nothing
+
+-- | The parts of a fixed-price discount taken off each charge it includes and that charge's tax, worked out on
+--   the same fare lines the discount is capped on.
+includedChargesDiscount :: [Text] -> FareParameters -> HighPrecMoney -> FB.RideTaxRates (HighPrecMoney, HighPrecMoney)
+includedChargesDiscount includedCharges fareParams discount =
+  FB.componentLines (FB.includedChargesDiscountLines includedCharges (fareSum fareParams Nothing) (offerBreakupLines fareParams) discount)
+
+-- | The fare lines an offer discount is worked out on: the breakup without what the booth collects.
+offerBreakupLines :: FareParameters -> [FB.BreakupLine]
+offerBreakupLines fareParams = filter (not . edcCollected) (mkFareParamsBreakups True (\amount -> amount) FB.BreakupLine fareParams)
+  where
+    edcCollects = FB.RideTaxRates {rideFare = False, toll = False, parking = True, airportEntryFee = True, cancellationFee = False, platformFee = False, paymentCharge = False}
+    edcLine l collects isCharge titles = collects && (isCharge l.title || l.title `elem` titles)
+    edcCollected l = SL.edcCollectsParking fareParams.fareSettlementType && or (edcLine l <$> edcCollects <*> FB.isChargeTitle <*> FB.taxTitles)

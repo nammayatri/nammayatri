@@ -11,6 +11,7 @@ imports:
   TimeBound: Kernel.Types.TimeBound
   Centesimal: Kernel.Types.Common
   ScheduledAcceptanceMode: Domain.Types.Ride
+  CohortJourneyMapping: Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping
 
 # One row = "given who was at fault and why, in this city, for this kind of trip — what
 # exactly happens to whom and how it is collected". Replaces the USER_CANCELLATION_DUES
@@ -20,9 +21,11 @@ imports:
 #
 # Dimensions (null = wildcard), resolved most-specific-wins (see `specificity` in
 # SharedLogic.CancellationConsequence, the ground truth for this ordering):
-#   faultRule > faultVerdict > cancelledBy > tripCategory > scheduledAcceptanceMode
-#     > isAutoAccepted > vehicleServiceTier > area + paymentInstrument > driverRating band
-#     > timeBounds
+#   cohortJourneyMappingId > faultRule > faultVerdict > cancelledBy > tripCategory
+#     > scheduledAcceptanceMode > isAutoAccepted > vehicleServiceTier
+#     > area + paymentInstrument > driverRating band > timeBounds
+# cohortJourneyMappingId is the highest-priority dimension: a cohort-targeted row wins over
+# any non-cohort row it also matches.
 # scheduledAcceptanceMode is not simply booking.isScheduled — see CancellationSignals.effectiveAcceptanceMode.
 # faultVerdict values: show FaultParty (DriverAtFault/CustomerAtFault/SharedFault/NoFault).
 # cancelledBy values: show CancellationType (CancellationByDriver/CancellationByCustomer).
@@ -54,6 +57,7 @@ CancellationConsequenceMatrix:
     scheduledAcceptanceMode: Maybe ScheduledAcceptanceMode # not simply booking.isScheduled — see CancellationSignals.effectiveAcceptanceMode
     isAutoAccepted: Maybe Bool
     vehicleServiceTier: Maybe ServiceTierType
+    cohortJourneyMappingId: Maybe (Id CohortJourneyMapping)
     area: Maybe Area
     paymentInstrument: Maybe PaymentInstrument
     minDriverRating: Maybe Centesimal

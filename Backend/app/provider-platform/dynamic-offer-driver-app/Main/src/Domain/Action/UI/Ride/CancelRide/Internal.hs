@@ -126,6 +126,7 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.FareParameters as QFP
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
@@ -222,8 +223,8 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
             (cancellationDisToPickup, _mbDriverLocation) <- getDistanceToPickup booking (Just ride)
             -- ONE decision (signals → fault verdict → consequence-matrix row) feeds every
             -- consequence below through the orchestrator; nothing re-derives it.
-            decision <- decideCancellationConsequences booking ride transporterConfig bookingCReason.source bookingCReason.reasonCode cancellationDisToPickup
             driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+            decision <- decideCancellationConsequences booking ride driver transporterConfig bookingCReason.source bookingCReason.reasonCode cancellationDisToPickup
             let consequenceCtx = ConsequenceCtx {merchant = merchant, booking = booking, ride = ride, transporterConfig = transporterConfig, driver = driver, source = bookingCReason.source, decision = decision}
             mbVehicle <- QVeh.findById ride.driverId
             vehicle <- case mbVehicle of
@@ -442,12 +443,13 @@ createCancellationLedgerEntries ::
   Maybe HighPrecMoney ->
   m ()
 createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax transporterConfig mbRideCreditDebit = do
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
   let riderId = booking.riderId
       taxOnCancellation = Tax.taxTotal cancellationFeeTax
   case riderId of
     Nothing -> logError "createCancellationLedgerEntries: riderId not present in booking"
     Just _ -> do
-      let driverOrFleetPersonId = fromMaybe ride.driverId ride.fleetOwnerId
+      let driverOrFleetPersonId = fromMaybe ride.driverId mbFinanceFleetOwnerId
       -- One wallet's postings must not interleave (balance update is read-modify-write).
       withOwnerLock driverOrFleetPersonId.getId $ do
         mbPanCard <- QPanCard.findByDriverId driverOrFleetPersonId
@@ -457,7 +459,7 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
         -- it's a fleet ride, else the driver), materialising it from the cohort if
         -- the column is empty -- same contract as ride end, so a cancellation and a
         -- completed ride can never price off different rates for the same person.
-        (mbFleetInfo, mbStoredTdsRate) <- case ride.fleetOwnerId of
+        (mbFleetInfo, mbStoredTdsRate) <- case mbFinanceFleetOwnerId of
           Just fleetOwnerId -> do
             mbFleetInfo' <- QFOI.findByPrimaryKey (cast fleetOwnerId)
             rate <- STds.ensureTdsRateFor transporterConfig fleetOwnerId True (mbFleetInfo' >>= (.tdsRate))
@@ -685,8 +687,9 @@ settleCancellationLedger ::
   DRide.Ride ->
   DTC.TransporterConfig ->
   m ()
-settleCancellationLedger booking ride transporterConfig =
-  withOwnerLock (maybe ride.driverId.getId (.getId) ride.fleetOwnerId) $ do
+settleCancellationLedger booking ride transporterConfig = do
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+  withOwnerLock (maybe ride.driverId.getId (.getId) mbFinanceFleetOwnerId) $ do
     mbCancellationDuesDetails <- QCDD.findByRideId ride.id
     let refId = booking.id.getId
         taxRegime = if fromMaybe False booking.fareParams.isVatTaxType then Tax.VAT else Tax.GST
@@ -698,7 +701,7 @@ settleCancellationLedger booking ride transporterConfig =
     entries <- concat <$> mapM (`getEntriesByReference` refId) cancellationLedgerRefs
     Kernel.Prelude.forM_ entries $ \e ->
       when (e.status == PENDING || e.status == DUE) $
-        if collectedOnNextRide then voidEntry e.id "CancellationDuesPostedAtRideEnd" else settleEntry e.id
+        if collectedOnNextRide then voidEntry e.id cancellationDuesCarriedVoidReason else settleEntry e.id
     logInfo $ "Settled cancellation ledger entries for bookingId: " <> refId
     SCD.settleCustomerCancellationDues booking ride
     markBookingInvoicesStatus FInvoice.Paid RideCancellation booking.id
@@ -708,15 +711,15 @@ settleCancellationLedger booking ride transporterConfig =
       let ccBase = Kernel.Prelude.sum [e.amount | e <- commissionEntries, e.referenceType == walletReferenceCancellationCommission]
           ccVat = Kernel.Prelude.sum [e.amount | e <- commissionEntries, e.referenceType /= walletReferenceCancellationCommission]
       unless (Kernel.Prelude.null commissionEntries && driverPaymentCharge + driverPaymentChargeTax <= 0) $ do
-        (partyName, partyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId ride.fleetOwnerId
+        (partyName, partyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId mbFinanceFleetOwnerId
         ctx <- buildCancellationFinanceCtx booking ride transporterConfig
         commissionResult <- runFinance ctx $ do
           includeEntryIds ((.id) <$> commissionEntries)
           invoice
             InvoiceConfig
               { invoiceType = Commission,
-                issuedToType = if isJust ride.fleetOwnerId then FLEET_OWNER else DRIVER,
-                issuedToId = maybe ride.driverId.getId (.getId) ride.fleetOwnerId,
+                issuedToType = if isJust mbFinanceFleetOwnerId then FLEET_OWNER else DRIVER,
+                issuedToId = maybe ride.driverId.getId (.getId) mbFinanceFleetOwnerId,
                 issuedToName = partyName,
                 issuedToAddress = partyAddress,
                 issuedById = Nothing,

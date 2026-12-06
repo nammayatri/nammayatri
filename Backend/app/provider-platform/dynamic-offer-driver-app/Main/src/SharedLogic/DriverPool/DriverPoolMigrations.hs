@@ -15,6 +15,7 @@ import qualified Domain.Types.DriverBankAccount as Fields
 import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Person as Person
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -77,7 +78,8 @@ migrations =
     MigrationEntry 6 backfillMerchantOperatingCityId,
     MigrationEntry 7 backfillRideBillingModel,
     MigrationEntry 8 backfillFleetOwnerId,
-    MigrationEntry 9 backfillWalletBalance
+    MigrationEntry 9 backfillWalletBalance,
+    MigrationEntry 10 backfillCompanyOwnership
   ]
 
 -- | The "head" version, derived from the registry. Equals the largest
@@ -95,7 +97,7 @@ backfillEffectiveBankAccount ::
   Migrator m
 backfillEffectiveBankAccount entries = do
   let personIds = map (cast . (.driverId)) entries :: [Id Person.Person]
-  fleetAssocs <- QFDA.findAllByDriverIds personIds
+  fleetAssocs <- sortOn (.createdAt) <$> QFDA.findAllByDriverIds personIds
   let faMap = HashMap.fromList $ map (\fa -> (cast fa.driverId :: Id Person.Person, fa)) fleetAssocs
       fleetOwnerPersonIds = DL.nub $ map (\fa -> Id @Person.Person fa.fleetOwnerId) fleetAssocs
   bankAccounts <- QDBA.getDriverBankAccounts (DL.nub (personIds <> fleetOwnerPersonIds))
@@ -104,8 +106,8 @@ backfillEffectiveBankAccount entries = do
     map
       ( \e ->
           let pid = cast e.driverId :: Id Person.Person
-              effective = case HashMap.lookup pid faMap of
-                Just fa -> HashMap.lookup (Id @Person.Person fa.fleetOwnerId) baMap
+              effective = case HashMap.lookup pid faMap >>= \fa -> QFDA.financeFleetOwnerIdFor (fromMaybe DFO.NoCompany e.companyOwnership) fa.fleetOwnerId of
+                Just fleetOwnerId -> HashMap.lookup (Id @Person.Person fleetOwnerId) baMap
                 Nothing -> HashMap.lookup pid baMap
            in e
                 { chargesEnabled = maybe False (.chargesEnabled) effective,
@@ -165,6 +167,22 @@ backfillFleetOwnerId entries = do
   pure $
     map
       (\e -> e {fleetOwnerId = HashMap.lookup (cast e.driverId :: Id Person.Person) fleetOwnerMap})
+      entries
+
+-- | v10: backfill 'companyOwnership' from the driver's active fleet association, then re-derive the
+-- effective bank account, which belongs to the driver when the link is DriverOwned.
+backfillCompanyOwnership ::
+  (BeamFlow m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Migrator m
+backfillCompanyOwnership entries = do
+  let personIds = map (cast . (.driverId)) entries :: [Id Person.Person]
+  fleetAssocs <- sortOn (.createdAt) <$> QFDA.findAllByDriverIds personIds
+  fleetOwnerInfos <- QFOI.findAllByPrimaryKeys (DL.nub $ map (\fa -> Id @Person.Person fa.fleetOwnerId) fleetAssocs)
+  let fleetOwnerInfoMap = HashMap.fromList $ map (\foi -> (foi.fleetOwnerPersonId, foi)) fleetOwnerInfos
+      companyOwnershipMap = HashMap.fromList $ map (\fa -> (cast fa.driverId :: Id Person.Person, QFDA.companyOwnershipOfFleet (HashMap.lookup (Id @Person.Person fa.fleetOwnerId) fleetOwnerInfoMap))) fleetAssocs
+  backfillEffectiveBankAccount $
+    map
+      (\e -> e {companyOwnership = HashMap.lookup (cast e.driverId :: Id Person.Person) companyOwnershipMap})
       entries
 
 -- | v9: backfill the new 'walletBalance' field (balance of the driver's own wallet).

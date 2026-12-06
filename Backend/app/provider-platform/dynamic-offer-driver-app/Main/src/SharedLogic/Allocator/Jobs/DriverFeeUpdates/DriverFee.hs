@@ -553,7 +553,8 @@ makeOfferReq totalFee driver plan dutyDate registrationDate numOfRides transport
           offerListingMetric = if transporterConfig.enableUdfForOffers then Just Payment.IS_APPLICABLE else Nothing,
           staticCustomerId = Nothing,
           deviceImei = Nothing,
-          membershipStatus = Payment.MembershipStatus <$> isMember
+          membershipStatus = Payment.MembershipStatus <$> isMember,
+          udf2Override = Nothing
         }
 
 getFinalOrderAmount ::

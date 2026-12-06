@@ -73,6 +73,8 @@ import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
 import SharedLogic.Allocator (AllocatorJobType (..), CheckDriverPickupProgressJobData (..))
 import qualified SharedLogic.Analytics as Analytics
+import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
+import SharedLogic.BehaviourManagement.RideFacts (ZeroMoment (..), mkRideFacts)
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.DriverPool as DP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
@@ -99,6 +101,7 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverQuote as QDQ
 import qualified Storage.Queries.DriverRidePayoutBankAccount as QDRPB
 import qualified Storage.Queries.FareParameters as QFP
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRideD
@@ -176,9 +179,10 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
       isSharedRun = DTrip.isSharedRouteTrip booking.tripCategory
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
   mbSearchTryId <- fmap ((.getId) . (.searchTryId)) <$> QDQ.findById (Id booking.quoteId)
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId driver.id ((.getId) <$> mFleetOwnerId)
   when isPrepaidSubscriptionAndWalletEnabled $ do
-    let (counterpartyType, ownerId) = case mFleetOwnerId of
-          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
+    let (counterpartyType, ownerId) = case mbFinanceFleetOwnerId of
+          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId)
           Nothing -> (counterpartyDriver, driver.id.getId)
         vehicleCategoryScopedPrepaidEnabled = fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled
         mbVehicleCategory = if vehicleCategoryScopedPrepaidEnabled then Just (castServiceTierToVehicleCategory booking.vehicleServiceTier) else Nothing
@@ -203,7 +207,7 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
         otherPrepaidOfferHolds <- getPrepaidOfferHoldTotalExcluding ownerId mbSearchTryId
         existingBookingHold <- maybe 0 (.amount) <$> findPendingPrepaidHoldByReference account.id prepaidRideDebitReferenceType booking.id.getId
         let rideFare = FC.netRideFare booking.fareParams booking.estimatedFare
-            threshold = fromMaybe 0 $ case mFleetOwnerId of
+            threshold = fromMaybe 0 $ case mbFinanceFleetOwnerId of
               Just _ -> transporterConfig.subscriptionConfig.fleetPrepaidSubscriptionThreshold
               Nothing -> transporterConfig.subscriptionConfig.prepaidSubscriptionThreshold
             balance = fromMaybe 0 mbAvailableBalance
@@ -226,7 +230,7 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
             mbVehicleCategory
             >>= fromEitherM (\err -> InternalError ("Failed to create prepaid hold: " <> show err))
         whenJust mbSearchTryId $ removePrepaidOfferHold ownerId
-  reserveWalletForCashRide transporterConfig driver booking ((.getId) <$> mFleetOwnerId) mbSearchTryId
+  reserveWalletForCashRide transporterConfig driver booking mbFinanceFleetOwnerId mbSearchTryId
   otpCode <-
     case mbOtpCode of
       Just otp -> pure otp
@@ -321,6 +325,12 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
   fork "DriverScoreEventHandler OnNewRideAssigned" $
     DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnNewRideAssigned {merchantId = merchantId, driverId = ride.driverId, currency = ride.currency, distanceUnit = booking.distanceUnit}
 
+  -- Ride-feedback '0' (an eligible ride) for the behaviours that count at assign. The domain list is
+  -- computed first so that no thread is forked until a behaviour has an events window and this moment.
+  let rideFacts = mkRideFacts ride booking.vehicleServiceTier
+  unless (null (RecordOffence.zeroDomains AtAssign rideFacts)) $
+    fork "RF zero at assign" $ RecordOffence.recordZeros AtAssign rideFacts
+
   fork "FleetEngine: create trip on ride assigned" $ FleetEngine.notifyTripCreated booking ride
 
   notifyRideRelatedNotificationOnEvent ride now DRN.RIDE_ASSIGNED
@@ -358,19 +368,26 @@ recomputeRideFinancialsForFareUpdate ::
   DBooking.Booking ->
   DRide.Ride ->
   DBUR.BookingUpdateRequest ->
+  -- | The drop the ride is moving to.
+  Maybe LatLong ->
   Flow ()
-recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq = do
+recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq mbNewDrop = do
   newFareParams <- QFP.findById bookingUpdateReq.fareParamsId >>= fromMaybeM (FareParametersNotFound bookingUpdateReq.fareParamsId.getId)
   mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
   newCommission <- FC.calculateCommission newFareParams mbFarePolicy
   let newCancellationDuesCommission = FC.calculateCancellationDuesCommission booking.cancellationDuesCommission newFareParams
   let softStaleAgainstBooking = booking.estimatedFare /= bookingUpdateReq.oldEstimatedFare
-      currentDiscount = if softStaleAgainstBooking then ride.discountAmount else bookingUpdateReq.discountAmount <|> ride.discountAmount
+      -- A fixed price is priced on the edit's drop: an edit out of its zone carries no discount, and an edit back in prices it again.
+      fixedPriceBookedDiscount = booking.discountAmount <* booking.fixedPriceIncludedCharges
+      currentDiscount
+        | softStaleAgainstBooking = ride.discountAmount <|> fixedPriceBookedDiscount
+        | isJust booking.fixedPriceIncludedCharges = bookingUpdateReq.discountAmount
+        | otherwise = bookingUpdateReq.discountAmount <|> ride.discountAmount
   rawDiscountAmount <-
     if softStaleAgainstBooking
-      then CallBAPInternal.refreshOfferDiscount booking currentDiscount Nothing booking.fareParams newFareParams
+      then (.discountAmount) <$> CallBAPInternal.refreshOfferDiscountWithTerms mbNewDrop booking currentDiscount Nothing booking.fareParams newFareParams
       else pure currentDiscount
-  let finalDiscount = FC.clampDiscountToDiscountable newFareParams rawDiscountAmount
+  let finalDiscount = FC.clampDiscountToDiscountable booking.fixedPriceIncludedCharges newFareParams rawDiscountAmount
   QRide.updateCommissionAndDiscount newCommission newCancellationDuesCommission (FC.calculateCancellationDuesCommissionTax booking.cancellationDuesCommissionTaxBreakup newFareParams) finalDiscount ride.id
 
 releaseLien ::
@@ -419,8 +436,9 @@ releaseBookingHolds ::
   m ()
 releaseBookingHolds booking driverId mbFleetOwnerId reason failureLogTag = do
   result <- try $ do
-    let (counterpartyType, ownerId) = case mbFleetOwnerId of
-          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId.getId)
+    mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId driverId ((.getId) <$> mbFleetOwnerId)
+    let (counterpartyType, ownerId) = case mbFinanceFleetOwnerId of
+          Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId)
           Nothing -> (counterpartyDriver, driverId.getId)
     mbMerchant <- CQM.findById booking.providerId
     mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
@@ -744,6 +762,7 @@ buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo 
         passedThroughDestination = Nothing,
         routeDeviatedAtRideEnd = Nothing,
         recomputeReason = Nothing,
+        offerDriverMessages = Nothing,
         deliveryFileIds = Nothing,
         destinationReachedAt = Nothing,
         returnOtp = Nothing,

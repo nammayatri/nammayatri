@@ -93,6 +93,7 @@ library
       API.Internal.RiderConsent
       API.Internal.SearchTryPoolStats
       API.Internal.SendEmailOTP
+      API.Internal.SendPasswordResetEmail
       API.Internal.SendSMS
       API.Internal.SendWelcomeEmail
       API.Internal.SpecialLocationList
@@ -371,6 +372,7 @@ library
       Domain.Action.Internal.RiderConsent
       Domain.Action.Internal.SearchTryPoolStats
       Domain.Action.Internal.SendEmailOTP
+      Domain.Action.Internal.SendPasswordResetEmail
       Domain.Action.Internal.SendSMS
       Domain.Action.Internal.SendWelcomeEmail
       Domain.Action.Internal.SharedCabAllocation
@@ -578,6 +580,7 @@ library
       Domain.Types.FinancialYear
       Domain.Types.FleetOperatorIncidentType
       Domain.Types.FleetOperatorTripAction
+      Domain.Types.FleetOwnership
       Domain.Types.FleetPoolingPriority
       Domain.Types.Geometry
       Domain.Types.InterCityTravelCities
@@ -684,6 +687,8 @@ library
       SharedLogic.BehaviourManagement.Packs
       SharedLogic.BehaviourManagement.PickupStall
       SharedLogic.BehaviourManagement.PickupStallState
+      SharedLogic.BehaviourManagement.RecordOffence
+      SharedLogic.BehaviourManagement.RideFacts
       SharedLogic.BehaviourManagement.RunRules
       SharedLogic.BehaviourManagement.Visibility
       SharedLogic.BetterDriverSearch
@@ -700,6 +705,7 @@ library
       SharedLogic.CancellationFault
       SharedLogic.CancellationOrchestrator
       SharedLogic.CancellationSignals
+      SharedLogic.ClientFeatures
       SharedLogic.DashboardAlert
       SharedLogic.DeleteDriver
       SharedLogic.DriverCancellationPenalty
@@ -713,6 +719,7 @@ library
       SharedLogic.DriverOnboarding.ApprovalComms
       SharedLogic.DriverOnboarding.Common
       SharedLogic.DriverOnboarding.Digilocker
+      SharedLogic.DriverOnboarding.DocConfigs
       SharedLogic.DriverOnboarding.DocumentIdentifier
       SharedLogic.DriverOnboarding.DocumentProtection
       SharedLogic.DriverOnboarding.OnboardingComms
@@ -851,6 +858,7 @@ library
       SharedLogic.Reminder.Helper
       SharedLogic.RenderInvoiceFromTemplate
       SharedLogic.Ride
+      SharedLogic.RideEditCharge
       SharedLogic.RideEvents.DriverCoinsAndJourney
       SharedLogic.RideEvents.Publisher
       SharedLogic.RideFeedback.Context
@@ -940,6 +948,7 @@ library
       Storage.CachedQueries.BlockedRoute
       Storage.CachedQueries.CancellationConsequenceMatrix
       Storage.CachedQueries.CoinsConfig
+      Storage.CachedQueries.DocumentOnboardingFlowConfig
       Storage.CachedQueries.DocumentVerificationConfig
       Storage.CachedQueries.DocumentVerificationStagesConfig
       Storage.CachedQueries.DomainDiscountConfig
@@ -1040,6 +1049,7 @@ library
       Storage.ConfigPilot.Config.Overlay
       Storage.ConfigPilot.Config.PayoutConfig
       Storage.ConfigPilot.Config.ReminderConfig
+      Storage.ConfigPilot.Config.RideEditChargeConfig
       Storage.ConfigPilot.Config.RideFeedbackConfig
       Storage.ConfigPilot.Config.RideRelatedNotificationConfig
       Storage.ConfigPilot.Config.ScheduledPayoutConfig
@@ -1663,6 +1673,7 @@ library
       Domain.Types.DailyStats
       Domain.Types.DepotManager
       Domain.Types.DigilockerVerification
+      Domain.Types.DocumentOnboardingFlowConfig
       Domain.Types.DocumentReminderHistory
       Domain.Types.DocumentVerificationConfig
       Domain.Types.DocumentVerificationStagesConfig
@@ -1795,6 +1806,7 @@ library
       Domain.Types.ReviewRequest
       Domain.Types.Ride
       Domain.Types.RideDetails
+      Domain.Types.RideEditChargeConfig
       Domain.Types.RideEvidence
       Domain.Types.RideFeedbackConfig
       Domain.Types.RideFeedbackResponse
@@ -1878,6 +1890,7 @@ library
       Storage.Beam.DailyStats
       Storage.Beam.DepotManager
       Storage.Beam.DigilockerVerification
+      Storage.Beam.DocumentOnboardingFlowConfig
       Storage.Beam.DocumentReminderHistory
       Storage.Beam.DocumentVerificationConfig
       Storage.Beam.DocumentVerificationStagesConfig
@@ -2010,6 +2023,7 @@ library
       Storage.Beam.ReviewRequest
       Storage.Beam.Ride
       Storage.Beam.RideDetails
+      Storage.Beam.RideEditChargeConfig
       Storage.Beam.RideEvidence
       Storage.Beam.RideFeedbackConfig
       Storage.Beam.RideFeedbackResponse
@@ -2099,6 +2113,7 @@ library
       Storage.Queries.DailyStats
       Storage.Queries.DepotManager
       Storage.Queries.DigilockerVerification
+      Storage.Queries.DocumentOnboardingFlowConfig
       Storage.Queries.DocumentReminderHistory
       Storage.Queries.DocumentVerificationConfig
       Storage.Queries.DocumentVerificationStagesConfig
@@ -2336,6 +2351,7 @@ library
       Storage.Queries.ReviewRequest
       Storage.Queries.Ride
       Storage.Queries.RideDetails
+      Storage.Queries.RideEditChargeConfig
       Storage.Queries.RideEvidence
       Storage.Queries.RideFeedbackConfig
       Storage.Queries.RideFeedbackResponse
@@ -2685,9 +2701,12 @@ test-suite driver-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      ClientFeaturesTests
+      MgMetricsTimeWindowTests
       NavigationGuidePointsTests
       NavigationTilesTests
-      SharedCabProxyTests
+      RideEditChargeTests
+      StopChangeTests
       Paths_dynamic_offer_driver_app
   hs-source-dirs:
       test

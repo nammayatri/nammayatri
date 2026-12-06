@@ -6,6 +6,7 @@ import qualified Dashboard.Common.Driver as CommonDriver
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Text as T
 import qualified Domain.Types.FleetOwnerInformation as FOI
+import qualified Domain.Types.FleetOwnership as FOI
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person as Person

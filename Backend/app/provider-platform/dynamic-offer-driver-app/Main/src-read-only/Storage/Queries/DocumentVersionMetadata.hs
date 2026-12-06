@@ -18,19 +18,19 @@ import qualified Kernel.Utils.JSON
 import qualified Sequelize as Se
 import qualified Storage.Beam.DocumentVersionMetadata as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DocumentVersionMetadata.DocumentVersionMetadata -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DocumentVersionMetadata.DocumentVersionMetadata -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.DocumentVersionMetadata.DocumentVersionMetadata] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.DocumentVersionMetadata.DocumentVersionMetadata] -> m ()
 createMany = traverse_ create
 
-deleteByPersonId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+deleteByPersonId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 deleteByPersonId personId = do deleteWithKV [Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m (Maybe Domain.Types.DocumentVersionMetadata.DocumentVersionMetadata))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m (Maybe Domain.Types.DocumentVersionMetadata.DocumentVersionMetadata)
 findByPrimaryKey documentVersionId = do findOneWithKV [Se.And [Se.Is Beam.documentVersionId $ Se.Eq documentVersionId]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DocumentVersionMetadata.DocumentVersionMetadata -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DocumentVersionMetadata.DocumentVersionMetadata -> m ()
 updateByPrimaryKey (Domain.Types.DocumentVersionMetadata.DocumentVersionMetadata {..}) = do
   _now <- getCurrentTime
   updateWithKV

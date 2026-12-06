@@ -116,6 +116,11 @@ data FareParameters = FareParameters
     -- appliesOn (absent => neither applies). Shown to the rider as its own
     -- ADD_ON_CHARGES breakup line.
     addOnCharges :: Maybe HighPrecMoney,
+    -- | Added when a rider's edit during the ride changes the route distance, from ride_edit_charge_config:
+    -- a slab on the distance changed (vs the accepted distance) gives a percentage of the accepted ride fare.
+    -- Part of the fare sum and its own RIDE_EDIT_CHARGE breakup line; no ride tax, commission or discount on it.
+    -- Otherwise it counts as the driver's ride earnings: card payment fee, TDS and the prepaid ride debit apply.
+    rideEditCharge :: Maybe HighPrecMoney,
     rideTaxCgst :: Maybe HighPrecMoney,
     rideTaxSgst :: Maybe HighPrecMoney,
     rideTaxIgst :: Maybe HighPrecMoney,

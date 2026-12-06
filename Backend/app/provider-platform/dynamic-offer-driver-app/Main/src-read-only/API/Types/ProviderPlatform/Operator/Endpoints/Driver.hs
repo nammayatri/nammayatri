@@ -12,6 +12,7 @@ import Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time.Calendar
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Types
 import qualified Kernel.External.Notification.FCM.Types
@@ -29,6 +30,7 @@ data AllTimeOperatorAnalyticsRes = AllTimeOperatorAnalyticsRes
   { rating :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     cancellationRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     acceptanceRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    fulfilmentRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     totalActiveDrivers :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     totalAssociatedDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     totalEnabledDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -48,11 +50,23 @@ data AllTimeOperatorAnalyticsRes = AllTimeOperatorAnalyticsRes
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data CourtRecordResult = CourtRecordResult {result :: Kernel.Prelude.Maybe Kernel.External.Verification.Types.CRCVerificationResponse, errorMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+data CourtRecordResult = CourtRecordResult {result :: Kernel.Prelude.Maybe Kernel.External.Verification.Types.CRCVerificationResponse, errorMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data DocumentDetail = DocumentDetail
+  { documentType :: API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.DocumentType,
+    documentDescription :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    rejectedReason :: Domain.Types.TranslationKey.TranslatedText,
+    remarks :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    imageId1 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
+    imageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
+    mediaId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data DocumentDetailReq = DocumentDetailReq
   { documentType :: API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.DocumentType,
     documentDescription :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rejectedReason :: Kernel.Prelude.Text,
@@ -137,10 +151,20 @@ data FleetType
   = RENTAL_FLEET
   | NORMAL_FLEET
   | BUSINESS_FLEET
+  | NORMAL_PRIVATE_VEHICLE_FLEET
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data InspectionResponseItem = InspectionResponseItem {answer :: Kernel.Prelude.Text, mediaFileId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, question :: Kernel.Prelude.Text, questionId :: Kernel.Prelude.Text}
+data InspectionResponseItem = InspectionResponseItem
+  { answer :: Domain.Types.TranslationKey.TranslatedText,
+    mediaFileId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    question :: Domain.Types.TranslationKey.TranslatedText,
+    questionId :: Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data InspectionResponseItemReq = InspectionResponseItemReq {answer :: Kernel.Prelude.Text, mediaFileId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, question :: Kernel.Prelude.Text, questionId :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -170,7 +194,7 @@ data OperationHubDriverRequest = OperationHubDriverRequest
     operatorPhoneNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rcId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     registrationNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    remarks :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    remarks :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     requestStatus :: RequestStatus,
     requestTime :: Kernel.Prelude.UTCTime,
     requestType :: RequestType
@@ -182,7 +206,7 @@ data OperationHubReqResp = OperationHubReqResp {requests :: [OperationHubDriverR
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data PendingChallanResult = PendingChallanResult {pendingChallanCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int, errorMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+data PendingChallanResult = PendingChallanResult {pendingChallanCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int, errorMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -205,7 +229,7 @@ data RespondHubRequest = RespondHubRequest
   { operationHubRequestId :: Kernel.Prelude.Text,
     operatorId :: Kernel.Prelude.Text,
     remarks :: Kernel.Prelude.Text,
-    responses :: Kernel.Prelude.Maybe [InspectionResponseItem],
+    responses :: Kernel.Prelude.Maybe [InspectionResponseItemReq],
     status :: RequestStatus
   }
   deriving stock (Generic)
@@ -258,7 +282,7 @@ data ReviewRequestType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data SubmitReviewRequest = SubmitReviewRequest {entityType :: EntityType, entityId :: Kernel.Prelude.Text, rejectDocumentUpdateReq :: [DocumentDetail]}
+data SubmitReviewRequest = SubmitReviewRequest {entityType :: EntityType, entityId :: Kernel.Prelude.Text, rejectDocumentUpdateReq :: [DocumentDetailReq]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -286,245 +310,360 @@ data VerifyOperatorJoiningOtpReq = VerifyOperatorJoiningOtpReq
 instance Kernel.Types.HideSecrets.HideSecrets VerifyOperatorJoiningOtpReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("driver" :> (GetDriverOperatorFetchHubRequests :<|> GetDriverOperationGetAllHubs :<|> PostDriverOperatorRespondHubRequest :<|> PostDriverOperatorCreateRequest :<|> GetDriverOperatorListHelper :<|> PostDriverOperatorSendJoiningOtpHelper :<|> PostDriverOperatorVerifyJoiningOtpHelper :<|> GetDriverOperatorDashboardAnalyticsAllTimeHelper :<|> GetDriverOperatorDashboardAnalyticsHelper :<|> GetDriverReviewQueueRequest :<|> PostDriverSubmitReviewRequestHelper :<|> GetDriverRequestReviewHistory))
+type API = "driver" :> (GetDriverOperatorFetchHubRequests :<|> (GetDriverOperationGetAllHubs :<|> (PostDriverOperatorRespondHubRequest :<|> (PostDriverOperatorCreateRequest :<|> (GetDriverOperatorListHelper :<|> (PostDriverOperatorSendJoiningOtpHelper :<|> (PostDriverOperatorVerifyJoiningOtpHelper :<|> (GetDriverOperatorDashboardAnalyticsAllTimeHelper :<|> (GetDriverOperatorDashboardAnalyticsHelper :<|> (GetDriverReviewQueueRequest :<|> (PostDriverSubmitReviewRequestHelper :<|> GetDriverRequestReviewHistory)))))))))))
 
 type GetDriverOperatorFetchHubRequests =
-  ( "operator" :> "fetch" :> "hubRequests" :> QueryParam "mbFrom" Kernel.Prelude.UTCTime :> QueryParam "mbTo" Kernel.Prelude.UTCTime
-      :> QueryParam
-           "mbStatus"
-           RequestStatus
-      :> QueryParam "mbReqType" RequestType
-      :> QueryParam
-           "mbLimit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "mbOffset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "mbDriverId"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbMobileNumber"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbDriverMobileNumber"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbOperationHubId"
-           (Kernel.Types.Id.Id OperationHub)
-      :> QueryParam
-           "mbOperationHubName"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbRegistrationNo"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           OperationHubReqResp
-  )
+  "operator"
+    :> ( "fetch"
+           :> ( "hubRequests"
+                  :> ( QueryParam "mbFrom" Kernel.Prelude.UTCTime
+                         :> ( QueryParam "mbTo" Kernel.Prelude.UTCTime
+                                :> ( QueryParam
+                                       "mbStatus"
+                                       RequestStatus
+                                       :> ( QueryParam "mbReqType" RequestType
+                                              :> ( QueryParam
+                                                     "mbLimit"
+                                                     Kernel.Prelude.Int
+                                                     :> ( QueryParam
+                                                            "mbOffset"
+                                                            Kernel.Prelude.Int
+                                                            :> ( QueryParam
+                                                                   "mbDriverId"
+                                                                   Kernel.Prelude.Text
+                                                                   :> ( QueryParam
+                                                                          "mbMobileNumber"
+                                                                          Kernel.Prelude.Text
+                                                                          :> ( QueryParam
+                                                                                 "mbDriverMobileNumber"
+                                                                                 Kernel.Prelude.Text
+                                                                                 :> ( QueryParam
+                                                                                        "mbOperationHubId"
+                                                                                        (Kernel.Types.Id.Id OperationHub)
+                                                                                        :> ( QueryParam
+                                                                                               "mbOperationHubName"
+                                                                                               Kernel.Prelude.Text
+                                                                                               :> ( QueryParam
+                                                                                                      "mbRegistrationNo"
+                                                                                                      Kernel.Prelude.Text
+                                                                                                      :> Get
+                                                                                                           '[JSON]
+                                                                                                           OperationHubReqResp
+                                                                                                  )
+                                                                                           )
+                                                                                    )
+                                                                             )
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
-type GetDriverOperationGetAllHubs = ("operation" :> "getAllHubs" :> Get '[JSON] [OperationHub])
+type GetDriverOperationGetAllHubs = "operation" :> ("getAllHubs" :> Get '[JSON] [OperationHub])
 
-type PostDriverOperatorRespondHubRequest = ("operator" :> "respond" :> "hubRequest" :> ReqBody '[JSON] RespondHubRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostDriverOperatorRespondHubRequest = "operator" :> ("respond" :> ("hubRequest" :> (ReqBody '[JSON] RespondHubRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)))
 
-type PostDriverOperatorCreateRequest = ("operator" :> "createRequest" :> ReqBody '[JSON] DriverOperationHubRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostDriverOperatorCreateRequest = "operator" :> ("createRequest" :> (ReqBody '[JSON] DriverOperationHubRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess))
 
 type GetDriverOperatorList =
-  ( "operator" :> "list" :> QueryParam "isActive" Kernel.Prelude.Bool :> QueryParam "limit" Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam "vehicleNo" Kernel.Prelude.Text
-      :> QueryParam "mbSearchString" Kernel.Prelude.Text
-      :> QueryParam
-           "includeDocuments"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "onlyMandatoryDocs"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "mbStatus"
-           API.Types.ProviderPlatform.Fleet.Endpoints.Driver.DriverMode
-      :> Get
-           '[JSON]
-           DriverInfoResp
-  )
+  "operator"
+    :> ( "list"
+           :> ( QueryParam "isActive" Kernel.Prelude.Bool
+                  :> ( QueryParam "limit" Kernel.Prelude.Int
+                         :> ( QueryParam
+                                "offset"
+                                Kernel.Prelude.Int
+                                :> ( QueryParam "vehicleNo" Kernel.Prelude.Text
+                                       :> ( QueryParam
+                                              "mbSearchString"
+                                              Kernel.Prelude.Text
+                                              :> ( QueryParam
+                                                     "includeDocuments"
+                                                     Kernel.Prelude.Bool
+                                                     :> ( QueryParam
+                                                            "onlyMandatoryDocs"
+                                                            Kernel.Prelude.Bool
+                                                            :> ( QueryParam
+                                                                   "mbStatus"
+                                                                   API.Types.ProviderPlatform.Fleet.Endpoints.Driver.DriverMode
+                                                                   :> Get
+                                                                        '[JSON]
+                                                                        DriverInfoResp
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type GetDriverOperatorListHelper =
-  ( "operator" :> "list" :> QueryParam "isActive" Kernel.Prelude.Bool :> QueryParam "limit" Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam "vehicleNo" Kernel.Prelude.Text
-      :> QueryParam
-           "mbSearchString"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "includeDocuments"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "onlyMandatoryDocs"
-           Kernel.Prelude.Bool
-      :> QueryParam
-           "mbStatus"
-           API.Types.ProviderPlatform.Fleet.Endpoints.Driver.DriverMode
-      :> MandatoryQueryParam
-           "requestorId"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           DriverInfoResp
-  )
+  "operator"
+    :> ( "list"
+           :> ( QueryParam "isActive" Kernel.Prelude.Bool
+                  :> ( QueryParam "limit" Kernel.Prelude.Int
+                         :> ( QueryParam
+                                "offset"
+                                Kernel.Prelude.Int
+                                :> ( QueryParam "vehicleNo" Kernel.Prelude.Text
+                                       :> ( QueryParam
+                                              "mbSearchString"
+                                              Kernel.Prelude.Text
+                                              :> ( QueryParam
+                                                     "includeDocuments"
+                                                     Kernel.Prelude.Bool
+                                                     :> ( QueryParam
+                                                            "onlyMandatoryDocs"
+                                                            Kernel.Prelude.Bool
+                                                            :> ( QueryParam
+                                                                   "mbStatus"
+                                                                   API.Types.ProviderPlatform.Fleet.Endpoints.Driver.DriverMode
+                                                                   :> ( MandatoryQueryParam
+                                                                          "requestorId"
+                                                                          Kernel.Prelude.Text
+                                                                          :> Get
+                                                                               '[JSON]
+                                                                               DriverInfoResp
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type PostDriverOperatorSendJoiningOtp =
-  ( "operator" :> "sendJoiningOtp" :> ReqBody '[JSON] Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq
-      :> Post
-           '[JSON]
-           Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes
-  )
+  "operator"
+    :> ( "sendJoiningOtp"
+           :> ( ReqBody '[JSON] Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq
+                  :> Post
+                       '[JSON]
+                       Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes
+              )
+       )
 
 type PostDriverOperatorSendJoiningOtpHelper =
-  ( "operator" :> "sendJoiningOtp" :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text
-      :> ReqBody
-           '[JSON]
-           Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq
-      :> Post '[JSON] Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes
-  )
+  "operator"
+    :> ( "sendJoiningOtp"
+           :> ( MandatoryQueryParam "requestorId" Kernel.Prelude.Text
+                  :> ( ReqBody
+                         '[JSON]
+                         Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq
+                         :> Post '[JSON] Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes
+                     )
+              )
+       )
 
 type PostDriverOperatorVerifyJoiningOtp =
-  ( "operator" :> "verifyJoiningOtp" :> QueryParam "authId" Kernel.Prelude.Text :> ReqBody '[JSON] VerifyOperatorJoiningOtpReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  "operator"
+    :> ( "verifyJoiningOtp"
+           :> ( QueryParam "authId" Kernel.Prelude.Text
+                  :> ( ReqBody '[JSON] VerifyOperatorJoiningOtpReq
+                         :> Post
+                              '[JSON]
+                              Kernel.Types.APISuccess.APISuccess
+                     )
+              )
+       )
 
 type PostDriverOperatorVerifyJoiningOtpHelper =
-  ( "operator" :> "verifyJoiningOtp" :> QueryParam "authId" Kernel.Prelude.Text
-      :> MandatoryQueryParam
-           "requestorId"
-           Kernel.Prelude.Text
-      :> ReqBody '[JSON] VerifyOperatorJoiningOtpReq
-      :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
-  )
+  "operator"
+    :> ( "verifyJoiningOtp"
+           :> ( QueryParam "authId" Kernel.Prelude.Text
+                  :> ( MandatoryQueryParam
+                         "requestorId"
+                         Kernel.Prelude.Text
+                         :> (ReqBody '[JSON] VerifyOperatorJoiningOtpReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+                     )
+              )
+       )
 
-type GetDriverOperatorDashboardAnalyticsAllTime = ("operator" :> "dashboard" :> "analytics" :> "allTime" :> Get '[JSON] AllTimeOperatorAnalyticsRes)
+type GetDriverOperatorDashboardAnalyticsAllTime = "operator" :> ("dashboard" :> ("analytics" :> ("allTime" :> Get '[JSON] AllTimeOperatorAnalyticsRes)))
 
 type GetDriverOperatorDashboardAnalyticsAllTimeHelper =
-  ( Capture "requestorId" Kernel.Prelude.Text :> "operator" :> "dashboard" :> "analytics" :> "allTime"
-      :> Get
-           '[JSON]
-           AllTimeOperatorAnalyticsRes
-  )
+  Capture "requestorId" Kernel.Prelude.Text
+    :> ( "operator"
+           :> ( "dashboard"
+                  :> ( "analytics"
+                         :> ( "allTime"
+                                :> Get
+                                     '[JSON]
+                                     AllTimeOperatorAnalyticsRes
+                            )
+                     )
+              )
+       )
 
 type GetDriverOperatorDashboardAnalytics =
-  ( "operator" :> "dashboard" :> "analytics" :> MandatoryQueryParam "from" Data.Time.Calendar.Day
-      :> MandatoryQueryParam
-           "to"
-           Data.Time.Calendar.Day
-      :> Get '[JSON] FilteredOperatorAnalyticsRes
-  )
+  "operator"
+    :> ( "dashboard"
+           :> ( "analytics"
+                  :> ( MandatoryQueryParam "from" Data.Time.Calendar.Day
+                         :> ( MandatoryQueryParam
+                                "to"
+                                Data.Time.Calendar.Day
+                                :> Get '[JSON] FilteredOperatorAnalyticsRes
+                            )
+                     )
+              )
+       )
 
 type GetDriverOperatorDashboardAnalyticsHelper =
-  ( Capture "requestorId" Kernel.Prelude.Text :> "operator" :> "dashboard" :> "analytics"
-      :> MandatoryQueryParam
-           "from"
-           Data.Time.Calendar.Day
-      :> MandatoryQueryParam "to" Data.Time.Calendar.Day
-      :> Get '[JSON] FilteredOperatorAnalyticsRes
-  )
+  Capture "requestorId" Kernel.Prelude.Text
+    :> ( "operator"
+           :> ( "dashboard"
+                  :> ( "analytics"
+                         :> ( MandatoryQueryParam
+                                "from"
+                                Data.Time.Calendar.Day
+                                :> (MandatoryQueryParam "to" Data.Time.Calendar.Day :> Get '[JSON] FilteredOperatorAnalyticsRes)
+                            )
+                     )
+              )
+       )
 
 type GetDriverReviewQueueRequest =
-  ( "review" :> "queue" :> Capture "entityType" EntityType :> "request" :> Capture "reviewRequestType" ReviewRequestType
-      :> QueryParam
-           "mbFrom"
-           Kernel.Prelude.UTCTime
-      :> QueryParam "mbTo" Kernel.Prelude.UTCTime
-      :> QueryParam
-           "mbLimit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "mbOffset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "mbMobileNumber"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbPersonId"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbRcNo"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbRcId"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "approved"
-           Kernel.Prelude.Bool
-      :> Get
-           '[JSON]
-           ReviewQueueResp
-  )
+  "review"
+    :> ( "queue"
+           :> ( Capture "entityType" EntityType
+                  :> ( "request"
+                         :> ( Capture "reviewRequestType" ReviewRequestType
+                                :> ( QueryParam
+                                       "mbFrom"
+                                       Kernel.Prelude.UTCTime
+                                       :> ( QueryParam "mbTo" Kernel.Prelude.UTCTime
+                                              :> ( QueryParam
+                                                     "mbLimit"
+                                                     Kernel.Prelude.Int
+                                                     :> ( QueryParam
+                                                            "mbOffset"
+                                                            Kernel.Prelude.Int
+                                                            :> ( QueryParam
+                                                                   "mbMobileNumber"
+                                                                   Kernel.Prelude.Text
+                                                                   :> ( QueryParam
+                                                                          "mbPersonId"
+                                                                          Kernel.Prelude.Text
+                                                                          :> ( QueryParam
+                                                                                 "mbRcNo"
+                                                                                 Kernel.Prelude.Text
+                                                                                 :> ( QueryParam
+                                                                                        "mbRcId"
+                                                                                        Kernel.Prelude.Text
+                                                                                        :> ( QueryParam
+                                                                                               "approved"
+                                                                                               Kernel.Prelude.Bool
+                                                                                               :> Get
+                                                                                                    '[JSON]
+                                                                                                    ReviewQueueResp
+                                                                                           )
+                                                                                    )
+                                                                             )
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
-type PostDriverSubmitReviewRequest = ("submit" :> "review" :> "request" :> ReqBody '[JSON] SubmitReviewRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostDriverSubmitReviewRequest = "submit" :> ("review" :> ("request" :> (ReqBody '[JSON] SubmitReviewRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)))
 
 type PostDriverSubmitReviewRequestHelper =
-  ( Capture "requestorId" Kernel.Prelude.Text :> "submit" :> "review" :> "request" :> ReqBody '[JSON] SubmitReviewRequest
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "requestorId" Kernel.Prelude.Text
+    :> ( "submit"
+           :> ( "review"
+                  :> ( "request"
+                         :> ( ReqBody '[JSON] SubmitReviewRequest
+                                :> Post
+                                     '[JSON]
+                                     Kernel.Types.APISuccess.APISuccess
+                            )
+                     )
+              )
+       )
 
 type GetDriverRequestReviewHistory =
-  ( Capture "entityType" EntityType :> "request" :> Capture "reviewRequestType" ReviewRequestType :> "review" :> "history"
-      :> QueryParam
-           "mbFrom"
-           Kernel.Prelude.UTCTime
-      :> QueryParam "mbTo" Kernel.Prelude.UTCTime
-      :> QueryParam
-           "mbLimit"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "mbOffset"
-           Kernel.Prelude.Int
-      :> QueryParam
-           "mbMobileCountryCode"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbMobileNumber"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbPersonId"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbRcNo"
-           Kernel.Prelude.Text
-      :> QueryParam
-           "mbRequestStatus"
-           ReviewRequestStatus
-      :> QueryParam
-           "mbRcId"
-           Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           ReviewRequestHistoryList
-  )
+  Capture "entityType" EntityType
+    :> ( "request"
+           :> ( Capture "reviewRequestType" ReviewRequestType
+                  :> ( "review"
+                         :> ( "history"
+                                :> ( QueryParam
+                                       "mbFrom"
+                                       Kernel.Prelude.UTCTime
+                                       :> ( QueryParam "mbTo" Kernel.Prelude.UTCTime
+                                              :> ( QueryParam
+                                                     "mbLimit"
+                                                     Kernel.Prelude.Int
+                                                     :> ( QueryParam
+                                                            "mbOffset"
+                                                            Kernel.Prelude.Int
+                                                            :> ( QueryParam
+                                                                   "mbMobileCountryCode"
+                                                                   Kernel.Prelude.Text
+                                                                   :> ( QueryParam
+                                                                          "mbMobileNumber"
+                                                                          Kernel.Prelude.Text
+                                                                          :> ( QueryParam
+                                                                                 "mbPersonId"
+                                                                                 Kernel.Prelude.Text
+                                                                                 :> ( QueryParam
+                                                                                        "mbRcNo"
+                                                                                        Kernel.Prelude.Text
+                                                                                        :> ( QueryParam
+                                                                                               "mbRequestStatus"
+                                                                                               ReviewRequestStatus
+                                                                                               :> ( QueryParam
+                                                                                                      "mbRcId"
+                                                                                                      Kernel.Prelude.Text
+                                                                                                      :> Get
+                                                                                                           '[JSON]
+                                                                                                           ReviewRequestHistoryList
+                                                                                                  )
+                                                                                           )
+                                                                                    )
+                                                                             )
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 data DriverAPIs = DriverAPIs
-  { getDriverOperatorFetchHubRequests :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe RequestStatus -> Kernel.Prelude.Maybe RequestType -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id OperationHub) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient OperationHubReqResp,
+  { getDriverOperatorFetchHubRequests :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe RequestStatus -> (Kernel.Prelude.Maybe RequestType -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id OperationHub) -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient OperationHubReqResp))))))))))),
     getDriverOperationGetAllHubs :: EulerHS.Types.EulerClient [OperationHub],
     postDriverOperatorRespondHubRequest :: RespondHubRequest -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
     postDriverOperatorCreateRequest :: DriverOperationHubRequest -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getDriverOperatorList :: Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.Driver.DriverMode -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient DriverInfoResp,
-    postDriverOperatorSendJoiningOtp :: Kernel.Prelude.Text -> Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq -> EulerHS.Types.EulerClient Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes,
-    postDriverOperatorVerifyJoiningOtp :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Text -> VerifyOperatorJoiningOtpReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
+    getDriverOperatorList :: Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe API.Types.ProviderPlatform.Fleet.Endpoints.Driver.DriverMode -> (Kernel.Prelude.Text -> EulerHS.Types.EulerClient DriverInfoResp)))))))),
+    postDriverOperatorSendJoiningOtp :: Kernel.Prelude.Text -> (Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq -> EulerHS.Types.EulerClient Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes),
+    postDriverOperatorVerifyJoiningOtp :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Text -> (VerifyOperatorJoiningOtpReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)),
     getDriverOperatorDashboardAnalyticsAllTime :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient AllTimeOperatorAnalyticsRes,
-    getDriverOperatorDashboardAnalytics :: Kernel.Prelude.Text -> Data.Time.Calendar.Day -> Data.Time.Calendar.Day -> EulerHS.Types.EulerClient FilteredOperatorAnalyticsRes,
-    getDriverReviewQueueRequest :: EntityType -> ReviewRequestType -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> EulerHS.Types.EulerClient ReviewQueueResp,
-    postDriverSubmitReviewRequest :: Kernel.Prelude.Text -> SubmitReviewRequest -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getDriverRequestReviewHistory :: EntityType -> ReviewRequestType -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe ReviewRequestStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient ReviewRequestHistoryList
+    getDriverOperatorDashboardAnalytics :: Kernel.Prelude.Text -> (Data.Time.Calendar.Day -> (Data.Time.Calendar.Day -> EulerHS.Types.EulerClient FilteredOperatorAnalyticsRes)),
+    getDriverReviewQueueRequest :: EntityType -> (ReviewRequestType -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> EulerHS.Types.EulerClient ReviewQueueResp)))))))))),
+    postDriverSubmitReviewRequest :: Kernel.Prelude.Text -> (SubmitReviewRequest -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
+    getDriverRequestReviewHistory :: EntityType -> (ReviewRequestType -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe ReviewRequestStatus -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> EulerHS.Types.EulerClient ReviewRequestHistoryList)))))))))))
   }
 
-mkDriverAPIs :: (Client EulerHS.Types.EulerClient API -> DriverAPIs)
+mkDriverAPIs :: Client EulerHS.Types.EulerClient API -> DriverAPIs
 mkDriverAPIs driverClient = (DriverAPIs {..})
   where
     getDriverOperatorFetchHubRequests :<|> getDriverOperationGetAllHubs :<|> postDriverOperatorRespondHubRequest :<|> postDriverOperatorCreateRequest :<|> getDriverOperatorList :<|> postDriverOperatorSendJoiningOtp :<|> postDriverOperatorVerifyJoiningOtp :<|> getDriverOperatorDashboardAnalyticsAllTime :<|> getDriverOperatorDashboardAnalytics :<|> getDriverReviewQueueRequest :<|> postDriverSubmitReviewRequest :<|> getDriverRequestReviewHistory = driverClient

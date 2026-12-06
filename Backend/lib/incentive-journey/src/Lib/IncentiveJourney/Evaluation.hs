@@ -9,19 +9,26 @@
 -- Slabs live in rewardMetadata (not evaluation). Stats.currentMetrics: bag + in/out + slabPercent.
 module Lib.IncentiveJourney.Evaluation
   ( evaluationLogic,
+    MetricScope (..),
+    metricScopeFor,
+    hasTimeBounds,
+    evaluationIncludeMetricsAllDay,
     netOffPayout,
     netOffDelta,
     currentMetricsObject,
     mergeCurrentMetrics,
+    mergeCurrentMetricsScoped,
     maxMergeCurrentMetrics,
     bumpEarningsInCurrentMetrics,
     bumpMetricCountInCurrentMetrics,
     bumpMetricCountInCurrentMetricsWithRedisFloor,
+    bumpInsideRideCountersInCurrentMetrics,
     enrichCurrentMetricsWithDerivedRates,
     metricInsideKey,
     metricOutsideKey,
     lookupNumber,
     lookupMetricInt,
+    lookupMetricIntIn,
     lookupOnlineMinutes,
     setSlabPercent,
     earningInsideKey,
@@ -35,8 +42,10 @@ import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as AKey
 import qualified Data.Aeson.KeyMap as AKM
 import qualified Data.HashMap.Strict as HM
+import qualified Data.Text as T
 import Kernel.Prelude
 import Kernel.Types.Common (HighPrecMoney)
+import qualified Kernel.Types.TimeBound as TB
 
 earningInsideKey :: Text
 earningInsideKey = "earningInsideTimebound"
@@ -63,17 +72,43 @@ metricInsideKey base = base <> "InsideTimebound"
 metricOutsideKey :: Text -> Text
 metricOutsideKey base = base <> "OutsideTimebound"
 
--- | JsonLogic gate from evaluation column (key "logic").
--- Also accepts a bare JsonLogic object (no wrapper) for forward compat.
+-- | Which part of the period a milestone's metrics count: inside + outside the window, or inside only.
+data MetricScope = AllDayMetrics | InsideTimeboundMetrics
+  deriving (Eq, Show)
+
+hasTimeBounds :: Maybe TB.TimeBound -> Bool
+hasTimeBounds = \case
+  Nothing -> False
+  Just TB.Unbounded -> False
+  Just _ -> True
+
+-- | Without a window the flag has no effect.
+metricScopeFor :: Bool -> Maybe TB.TimeBound -> MetricScope
+metricScopeFor includeAllDay mbTimeBounds
+  | not includeAllDay && hasTimeBounds mbTimeBounds = InsideTimeboundMetrics
+  | otherwise = AllDayMetrics
+
+-- | Settings key in the evaluation column, beside "logic".
+includeMetricsAllDayKey :: AKey.Key
+includeMetricsAllDayKey = "includeMetricsAllDay"
+
+-- | Absent (or not a Bool) = True, so existing milestones keep counting the whole day.
+evaluationIncludeMetricsAllDay :: Maybe A.Value -> Bool
+evaluationIncludeMetricsAllDay = \case
+  Just (A.Object o) | Just (A.Bool b) <- AKM.lookup includeMetricsAllDayKey o -> b
+  _ -> True
+
+-- | JsonLogic gate from evaluation column (key "logic"); a stored bare rule is still read as the rule.
+-- A settings-only object ({"includeMetricsAllDay": false}) is not a rule, so simple milestones keep their condition.
 evaluationLogic :: Maybe A.Value -> Maybe A.Value
-evaluationLogic mbEval = do
-  val <- mbEval
-  case val of
-    A.Object o ->
-      case AKM.lookup (AKey.fromText "logic") o of
-        Just logic -> Just logic
-        Nothing -> Just val -- bare logic
-    _ -> Just val
+evaluationLogic = \case
+  Just (A.Object o)
+    | Just logic <- AKM.lookup "logic" o -> nonNull logic
+    | AKM.member includeMetricsAllDayKey o -> Nothing
+  other -> other >>= nonNull
+  where
+    nonNull A.Null = Nothing
+    nonNull v = Just v
 
 -- | max(0, (guaranteeAmount - earnings) * slabPercent / 100), rounded to Int rupees.
 netOffPayout :: Int -> HighPrecMoney -> Int -> Int
@@ -109,31 +144,30 @@ stripDerivedCurrentMetrics o =
 -- (protects DB currentMetrics if Redis was wiped and rebuilt at 0).
 -- Recomputes acceptance/cancellation rates from the merged counts.
 mergeCurrentMetrics :: Maybe A.Value -> HM.HashMap Text Int -> Maybe A.Value
-mergeCurrentMetrics mbExisting bag =
+mergeCurrentMetrics mbExisting bag = mergeCurrentMetricsScoped mbExisting bag bag
+
+-- | Behaviour *InsideTimebound keys take only the inside bag: copying all-day counts there would
+-- double-count them in Inside + Outside and leak them into inside-only milestones.
+mergeCurrentMetricsScoped :: Maybe A.Value -> HM.HashMap Text Int -> HM.HashMap Text Int -> Maybe A.Value
+mergeCurrentMetricsScoped mbExisting allDayBag insideBag =
   let base = stripDerivedCurrentMetrics (currentMetricsObject mbExisting)
+      raise acc' (tk, v) =
+        let aKey = AKey.fromText tk
+            existingN = case AKM.lookup aKey acc' of
+              Just (A.Number n) -> round n
+              _ -> 0
+            kept = max existingN v
+         in AKM.insert aKey (A.Number (fromIntegral kept)) acc'
+      flat = foldl' raise base (HM.toList allDayBag)
+      -- Keep the tick-written InsideTimebound keys in sync so rates never see Inside=4, flat=2.
       merged =
         foldl'
-          ( \acc (k, v) ->
-              -- Campaign behaviour bag keys are flat (rrAccepted, ...). Tick path writes
-              -- the InsideTimebound suffix too — keep both in sync so rates never see Inside=4, flat=2.
-              let targets =
-                    if k `elem` campaignBehaviorMetricBaseNames
-                      then [k, metricInsideKey k]
-                      else [k]
-               in foldl'
-                    ( \acc' tk ->
-                        let aKey = AKey.fromText tk
-                            existingN = case AKM.lookup aKey acc' of
-                              Just (A.Number n) -> round n
-                              _ -> 0
-                            kept = max existingN v
-                         in AKM.insert aKey (A.Number (fromIntegral kept)) acc'
-                    )
-                    acc
-                    targets
-          )
-          base
-          (HM.toList bag)
+          raise
+          flat
+          [ (metricInsideKey k, v)
+            | (k, v) <- HM.toList insideBag,
+              k `elem` campaignBehaviorMetricBaseNames
+          ]
    in enrichCurrentMetricsWithDerivedRates (Just (A.Object merged))
 
 -- | Union two currentMetrics blobs; numeric keys keep the higher value (lost-update guard
@@ -201,6 +235,11 @@ ensureMetricInsideAtLeast mbMetrics baseName redisFloor =
                   AKM.insert (AKey.fromText insideKey) (A.Number (fromIntegral redisFloor)) o
            in enrichCurrentMetricsWithDerivedRates (Just (A.Object updated))
 
+-- | Ride-end inside the milestone window: add the ride to the ride counters' *InsideTimebound keys.
+bumpInsideRideCountersInCurrentMetrics :: Maybe A.Value -> [(Text, Int)] -> Maybe A.Value
+bumpInsideRideCountersInCurrentMetrics =
+  foldl' (\acc (base, delta) -> bumpNumericInCurrentMetrics acc (metricInsideKey base) (fromIntegral delta))
+
 -- | Persist period-scoped rates next to counts in currentMetrics (for UI / settle).
 -- acceptanceRate = rrAccepted*100/rrReceived; cancellationRate = (dx+daf)*100/rrAccepted.
 -- Cap at 100 — counts must never imply >100% (guards flat/Inside skew).
@@ -211,7 +250,16 @@ enrichCurrentMetricsWithDerivedRates mbMetrics =
       cancels =
         lookupMetricInt mbMetrics mempty "dxCancel"
           + lookupMetricInt mbMetrics mempty "dafCancel"
-      acceptRate =
+      (acceptRate, cancelRate) = derivedRates rrRecv rrAcc cancels
+      o = currentMetricsObject mbMetrics
+      updated =
+        AKM.insert (AKey.fromText "acceptanceRate") (A.Number (fromIntegral acceptRate)) $
+          AKM.insert (AKey.fromText "cancellationRate") (A.Number (fromIntegral cancelRate)) o
+   in Just (A.Object updated)
+
+derivedRates :: Int -> Int -> Int -> (Int, Int)
+derivedRates rrRecv rrAcc cancels =
+  let acceptRate =
         if rrRecv <= 0
           then 0
           else min 100 ((rrAcc * 100) `div` rrRecv)
@@ -219,11 +267,7 @@ enrichCurrentMetricsWithDerivedRates mbMetrics =
         if rrAcc <= 0
           then if cancels <= 0 then 0 else 100
           else min 100 ((cancels * 100) `div` rrAcc)
-      o = currentMetricsObject mbMetrics
-      updated =
-        AKM.insert (AKey.fromText "acceptanceRate") (A.Number (fromIntegral acceptRate)) $
-          AKM.insert (AKey.fromText "cancellationRate") (A.Number (fromIntegral cancelRate)) o
-   in Just (A.Object updated)
+   in (acceptRate, cancelRate)
 
 bumpNumericInCurrentMetrics :: Maybe A.Value -> Text -> HighPrecMoney -> Maybe A.Value
 bumpNumericInCurrentMetrics mbExisting key delta =
@@ -245,23 +289,41 @@ lookupNumber mbMetrics key = do
 -- | Resolve slab metric from currentMetrics or bag (Int-ish).
 -- Tick path writes *InsideTimebound / *OutsideTimebound. Prefer those over a flat key —
 -- ride-end merges can leave flat "dafCancel": 0 that must not mask InsideTimebound: 1.
+-- A higher flat key still wins: ride counters keep their all-day value flat and add only an Inside key.
 lookupMetricInt :: Maybe A.Value -> HM.HashMap Text Int -> Text -> Int
 lookupMetricInt mbMetrics bag metricName =
   let mbInside = lookupNumber mbMetrics (metricInsideKey metricName)
       mbOutside = lookupNumber mbMetrics (metricOutsideKey metricName)
+      mbFlat = lookupNumber mbMetrics metricName
    in case (mbInside, mbOutside) of
         (Nothing, Nothing) ->
-          case lookupNumber mbMetrics metricName of
+          case mbFlat of
             Just n -> round n
             Nothing ->
               HM.lookupDefault 0 metricName bag
                 `max` HM.lookupDefault 0 (metricInsideKey metricName) bag
         _ ->
-          maybe 0 round mbInside + maybe 0 round mbOutside
+          (maybe 0 round mbInside + maybe 0 round mbOutside)
+            `max` maybe 0 round mbFlat
+
+-- | Inside only: the *InsideTimebound key (missing = 0, never the flat all-day key); rates from inside counts.
+lookupMetricIntIn :: MetricScope -> Maybe A.Value -> HM.HashMap Text Int -> Text -> Int
+lookupMetricIntIn AllDayMetrics mbMetrics bag metricName = lookupMetricInt mbMetrics bag metricName
+lookupMetricIntIn InsideTimeboundMetrics mbMetrics bag metricName
+  | metricName == "acceptanceRate" = fst rates
+  | metricName == "cancellationRate" = snd rates
+  | otherwise = inside metricName
+  where
+    rates = derivedRates (inside "rrReceived") (inside "rrAccepted") (inside "dxCancel" + inside "dafCancel")
+    inside name =
+      let key = if "InsideTimebound" `T.isSuffixOf` name then name else metricInsideKey name
+       in case lookupNumber mbMetrics key of
+            Just n -> round n
+            Nothing -> HM.lookupDefault 0 key bag
 
 -- | Online minutes for MG slabs (flat "onlineMinutes", same as other metrics).
-lookupOnlineMinutes :: Maybe A.Value -> HM.HashMap Text Int -> Int
-lookupOnlineMinutes mbMetrics bag = lookupMetricInt mbMetrics bag "onlineMinutes"
+lookupOnlineMinutes :: MetricScope -> Maybe A.Value -> HM.HashMap Text Int -> Int
+lookupOnlineMinutes scope mbMetrics bag = lookupMetricIntIn scope mbMetrics bag "onlineMinutes"
 
 setSlabPercent :: Maybe A.Value -> Int -> Maybe A.Value
 setSlabPercent mbExisting percent =

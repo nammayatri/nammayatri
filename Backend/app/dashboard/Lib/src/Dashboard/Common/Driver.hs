@@ -216,6 +216,24 @@ data DisabledReasonFlag = FleetDisabled | AdminDisabled | DriverDisabled
 
 $(mkHttpInstancesForEnum ''DisabledReasonFlag)
 
+data RequestedBy = Driver | Fleet
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+$(mkHttpInstancesForEnum ''RequestedBy)
+
+data DriverVehicleType = Private | Commercial
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+$(mkHttpInstancesForEnum ''DriverVehicleType)
+
+data DriverCompanyOwnership = NoCompany | DriverOwned | FleetOwned
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, ToParamSchema)
+
+$(mkHttpInstancesForEnum ''DriverCompanyOwnership)
+
 data DriverAssociationInfo = DriverAssociationInfo
   { personId :: Id Reexport.Person,
     name :: Maybe Text,
@@ -227,7 +245,10 @@ data DriverAssociationInfo = DriverAssociationInfo
     isActive :: Bool,
     isAssociated :: Bool,
     associatedTill :: Maybe UTCTime,
-    requestReason :: Maybe Text
+    requestReason :: Maybe Text,
+    responseReason :: Maybe Text,
+    requestedBy :: Maybe RequestedBy,
+    consentGiven :: Maybe Bool -- Nothing = still pending; older rows read isActive
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

@@ -82,3 +82,25 @@ buildFreshLocationMappings entityId tag merchantId merchantOperatingCityId locat
         createdAt = now
         updatedAt = now
     pure DLM.LocationMapping {..}
+
+-- | Makes an entity's stop mappings exactly these stops at orders 1..n, with the drop after them: a mapping
+-- already at its order is kept, a new one is written (retiring the old one at that order), and orders not
+-- used are retired. Safe to repeat.
+syncStopMappings' :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> [Id DL.Location] -> Id DL.Location -> m ()
+syncStopMappings' entityId tag merchantId merchantOperatingCityId stopIds dropId = do
+  -- The drop stays at the highest order the entity has used, even when there are fewer stops now: code that
+  -- writes a new drop (a destination edit) puts it at that order, counting retired mappings too, and anything
+  -- left below it would read as a stop.
+  maxOrder <- QLM.maxOrderByEntity entityId
+  let stops = zip stopIds [1 ..] <> [(dropId, max (length stopIds + 1) maxOrder)]
+  currentMappings <- QLM.getLatestStopsByEntityId' entityId
+  forM_ stops $ \(locationId, order) ->
+    unless (any (\mapping -> mapping.order == order && mapping.locationId == locationId) currentMappings) $
+      buildLocationMapping' locationId entityId tag merchantId merchantOperatingCityId order >>= QLM.create
+  forM_ (filter (\mapping -> mapping.order `notElem` map snd stops) currentMappings) $ \mapping ->
+    QLM.updatePastMappingVersions entityId mapping.order
+
+-- | Whether two points are the same spot (coordinates equal up to float noise), e.g. a stop the BPP sent back
+-- and the location it came from.
+isSameSpot :: (HasField "lat" a Double, HasField "lon" a Double, HasField "lat" b Double, HasField "lon" b Double) => a -> b -> Bool
+isSameSpot a b = abs (a.lat - b.lat) < 1.0e-6 && abs (a.lon - b.lon) < 1.0e-6

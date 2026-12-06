@@ -38,6 +38,7 @@ import qualified Domain.Types.DriverLicense as Fields
 import qualified Domain.Types.DriverPanCard as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as Fields
 import Domain.Types.FleetOwnerInformation as FOI
+import Domain.Types.FleetOwnership as FOI
 import qualified Domain.Types.InitiatedBy as DIB
 import qualified "beckn-spec" Domain.Types.Invoice as BeckInvoice
 import qualified Domain.Types.Merchant as DMerchant
@@ -333,6 +334,7 @@ castFleetType = \case
   Common.RENTAL_FLEET -> FOI.RENTAL_FLEET
   Common.NORMAL_FLEET -> FOI.NORMAL_FLEET
   Common.BUSINESS_FLEET -> FOI.BUSINESS_FLEET
+  Common.NORMAL_PRIVATE_VEHICLE_FLEET -> FOI.NORMAL_PRIVATE_VEHICLE_FLEET
 
 castRoleToFleetType :: DP.Role -> Maybe FOI.FleetType
 castRoleToFleetType = \case
@@ -345,12 +347,14 @@ castFleetTypeToRole = \case
   FOI.NORMAL_FLEET -> DP.FLEET_OWNER
   FOI.BUSINESS_FLEET -> DP.FLEET_BUSINESS
   FOI.RENTAL_FLEET -> DP.FLEET_OWNER
+  FOI.NORMAL_PRIVATE_VEHICLE_FLEET -> DP.FLEET_OWNER
 
 castFleetTypeToDomain :: FOI.FleetType -> Common.FleetType
 castFleetTypeToDomain = \case
   FOI.RENTAL_FLEET -> Common.RENTAL_FLEET
   FOI.NORMAL_FLEET -> Common.NORMAL_FLEET
   FOI.BUSINESS_FLEET -> Common.BUSINESS_FLEET
+  FOI.NORMAL_PRIVATE_VEHICLE_FLEET -> Common.NORMAL_PRIVATE_VEHICLE_FLEET
 
 getOperatorIdFromReferralCode :: Maybe Text -> Flow (Maybe Text)
 getOperatorIdFromReferralCode Nothing = return Nothing
@@ -587,10 +591,11 @@ postRegistrationV2RegisterBankAccountLink ::
   Maybe Text ->
   Maybe DMPM.PaymentMode ->
   Maybe DIB.InitiatedBy ->
+  Maybe Text ->
   Text ->
   Flow Common.FleetBankAccountLinkResp
 -- NOTE: `fleetOwnerId` in this API can also be used as a driverId when the requestor is an Admin.
-postRegistrationV2RegisterBankAccountLink _merchantShortId _opCity mbFleetOwnerId _paymentMode mbInitiatedBy requestorId = do
+postRegistrationV2RegisterBankAccountLink _merchantShortId _opCity mbFleetOwnerId _paymentMode mbInitiatedBy mbReturnUrlHost requestorId = do
   let personId = fromMaybe requestorId mbFleetOwnerId
   person <-
     FleetAccess.checkRequestorAccessToBankAccountPerson (Just requestorId) personId
@@ -622,7 +627,7 @@ postRegistrationV2RegisterBankAccountLink _merchantShortId _opCity mbFleetOwnerI
                 businessRegistrationNumber = fleetOwnerInfo.businessLicenseNumber
               }
   let fleetRegisterBankAccountLinkHandle = SPBA.PersonRegisterBankAccountLinkHandle {fetchPersonStripeInfo}
-  castFleetBankAccountLinkResp <$> SPBA.getPersonRegisterBankAccountLink fleetRegisterBankAccountLinkHandle (Just $ fromMaybe DIB.FleetDashboard mbInitiatedBy) person
+  castFleetBankAccountLinkResp <$> SPBA.getPersonRegisterBankAccountLink fleetRegisterBankAccountLinkHandle (Just $ fromMaybe DIB.FleetDashboard mbInitiatedBy) mbReturnUrlHost person
 
 castFleetBankAccountLinkResp :: Onboarding.BankAccountLinkResp -> Common.FleetBankAccountLinkResp
 castFleetBankAccountLinkResp Onboarding.BankAccountLinkResp {..} = Common.FleetBankAccountLinkResp {..}

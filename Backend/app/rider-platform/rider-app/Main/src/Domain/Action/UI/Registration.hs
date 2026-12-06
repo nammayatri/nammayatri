@@ -454,7 +454,7 @@ auth req' mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDe
               whenJust mbResetSeconds $ \resetSeconds -> throwError (HitsLimitError resetSeconds)
               SMC.updateCustomerAuthCountersByPhone phoneNumberHashText merchantConfigs
             _ -> pure ()
-      when (identifierType == SP.EMAIL && isNothing person.useFakeOtp) $
+      when (identifierType == SP.EMAIL && isNothing person.useFakeOtp && mbIsDashboardRequest /= Just True) $
         whenJust req.email $ SSL.enforceEmailOtpLimit merchantConfigs
       checkSlidingWindowLimit (authHitsCountKey person)
       smsCfg <- asks (.smsCfg)
@@ -968,6 +968,7 @@ buildPerson req identifierType notificationToken clientBundleVersion clientSdkVe
         falseSafetyAlarmCount = 0,
         safetyCenterDisabledOnDate = Nothing,
         referredByCustomer = Nothing,
+        referralFlaggedAsDriver = Nothing,
         customerReferralCode = Nothing,
         blockedCount = Just 0,
         deviceId = Nothing,

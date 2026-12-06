@@ -62,6 +62,8 @@ buildDInitReq subscriber req isValueAddNP = do
   let (isInsured, insuredAmount) = getIsInsured orderItem.itemTags
   let displayBookingId = getDisplayBookingId orderItem.itemTags
   let discountAmount = getOfferDiscountAmount orderItem.itemTags
+      fixedPriceIncludedCharges = filter (not . T.null) . T.splitOn "," <$> Utils.getTag Tag.FIXED_PRICE_INCLUDED_CHARGES orderItem.itemTags
+      fixedPriceRedemptionMethod = readMaybe . T.unpack =<< Utils.getTag Tag.FIXED_PRICE_REDEMPTION_METHOD orderItem.itemTags
       paymentChargeDetails = PaymentCharge.paymentChargeDetailsFromTags orderItem.itemTags
   let numberOfPassengers = readCountTag Tag.NUMBER_OF_PASSENGERS orderItem.itemTags
       numberOfCheckInBags = readCountTag Tag.NUMBER_OF_CHECKIN_BAGS orderItem.itemTags

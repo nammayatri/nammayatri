@@ -99,6 +99,7 @@ data RideT f = RideT
     numberOfOsrmSnapToRoadCalls :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     numberOfSelfTuned :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     numberOfSnapToRoadCalls :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    offerDriverMessages :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     onlinePayment :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     otp :: B.C f Kernel.Prelude.Text,
     passedThroughDestination :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),

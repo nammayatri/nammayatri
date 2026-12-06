@@ -86,6 +86,9 @@ import TransactionLogs.Types
 firstScheduledDispatchIn :: DSR.SearchRequest -> NominalDiffTime
 firstScheduledDispatchIn searchReq = if isJust searchReq.rescheduledFromBookingId then 5 else 2
 
+unassignedScheduledBookingCancelAfterPickup :: NominalDiffTime
+unassignedScheduledBookingCancelAfterPickup = 45 * 60
+
 getNextScheduleTime ::
   ( MonadFlow m,
     Metrics.CoreMetrics m,
@@ -242,7 +245,14 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
               Nothing -> do
                 booking <- QRB.findByQuoteId searchTry.estimateId >>= fromMaybeM (BookingDoesNotExist searchTry.estimateId)
                 QST.updateStatus DST.CANCELLED searchTry.id
-                SBooking.cancelBooking booking Nothing merchant
+                mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+                if (mbTransporterConfig >>= (.scheduledRideConfig.enableScheduledRideActivationChecks)) == Just False
+                  then do
+                    let cancelIn = max 2 (diffUTCTime (addUTCTime unassignedScheduledBookingCancelAfterPickup searchReq.startTime) now)
+                    JC.createJobIn @_ @'CancelUnassignedScheduledBooking (Just merchant.id) (Just booking.merchantOperatingCityId) cancelIn $
+                      CancelUnassignedScheduledBookingJobData {bookingId = booking.id}
+                    logInfo $ "initiateDriverSearchBatch: dispatch ended unassigned for booking " <> booking.id.getId <> "; cancel job queued in " <> show cancelIn
+                  else SBooking.cancelBooking booking Nothing merchant
     )
     >>= \case
       Left e -> do

@@ -17,6 +17,10 @@ imports:
   OnboardingAs: Dashboard.Common.Driver
   DisabledReasonFlag: Dashboard.Common.Driver
   DriverAssociationInfo: Dashboard.Common.Driver
+  FleetType: Domain.Types.FleetOwnership
+  VehicleType: Domain.Types.FleetOwnership
+  CompanyOwnership: Domain.Types.FleetOwnership
+  VehicleOwnership: Dashboard.Common.VehicleOwnership
 
 module: Onboarding
 
@@ -26,6 +30,7 @@ apis:
       appServerHandler: custom
       auth: ApiAuthV2
       query:
+        - driverId: Id Driver
         - makeSelfieAadhaarPanMandatory: Bool
         - onlyVehicle: Bool
         - role: Role
@@ -39,12 +44,37 @@ apis:
             params:
               fleetOwnerId: Text
             query:
+              - driverId: Id Driver
               - makeSelfieAadhaarPanMandatory: Bool
               - onlyVehicle: Bool
               - role: Role
               - documentOnboardingStage: DocumentOnboardingStage
             response:
               type: DocumentVerificationConfigList
+  - GET:
+      endpoint: /document/flows
+      appServerHandler: custom
+      auth: ApiAuthV2
+      response:
+        type: "[OnboardingFlowAPIEntity]"
+      helperApi:
+        - GET:
+            endpoint: /document/flows/{fleetOwnerId}
+            auth: ApiAuthV2
+            params:
+              fleetOwnerId: Text
+            response:
+              type: "[OnboardingFlowAPIEntity]"
+      migrate:
+        capability: fleet.onboarding.read
+  - GET:
+      endpoint: /fleetTypes
+      appServerHandler: custom
+      auth: ApiAuthV2
+      response:
+        type: "[FleetTypeAPIEntity]"
+      migrate:
+        capability: fleet.onboarding.read
   - GET:
       endpoint: /register/status
       appServerHandler: custom
@@ -153,7 +183,7 @@ types:
     enum: "VERIFY_PAN,VERIFY_GST,VERIFY_AADHAAR,VERIFY_UDYAM"
     derive: "HttpInstance"
   Role:
-    enum: "NORMAL_FLEET, BUSINESS_FLEET"
+    enum: "NORMAL_FLEET, BUSINESS_FLEET, RENTAL_FLEET, NORMAL_PRIVATE_VEHICLE_FLEET"
     derive: "HttpInstance"
   DocumentVerificationConfigList:
     fleet: Maybe [DocumentVerificationConfigAPIEntity]
@@ -186,9 +216,24 @@ types:
     description: Maybe TranslatedText
     url: "Maybe !Text"
     thumbnailUrl: "Maybe !Text"
+  FleetTypeAPIEntity:
+    fleetType: FleetType
+    title: TranslatedText
+    description: TranslatedText
+    vehicleType: VehicleType
+    vehicleOwnership: VehicleOwnership
+    companyOwnership: CompanyOwnership
+  OnboardingFlowAPIEntity:
+    vehicleCategory: VehicleCategory
+    onboardingType: "!Text"
+    title: TranslatedText
+    content: TranslatedText
+    iconUrl: "Maybe !Text"
+    order: Int
   DocumentVerificationConfigAPIEntity:
     documentType: DocumentType
     applicableTo: DocumentApplicableType
+    onboardingType: "!Text"
     documentFields: Maybe [FieldInfo]
     documentFlowGrouping: DocumentFlowGrouping
     documentOnboardingStage: Maybe DocumentOnboardingStage
@@ -245,6 +290,7 @@ types:
     imageUrl: "Maybe !Text"
   DocumentApplicableType:
     enum: "FLEET,INDIVIDUAL,FLEET_AND_INDIVIDUAL"
+    derive: "HttpInstance"
   StatusRes:
     driverDocuments: [DocumentStatusItem]
     vehicleDocuments: [VehicleDocumentItem]

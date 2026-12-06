@@ -83,6 +83,7 @@ data RiderConfig = RiderConfig
     duesExcludedPaymentPurposes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     dynamicLinkTagValidityHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     dynamicLogicUpdatePassword :: Kernel.Prelude.Text,
+    earlyRideEndSafetyCheckThreshold :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
     emailBusinessVerificationConfig :: Kernel.Prelude.Maybe Email.Types.EmailBusinessVerificationConfig,
     emailMagicLinkConfig :: Kernel.Prelude.Maybe Email.Types.EmailMagicLinkConfig,
     emailOtpConfig :: Kernel.Prelude.Maybe Email.Types.EmailOTPConfig,
@@ -101,6 +102,7 @@ data RiderConfig = RiderConfig
     enableLocalPoliceSupport :: Kernel.Prelude.Bool,
     enableMetroFrfsSearch :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableMultiModalForAllUsers :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    enableOneWayStopEdits :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableOnlinePaymentRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enablePaymentRefunds :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enablePersonCallIdentity :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -122,6 +124,7 @@ data RiderConfig = RiderConfig
     fareCacheRentalsConfig :: Kernel.Prelude.Maybe [Domain.Types.RentalsIntercityCache.RentalsConfig],
     feedbackAlertRatingThreshold :: Kernel.Prelude.Int,
     filterWalkAndUnspecifiedTransitModes :: Kernel.Prelude.Bool,
+    flowStatusCancellationInfoWindowSec :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     flowStatusFeedbackWindowSec :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     flowStatusLiveJourneyWindowSec :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     flowStatusStaleJourneyLookbackSec :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
@@ -155,6 +158,7 @@ data RiderConfig = RiderConfig
     maxLiveVehiclesPerRoute :: Kernel.Prelude.Int,
     maxNearbyBuses :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxNumberOfLuggages :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxStopsOnOneWayRide :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxWalkDistanceForBetterPoint :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
     maxWalkDistanceForBetterPointAtDrop :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
     maximumWalkDistance :: Kernel.Types.Common.Meters,
@@ -186,6 +190,7 @@ data RiderConfig = RiderConfig
     nyRegularSubscriptionBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     offerListCacheVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     openMeterMaxIdleHours :: Kernel.Prelude.Int,
+    parkingConfig :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ParkingConfig,
     passExpiryReminderBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     passExpiryReminderDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     passExpiryReminderNextRunLocalTime :: Kernel.Prelude.Maybe Data.Time.TimeOfDay,
@@ -305,6 +310,9 @@ data ExternalSOSTriggerSource
   = FRONTEND
   | DASHBOARD
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+data ParkingConfig = ParkingConfig {advanceBookingMaxDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int, holdSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data PassExtraConfig = PassExtraConfig {profilePhotoRefill :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, profilePhotoRefillMaxSdkVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)

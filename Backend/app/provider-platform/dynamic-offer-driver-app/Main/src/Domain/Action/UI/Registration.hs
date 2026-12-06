@@ -688,6 +688,8 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
             dailyExtraKms = Nothing,
             weeklyExtraKms = Nothing,
             onboardingAs = Nothing,
+            onboardingType = Nothing,
+            fleetSeeker = Nothing,
             tollRouteBlockedTill = Nothing,
             approved = Nothing,
             docsVerificationStatusUpdatedAt = Just now,
@@ -801,6 +803,7 @@ makePerson req transporterConfig mbBundleVersion mbClientVersion mbClientConfigV
         maskedMobileDigits = fmap (takeEnd 4) req.mobileNumber,
         nyClubConsent = Just False,
         reactBundleVersion = mbReactBundleVersion,
+        clientFeatures = Nothing,
         cloudType = mbCloudType,
         operatorBadgeToken = Nothing,
         acceptedPolicies = Nothing

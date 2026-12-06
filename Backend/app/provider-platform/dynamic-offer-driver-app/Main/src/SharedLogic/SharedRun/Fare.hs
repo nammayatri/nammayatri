@@ -55,6 +55,7 @@ runFareAtEnd booking ride = do
             DFP.customerExtraFee = Nothing,
             DFP.negativeFareAdjustment = Nothing,
             DFP.negotiatedFareDelta = Nothing,
+            DFP.rideEditCharge = Nothing,
             DFP.serviceCharge = Nothing,
             DFP.parkingCharge = Nothing,
             DFP.parkingChargeTax = Nothing,

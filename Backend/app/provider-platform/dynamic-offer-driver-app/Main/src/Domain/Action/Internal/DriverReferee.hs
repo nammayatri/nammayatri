@@ -116,10 +116,17 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
   driverStats <- QDriverStats.findByPrimaryKey driver.id >>= fromMaybeM (PersonNotFound driver.id.getId)
   currency <- SMerchant.getCurrencyByMerchantOpCity merchOpCityId
   let alreadyReferred_ = fromMaybe False alreadyReferred
-  unless alreadyReferred_ $ do
-    updateReferralStats driverReferralLinkage.driverId driverStats transporterConfig merchOpCityId checkLastActiveRideValidity
-    numberHash <- getDbHash customerMobileNumber
-    updateRefereeInfoAndNotify transporterConfig isMultipleDeviceIdExist_ numberHash driverReferralLinkage currency driver merchOpCityId
+  -- Nothing when the rider is already referred: nothing is linked, so the rider app has no flag to save
+  mbCustomerExistsAsDriver <-
+    if alreadyReferred_
+      then pure Nothing
+      else do
+        updateReferralStats driverReferralLinkage.driverId driverStats transporterConfig merchOpCityId checkLastActiveRideValidity
+        numberHash <- getDbHash customerMobileNumber
+        updateRefereeInfoAndNotify transporterConfig isMultipleDeviceIdExist_ numberHash driverReferralLinkage currency driver merchOpCityId
+        -- same lookup as the ride-end referral fraud check (CustomerExistAsDriver)
+        driversWithSameNumber <- QP.findAllMerchantIdByPhoneNo customerMobileCountryCode numberHash
+        pure . Just . not $ null driversWithSameNumber
   let shareDriverInfo = fromMaybe False shareReferrerInfo
   res <-
     if not shareDriverInfo
@@ -141,7 +148,8 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
                   vehicleNumber = vehicle.registrationNo,
                   vehicleVariant = show vehicle.variant,
                   applicableServiceTiers = show <$> vehicle.selectedServiceTiers,
-                  driverImage = Nothing
+                  driverImage = Nothing,
+                  customerExistsAsDriver = mbCustomerExistsAsDriver
                 }
         pure $ Right info
   pure $ DRL.LinkRefereeRes res

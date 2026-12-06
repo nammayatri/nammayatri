@@ -422,6 +422,8 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
                 cancellationDuesCommission = Nothing,
                 cancellationDuesCommissionTaxBreakup = Nothing,
                 discountAmount = Nothing,
+                fixedPriceIncludedCharges = Nothing,
+                fixedPriceRedemptionMethod = Nothing,
                 taxRates = Nothing,
                 paymentMethodId = Nothing,
                 paymentInstrument = Nothing,

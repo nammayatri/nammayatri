@@ -453,6 +453,7 @@ postFarePolicyV2Preview merchantShortId opCity req = do
               petCharges = Nothing,
               addOnCharges = Nothing,
               negotiatedFareDelta = Nothing,
+              rideEditCharge = Nothing,
               shouldApplyBusinessDiscount = False,
               shouldApplyPersonalDiscount = False,
               merchantOperatingCityId = merchantOpCity.id,

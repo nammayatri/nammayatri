@@ -28,6 +28,7 @@ type API =
       :> Header "x-config-version" Version
       :> Header "x-react-bundle-version" Text
       :> Header "x-device" Text
+      :> Header "x-client-features" Text
       :> ReqBody '[JSON] DDriver.DriverRespondReq
       :> Post '[JSON] DDriver.DriverRespondRes
   )
@@ -44,6 +45,7 @@ respondQuote ::
   Maybe Version ->
   Maybe Text ->
   Maybe Text ->
+  Maybe Text ->
   DDriver.DriverRespondReq ->
   FlowHandler DDriver.DriverRespondRes
-respondQuote (personId, driverId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice = withFlowHandlerAPI . DDriver.respondQuote (personId, driverId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice
+respondQuote (personId, driverId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures = withFlowHandlerAPI . DDriver.respondQuote (personId, driverId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures

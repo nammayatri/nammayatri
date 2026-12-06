@@ -231,6 +231,7 @@ data QuoteBreakupTitle
   | RETURN_FEE
   | BOOTH_CHARGE
   | SCHEDULING_CHARGE
+  | RIDE_EDIT_CHARGE -- added when a rider's edit during the ride changes the route distance (see Domain.Types.FareParameters.rideEditCharge)
   | NEGOTIATED_FARE_DELTA -- the accepted negotiation's total delta from the original quoted fare (see Domain.Types.FareParameters.negotiatedFareDelta)
   | ADD_ON_CHARGES -- total charge for the rider add-ons selected at /select (see Domain.Types.FareParameters.addOnCharges)
   | PER_STOP_CHARGES
@@ -383,6 +384,9 @@ data EditDestinationError
   | UNANSWERED_BY_DRIVER
   | NOT_POSSIBLE_NOW
   | TOLL_NOT_ALLOWED
+  | STOP_CHANGE_NOT_ALLOWED
+  | DRIVER_NEAR_STOP
+  | DRIVER_APP_OUTDATED
   deriving (Show, Read, Eq, Ord, Generic, Bounded, Enum)
 
 data TLMethod

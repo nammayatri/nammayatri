@@ -702,3 +702,13 @@ clearPlaintextDriverNumber rideId =
   updateOneWithKV
     [Se.Set BeamR.driverMobileNumber Nothing]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
+-- | Stops are read only when hasStops is set, so a stop change on a ride booked without stops sets it.
+updateHasStops :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Ride -> Maybe Bool -> m ()
+updateHasStops rideId hasStops = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.hasStops hasStops,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]

@@ -251,6 +251,7 @@ evaluateSingleJourney ijHandle input localTime journey cjm = do
       localTime
       bagEvalMilestones
       netDelta
+      input.rideDeltas
   -- Legacy: no evaluation JSON — existing mid-ride sequential delta eval (unchanged).
   unless (null legacyMilestones) $
     Eval.evaluateMilestonesInOrderWith
@@ -345,6 +346,17 @@ evaluateSingleJourneyOnTick ijHandle input localTime journey cjm = do
         tickMilestones
     when (StreakEnd.hasStreakEndRewardConfigured cjm) $
       tryAwardStreakEnd ijHandle input.personId periodKey localTime journey cjm milestones
+
+-- | Rule context in the milestone's evaluation.includeMetricsAllDay scope, and the stats row merged
+-- with both scopes (so out-of-window counts never reach the *InsideTimebound keys).
+milestoneMetrics :: DIJM.IncentiveJourneyMilestone -> Maybe Value -> BM.MetricContext -> (BM.MetricContext, Maybe Value)
+milestoneMetrics milestone mbStatsMetrics bag =
+  let allDayCtx = BM.scopedMetricContext Evaluation.AllDayMetrics mbStatsMetrics bag
+      insideCtx = BM.scopedMetricContext Evaluation.InsideTimeboundMetrics mbStatsMetrics bag
+      ruleCtx = case Evaluation.metricScopeFor (Evaluation.evaluationIncludeMetricsAllDay milestone.evaluation) milestone.timeBounds of
+        Evaluation.AllDayMetrics -> allDayCtx
+        Evaluation.InsideTimeboundMetrics -> insideCtx
+   in (ruleCtx, Evaluation.mergeCurrentMetricsScoped mbStatsMetrics allDayCtx.vars insideCtx.vars)
 
 -- | Needs full metric bag (not mid-ride delta-only legacy path).
 -- Behaviour conditionTypes without evaluation.logic must not use ride deltas
@@ -443,15 +455,10 @@ evaluateJsonLogicMilestone ijHandle personId merchantId merchantOpCityId localTi
         then pure False
         else do
           -- Stats is progressive SoT; Redis may be empty after eviction — never under-count.
-          let statsCtx = BM.metricContextFromCurrentMetrics (mbExisting >>= (.currentMetrics))
-              metrics' = BM.progressiveMergeMetricContext statsCtx metrics
+          let (metrics', baseMetrics) = milestoneMetrics milestone (mbExisting >>= (.currentMetrics)) metrics
               currentValue = BM.metricValueForCondition evalMilestone.conditionType metrics'
-              baseMetrics =
-                Evaluation.mergeCurrentMetrics
-                  (mbExisting >>= (.currentMetrics))
-                  metrics'.vars
               meta = RM.parseMilestoneRewardMeta milestone.rewardMetadata
-              pct = Deferred.resolvePayoutPercent meta baseMetrics
+              pct = Deferred.resolvePayoutPercent milestone.timeBounds meta baseMetrics
               withRuleMetrics = Evaluation.setSlabPercent baseMetrics pct
           -- Always refresh metrics snapshot while in progress.
           upsertJsonLogicStats ijHandle personId merchantId merchantOpCityId journey cjm periodKey milestone currentValue withRuleMetrics DIJS.InProgress Nothing
@@ -498,6 +505,7 @@ evaluateJsonLogicMilestone ijHandle personId merchantId merchantOpCityId localTi
 
 -- | Bag-eval: add this ride's net earnings into currentMetrics.
 -- Inside milestone timeBounds → earningInsideTimebound; else earningOutsideTimebound.
+-- Inside a bounded window the ride also bumps the ride counters' *InsideTimebound keys (inside-only rules).
 -- Does not skip terminal rows (period ledger for NetOffEarnings payout).
 accumulateCurrentMetricsEarnings ::
   (BeamFlow m r) =>
@@ -511,20 +519,32 @@ accumulateCurrentMetricsEarnings ::
   UTCTime ->
   [DIJM.IncentiveJourneyMilestone] ->
   Int ->
+  IJ.RideDeltas ->
   m ()
-accumulateCurrentMetricsEarnings _ _ _ _ _ _ _ _ _ 0 = pure ()
-accumulateCurrentMetricsEarnings ijHandle personId merchantId merchantOpCityId journey cjm periodKey localTime milestones netDelta = do
+accumulateCurrentMetricsEarnings ijHandle personId merchantId merchantOpCityId journey cjm periodKey localTime milestones netDelta deltas = do
   let deltaMoney = toHighPrecMoney netDelta
-  forM_ milestones $ \milestone ->
+      rideCounters =
+        filter
+          ((/= 0) . snd)
+          [ (BM.varRidesCompleted, deltas.ridesDelta),
+            (BM.varEarnings, deltas.earningsDelta),
+            (BM.varDistanceMeters, deltas.distanceMetersDelta),
+            (BM.varRideTimeSeconds, deltas.rideTimeSecondsDelta)
+          ]
+      bumpsInside (milestone, within) = not (null rideCounters) && Evaluation.hasTimeBounds milestone.timeBounds && within
+      withinFlags = [(m, Window.isWithinTimeBound localTime m.timeBounds) | m <- milestones]
+  forM_ (filter (\mw -> netDelta /= 0 || bumpsInside mw) withinFlags) $ \(milestone, within) ->
     StatsSync.withStatsRowLock personId cjm.id milestone.id periodKey $ do
       mbExisting <-
         QStats.findStatsByPersonCjmAndMilestonePeriod personId cjm.id milestone.id periodKey
-      let within = Window.isWithinTimeBound localTime milestone.timeBounds
+      let withEarnings =
+            if netDelta /= 0
+              then Evaluation.bumpEarningsInCurrentMetrics (mbExisting >>= (.currentMetrics)) within deltaMoney
+              else mbExisting >>= (.currentMetrics)
           newMetrics =
-            Evaluation.bumpEarningsInCurrentMetrics
-              (mbExisting >>= (.currentMetrics))
-              within
-              deltaMoney
+            if bumpsInside (milestone, within)
+              then Evaluation.bumpInsideRideCountersInCurrentMetrics withEarnings rideCounters
+              else withEarnings
       now <- getCurrentTime
       statsId <- maybe generateGUID (pure . (.id)) mbExisting
       campaignUserLinkType <- resolveStatsCampaignUserLinkType mbExisting cjm
@@ -592,7 +612,7 @@ upsertJsonLogicStats ijHandle personId merchantId merchantOpCityId journey cjm p
             currentMetrics
             (mbExisting >>= (.currentMetrics))
         meta = RM.parseMilestoneRewardMeta milestone.rewardMetadata
-        pct = Deferred.resolvePayoutPercent meta mergedCounts
+        pct = Deferred.resolvePayoutPercent milestone.timeBounds meta mergedCounts
         mergedMetrics = Evaluation.setSlabPercent mergedCounts pct
         mbExistingStatus = (.status) <$> mbExisting
         existingTerminal =
@@ -947,15 +967,10 @@ settleDeferredMilestonesForPeriod ijHandle personId merchantId merchantOpCityId 
                 redisMetrics <-
                   ijHandle.buildMetricContext personId cjm.id closedPeriodKey Nothing
                 -- Prefer stats.currentMetrics over wiped Redis zeros for condition + payout.
-                let statsCtx = BM.metricContextFromCurrentMetrics (mbExisting >>= (.currentMetrics))
-                    metrics = BM.progressiveMergeMetricContext statsCtx redisMetrics
+                let (metrics, baseMetrics) = milestoneMetrics milestone (mbExisting >>= (.currentMetrics)) redisMetrics
                     currentValue = BM.metricValueForCondition (Convert.toLibConditionType milestone.conditionType) metrics
-                    baseMetrics =
-                      Evaluation.mergeCurrentMetrics
-                        (mbExisting >>= (.currentMetrics))
-                        metrics.vars
                     meta = RM.parseMilestoneRewardMeta milestone.rewardMetadata
-                    pct = Deferred.resolvePayoutPercent meta baseMetrics
+                    pct = Deferred.resolvePayoutPercent milestone.timeBounds meta baseMetrics
                     withMetrics = Evaluation.setSlabPercent baseMetrics pct
                     mbLogic = Evaluation.evaluationLogic milestone.evaluation
                     evalMilestone = Convert.toEvalMilestone milestone
@@ -973,6 +988,7 @@ settleDeferredMilestonesForPeriod ijHandle personId merchantId merchantOpCityId 
                   then do
                     let payout =
                           Deferred.computeNetOffMilestonePayout
+                            milestone.timeBounds
                             milestone.rewardMetadata
                             milestone.rewardValue
                             withMetrics
@@ -1103,6 +1119,7 @@ tryAwardPeriodizedStreakReward ijHandle personId journey cjm milestones closedPe
                             StreakEnd.streakEndDispatchSpecAndPayout
                               cjm
                               streakMeta
+                              (Deferred.campaignTimeBounds milestones)
                               [(row.periodKey, row.currentMetrics) | row <- allStats]
                       case cjm.streakEndRewardType of
                         Just Common.NetOffEarnings
@@ -1236,6 +1253,7 @@ tryAwardStreakEndClassic ijHandle personId periodKey journey cjm milestones = do
                 StreakEnd.streakEndDispatchSpecAndPayout
                   cjm
                   streakMeta
+                  (Deferred.campaignTimeBounds milestones)
                   [(row.periodKey, row.currentMetrics) | row <- scopedStats]
           case cjm.streakEndRewardType of
             Just Common.NetOffEarnings

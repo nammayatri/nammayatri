@@ -22,7 +22,6 @@ import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import SharedLogic.JobScheduler
 import SharedLogic.SharedCab.Booking (shared)
-import SharedLogic.SharedCab.Keys (nudgeJobGuardKey, nudgeTickKey)
 import Storage.Beam.SchedulerJob ()
 
 data Chain m = Chain Text Int (Text -> m ())
@@ -115,3 +114,9 @@ claimDemandNudgeRun mocId intervalSec = setNx (nudgeTickKey mocId) (max 1 (inter
 
 scheduleNextDemandNudge :: JobCreator r m => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Int -> Text -> m ()
 scheduleNextDemandNudge merchantId mocId = scheduleNext . demandNudgeChain merchantId mocId
+
+nudgeJobGuardKey :: Id DMOC.MerchantOperatingCity -> Text
+nudgeJobGuardKey cityId = "sharedcab:nudgeJob:" <> cityId.getId
+
+nudgeTickKey :: Id DMOC.MerchantOperatingCity -> Text
+nudgeTickKey cityId = "sharedcab:nudgeTick:" <> cityId.getId

@@ -378,22 +378,30 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
   QSearchRequest.updateMultipleByRequestId searchRequestId autoAssignEnabled (fromMaybe False autoAssignEnabledV2) isAdvancedBookingEnabled
   QPFS.updateStatus searchRequest.riderId DPFS.WAITING_FOR_DRIVER_OFFERS {estimateId = estimateId, otherSelectedEstimates, validTill = searchRequest.validTill, providerId = Just estimate.providerId, tripCategory = estimate.tripCategory, searchRequestId = Just searchRequest.id}
   QEstimate.updateStatus DEstimate.DRIVER_QUOTE_REQUESTED estimateId
+  -- A failed lookup pins no discount and no list here, since the terms are unknown; confirm reads the offer again.
+  mbOfferTerms <- forM selectedOfferId $ \offerId ->
+    withTryCatch "selectOfferTerms" (SOffer.fixedPriceTerms offerId) >>= \case
+      Left err -> Nothing <$ logError ("Failed to look up the fixed-price terms of offer " <> offerId <> ", so no discount is pinned at select: " <> show err)
+      Right terms -> pure (Just (offerId, terms))
+  let offerTerms = join mbOfferTerms >>= snd
+      offerIncludedCharges = (.includedCharges) <$> offerTerms
+      offerRedemptionMethod = offerTerms >>= (.driverRedemptionMethod)
   selectedEstimateDiscounts <- forM (estimate : remainingEstimates) $ \selectedEstimate -> do
-    discount <- case selectedOfferId of
+    discount <- case join mbOfferTerms of
       Nothing -> pure Nothing
-      Just offerId -> do
+      Just (offerId, _) -> do
         fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback selectedEstimate.id.getId DFareBreakup.ESTIMATE (pure [])
         let (fareCtx, offerBaseAmount) = SOffer.offerFareCtx selectedEstimate.fareSettlementType selectedEstimate.estimatedTotalFare.amount fareBreakups
             offerBasePrice = mkPrice (Just selectedEstimate.estimatedTotalFare.currency) offerBaseAmount
-        offerResult <- withTryCatch "selectOfferDiscount" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId personId merchantOperatingCityId DOrder.RideHailing (show selectedEstimate.vehicleServiceTierType) offerBasePrice offerId fareCtx Nothing Nothing (Just searchRequest)
+        offerResult <- withTryCatch "selectOfferDiscount" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId personId merchantOperatingCityId DOrder.RideHailing (show selectedEstimate.vehicleServiceTierType) offerBasePrice offerId offerIncludedCharges fareCtx Nothing Nothing (Just searchRequest)
         case offerResult of
           Left err -> do
             logError $ "Failed to compute selected offer discount for estimateId " <> selectedEstimate.id.getId <> ": " <> show err
             pure Nothing
           Right mbOffer -> pure $ mfilter (> 0) ((.discountAmount) . snd <$> mbOffer)
-    QEstimate.updateSelectedOfferId selectedOfferId discount selectedEstimate.id
+    QEstimate.updateSelectedOfferId selectedOfferId discount offerIncludedCharges selectedEstimate.id
     pure (selectedEstimate.bppEstimateId, discount)
-  let estimateOfferDiscounts = [PaymentCharge.EstimateOfferDiscount bppEstimateId.getId discount | (bppEstimateId, Just discount) <- selectedEstimateDiscounts]
+  let estimateOfferDiscounts = [PaymentCharge.EstimateOfferDiscount bppEstimateId.getId discount offerIncludedCharges (show <$> offerRedemptionMethod) | (bppEstimateId, Just discount) <- selectedEstimateDiscounts]
   QDOffer.updateStatus DDO.INACTIVE estimateId
   when (isJust mbCustomerExtraFee || isJust mbNegativeFareAdjustment || isJust req.paymentMethodId || isJust req.paymentInstrument) $ do
     void $ QSearchRequest.updateCustomerExtraFeeAndPaymentMethod searchRequest.id mbCustomerExtraFee mbNegativeFareAdjustment req.paymentMethodId req.paymentInstrument

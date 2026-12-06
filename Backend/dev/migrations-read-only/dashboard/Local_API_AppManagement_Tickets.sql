@@ -1,0 +1,103 @@
+-- {"api":"PostTicketsVerify","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsServices","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketsPlaces","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsUpdate","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsBookingsCancel","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsServiceCancel","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketsBookingDetails","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsTicketdashboardRegister","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsTicketdashboardLoginAuth","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsTicketdashboardLoginVerify","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketsTicketdashboardAgreement","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketsTicketdashboardUserInfo","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketsTicketdashboardFile","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsTicketdashboardSendverifyotp","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketsTicketdashboardTicketplaceInfo","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsTicketdashboardTicketplaceUpdate","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketsTicketdashboardTicketplaces","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketsTicketdashboardTicketplaceSubPlaces","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketsTicketdashboardTicketplaceUpdateSubPlaces","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketFleetVehicles","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketFleetVehiclesV2","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketBookingsVerifyV2","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketPlacesBook","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketPlaces","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketPlaceServices","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketBookingDetails","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketsDashboardBookingStatus","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetAllTicketBookings","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketBookingCashCollect","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"PostTicketPlacesDirectBook","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketPlaceBookings","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+-- no capability declared (endpoint predates the capability framework); nothing to grant locally.
+
+-- {"api":"GetTicketServiceOccupancy","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.role_capability (role_id, capability_id) VALUES ( '37947162-3b5d-4ed6-bcac-08841be1534d', 'city-operations.parking_cluster.read' ) ON CONFLICT DO NOTHING;
+
+INSERT INTO atlas_dashboard.role_capability (role_id, capability_id) VALUES ( '37947162-3b5d-4ed6-bcac-08841be1534d', 'city-operations.parking_marshal.execute' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketPlaceRevenue","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.role_capability (role_id, capability_id) VALUES ( '37947162-3b5d-4ed6-bcac-08841be1534d', 'city-operations.parking_revenue.read' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"GetTicketCityRevenue","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.role_capability (role_id, capability_id) VALUES ( '37947162-3b5d-4ed6-bcac-08841be1534d', 'city-operations.parking.read' ) ON CONFLICT DO NOTHING;

@@ -861,6 +861,8 @@ data RidePaymentLedgerInfo = RidePaymentLedgerInfo
     paymentCharge :: HighPrecMoney,
     paymentChargeVat :: HighPrecMoney,
     offerDiscountAmount :: HighPrecMoney, -- discount absorbed by marketplace (0 for CASHBACK or no offer)
+    offerChargesDiscount :: FB.RideTaxRates (HighPrecMoney, HighPrecMoney), -- the parts of offerDiscountAmount a fixed price paid off each charge and its tax
+    fixedPriceIncludedCharges :: Maybe [Text], -- the charges the ride's fixed-price offer includes (Nothing for any other offer)
     cashbackPayoutAmount :: HighPrecMoney, -- cashback to pay rider (0 for DISCOUNT or no offer)
     cancellationCharge :: HighPrecMoney, -- cancellation fee without tax (0 for normal ride)
     cancellationTax :: HighPrecMoney, -- GST/VAT on cancellation fee (0 for normal ride)
@@ -888,6 +890,8 @@ mkRidePaymentLedgerInfo ::
   HighPrecMoney -> -- paymentCharge (the payment-charge share of platformFee)
   HighPrecMoney -> -- paymentChargeVat
   HighPrecMoney -> -- offerDiscountAmount
+  FB.RideTaxRates (HighPrecMoney, HighPrecMoney) -> -- offerChargesDiscount
+  Maybe [Text] -> -- fixedPriceIncludedCharges
   HighPrecMoney -> -- cashbackPayoutAmount
   HighPrecMoney -> -- cancellationCharge (0 for normal ride)
   HighPrecMoney -> -- cancellationTax (0 for normal ride)
@@ -895,7 +899,7 @@ mkRidePaymentLedgerInfo ::
   Maybe GstBreakdown.GstRateBreakup ->
   FinanceCtx ->
   RidePaymentLedgerInfo
-mkRidePaymentLedgerInfo rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee paymentCharge paymentChargeVat offerDiscountAmount cashbackPayoutAmount cancellationCharge cancellationTax taxRegime gstRates financeCtx =
+mkRidePaymentLedgerInfo rideFare gstAmount tollFare tollVatAmount parkingCharge parkingChargeVat (airportEntryFee, airportEntryFeeTax) platformFee paymentCharge paymentChargeVat offerDiscountAmount offerChargesDiscount fixedPriceIncludedCharges cashbackPayoutAmount cancellationCharge cancellationTax taxRegime gstRates financeCtx =
   RidePaymentLedgerInfo
     { rideFare,
       gstAmount,
@@ -909,6 +913,8 @@ mkRidePaymentLedgerInfo rideFare gstAmount tollFare tollVatAmount parkingCharge 
       paymentCharge,
       paymentChargeVat,
       offerDiscountAmount,
+      offerChargesDiscount,
+      fixedPriceIncludedCharges,
       cashbackPayoutAmount,
       cancellationCharge,
       cancellationTax,
@@ -923,11 +929,12 @@ buildLedgerInfoFromBreakups ::
   HighPrecMoney ->
   [DFareBreakup.FareBreakup] ->
   HighPrecMoney -> -- requestedDiscount (bookingDiscountAmount)
+  Maybe [Text] -> -- the charges a fixed-price offer also pays for
   HighPrecMoney -> -- cashbackPayoutAmount (0 for DISCOUNT or no offer)
   HighPrecMoney -> -- applicationFeeAmount (platform commission + payment charge)
   FinanceCtx ->
   RidePaymentLedgerInfo
-buildLedgerInfoFromBreakups mbRiderTaxRates mbFareSettlementType fare allBreakups discount cashback appFee ctx =
+buildLedgerInfoFromBreakups mbRiderTaxRates mbFareSettlementType fare allBreakups discount includedCharges cashback appFee ctx =
   mkRidePaymentLedgerInfo
     (fare - snd lineSums.rideFare - sum [base + tax | (base, tax) <- [lineSums.toll, lineSums.parking, lineSums.airportEntryFee, lineSums.cancellationFee, lineSums.paymentCharge]] - appFee)
     (snd lineSums.rideFare)
@@ -939,7 +946,9 @@ buildLedgerInfoFromBreakups mbRiderTaxRates mbFareSettlementType fare allBreakup
     appFee
     (fst lineSums.paymentCharge)
     (snd lineSums.paymentCharge)
-    (FB.clampDiscount fare breakupLines discount)
+    offerDiscount
+    (maybe (pure (0, 0)) (\charges -> FB.componentLines (FB.includedChargesDiscountLines charges fare breakupLines offerDiscount)) includedCharges)
+    includedCharges
     cashback
     (fst lineSums.cancellationFee)
     (snd lineSums.cancellationFee)
@@ -947,6 +956,7 @@ buildLedgerInfoFromBreakups mbRiderTaxRates mbFareSettlementType fare allBreakup
     (RidePaymentFinance.gstRatesFromLines ((\fb -> (fb.description, fb.amount.amount)) <$> breakups))
     ctx
   where
+    offerDiscount = FB.clampOfferDiscount includedCharges fare breakupLines discount
     breakups = FB.withoutBoothLines (SL.edcCollectsParking mbFareSettlementType) (.description) allBreakups
     breakupLines = (\fb -> FB.BreakupLine fb.description fb.amount.amount) <$> breakups
     lineSums = FB.componentLines breakupLines
@@ -1173,6 +1183,8 @@ makePaymentIntent merchantId merchantOpCityId paymentMode personId mbRideId mbEx
             (ledgerInfo.airportEntryFee, ledgerInfo.airportEntryFeeTax)
             ledgerInfo.platformFee
             ledgerInfo.offerDiscountAmount
+            ledgerInfo.offerChargesDiscount
+            ledgerInfo.fixedPriceIncludedCharges
             ledgerInfo.cashbackPayoutAmount
             ledgerInfo.cancellationCharge
             ledgerInfo.cancellationTax

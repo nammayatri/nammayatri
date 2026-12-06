@@ -14,6 +14,8 @@ import Tools.Beam.UtilsTH
 
 data BookingUpdateRequestT f = BookingUpdateRequestT
   { bookingId :: B.C f Kernel.Prelude.Text,
+    bppStatus :: B.C f (Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestBppStatus),
+    changeType :: B.C f (Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestChangeType),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     currentPointLat :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
     currentPointLon :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double),
@@ -30,7 +32,8 @@ data BookingUpdateRequestT f = BookingUpdateRequestT
     status :: B.C f Domain.Types.BookingUpdateRequest.BookingUpdateRequestStatus,
     totalDistance :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters),
     travelledDistance :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters),
-    updatedAt :: B.C f Kernel.Prelude.UTCTime
+    updatedAt :: B.C f Kernel.Prelude.UTCTime,
+    validTill :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime)
   }
   deriving (Generic, B.Beamable)
 

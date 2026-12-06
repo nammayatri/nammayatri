@@ -49,15 +49,18 @@ VALUES
    'Helsinki', ARRAY['Helsinki'],
    ARRAY['DRIVER_OFFER_BPP','DRIVER_OFFER_BPP_MANAGEMENT','APP_BACKEND','APP_BACKEND_MANAGEMENT'],
    'localhost', 'http://localhost', true),
-  ('7f1c9b40-0000-4000-8000-00000000bf96', 'BRIDGE_CABS', 'APP_BACKEND', now(),
-   'Amsterdam', ARRAY['Amsterdam','Minneapolis'],
+  ('7f1c9b40-0000-4000-8000-00000000bc96', 'BRIDGE_CABS', 'APP_BACKEND', now(),
+   'Amsterdam', ARRAY['Amsterdam'],
    ARRAY['APP_BACKEND','APP_BACKEND_MANAGEMENT'],
    'localhost', 'http://localhost', true),
-  ('7f1c9b40-0000-4000-8000-00000000bf97', 'BRIDGE_CABS_PARTNER', 'DRIVER_OFFER_BPP', now(),
-   'Amsterdam', ARRAY['Amsterdam','Minneapolis'],
+  ('7f1c9b40-0000-4000-8000-00000000bc97', 'BRIDGE_CABS_PARTNER', 'DRIVER_OFFER_BPP', now(),
+   'Amsterdam', ARRAY['Amsterdam'],
    ARRAY['DRIVER_OFFER_BPP','DRIVER_OFFER_BPP_MANAGEMENT','APP_BACKEND','APP_BACKEND_MANAGEMENT'],
    'localhost', 'http://localhost', true)
 ON CONFLICT (short_id) DO NOTHING;
+
+UPDATE atlas_dashboard.merchant SET has_fleet_member_hierarchy = false
+WHERE short_id IN ('BRIDGE_CABS', 'BRIDGE_CABS_PARTNER') AND has_fleet_member_hierarchy IS DISTINCT FROM false;
 
 -- ---------------------------------------------------------------------------
 -- 2. Operating cities. Read by Kernel.Storage.Queries.MerchantOperatingCity;
@@ -70,8 +73,7 @@ FROM (VALUES
     ('7f1c9b40-0000-4000-8000-0000000c1703', 'Delhi',     'std:011'),
     ('7f1c9b40-0000-4000-8000-0000000c1704', 'Hyderabad', 'std:040'),
     ('7f1c9b40-0000-4000-8000-0000000c1705', 'Helsinki',  'std:09'),
-    ('7f1c9b40-0000-4000-8000-0000000c1706', 'Amsterdam', 'std:020'),
-    ('7f1c9b40-0000-4000-8000-0000000c1707', 'Minneapolis', 'std:612')
+    ('7f1c9b40-0000-4000-8000-0000000c1706', 'Amsterdam', 'std:020')
 ) AS v(id, city, std_code)
 WHERE NOT EXISTS (
   SELECT 1 FROM atlas_dashboard.merchant_operating_city e WHERE e.city = v.city);
@@ -117,8 +119,8 @@ WHERE NOT EXISTS (
     AND ma.operating_city::text = c.city);
 
 -- ---------------------------------------------------------------------------
--- 5. Check. Expect 7 merchants, 7 cities, 3 pairs with both sides, and one
--- access row per admin x merchant x city (12 per admin).
+-- 5. Check. Expect 7 merchants, 6 cities, 3 pairs with both sides, and one
+-- access row per admin x merchant x city (10 per admin).
 SELECT 'merchants' AS what, count(*)::text AS n FROM atlas_dashboard.merchant
 UNION ALL SELECT 'operating cities', count(*)::text FROM atlas_dashboard.merchant_operating_city
 UNION ALL SELECT 'pairs (both sides set)', count(*)::text FROM atlas_dashboard.merchant_pair

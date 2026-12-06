@@ -745,6 +745,7 @@ PayoutConfig:
     thresholdPayoutAmountPerPerson: HighPrecMoney
     currency: Currency
     referredByRewardAmount: HighPrecMoney
+    d2rReferredByRewardAmount: Maybe HighPrecMoney
     maxPayoutReferralForADay: Int
     scheduleCashbackPayoutAfter: Int
     payoutStatusCheckInterval: Int

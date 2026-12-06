@@ -110,6 +110,10 @@ instance EncryptedItem' IdfyVerification where
   toUnencrypted a salt = (a, salt)
   fromUnencrypted = fst
 
-data ImageExtractionValidation = Success | Skipped | Failed deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data ImageExtractionValidation
+  = Success
+  | Skipped
+  | Failed
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ImageExtractionValidation)

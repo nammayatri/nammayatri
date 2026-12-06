@@ -134,6 +134,7 @@ data AllocatorJobType
   | ChargeWalletPenalty
   | MaterialiseSharedRuns
   | JudgeBehaviour
+  | CancelUnassignedScheduledBooking
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -226,6 +227,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
   restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
+  restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -1098,3 +1100,12 @@ data JudgeBehaviourJobData = JudgeBehaviourJobData
 instance JobInfoProcessor 'JudgeBehaviour
 
 type instance JobContent 'JudgeBehaviour = JudgeBehaviourJobData
+
+newtype CancelUnassignedScheduledBookingJobData = CancelUnassignedScheduledBookingJobData
+  { bookingId :: Id DB.Booking
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CancelUnassignedScheduledBooking
+
+type instance JobContent 'CancelUnassignedScheduledBooking = CancelUnassignedScheduledBookingJobData

@@ -76,7 +76,7 @@ swapCancelConsequences merchant booking transporterConfig bookingCR = do
   forM mbSwappedRide $ \ride -> do
     CancellationFault.recordFaultVerdict ride swapCancelVerdict
     driver <- QPers.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
-    decision <- Orchestrator.decideCancellationConsequences booking ride transporterConfig bookingCR.source bookingCR.reasonCode Nothing
+    decision <- Orchestrator.decideCancellationConsequences booking ride driver transporterConfig bookingCR.source bookingCR.reasonCode Nothing
     pure Orchestrator.ConsequenceCtx {merchant = merchant, booking = booking, ride = ride, transporterConfig = transporterConfig, driver = driver, source = bookingCR.source, decision = decision}
 
 -- | The soft-cancel quote for a marked trip with no driver assigned. Cancelling it is at fault

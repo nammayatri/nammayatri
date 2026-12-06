@@ -10,6 +10,7 @@ import qualified Domain.Types.Common
 import qualified Domain.Types.DriverFlowStatus
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.Extra.Plan
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.InitiatedBy
 import qualified Domain.Types.ServiceTierType
 import qualified Domain.Types.VehicleCategory
@@ -68,6 +69,7 @@ data DriverInformationT f = DriverInformationT
     enabledReasonFlag :: B.C f (Kernel.Prelude.Maybe Domain.Types.DriverInformation.EnabledReasonFlag),
     extraFareMitigationFlag :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     firstVerifiedAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
+    fleetSeeker :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     forwardBatchingEnabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     hasAdvanceBooking :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     hasRideStarted :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
@@ -96,6 +98,7 @@ data DriverInformationT f = DriverInformationT
     onRide :: B.C f Kernel.Prelude.Bool,
     onRideTripCategory :: B.C f (Kernel.Prelude.Maybe Domain.Types.Common.TripCategory),
     onboardingAs :: B.C f (Kernel.Prelude.Maybe Domain.Types.DriverInformation.OnboardingAs),
+    onboardingType :: B.C f (Kernel.Prelude.Maybe Domain.Types.FleetOwnership.OnboardingType),
     onboardingVehicleCategory :: B.C f (Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory),
     onlineDurationRefreshedAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     panNumberEncrypted :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),

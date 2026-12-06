@@ -22,6 +22,7 @@ import Lib.Permit.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Permit.Storage.Queries.PermitApplication as QApplication
 import qualified Lib.Permit.Storage.Queries.PermitApplicationDocument as QDocument
 import qualified Lib.Permit.Storage.Queries.PermitApplicationEvent as QEvent
+import Lib.Permit.Verification.Types (CheckSummary, forApplicant)
 
 findApplication :: BeamFlow m r => Id PermitApplication -> m PermitApplication
 findApplication applicationId =
@@ -29,7 +30,14 @@ findApplication applicationId =
 
 -- | Serialises changes to one application, so it can be decided or changed only once.
 withApplicationLock :: (BeamFlow m r, MonadMask m) => Id PermitApplication -> m a -> m a
-withApplicationLock applicationId = withPermitLock ("permit:applicationLock:" <> applicationId.getId)
+withApplicationLock applicationId = withPermitLock (applicationLockKey applicationId)
+
+-- | Runs only if no other change to the application is in progress; otherwise does nothing.
+whenApplicationFree :: (BeamFlow m r, MonadMask m) => Id PermitApplication -> m () -> m ()
+whenApplicationFree applicationId = Redis.whenWithLockRedis (applicationLockKey applicationId) 60
+
+applicationLockKey :: Id PermitApplication -> Text
+applicationLockKey applicationId = "permit:applicationLock:" <> applicationId.getId
 
 withPermitLock :: (BeamFlow m r, MonadMask m) => Text -> m a -> m a
 withPermitLock key action =
@@ -58,13 +66,22 @@ documentFacts :: [PermitApplicationDocument] -> [DocumentFact]
 documentFacts = map $ \document ->
   DocumentFact {documentType = document.documentType, validUntil = document.validUntil, lifetime = document.lifetime}
 
-documentInfo :: PermitApplicationDocument -> PermitDocumentInfo
-documentInfo document =
+documentInfo, applicantDocumentInfo :: PermitApplicationDocument -> PermitDocumentInfo
+documentInfo = documentInfoShowing identity
+applicantDocumentInfo = documentInfoShowing forApplicant
+
+documentInfoShowing :: (CheckSummary -> CheckSummary) -> PermitApplicationDocument -> PermitDocumentInfo
+documentInfoShowing shown document =
   PermitDocumentInfo
     { documentType = document.documentType,
       validUntil = document.validUntil,
       lifetime = document.lifetime,
-      uploadedAt = document.updatedAt
+      uploadedAt = fromMaybe document.updatedAt document.uploadedAt,
+      verificationStatus = document.verificationStatus,
+      verification =
+        document.verificationResult >>= \stored -> case A.fromJSON stored of
+          A.Success summary -> Just (shown summary)
+          A.Error _ -> Nothing
     }
 
 listItem :: PermitApplication -> PicnicDetails -> PermitApplicationListItem

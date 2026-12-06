@@ -518,12 +518,15 @@ type OfferDiscountAPI =
 data OfferDiscountReq = OfferDiscountReq
   { fareAmount :: Maybe HighPrecMoney,
     fareBreakups :: Maybe [FB.BreakupLine],
-    serviceTier :: Maybe DVST.ServiceTierType
+    serviceTier :: Maybe DVST.ServiceTierType,
+    -- | Where the ride ended, or the drop it is moving to on an edit: a fixed price holds only for a ride that ends at the drop it was booked to.
+    tripEndLocation :: Maybe Maps.LatLong
   }
   deriving (Generic, Show, ToJSON, FromJSON)
 
-newtype OfferDiscountResp = OfferDiscountResp
-  { discountAmount :: Maybe HighPrecMoney
+data OfferDiscountResp = OfferDiscountResp
+  { discountAmount :: Maybe HighPrecMoney,
+    driverMessages :: Maybe A.Value
   }
   deriving (Generic, ToJSON, FromJSON)
 
@@ -562,24 +565,44 @@ refreshOfferDiscount ::
   DFP.FareParameters ->
   DFP.FareParameters ->
   m (Maybe HighPrecMoney)
-refreshOfferDiscount booking currentDiscount mbNewServiceTier currentFareParams newFareParams
-  | isNothing currentDiscount = pure Nothing
-  | not serviceTierChanged && breakupLines currentFareParams == breakupLines newFareParams = pure currentDiscount
+refreshOfferDiscount booking currentDiscount mbNewServiceTier currentFareParams newFareParams =
+  (.discountAmount) <$> refreshOfferDiscountWithTerms Nothing booking currentDiscount mbNewServiceTier currentFareParams newFareParams
+
+refreshOfferDiscountWithTerms ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasField "appBackendBapInternal" r AppBackendBapInternal,
+    HasRequestId r
+  ) =>
+  Maybe Maps.LatLong ->
+  DRB.Booking ->
+  Maybe HighPrecMoney ->
+  Maybe DVST.ServiceTierType ->
+  DFP.FareParameters ->
+  DFP.FareParameters ->
+  m OfferDiscountResp
+refreshOfferDiscountWithTerms mbTripEndLocation booking currentDiscount mbNewServiceTier currentFareParams newFareParams
+  | isNothing currentDiscount = pure (discountOnly Nothing)
+  -- A fixed price is always re-priced: the rider side prices it on the final fare, so the two must agree even when the lines did not change.
+  | not serviceTierChanged && isNothing booking.fixedPriceIncludedCharges && breakupLines currentFareParams == breakupLines newFareParams = pure (discountOnly currentDiscount)
   | otherwise = do
     appBackendBapInternal <- asks (.appBackendBapInternal)
     let reqBody =
           OfferDiscountReq
             { fareAmount = Just (FC.fareSum (withoutPaymentCharge newFareParams) Nothing),
               fareBreakups = Just (breakupLines newFareParams),
-              serviceTier = if serviceTierChanged then mbNewServiceTier else Nothing
+              serviceTier = if serviceTierChanged then mbNewServiceTier else Nothing,
+              tripEndLocation = mbTripEndLocation
             }
     result <- withTryCatch "refreshOfferDiscount" $ getOfferDiscount appBackendBapInternal.apiKey appBackendBapInternal.url booking.id.getId reqBody
     case result of
-      Right resp -> pure resp.discountAmount
+      Right resp -> pure resp
       Left err -> do
         logError $ "Error refreshing offer discount for booking " <> booking.id.getId <> ", keeping current discount: " <> show err
-        pure currentDiscount
+        pure (discountOnly currentDiscount)
   where
+    discountOnly amount = OfferDiscountResp {discountAmount = amount, driverMessages = Nothing}
     serviceTierChanged = maybe False (/= booking.vehicleServiceTier) mbNewServiceTier
     withoutPaymentCharge fp = fp {DFP.paymentProcessingFee = Nothing, DFP.paymentProcessingFeeTax = Nothing}
     breakupLines = FC.mkFareParamsBreakups True identity FB.BreakupLine . withoutPaymentCharge

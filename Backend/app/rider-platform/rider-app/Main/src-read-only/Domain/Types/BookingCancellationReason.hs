@@ -27,6 +27,7 @@ data BookingCancellationReason = BookingCancellationReason
     reasonCode :: Kernel.Prelude.Maybe Domain.Types.CancellationReason.CancellationReasonCode,
     reasonStage :: Kernel.Prelude.Maybe Domain.Types.CancellationReason.CancellationStage,
     rideId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Ride.Ride),
+    riderAcknowledgedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     riderId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
     source :: Domain.Types.BookingCancellationReason.CancellationSource,
     updatedAt :: Kernel.Prelude.UTCTime

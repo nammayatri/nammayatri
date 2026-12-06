@@ -68,9 +68,9 @@ import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.DriverOnboarding
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import SharedLogic.Finance.TdsRate (materializeTdsRateFor)
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as DIQuery
@@ -196,7 +196,17 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
   where
     callIdfy :: Person.Person -> Maybe DPan.DriverPanCard -> DriverDocument -> DTC.TransporterConfig -> Flow APISuccess
     callIdfy person mdriverPanInformation driverDocument transporterConfig = do
-      documentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just DTO.PanCard, vehicleCategory = Just CAR}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show DTO.PanCard))
+      documentVerificationConfig <-
+        listToMaybe
+          <$> DocConfigs.findDocConfigs
+            DocConfigs.DocConfigContext
+              { merchantOperatingCityId = person.merchantOperatingCityId,
+                requestorId = person.id,
+                docsRequired = DocConfigs.Driver,
+                documentType = Just DTO.PanCard,
+                vehicleCategory = Just CAR
+              }
+          >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show DTO.PanCard))
       image1 <- getValidDocumentImage person.id req.imageId ODC.PanCard
       let extractReq =
             Verification.ExtractImageReq
@@ -327,21 +337,32 @@ onVerifyPanHandler person imageId1 imageId2 output = do
         when ((mbImg >>= (.verificationStatus)) `notElem` [Just Documents.VALID, Just Documents.INVALID]) $
           whenJust mbImgId $ ImageQuery.updateVerificationStatusAndFailureReason Documents.VALID (ImageNotValid "verificationStatus updated to VALID by dashboard.")
       when (isvalid == Just True && not docImageInvalid) $ do
-        panConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just DTO.PanCard, vehicleCategory = Just CAR}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show DTO.PanCard))
+        panConfig <-
+          listToMaybe
+            <$> DocConfigs.findDocConfigs
+              DocConfigs.DocConfigContext
+                { merchantOperatingCityId = person.merchantOperatingCityId,
+                  requestorId = person.id,
+                  docsRequired = DocConfigs.Driver,
+                  documentType = Just DTO.PanCard,
+                  vehicleCategory = Just CAR
+                }
+            >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show DTO.PanCard))
         -- Record stays PENDING until the face match passes; reuses a recorded result when the match already ran.
         finalStatus <- resolveFaceMatchVerificationStatus person panConfig imageId1 Nothing (Just details.inputPanNumber)
         DPQuery.updateVerificationStatus finalStatus person.id
       when (isvalid == Just False) $ do
         DPQuery.updateVerificationStatus Documents.INVALID person.id
         panDocCfg <-
-          getOneConfig
-            ( DocumentVerificationConfigDimensions
-                { merchantOperatingCityId = person.merchantOperatingCityId.getId,
+          listToMaybe
+            <$> DocConfigs.findDocConfigs
+              DocConfigs.DocConfigContext
+                { merchantOperatingCityId = person.merchantOperatingCityId,
+                  requestorId = person.id,
+                  docsRequired = DocConfigs.Driver,
                   documentType = Just DTO.PanCard,
                   vehicleCategory = Just CAR
                 }
-            )
-            Nothing
             >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show DTO.PanCard))
         when (fromMaybe False panDocCfg.doNotValidateDuringOnboarding) $
           -- No end time, so it wins over any timed block; dropped (and logged) only on top of

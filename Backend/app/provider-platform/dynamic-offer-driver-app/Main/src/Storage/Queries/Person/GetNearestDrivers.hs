@@ -89,6 +89,7 @@ data NearestDriversResult = NearestDriversResult
     driverGender :: Person.Gender,
     vehicleNumber :: Maybe Text,
     fleetOwnerId :: Maybe Text,
+    financeFleetOwnerId :: Maybe Text,
     -- On-ride forward batching fields (Nothing for non-on-ride drivers)
     previousRideDropLat :: Maybe Double,
     previousRideDropLon :: Maybe Double,
@@ -301,7 +302,7 @@ buildDriverResult NearestDriversReq {..} isPrepaidEnabled poolDataMap cityServic
   -- `isActive = True` and unexpired (`associatedTill > now`, see
   -- FleetDriverAssociationExtra.findAllByDriverIds), so its presence IS the
   -- active-association check.
-  guard $ dpd.subscribed || isExemptFromPostpaidDuesFlag isPrepaidEnabled dpd.fleetOwnerId dpd.rideBillingModel
+  guard $ dpd.subscribed || isExemptFromPostpaidDuesFlag isPrepaidEnabled (DPD.financeFleetOwnerIdOf dpd) dpd.rideBillingModel
   guard $ isWalletMinBalanceEligible walletMinBalanceEnforced now cityServiceTiers dpd
   guard $ isDriverModeEligibleHelper dpd.mode dpd.active
   guard $ isTripTypeEligibleHelper isRental isInterCity dpd
@@ -406,6 +407,7 @@ mkResultHelper now dpd location dist mbDefaultServiceTierForDriver cityServiceTi
         previousRideDropLon = mbPrevDropLon,
         vehicleNumber = Just dpd.registrationNo,
         fleetOwnerId = dpd.fleetOwnerId,
+        financeFleetOwnerId = DPD.financeFleetOwnerIdOf dpd,
         distanceFromDriverToDestination = mbDistToDestination
       }
 
@@ -483,7 +485,7 @@ filterByWalletBalance NearestDriversReq {..} isPrepaidEnabled results = do
             accountsNeeded
       filterM (\r -> passesLiabilityGates accountBalances (if cashCheckApplies then mkCashRequirement r else Nothing) airportRequirement applyScheduledGate r) afterPrepaid
   where
-    resolveOwnerAndThreshold r = case r.fleetOwnerId of
+    resolveOwnerAndThreshold r = case r.financeFleetOwnerId of
       Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId, fromMaybe 0 fleetPrepaidSubscriptionThreshold)
       Nothing -> (counterpartyDriver, r.driverId.getId, fromMaybe 0 prepaidSubscriptionThreshold)
 
@@ -491,7 +493,7 @@ filterByWalletBalance NearestDriversReq {..} isPrepaidEnabled results = do
     passesPrepaidGates mbFareRequirement creditsValidAt purchasesByOwner r = do
       let mbVehicleCategory = if vehicleCategoryScopedPrepaidEnabled then Just (DV.castServiceTierToVehicleCategory r.serviceTier) else Nothing
           (counterpartyType, ownerId, threshold) = resolveOwnerAndThreshold r
-          ownerType = maybe DSP.DRIVER (const DSP.FLEET_OWNER) r.fleetOwnerId
+          ownerType = maybe DSP.DRIVER (const DSP.FLEET_OWNER) r.financeFleetOwnerId
       balanceOk <- case mbFareRequirement of
         Nothing -> pure True
         Just fare -> do

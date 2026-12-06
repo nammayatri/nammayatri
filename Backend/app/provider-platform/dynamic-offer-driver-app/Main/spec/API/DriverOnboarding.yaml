@@ -2,8 +2,10 @@ imports:
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   DocumentVerificationConfig: Domain.Types.DocumentVerificationConfig
   DocumentType: Domain.Types.DocumentVerificationConfig
+  RequestedBy: Domain.Types.FleetDriverAssociation
   DocumentCategory: Domain.Types.DocumentVerificationConfig
   DocumentApplicableType: Domain.Types.DocumentVerificationConfig
+  OnboardingType: Domain.Types.FleetOwnership
   DocumentFlowGrouping: Domain.Types.DocumentVerificationConfig
   DocumentOnboardingStage: Domain.Types.DocumentOnboardingStage
   FieldType: Domain.Types.DocumentVerificationConfig
@@ -114,6 +116,13 @@ types:
     requestKey: "Maybe !Text"
     fields: Maybe [FieldInfo]
     images: Maybe [ImageInfo]
+  OnboardingFlowAPIEntity:
+    vehicleCategory: VehicleCategory
+    onboardingType: OnboardingType
+    title: TranslatedText
+    content: TranslatedText
+    iconUrl: "Maybe !Text"
+    order: Int
   DocumentVerificationConfigAPIEntity:
     documentType: DocumentType
     documentCategory: Maybe DocumentCategory
@@ -134,6 +143,7 @@ types:
     rcNumberPrefixList: "[!Text]"
     filterForOldApks: Maybe Bool
     applicableTo: DocumentApplicableType
+    onboardingType: OnboardingType
     # For RC: regex should be supplied via FieldInfo.regexValidation.
     documentFields: Maybe [FieldInfo]
     verificationProvidersPriorityList: Maybe [VerificationService]
@@ -280,6 +290,8 @@ types:
     isActive: Bool
     isAssociated: Bool
     associatedTill: Maybe UTCTime
+    requestedBy: Maybe RequestedBy
+    consentGiven: Maybe Bool # Nothing = still pending; older rows read isActive
   HVSdkCallLogReq:
     txnId: Text
     hvFlowId: Maybe Text
@@ -366,6 +378,11 @@ apis:
       auth: TokenAuth PROVIDER_TYPE
       response:
         type: DocumentVerificationConfigList
+  - GET:
+      endpoint: /onboarding/flows
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: "[OnboardingFlowAPIEntity]"
   - GET:
       endpoint: /driver/rateCard
       query:
@@ -473,6 +490,7 @@ apis:
       query:
         paymentMode: PaymentMode
         initiatedBy: InitiatedBy
+        returnUrlHost: Text
       auth: TokenAuth PROVIDER_TYPE
       response:
         type: BankAccountLinkResp

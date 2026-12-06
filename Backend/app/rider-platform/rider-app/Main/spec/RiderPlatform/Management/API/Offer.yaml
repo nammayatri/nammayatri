@@ -6,6 +6,7 @@ imports:
   OfferType: Lib.Payment.Domain.Types.Offer
   DiscountType: Lib.Payment.Domain.Types.Offer
   OfferFrequency: Lib.Payment.Domain.Types.Offer
+  DriverRedemptionMethod: Lib.Payment.Domain.Types.Offer
   UTCTime: Kernel.Prelude
 
 module: Offer
@@ -78,6 +79,9 @@ types:
     - frequencyType: Maybe OfferFrequency
     - maxApplyCount: Maybe Int
     - showMilestoneCard: Maybe Bool
+    - fixedPriceIncludedCharges: Maybe [Text]
+    - driverRedemptionMethod: Maybe DriverRedemptionMethod
+    - driverMessages: Maybe Value
     - derive: "'HideSecrets"
 
   UpdateOfferReq:
@@ -97,19 +101,22 @@ types:
     - frequencyType: Maybe OfferFrequency
     - maxApplyCount: Maybe Int
     - showMilestoneCard: Maybe Bool
+    - fixedPriceIncludedCharges: Maybe [Text]
+    - driverRedemptionMethod: Maybe DriverRedemptionMethod
+    - driverMessages: Maybe Value
     - derive: "'HideSecrets"
 
   OfferResp:
     - id: Id Offer
-    - offerCode: Text
+    - offerCode: "!Text"
     - offerType: OfferType
     - discountType: DiscountType
     - discountValue: HighPrecMoney
     - maxDiscount: Maybe HighPrecMoney
-    - title: Maybe Text
-    - description: Maybe Text
-    - sponsoredBy: Maybe Text
-    - tnc: Maybe Text
+    - title: "Maybe !Text"
+    - description: "Maybe !Text"
+    - sponsoredBy: "Maybe !Text"
+    - tnc: "Maybe !Text"
     - offerEligibilityJsonLogic: Maybe Value
     - validFrom: Maybe UTCTime
     - validTill: Maybe UTCTime
@@ -121,6 +128,9 @@ types:
     - frequencyType: Maybe OfferFrequency
     - maxApplyCount: Maybe Int
     - showMilestoneCard: Maybe Bool
+    - fixedPriceIncludedCharges: "Maybe [!Text]"
+    - driverRedemptionMethod: Maybe DriverRedemptionMethod
+    - driverMessages: Maybe Value
     - createdAt: UTCTime
     - updatedAt: UTCTime
 
@@ -131,7 +141,7 @@ types:
 
   ValidateOfferEligibilityResp:
     - eligible: Bool
-    - errors: "[Text]"
+    - errors: "[!Text]"
 
   OfferEligibilitySchemaResp:
     - defaultValue: Value
