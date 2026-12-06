@@ -45,11 +45,11 @@ markRoleAsDisabled roleId = do
     ]
     [Se.Is BeamR.id $ Se.Eq $ getId roleId]
 
-updateRoleTwoFaExempt :: BeamFlow m r => Id Role -> Bool -> m ()
-updateRoleTwoFaExempt roleId exempt = do
+updateRoleTwoFaMode :: BeamFlow m r => Id Role -> Role.TwoFaMode -> m ()
+updateRoleTwoFaMode roleId twoFaMode = do
   now <- getCurrentTime
   updateWithKV
-    [ Se.Set BeamR.twoFaExempt exempt,
+    [ Se.Set BeamR.twoFaMode (Just twoFaMode),
       Se.Set BeamR.updatedAt now
     ]
     [Se.Is BeamR.id $ Se.Eq $ getId roleId]
@@ -143,6 +143,7 @@ instance FromTType' BeamR.Role Role.Role where
         Role.Role
           { id = Id id,
             accessibleRoles = Id <$> accessibleRoles,
+            twoFaMode = fromMaybe Role.AUTHENTICATOR_APP twoFaMode,
             ..
           }
 
@@ -151,5 +152,6 @@ instance ToTType' BeamR.Role Role.Role where
     BeamR.RoleT
       { id = getId id,
         accessibleRoles = getId <$> accessibleRoles,
+        twoFaMode = Just twoFaMode,
         ..
       }

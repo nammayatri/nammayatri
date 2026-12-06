@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | Fetches the Juspay portal transaction-export CSV directly via
 -- @<portalBaseUrl>/api/q/download@.
 --

@@ -14,7 +14,6 @@ import Kernel.Prelude
 import Kernel.Storage.Hedis
 import qualified Kernel.Storage.Hedis.Queries as Hedis
 import Kernel.Types.Common
-import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Types.Version (DeviceType (..))
 import Kernel.Utils.Common
@@ -24,6 +23,7 @@ import qualified Storage.Beam.SearchRequestForDriver as BeamSRFD
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Storage.Queries.OrphanInstances.SearchRequestForDriver ()
 import qualified Storage.Queries.Person as QP
+import Tools.Error
 import qualified Tools.Fields as Fields
 
 -- Extra code goes here --

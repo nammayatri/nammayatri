@@ -1,21 +1,15 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.ReviewRequestExtra where
 
-import Control.Applicative ((<|>))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.ReviewRequest as DRR
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import Kernel.Types.Id (Id, getId)
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Sequelize as Se
 import qualified Storage.Beam.ReviewRequest as Beam
-import Storage.Queries.OrphanInstances.ReviewRequest
+import Storage.Queries.OrphanInstances.ReviewRequest ()
 
 findAllByFilters ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>

@@ -1,6 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE ScopedTypeVariables #-}
-
 module Lib.Yudhishthira.SchemaUtils (toInlinedSchemaValue) where
 
 import Data.Aeson

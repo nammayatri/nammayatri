@@ -108,6 +108,8 @@ settleCancellationFeeViaStripe booking ride personD cancellationBase cancellatio
             paymentCharge = cancellationPaymentCharge,
             paymentChargeVat = cancellationPaymentChargeTax,
             offerDiscountAmount = 0,
+            offerChargesDiscount = pure (0, 0),
+            fixedPriceIncludedCharges = Nothing,
             cashbackPayoutAmount = 0,
             cancellationCharge = cancellationBase,
             cancellationTax = cancellationTax,
@@ -146,8 +148,9 @@ settleCancellationFeeViaStripe booking ride personD cancellationBase cancellatio
               when becamePaid $
                 SInvoiceEmailSchedule.scheduleInvoiceEmail booking.merchantId booking.merchantOperatingCityId ride.id DET.RIDE_CANCELLATION_INVOICE Nothing
               QRide.markPaymentStatus DRide.Completed ride.id
+              QRide.updateCancellationFeeStatus (Just DRide.CLEARED) ride.id
               syncCancellationLedger CallBPPInternal.SettleCancellationLedger
-              logDebug "[CancellationSettlement] Captured cancellation fee, invoice marked Paid, payment status Completed"
+              logDebug "[CancellationSettlement] Captured cancellation fee, invoice marked Paid, payment status Completed, fee status CLEARED"
             _ -> do
               logError $ "[CancellationSettlement] Charge failed for PI: " <> cancellationPaymentIntentResp.paymentIntentId
               markDueOnFailure

@@ -23,7 +23,8 @@ in      base
         , metricsPort = Natural/toInteger (env:METRICS_PORT ? 9997)
         , loggerConfig =
                 base.loggerConfig
-            //  { logFilePath = "/tmp/kafka-consumers-ij-behavior-tick.log"
+            //  { logFilePath =
+                    "${common.logDir}/kafka-consumers-ij-behavior-tick.log"
                 , logRawSql = True
                 }
         }

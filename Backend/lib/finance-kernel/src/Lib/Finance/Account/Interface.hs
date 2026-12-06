@@ -4,7 +4,6 @@
   Input types for account operations.
   The actual operations are in Lib.Finance.Account.Service
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module Lib.Finance.Account.Interface
   ( AccountInput (..),
@@ -24,7 +23,6 @@ data AccountInput = AccountInput
     -- (e.g. vehicle category for per-category wallet isolation).
     subLedger :: Maybe Text,
     currency :: Currency,
-    merchantId :: Text,
-    merchantOperatingCityId :: Text
+    merchantId :: Text
   }
   deriving (Eq, Show, Generic)

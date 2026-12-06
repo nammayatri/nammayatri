@@ -51,6 +51,3 @@ SvpJourney:
       kvFunction: updateWithKV
       params: [status, exitStationCode, exitTime, fareCharged, currency, updatedAt]
       where: id
-
-  extraOperations:
-    - EXTRA_QUERY_FILE

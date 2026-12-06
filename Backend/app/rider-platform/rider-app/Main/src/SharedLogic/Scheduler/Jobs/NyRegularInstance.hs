@@ -1,5 +1,3 @@
-{-# LANGUAGE FlexibleContexts #-}
-
 module SharedLogic.Scheduler.Jobs.NyRegularInstance where
 
 import qualified Data.HashMap.Strict as HM

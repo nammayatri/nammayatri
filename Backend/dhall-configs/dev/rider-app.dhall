@@ -333,23 +333,17 @@ let RiderJobType =
       | BookingDepositExpiry
       | SilentReallocationExpiry
       | SendLegalPolicyNotification
-      | SharedCabAllocationTick
-      | SharedCabSessionExpiry
-      | SharedCabDegradedSweep
       | SharedCabDemandNudge
       | SendRideInvoiceEmail
-      | IssueSharedCabPassTickets
       | FinaliseShuttleSessions
+      | FRFSTripCancel
       >
 
 let jobRetryOnExceptionMapx =
       [] : List { mapKey : RiderJobType, mapValue : Bool }
 
 let jobInfoMapx =
-      [ { mapKey = RiderJobType.SharedCabAllocationTick, mapValue = False }
-      , { mapKey = RiderJobType.SharedCabSessionExpiry, mapValue = False }
-      , { mapKey = RiderJobType.SharedCabDegradedSweep, mapValue = False }
-      , { mapKey = RiderJobType.SharedCabDemandNudge, mapValue = False }
+      [ { mapKey = RiderJobType.SharedCabDemandNudge, mapValue = False }
       , { mapKey = RiderJobType.CheckPNAndSendSMS, mapValue = True }
       , { mapKey = RiderJobType.ScheduledRidePopupToRider, mapValue = False }
       , { mapKey = RiderJobType.ScheduledRideNotificationsToRider
@@ -510,13 +504,13 @@ in  { esqDBCfg
     , loginRateLimitOptions = dashboardLoginRateLimitOptions
     , merchantUserAccountNumber = +100
     , enforceStrongPasswordPolicy = False
-    , is2faMandatory = False
-    , twoFaEnforcementDeadlineText = Some "2026-08-15T00:00:00Z"
+    , is2faMandatory = True
     , twoFaOtpTTLInSecs = Some +900
     , twoFaMaxOtpVerifyAttempts = Some +5
     , totpStepSize = Some +30
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
+    , controlCentreUrl = Some "http://localhost:5173"
     , hedisCfg = hcfg
     , hedisClusterCfgs =
       [ { hedisCloud = common.CloudType.AWS, hedisCloudCfg = hccfg }
@@ -629,6 +623,8 @@ in  { esqDBCfg
     , locationTrackingServiceKey = sec.locationTrackingServiceKey
     , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
+    , exotelCallbackKeys = [] : List Text
+    , enforceSecurityChecks = True
     , zendeskWebhookToken = sec.zendeskWebhookToken
     , nearByDriverAPIRateLimitOptions
     , seatBookingConfirmAPIRateLimitOptions

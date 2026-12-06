@@ -357,19 +357,21 @@ findAllActiveInMerchantOpCityAndServiceName merchantOpCityId serviceName =
         ]
     ]
 
--- | Find ACTIVE subscription purchases for a merchant operating city whose purchaseTimestamp falls in the date range
-findActiveByDateRange ::
+-- | Paid (ACTIVE / EXHAUSTED / EXPIRED) subscription purchases for a merchant operating
+--   city whose purchaseTimestamp falls in the date range, whatever happened to them
+--   since: one used up or expired before the recon runs still needs its credit checked.
+findPaidByDateRange ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Id DMOC.MerchantOperatingCity ->
   UTCTime ->
   UTCTime ->
   m [SubscriptionPurchase]
-findActiveByDateRange merchantOpCityId startTime endTime =
+findPaidByDateRange merchantOpCityId startTime endTime =
   sortBy (comparing (.purchaseTimestamp))
     <$> findAllWithKV
       [ Se.And
           [ Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOpCityId.getId,
-            Se.Is Beam.status $ Se.Eq ACTIVE,
+            Se.Is Beam.status $ Se.In [ACTIVE, EXHAUSTED, EXPIRED],
             Se.Is Beam.purchaseTimestamp $ Se.GreaterThanOrEq startTime,
             Se.Is Beam.purchaseTimestamp $ Se.LessThanOrEq endTime
           ]

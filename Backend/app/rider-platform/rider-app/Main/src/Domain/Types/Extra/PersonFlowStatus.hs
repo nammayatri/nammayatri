@@ -1,9 +1,9 @@
 {-# LANGUAGE ApplicativeDo #-}
-{-# OPTIONS_GHC -Wwarn=incomplete-record-updates #-}
 
 module Domain.Types.Extra.PersonFlowStatus where
 
 import Data.Aeson
+import qualified Data.Aeson as Aeson
 import Data.OpenApi
 import qualified Domain.Types.Booking as DB
 import qualified Domain.Types.Booking.API as SRB
@@ -46,6 +46,9 @@ data FlowStatus
       { journeys :: [DJ.Journey]
       }
   | FEEDBACK_PENDING SRB.BookingAPIEntity
+  | -- Computed on read, never stored: a driver cancel with the customer at fault that
+    -- the rider has not acknowledged yet. Only sent to apps that ask for it.
+    CANCELLATION_INFO SRB.BookingAPIEntity
   deriving (Show, Generic)
 
 $(mkBeamInstancesForJSON ''FlowStatus)
@@ -53,10 +56,10 @@ $(mkBeamInstancesForJSON ''FlowStatus)
 flowStatusCustomJSONOptions :: Options
 flowStatusCustomJSONOptions =
   defaultOptions
-    { sumEncoding =
+    { Aeson.sumEncoding =
         TaggedObject
-          { tagFieldName = "status",
-            contentsFieldName = "info"
+          { Aeson.tagFieldName = "status",
+            Aeson.contentsFieldName = "info"
           }
     }
 

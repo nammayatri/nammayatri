@@ -76,7 +76,7 @@ findCashbackPayoutAmount personId = do
       logError $ "Skipping cashback payout — missing payout VPA for person: " <> person.id.getId
       pure Nothing
     Just payoutVpa -> do
-      (_walletBalance, unsettledWithNet) <- RidePaymentFinance.getPayoutEligibilityData DA.RIDER personId
+      (_walletBalance, unsettledWithNet) <- RidePaymentFinance.getPayoutEligibilityData DA.RIDER person.merchantOperatingCityId personId
       let cashbackEntries =
             filter
               (\(e, _) -> e.referenceType == RidePaymentFinance.ridePaymentRefCashbackPayout)

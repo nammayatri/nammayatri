@@ -3,6 +3,7 @@ module Lib.IncentiveJourney.Domain.Action.Dashboard.Rider
     postIncentiveJourneyCreate,
     getIncentiveJourneyMilestoneList,
     postIncentiveJourneyMilestoneCreate,
+    putIncentiveJourneyMilestoneUpdate,
     getIncentiveJourneyStatsHistory,
     getIncentiveJourneyPersonAssignments,
     postIncentiveJourneyStatsWaiveOff,
@@ -160,6 +161,25 @@ postIncentiveJourneyMilestoneCreate handle merchantShortId opCity req = do
   QMilestone.create milestone
   handle.clearMilestoneCacheByJourneyId journeyId
   pure Common.CreateIncentiveJourneyMilestoneRes {milestoneId = ID.cast milestoneId}
+
+-- | Contract: omitted / null 'rewardMetadata' keeps the stored value. Send a full
+-- JSON object to replace (same as provider).
+putIncentiveJourneyMilestoneUpdate ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Common.UpdateIncentiveJourneyMilestoneReq ->
+  m APISuccess
+putIncentiveJourneyMilestoneUpdate handle merchantShortId opCity req = do
+  Core.updateMilestoneRewardMetadata
+    handle
+    merchantShortId
+    opCity
+    (ID.cast @Dashboard.Common.IncentiveJourneyMilestone @DIJM.IncentiveJourneyMilestone req.milestoneId)
+    req.rewardMetadata
+    validateMilestoneReward
+  pure Success
 
 getIncentiveJourneyStatsHistory ::
   BeamFlow m r =>
@@ -633,6 +653,7 @@ toStatsHistoryItem cjmStartById stats =
           status = toApiStatus stats.status,
           rewardType = toApiRewardType stats.rewardType,
           rewardValue = stats.rewardValue,
+          rewardedAmount = stats.rewardedAmount,
           createdAt = stats.createdAt,
           updatedAt = stats.updatedAt
         }

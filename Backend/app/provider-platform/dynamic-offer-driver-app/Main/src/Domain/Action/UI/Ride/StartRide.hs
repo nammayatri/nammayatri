@@ -77,6 +77,8 @@ import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.ActiveDriversList as ADL
 import qualified SharedLogic.AirportEntryFee as AirportEntryFee
 import SharedLogic.Allocator (AllocatorJobType (..), SpecialZonePayoutJobData (..))
+import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
+import SharedLogic.BehaviourManagement.RideFacts (ZeroMoment (..), mkRideFacts)
 import SharedLogic.CallBAP (sendRideStartedUpdateToBAP)
 import qualified SharedLogic.DriverSupplyCounter as DSC
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
@@ -324,6 +326,13 @@ startRideHandler ServiceHandle {..} rideId req = do
             void $ QDI.updateOnRideAndLatestScheduledBookingAndPickup True (fst <$> mbNextHold) (snd <$> mbNextHold) (cast driverId)
 
       fork "finalize distance to pickup" $ finalizePickupDistance ride.id driverId
+
+      -- Ride-feedback '0' (an eligible ride) for the behaviours that count at start. Built from the
+      -- updated ride (it has the start time) and the booking already loaded; nothing is forked until
+      -- a behaviour has an events window and this moment.
+      let rideFacts = mkRideFacts updatedRide booking.vehicleServiceTier
+      unless (null (RecordOffence.zeroDomains AtStart rideFacts)) $
+        fork "RF zero at start" $ RecordOffence.recordZeros AtStart rideFacts
 
       fork "notify customer for ride start" $ notifyBAPRideStarted booking updatedRide (Just point)
       fork "startRide - Notify driver" $ Notify.notifyOnRideStarted ride booking

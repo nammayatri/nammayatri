@@ -1,5 +1,4 @@
 {-# LANGUAGE ApplicativeDo #-}
-{-# LANGUAGE StandaloneDeriving #-}
 
 module IssueManagement.Storage.Beam.Issue.IGMIssue where
 

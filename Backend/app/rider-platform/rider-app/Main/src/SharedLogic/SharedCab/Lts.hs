@@ -1,13 +1,9 @@
-{-# LANGUAGE TypeApplications #-}
-
 -- | Reads of gps-processor's route hash (`route:{routeCode}`, one field per plate) in the LTS Redis: the only place that knows its layout.
 module SharedLogic.SharedCab.Lts
   ( CabTrack (..),
-    RouteRead (..),
-    stopPointOf,
     readRoutePositions,
     readRoutePosition,
-    etaAt,
+    isFreshPosition,
     stopEta,
     nextStopCode,
     aheadStopCodes,
@@ -19,7 +15,6 @@ import Data.List (sortOn)
 import qualified Data.Text as T
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
-import qualified Domain.Types.RouteStopMapping as DRSM
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -46,15 +41,6 @@ data CabTrack = CabTrack
     onStop :: Maybe Bool
   }
   deriving (Show)
-
--- | A route's cabs and its stops in order: gps-processor reports no stop positions, the route's feed has them.
-data RouteRead = RouteRead
-  { positions :: [CabTrack],
-    stops :: [DRSM.RouteStopMapping]
-  }
-
-stopPointOf :: RouteRead -> Text -> Maybe LatLong
-stopPointOf route stopCode = (.stopPoint) <$> find ((== stopCode) . (.stopCode)) route.stops
 
 -- | gps-processor's field, as it writes it.
 data GpsEntry = GpsEntry
@@ -112,11 +98,9 @@ readRoutePosition integratedBppConfigId routeCode plate = do
     Just raw | A.Success entry <- A.fromJSON raw -> Just (fromGps plate entry)
     _ -> Nothing
 
--- | When the cab reaches a stop still ahead of it; `arrival_time` is UTC (CQMMB's `arrivalTime` is shifted to IST for display).
-etaAt :: Text -> CabTrack -> Maybe UTCTime
-etaAt stopCode cab = arrivalUtc <$> find ((== stopCode) . (.stopCode)) cab.etas
+isFreshPosition :: UTCTime -> Int -> CabTrack -> Bool
+isFreshPosition now maxAgeSec cab = let age = diffUTCTime now cab.pingAt in 0 <= age && age <= fromIntegral maxAgeSec
 
--- | A stop's entry with its arrival in UTC and the seconds left from `now`.
 stopEta :: UTCTime -> CQMMB.BusStopETA -> CQMMB.BusStopETA
 stopEta now e = e {CQMMB.arrivalTime = arrivalUtc e, CQMMB.etaSeconds = Just (max 0 (floor (diffUTCTime (arrivalUtc e) now)))}
 

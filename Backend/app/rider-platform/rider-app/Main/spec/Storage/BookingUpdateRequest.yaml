@@ -11,6 +11,12 @@ BookingUpdateRequest:
     BookingUpdateRequestStatus:
       enum: "SOFT,CONFIRM"
       derive: "HttpInstance"
+    BookingUpdateRequestBppStatus:
+      enum: "DRIVER_ACCEPTED,DRIVER_REJECTED,DRIVER_UNANSWERED,NOT_POSSIBLE"
+      derive: "HttpInstance"
+    BookingUpdateRequestChangeType:
+      enum: "DESTINATION,STOPS"
+      derive: "HttpInstance"
     ErrorObj:
       errorCode: Text
       errorMessage: Text
@@ -30,6 +36,9 @@ BookingUpdateRequest:
     oldEstimatedFare : HighPrecMoney
     oldEstimatedDistance : Maybe HighPrecMeters
     errorObj : Maybe ErrorObj
+    bppStatus : Maybe BookingUpdateRequestBppStatus
+    validTill : Maybe UTCTime
+    changeType : Maybe BookingUpdateRequestChangeType
     distanceUnit : DistanceUnit
     createdAt: UTCTime
     updatedAt: UTCTime
@@ -78,4 +87,12 @@ BookingUpdateRequest:
     updateErrorObjById:
       kvFunction: updateOneWithKV
       params: [errorObj, updatedAt]
+      where: id
+    updateBppStatusById:
+      kvFunction: updateOneWithKV
+      params: [bppStatus, updatedAt]
+      where: id
+    updateValidTillById:
+      kvFunction: updateOneWithKV
+      params: [validTill, updatedAt]
       where: id

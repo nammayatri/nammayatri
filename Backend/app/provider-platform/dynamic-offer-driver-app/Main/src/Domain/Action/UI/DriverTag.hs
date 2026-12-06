@@ -7,6 +7,7 @@ module Domain.Action.UI.DriverTag (postDriverTagUpdate) where
 
 import qualified API.Types.UI.DriverTag as APIT
 import qualified Data.Text as T
+import qualified Domain.Action.UI.SharedCab as SharedCab
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -28,24 +29,46 @@ postDriverTagUpdate ::
     APIT.DriverTagUpdateReq ->
     Environment.Flow APIT.DriverTagRes
   )
-postDriverTagUpdate (mbPersonId, _, _) req = do
+postDriverTagUpdate (mbPersonId, _, merchantOpCityId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   tagName <- validateTagPart "tagName" req.tagName
   mbTagValue <- traverse (validateTagPart "tagValue") req.tagValue
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  let updatedTags = case req.action of
-        APIT.ADD_TAG ->
-          Yudhishthira.replaceTagNameValue person.driverTag $
-            maybe
-              (LYT.TagNameValueExpiry tagName)
-              (\tagValue -> Yudhishthira.mkTagNameValueExpiryAt (LYT.TagName tagName) (LYT.TextValue tagValue) Nothing)
-              mbTagValue
-        APIT.REMOVE_TAG ->
-          case mbTagValue of
-            Nothing -> Yudhishthira.removeTagName person.driverTag (LYT.TagNameValue tagName)
-            Just tagValue -> Yudhishthira.removeTagNameValue person.driverTag (LYT.TagNameValue $ tagName <> "#" <> tagValue)
+  updatedTags <- case req.action of
+    APIT.ADD_TAG -> Yudhishthira.replaceTagNameValue person.driverTag <$> addedTag personId merchantOpCityId tagName mbTagValue
+    APIT.REMOVE_TAG ->
+      pure $ case mbTagValue of
+        Nothing -> Yudhishthira.removeTagName person.driverTag (LYT.TagNameValue tagName)
+        Just tagValue -> Yudhishthira.removeTagNameValue person.driverTag (LYT.TagNameValue $ tagName <> "#" <> storedTagValue tagName tagValue)
   QPerson.updateDriverTag (Just updatedTags) personId
   pure APIT.DriverTagRes {driverTags = updatedTags}
+
+storedTagValue :: Text -> Text -> Text
+storedTagValue tagName tagValue
+  | tagName == SharedCab.sharedCabRoutePreferenceTag || tagName == SharedCab.sharedCabStandPreferenceTag = T.intercalate "&" (SharedCab.preferenceCodes tagValue)
+  | otherwise = tagValue
+
+addedTag ::
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Text ->
+  Maybe Text ->
+  Environment.Flow LYT.TagNameValueExpiry
+addedTag personId merchantOpCityId tagName mbTagValue
+  | tagName == SharedCab.sharedCabRoutePreferenceTag = do
+    tagValue <- mbTagValue & fromMaybeM (InvalidRequest (tagName <> " needs a tagValue"))
+    routeCodes <- SharedCab.validateRoutePreference personId merchantOpCityId tagValue
+    pure $ Yudhishthira.mkTagNameValueExpiryAt (LYT.TagName tagName) (LYT.ArrayValue routeCodes) Nothing
+  | tagName == SharedCab.sharedCabStandPreferenceTag = do
+    tagValue <- mbTagValue & fromMaybeM (InvalidRequest (tagName <> " needs a tagValue"))
+    standCodes <- SharedCab.validateStandPreference personId merchantOpCityId tagValue
+    pure $ Yudhishthira.mkTagNameValueExpiryAt (LYT.TagName tagName) (LYT.ArrayValue standCodes) Nothing
+  | otherwise =
+    pure $
+      maybe
+        (LYT.TagNameValueExpiry tagName)
+        (\tagValue -> Yudhishthira.mkTagNameValueExpiryAt (LYT.TagName tagName) (LYT.TextValue tagValue) Nothing)
+        mbTagValue
 
 -- | Tag parts are stored joined by "#" (and multi-values by "&"), so neither may appear inside.
 validateTagPart :: (MonadThrow m, Log m) => Text -> Text -> m Text

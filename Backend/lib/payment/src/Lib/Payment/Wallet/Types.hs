@@ -1,6 +1,3 @@
-{-# LANGUAGE DeriveAnyClass #-}
-{-# LANGUAGE DerivingStrategies #-}
-
 module Lib.Payment.Wallet.Types
   ( LoyaltyProgramSummary (..),
     toLoyaltyProgramSummary,

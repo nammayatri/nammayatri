@@ -1,5 +1,3 @@
-{-# LANGUAGE StandaloneDeriving #-}
-
 module Lib.Scheduler.JobStorageType.DB.Table where
 
 import qualified Database.Beam as B

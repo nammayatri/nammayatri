@@ -61,8 +61,8 @@ type DashboardLoginFlow' m r =
     HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int],
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
     HasFlowEnv m r '["totpStepSize" ::: Maybe Int],
-    HasFlowEnv m r '["twoFaEnforcementDeadline" ::: Maybe UTCTime],
     HasFlowEnv m r '["twoFaIssuerName" ::: Text],
+    HasFlowEnv m r '["controlCentreUrl" ::: Maybe Text],
     HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
     HasFlowEnv m r '["updateRestrictedBppRoles" ::: [Text]]

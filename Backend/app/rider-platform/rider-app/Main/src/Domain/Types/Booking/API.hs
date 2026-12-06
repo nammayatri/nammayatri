@@ -120,7 +120,9 @@ import qualified Tools.SharedRedisKeys as SharedRedisKeys
 
 data BookingAPIEntity = BookingAPIEntity
   { id :: Id Booking,
+    -- A rescheduled booking is sent as REALLOCATED (with isRescheduled), which every app version can read.
     status :: BookingStatus,
+    isRescheduled :: Bool,
     agencyName :: Text,
     agencyNumber :: Maybe Text,
     riderMobileNumber :: Maybe Text,
@@ -318,9 +320,17 @@ data BookingStatusAPIEntity = BookingStatusAPIEntity
     -- Set after a better-driver swap: the new Booking to switch polling to.
     supersededByBookingId :: Maybe (Id Booking),
     betterDriverAbortRadiusMeters :: Maybe Int,
-    stopsVersion :: Maybe Int
+    stopsVersion :: Maybe Int,
+    isRescheduled :: Bool
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | The booking status apps are shown. RESCHEDULED is internal: older apps cannot decode it, so it
+-- is sent as REALLOCATED (also a replaced booking) together with isRescheduled.
+apiBookingStatus :: BookingStatus -> BookingStatus
+apiBookingStatus = \case
+  RESCHEDULED -> REALLOCATED
+  status -> status
 
 data FavouriteBookingAPIEntity = FavouriteBookingAPIEntity
   { id :: Id DRide.Ride,
@@ -466,7 +476,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
   return $
     BookingAPIEntity
       { id = booking.id,
-        status = booking.status,
+        status = apiBookingStatus booking.status,
+        isRescheduled = booking.status == RESCHEDULED,
         agencyName = bppDetails.name,
         agencyNumber = Just providerNum,
         riderMobileNumber = riderMobile,
@@ -719,7 +730,7 @@ makeCancellationReasonAPIEntity BookingCancellationReason {..} = BookingCancella
 
 mkRentalStopsAPIEntity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Booking -> Maybe DRide.Ride -> Bool -> m (Maybe ([RentalStopAPIEntity], Int))
 mkRentalStopsAPIEntity booking mbActiveRide isValueAddNP = case (booking.bookingDetails, mbActiveRide) of
-  (RentalDetails _, Just ride) | isValueAddNP && ride.status == DRide.INPROGRESS -> do
+  (RentalDetails _, Just ride) | isValueAddNP && ride.status `elem` [DRide.INPROGRESS, DRide.COMPLETED] -> do
     mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
     if maybe False (fromMaybe False . (.enableRentalStopUpdates)) mbRiderConfig
       then do
@@ -754,9 +765,11 @@ getCurrentRentalStops booking ride = do
       searchStopsCount <- length <$> QLM.getLatestStopsByEntityId booking.transactionId
       let reachedStops = filter (isJust . (.reachedAt)) rideStops
           bookedPendingStops = if booking.hasStops == Just True then filter (isNothing . (.reachedAt)) (take searchStopsCount rideStops) else []
-          mbSingleStopLocation = case booking.bookingDetails of
-            RentalDetails details -> details.stopLocation
-            _ -> Nothing
+          mbSingleStopLocation
+            | ride.status == DRide.COMPLETED = (.location) <$> listToMaybe (reverse rideStops)
+            | otherwise = case booking.bookingDetails of
+              RentalDetails details -> details.stopLocation
+              _ -> Nothing
           isListed location = location.id `elem` map (.location.id) (reachedStops <> bookedPendingStops)
           mbSinglePendingStop = do
             singleStopLocation <- mbSingleStopLocation
@@ -874,7 +887,7 @@ buildBookingStatusAPIEntity booking = do
       pure mbPending
     _ -> pure Nothing
   mbStopsVersion <- bookingStopsVersion booking
-  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated booking.status rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters mbStopsVersion
+  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated (apiBookingStatus booking.status) rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters mbStopsVersion (booking.status == RESCHEDULED)
 
 favouritebuildBookingAPIEntity :: DRide.Ride -> FavouriteBookingAPIEntity
 favouritebuildBookingAPIEntity ride = makeFavouriteBookingAPIEntity ride
@@ -907,8 +920,14 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
       mbBookingOfferEntity <- QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
       mbOfferEntity <-
         if status `notElem` [DRide.COMPLETED, DRide.CANCELLED]
-          then pure mbBookingOfferEntity
-          else QOfferEntity.findByEntityIdAndEntityType id.getId DOfferEntity.RIDE |<|>| pure mbBookingOfferEntity
+          then case mbBookingOfferEntity >>= (.fixedPriceIncludedCharges) of
+            -- A fixed price is not shown once the destination has moved out of the drop it was booked to.
+            Just includedCharges -> do
+              dropInBookedZone <- SOffer.bookingDropInBookedZone booking includedCharges
+              pure $ if dropInBookedZone then mbBookingOfferEntity else Nothing
+            Nothing -> pure mbBookingOfferEntity
+          else -- A fixed price holds only for a completed ride that kept it, so the booked one is not shown otherwise.
+            QOfferEntity.findByEntityIdAndEntityType id.getId DOfferEntity.RIDE |<|>| pure (mfilter (isNothing . (.fixedPriceIncludedCharges)) mbBookingOfferEntity)
       let currency = booking.estimatedFare.currency
           mkPriceEntity = mkRoundedPriceAPIEntity . mkPrice (Just currency)
       case mbOfferEntity of

@@ -1,14 +1,9 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.StclMembership (postSubmitApplication, submitMembershipApplication, postBuyAdditionalShares, putUpdateApplication, getMembership, stclMemberShipOrderStatusHandler, defaultMaxSharesPerDriver, defaultPricePerShare, defaultSubscriptionAmount) where
 
 import qualified API.Types.UI.StclMembership as APITypes
-import Data.List (partition, sortOn)
-import Data.Ord (Down (..))
+import Data.List (partition)
 import qualified Data.Text as T
-import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Merchant as Merchant
-import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantOperatingCity as MerchantOperatingCity
 import qualified Domain.Types.MerchantServiceConfig as DMSC
 import qualified Domain.Types.Person as DP
@@ -19,21 +14,16 @@ import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions as B (runInReplica)
 import Kernel.External.Encryption
 import qualified Kernel.External.Payment.Interface as PaymentInterface
-import qualified Kernel.External.Payment.Interface.Types as Payment
 import qualified Kernel.External.Payment.Interface.Types as PaymentTypes
 import qualified Kernel.External.Payment.Types as PaymentService
 import qualified Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.APISuccess
-import Kernel.Types.Common (Money (..), toHighPrecMoney)
 import Kernel.Types.Error
 import Kernel.Types.Id
-import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Payment.Domain.Action as LibPayment
-import qualified Lib.Payment.Domain.Types.Common as DPayment
-import qualified Lib.Payment.Domain.Types.Common as LibPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
 import qualified SharedLogic.Payment
@@ -42,8 +32,6 @@ import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDi
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.StclMembership as QStclMembership
-import qualified Tools.ActorInfo as ActorInfo
-import Tools.Auth
 import qualified Tools.Fields as Fields
 import qualified Tools.Payment as TPayment
 

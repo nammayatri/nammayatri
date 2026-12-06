@@ -55,6 +55,8 @@ data RiderTranslationKey
     Offer_Title Text
   | Offer_Description Text
   | Offer_Tnc Text
+  | -- The title a fare line has on the rider's invoice
+    FareBreakup_Title_RideEditCharge
   deriving stock (Eq, Generic)
 
 instance Show RiderTranslationKey where
@@ -81,7 +83,8 @@ instance IsTranslationKey RiderTranslationKey where
           LiveActivity_Message_UserCancelled,
           Frfs_UpdatedField_DriverAndBus,
           Frfs_UpdatedField_BusNumber,
-          Frfs_UpdatedField_Driver
+          Frfs_UpdatedField_Driver,
+          FareBreakup_Title_RideEditCharge
         ]
       ]
     where
@@ -101,6 +104,7 @@ instance IsTranslationKey RiderTranslationKey where
     Frfs_UpdatedField_DriverAndBus -> Nothing
     Frfs_UpdatedField_BusNumber -> Nothing
     Frfs_UpdatedField_Driver -> Nothing
+    FareBreakup_Title_RideEditCharge -> Nothing
     -- The offer rows are stored under the name the offer lookup builds from the offer id
     Offer_Title offerId -> Just ("OFFER_" <> offerId <> "_title")
     Offer_Description offerId -> Just ("OFFER_" <> offerId <> "_description")
@@ -170,6 +174,7 @@ data RiderPushKey
   | RiderPush_Safety_MockDrillStarting
   | RiderPush_Safety_MockDrill
   | RiderPush_Safety_PostRideCheck
+  | RiderPush_Safety_EarlyRideEndCheck
   | RiderPush_Safety_EmergencyContactAdded
   | -- Rewards and referrals
     RiderPush_Reward_Unlock
@@ -192,16 +197,6 @@ data RiderPushKey
   | RiderPush_Shuttle_StopApproved
   | RiderPush_Ticket_Cancelled
   | RiderPush_Pass_ExpiryReminder
-  | -- Shared cab
-    RiderPush_SharedCab_Assigned
-  | RiderPush_SharedCab_Arriving
-  | RiderPush_SharedCab_Reassigned
-  | RiderPush_SharedCab_BoardAny
-  | RiderPush_SharedCab_RouteChange
-  | RiderPush_SharedCab_BookingCancelled
-  | RiderPush_SharedCab_FindingTimeout
-  | RiderPush_SharedCab_OnTheWay
-  | RiderPush_SharedCab_ArrivingSoon
   | -- Payment order status, one key per service type and outcome
     RiderPush_Payment DOrder.PaymentServiceType Notification.Category
   deriving stock (Eq, Generic)
@@ -273,6 +268,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Safety_MockDrillStarting,
            RiderPush_Safety_MockDrill,
            RiderPush_Safety_PostRideCheck,
+           RiderPush_Safety_EarlyRideEndCheck,
            RiderPush_Safety_EmergencyContactAdded,
            RiderPush_Reward_Unlock,
            RiderPush_OfferCashback_Initiated,
@@ -292,16 +288,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Shuttle_TripPlanned,
            RiderPush_Shuttle_StopApproved,
            RiderPush_Ticket_Cancelled,
-           RiderPush_Pass_ExpiryReminder,
-           RiderPush_SharedCab_Assigned,
-           RiderPush_SharedCab_Arriving,
-           RiderPush_SharedCab_Reassigned,
-           RiderPush_SharedCab_BoardAny,
-           RiderPush_SharedCab_RouteChange,
-           RiderPush_SharedCab_BookingCancelled,
-           RiderPush_SharedCab_FindingTimeout,
-           RiderPush_SharedCab_OnTheWay,
-           RiderPush_SharedCab_ArrivingSoon
+           RiderPush_Pass_ExpiryReminder
          ]
       <> map RiderPush_Ride_EditDestError [minBound .. maxBound]
       <> [ RiderPush_Payment serviceType category
@@ -376,6 +363,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Safety_MockDrillStarting -> Nothing
     RiderPush_Safety_MockDrill -> Nothing
     RiderPush_Safety_PostRideCheck -> Nothing
+    RiderPush_Safety_EarlyRideEndCheck -> Nothing
     RiderPush_Safety_EmergencyContactAdded -> Nothing
     RiderPush_Reward_Unlock -> Just "REWARD_UNLOCK"
     RiderPush_OfferCashback_Initiated -> Just "OFFER_CASHBACK_INITIATED"
@@ -396,15 +384,6 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Shuttle_StopApproved -> Nothing
     RiderPush_Ticket_Cancelled -> Just "TICKET_CANCELLED"
     RiderPush_Pass_ExpiryReminder -> Just "PASS_EXPIRY_REMINDER"
-    RiderPush_SharedCab_Assigned -> Just "SHARED_CAB_ASSIGNED"
-    RiderPush_SharedCab_Arriving -> Just "SHARED_CAB_ARRIVING"
-    RiderPush_SharedCab_Reassigned -> Just "SHARED_CAB_REASSIGNED"
-    RiderPush_SharedCab_BoardAny -> Just "SHARED_CAB_BOARD_ANY"
-    RiderPush_SharedCab_RouteChange -> Just "SHARED_CAB_ROUTE_CHANGE"
-    RiderPush_SharedCab_BookingCancelled -> Just "SHARED_CAB_BOOKING_CANCELLED"
-    RiderPush_SharedCab_FindingTimeout -> Just "SHARED_CAB_FINDING_TIMEOUT"
-    RiderPush_SharedCab_OnTheWay -> Just "SHARED_CAB_ON_THE_WAY"
-    RiderPush_SharedCab_ArrivingSoon -> Just "SHARED_CAB_ARRIVING_SOON"
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the
@@ -429,6 +408,7 @@ pushNotificationType = \case
   RiderPush_Safety_MockDrillStarting -> Just Notification.SOS_MOCK_DRILL_NOTIFY
   RiderPush_Safety_MockDrill -> Just Notification.SOS_MOCK_DRILL
   RiderPush_Safety_PostRideCheck -> Just Notification.POST_RIDE_SAFETY_CHECK
+  RiderPush_Safety_EarlyRideEndCheck -> Just Notification.EARLY_RIDE_END_SAFETY_CHECK
   RiderPush_Safety_EmergencyContactAdded -> Just Notification.EMERGENCY_CONTACT_ADDED
   RiderPush_Payment _ category -> Just category
   RiderPush_Shuttle_TripPlanned -> Just Notification.PASS_RELATED

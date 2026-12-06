@@ -2,6 +2,7 @@ imports:
   Translation: IssueManagement.Common
   Merchant: Dashboard.Common
   MerchantOperatingCity: Dashboard.Common
+  MultimodalTravelMode: Domain.Types.Trip
 
 module: FeedbackForm
 
@@ -66,6 +67,7 @@ types:
 
   CreateFeedbackFormReq:
     - categoryName: Category
+    - travelMode: Maybe MultimodalTravelMode
     - rating: Maybe Int
     - questionKey: Text
     - shouldDefault: Bool
@@ -79,6 +81,7 @@ types:
 
   UpdateFeedbackFormReq:
     - categoryName: Maybe Category
+    - travelMode: Maybe MultimodalTravelMode
     - rating: Maybe Int
     - questionKey: Maybe Text
     - shouldDefault: Maybe Bool
@@ -90,6 +93,7 @@ types:
   FeedbackFormRes:
     - id: Text
     - categoryName: Category
+    - travelMode: Maybe MultimodalTravelMode
     - rating: Maybe Int
     - questionKey: Maybe Text
     - shouldDefault: Bool

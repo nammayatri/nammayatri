@@ -1,24 +1,16 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.CommunicationDeliveryExtra where
 
 import Data.Time (Day, UTCTime (..), addDays)
-import qualified Database.Beam as B
 import qualified Domain.Types.Communication
 import qualified Domain.Types.CommunicationDelivery
 import qualified Domain.Types.Person
-import qualified EulerHS.Language as L
 import Kernel.Beam.Functions
-import Kernel.External.Encryption
 import Kernel.Prelude
-import Kernel.Types.Error
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Sequelize as Se
-import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.CommunicationDelivery as Beam
-import Storage.Queries.OrphanInstances.CommunicationDelivery
+import Storage.Queries.OrphanInstances.CommunicationDelivery ()
 
 effectiveRecipientFeedLimit :: Maybe Int -> Int
 effectiveRecipientFeedLimit mbLimit = min 50 $ max 1 $ fromMaybe 10 mbLimit

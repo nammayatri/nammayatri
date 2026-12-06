@@ -113,6 +113,7 @@ import SharedLogic.DriverOnboarding.DocumentProtection (dropProcessingAccess, dr
 import SharedLogic.DriverOnboarding.OnboardingFlags.Flow
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.VehicleDocs
+import qualified SharedLogic.DriverOnboarding.VehicleDocs as DocumentStatusItem (DocumentStatusItem (..))
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.DocumentVerificationConfig as CQDVC
@@ -519,7 +520,7 @@ refreshVehicleOnboardingFlags mbTransporterConfig makeSelfieAadhaarPanMandatory 
 
 forceBotApprovalDocValid :: DocumentStatusItem -> DocumentStatusItem
 forceBotApprovalDocValid d
-  | d.documentType == DVC.BotApproval = d {verificationStatus = VALID}
+  | d.documentType == DVC.BotApproval = d {DocumentStatusItem.verificationStatus = VALID}
   | otherwise = d
 
 loadPersonStatusContext ::

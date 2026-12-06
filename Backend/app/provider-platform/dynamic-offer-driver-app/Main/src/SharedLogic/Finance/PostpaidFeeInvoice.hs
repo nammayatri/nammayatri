@@ -19,7 +19,7 @@ module SharedLogic.Finance.PostpaidFeeInvoice
 where
 
 import Control.Applicative ((<|>))
-import Data.List (sortOn)
+import Data.List (nub, sortOn)
 import qualified Data.Text as T
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import qualified Domain.Types.DriverFee as DDF
@@ -63,6 +63,7 @@ import SharedLogic.Finance.RideInvoice (resolveInvoiceIssuedToAddress)
 import SharedLogic.Finance.WalletAccount (computeTdsRateReason)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Plan as CQPlan
 import qualified Storage.Queries.DriverGstin as QDG
 import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
@@ -149,7 +150,7 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
           <> localDate fee.startTime
           <> " ("
           <> show fee.numRides
-          <> " rides"
+          <> (if fee.numRides == 1 then " ride" else " rides")
           <> maybe "" (" · " <>) fee.vehicleNumber
           <> coinsNote fee
           <> ")"
@@ -238,6 +239,12 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
             if person.role == DP.FLEET_BUSINESS && isJust sellerGstin && isJust buyerGstin
               then pure $ computeGstBreakdownGSTIN subscriptionGst sellerGstin buyerGstin totalGst
               else computeGstBreakdownForPerson subscriptionGst merchantOperatingCity person.id isFleetOwner mbFleetInfo Nothing totalGst
+      feePlans <- fmap catMaybes . forM (nub [(pId, pMode) | f <- invoiceableFees, Just pId <- [f.planId], Just pMode <- [f.planMode]]) $
+        \(pId, pMode) -> CQPlan.findByIdAndPaymentModeWithServiceName pId pMode DPlan.YATRI_SUBSCRIPTION
+      let effectiveGstRate = if taxableValue > 0 then realToFrac (totalGst / taxableValue) * 100 else 0 :: Double
+          planGstRate = case nub (map (\p -> realToFrac (p.cgstPercentage + p.sgstPercentage) * 100 :: Double) feePlans) of
+            [rate] | rate > 0 && abs (rate - effectiveGstRate) <= 0.5 -> Just rate
+            _ -> Nothing
       eInvoiceEnabled <- EInvoice.isEInvoiceEnabledForCity person.merchantOperatingCityId.getId
       let invoiceInput =
             InvoiceInput
@@ -306,7 +313,8 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
                       merchantOperatingCityId = person.merchantOperatingCityId.getId,
                       isVat = False,
                       issuedToTaxNo = gstinOfParty,
-                      issuedByTaxNo = sellerGstin
+                      issuedByTaxNo = sellerGstin,
+                      taxRateOverride = planGstRate
                     }
               )
               `catch` (\(e :: SomeException) -> logError $ "Failed to create GST entry for postpaid fee invoice " <> inv.invoiceNumber <> ": " <> show e)

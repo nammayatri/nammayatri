@@ -63,7 +63,7 @@ import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification as Notification
 import qualified Kernel.External.Notification.FCM.Types as FCMType
 import Kernel.External.Types (Language, SchedulerFlow, ServiceFlow)
-import Kernel.Prelude (getField)
+import Kernel.Prelude (field', getField)
 import qualified Kernel.Prelude as Prelude
 import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Esqueleto hiding (count, runInReplica)
@@ -82,7 +82,7 @@ import qualified Safety.Domain.Types.PersonDefaultEmergencyNumber as Fields
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.PersonDefaultEmergencyNumber as QPDEN
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
-import SharedLogic.JobScheduler
+import SharedLogic.JobScheduler hiding (ScheduleTagActionNotificationJobData (..), ScheduledRideNotificationsToRiderJobData (..))
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Person as SLP
 import SharedLogic.Quote
@@ -119,14 +119,18 @@ templateText :: Text -> Text
 templateText txt = "{#" <> txt <> "#}"
 
 createNotificationReq :: Text -> (NotificationRequest -> NotificationRequest) -> NotificationRequest
-createNotificationReq key modifier = modifier $ def {notificationKey = key}
+createNotificationReq key modifier = modifier $ def & field' @"notificationKey" .~ key
 
 showLocalTime :: Seconds -> UTCTime -> Text
 showLocalTime timeDiffFromUtc time = T.pack $ formatTime defaultTimeLocale "%d %b, %I:%M %p" $ addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) time
 
 -- | A code-owned key: the row is looked up under its name, then under its legacy name.
 createKeyedNotificationReq :: RiderPushKey -> (NotificationRequest -> NotificationRequest) -> NotificationRequest
-createKeyedNotificationReq key modifier = modifier $ def {notificationKey = keyName key, legacyNotificationKey = legacyKeyName key}
+createKeyedNotificationReq key modifier =
+  modifier $
+    def
+      & field' @"notificationKey" .~ keyName key
+      & field' @"legacyNotificationKey" .~ legacyKeyName key
 
 data NotificationRequest = NotificationRequest
   { subCategory :: Maybe Notification.SubCategory,
@@ -139,7 +143,7 @@ data NotificationRequest = NotificationRequest
     notificationTypeForSound :: Maybe Notification.Category,
     auth :: Maybe Notification.Auth
   }
-  deriving (Show, Eq)
+  deriving (Generic, Show, Eq)
 
 instance Default NotificationRequest where
   def =
@@ -1543,13 +1547,6 @@ notifyOnNewMessage ::
   m ()
 notifyOnNewMessage booking message = notifyChatMessage booking.riderId message ()
 
--- | What the rider app routes a cab chat tap on: the booking is the chat channel, the journey is the one to open.
-data SharedCabChatEntityData = SharedCabChatEntityData
-  { sharedCabBookingId :: T.Text,
-    journeyId :: Maybe T.Text
-  }
-  deriving (Show, Eq, Generic, ToJSON, FromJSON)
-
 -- | The driver's chat message as a CHAT_MESSAGE push; `entityData` rides in the notification's entity data.
 notifyChatMessage ::
   ( ServiceFlow m r,
@@ -1610,6 +1607,61 @@ notifySafetyAlert booking code = do
 
 -- title = "Everything okay?"
 -- body = "We noticed your ride is on a different route. Are you feeling safe on your trip?"
+
+data EarlyRideEndSafetyCheckData = EarlyRideEndSafetyCheckData
+  { bookingId :: Id SRB.Booking,
+    rideId :: Id SRide.Ride
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+notifyOnEarlyRideEndSafetyCheck ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  SRB.Booking ->
+  SRide.Ride ->
+  m ()
+notifyOnEarlyRideEndSafetyCheck person booking ride = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+      pushCategory = Notification.EARLY_RIDE_END_SAFETY_CHECK
+  (title, body) <-
+    buildMerchantPNContentWithFallback
+      merchantOperatingCityId
+      person.language
+      RiderPush_Safety_EarlyRideEndCheck
+      []
+      ("Did you reach your drop?", "Your ride ended away from your drop location. Are you safe?")
+  notificationSoundFromConfig <- SQNSC.findByNotificationType pushCategory merchantOperatingCityId
+  let notificationData =
+        Notification.NotificationReq
+          { category = pushCategory,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product ride.id.getId EarlyRideEndSafetyCheckData {bookingId = booking.id, rideId = ride.id},
+            body = body,
+            title = title,
+            dynamicParams = EmptyDynamicParam,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = NSC.defaultSound =<< notificationSoundFromConfig,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id (Just RP.SAFETY) notificationData Nothing
+  markEarlyRideEndSafetyCheckSent ride.id
+
+markEarlyRideEndSafetyCheckSent :: CacheFlow m r => Id SRide.Ride -> m ()
+markEarlyRideEndSafetyCheckSent rideId =
+  Redis.setExp (earlyRideEndSafetyCheckSentKey rideId) True earlyRideEndSafetyCheckSentTtlSeconds
+
+wasEarlyRideEndSafetyCheckSent :: CacheFlow m r => Id SRide.Ride -> m Bool
+wasEarlyRideEndSafetyCheckSent rideId =
+  fromMaybe False <$> Redis.safeGet (earlyRideEndSafetyCheckSentKey rideId)
+
+earlyRideEndSafetyCheckSentKey :: Id SRide.Ride -> Text
+earlyRideEndSafetyCheckSentKey rideId = "EarlyRideEndSafetyCheck:Sent:RideId-" <> rideId.getId
+
+earlyRideEndSafetyCheckSentTtlSeconds :: Int
+earlyRideEndSafetyCheckSentTtlSeconds = 60 * 60
 
 notifyDriverBirthDay ::
   (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
@@ -2040,6 +2092,13 @@ notifyCancellationConsequence personId bookingId pnKey = do
                 overlayNotificationData = Nothing
               }
       notifyPerson person.merchantId person.merchantOperatingCityId person.id (Just merchantPN.notificationCategory) notificationData Nothing
+
+notifyFrfsTripCancelledByOperator :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => Id Person -> Text -> Text -> DMM.MessageKey -> Maybe Text -> Maybe Text -> m ()
+notifyFrfsTripCancelledByOperator personId bookingId pnKey whatsappKey mbFromStop mbToStop = do
+  pushResult <- withTryCatch "notifyFrfsTripCancelledByOperator:push" $ notifyCancellationConsequence personId bookingId pnKey
+  either (\err -> logError $ "FRFS operator cancel push failed for bookingId-" <> bookingId <> ": " <> show err) pure pushResult
+  person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  sendWhatsAppTemplateIfOptedIn person whatsappKey [mbFromStop, mbToStop]
 
 getAllOtherRelatedPartyPersons :: ServiceFlow m r => SRB.Booking -> m [Person]
 getAllOtherRelatedPartyPersons booking = do

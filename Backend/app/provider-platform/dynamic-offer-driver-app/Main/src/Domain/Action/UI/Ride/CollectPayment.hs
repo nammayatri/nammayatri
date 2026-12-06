@@ -33,11 +33,13 @@ module Domain.Action.UI.Ride.CollectPayment
   ( CollectPaymentReq (..),
     CollectPaymentResp (..),
     CollectPaymentFareBreakupItem (..),
+    FareChangeReason (..),
     collectPayment,
   )
 where
 
 import qualified Domain.Action.UI.Ride.EndRide as RideEnd
+import Domain.Action.UI.Ride.EndRide.FareChangeReason (FareChangeReason (..))
 import qualified Domain.Types as DTC
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.Merchant as DM
@@ -79,6 +81,10 @@ data CollectPaymentResp = CollectPaymentResp
   { -- | What the rider would pay if the ride ended now (same number end ride would bill at this point).
     fare :: PriceAPIEntity,
     fareBreakup :: [CollectPaymentFareBreakupItem],
+    -- | The booking's estimated fare (what the rider saw at booking time), for comparison with 'fare'.
+    estimatedFare :: PriceAPIEntity,
+    -- | Breakup of 'estimatedFare', built the same way as 'fareBreakup' so the two lists line up.
+    estimatedFareBreakup :: [CollectPaymentFareBreakupItem],
     chargeableDistance :: Distance,
     -- | Toll included in 'fare' (Nothing = no toll).
     tollCharges :: Maybe PriceAPIEntity,
@@ -86,6 +92,10 @@ data CollectPaymentResp = CollectPaymentResp
     -- 'fare' carries the automatic toll and may change at end ride. The driver app can start the
     -- existing end-ride/charge-approval flow.
     tollPendingConfirmation :: Bool,
+    -- | Why end ride may bill a different fare than 'fare' even if the ride ends right away (e.g.
+    -- the toll is pending confirmation, or the city recomputes the surge at end ride from live
+    -- demand). Empty: 'fare' is what end ride bills. The driver app can show "fare may change".
+    fareMayChangeReasons :: [FareChangeReason],
     computedAt :: UTCTime
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
@@ -134,8 +144,11 @@ collectPayment (driverId, merchantId, _) rideId req = do
     CollectPaymentResp
       { fare = mkPriceEntity preview.fare,
         fareBreakup = Fare.mkFareParamsBreakups True mkPriceEntity CollectPaymentFareBreakupItem preview.fareParams,
+        estimatedFare = mkPriceEntity booking.estimatedFare,
+        estimatedFareBreakup = Fare.mkFareParamsBreakups True mkPriceEntity CollectPaymentFareBreakupItem booking.fareParams,
         chargeableDistance = convertMetersToDistance booking.distanceUnit preview.chargeableDistance,
         tollCharges = mkPriceEntity <$> preview.tollCharges,
         tollPendingConfirmation = preview.tollPendingConfirmation,
+        fareMayChangeReasons = preview.fareChangeReasons,
         computedAt
       }

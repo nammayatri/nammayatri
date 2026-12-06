@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module RewardsEvaluatorTests (tests) where
 
 import qualified API.Types.UI.Rewards as API

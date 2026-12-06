@@ -33,6 +33,7 @@ module Domain.Action.UI.Pass
     deletePassCatalog,
     getPassCatalog,
     findMerchantOperatingCity,
+    passEntityType,
     isEnabledCategory,
     isEnabledPassType,
   )
@@ -124,7 +125,7 @@ import qualified SharedLogic.Pass.Eligibility as SLE
 import qualified SharedLogic.PaymentVendorSplits as PaymentVendorSplits
 import qualified SharedLogic.PersonPTStats as SPUS
 import qualified SharedLogic.RoutePassPricing as RoutePassPricing
-import qualified SharedLogic.SharedCab as SharedCab
+import qualified SharedLogic.SharedCab.WalkUp as SharedCab
 import qualified SharedLogic.SharedCabPass as SharedCabPass
 import qualified SharedLogic.SharedCabPassReschedule as SharedCabPassReschedule
 import qualified SharedLogic.SharedCabPassSkipDays as SharedCabPassSkipDays
@@ -1069,12 +1070,16 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
   let description = maybe pass.description (Just . (.message)) descriptionTranslation
 
   offer <-
-    withTryCatch "getMultimodalPassAvailablePasses:offerListCache" (SOffer.offerListCache person.merchantId person.id person.merchantOperatingCityId DOrder.FRFSPassPurchase (mkPrice (Just INR) pass.amount) (case pass.applicableVehicleServiceTiers of [] -> Nothing; tiers -> Just $ T.intercalate "-" $ EHS.sort $ map show tiers))
+    withTryCatch
+      "getMultimodalPassAvailablePasses:cumulativeOfferForDisplay"
+      ( do
+          mbOfferSegment <- SOfferSegment.getPersonOfferSegment person person.merchantOperatingCityId (SOfferSegment.passContext pass.passTypeId)
+          logics <- SOffer.getCumulativeOfferLogics person.merchantOperatingCityId
+          SOffer.cumulativeOfferForDisplay logics person.merchantId person.id person.merchantOperatingCityId DOrder.FRFSPassPurchase (mkPrice (Just INR) passAmount) (Just passAmount) mbOfferSegment (case pass.applicableVehicleServiceTiers of [] -> Nothing; tiers -> Just $ T.intercalate "-" $ EHS.sort $ map show tiers) [] Nothing
+      )
       >>= \case
         Left _ -> return Nothing
-        Right offersResp -> do
-          mbOfferSegment <- SOfferSegment.getPersonOfferSegment person person.merchantOperatingCityId (SOfferSegment.passContext pass.passTypeId)
-          SOffer.mkCumulativeOfferResp person.merchantOperatingCityId offersResp [] Nothing mbOfferSegment
+        Right mbOffer -> return mbOffer
 
   let originalAmount = case pass.benefit of
         Just DPass.FullSaving -> passAmount

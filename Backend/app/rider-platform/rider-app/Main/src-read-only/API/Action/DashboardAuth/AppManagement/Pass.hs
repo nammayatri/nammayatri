@@ -36,120 +36,116 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "pass" :> (GetPassCustomerAvailablePasses :<|> (GetPassCustomerPurchasedPasses :<|> (GetPassCustomerTransactions :<|> (PostPassCustomerActivateToday :<|> (PostPassCustomerPassSelect :<|> (GetPassCustomerPaymentStatus :<|> (PostPassCustomerPassResetDeviceSwitchCount :<|> (PostPassCustomerPassUpdateProfilePicture :<|> (GetPassCustomerPassPhoto :<|> (PostPassCustomerPassRestore :<|> (ListPassCatalog :<|> (CreatePass :<|> (UpdatePass :<|> (DeletePass :<|> (GetPassCatalog :<|> (ListPassType :<|> (CreatePassType :<|> (UpdatePassType :<|> (ListPassCategory :<|> (CreatePassCategory :<|> (UpdatePassCategory :<|> (GetPurchasedPassPaymentTrips :<|> (AdjustPurchasedPassPaymentTrips :<|> (TerminatePurchasedPassPayment :<|> (ListSharedCabSlotCapacity :<|> UpsertSharedCabSlotCapacity)))))))))))))))))))))))))
+type API = "pass" :> (GetPassCustomerAvailablePasses :<|> (GetPassCustomerPurchasedPasses :<|> (GetPassCustomerTransactions :<|> (PostPassCustomerActivateToday :<|> (PostPassCustomerPassSelect :<|> (GetPassCustomerPaymentStatus :<|> (PostPassCustomerPassResetDeviceSwitchCount :<|> (PostPassCustomerPassUpdateProfilePicture :<|> (GetPassCustomerPassPhoto :<|> (PostPassCustomerPassRestore :<|> (ListPassCatalog :<|> (CreatePass :<|> (UpdatePass :<|> (DeletePass :<|> (GetPassCatalog :<|> (ListPassType :<|> (CreatePassType :<|> (UpdatePassType :<|> (ListPassCategory :<|> (CreatePassCategory :<|> (UpdatePassCategory :<|> (GetPurchasedPassPaymentTrips :<|> (AdjustPurchasedPassPaymentTrips :<|> (TerminatePurchasedPassPayment :<|> (GetPurchasedPassPaymentHistory :<|> GetPassHistory)))))))))))))))))))))))))
 
 type GetPassCustomerAvailablePasses =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/GET_PASS_CUSTOMER_AVAILABLE_PASSES"
     :> API.Types.Dashboard.AppManagement.Pass.GetPassCustomerAvailablePasses
 
 type GetPassCustomerPurchasedPasses =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/GET_PASS_CUSTOMER_PURCHASED_PASSES"
     :> API.Types.Dashboard.AppManagement.Pass.GetPassCustomerPurchasedPasses
 
 type GetPassCustomerTransactions =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/GET_PASS_CUSTOMER_TRANSACTIONS"
     :> API.Types.Dashboard.AppManagement.Pass.GetPassCustomerTransactions
 
 type PostPassCustomerActivateToday =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/POST_PASS_CUSTOMER_ACTIVATE_TODAY"
     :> API.Types.Dashboard.AppManagement.Pass.PostPassCustomerActivateToday
 
 type PostPassCustomerPassSelect =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/POST_PASS_CUSTOMER_PASS_SELECT"
     :> API.Types.Dashboard.AppManagement.Pass.PostPassCustomerPassSelect
 
 type GetPassCustomerPaymentStatus =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/GET_PASS_CUSTOMER_PAYMENT_STATUS"
     :> API.Types.Dashboard.AppManagement.Pass.GetPassCustomerPaymentStatus
 
 type PostPassCustomerPassResetDeviceSwitchCount =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/POST_PASS_CUSTOMER_PASS_RESET_DEVICE_SWITCH_COUNT"
     :> API.Types.Dashboard.AppManagement.Pass.PostPassCustomerPassResetDeviceSwitchCount
 
 type PostPassCustomerPassUpdateProfilePicture =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/POST_PASS_CUSTOMER_PASS_UPDATE_PROFILE_PICTURE"
     :> API.Types.Dashboard.AppManagement.Pass.PostPassCustomerPassUpdateProfilePicture
 
-type GetPassCustomerPassPhoto = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/GET_PASS_CUSTOMER_PASS_PHOTO" :> API.Types.Dashboard.AppManagement.Pass.GetPassCustomerPassPhoto
+type GetPassCustomerPassPhoto = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/GET_PASS_CUSTOMER_PASS_PHOTO" :> API.Types.Dashboard.AppManagement.Pass.GetPassCustomerPassPhoto
 
 type PostPassCustomerPassRestore =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/POST_PASS_CUSTOMER_PASS_RESTORE"
     :> API.Types.Dashboard.AppManagement.Pass.PostPassCustomerPassRestore
 
-type ListPassCatalog = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/LIST_PASS_CATALOG" :> API.Types.Dashboard.AppManagement.Pass.ListPassCatalog
+type ListPassCatalog = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/LIST_PASS_CATALOG" :> API.Types.Dashboard.AppManagement.Pass.ListPassCatalog
 
-type CreatePass = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/CREATE_PASS" :> API.Types.Dashboard.AppManagement.Pass.CreatePass
+type CreatePass = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/CREATE_PASS" :> API.Types.Dashboard.AppManagement.Pass.CreatePass
 
-type UpdatePass = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/UPDATE_PASS" :> API.Types.Dashboard.AppManagement.Pass.UpdatePass
+type UpdatePass = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/UPDATE_PASS" :> API.Types.Dashboard.AppManagement.Pass.UpdatePass
 
-type DeletePass = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/DELETE_PASS" :> API.Types.Dashboard.AppManagement.Pass.DeletePass
+type DeletePass = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/DELETE_PASS" :> API.Types.Dashboard.AppManagement.Pass.DeletePass
 
-type GetPassCatalog = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/GET_PASS_CATALOG" :> API.Types.Dashboard.AppManagement.Pass.GetPassCatalog
+type GetPassCatalog = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/GET_PASS_CATALOG" :> API.Types.Dashboard.AppManagement.Pass.GetPassCatalog
 
-type ListPassType = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/LIST_PASS_TYPE" :> API.Types.Dashboard.AppManagement.Pass.ListPassType
+type ListPassType = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/LIST_PASS_TYPE" :> API.Types.Dashboard.AppManagement.Pass.ListPassType
 
-type CreatePassType = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/CREATE_PASS_TYPE" :> API.Types.Dashboard.AppManagement.Pass.CreatePassType
+type CreatePassType = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/CREATE_PASS_TYPE" :> API.Types.Dashboard.AppManagement.Pass.CreatePassType
 
-type UpdatePassType = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/UPDATE_PASS_TYPE" :> API.Types.Dashboard.AppManagement.Pass.UpdatePassType
+type UpdatePassType = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/UPDATE_PASS_TYPE" :> API.Types.Dashboard.AppManagement.Pass.UpdatePassType
 
-type ListPassCategory = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/LIST_PASS_CATEGORY" :> API.Types.Dashboard.AppManagement.Pass.ListPassCategory
+type ListPassCategory = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/LIST_PASS_CATEGORY" :> API.Types.Dashboard.AppManagement.Pass.ListPassCategory
 
-type CreatePassCategory = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/CREATE_PASS_CATEGORY" :> API.Types.Dashboard.AppManagement.Pass.CreatePassCategory
+type CreatePassCategory = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/CREATE_PASS_CATEGORY" :> API.Types.Dashboard.AppManagement.Pass.CreatePassCategory
 
-type UpdatePassCategory = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_APP_MANAGEMENT/PASS/UPDATE_PASS_CATEGORY" :> API.Types.Dashboard.AppManagement.Pass.UpdatePassCategory
+type UpdatePassCategory = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/UPDATE_PASS_CATEGORY" :> API.Types.Dashboard.AppManagement.Pass.UpdatePassCategory
 
 type GetPurchasedPassPaymentTrips =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/GET_PURCHASED_PASS_PAYMENT_TRIPS"
     :> API.Types.Dashboard.AppManagement.Pass.GetPurchasedPassPaymentTrips
 
 type AdjustPurchasedPassPaymentTrips =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/ADJUST_PURCHASED_PASS_PAYMENT_TRIPS"
     :> API.Types.Dashboard.AppManagement.Pass.AdjustPurchasedPassPaymentTrips
 
 type TerminatePurchasedPassPayment =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_APP_MANAGEMENT/PASS/TERMINATE_PURCHASED_PASS_PAYMENT"
     :> API.Types.Dashboard.AppManagement.Pass.TerminatePurchasedPassPayment
 
-type ListSharedCabSlotCapacity =
+type GetPurchasedPassPaymentHistory =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
-    "RIDER_APP_MANAGEMENT/PASS/LIST_SHARED_CAB_SLOT_CAPACITY"
-    :> API.Types.Dashboard.AppManagement.Pass.ListSharedCabSlotCapacity
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_APP_MANAGEMENT/PASS/GET_PURCHASED_PASS_PAYMENT_HISTORY"
+    :> API.Types.Dashboard.AppManagement.Pass.GetPurchasedPassPaymentHistory
 
-type UpsertSharedCabSlotCapacity =
-  DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
-    "RIDER_APP_MANAGEMENT/PASS/UPSERT_SHARED_CAB_SLOT_CAPACITY"
-    :> API.Types.Dashboard.AppManagement.Pass.UpsertSharedCabSlotCapacity
+type GetPassHistory = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/GET_PASS_HISTORY" :> API.Types.Dashboard.AppManagement.Pass.GetPassHistory
 
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
-handler merchantId city = getPassCustomerAvailablePasses merchantId city :<|> getPassCustomerPurchasedPasses merchantId city :<|> getPassCustomerTransactions merchantId city :<|> postPassCustomerActivateToday merchantId city :<|> postPassCustomerPassSelect merchantId city :<|> getPassCustomerPaymentStatus merchantId city :<|> postPassCustomerPassResetDeviceSwitchCount merchantId city :<|> postPassCustomerPassUpdateProfilePicture merchantId city :<|> getPassCustomerPassPhoto merchantId city :<|> postPassCustomerPassRestore merchantId city :<|> listPassCatalog merchantId city :<|> createPass merchantId city :<|> updatePass merchantId city :<|> deletePass merchantId city :<|> getPassCatalog merchantId city :<|> listPassType merchantId city :<|> createPassType merchantId city :<|> updatePassType merchantId city :<|> listPassCategory merchantId city :<|> createPassCategory merchantId city :<|> updatePassCategory merchantId city :<|> getPurchasedPassPaymentTrips merchantId city :<|> adjustPurchasedPassPaymentTrips merchantId city :<|> terminatePurchasedPassPayment merchantId city :<|> listSharedCabSlotCapacity merchantId city :<|> upsertSharedCabSlotCapacity merchantId city
+handler merchantId city = getPassCustomerAvailablePasses merchantId city :<|> getPassCustomerPurchasedPasses merchantId city :<|> getPassCustomerTransactions merchantId city :<|> postPassCustomerActivateToday merchantId city :<|> postPassCustomerPassSelect merchantId city :<|> getPassCustomerPaymentStatus merchantId city :<|> postPassCustomerPassResetDeviceSwitchCount merchantId city :<|> postPassCustomerPassUpdateProfilePicture merchantId city :<|> getPassCustomerPassPhoto merchantId city :<|> postPassCustomerPassRestore merchantId city :<|> listPassCatalog merchantId city :<|> createPass merchantId city :<|> updatePass merchantId city :<|> deletePass merchantId city :<|> getPassCatalog merchantId city :<|> listPassType merchantId city :<|> createPassType merchantId city :<|> updatePassType merchantId city :<|> listPassCategory merchantId city :<|> createPassCategory merchantId city :<|> updatePassCategory merchantId city :<|> getPurchasedPassPaymentTrips merchantId city :<|> adjustPurchasedPassPaymentTrips merchantId city :<|> terminatePurchasedPassPayment merchantId city :<|> getPurchasedPassPaymentHistory merchantId city :<|> getPassHistory merchantId city
 
-getPassCustomerAvailablePasses :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Maybe (Kernel.External.Types.Language) -> Environment.FlowHandler [API.Types.UI.Pass.PassInfoAPIEntity]))))
+getPassCustomerAvailablePasses :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Maybe Kernel.External.Types.Language -> Environment.FlowHandler [API.Types.UI.Pass.PassInfoAPIEntity]))))
 getPassCustomerAvailablePasses a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -157,7 +153,7 @@ getPassCustomerAvailablePasses a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.Pass.getPassCustomerAvailablePasses a5 a4 a2 a1
     )
 
-getPassCustomerPurchasedPasses :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Maybe (Kernel.External.Types.Language) -> (Kernel.Prelude.Maybe (Domain.Types.PurchasedPass.StatusType) -> Environment.FlowHandler [API.Types.UI.Pass.PurchasedPassAPIEntity])))))
+getPassCustomerPurchasedPasses :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Maybe Kernel.External.Types.Language -> (Kernel.Prelude.Maybe Domain.Types.PurchasedPass.StatusType -> Environment.FlowHandler [API.Types.UI.Pass.PurchasedPassAPIEntity])))))
 getPassCustomerPurchasedPasses a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -165,7 +161,7 @@ getPassCustomerPurchasedPasses a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.AppManagement.Pass.getPassCustomerPurchasedPasses a6 a5 a3 a2 a1
     )
 
-getPassCustomerTransactions :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.FlowHandler [API.Types.UI.Pass.PurchasedPassTransactionAPIEntity]))))))
+getPassCustomerTransactions :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler [API.Types.UI.Pass.PurchasedPassTransactionAPIEntity]))))))
 getPassCustomerTransactions a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -173,7 +169,7 @@ getPassCustomerTransactions a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.AppManagement.Pass.getPassCustomerTransactions a7 a6 a4 a3 a2 a1
     )
 
-postPassCustomerActivateToday :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Int -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment) -> (Kernel.Prelude.Maybe (Data.Time.Day) -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))))
+postPassCustomerActivateToday :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Prelude.Int -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment) -> (Kernel.Prelude.Maybe Data.Time.Day -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess))))))
 postPassCustomerActivateToday a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -234,7 +230,7 @@ postPassCustomerPassRestore a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.AppManagement.Pass.postPassCustomerPassRestore a4 a3 a1
     )
 
-listPassCatalog :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassType.PassType) -> Environment.FlowHandler [API.Types.Dashboard.AppManagement.Pass.PassCatalogItem]))))
+listPassCatalog :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassType.PassType) -> Environment.FlowHandler [API.Types.Dashboard.AppManagement.Pass.PassCatalogItem]))))
 listPassCatalog a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -277,7 +273,7 @@ getPassCatalog a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.AppManagement.Pass.getPassCatalog a4 a3 a1
     )
 
-listPassType :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory) -> Environment.FlowHandler [API.Types.Dashboard.AppManagement.Pass.PassTypeItem]))))
+listPassType :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory) -> Environment.FlowHandler [API.Types.Dashboard.AppManagement.Pass.PassTypeItem]))))
 listPassType a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -303,7 +299,7 @@ updatePassType a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.Pass.updatePassType a5 a4 a2 a1
     )
 
-listPassCategory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Environment.FlowHandler [API.Types.Dashboard.AppManagement.Pass.PassCategoryItem])))
+listPassCategory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler [API.Types.Dashboard.AppManagement.Pass.PassCategoryItem])))
 listPassCategory a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -355,19 +351,18 @@ terminatePurchasedPassPayment a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.AppManagement.Pass.terminatePurchasedPassPayment a5 a4 a2 a1
     )
 
-listSharedCabSlotCapacity :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> Environment.FlowHandler [API.Types.Dashboard.AppManagement.Pass.SharedCabSlotCapacityItem]))
-listSharedCabSlotCapacity a3 a2 a1 =
+getPurchasedPassPaymentHistory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler [API.Types.Dashboard.AppManagement.Pass.EntityChangeLogEntry])))))
+getPurchasedPassPaymentHistory a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a1 a3 a2
-        Tools.ActorInfo.withDashboardUserActorInfo a1 $ Domain.Action.Dashboard.AppManagement.Pass.listSharedCabSlotCapacity a3 a2
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a4 a6 a5
+        Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.AppManagement.Pass.getPurchasedPassPaymentHistory a6 a5 a3 a2 a1
     )
 
-upsertSharedCabSlotCapacity :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.Dashboard.AppManagement.Pass.SharedCabSlotCapacityUpsertReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
-upsertSharedCabSlotCapacity a4 a3 a2 a1 =
+getPassHistory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Types.Id.Id Domain.Types.Pass.Pass -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler [API.Types.Dashboard.AppManagement.Pass.EntityChangeLogEntry])))))
+getPassHistory a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
-        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
-        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_APP_MANAGEMENT/PASS/UPSERT_SHARED_CAB_SLOT_CAPACITY" a2 (Kernel.Prelude.Just a1)
-        Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.AppManagement.Pass.upsertSharedCabSlotCapacity a4 a3 a1
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a4 a6 a5
+        Tools.ActorInfo.withDashboardUserActorInfo a4 $ Domain.Action.Dashboard.AppManagement.Pass.getPassHistory a6 a5 a3 a2 a1
     )

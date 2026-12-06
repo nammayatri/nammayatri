@@ -21,3 +21,8 @@ ALTER TABLE atlas_app.feedback_form ADD COLUMN badges jsonb ;
 
 ALTER TABLE atlas_app.feedback_form ADD COLUMN should_default boolean ;
 ALTER TABLE atlas_app.feedback_form ADD COLUMN question_key character varying(255) ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.feedback_form ADD COLUMN travel_mode character varying(255) ;

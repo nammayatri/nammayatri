@@ -51,6 +51,7 @@ import Domain.Types.DriverPoolConfig
 import qualified Domain.Types.DriverStats as Fields
 import Domain.Types.EmptyDynamicParam
 import qualified Domain.Types.FarePolicy as DFP
+import qualified Domain.Types.FarePolicy as DFullFarePolicy (FullFarePolicyD (..))
 import qualified Domain.Types.FleetConfig as DFC
 import qualified Domain.Types.FleetDriverAssociation as Fields
 import Domain.Types.GoHomeConfig (GoHomeConfig)
@@ -419,8 +420,8 @@ getBaseFare searchTry searchReq farePolicy vehicleAge tripQuoteDetail transporte
   mbDomainDiscountPct <- CQDDC.resolveDomainDiscountPercentage searchReq.merchantOperatingCityId searchTry.emailDomain searchTry.businessEmailDomain searchTry.billingCategory farePolicy.vehicleServiceTier
   let farePolicy' =
         farePolicy
-          { DFP.businessDiscountPercentage = mbDomainDiscountPct <|> farePolicy.businessDiscountPercentage,
-            DFP.personalDiscountPercentage = mbDomainDiscountPct <|> farePolicy.personalDiscountPercentage
+          { DFullFarePolicy.businessDiscountPercentage = mbDomainDiscountPct <|> farePolicy.businessDiscountPercentage,
+            DFullFarePolicy.personalDiscountPercentage = mbDomainDiscountPct <|> farePolicy.personalDiscountPercentage
           } ::
           DFP.FullFarePolicy
   addOnCharges <- SAddOn.addOnChargesTotal searchTry.addOnData
@@ -445,6 +446,7 @@ getBaseFare searchTry searchReq farePolicy vehicleAge tripQuoteDetail transporte
           petCharges = tripQuoteDetail.petCharges,
           addOnCharges = addOnCharges,
           negotiatedFareDelta = Nothing,
+          rideEditCharge = Nothing,
           shouldApplyBusinessDiscount = searchTry.billingCategory == SLT.BUSINESS,
           shouldApplyPersonalDiscount = searchTry.billingCategory == SLT.PERSONAL,
           noOfStops = length searchReq.stops,

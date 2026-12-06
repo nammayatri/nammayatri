@@ -98,9 +98,11 @@ data ResolvedTransferAmount = ResolvedTransferAmount
 -- | Compute the full breakdown for an account. 'legacyOfferHoldKeys' lets callers
 --   whose offer holds still live at domain-named Redis keys (e.g.
 --   "WalletOfferHolds:<driverId>") include them until the write path migrates to
---   'offerHoldKeyForAccount'.
+--   'offerHoldKeyForAccount'. The city is the one the balance is read for: its class config
+--   (redeemable cutoff, minimum retained balance) applies, since the account has no city of its own.
 getBalanceBreakdown ::
   (BeamFlow.BeamFlow m r) =>
+  Text ->
   Account ->
   [Text] ->
   m BalanceBreakdown
@@ -113,6 +115,7 @@ getBalanceBreakdown = getBalanceBreakdownWith []
 getBalanceBreakdownWith ::
   (BeamFlow.BeamFlow m r) =>
   [Text] ->
+  Text ->
   Account ->
   [Text] ->
   m BalanceBreakdown
@@ -125,6 +128,7 @@ getBalanceBreakdownWith = breakdownWith True
 getBalanceAmountsWith ::
   (BeamFlow.BeamFlow m r) =>
   [Text] ->
+  Text ->
   Account ->
   [Text] ->
   m BalanceBreakdown
@@ -134,11 +138,12 @@ breakdownWith ::
   (BeamFlow.BeamFlow m r) =>
   Bool -> -- also load the entries a payout of 'redeemable' would cover
   [Text] ->
+  Text ->
   Account ->
   [Text] ->
   m BalanceBreakdown
-breakdownWith withEntries alwaysRedeemableRefs account legacyOfferHoldKeys = do
-  cfg <- getAccountConfigForAccount account
+breakdownWith withEntries alwaysRedeemableRefs merchantOperatingCityId account legacyOfferHoldKeys = do
+  cfg <- getAccountConfigForAccount merchantOperatingCityId account
   pendingHolds <- QLedgerExtra.sumPendingByFromAccount account.id
   offerHolds <- sum <$> mapM getOfferHoldTotalAtKey (offerHoldKeyForAccount account.id : legacyOfferHoldKeys)
   processingOut <- getProcessingOut account
@@ -167,13 +172,14 @@ breakdownWith withEntries alwaysRedeemableRefs account legacyOfferHoldKeys = do
 
 getBalanceBreakdownById ::
   (BeamFlow.BeamFlow m r) =>
+  Text ->
   Id Account ->
   [Text] ->
   m (Either FinanceError BalanceBreakdown)
-getBalanceBreakdownById accountId legacyOfferHoldKeys =
+getBalanceBreakdownById merchantOperatingCityId accountId legacyOfferHoldKeys =
   QAccount.findById accountId >>= \case
     Nothing -> pure $ Left $ AccountError AccountNotFound (show accountId)
-    Just account -> Right <$> getBalanceBreakdown account legacyOfferHoldKeys
+    Just account -> Right <$> getBalanceBreakdown merchantOperatingCityId account legacyOfferHoldKeys
 
 -- | Balance parked on the same counterparty's PayoutLiability account (in-flight
 --   outbound transfers). 0 for accounts without a counterparty.

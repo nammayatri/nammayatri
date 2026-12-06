@@ -5,6 +5,7 @@
 module Domain.Types.FeedbackForm (module Domain.Types.FeedbackForm, module ReExport) where
 
 import Data.Aeson
+import qualified Domain.Types.Common
 import Domain.Types.Extra.FeedbackForm as ReExport
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -25,6 +26,7 @@ data FeedbackForm = FeedbackForm
     questionTranslations :: Kernel.Prelude.Maybe [IssueManagement.Common.Translation],
     rating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     shouldDefault :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    travelMode :: Kernel.Prelude.Maybe Domain.Types.Common.MultimodalTravelMode,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity)
   }
@@ -47,7 +49,11 @@ data Category = RIDE | DRIVER | VEHICLE deriving (Eq, Ord, Show, Read, Generic, 
 
 data FeedbackAnswer = FeedbackAnswer {answer :: [Kernel.Prelude.Text], questionId :: Kernel.Prelude.Text} deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data FeedbackFormAPIEntity = FeedbackFormAPIEntity {questions :: [Domain.Types.FeedbackForm.FeedbackQuestion], rating :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+data FeedbackFormAPIEntity = FeedbackFormAPIEntity
+  { questions :: [Domain.Types.FeedbackForm.FeedbackQuestion],
+    rating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    travelMode :: Kernel.Prelude.Maybe Domain.Types.Common.MultimodalTravelMode
+  }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
 data FeedbackFormItem = FeedbackFormItem
@@ -68,6 +74,7 @@ data FeedbackFormReq = FeedbackFormReq {feedback :: Kernel.Prelude.Maybe [Domain
 
 data FeedbackQuestion = FeedbackQuestion
   { badges :: [Domain.Types.FeedbackForm.BadgeItem],
+    categoryName :: Domain.Types.FeedbackForm.Category,
     question :: Kernel.Prelude.Text,
     questionId :: Kernel.Prelude.Text,
     questionTranslations :: Kernel.Prelude.Maybe [IssueManagement.Common.Translation]

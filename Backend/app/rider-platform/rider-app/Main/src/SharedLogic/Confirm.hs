@@ -17,6 +17,7 @@ module SharedLogic.Confirm where
 import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import qualified BecknV2.OnDemand.Utils.Common as BecknUtils
+import Control.Applicative ((<|>))
 import Control.Monad.Extra (anyM, maybeM)
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Map as M
@@ -65,6 +66,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Payment.Domain.Action as Fields
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.SessionizerMetrics.Types.Event
@@ -76,6 +78,7 @@ import SharedLogic.JobScheduler
 import SharedLogic.MerchantPaymentMethod
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.Settlement as Settlement
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Exophone as CQExophone
@@ -162,6 +165,7 @@ data DConfirmRes = DConfirmRes
     paymentMode :: Maybe DMPM.PaymentMode,
     riderGender :: Maybe Text,
     bookingOfferEntity :: Maybe DOfferEntity.OfferEntity,
+    fixedPriceRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
     paymentChargeDetails :: Maybe PaymentCharge.PaymentChargeDetails,
     bookingFeePending :: Bool,
     numberOfPassengers :: Maybe Int,
@@ -226,9 +230,20 @@ confirm DConfirmReq {..} = do
     when (isNothing paymentMethodId) $ throwError PaymentMethodRequired
     whenJust paymentMethodId $ \pmId ->
       SPayment.updateDefaultPersonPaymentMethodId person pmId -- Make payment method as default payment method for customer
+      -- Rescheduling (static quotes only): this confirm is the rider's accept, so it gets the
+      -- authoritative check. The new booking replaces the old one the way a better-driver swap does
+      -- (past the active-booking check, recorded in supersededByBookingId); the old booking stays live
+      -- until on_confirm retires it.
+  mbRescheduleSource <- case searchRequest.rescheduledFromBookingId of
+    Nothing -> pure Nothing
+    Just oldBookingId -> Just <$> (SReschedule.findActiveRescheduleSource searchRequest >>= fromMaybeM (RescheduleBookingNotActive $ "booking " <> oldBookingId <> " is no longer live"))
+  whenJust mbRescheduleSource $ \oldBooking -> do
+    SReschedule.validateRescheduleAccept personId merchant searchRequest oldBooking quote.providerId quote.vehicleServiceTierType quote.tripCategory
+    SReschedule.acquireRescheduleLock searchRequest oldBooking
+  let mbReplacedBooking = mbBetterDriverSwapDetails <|> ((\oldBooking -> BetterDriverSwapDetails {oldBookingId = oldBooking.id}) <$> mbRescheduleSource)
   activeBooking <- QRideB.findLatestSelfAndPartyBookingByRiderId personId --This query also checks for booking parties
   case activeBooking of
-    Just booking | isNothing mbBetterDriverSwapDetails && not (isMeterRide quote.quoteDetails) -> DQuote.processActiveBooking booking searchRequest.isDashboardRequest OnConfirm
+    Just booking | isNothing mbReplacedBooking && not (isMeterRide quote.quoteDetails) -> DQuote.processActiveBooking booking searchRequest.isDashboardRequest OnConfirm
     _ -> pure ()
 
   existingBookingForQuote <- QRideB.findByQuoteId (Just quote.id)
@@ -253,20 +268,25 @@ confirm DConfirmReq {..} = do
             DSReq.numberOfCheckInBags = maybe searchRequest.numberOfCheckInBags Just numberOfCheckInBags,
             DSReq.numberOfCabinBags = maybe searchRequest.numberOfCabinBags Just numberOfCabinBags
           }
-  (booking0, bookingParties) <- buildBooking merchant personId searchRequestWithLuggage bppQuoteId quote fromLocation mbToLocation exophone now Nothing paymentMethodId paymentInstrument isScheduled searchRequest.disabilityTag searchRequest.configInExperimentVersions person.paymentMode dashboardAgentId requiresPaymentBeforeConfirm driverPreference mbOneShotDetails supportsBookingDeposit
+  (builtBooking, bookingParties) <- buildBooking merchant personId searchRequestWithLuggage bppQuoteId quote fromLocation mbToLocation exophone now Nothing paymentMethodId paymentInstrument isScheduled searchRequest.disabilityTag searchRequest.configInExperimentVersions person.paymentMode dashboardAgentId requiresPaymentBeforeConfirm driverPreference mbOneShotDetails supportsBookingDeposit
+  let booking0 = maybe builtBooking (`SReschedule.forReplacementOf` builtBooking) mbRescheduleSource
+  mbFixedPriceTerms <- maybe (pure Nothing) SOffer.fixedPriceTerms booking0.selectedOfferId
   mbBookingOfferEntity <-
     case booking0.selectedOfferId of
       Just offerId -> do
         fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback quote.id.getId DFareBreakup.QUOTE (pure [])
         let (fareCtx, offerBaseAmount) = SOffer.offerFareCtx booking0.fareSettlementType booking0.estimatedTotalFare.amount fareBreakups
             offerBasePrice = mkPrice (Just booking0.estimatedTotalFare.currency) offerBaseAmount
-        mbOfferDetails <- SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId person.id merchantOperatingCityId DOrder.RideHailing (show quote.vehicleServiceTierType) offerBasePrice offerId fareCtx Nothing (Just booking0) (Just searchRequest)
+        -- A list pinned at select keeps the terms select sent to the driver side; the offer's list is used only when none was pinned.
+        let includedCharges = quote.fixedPriceIncludedCharges <|> ((.includedCharges) <$> mbFixedPriceTerms)
+        mbOfferDetails <- SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId person.id merchantOperatingCityId DOrder.RideHailing (show quote.vehicleServiceTierType) offerBasePrice offerId includedCharges fareCtx Nothing (Just booking0) (Just searchRequest)
         case mbOfferDetails of
           Just (offerDetails, computed) -> do
             bookingOfferId <- generateGUID
+            -- A fixed price's discount depends on the quote's lines (pet and luggage are added at select), so it is priced on the quote.
             let (entityDiscount, entityAmountSaved, entityPostOfferAmount) = case mfilter (> 0) quote.selectedOfferDiscountAmount of
                   Just pinnedDiscount
-                    | computed.discountAmount > 0 ->
+                    | computed.discountAmount > 0 && isNothing includedCharges ->
                       let applied = maybe pinnedDiscount (\(fare, breakupLines) -> FB.clampDiscount fare breakupLines pinnedDiscount) fareCtx
                        in (pinnedDiscount, applied + computed.payoutAmount, maybe computed.postOfferAmount (subtract applied . fst) fareCtx)
                   _ -> (computed.discountAmount, computed.amountSaved, computed.postOfferAmount)
@@ -292,6 +312,7 @@ confirm DConfirmReq {..} = do
                     appliedCount = offerDetails.appliedCount,
                     maxApplyCount = offerDetails.maxApplyCount,
                     showMilestoneCard = offerDetails.showMilestoneCard,
+                    fixedPriceIncludedCharges = includedCharges,
                     merchantId = searchRequest.merchantId,
                     merchantOperatingCityId = merchantOperatingCityId,
                     createdAt = now,
@@ -303,10 +324,12 @@ confirm DConfirmReq {..} = do
   checkIfActiveRidePresentForParties bookingParties
   void $ QRideB.createBooking booking0
   void $ QBPL.createMany bookingParties
-  whenJust mbBetterDriverSwapDetails $ \swapDetails ->
+  whenJust mbReplacedBooking $ \swapDetails ->
     QRideB.updateSupersededByBookingId swapDetails.oldBookingId (Just booking0.id)
   needsFeePayment <- case booking0.bookingDepositAmount of
     Nothing -> pure False
+    -- Reschedule: the old booking's deposit is moved onto this booking on on_confirm.
+    Just _ | isJust mbRescheduleSource -> pure False
     Just fee -> do
       res <- withTryCatch "confirm:reserveBookingDeposit" $ BookingDeposit.reserveBookingDeposit booking0 fee
       case res of
@@ -403,6 +426,7 @@ confirm DConfirmReq {..} = do
         paymentMode = booking.paymentMode,
         riderGender = Just (show person.gender),
         bookingOfferEntity = mbBookingOfferEntity,
+        fixedPriceRedemptionMethod = mbFixedPriceTerms >>= (.driverRedemptionMethod),
         bookingFeePending = needsFeePayment,
         ..
       }

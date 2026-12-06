@@ -36,4 +36,5 @@ in  { dbUserId = "atlas_driver_offer_bpp_user"
     , appBackendApikey = "test-bap-api-key"
     , internalKey = "test-bpp-api-key"
     , ondcTokenMap
+    , navigationTilesKey = "AAAAAAAAAAAAAAAAAAAAAA=="
     }

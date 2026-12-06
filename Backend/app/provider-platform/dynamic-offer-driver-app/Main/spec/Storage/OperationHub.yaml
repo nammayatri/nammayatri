@@ -27,9 +27,6 @@ OperationHub:
       kvFunction: findAllWithKV
       where: merchantOperatingCityId
 
-  extraOperations:
-    - EXTRA_QUERY_FILE
-
 OperationHubRequests:
   tableName: operation_hub_requests
   types:

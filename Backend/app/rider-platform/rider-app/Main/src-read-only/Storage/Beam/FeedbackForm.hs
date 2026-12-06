@@ -6,6 +6,7 @@ module Storage.Beam.FeedbackForm where
 import qualified Data.Aeson
 import qualified Database.Beam as B
 import Domain.Types.Common ()
+import qualified Domain.Types.Common
 import qualified Domain.Types.FeedbackForm
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -23,6 +24,7 @@ data FeedbackFormT f = FeedbackFormT
     questionTranslations :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     rating :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     shouldDefault :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    travelMode :: B.C f (Kernel.Prelude.Maybe Domain.Types.Common.MultimodalTravelMode),
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantOperatingCityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)
   }

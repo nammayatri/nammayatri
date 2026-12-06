@@ -18,31 +18,11 @@ import Kernel.Utils.Common
 import Kernel.Utils.Dhall
 import Kernel.Utils.FlowLogging
 import OpenMeter.TransitionsSpec (openMeterTransitionsTests)
-import qualified SharedCabAllocationTests
-import qualified SharedCabBoardingTests
-import qualified SharedCabCallTests
-import qualified SharedCabCheckInTests
-import qualified SharedCabCheckedInStatusTests
-import qualified SharedCabConfigTests
-import qualified SharedCabDegradedSweepTests
-import qualified SharedCabDegradedTests
-import qualified SharedCabDemandTests
-import qualified SharedCabDriverActionTests
-import qualified SharedCabExpiryTests
-import qualified SharedCabLegStateTests
-import qualified SharedCabLockTests
-import qualified SharedCabNoShowTests
-import qualified SharedCabNotifyTests
 import qualified SharedCabPassRulesTests
-import qualified SharedCabRefundPolicyTests
-import qualified SharedCabRefundRetryTests
-import qualified SharedCabSeatTests
-import qualified SharedCabSessionTests
-import qualified SharedCabStopProgressTests
-import qualified SharedCabWalkUpTests
 import System.Environment (lookupEnv)
 import System.Environment as Env (setEnv)
 import Test.Tasty (defaultMain, testGroup)
+import qualified TimeWindowBookingTests
 
 main :: IO ()
 main = do
@@ -60,4 +40,4 @@ main = do
 
   -- -- Let the Logs be flushed
   -- threadDelaySec (Seconds 10)
-  defaultMain $ testGroup "rider-app" [SharedCabSessionTests.tests, SharedCabLegStateTests.tests, SharedCabNotifyTests.tests, SharedCabDemandTests.tests, SharedCabConfigTests.tests, SharedCabAllocationTests.tests, SharedCabDriverActionTests.tests, SharedCabExpiryTests.tests, SharedCabStopProgressTests.tests, SharedCabCheckInTests.tests, SharedCabBoardingTests.tests, SharedCabDegradedTests.tests, SharedCabNoShowTests.tests, SharedCabDegradedSweepTests.tests, SharedCabRefundPolicyTests.tests, SharedCabCheckedInStatusTests.tests, SharedCabRefundRetryTests.tests, SharedCabSeatTests.tests, SharedCabLockTests.tests, SharedCabWalkUpTests.tests, SharedCabCallTests.tests, SharedCabPassRulesTests.tests, CorporateShuttleTripRulesTests.tests, openMeterTransitionsTests]
+  defaultMain $ testGroup "rider-app" [SharedCabPassRulesTests.tests, CorporateShuttleTripRulesTests.tests, TimeWindowBookingTests.tests, openMeterTransitionsTests]

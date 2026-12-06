@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module ExternalBPP.ExternalAPI.Metro.CMRL.V2.Encryption
   ( encryptPayload,
     decryptPayload,

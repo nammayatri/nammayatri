@@ -15,9 +15,11 @@ import qualified Tools.Beam.UtilsTH
 data FRFSBookingRating = FRFSBookingRating
   { bookingId :: Data.Text.Text,
     createdAt :: Kernel.Prelude.UTCTime,
+    driverBadges :: Kernel.Prelude.Maybe [Data.Text.Text],
     driverId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
     driverRatingValue :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     feedbackDetails :: Kernel.Prelude.Maybe Data.Text.Text,
+    fleetBadges :: Kernel.Prelude.Maybe [Data.Text.Text],
     fleetNumber :: Kernel.Prelude.Maybe Data.Text.Text,
     fleetRatingValue :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     gtfsId :: Kernel.Prelude.Maybe Data.Text.Text,

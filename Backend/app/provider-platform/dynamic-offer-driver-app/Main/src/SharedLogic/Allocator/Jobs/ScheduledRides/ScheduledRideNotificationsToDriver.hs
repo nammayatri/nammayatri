@@ -44,6 +44,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Scheduler
 import SharedLogic.Allocator
+import qualified SharedLogic.Booking as SBooking
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantMessage as CMM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
@@ -87,7 +88,7 @@ sendScheduledRideNotificationsToDriver Job {id, jobInfo} = withLogTag ("JobId-" 
   let isNotificationRequired = not onlyIfOffline || (driverInfo.mode /= Just DInfo.ONLINE)
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantDoesNotExist merchantId.getId)
   now <- getCurrentTime
-  if booking.status `elem` [DB.CANCELLED, DB.REALLOCATED]
+  if booking.status `elem` (DB.CANCELLED : SBooking.replacedBookingStatuses)
     then return Complete
     else do
       when isNotificationRequired do

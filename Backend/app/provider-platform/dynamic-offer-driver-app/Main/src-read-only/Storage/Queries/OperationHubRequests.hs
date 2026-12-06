@@ -17,15 +17,16 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.OperationHubRequests as Beam
 import Storage.Queries.OperationHubRequestsExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.OperationHubRequests.OperationHubRequests -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.OperationHubRequests.OperationHubRequests -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.OperationHubRequests.OperationHubRequests] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.OperationHubRequests.OperationHubRequests] -> m ()
 createMany = traverse_ create
 
 findByCreatorStatusAndType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Person.Person -> Domain.Types.OperationHubRequests.RequestStatus -> Domain.Types.OperationHubRequests.RequestType -> m [Domain.Types.OperationHubRequests.OperationHubRequests])
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  (Domain.Types.OperationHubRequests.RequestStatus -> (Domain.Types.OperationHubRequests.RequestType -> m [Domain.Types.OperationHubRequests.OperationHubRequests]))
 findByCreatorStatusAndType creatorId requestStatus requestType = do
   findAllWithKV
     [ Se.And
@@ -37,24 +38,28 @@ findByCreatorStatusAndType creatorId requestStatus requestType = do
 
 findOneByRequestStatusAndDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.OperationHubRequests.RequestStatus -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) -> m (Maybe Domain.Types.OperationHubRequests.OperationHubRequests))
+  Domain.Types.OperationHubRequests.RequestStatus ->
+  (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) -> m (Maybe Domain.Types.OperationHubRequests.OperationHubRequests))
 findOneByRequestStatusAndDriverId requestStatus driverId = do findOneWithKV [Se.And [Se.Is Beam.requestStatus $ Se.Eq requestStatus, Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId <$> driverId)]]
 
 findOneByRequestStatusAndRegistrationNo ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.OperationHubRequests.RequestStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Domain.Types.OperationHubRequests.OperationHubRequests))
+  Domain.Types.OperationHubRequests.RequestStatus ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Domain.Types.OperationHubRequests.OperationHubRequests))
 findOneByRequestStatusAndRegistrationNo requestStatus registrationNo = do findOneWithKV [Se.And [Se.Is Beam.requestStatus $ Se.Eq requestStatus, Se.Is Beam.registrationNo $ Se.Eq registrationNo]]
 
 updateInspectionResponse ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe [Domain.Types.OperationHubRequests.InspectionResponseItem] -> Kernel.Types.Id.Id Domain.Types.OperationHubRequests.OperationHubRequests -> m ())
+  Kernel.Prelude.Maybe [Domain.Types.OperationHubRequests.InspectionResponseItem] ->
+  (Kernel.Types.Id.Id Domain.Types.OperationHubRequests.OperationHubRequests -> m ())
 updateInspectionResponse inspectionResponse id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.inspectionResponse (Kernel.Prelude.toJSON <$> inspectionResponse), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateStatusWithDetails ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.OperationHubRequests.RequestStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) -> Kernel.Types.Id.Id Domain.Types.OperationHubRequests.OperationHubRequests -> m ())
+  Domain.Types.OperationHubRequests.RequestStatus ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) -> (Kernel.Types.Id.Id Domain.Types.OperationHubRequests.OperationHubRequests -> m ()))))
 updateStatusWithDetails requestStatus remarks fulfilledAt operatorId id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -68,10 +73,11 @@ updateStatusWithDetails requestStatus remarks fulfilledAt operatorId id = do
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.OperationHubRequests.OperationHubRequests -> m (Maybe Domain.Types.OperationHubRequests.OperationHubRequests))
+  Kernel.Types.Id.Id Domain.Types.OperationHubRequests.OperationHubRequests ->
+  m (Maybe Domain.Types.OperationHubRequests.OperationHubRequests)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.OperationHubRequests.OperationHubRequests -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.OperationHubRequests.OperationHubRequests -> m ()
 updateByPrimaryKey (Domain.Types.OperationHubRequests.OperationHubRequests {..}) = do
   _now <- getCurrentTime
   updateWithKV

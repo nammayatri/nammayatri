@@ -26,7 +26,7 @@ import Kernel.Utils.Common
 import qualified Tools.Fields as Fields
 
 buildSearchReqV2 ::
-  (HasFlowEnv m r '["_version" ::: Text, "cloudType" ::: Maybe CloudType, "bapHostRedirectMap" ::: BapHostRedirectMap], CacheFlow m r, EsqDBFlow m r, EncFlow m r) =>
+  (HasFlowEnv m r '["_version" ::: Text, "cloudType" ::: Maybe CloudType, "bapHostRedirectMap" ::: BapHostRedirectMap, "enforceSecurityChecks" ::: Bool], CacheFlow m r, EsqDBFlow m r, EncFlow m r) =>
   Subscriber.Subscriber ->
   Search.SearchReqV2 ->
   BaseUrl ->
@@ -38,7 +38,7 @@ buildSearchReqV2 subscriber req actualBapUri = do
   TSearch.buildSearchReq messageId subscriber message context actualBapUri
 
 buildSearchReqV2Raw ::
-  (HasFlowEnv m r '["_version" ::: Text, "cloudType" ::: Maybe CloudType, "bapHostRedirectMap" ::: BapHostRedirectMap], CacheFlow m r, EsqDBFlow m r, EncFlow m r) =>
+  (HasFlowEnv m r '["_version" ::: Text, "cloudType" ::: Maybe CloudType, "bapHostRedirectMap" ::: BapHostRedirectMap, "enforceSecurityChecks" ::: Bool], CacheFlow m r, EsqDBFlow m r, EncFlow m r) =>
   Text ->
   BaseUrl ->
   Search.SearchReqV2 ->

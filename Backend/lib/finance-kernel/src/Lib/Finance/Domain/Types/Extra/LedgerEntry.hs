@@ -1,6 +1,5 @@
 {-# LANGUAGE ApplicativeDo #-}
 {-# OPTIONS_GHC -Wno-dodgy-exports #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Lib.Finance.Domain.Types.Extra.LedgerEntry where
 
@@ -8,7 +7,6 @@ import Data.Aeson
 import Data.OpenApi -- hiding (Example, example, name, tags)
 import Kernel.Prelude
 import Kernel.Types.Common
-import Kernel.Utils.TH
 
 -- Extra code goes here --
 

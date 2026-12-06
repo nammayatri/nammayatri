@@ -567,7 +567,7 @@ issueReportCustomerList (personId, merchantId) language _mbIssueListType mbLimit
   Common.issueReportList (cast personId, cast merchantId, cast person.merchantOperatingCityId) language customerIssueHandle CUSTOMER Nothing mbLimit mbOffset
 
 fetchMedia :: (Id SP.Person, Id DM.Merchant) -> Text -> FlowHandler Text
-fetchMedia (personId, merchantId) = withFlowHandlerAPI . Common.fetchMedia (cast personId, cast merchantId)
+fetchMedia (personId, merchantId) = withFlowHandlerAPI . Common.fetchMedia (cast personId, cast merchantId) customerIssueHandle
 
 mediaFileDownloadLink :: (Id SP.Person, Id DM.Merchant) -> Id Domain.IssueReport -> Text -> FlowHandler Common.MediaFileDownloadLinkRes
 mediaFileDownloadLink (personId, merchantId) issueReportId =

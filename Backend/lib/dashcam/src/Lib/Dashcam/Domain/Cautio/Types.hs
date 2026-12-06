@@ -1,6 +1,3 @@
-{-# LANGUAGE DerivingStrategies #-}
-{-# LANGUAGE TemplateHaskell #-}
-
 module Lib.Dashcam.Domain.Cautio.Types where
 
 import Data.Aeson

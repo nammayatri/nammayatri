@@ -36,7 +36,6 @@ import qualified Data.Aeson.Types as AT
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub, partition)
 import qualified Data.List.NonEmpty as NE
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime (..), addDays, addUTCTime, diffUTCTime, timeOfDayToTime, utctDay)
@@ -84,7 +83,6 @@ import qualified Lib.Finance.Domain.Types.JournalEntryTransaction as Fields
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LedgerEntry
 import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as PgPaymentSettlementReport
 import qualified Lib.Finance.Domain.Types.ReconciliationEntry as ReconciliationEntry
-import qualified Lib.Finance.Domain.Types.ReconciliationSummary as ReconSummary
 import qualified Lib.Finance.Domain.Types.SapJournalEntry as SJE
 import Lib.Finance.Invoice.PdfService
 import qualified Lib.Finance.Invoice.RenderTemplate as FRT
@@ -108,7 +106,6 @@ import qualified Lib.Finance.Storage.Queries.LedgerEntry as QLedgerEntry
 import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerEntryExtra
 import qualified Lib.Finance.Storage.Queries.PgPaymentSettlementReportExtra as QPgPaymentSettlementReport
 import qualified Lib.Finance.Storage.Queries.ReconciliationEntryExtra as QReconEntryExtra
-import qualified Lib.Finance.Storage.Queries.ReconciliationSummaryExtra as QReconSummaryExtra
 import qualified Lib.Finance.Storage.Queries.SapJournalEntry as QSJE
 import qualified Lib.Payment.Domain.Types.PaymentOrder as PaymentOrder
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as PaymentTransaction
@@ -153,6 +150,9 @@ defaultPageLimit = 20
 
 maxPageLimit :: Int
 maxPageLimit = 100
+
+reconMaxPageLimit :: Int
+reconMaxPageLimit = 1000
 
 mkPageLimit :: Maybe Int -> Int
 mkPageLimit = min maxPageLimit . max 0 . fromMaybe defaultPageLimit
@@ -825,69 +825,61 @@ getFinanceManagementFinanceReconciliation ::
   Maybe UTCTime ->
   Maybe Int ->
   Maybe Int ->
+  Maybe [ReconT.ReconciliationStatus] ->
   Maybe UTCTime ->
   ReconT.Domain ->
   ReconT.DataSource ->
   ReconT.DataSource ->
   Flow API.ReconciliationRes
-getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLimit mbOffset mbToDate domain source target = do
+getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLimit mbOffset mbReconStatuses mbToDate domain source target = do
   merchant <- SMerchant.findMerchantByShortId merchantShortId
-  _merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
 
   let spec = ReconT.ReconciliationSpec {domain, source, target}
-      limit = mkPageLimit mbLimit
+      -- Export pages through the whole day, so this list allows bigger pages than the shared cap.
+      limit = min reconMaxPageLimit . max 0 $ fromMaybe defaultPageLimit mbLimit
       offset = mkPageOffset mbOffset
+      statuses = fromMaybe [] mbReconStatuses
       -- Subtract IST offset (5h 30m) from incoming dates before querying (DB stores UTC).
       istOffset = secondsToNominalDiffTime 19800
       adjustedFromDate = addUTCTime (- istOffset) <$> mbFromDate
       adjustedToDate = addUTCTime (- istOffset) <$> mbToDate
 
-  summaries <- QReconSummaryExtra.findByDateRangeAndSpec domain source target adjustedFromDate adjustedToDate
-  -- One summary per hourly chunk (re-runs add duplicates), combined across the range.
-  let chunkSummaries = Map.elems $ Map.fromListWith preferredRun [(s.reconciliationDate, s) | s <- summaries]
-      summaryRes = combineSummaries chunkSummaries
+  -- Re-runs and the sweep make summary counts unsummable, so the cards are summed from the entries, in the database.
+  statusTotals <- QReconEntryExtra.findStatusAggregates domain source target merchantOpCityId.getId adjustedFromDate adjustedToDate
+  -- An 'Individual' recipe has no groups to sum; specs outside this registry (RSF) may.
+  groupTotals <- case (.grouping) <$> ReconJob.lookupRecipe (reconciliationRegistry :: ReconJob.RecipeRegistry Flow) spec of
+    Just ReconT.Individual -> pure []
+    _ -> QReconEntryExtra.findGroupAggregates domain source target merchantOpCityId.getId adjustedFromDate adjustedToDate
+  page <- QReconEntryExtra.findPageBySpecScopeAndDateRange domain source target merchantOpCityId.getId adjustedFromDate adjustedToDate statuses limit offset
 
-  entries <- QReconEntryExtra.findBySummaryIdsWithPagination (map (.id) chunkSummaries) limit offset
-
-  let (matched, mismatched) = partition (\e -> e.reconStatus == ReconT.MATCHED) entries
+  let (matched, mismatched) = partition (\e -> e.reconStatus == ReconT.MATCHED) page
   pure
     API.ReconciliationRes
-      { summary = summaryRes,
+      { summary = toApiSummary (ReconRunner.aggregateTotals statusTotals groupTotals),
+        totalItems = sum [t.aggCount | t <- statusTotals, null statuses || t.aggStatus `elem` statuses],
         exceptions = map (toReconEntry spec) mismatched,
         completed = map (toReconEntry spec) matched
       }
   where
-    preferredRun :: ReconSummary.ReconciliationSummary -> ReconSummary.ReconciliationSummary -> ReconSummary.ReconciliationSummary
-    preferredRun a b = if runRank a >= runRank b then a else b
-      where
-        runRank s = (s.status == ReconSummary.COMPLETED, s.createdAt)
-
-    -- Match rate over decided entries, as the runner computes it per chunk.
-    combineSummaries :: [ReconSummary.ReconciliationSummary] -> API.ReconciliationSummary
-    combineSummaries ss =
-      let matched = sum (map (.matchedRecords) ss)
-          discrepancies = sum (map (.totalDiscrepancies) ss)
-          decided = matched + discrepancies
-       in API.ReconciliationSummary
-            { totalDiscrepancies = discrepancies,
-              matchedRecords = matched,
-              matchRate =
-                if decided > 0
-                  then show ((fromIntegral matched * 100 / fromIntegral decided) :: Double) <> "%"
-                  else "0%",
-              sourceTotal = sum (map (.sourceTotal) ss),
-              targetTotal = sum (map (.targetTotal) ss),
-              varianceAmount = sum (map (.varianceAmount) ss),
-              disputeAmountTotal = sum (map (.disputeAmountTotal) ss)
-            }
+    toApiSummary :: ReconRunner.EntryTotals -> API.ReconciliationSummary
+    toApiSummary t =
+      API.ReconciliationSummary
+        { totalRecords = Just t.totalRecords,
+          totalDiscrepancies = t.totalDiscrepancies,
+          matchedRecords = t.matchedRecords,
+          matchRate = t.matchRate,
+          sourceTotal = t.sourceTotal,
+          targetTotal = t.targetTotal,
+          varianceAmount = t.varianceAmount,
+          disputeAmountTotal = t.disputeAmountTotal
+        }
 
     toReconEntry :: ReconT.ReconciliationSpec -> ReconciliationEntry.ReconciliationEntry -> API.ReconciliationEntry
     toReconEntry spec entry =
       let meta = decodeEntityMeta entry.entityMeta
+          targetSide = targetMeta entry meta
           remainingBal = metaField meta "remainingSubscriptionBalance"
-          isPurchaseVsTxn =
-            (spec.source == ReconT.SUBSCRIPTION_PURCHASE)
-              && (spec.target == ReconT.LEDGER)
           mSubId = subscriptionPurchaseIdFromReconEntry entry
           baseEntry =
             API.ReconciliationEntry
@@ -923,13 +915,20 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 totalTransactionAmount = metaField meta "totalTransactionAmount",
                 subscriptionPurchaseId = Nothing,
                 purchaseTimestamp = Nothing,
-                purchaseStatus = Nothing,
+                purchaseStatus = metaField meta "purchaseStatus",
                 planName = Nothing,
                 entitledAmount = Nothing,
                 consumedAmount = Nothing,
                 remainingAmount = Nothing,
-                transactionType = Nothing,
+                transactionType = targetTxnTypes targetSide,
                 linkedEntityId = Nothing,
+                rideCompletedAt = Nothing,
+                -- ── Report fields ─────────────────────────────────
+                rideId = metaField meta "rideId",
+                fleetOwnerId = metaField meta "fleetOwnerId",
+                paymentMode = metaField meta "mode",
+                rideEndTime = metaField meta "rideEndTime",
+                sourceCreatedAt = metaField meta "createdAt",
                 -- ── B1: stable identity + upsert bookkeeping ──────
                 entryKey = Just entry.entryKey,
                 firstSeenAt = Just entry.firstSeenAt,
@@ -943,8 +942,8 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 groupSourceTotal = entry.groupSourceTotal,
                 groupTargetAmount = entry.groupTargetAmount
               }
-       in if isPurchaseVsTxn
-            then
+       in case (spec.source, spec.target) of
+            (ReconT.SUBSCRIPTION_PURCHASE, ReconT.LEDGER) ->
               baseEntry
                 { API.subscriptionPurchaseId = mSubId,
                   API.purchaseTimestamp = entry.transactionDate,
@@ -955,7 +954,23 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                   API.remainingAmount = remainingBal,
                   API.linkedEntityId = mSubId
                 }
-            else baseEntry
+            -- The row is a booking; its ride is the linked entity. The purchases are
+            -- the ones the ride debit drew from; a ride can span two.
+            (ReconT.DSR, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.linkedEntityId = metaField meta "rideId",
+                  API.rideCompletedAt = metaField meta "rideCompletedAt",
+                  API.subscriptionPurchaseId = case metaField targetSide "subscriptionPurchaseIds" of
+                    Just purchaseIds@(_ : _) -> Just (T.intercalate ", " purchaseIds)
+                    _ -> Nothing
+                }
+            (ReconT.DSSR, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.subscriptionPurchaseId = entry.entityId,
+                  API.purchaseTimestamp = metaField meta "purchaseTimestamp",
+                  API.purchaseStatus = metaField meta "purchaseStatus"
+                }
+            _ -> baseEntry
 
     -- Decode the entity's meta blob once per entry; recipes serialize it as
     -- an object, so anything else (unlikely) parses as an empty map.
@@ -970,11 +985,25 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
         AT.Success x -> Just x
         _ -> Nothing
 
+    -- Target-side meta: the runner keeps it under "target" on a source's entry; an orphan target's entry holds it whole.
+    targetMeta :: ReconciliationEntry.ReconciliationEntry -> AKM.KeyMap A.Value -> AKM.KeyMap A.Value
+    targetMeta entry obj
+      | isNothing entry.sourceRecordId = obj
+      | otherwise = case AKM.lookup "target" obj of
+        Just (A.Object tgt) -> tgt
+        _ -> AKM.empty
+
+    targetTxnTypes :: AKM.KeyMap A.Value -> Maybe Text
+    targetTxnTypes tgt = case metaField tgt "referenceTypes" of
+      Just types@(_ : _) -> Just (T.intercalate ", " types)
+      _ -> metaField tgt "referenceType"
+
 -- | Trigger a reconciliation job.
 --
 --   Two modes, selected by which field the caller sets:
 --
---     * 'day' present  → immediate one-off run for that IST calendar day.
+--     * 'day' present  → immediate one-off run for that IST calendar day
+--                         (today only for 'PerSourcePerDay' recipes).
 --     * 'runAt' present → daily auto-schedule at that IST time-of-day.
 --                         The wrapper 'ReconciliationScheduler' job fires
 --                         daily, each fire processing D-2 (see that
@@ -1016,12 +1045,18 @@ postFinanceManagementReconciliationTrigger merchantShortId opCity req = do
             InvalidRequest $
               "No recipe registered for spec " <> ReconT.specKey spec
         Just recipe -> do
-          let rangeFrom = istMidnightAsUtc day
-              rangeTo = istMidnightAsUtc (addDays 1 day)
-              chunks =
+          now <- getCurrentTime
+          chunks <- case recipe.entryKeying of
+            ReconT.PerSource ->
+              pure $
                 ReconRunner.planChunks
                   recipe.chunkPlan
-                  ReconT.DateRange {from = rangeFrom, to = rangeTo}
+                  ReconT.DateRange {from = istMidnightAsUtc day, to = istMidnightAsUtc (addDays 1 day)}
+            -- Reads sources as they are now, so a past day cannot be rebuilt; one run covers today.
+            ReconT.PerSourcePerDay -> do
+              unless (day == utcToIstDay now) $
+                throwError $ InvalidRequest $ ReconT.specKey spec <> " checks subscriptions as they are now, so it can only be run for today (IST)."
+              pure [ReconT.DateRange {from = istMidnightAsUtc day, to = now}]
           forM_ chunks $ \chunk -> do
             let jobData =
                   ReconJob.RecipeJobInput
@@ -1733,7 +1768,7 @@ getFinanceManagementFinanceWalletLedgerImpl ::
   Flow API.WalletLedgerRes
 getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mbFleetOperatorId mbConcernedIndividualId mbFrom mbLimit mbOffset mbSourceType mbTo ledgerAccountType = do
   merchant <- SMerchant.findMerchantByShortId merchantShortId
-  void $ CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
 
   let limit = mkPageLimit mbLimit
       offset = mkPageOffset mbOffset
@@ -1775,7 +1810,7 @@ getFinanceManagementFinanceWalletLedgerImpl merchantShortId opCity mbDriverId mb
           -- cutoff and eligibility all resolve inside the kernel — this handler only
           -- asks for the number (TDS reimbursements count as redeemable straight away).
           mbLockedBalance <- case ledgerAccountType of
-            LiabilityLedger -> Just . (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs account []
+            LiabilityLedger -> Just . (.nonRedeemable) <$> FinanceBalance.getBalanceAmountsWith WalletService.alwaysRedeemableWalletRefs merchantOpCityId.getId account []
             ControlLedger -> pure Nothing
 
           -- Get last wallet update time from latest ledger entry

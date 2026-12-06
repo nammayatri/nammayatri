@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Domain.Action.Dashboard.Management.SpecialZoneQueue
   ( postSpecialZoneQueueTriggerNotify,
     getSpecialZoneQueueTriggerNotifyStatus,
@@ -16,13 +14,11 @@ import qualified API.Types.ProviderPlatform.Management.SpecialZoneQueue as SZQT
 import qualified Dashboard.Common as Common
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
-import qualified Data.Text as T
-import Data.Time (NominalDiffTime, addUTCTime, diffUTCTime)
+import Data.Time (NominalDiffTime)
 import qualified Data.Vector as V
 import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person as DP
-import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.SpecialZoneQueueRequest as DSZQR
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleServiceTier as Fields
@@ -31,12 +27,9 @@ import qualified Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (getDbHash)
 import Kernel.External.Maps.Types (LatLong (..))
-import Kernel.Prelude (read)
-import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
-import Kernel.Types.Common (Seconds (..))
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Queries.GateInfo as QGI

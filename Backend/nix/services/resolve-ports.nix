@@ -77,7 +77,8 @@ pkgs.writeShellApplication {
     }
 
     # Strategy: try base..base+99, then +1000..+1099, then +2000..+2099, ...
-    # check_bus=true also reserves port+10000 (Redis cluster bus port).
+    # check_bus=true also reserves port-10000 (Redis cluster bus port, see the
+    # cluster1 nodes in nammayatri.nix: kept below the ephemeral range).
     find_free_port() {
       local base=$1
       local check_bus=''${2:-false}
@@ -93,8 +94,8 @@ pkgs.writeShellApplication {
           fi
           if ! is_port_in_use "$port"; then
             if [[ "$check_bus" == "true" ]]; then
-              local bus_port=$((port + 10000))
-              if [[ $bus_port -lt 65535 ]] && ! is_port_in_use "$bus_port"; then
+              local bus_port=$((port - 10000))
+              if [[ $bus_port -gt 1024 ]] && ! is_port_in_use "$bus_port"; then
                 echo "$port"
                 return
               fi
@@ -143,7 +144,7 @@ pkgs.writeShellApplication {
         assigned_ports[$resolved_port]=1
 
         if [[ "$check_bus" == "true" ]]; then
-          assigned_ports[$((resolved_port + 10000))]=1
+          assigned_ports[$((resolved_port - 10000))]=1
         fi
 
         if [[ "$resolved_port" != "$base_port" ]]; then

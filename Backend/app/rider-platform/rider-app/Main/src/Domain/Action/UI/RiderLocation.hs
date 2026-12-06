@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.RiderLocation (postIdentifyNearByBus) where
 
 import qualified API.Types.UI.RiderLocation
@@ -18,7 +16,6 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Common
 import Kernel.Types.Id
-import qualified Kernel.Types.Id
 import qualified Kernel.Utils.CalculateDistance
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)

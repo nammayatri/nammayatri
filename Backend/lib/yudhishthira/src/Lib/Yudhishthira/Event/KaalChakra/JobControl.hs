@@ -1,5 +1,4 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE TypeApplications #-}
 
 -- Dashboard control (reschedule/cancel/delete/list) over Kaal Chakra scheduler jobs,
 -- plus the guard every chakra job runner goes through. Generic over the app's job

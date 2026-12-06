@@ -1,9 +1,3 @@
-{-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE StandaloneDeriving #-}
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 -- Common types and functions to break import cycles between UI.Ride, UI.Ride.EndRide, and Dashboard.Ride
 module Domain.Action.UI.Ride.Common
   ( DriverRideRes (..),
@@ -123,6 +117,7 @@ import Kernel.Types.Price
 import qualified Kernel.Types.Time as Fields
 import Kernel.Utils.Common (fromMaybeM, logError, logInfo, throwError, withTryCatch)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Queries.SpecialLocation as QSL
 import qualified Lib.Types.GateInfoExtra as DGI
@@ -317,6 +312,7 @@ data DriverRideRes = DriverRideRes
     amountToBeSettledOnline :: Maybe HighPrecMoney,
     amountToCollectInCashWithCurrency :: Maybe PriceAPIEntity,
     amountToBeSettledOnlineWithCurrency :: Maybe PriceAPIEntity,
+    offerRedemptionMessage :: Maybe TranslatedText,
     rideEarnings :: Maybe RideEarnings,
     customerLanguage :: Maybe Maps.Language,
     driverCancellationNotAllowed :: Maybe Bool,
@@ -717,6 +713,20 @@ mkExoPhone mbExophone booking =
     (\exophone -> if not exophone.isPrimaryDown then exophone.primaryPhone else exophone.backupPhone)
     mbExophone
 
+fixedPriceOfferMessage :: (CacheFlow m r, EsqDBFlow m r) => KET.Language -> DRB.Booking -> DRide.Ride -> m (Maybe TranslatedText)
+fixedPriceOfferMessage language booking ride
+  | isJust booking.fixedPriceIncludedCharges && ride.status == DRide.COMPLETED && maybe False (> 0) ride.discountAmount = do
+    let mbOfferMessage = (ride.offerDriverMessages >>= decodeMessages) >>= \messages -> Map.lookup (pack (show language)) messages <|> Map.lookup (pack (show KET.ENGLISH)) messages
+    Just <$> maybe (CQTranslations.findTranslatedText (Just ride.merchantOperatingCityId) language (OfferRedemption_Message redemptionMethod) (defaultMessage redemptionMethod)) (pure . textAsReceived) mbOfferMessage
+  | otherwise = pure Nothing
+  where
+    redemptionMethod = fromMaybe DOffer.MANUAL_REDEMPTION booking.fixedPriceRedemptionMethod
+    defaultMessage = \case
+      DOffer.CREDIT_TO_WALLET -> "Offer amount will be added to your wallet"
+      DOffer.MANUAL_REDEMPTION -> "Offer amount will be paid to you separately"
+    decodeMessages :: A.Value -> Maybe (Map.Map Text Text)
+    decodeMessages = A.parseMaybe A.parseJSON
+
 -- | The booking's tier name in the reader's language; with no language, or in a special zone (whose own tier name ops typed), the stored name.
 translatedTierName :: (CacheFlow m r, EsqDBFlow m r) => Maybe KET.Language -> DRB.Booking -> m TranslatedText
 translatedTierName mbLanguage booking = case mbLanguage of
@@ -892,6 +902,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
       Just <$> buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
     Nothing -> pure Nothing
   tierName <- translatedTierName (Just language) booking
+  offerRedemptionMessage <- fixedPriceOfferMessage language booking ride
 
   return $
     DriverRideRes
@@ -1022,6 +1033,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         amountToBeSettledOnline = roundAmountByCurrency' ride.currency <$> mbAmountToBeSettledOnline,
         amountToCollectInCashWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> mbAmountToCollectInCash,
         amountToBeSettledOnlineWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> mbAmountToBeSettledOnline,
+        offerRedemptionMessage,
         rideEarnings = mbRideEarningsVal,
         customerLanguage = booking.customerLanguage,
         isAutoAccepted = booking.isAutoAccepted,

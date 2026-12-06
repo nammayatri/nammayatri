@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 -- | Fleet Communication Framework: create/send messages, list sent/drafts/received,
 -- delivery status, and recipient resolution. WEB channel is updated in-process;
 -- PUSH/SMS/WhatsApp are published to Kafka and processed by a consumer (one message
@@ -58,14 +56,12 @@ import SharedLogic.DriverOnboarding (isFleetRole)
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.Merchant as CQM
-import qualified Storage.CachedQueries.Merchant.MerchantMessage as CMM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Communication as QComm
 import qualified Storage.Queries.CommunicationDelivery as QDelivery
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOperatorAssociationExtra as QFOA
-import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.MerchantMessage as QMM
 import qualified Storage.Queries.OnboardingList.DriverList as QDriverList
 import qualified Storage.Queries.OnboardingList.FleetList as QFleetList

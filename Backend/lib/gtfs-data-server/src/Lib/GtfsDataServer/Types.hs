@@ -1,5 +1,3 @@
-{-# LANGUAGE DuplicateRecordFields #-}
-
 module Lib.GtfsDataServer.Types where
 
 import qualified BecknV2.FRFS.Enums

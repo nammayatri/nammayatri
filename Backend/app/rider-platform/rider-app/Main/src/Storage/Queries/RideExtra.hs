@@ -516,7 +516,7 @@ findAllByRiderIdAndDriverNumber (Id personId) mbLimit mbOffset mbOnlyActive mbBo
     findAllWithOptionsKV
       [ Se.And
           ( [Se.Is BeamB.riderId $ Se.Eq personId]
-              <> ([Se.Is BeamB.status $ Se.Not $ Se.In [DRB.COMPLETED, DRB.CANCELLED, DRB.REALLOCATED] | isOnlyActive])
+              <> ([Se.Is BeamB.status $ Se.Not $ Se.In ([DRB.COMPLETED, DRB.CANCELLED] <> DRB.replacedBookingStatuses) | isOnlyActive])
               <> ([Se.Is BeamB.status $ Se.Eq (fromJust mbBookingStatus) | isJust mbBookingStatus])
               <> ([Se.Is BeamB.clientId $ Se.Eq (getId <$> mbClientId) | isJust mbClientId])
           )
@@ -723,3 +723,13 @@ findAnchorByBPPRideId bppRideId =
     rides -> do
       anchored <- filterM (\ride -> maybe False (isJust . (.bppBookingId)) <$> QB.findById ride.bookingId) rides
       pure (listToMaybe anchored <|> listToMaybe rides)
+
+-- | Stops are read only when hasStops is set, so a stop change on a ride booked without stops sets it.
+updateHasStops :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Ride -> Maybe Bool -> m ()
+updateHasStops rideId hasStops = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.hasStops hasStops,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]

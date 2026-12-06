@@ -122,6 +122,7 @@ type API =
            :> Header "x-config-version" Version
            :> Header "x-react-bundle-version" Text
            :> Header "x-device" Text
+           :> Header "x-client-features" Text
            :> ReqBody '[JSON] DDriver.DriverRespondReq
            :> Post '[JSON] DDriver.DriverRespondRes
            :<|> "profile"
@@ -143,6 +144,7 @@ type API =
                     :> Header "x-config-version" Version
                     :> Header "x-react-bundle-version" Text
                     :> Header "x-device" Text
+                    :> Header "x-client-features" Text
                     :> ReqBody '[JSON] DDriver.UpdateDriverReq
                     :> Post '[JSON] DDriver.UpdateDriverRes
                   :<|> "stats"
@@ -344,8 +346,8 @@ getHomeLocations = withFlowHandlerAPI . DDriver.getHomeLocations
 deleteHomeLocation :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id DDHL.DriverHomeLocation -> FlowHandler APISuccess
 deleteHomeLocation (personId, merchantId, merchantOpCityId) = withFlowHandlerAPI . DDriver.deleteHomeLocation (personId, merchantId, merchantOpCityId)
 
-updateDriver :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> DDriver.UpdateDriverReq -> FlowHandler DDriver.UpdateDriverRes
-updateDriver tokenInfo@(personId, _, _) mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId . DDriver.updateDriver tokenInfo mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice
+updateDriver :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> Maybe Text -> DDriver.UpdateDriverReq -> FlowHandler DDriver.UpdateDriverRes
+updateDriver tokenInfo@(personId, _, _) mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId . DDriver.updateDriver tokenInfo mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures
 
 getNearbySearchRequests ::
   (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) ->
@@ -369,10 +371,11 @@ respondQuote ::
   Maybe Version ->
   Maybe Text ->
   Maybe Text ->
+  Maybe Text ->
   DDriver.DriverRespondReq ->
   FlowHandler DDriver.DriverRespondRes
-respondQuote (personId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice =
-  withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId . DDriver.respondQuote (personId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice
+respondQuote (personId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures =
+  withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId . DDriver.respondQuote (personId, merchantId, merchantOpCityId) clientId mbBundleVersion mbClientVersion mbConfigVersion mbReactBundleVersion mbDevice mbClientFeatures
 
 getStats :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Day -> FlowHandler DDriver.DriverStatsRes
 getStats day = withFlowHandlerAPI . DDriver.getStats day

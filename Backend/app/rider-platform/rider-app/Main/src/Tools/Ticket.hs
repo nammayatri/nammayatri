@@ -16,6 +16,7 @@ module Tools.Ticket
   ( createTicket,
     updateSosTicket,
     createSosTicket,
+    getRideEndFeedbackChannelId,
     updateTicket,
     updateTicketOnService,
     updateTicketStatus,
@@ -35,6 +36,7 @@ import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import EulerHS.Prelude
 import qualified Kernel.External.Ticket.Interface as TI
 import qualified Kernel.External.Ticket.Interface.Types as Ticket
+import qualified Kernel.External.Ticket.Interface.Types as UpdateTicketReq (UpdateTicketReq (..))
 import qualified Kernel.External.Ticket.Types as TicketTypes
 import qualified Kernel.External.Ticket.XyneSpaces.Config as Fields
 import Kernel.Types.Common
@@ -177,6 +179,24 @@ resolveXyneSosTarget merchantId mocId = do
         Just (DMSC.IssueTicketServiceConfig xyneConfig@(Ticket.XyneSpacesConfig cfg)) -> cfg.sosChannelId <&> (xyneConfig,)
         _ -> Nothing
 
+-- | The Xyne channel the city keeps for ride-end feedback tickets, if it has
+-- one. 'Nothing' (no Xyne config, no such channel, or a failed lookup) leaves
+-- the ticket in the city's usual channel, so this never fails the caller.
+getRideEndFeedbackChannelId :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> m (Maybe Text)
+getRideEndFeedbackChannelId merchantId mocId = do
+  result <-
+    withTryCatch "getRideEndFeedbackChannelId" $
+      getOneConfig
+        (MerchantServiceConfigDimensions {merchantOperatingCityId = mocId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.IssueTicketService TicketTypes.XyneSpaces)})
+        Nothing
+  case result of
+    Right mbXyneServiceConfig -> pure $ case mbXyneServiceConfig <&> (.serviceConfig) of
+      Just (DMSC.IssueTicketServiceConfig (Ticket.XyneSpacesConfig cfg)) -> cfg.rideEndFeedbackChannelId
+      _ -> Nothing
+    Left err -> do
+      logError $ "getRideEndFeedbackChannelId failed mocId=" <> mocId.getId <> " err=" <> show err
+      pure Nothing
+
 -- | Update a ticket on a specific configured provider, bypassing the
 -- primary/secondary dispatch. Used by the shared chat-forwarding path to
 -- target XyneSpaces even when it runs as a secondary alongside a primary
@@ -253,7 +273,7 @@ fanOutUpdates merchantId mocId secondaries mbAdditionalTicketId req =
         logError $ "fanOutUpdates: merchant configured with multiple secondary providers " <> show (svc : rest) <> "; only one is supported, using " <> show svc
       -- Retarget the update request at the secondary's own ticketId; the
       -- comment, status, media, etc. stay the same across providers.
-      let secondaryReq = (req :: Ticket.UpdateTicketReq) {Ticket.ticketId = additionalTicketId}
+      let secondaryReq = req {UpdateTicketReq.ticketId = additionalTicketId}
       result <- withTryCatch "updateTicket:secondary" (callUpdateTicket merchantId mocId svc secondaryReq)
       case result of
         Right _ -> logInfo $ "updateTicket:secondary success service=" <> show svc <> " ticketId=" <> additionalTicketId

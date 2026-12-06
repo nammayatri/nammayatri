@@ -219,12 +219,6 @@ driverCallReq fromPhone toPhone callStatusId entityId =
       appletId = Nothing
     }
 
-isSharedCabCallEntity :: Text -> Bool
-isSharedCabCallEntity = T.isPrefixOf sharedCabCallPrefix
-
-sharedCabCallPrefix :: Text
-sharedCabCallPrefix = "sharedcab:"
-
 buildDriverCallStatus :: MonadTime m => Id SCS.CallStatus -> Text -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> CallTypes.InitiateCallResp -> m SCS.CallStatus
 buildDriverCallStatus callStatusId entityId merchantId merchantOpCityId exotelResponse = do
   now <- getCurrentTime
@@ -480,8 +474,7 @@ sendFCMToBAPOnFailedCallStatus ::
   Either (Id Person.Person) (Maybe Text) ->
   m Bool
 sendFCMToBAPOnFailedCallStatus callStatus idInfo = do
-  -- a shared-cab driver's call is keyed by the rider-app booking, not a ride: there is no ride to nudge the BAP about
-  if isFailureStatus callStatus && not (either (const False) (maybe False isSharedCabCallEntity) idInfo)
+  if isFailureStatus callStatus
     then do
       deploymentVersion <- asks (.version)
       (ride, booking) <- case idInfo of

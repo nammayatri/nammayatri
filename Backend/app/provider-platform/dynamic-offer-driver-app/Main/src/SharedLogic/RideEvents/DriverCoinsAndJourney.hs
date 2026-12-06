@@ -141,12 +141,11 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
                 Just fpId -> maybe 0 (fromMaybe 0 . (.parkingCharge)) <$> QFareParameters.findById fpId
                 Nothing -> pure 0
             let fareAmount = fromMaybe 0 ride.fare
-                tollAmount = fromMaybe 0 ride.tollCharges
                 earningsDelta = roundToIntegral (getHighPrecMoney fareAmount)
-                -- MG net: final fare − toll − parking (never negative).
-                netEarningsDelta =
-                  max 0 $
-                    roundToIntegral (getHighPrecMoney (fareAmount - tollAmount - parkingCharge))
+                -- MG net base: final fare with toll kept. Parking stripped per-CJM in
+                -- accumulateCurrentMetricsEarnings via streakEndRewardMetadata.includeExtraCharges.
+                netEarningsDelta = max 0 earningsDelta
+                parkingChargeDelta = max 0 $ roundToIntegral (getHighPrecMoney parkingCharge)
                 distanceDelta = maybe 0 getMeters ride.chargeableDistance
                 rideTimeDelta =
                   fromMaybe 0 $
@@ -158,6 +157,7 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
                     { ridesDelta = 1,
                       earningsDelta,
                       netEarningsDelta,
+                      parkingChargeDelta,
                       distanceMetersDelta = distanceDelta,
                       rideTimeSecondsDelta = rideTimeDelta
                     }

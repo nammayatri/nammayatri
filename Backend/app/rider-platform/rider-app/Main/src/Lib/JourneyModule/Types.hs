@@ -290,8 +290,7 @@ data JourneyLegStateData = JourneyLegStateData
     mode :: DTrip.MultimodalTravelMode,
     fleetNo :: Maybe Text,
     serviceTierType :: Maybe Spec.ServiceTierType,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    sharedCab :: Maybe SharedCabLeg.SharedCabLegStatus
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
   }
   deriving stock (Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

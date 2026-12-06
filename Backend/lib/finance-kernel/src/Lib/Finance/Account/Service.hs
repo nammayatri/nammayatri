@@ -4,7 +4,6 @@
   Concrete account operations for domain use.
   Uses generated Beam queries internally.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module Lib.Finance.Account.Service
   ( -- * Account operations
@@ -62,7 +61,6 @@ createAccount input = do
             balance = 0, -- Accounts always start at 0
             status = Active,
             merchantId = input.merchantId,
-            merchantOperatingCityId = input.merchantOperatingCityId,
             description = Nothing,
             createdAt = now,
             updatedAt = now

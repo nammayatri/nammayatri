@@ -13,6 +13,7 @@ import qualified Domain.Types.Estimate
 import qualified Domain.Types.FRFSQuote
 import qualified Domain.Types.FRFSQuoteCategoryType
 import qualified Domain.Types.FRFSTicketBookingStatus
+import qualified Domain.Types.FeedbackForm
 import qualified Domain.Types.IntegratedBPPConfig
 import qualified Domain.Types.Journey
 import qualified Domain.Types.JourneyLeg
@@ -43,7 +44,6 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder
 import Servant
 import qualified SharedLogic.External.Nandi.Types
 import qualified SharedLogic.Offer
-import qualified SharedLogic.SharedCab.LegState
 import qualified Storage.CachedQueries.Merchant.MultiModalBus
 import Tools.Auth
 
@@ -231,7 +231,6 @@ data LegStatus = LegStatus
     fleetNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     legOrder :: Kernel.Prelude.Int,
     mode :: Domain.Types.Trip.MultimodalTravelMode,
-    sharedCab :: Kernel.Prelude.Maybe SharedLogic.SharedCab.LegState.SharedCabLegStatus,
     status :: Lib.JourneyLeg.Types.JourneyLegStatus,
     subLegOrder :: Kernel.Prelude.Int,
     trackingStatus :: Lib.JourneyModule.State.Types.TrackingStatus,
@@ -382,6 +381,7 @@ data PublicTransportData = PublicTransportData
 
 data RateMultiModelTravelModes = RateMultiModelTravelModes
   { driverRating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    feedbackAnswers :: Kernel.Prelude.Maybe [Domain.Types.FeedbackForm.FeedbackAnswer],
     fleetRating :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     isExperienceGood :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     legOrder :: Kernel.Prelude.Int,

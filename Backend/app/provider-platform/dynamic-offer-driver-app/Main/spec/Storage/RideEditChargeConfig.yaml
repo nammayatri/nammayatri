@@ -1,0 +1,70 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  ServiceTierType: Domain.Types.Common
+  BookingUpdateRequestChangeType: Domain.Types.BookingUpdateRequest
+  Value: Data.Aeson
+
+# The charge added to the fare when a rider edits a ride in progress (stops or destination) and the route
+# distance changes: a slab on the distance changed, compared with the distance the driver accepted, gives a
+# percentage of the accepted ride fare. One row per city, optionally per vehicle tier (no tier = all tiers).
+RideEditChargeConfig:
+  tableName: ride_edit_charge_config
+  derives: "Generic,Show,ToJSON,FromJSON"
+
+  types:
+    RideEditChargeDirection:
+      enum: "SHORTER,LONGER"
+      derive: "HttpInstance"
+
+    RideEditChargeSlab:
+      direction: RideEditChargeDirection
+      minChangeMeters: Int
+      maxChangeMeters: Maybe Int
+      percentage: Double
+      derive': "Generic, Show, Eq, ToJSON, FromJSON, ToSchema"
+
+  fields:
+    id: Id RideEditChargeConfig
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    vehicleServiceTier: Maybe ServiceTierType
+    enabled: Bool
+    changeTypes: "[BookingUpdateRequestChangeType]"
+    slabs: "[RideEditChargeSlab]"
+    maxCharge: Maybe HighPrecMoney
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  beamType:
+    changeTypes: Maybe Value
+    slabs: Maybe Value
+
+  fromTType:
+    changeTypes: fromMaybe [Domain.Types.BookingUpdateRequest.STOPS] (Kernel.Utils.JSON.valueToMaybe =<< changeTypes)|E
+    slabs: fromMaybe [] (Kernel.Utils.JSON.valueToMaybe =<< slabs)|E
+
+  toTType:
+    changeTypes: Just $ Data.Aeson.toJSON changeTypes|E
+    slabs: Just $ Data.Aeson.toJSON slabs|E
+
+  constraints:
+    id: PrimaryKey
+
+  sqlType:
+    vehicleServiceTier: character varying (255)
+    changeTypes: json
+    slabs: json
+
+  default:
+    enabled: "false"
+    changeTypes: "'[\"STOPS\"]'"
+
+  queries:
+    findAllByMerchantOperatingCityId:
+      kvFunction: findAllWithDb
+      where: merchantOperatingCityId
+
+  # updateByPrimaryKey: Config Pilot writes a concluded version's changes with it.
+  excludedDefaultQueries:
+    - createMany

@@ -27,6 +27,7 @@ import Data.Ord (comparing)
 import Data.Time (Day, utctDay)
 import Kernel.Prelude
 import Kernel.Types.Id
+import qualified Kernel.Types.TimeBound as TB
 import qualified Lib.IncentiveJourney.Convert as Convert
 import qualified Lib.IncentiveJourney.Deferred as Deferred
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
@@ -196,15 +197,16 @@ streakEndRewardSpec cjm =
           _ -> Nothing
     }
 
--- | Spec + expected payout for dispatch. NetOff is converted to Cash (dispatcher skips
--- raw NetOffEarnings). Coins/Cash/SWO keep configured values. Works for classic full-streak
--- and periodized slices — pass the stats rows for the periods in scope.
+-- | Spec + expected payout for dispatch. NetOff keeps rewardKind=NetOffEarnings with computed
+-- payout (wallet → MinimumGuaranteeBonus). Coins/Cash/SWO keep configured values.
+-- Works for classic full-streak and periodized slices — pass the stats rows for the periods in scope.
 streakEndDispatchSpecAndPayout ::
   DCJM.CohortJourneyMapping ->
   RM.StreakRewardMeta ->
+  Maybe TB.TimeBound -> -- Deferred.campaignTimeBounds
   [(Text, Maybe Value)] -> -- (periodKey, currentMetrics) rows in scope
   (Maybe Int, IJ.RewardSpec)
-streakEndDispatchSpecAndPayout cjm streakMeta periodMetrics =
+streakEndDispatchSpecAndPayout cjm streakMeta mbTimeBounds periodMetrics =
   case cjm.streakEndRewardType of
     Just Common.NetOffEarnings ->
       -- Per period: if (MG−earnings)>0 apply that row's %; else negative/zero per
@@ -212,11 +214,12 @@ streakEndDispatchSpecAndPayout cjm streakMeta periodMetrics =
       let payout =
             Deferred.computeNetOffStreakPayout
               streakMeta
+              mbTimeBounds
               cjm.streakEndRewardValue
               periodMetrics
           spec =
             (streakEndRewardSpec cjm)
-              { IJ.rewardKind = IJ.Cash,
+              { IJ.rewardKind = IJ.NetOffEarnings,
                 IJ.rewardValue = Just payout
               }
        in (Just payout, spec)

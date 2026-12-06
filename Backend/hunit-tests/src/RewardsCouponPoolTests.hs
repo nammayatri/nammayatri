@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module RewardsCouponPoolTests (tests) where
 
 import Kernel.Prelude

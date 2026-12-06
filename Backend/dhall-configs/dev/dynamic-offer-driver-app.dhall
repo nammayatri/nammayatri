@@ -364,6 +364,8 @@ let AllocatorJobType =
       | MaterialiseSharedRuns
       | CorporateRunEvent
       | CorporateRunAssigned
+      | JudgeBehaviour
+      | CancelUnassignedScheduledBooking
       >
 
 let jobRetryOnExceptionMapx =
@@ -484,6 +486,9 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
       , { mapKey = AllocatorJobType.CorporateRunEvent, mapValue = True }
       , { mapKey = AllocatorJobType.CorporateRunAssigned, mapValue = True }
+      , { mapKey = AllocatorJobType.CancelUnassignedScheduledBooking
+        , mapValue = True
+        }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -626,13 +631,13 @@ in  { esqDBCfg
     , loginRateLimitOptions = dashboardLoginRateLimitOptions
     , merchantUserAccountNumber = +100
     , enforceStrongPasswordPolicy = False
-    , is2faMandatory = False
-    , twoFaEnforcementDeadlineText = Some "2026-08-15T00:00:00Z"
+    , is2faMandatory = True
     , twoFaOtpTTLInSecs = Some +900
     , twoFaMaxOtpVerifyAttempts = Some +5
     , totpStepSize = Some +30
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
+    , controlCentreUrl = Some "http://localhost:5173"
     , internalAuthAPIKey = "ae288466-2add-11ee-be56-0242ac120002"
     , internalAuthAPIOldKeys = [] : List Text
     , exotelToken = sec.exotelToken
@@ -730,6 +735,8 @@ in  { esqDBCfg
     , locationTrackingServiceKey = sec.locationTrackingServiceKey
     , locationTrackingServiceOldKeys = [] : List Text
     , enforcingInternalAuth = False
+    , exotelCallbackKeys = [] : List Text
+    , enforceSecurityChecks = True
     , schedulerSetName = "Scheduled_Jobs"
     , schedulerType = common.schedulerType.RedisBased
     , ltsCfg = LocationTrackingeServiceConfig
@@ -777,4 +784,6 @@ in  { esqDBCfg
     , ijBehaviorTickPublisherCfg
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"
     , xyneWebhookBearerToken = "<XYNE_WEBHOOK_BEARER_TOKEN>"
+    , navigationTilesCfg = Some
+      { keyName = "disha-tiles-key2", key = sec.navigationTilesKey }
     }

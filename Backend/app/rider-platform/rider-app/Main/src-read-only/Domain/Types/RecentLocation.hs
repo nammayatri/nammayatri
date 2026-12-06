@@ -1,11 +1,9 @@
 {-# LANGUAGE ApplicativeDo #-}
-{-# OPTIONS_GHC -Wno-dodgy-exports #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
-module Domain.Types.RecentLocation (module Domain.Types.RecentLocation, module ReExport) where
+module Domain.Types.RecentLocation where
 
 import Data.Aeson
-import Domain.Types.Extra.RecentLocation as ReExport
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
 import qualified Kernel.External.Maps.Types

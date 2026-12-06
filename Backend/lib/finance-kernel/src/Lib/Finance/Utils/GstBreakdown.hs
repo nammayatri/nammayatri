@@ -121,4 +121,7 @@ mkComponentRateFromTxn ::
 mkComponentRateFromTxn getAmount txn = do
   componentAmount <- getAmount txn
   guard (txn.taxableValue > 0)
-  pure $ realToFrac (componentAmount / txn.taxableValue) * 100.0
+  pure $
+    if txn.totalGstAmount > 0
+      then txn.gstRate * realToFrac (componentAmount / txn.totalGstAmount)
+      else realToFrac (componentAmount / txn.taxableValue) * 100.0

@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 module Storage.CachedQueries.IntegratedBPPConfig where
 
 import BecknV2.OnDemand.Enums (VehicleCategory)

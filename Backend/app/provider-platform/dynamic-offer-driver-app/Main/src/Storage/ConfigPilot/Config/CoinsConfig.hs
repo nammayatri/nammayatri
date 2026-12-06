@@ -1,6 +1,5 @@
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.ConfigPilot.Config.CoinsConfig (CoinsConfigDimensions (..)) where
 
@@ -15,7 +14,6 @@ import qualified Lib.DriverCoins.Types as DCT
 import qualified Lib.Yudhishthira.Types as LYT
 import Lib.Yudhishthira.Types.ConfigPilot (ConfigType (..))
 import Storage.Beam.Yudhishthira ()
-import qualified Storage.CachedQueries.CoinsConfig as SQ
 import qualified Storage.Queries.Coins.CoinsConfig as QCoinsConfig
 
 data CoinsConfigDimensions = CoinsConfigDimensions

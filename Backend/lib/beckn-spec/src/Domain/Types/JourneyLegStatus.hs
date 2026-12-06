@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Shared so both rider-app and driver-app use one definition. Separate module because five
 -- of its constructors collide with TrackingStatus, and constructor names are the JSON values.
 module Domain.Types.JourneyLegStatus where

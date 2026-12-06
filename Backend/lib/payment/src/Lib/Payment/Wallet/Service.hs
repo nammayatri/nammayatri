@@ -138,8 +138,7 @@ getOrCreateWalletForPerson personId programType programId currency merchantId mb
                 counterpartyId = Just personId,
                 subLedger = Nothing,
                 currency = currency,
-                merchantId = merchantId,
-                merchantOperatingCityId = fromMaybe "" mbMerchantOperatingCityId
+                merchantId = merchantId
               }
       account <-
         FAccountSvc.getOrCreateAccount accountInput

@@ -275,6 +275,7 @@ updateByPrimaryKey (Domain.Types.Person.Person {..}) = do
       Se.Set Beam.payoutVpa payoutVpa,
       Se.Set Beam.profilePicture profilePicture,
       Se.Set Beam.referralCode referralCode,
+      Se.Set Beam.referralFlaggedAsDriver referralFlaggedAsDriver,
       Se.Set Beam.referredAt referredAt,
       Se.Set Beam.referredByCustomer referredByCustomer,
       Se.Set Beam.registeredViaPartnerOrgId (Kernel.Types.Id.getId <$> registeredViaPartnerOrgId),

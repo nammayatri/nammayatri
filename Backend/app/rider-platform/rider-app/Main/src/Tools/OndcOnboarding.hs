@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module Tools.OndcOnboarding
   ( decryptChallenge,
     signRequestId,

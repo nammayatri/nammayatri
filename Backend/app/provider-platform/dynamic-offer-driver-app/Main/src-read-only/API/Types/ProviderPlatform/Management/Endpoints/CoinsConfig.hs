@@ -25,6 +25,7 @@ data CoinsConfigListItem = CoinsConfigListItem
   { entriesId :: Kernel.Types.Id.Id Dashboard.Common.CoinsConfig,
     eventFunction :: Dashboard.Common.DriverCoins.DriverCoinsFunctionType,
     eventName :: Kernel.Prelude.Text,
+    displayName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     coins :: Kernel.Prelude.Int,
     expirationAt :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     active :: Kernel.Prelude.Bool,
@@ -59,6 +60,7 @@ data EventMessage = EventMessage {message :: Kernel.Prelude.Text, language :: Ke
 data NewCoinsConfigReq = NewCoinsConfigReq
   { eventFunction :: Dashboard.Common.DriverCoins.DriverCoinsFunctionType,
     eventName :: Kernel.Prelude.Text,
+    displayName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     coins :: Kernel.Prelude.Int,
     expirationAt :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     active :: Kernel.Prelude.Bool,
@@ -76,7 +78,8 @@ data UpdateReq = UpdateReq
     active :: Kernel.Prelude.Bool,
     expirationAt :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     coins :: Kernel.Prelude.Int,
-    timeBounds :: Kernel.Prelude.Maybe Kernel.Types.TimeBound.TimeBound
+    timeBounds :: Kernel.Prelude.Maybe Kernel.Types.TimeBound.TimeBound,
+    displayName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -84,27 +87,33 @@ data UpdateReq = UpdateReq
 instance Kernel.Types.HideSecrets.HideSecrets UpdateReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("coinsConfig" :> (GetCoinsConfigList :<|> PutCoinsConfigUpdate :<|> PostCoinsConfigCreate))
+type API = "coinsConfig" :> (GetCoinsConfigList :<|> (PutCoinsConfigUpdate :<|> PostCoinsConfigCreate))
 
 type GetCoinsConfigList =
-  ( "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> QueryParam "eventName" Kernel.Prelude.Text
-      :> QueryParam
-           "vehicleCategory"
-           Domain.Types.VehicleCategory.VehicleCategory
-      :> Get '[JSON] CoinsConfigListRes
-  )
+  "list"
+    :> ( QueryParam "limit" Kernel.Prelude.Int
+           :> ( QueryParam "offset" Kernel.Prelude.Int
+                  :> ( QueryParam "eventName" Kernel.Prelude.Text
+                         :> ( QueryParam
+                                "vehicleCategory"
+                                Domain.Types.VehicleCategory.VehicleCategory
+                                :> Get '[JSON] CoinsConfigListRes
+                            )
+                     )
+              )
+       )
 
-type PutCoinsConfigUpdate = ("update" :> ReqBody '[JSON] UpdateReq :> Put '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PutCoinsConfigUpdate = "update" :> (ReqBody '[JSON] UpdateReq :> Put '[JSON] Kernel.Types.APISuccess.APISuccess)
 
-type PostCoinsConfigCreate = ("create" :> ReqBody '[JSON] CreateCoinsConfigReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostCoinsConfigCreate = "create" :> (ReqBody '[JSON] CreateCoinsConfigReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
 
 data CoinsConfigAPIs = CoinsConfigAPIs
-  { getCoinsConfigList :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory -> EulerHS.Types.EulerClient CoinsConfigListRes,
+  { getCoinsConfigList :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory -> EulerHS.Types.EulerClient CoinsConfigListRes))),
     putCoinsConfigUpdate :: UpdateReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
     postCoinsConfigCreate :: CreateCoinsConfigReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
   }
 
-mkCoinsConfigAPIs :: (Client EulerHS.Types.EulerClient API -> CoinsConfigAPIs)
+mkCoinsConfigAPIs :: Client EulerHS.Types.EulerClient API -> CoinsConfigAPIs
 mkCoinsConfigAPIs coinsConfigClient = (CoinsConfigAPIs {..})
   where
     getCoinsConfigList :<|> putCoinsConfigUpdate :<|> postCoinsConfigCreate = coinsConfigClient

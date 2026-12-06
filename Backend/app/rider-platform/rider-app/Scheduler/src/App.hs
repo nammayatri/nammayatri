@@ -20,7 +20,7 @@ import Data.Singletons (SingI)
 import qualified Data.Text as T
 import qualified "rider-app" Domain.Types.BecknConfig as Fields
 import qualified "rider-app" Domain.Types.Merchant as Fields
-import Environment (Flow, HandlerCfg, HandlerEnv, buildHandlerEnv)
+import Environment (Flow, HandlerCfg, HandlerEnv, buildHandlerEnv, withRiderAppRedisKeys)
 import qualified Environment as Fields
 import "rider-app" Environment (AppCfg (..), AppEnv, buildAppEnv)
 import qualified "rider-app" Environment as Fields
@@ -62,8 +62,8 @@ import "rider-app" SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
+import "rider-app" SharedLogic.Scheduler.Jobs.FRFSTripCancel
 import "rider-app" SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
-import "rider-app" SharedLogic.Scheduler.Jobs.IssueSharedCabPassTickets
 import "rider-app" SharedLogic.Scheduler.Jobs.MetroBusinessHour
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularInstance
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularMaster
@@ -81,10 +81,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
 import "rider-app" SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
 import "rider-app" SharedLogic.Scheduler.Jobs.SettlementReportIngestion
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabAllocationTick
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDegradedSweep
 import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabSessionExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.UnblockCustomer
 import "rider-app" SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
@@ -168,6 +165,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env updateCrisUtsDataJob
           & putJobHandlerInListWrapper flowRt env checkMultimodalConfirmFailJob
           & putJobHandlerInListWrapper flowRt env checkRefundStatusJob
+          & putJobHandlerInListWrapper flowRt (withRiderAppRedisKeys env) frfsTripCancelJob
           & putJobHandlerInListWrapper flowRt env payoutStatusCheckJob
           & putJobHandlerInListWrapper flowRt env crisReconJob
           & putJobHandlerInListWrapper flowRt env paymentOrderStatusCheckJob
@@ -184,10 +182,6 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env reconcileRewardInflight
           & putJobHandlerInListWrapper flowRt env bookingDepositExpiryJob
           & putJobHandlerInListWrapper flowRt env handleSendLegalPolicyNotification
-          & putJobHandlerInListWrapper flowRt env sharedCabAllocationTick
-          & putJobHandlerInListWrapper flowRt env sharedCabSessionExpiry
-          & putJobHandlerInListWrapper flowRt env sharedCabDegradedSweep
-          & putAppJobHandlerInListWrapper flowRt appEnv issueSharedCabPassTickets
           & putAppJobHandlerInListWrapper flowRt appEnv finaliseShuttleSessions
           & putJobHandlerInListWrapper flowRt env sharedCabDemandNudge
     }

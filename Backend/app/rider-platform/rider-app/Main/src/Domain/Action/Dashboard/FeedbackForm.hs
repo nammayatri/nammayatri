@@ -13,6 +13,7 @@ import qualified Data.Text as T
 import qualified Domain.Types.FeedbackForm as DTF
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Trip as DTrip
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
@@ -50,7 +51,7 @@ postFeedbackFormCreate merchantShortId opCity req = do
   validateBadges req.badges
   questionKey <- validateQuestionKey req.questionKey
   id <- generateGUID
-  ensureQuestionKeyUnique merchantOpCityId req.rating questionKey id
+  ensureQuestionKeyUnique merchantOpCityId req.travelMode req.rating questionKey id
   let feedbackForm =
         DTF.FeedbackForm
           { DTF.id = id,
@@ -65,7 +66,8 @@ postFeedbackFormCreate merchantShortId opCity req = do
             DTF.answerType = DTF.Checkbox,
             DTF.badges = map toDomainBadgeDetail <$> req.badges,
             DTF.merchantId = Just merchant.id,
-            DTF.merchantOperatingCityId = Just merchantOpCityId
+            DTF.merchantOperatingCityId = Just merchantOpCityId,
+            DTF.travelMode = req.travelMode
           }
   QFF.create feedbackForm
   clearFeedbackFormCache merchantOpCityId
@@ -84,9 +86,10 @@ putFeedbackFormUpdate merchantShortId opCity feedbackFormId req = do
   mbQuestionKey <- mapM validateQuestionKey req.questionKey
   let newRating = req.rating <|> existing.rating
       newQuestionKey = mbQuestionKey <|> existing.questionKey
+      newTravelMode = req.travelMode <|> existing.travelMode
   -- A key change or a move to another rating can collide with an existing question there.
   whenJust newQuestionKey $ \questionKey ->
-    ensureQuestionKeyUnique merchantOpCityId newRating questionKey existing.id
+    ensureQuestionKeyUnique merchantOpCityId newTravelMode newRating questionKey existing.id
   let updated =
         existing
           { DTF.categoryName = maybe existing.categoryName toDomainCategory req.categoryName,
@@ -95,7 +98,8 @@ putFeedbackFormUpdate merchantShortId opCity feedbackFormId req = do
             DTF.shouldDefault = req.shouldDefault <|> existing.shouldDefault,
             DTF.question = fromMaybe existing.question req.question,
             DTF.questionTranslations = req.questionTranslations <|> existing.questionTranslations,
-            DTF.badges = (map toDomainBadgeDetail <$> req.badges) <|> existing.badges
+            DTF.badges = (map toDomainBadgeDetail <$> req.badges) <|> existing.badges,
+            DTF.travelMode = newTravelMode
           }
   QFF.updateByPrimaryKey updated
   clearFeedbackFormCache merchantOpCityId
@@ -146,13 +150,17 @@ validateQuestionKey rawKey = do
   pure questionKey
 
 -- | The read path treats one row as one question and keeps only the first row per key
--- within a city + rating, so a duplicate key would silently hide a question.
-ensureQuestionKeyUnique :: Id DMOC.MerchantOperatingCity -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Text -> Id DTF.FeedbackFormItem -> Environment.Flow ()
-ensureQuestionKeyUnique merchantOpCityId rating questionKey selfId = do
+-- within a city, travel mode and rating, so a duplicate key would silently hide a question.
+ensureQuestionKeyUnique :: Id DMOC.MerchantOperatingCity -> Kernel.Prelude.Maybe DTrip.MultimodalTravelMode -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Text -> Id DTF.FeedbackFormItem -> Environment.Flow ()
+ensureQuestionKeyUnique merchantOpCityId travelMode rating questionKey selfId = do
   cityRows <- QFF.findAllFeedbackByMerchantOpCityId (Just merchantOpCityId)
-  let clash row = row.id /= selfId && row.rating == rating && row.questionKey == Just questionKey
+  let clash row =
+        row.id /= selfId
+          && row.travelMode == travelMode
+          && row.rating == rating
+          && row.questionKey == Just questionKey
   when (any clash cityRows) $
-    throwError (InvalidRequest $ "Question key " <> questionKey <> " already exists for rating " <> maybe "none" show rating)
+    throwError (InvalidRequest $ "Question key " <> questionKey <> " already exists for travel mode " <> maybe "none" show travelMode <> " and rating " <> maybe "none" show rating)
 
 -- | The FEEDBACK_FORM dynamic logic and the submit path both select badges by key,
 -- so keys must be present and unique within a question.
@@ -190,7 +198,8 @@ toAPIFeedbackFormRes feedbackForm =
       API.questionTranslations = feedbackForm.questionTranslations,
       API.badges = map toAPIBadgeDetail <$> feedbackForm.badges,
       API.merchantOperatingCityId = cast <$> feedbackForm.merchantOperatingCityId,
-      API.merchantId = cast <$> feedbackForm.merchantId
+      API.merchantId = cast <$> feedbackForm.merchantId,
+      API.travelMode = feedbackForm.travelMode
     }
 
 toDomainCategory :: API.Category -> DTF.Category

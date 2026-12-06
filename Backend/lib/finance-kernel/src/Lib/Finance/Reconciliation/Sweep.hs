@@ -28,7 +28,6 @@
   All writes go through the same 'upsertReconEntries' path the chunk
   runner uses, so identity and 'firstSeenAt' survive the re-check.
 -}
-{-# OPTIONS_GHC -Wno-ambiguous-fields #-}
 
 module Lib.Finance.Reconciliation.Sweep
   ( SweepOutcome (..),
@@ -48,6 +47,7 @@ import qualified Kernel.Types.Id as KTI
 import Kernel.Utils.Common (getCurrentTime, logInfo, logWarning)
 import qualified Lib.Finance.Domain.Types.ReconciliationEntry as DRE
 import Lib.Finance.Reconciliation.Recipe
+import Lib.Finance.Reconciliation.Runner (entryMeta)
 import Lib.Finance.Reconciliation.Types
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.ReconciliationEntryExtra as QReconEntryExtra
@@ -89,6 +89,9 @@ runSweep ::
   Recipe m ->
   MerchantScope ->
   m SweepOutcome
+runSweep recipe _
+  -- A per-day entry is that day's snapshot; re-checking it would overwrite it with today's state.
+  | recipe.entryKeying == PerSourcePerDay = pure $ SweepOutcome 0 0 0 0
 runSweep recipe scope = do
   let lockKey = sweepLockKey recipe.spec scope
       lockTtlSeconds = 1800 :: Int
@@ -376,6 +379,7 @@ applyReclassification e s totalTgt mbTgt result isOpen now =
       DRE.reconStatus = result.reconStatus,
       DRE.mismatchReason = result.mismatchReason,
       DRE.targetRecordId = tgtId <$> mbTgt,
+      DRE.entityMeta = entryMeta s mbTgt,
       DRE.settlementId = mbTgt >>= (.tgtSettlementId),
       DRE.settlementDate = mbTgt >>= (.tgtSettlementDate),
       DRE.settlementMode = mbTgt >>= (.tgtSettlementMode),

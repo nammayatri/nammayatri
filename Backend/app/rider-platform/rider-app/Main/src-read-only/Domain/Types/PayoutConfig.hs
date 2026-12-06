@@ -17,6 +17,7 @@ import qualified Tools.Beam.UtilsTH
 data PayoutConfig = PayoutConfig
   { batchLimit :: Kernel.Prelude.Int,
     currency :: Kernel.Utils.Common.Currency,
+    d2rReferredByRewardAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     expand :: Kernel.Prelude.Maybe Kernel.External.Payout.Interface.Types.Expand,
     id :: Kernel.Types.Id.Id Domain.Types.PayoutConfig.PayoutConfig,
     isPayoutEnabled :: Kernel.Prelude.Bool,

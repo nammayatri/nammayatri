@@ -57,11 +57,15 @@ isOwnedBy fileDomain ownerId path = ownerFolder fileDomain ownerId `T.isPrefixOf
 isPlainKey :: Text -> Bool
 isPlainKey = T.all (\c -> (isAscii c && isAlphaNum c) || c `elem` ['.', '_', '/', '-'])
 
--- A file in an uploader-scoped domain can only be read by the person who uploaded it. Every other path is not restricted here.
+-- Only files of the file domains can be read here: a file in an uploader-scoped domain by the person who
+-- uploaded it, and a ride chat file by anyone in the chat (its key names no person, only a timestamp).
+-- Every other key in the bucket (issue media, documents, profile images) is refused.
 canReadFile :: Text -> Text -> Bool
 canReadFile readerId path
-  | isInDomainFolder RideEvidence path = isOwnedBy RideEvidence readerId path && isPlainKey path && not (".." `T.isInfixOf` path)
-  | otherwise = True
+  | not (isPlainKey path) || ".." `T.isInfixOf` path = False
+  | isInDomainFolder RideEvidence path = isOwnedBy RideEvidence readerId path
+  | isInDomainFolder RideChat path = True
+  | otherwise = False
 
 data FileUploadReq = FileUploadReq
   { file :: FilePath,

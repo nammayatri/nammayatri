@@ -14,6 +14,7 @@
 
 module API.Dashboard.Registration where
 
+import qualified Domain.Action.Dashboard.ForgotPassword as DForgot
 import qualified Domain.Action.Dashboard.Registration as DReg
 import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess)
@@ -47,13 +48,10 @@ type API =
              :> ReqBody '[JSON] DReg.TwoFaAdminResetReq
              :> Post '[JSON] DReg.TwoFaAdminResetRes
            -- SUPER_ADMIN only (checked in the handler; DashboardAuth has no tier for it).
-           :<|> "twoFaExempt"
+           :<|> "twoFaMode"
              :> DashboardAuth 'DASHBOARD_ADMIN
-             :> ReqBody '[JSON] DReg.TwoFaExemptReq
+             :> ReqBody '[JSON] DReg.TwoFaModeReq
              :> Post '[JSON] APISuccess
-           :<|> "twoFaDispatchDeadlineNotifications"
-             :> DashboardAuth 'DASHBOARD_USER
-             :> Post '[JSON] DReg.DispatchNotificationsRes
            :<|> "switchMerchant"
              :> DashboardAuth 'DASHBOARD_USER
              :> ReqBody '[JSON] DReg.SwitchMerchantReq
@@ -62,6 +60,14 @@ type API =
              :> DashboardAuth 'DASHBOARD_USER
              :> ReqBody '[JSON] DReg.SwitchMerchantAndCityReq
              :> Post '[JSON] DReg.LoginRes
+           -- No login: the user forgot their password. Same answer for every email.
+           :<|> "forgotPassword"
+             :> ReqBody '[JSON] DForgot.ForgotPasswordReq
+             :> Post '[JSON] DForgot.ForgotPasswordRes
+           -- No login: the one-time token from the emailed link proves who the user is.
+           :<|> "resetPassword"
+             :> ReqBody '[JSON] DForgot.ResetPasswordReq
+             :> Post '[JSON] APISuccess
        )
 
 handler :: DashboardLoginFlow r => FlowServerR r API
@@ -73,10 +79,11 @@ handler =
     :<|> verify2FASetup
     :<|> twoFaStatus
     :<|> twoFaAdminReset
-    :<|> twoFaExempt
-    :<|> twoFaDispatchDeadlineNotifications
+    :<|> setTwoFaMode
     :<|> switchMerchant
     :<|> switchMerchantAndCity
+    :<|> forgotPassword
+    :<|> resetPassword
 
 login :: DashboardLoginFlow r => DReg.LoginReq -> FlowHandlerR r DReg.LoginRes
 login = withDashboardDbFlowHandlerAPI . DReg.login
@@ -99,14 +106,17 @@ twoFaStatus = withDashboardDbFlowHandlerAPI . DReg.getTwoFaStatus
 twoFaAdminReset :: DashboardLoginFlow r => TokenInfo -> DReg.TwoFaAdminResetReq -> FlowHandlerR r DReg.TwoFaAdminResetRes
 twoFaAdminReset token = withDashboardDbFlowHandlerAPI . DReg.adminResetTwoFa token
 
-twoFaExempt :: DashboardLoginFlow r => TokenInfo -> DReg.TwoFaExemptReq -> FlowHandlerR r APISuccess
-twoFaExempt token = withDashboardDbFlowHandlerAPI . DReg.setTwoFaExempt token
-
-twoFaDispatchDeadlineNotifications :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DReg.DispatchNotificationsRes
-twoFaDispatchDeadlineNotifications = withDashboardDbFlowHandlerAPI . DReg.dispatchTwoFaDeadlineNotifications
+setTwoFaMode :: DashboardLoginFlow r => TokenInfo -> DReg.TwoFaModeReq -> FlowHandlerR r APISuccess
+setTwoFaMode token = withDashboardDbFlowHandlerAPI . DReg.setTwoFaMode token
 
 switchMerchant :: DashboardLoginFlow r => TokenInfo -> DReg.SwitchMerchantReq -> FlowHandlerR r DReg.LoginRes
 switchMerchant token = withDashboardDbFlowHandlerAPI . DReg.switchMerchant token
 
 switchMerchantAndCity :: DashboardLoginFlow r => TokenInfo -> DReg.SwitchMerchantAndCityReq -> FlowHandlerR r DReg.LoginRes
 switchMerchantAndCity token = withDashboardDbFlowHandlerAPI . DReg.switchMerchantAndCity token
+
+forgotPassword :: DashboardLoginFlow r => DForgot.ForgotPasswordReq -> FlowHandlerR r DForgot.ForgotPasswordRes
+forgotPassword = withDashboardDbFlowHandlerAPI . DForgot.forgotPassword
+
+resetPassword :: DashboardLoginFlow r => DForgot.ResetPasswordReq -> FlowHandlerR r APISuccess
+resetPassword = withDashboardDbFlowHandlerAPI . DForgot.resetPassword

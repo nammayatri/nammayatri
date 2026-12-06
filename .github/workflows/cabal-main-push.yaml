@@ -420,6 +420,9 @@ jobs:
           nohup nix develop .#backend --command bash -c "
             export CABAL_DIR=$CACHE_ROOT/.cabal-dir
             export CABAL_CONFIG=$CACHE_ROOT/.cabal-dir/config
+            # Run the binaries the build job just made instead of recompiling (cabal-build in
+            # Backend/nix/services/nammayatri.nix); a recompile outlasts the wait for services.
+            export CI_PREBUILT=1
             , run-mobility-stack-dev --tui=false
           " > stack.log 2>&1 &
           echo $! > stack.pid
@@ -437,12 +440,12 @@ jobs:
             nohup bash -c "{ tail -n $from -F '$src' 2>/dev/null & echo \$! > ci-logs/$name.pid; wait; } | gzip > ci-logs/$name.txt.gz" >/dev/null 2>&1 &
           done
 
-      # Simple health check: fail if the services aren't healthy within 5 min (service logs are uploaded on
+      # Simple health check: fail if the services aren't healthy within 10 min (service logs are uploaded on
       # failure). The DOWN list goes to $CI_FAILURE_FILE for the Xyne alert.
       - name: Wait for services
-        timeout-minutes: 6
+        timeout-minutes: 11
         run: |
-          for i in $(seq 1 30); do          # 30 x 10s = 5 min
+          for i in $(seq 1 60); do          # 60 x 10s = 10 min
             if curl -sf "$CONTEXT_API/api/services-ready" | jq -e '.ready == true' >/dev/null; then
               echo "Services ready after $((i*10))s"; exit 0
             fi
@@ -451,7 +454,7 @@ jobs:
           # one line per service (up / DOWN); empty answer = test-context-api itself is down
           STATUS=$(curl -s --max-time 5 "$CONTEXT_API/api/services-ready" \
             | jq -r '.services[] | "  \(.name): \(if .up then "up" else "DOWN" end)"' 2>/dev/null || true)
-          printf '%s\n%s\n' "Services not healthy after 5 min:" "${STATUS:-  test-context-api not responding}" | tee -a "$CI_FAILURE_FILE"
+          printf '%s\n%s\n' "Services not healthy after 10 min:" "${STATUS:-  test-context-api not responding}" | tee -a "$CI_FAILURE_FILE"
           exit 1
 
       # Same path as the dashboard's Sync button: fetch master data -> import -> local-testing-data

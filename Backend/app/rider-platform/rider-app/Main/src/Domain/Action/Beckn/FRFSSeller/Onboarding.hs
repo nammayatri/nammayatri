@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module Domain.Action.Beckn.FRFSSeller.Onboarding
   ( SubscribeReq (..),
     SubscribeRes (..),

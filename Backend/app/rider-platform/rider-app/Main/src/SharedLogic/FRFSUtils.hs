@@ -99,6 +99,7 @@ import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Domain.Types.PaymentOrder as PaymentOrder
+import qualified Lib.Payment.Domain.Types.PaymentOrder as PaymentOrderRec (PaymentOrderE (..))
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import Lib.Payment.Storage.Beam.BeamFlow
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
@@ -1360,7 +1361,7 @@ createPaymentOrder bookings merchantOperatingCityId merchantId amount person pay
         -- what the buildPaymentOrder branch below also returns and what OnInit.markBookingApproved
         -- re-derives the stored one from.
         let withCallerShortId :: DOrder.PaymentOrder -> DOrder.PaymentOrder
-            withCallerShortId order = order {DOrder.shortId = ShortId orderShortId}
+            withCallerShortId order = order {PaymentOrderRec.shortId = ShortId orderShortId}
         mbOrder <- QPaymentOrder.findById orderId
         pure $ withCallerShortId <$> mbOrder
       else mapM (\resp -> DPayment.buildPaymentOrder commonMerchantId (Just commonMerchantOperatingCityId) commonPersonId mbPaymentOrderValidTill Nothing paymentType createOrderReq resp isMockPayment groupId Nothing) orderResp
@@ -2095,18 +2096,6 @@ getServiceTierTypeFromRouteStationsJson mbJson = do
   vst <- firstRoute.vehicleServiceTier
   Just vst._type
 
--- | trip_id is a bus key ("<waybillNo>-<tripNo>") that the client sends; a shared cab never has one, and every trip_id-keyed
--- path must stay a no-op for it.
-tripIdForServiceTier :: Maybe Spec.ServiceTierType -> Maybe Text -> Maybe Text
-tripIdForServiceTier (Just Spec.SHARED_CAB) _ = Nothing
-tripIdForServiceTier _ mbTripId = mbTripId
-
--- | A shared cab gets its plate from allocation. The only booking created with one is a spot booking made from inside the cab;
--- any other plate would skip allocation and claim a seat.
-vehicleNumberForServiceTier :: Maybe Spec.ServiceTierType -> Bool -> Maybe Text -> Maybe Text
-vehicleNumberForServiceTier (Just Spec.SHARED_CAB) False _ = Nothing
-vehicleNumberForServiceTier _ _ mbVehicleNumber = mbVehicleNumber
-
 riderSpendKey :: Id DP.Person -> Text
 riderSpendKey personId = "rider:spend:" <> personId.getId
 
@@ -2175,3 +2164,21 @@ findGatewayReferenceIdForPaymentOrder paymentOrderId = do
       mbBooking <- QFRFSTicketBooking.findById bookingPayment.frfsTicketBookingId
       maybe (pure Nothing) (\booking -> SIBC.findGatewayReferenceId [booking.integratedBppConfigId]) mbBooking
     _ -> pure Nothing
+
+bookedQuantityLookup ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  [DFRFSTicketBooking.FRFSTicketBooking] ->
+  m (DFRFSTicketBooking.FRFSTicketBooking -> Int)
+bookedQuantityLookup bookings = do
+  let ticketGenPaymentIds = mapMaybe (.frfsTicketBookingPaymentIdForTicketGeneration) bookings
+  paymentCategories <- QFRFSTicketBookingPaymentCategory.findAllByPaymentIds (Id <$> ticketGenPaymentIds)
+  let paidQuantityByPaymentId = M.fromListWith (+) $ map (\(pc :: DTBPC.FRFSTicketBookingPaymentCategory) -> (pc.frfsTicketBookingPaymentId.getId, pc.selectedQuantity)) paymentCategories
+      paidQuantityOf b = b.frfsTicketBookingPaymentIdForTicketGeneration >>= (`M.lookup` paidQuantityByPaymentId)
+      quoteFallbackIds = [b.quoteId | b <- bookings, isNothing (paidQuantityOf b)]
+  quotedQuantityByQuoteId <-
+    if null quoteFallbackIds
+      then pure M.empty
+      else do
+        quoteCategories <- QFRFSQuoteCategory.findAllByQuoteIds quoteFallbackIds
+        pure $ M.fromListWith (+) $ map (\(qc :: DFRFSQuoteCategory.FRFSQuoteCategory) -> (qc.quoteId, qc.selectedQuantity)) quoteCategories
+  pure $ \b -> fromMaybe (fromMaybe 0 (M.lookup b.quoteId quotedQuantityByQuoteId)) (paidQuantityOf b)

@@ -1,42 +1,21 @@
 module SharedLogic.SharedCab.Booking
-  ( isSharedCabBooking,
-    withBookingLock,
-    tryWithBookingLock,
-    ridersOnBoard,
-    recordRiderFix,
-    readRiderFix,
-    recordCancelReason,
-    readCancelReason,
-    findingOnRoute,
+  ( withBookingLock,
     shared,
-    nonTerminalStatuses,
-    liveBookingsForVehicle,
-    plateBookings,
-    candidateIds,
-    stillOn,
-    noteOnPlate,
     bookingSeats,
     partySizes,
     partyMap,
     partyOf,
-    cityLiveWindowSec,
-    plateLiveWindowSec,
-    liveSince,
-    boardedTouchDue,
-    readRiderFixes,
-    alignByKey,
     stopAddresses,
-    recordBoardedFare,
-    tripEarnings,
   )
 where
 
-import Data.List (nub)
+import qualified Data.Aeson as A
+import Data.ByteString (ByteString)
+import qualified Data.ByteString.Lazy as BSL
 import qualified Data.Map.Strict as Map
+import qualified Database.Redis as RawRedis
 import qualified Domain.Types.FRFSQuoteCategory as Fields
-import qualified Domain.Types.FRFSTicket as Fields
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
-import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBookingStatus
 import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.StationsExtraInformation as Fields
@@ -44,49 +23,17 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import SharedLogic.SharedCab.Allocation.Types (RiderFix)
-import SharedLogic.SharedCab.Keys (bookingLockKey, cabBookingsKey, cancelReasonKey, riderFixKey, tripFaresKey)
-import SharedLogic.SharedCab.LegState (CancelReason, seatsHeld)
-import SharedLogic.SharedCab.Lock (shared, tryWithOwnedLock, withOwnedLock)
-import SharedLogic.SharedCab.RefundDecision (isSharedCabBooking)
-import SharedLogic.SharedCab.SessionState (sessionTtlSec)
+import Kernel.Utils.DatastoreLatencyCalculator (withTimeRedis)
+import SharedLogic.SharedCab.LegState (seatsHeld)
 import qualified Storage.CachedQueries.StationsExtraInformation as CQStationsExtraInformation
 import qualified Storage.Queries.FRFSQuoteCategory as QFRFSQuoteCategory
-import qualified Storage.Queries.FRFSTicket as QFRFSTicket
-import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
-
-recordBoardedFare :: (Redis.HedisFlow m r, MonadFlow m) => Text -> DFRFSTicketBooking.FRFSTicketBooking -> m ()
-recordBoardedFare tripId booking = shared $ do
-  forM_ (mfilter (/= tripId) booking.vehicleTripId) $ \previousTrip ->
-    Redis.hSetExp (tripFaresKey previousTrip) booking.id.getId (0 :: HighPrecMoney) sessionTtlSec
-  Redis.hSetExp (tripFaresKey tripId) booking.id.getId booking.totalPrice.amount sessionTtlSec
-
-tripEarnings :: (Redis.HedisFlow m r, MonadFlow m) => Text -> m (Maybe HighPrecMoney)
-tripEarnings tripId = do
-  fares <- shared (Redis.hGetAll @HighPrecMoney (tripFaresKey tripId))
-  pure $ if null fares then Nothing else Just (sum (map snd fares))
+import System.Random (randomRIO)
+import Tools.Error (RedisLockError (..))
 
 -- | The stops' addresses from the city's station information (cached); a stop without one is left out.
 stopAddresses :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => Id DMOC.MerchantOperatingCity -> [Text] -> m (Map.Map Text Text)
 stopAddresses cityId codes =
   Map.fromList . mapMaybe (\info -> (,) info.stationId <$> info.address) <$> CQStationsExtraInformation.getBystationIdsAndCity codes cityId
-
--- | A shared-cab booking stays CONFIRMED after its ride, so a scan of "live" bookings is bounded by when they were last written.
--- City-wide scans: no city cab ride lasts 6 h, and stop progress touches a boarded booking hourly ('boardedTouchDue').
-cityLiveWindowSec :: Int
-cityLiveWindowSec = 6 * 3600
-
--- | A plate's bookings: each is written (claim or boarding) during that plate's session, which lives at most sessionTtlSec, so ending
--- a session still finds every rider on board even if the tick was down.
-plateLiveWindowSec :: Int
-plateLiveWindowSec = sessionTtlSec + 3600
-
-liveSince :: Int -> UTCTime -> UTCTime
-liveSince windowSec = addUTCTime (negate (fromIntegral windowSec))
-
--- | A boarded booking last written over an hour ago is touched, so it stays inside 'cityLiveWindowSec' however long the ride.
-boardedTouchDue :: UTCTime -> UTCTime -> Bool
-boardedTouchDue now updatedAt = diffUTCTime now updatedAt > 3600
 
 withBookingLock :: (Redis.HedisFlow m r, MonadFlow m, MonadMask m) => Id DFRFSTicketBooking.FRFSTicketBooking -> m a -> m a
 withBookingLock bookingId = withOwnedLock "waitForBookingLock" (bookingLockKey bookingId) bookingLockTtlSec 10000
@@ -94,20 +41,6 @@ withBookingLock bookingId = withOwnedLock "waitForBookingLock" (bookingLockKey b
 -- | A cancel holds the booking lock across the BPP cancel and the payment status call: the lock must outlive them.
 bookingLockTtlSec :: Int
 bookingLockTtlSec = 30
-
--- | The same lock without waiting: Nothing when held.
-tryWithBookingLock :: (Redis.HedisFlow m r, MonadFlow m, MonadMask m) => Id DFRFSTicketBooking.FRFSTicketBooking -> m a -> m (Maybe a)
-tryWithBookingLock bookingId = tryWithOwnedLock (bookingLockKey bookingId) bookingLockTtlSec
-
-ridersOnBoard :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => Text -> m [DFRFSTicketBooking.FRFSTicketBooking]
-ridersOnBoard plate = do
-  bookings <- plateBookings [plate] [DFRFSTicketBookingStatus.CONFIRMED]
-  if null bookings
-    then pure []
-    else do
-      tickets <- QFRFSTicket.findAllByTicketBookingIds (map (.id) bookings)
-      let boarded = [ticket.frfsTicketBookingId | ticket <- tickets, ticket.status == DFRFSTicket.INPROGRESS]
-      pure $ filter ((`elem` boarded) . (.id)) bookings
 
 -- | A booking holds its whole party's seats while any of its ticket rows is still held (one group ticket or one per rider).
 bookingSeats :: Int -> [DFRFSTicket.FRFSTicketStatus] -> Int
@@ -128,61 +61,55 @@ partyMap bookingQuotes categoryRows = Map.fromList [(bookingId, Map.findWithDefa
 partyOf :: Map.Map Text Int -> DFRFSTicketBooking.FRFSTicketBooking -> Int
 partyOf parties b = max 1 (Map.findWithDefault 1 b.id.getId parties)
 
--- | The rider's latest position, for the tick's passed-stop judgement. The TTL only collects garbage; freshness is judged by `takenAt`.
-recordRiderFix :: (Redis.HedisFlow m r, MonadFlow m) => Id DFRFSTicketBooking.FRFSTicketBooking -> RiderFix -> m ()
-recordRiderFix bookingId riderFix = shared $ Redis.setExp (riderFixKey bookingId) riderFix 3600
+-- | The cross-app master cell, unprefixed, so every app and the scheduler see the allocation and degraded-boarding keys.
+shared :: (Redis.HedisFlow m r, MonadFlow m) => m a -> m a
+shared = Redis.runInMasterCloudRedisCellWithCrossAppRedis . Redis.withMasterRedis
 
-readRiderFix :: (Redis.HedisFlow m r, MonadFlow m) => Id DFRFSTicketBooking.FRFSTicketBooking -> m (Maybe RiderFix)
-readRiderFix = shared . Redis.safeGet . riderFixKey
+-- | Waits for the lock, retrying every `delayMicros` plus up to half again of jitter, for at most 'lockWaitSec'; then fails with a
+-- retriable error instead of holding the request. `operation` labels the wait in the datastore latency metric.
+withOwnedLock :: (Redis.HedisFlow m r, MonadFlow m, MonadMask m) => Text -> Text -> Int -> Int -> m a -> m a
+withOwnedLock operation key ttlSec delayMicros action = do
+  owner <- generateGUIDText
+  deadline <- addUTCTime lockWaitSec <$> getCurrentTime
+  let pause = liftIO (randomRIO (delayMicros, delayMicros + delayMicros `div` 2)) >>= threadDelay
+  acquired <- withTimeRedis "sharedCab" operation (waitUntil getCurrentTime deadline (acquire key ttlSec owner) pause)
+  unless acquired $ throwError (RedisLockStillProcessing key)
+  action `finally` release key owner
 
--- | Every booking's rider fix in one cluster MGET (grouped by slot), in the bookings' order.
-readRiderFixes :: (Redis.HedisFlow m r, MonadFlow m) => [Id DFRFSTicketBooking.FRFSTicketBooking] -> m [Maybe RiderFix]
-readRiderFixes bookingIds = alignByKey keys <$> shared (Redis.mGetClusterWithKeys keys)
+lockWaitSec :: NominalDiffTime
+lockWaitSec = 5
+
+-- | Tries until `tryAcquire` succeeds or the clock has passed `deadline` after a failed try, pausing between tries.
+waitUntil :: Monad m => m UTCTime -> UTCTime -> m Bool -> m () -> m Bool
+waitUntil clock deadline tryAcquire pause = go
   where
-    keys = map riderFixKey bookingIds
+    go =
+      tryAcquire >>= \case
+        True -> pure True
+        False -> clock >>= \now -> if now >= deadline then pure False else pause >> go
 
--- | An MGET's (key, value) pairs back in the order of the keys asked for; a key it didn't return is Nothing.
-alignByKey :: [Text] -> [(Text, a)] -> [Maybe a]
-alignByKey keys found = map (`Map.lookup` Map.fromList found) keys
+acquire :: (Redis.HedisFlow m r, MonadFlow m) => Text -> Int -> Text -> m Bool
+acquire key ttlSec owner = (== Right RawRedis.Ok) <$> onLockKey key (\k -> acquireOwned k ttlSec owner)
 
-cancelReasonTtlSec :: Int
-cancelReasonTtlSec = 24 * 3600
+release :: (Redis.HedisFlow m r, MonadFlow m) => Text -> Text -> m ()
+release key owner =
+  withTryCatch "sharedCab:releaseLock" (onLockKey key (`releaseOwned` owner)) >>= \case
+    Left err -> logError $ "sharedCab: could not release lock " <> key <> ": " <> show err
+    Right _ -> pure ()
 
--- | Who cancelled the booking, for the leg state. clearAllocationKeys deliberately leaves it, since the app's poll may still show the cancelled leg.
-recordCancelReason :: (Redis.HedisFlow m r, MonadFlow m) => Id DFRFSTicketBooking.FRFSTicketBooking -> CancelReason -> m ()
-recordCancelReason bookingId reason = shared $ Redis.setExp (cancelReasonKey bookingId) reason cancelReasonTtlSec
+onLockKey :: (Redis.HedisFlow m r, MonadFlow m) => Text -> (ByteString -> RawRedis.Redis (Either RawRedis.Reply a)) -> m (Either RawRedis.Reply a)
+onLockKey key = shared . Redis.runWithPrefixEither (Redis.buildLockResourceName key)
 
-readCancelReason :: (Redis.HedisFlow m r, MonadFlow m) => Id DFRFSTicketBooking.FRFSTicketBooking -> m (Maybe CancelReason)
-readCancelReason = shared . Redis.safeGet . cancelReasonKey
+ownerValue :: Text -> ByteString
+ownerValue = BSL.toStrict . A.encode
 
-findingOnRoute :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => Id DMOC.MerchantOperatingCity -> Text -> m [DFRFSTicketBooking.FRFSTicketBooking]
-findingOnRoute cityId routeCode = getCurrentTime >>= QFRFSTicketBooking.findSharedCabFindingOnRoute cityId routeCode . liveSince cityLiveWindowSec
+acquireOwned :: ByteString -> Int -> Text -> RawRedis.Redis (Either RawRedis.Reply RawRedis.Status)
+acquireOwned key ttlSec owner = RawRedis.setOpts key (ownerValue owner) (RawRedis.SetOpts (Just (toInteger ttlSec)) Nothing (Just RawRedis.Nx))
 
--- | Statuses that still hold a seat or can come to; terminal: FAILED, CANCELLED, COUNTER_CANCELLED, CANCEL_INITIATED, RESCHEDULED.
-nonTerminalStatuses :: [DFRFSTicketBookingStatus.FRFSTicketBookingStatus]
-nonTerminalStatuses = [DFRFSTicketBookingStatus.NEW, DFRFSTicketBookingStatus.APPROVED, DFRFSTicketBookingStatus.PAYMENT_PENDING, DFRFSTicketBookingStatus.CONFIRMING, DFRFSTicketBookingStatus.CONFIRMED, DFRFSTicketBookingStatus.TECHNICAL_CANCEL_REJECTED]
+releaseOwned :: ByteString -> Text -> RawRedis.Redis (Either RawRedis.Reply Integer)
+releaseOwned key owner = RawRedis.eval releaseScript [key] [ownerValue owner]
+  where
+    releaseScript = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end"
 
-liveBookingsForVehicle :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => Text -> m [DFRFSTicketBooking.FRFSTicketBooking]
-liveBookingsForVehicle plate = plateBookings [plate] nonTerminalStatuses
-
--- | The plates' shared-cab bookings in these statuses. A query by plate reads only the DB (vehicleNumber is no KV key), which an
--- assignment still draining from KV hasn't reached; so the plates' assignment index joins it, and every row is re-read by id from KV.
-plateBookings :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => [Text] -> [DFRFSTicketBookingStatus.FRFSTicketBookingStatus] -> m [DFRFSTicketBooking.FRFSTicketBooking]
-plateBookings [] _ = pure []
-plateBookings plates statuses = do
-  now <- getCurrentTime
-  fromDb <- QFRFSTicketBooking.findSharedCabPlatesUpdatedSince plates statuses (liveSince plateLiveWindowSec now)
-  indexed <- concat <$> mapM (shared . Redis.sMembers . cabBookingsKey) plates
-  rows <- QFRFSTicketBooking.findAllByIds (map Id (candidateIds (map (.id.getId) fromDb) indexed))
-  pure [b | b <- rows, stillOn plates statuses b.vehicleNumber b.status]
-
-candidateIds :: [Text] -> [Text] -> [Text]
-candidateIds fromDb indexed = nub (fromDb <> indexed)
-
--- | The KV row decides: an index member since released, cancelled or moved to another plate is no longer the plate's.
-stillOn :: [Text] -> [DFRFSTicketBookingStatus.FRFSTicketBookingStatus] -> Maybe Text -> DFRFSTicketBookingStatus.FRFSTicketBookingStatus -> Bool
-stillOn plates statuses mbPlate status = maybe False (`elem` plates) mbPlate && status `elem` statuses
-
--- | Under the plate lock, before the write that puts the booking on the cab; the TTL outlives the plate's session.
-noteOnPlate :: (Redis.HedisFlow m r, MonadFlow m) => Text -> Id DFRFSTicketBooking.FRFSTicketBooking -> m ()
-noteOnPlate plate bookingId = shared $ Redis.sAddExp (cabBookingsKey plate) [bookingId.getId] plateLiveWindowSec
+bookingLockKey :: Id DFRFSTicketBooking.FRFSTicketBooking -> Text
+bookingLockKey bookingId = "sharedcab:lock:booking:" <> bookingId.getId

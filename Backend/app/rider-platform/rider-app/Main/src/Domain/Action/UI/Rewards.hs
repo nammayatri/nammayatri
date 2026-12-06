@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module Domain.Action.UI.Rewards
   ( getRewards,
     postRewardsClaim,

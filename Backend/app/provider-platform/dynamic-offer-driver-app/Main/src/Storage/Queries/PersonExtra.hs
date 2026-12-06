@@ -446,6 +446,7 @@ updatePersonRec (Id personId) person = do
       Se.Set BeamP.updatedAt now,
       Se.Set BeamP.clientSdkVersion (versionToText <$> person.clientSdkVersion),
       Se.Set BeamP.reactBundleVersion $ person.reactBundleVersion,
+      Se.Set BeamP.clientFeatures person.clientFeatures,
       Se.Set BeamP.clientBundleVersion (versionToText <$> person.clientBundleVersion),
       Se.Set BeamP.clientConfigVersion (versionToText <$> person.clientConfigVersion),
       Se.Set BeamP.clientOsVersion (deviceVersion <$> person.clientDevice),

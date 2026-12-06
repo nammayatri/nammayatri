@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE DerivingVia #-}
 
 module Domain.Types.RefereeLink where
@@ -38,7 +37,8 @@ data ReferrerInfo = ReferrerInfo
     vehicleNumber :: Text,
     vehicleVariant :: Text,
     applicableServiceTiers :: [Text],
-    driverImage :: Maybe Text
+    driverImage :: Maybe Text,
+    customerExistsAsDriver :: Maybe Bool
   }
   deriving (Generic, FromJSON, ToSchema)
 

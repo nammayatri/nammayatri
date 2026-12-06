@@ -124,6 +124,7 @@ Quote:
     isSafetyPlus : Bool
     selectedOfferId: Maybe Text
     selectedOfferDiscountAmount: Maybe HighPrecMoney
+    fixedPriceIncludedCharges: Maybe [Text]
     riderTaxRates: Maybe RiderTaxRates
   derives: "Generic, Show"
 

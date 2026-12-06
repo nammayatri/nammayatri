@@ -124,6 +124,7 @@ updateFareParameters FareParameters {..} id_ = do
       Se.Set BeamFP.currency $ Just currency,
       Se.Set BeamFP.negotiatedFareDelta negotiatedFareDelta,
       Se.Set BeamFP.addOnCharges addOnCharges,
+      Se.Set BeamFP.rideEditCharge rideEditCharge,
       Se.Set BeamFP.updatedAt (Just now)
     ]
     [Se.Is BeamFP.id (Se.Eq id_.getId)]
@@ -248,6 +249,7 @@ instance FromTType' BeamFP.FareParameters FareParameters where
                 fareSettlementType = fareSettlementType,
                 negotiatedFareDelta = negotiatedFareDelta,
                 addOnCharges = addOnCharges,
+                rideEditCharge = rideEditCharge,
                 bufferedFare = bufferedFare,
                 rideTaxCgst = rideTaxCgst,
                 rideTaxSgst = rideTaxSgst,
@@ -350,6 +352,7 @@ instance ToTType' BeamFP.FareParameters FareParameters where
         BeamFP.fareSettlementType = fareSettlementType,
         BeamFP.negotiatedFareDelta = negotiatedFareDelta,
         BeamFP.addOnCharges = addOnCharges,
+        BeamFP.rideEditCharge = rideEditCharge,
         BeamFP.bufferedFare = bufferedFare,
         BeamFP.rideTaxCgst = rideTaxCgst,
         BeamFP.rideTaxSgst = rideTaxSgst,

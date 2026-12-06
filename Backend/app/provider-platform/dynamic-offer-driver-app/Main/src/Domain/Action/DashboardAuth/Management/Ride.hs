@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Hand-written handlers for the direct-dashboard ride info and ride finance info: the tier name, the feedback
 -- badges and the fare breakup labels are shown in the dashboard user's language.
 module Domain.Action.DashboardAuth.Management.Ride
@@ -14,11 +12,9 @@ import qualified Domain.Action.Dashboard.Management.Ride
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person.Type as Fields
 import qualified Environment
-import EulerHS.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
-import Kernel.Utils.Common
 import qualified Tools.Auth.DashboardUser as Fields
 import Tools.Auth.DashboardUserAuth
 

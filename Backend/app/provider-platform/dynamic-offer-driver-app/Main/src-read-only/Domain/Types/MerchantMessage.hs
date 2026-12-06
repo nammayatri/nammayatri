@@ -113,6 +113,9 @@ data MessageKey
   | SEND_WHATSAPP_OTP
   | DASHBOARD_WELCOME_EMAIL
   | TDS_CERTIFICATE_EMAIL
+  | DASHBOARD_FORCE_PASSWORD_RESET_EMAIL
+  | DASHBOARD_FORGOT_PASSWORD_EMAIL
+  | DASHBOARD_PASSWORD_CHANGED_EMAIL
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Bounded, (Enum))
 
 type MerchantMessage = MerchantMessageD ('Safe)

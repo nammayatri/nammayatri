@@ -39,6 +39,7 @@ import qualified API.Action.DashboardAuth.IncentiveJourney as IncentiveJourneyDS
 import qualified API.Action.DashboardAuth.IssueManagement as IssueManagementDSL
 import qualified API.Action.DashboardAuth.Management as ManagementDSL
 import qualified API.Action.DashboardAuth.Operator as OperatorDSL
+import qualified API.Action.DashboardAuth.Permit as PermitDSL
 import qualified API.Action.DashboardAuth.RideBooking as RideBookingDSL
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as Common
 import qualified Domain.Action.Dashboard.Management.Merchant as DMerchant
@@ -62,6 +63,7 @@ type API =
                            :<|> ManagementDSL.API
                            :<|> IssueManagementDSL.API
                            :<|> IncentiveJourneyDSL.API
+                           :<|> PermitDSL.API
                        )
                 )
        )
@@ -80,6 +82,7 @@ handler merchantId =
         :<|> ManagementDSL.handler merchantId city
         :<|> IssueManagementDSL.handler merchantId city
         :<|> IncentiveJourneyDSL.handler merchantId city
+        :<|> PermitDSL.handler merchantId city
 
 getMerchantCityList :: ShortId DM.Merchant -> FlowHandler Common.CityListResp
 getMerchantCityList merchantId =

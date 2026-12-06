@@ -491,6 +491,8 @@ FRFSTicketBooking:
     # Ride.otp (plain character(4)) since it is short-lived and per-ticket. BoardingOtp's Show is redacted so logs of
     # the whole booking never carry it.
     boardingOtp: Maybe BoardingOtp
+    cancellationReason: Maybe Text
+    cancellationOperationId: Maybe Text
 
   default:
     customerCancelled: "false"
@@ -674,6 +676,10 @@ FRFSTicketBooking:
       kvFunction: updateOneWithKV
       params: [failureReason]
       where: id
+    updateOperatorCancellationById:
+      kvFunction: updateOneWithKV
+      params: [customerCancelled, cancellationReason, cancellationOperationId, updatedAt]
+      where: id
     updateTotalPriceById:
       kvFunction: updateOneWithKV
       params: [totalPrice]
@@ -681,28 +687,6 @@ FRFSTicketBooking:
     updateOndcOnInitReceivedById:
       kvFunction: updateOneWithKV
       params: [ondcOnInitReceived, ondcOnInitReceivedAt, updatedAt]
-      where: id
-    # Compare-and-set: Se.Eq on a Maybe column is IS NULL / =, i.e. IS NOT DISTINCT FROM. Returns (): the caller holds
-    # sharedcab:lock:booking:{id} and checks the expected vehicleNumber via a KV read (findById) first, not a DB read-back,
-    # which can be stale mid-drain on this KV table.
-    updateAllocatedVehicle:
-      kvFunction: updateOneWithKV
-      params: [vehicleNumber]
-      where:
-        and:
-          - id
-          - vehicleNumber: expectedVehicleNumber
-    # Same CAS as updateAllocatedVehicle, plus the rider no-show counter: one KV write under the booking lock.
-    releaseAllocatedVehicle:
-      kvFunction: updateOneWithKV
-      params: [vehicleNumber, sharedCabNoShows]
-      where:
-        and:
-          - id
-          - vehicleNumber: expectedVehicleNumber
-    updateVehicleTripId:
-      kvFunction: updateOneWithKV
-      params: [vehicleTripId]
       where: id
     # Binds (or, with Nothing, unbinds) the passenger to a driver-platform run.
     updateRideId:
@@ -712,11 +696,6 @@ FRFSTicketBooking:
     updateBoardingOtp:
       kvFunction: updateOneWithKV
       params: [boardingOtp]
-      where: id
-    # Stamps updatedAt alone: the degrade time the shared-cab sweep window keys on.
-    updateUpdatedAtById:
-      kvFunction: updateOneWithKV
-      params: [updatedAt]
       where: id
 
   extraIndexes:

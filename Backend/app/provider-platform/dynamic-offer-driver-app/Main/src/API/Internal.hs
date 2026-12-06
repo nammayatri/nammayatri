@@ -46,6 +46,7 @@ import qualified API.Internal.RideRun as RideRun
 import qualified API.Internal.RiderConsent as RiderConsent
 import qualified API.Internal.SearchTryPoolStats as SearchTryPoolStats
 import qualified API.Internal.SendEmailOTP as SendEmailOTP
+import qualified API.Internal.SendPasswordResetEmail as SendPasswordResetEmail
 import qualified API.Internal.SendSMS as SendSMS
 import qualified API.Internal.SendWelcomeEmail as SendWelcomeEmail
 import qualified API.Internal.SpecialLocationList as SpecialLocationList
@@ -108,6 +109,7 @@ type API =
            :<|> SendSMS.API
            :<|> SendEmailOTP.API
            :<|> SendWelcomeEmail.API
+           :<|> SendPasswordResetEmail.API
            :<|> VerifyEmailUpdate.API
            :<|> PersonCreate.API
            :<|> InMemManagement.API
@@ -169,6 +171,7 @@ handler =
     :<|> SendSMS.handler
     :<|> SendEmailOTP.handler
     :<|> SendWelcomeEmail.handler
+    :<|> SendPasswordResetEmail.handler
     :<|> VerifyEmailUpdate.handler
     :<|> PersonCreate.handler
     :<|> InMemManagement.handler

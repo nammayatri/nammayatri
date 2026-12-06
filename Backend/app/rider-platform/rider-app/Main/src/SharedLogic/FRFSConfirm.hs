@@ -28,6 +28,7 @@ import qualified Domain.Types.PurchasedPassPayment as DPPP
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.RouteDetails as DRD
 import qualified Domain.Types.Seat as Seat
+import qualified Domain.Types.SharedRoute as DSharedRoute
 import qualified Domain.Types.StationType as DStationType
 import qualified Domain.Types.Trip as DTrip
 import qualified Domain.Types.VehicleSeatLayoutMapping as DVSLM
@@ -63,7 +64,7 @@ import SharedLogic.FRFSStatus
 import SharedLogic.FRFSUtils
 import SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.SharedCab as SharedCab
+import qualified SharedLogic.SharedRoute.Knobs as SharedRouteKnobs
 import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
@@ -96,6 +97,11 @@ data SeatHoldParams = SeatHoldParams
     shpSeatBitMapTtl :: Int
   }
 
+sharedCabWithoutRun :: DIBC.IntegratedBPPConfig -> DFRFSQuote.FRFSQuote -> Bool
+sharedCabWithoutRun integratedBppConfig quote =
+  getServiceTierTypeFromRouteStationsJson quote.routeStationsJson == Just Spec.SHARED_CAB
+    && maybe True ((== DSharedRoute.LIVE) . (.allocation)) (SharedRouteKnobs.demandKnobsOf integratedBppConfig)
+
 -- | Set when the created booking is a reschedule staging booking: it becomes the old booking's child
 -- (parentBookingId) and is pinned to the old payment (oldFrfsPaymentId) so no second payment row is made.
 data RescheduleCtx = RescheduleCtx
@@ -107,6 +113,8 @@ confirmAndUpsertBooking :: (CallExternalBPP.FRFSConfirmFlow m r c, HasField "clo
 confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse isSingleMode mbIsMockPayment integratedBppConfig mbRequestedTripId isSpotBooking mbVehicleNumber mbRescheduleCtx mbPurchasedPassPaymentId passSelectionAuthoritative = do
   Metrics.withTimeFRFSMerchant "frfsConfirm" "confirmLockTotal" quote.merchantId.getId $
     Hedis.withWaitAndLockMasterCloudCrossAppRedis "frfsConfirm" "waitForConfirmLock" (mkConfirmLockKey quote.searchId.getId) confirmLockTtlSec confirmLockRetryDelayMicros $ do
+      when (sharedCabWithoutRun integratedBppConfig quote) $
+        throwError (InvalidRequest "Shared cab bookings are not available")
       quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId quote.id
       mbBooking <- QFRFSTicketBooking.findBySearchId quote.searchId
       riderConfig <-
@@ -123,7 +131,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                     && booking.status `elem` [DFRFSTicketBooking.NEW, DFRFSTicketBooking.APPROVED, DFRFSTicketBooking.PAYMENT_PENDING]
               _ -> return $ booking.status `elem` [DFRFSTicketBooking.NEW, DFRFSTicketBooking.APPROVED, DFRFSTicketBooking.PAYMENT_PENDING]
           Nothing -> return True
-      let mbTripId = FRFSUtils.tripIdForServiceTier (FRFSUtils.getServiceTierTypeFromRouteStationsJson quote.routeStationsJson) mbRequestedTripId
+      let mbTripId = mbRequestedTripId
       let mbConfirmVehicleNumber = quote.vehicleNumber <|> mbVehicleNumber
       mbSeatLayoutMapping <- case mbConfirmVehicleNumber of
         Just vNo -> CQVehicleSeatLayoutMapping.findByVehicleNoAndGtfsIdCached vNo integratedBppConfig.feedKey
@@ -457,7 +465,6 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
       -- actual bus departure rather than the booking creation time. Bus-only: metro/subway
       -- have no waybill schedule and leave firstTripId Nothing, so they fall back to `now`.
       mbJourneyLeg <- QJourneyLeg.findByLegSearchId (Just searchId.getId)
-      let isSpotBookingPath = isSpotBooking' == Just True || (mbJourneyLeg >>= (.finalBoardedBusNumberSource)) == Just DJL.UserSpotBooked
       -- Only for a pass booking, where the departure decides which day the pass window is checked
       -- against. Non-pass bookings keep the original `now`. Also rejects a departure that is not in
       -- the future: journey_leg.fromDepartureTime comes from a timetable lookup, and where there is
@@ -568,11 +575,13 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                 holdId = mbHoldCtxForAll <&> (\(h, _, _) -> h),
                 tripId = firstTripId,
                 isSpotBooking = isSpotBooking',
-                vehicleNumber = FRFSUtils.vehicleNumberForServiceTier mbServiceTierType isSpotBookingPath (quote'.vehicleNumber <|> mbVehicleNumber),
+                vehicleNumber = quote'.vehicleNumber <|> mbVehicleNumber,
                 vehicleTripId = Nothing,
                 rideId = Nothing,
                 boardingOtp = Nothing,
                 sharedCabNoShows = 0,
+                cancellationReason = Nothing,
+                cancellationOperationId = Nothing,
                 waybillNo = firstTripId <&> (fst . JourneyUtils.getWaybillNoAndTripNoFromTripId),
                 parentBookingId = (.oldBookingId) <$> mbRescheduleCtx,
                 rescheduleCount = mbRescheduleCount,
@@ -596,17 +605,14 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
       whenJust mbPassWindowCtx $ \(appliedPass, paymentId, parentOwnerId, tripWindow) ->
         FRFSPassOverride.checkOverlappingBookingLimit rider appliedPass paymentId parentOwnerId tripWindow
 
-      when (SharedCab.isSharedCabBooking booking) $ SharedCab.requireSharedCabEnabled booking.merchantOperatingCityId
       QFRFSTicketBooking.create booking
       Metrics.incrementFRFSBookingCount booking.merchantId.getId booking.merchantOperatingCityId.getId (show booking.vehicleType) (show booking.status) "created"
 
-      mbJourneyLeg' <- SharedCab.onBookingCreated booking mbJourneyLeg
-      SharedCab.recordPreferredCab booking isSpotBookingPath
       -- Update userBookedRouteShortName and userBookedBusServiceTierType from route_stations_json
       let mbBookedRouteShortName = mbFirstRouteStation <&> (.shortName)
       let mbBookedServiceTierType = mbServiceTierType
       when (isJust mbBookedRouteShortName && isJust mbBookedServiceTierType) $
-        whenJust mbJourneyLeg' $ \journeyLeg -> do
+        whenJust mbJourneyLeg $ \journeyLeg -> do
           whenJust mbBookedRouteShortName $ \bookedRouteShortName ->
             QRouteDetails.updateUserBookedRouteShortName (Just bookedRouteShortName) journeyLeg.id.getId
           QJourneyLeg.updateByPrimaryKey $ journeyLeg {DJL.userBookedBusServiceTierType = mbBookedServiceTierType}
@@ -1155,7 +1161,7 @@ buildJourneyAndLeg booking fareParameters = do
               endLocation = LatLngV2 toLocation.lat toLocation.lon,
               distance = Just distance,
               duration = legDuration,
-              agency = Just $ MultiModalAgency {name = integratedBppConfig.agencyKey, gtfsId = Just (SharedCab.legAgencyGtfsId integratedBppConfig.agencyKey integratedBppConfig.feedKey)},
+              agency = Just $ MultiModalAgency {name = integratedBppConfig.agencyKey, gtfsId = Just integratedBppConfig.feedKey},
               fromArrivalTime = Just tripStart,
               fromDepartureTime = Just tripStart,
               toArrivalTime = legEnd,
@@ -1259,9 +1265,7 @@ buildJourneyAndLeg booking fareParameters = do
   where
     mkBookingJourneyCreateKey = "booking:journey:create:bookingId-" <> booking.id.getId
 
-    bookingTripMode
-      | SharedCab.isSharedCabBooking booking = DTrip.SharedCab
-      | otherwise = mapVehicleCategoryToTripMode booking.vehicleType
+    bookingTripMode = mapVehicleCategoryToTripMode booking.vehicleType
 
     mapVehicleCategoryToTripMode = \case
       Spec.BUS -> DTrip.Bus

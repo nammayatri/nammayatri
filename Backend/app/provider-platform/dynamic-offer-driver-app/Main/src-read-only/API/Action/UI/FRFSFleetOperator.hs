@@ -42,7 +42,7 @@ type API =
                                                               "vehicleType"
                                                               BecknV2.FRFS.Enums.VehicleCategory
                                                               :> Get
-                                                                   '[JSON]
+                                                                   ('[JSON])
                                                                    API.Types.UI.FRFSFleetOperator.FRFSRouteAPI
                                                           )
                                                    )
@@ -66,7 +66,7 @@ type API =
                                                          Data.Text.Text
                                                          :> ( "manifest"
                                                                 :> Get
-                                                                     '[JSON]
+                                                                     ('[JSON])
                                                                      API.Types.UI.FRFSFleetOperator.FRFSTripPassengerManifestResp
                                                             )
                                                      )
@@ -81,10 +81,10 @@ type API =
                                :> ( "fleetOperator"
                                       :> ( "tripAction"
                                              :> ( ReqBody
-                                                    '[JSON]
+                                                    ('[JSON])
                                                     API.Types.UI.FRFSFleetOperator.FleetOperatorTripActionReq
                                                     :> Post
-                                                         '[JSON]
+                                                         ('[JSON])
                                                          API.Types.UI.FRFSFleetOperator.FleetOperatorTripActionResp
                                                 )
                                          )
@@ -96,10 +96,10 @@ type API =
                                         :> ( "fleetOperator"
                                                :> ( "currentOperation"
                                                       :> ( ReqBody
-                                                             '[JSON]
+                                                             ('[JSON])
                                                              API.Types.UI.FRFSFleetOperator.FleetOperatorCurrentOperationReq
                                                              :> Post
-                                                                  '[JSON]
+                                                                  ('[JSON])
                                                                   API.Types.UI.FRFSFleetOperator.FleetOperatorCurrentOperationResp
                                                          )
                                                   )
@@ -111,10 +111,10 @@ type API =
                                                  :> ( "fleetOperator"
                                                         :> ( "activeManifest"
                                                                :> ( ReqBody
-                                                                      '[JSON]
+                                                                      ('[JSON])
                                                                       API.Types.UI.FRFSFleetOperator.FRFSActiveManifestReq
                                                                       :> Post
-                                                                           '[JSON]
+                                                                           ('[JSON])
                                                                            API.Types.UI.FRFSFleetOperator.FRFSActiveManifestResp
                                                                   )
                                                            )
@@ -126,10 +126,10 @@ type API =
                                                           :> ( "fleetOperator"
                                                                  :> ( "reportIncident"
                                                                         :> ( ReqBody
-                                                                               '[JSON]
+                                                                               ('[JSON])
                                                                                API.Types.UI.FRFSFleetOperator.FleetOperatorIncidentReq
                                                                                :> Post
-                                                                                    '[JSON]
+                                                                                    ('[JSON])
                                                                                     Kernel.Types.APISuccess.APISuccess
                                                                            )
                                                                     )
@@ -141,10 +141,10 @@ type API =
                                                                    :> ( "fleetOperator"
                                                                           :> ( "submitInspection"
                                                                                  :> ( ReqBody
-                                                                                        '[JSON]
+                                                                                        ('[JSON])
                                                                                         API.Types.UI.FRFSFleetOperator.SubmitVehicleInspectionReq
                                                                                         :> Post
-                                                                                             '[JSON]
+                                                                                             ('[JSON])
                                                                                              API.Types.UI.FRFSFleetOperator.SubmitVehicleInspectionResp
                                                                                     )
                                                                              )
@@ -156,38 +156,54 @@ type API =
                                                                             :> ( "fleetOperator"
                                                                                    :> ( "markAttendance"
                                                                                           :> ( ReqBody
-                                                                                                 '[JSON]
+                                                                                                 ('[JSON])
                                                                                                  API.Types.UI.FRFSFleetOperator.AttendanceMarkReq
                                                                                                  :> Post
-                                                                                                      '[JSON]
+                                                                                                      ('[JSON])
                                                                                                       API.Types.UI.FRFSFleetOperator.AttendanceMarkResp
                                                                                              )
                                                                                       )
                                                                                )
                                                                         )
                                                                  )
-                                                                   :<|> ( TokenAuth
-                                                                            :> ( "v2"
-                                                                                   :> ( "frfs"
-                                                                                          :> ( "busTripSchedule"
-                                                                                                 :> ( Capture
-                                                                                                        "routeId"
-                                                                                                        Data.Text.Text
-                                                                                                        :> ( MandatoryQueryParam
-                                                                                                               "tripNumber"
-                                                                                                               Kernel.Prelude.Int
-                                                                                                               :> ( MandatoryQueryParam
-                                                                                                                      "waybillNo"
-                                                                                                                      Data.Text.Text
-                                                                                                                      :> Get
-                                                                                                                           '[JSON]
-                                                                                                                           API.Types.UI.FRFSFleetOperator.BusTripScheduleResp
-                                                                                                                  )
-                                                                                                           )
-                                                                                                    )
-                                                                                             )
-                                                                                      )
-                                                                               )
+                                                                   :<|> ( ( TokenAuth
+                                                                              :> ( "frfs"
+                                                                                     :> ( "fleetOperator"
+                                                                                            :> ( "attendanceHistory"
+                                                                                                   :> ( ReqBody
+                                                                                                          ('[JSON])
+                                                                                                          API.Types.UI.FRFSFleetOperator.AttendanceHistoryReq
+                                                                                                          :> Post
+                                                                                                               ('[JSON])
+                                                                                                               API.Types.UI.FRFSFleetOperator.AttendanceHistoryResp
+                                                                                                      )
+                                                                                               )
+                                                                                        )
+                                                                                 )
+                                                                          )
+                                                                            :<|> ( TokenAuth
+                                                                                     :> ( "v2"
+                                                                                            :> ( "frfs"
+                                                                                                   :> ( "busTripSchedule"
+                                                                                                          :> ( Capture
+                                                                                                                 "routeId"
+                                                                                                                 Data.Text.Text
+                                                                                                                 :> ( MandatoryQueryParam
+                                                                                                                        "tripNumber"
+                                                                                                                        Kernel.Prelude.Int
+                                                                                                                        :> ( MandatoryQueryParam
+                                                                                                                               "waybillNo"
+                                                                                                                               Data.Text.Text
+                                                                                                                               :> Get
+                                                                                                                                    ('[JSON])
+                                                                                                                                    API.Types.UI.FRFSFleetOperator.BusTripScheduleResp
+                                                                                                                           )
+                                                                                                                    )
+                                                                                                             )
+                                                                                                      )
+                                                                                               )
+                                                                                        )
+                                                                                 )
                                                                         )
                                                                )
                                                       )
@@ -198,14 +214,14 @@ type API =
          )
 
 handler :: Environment.FlowServer API
-handler = getV2FrfsRoute :<|> getV2FrfsTripRouteManifest :<|> postFrfsFleetOperatorTripAction :<|> postFrfsFleetOperatorCurrentOperation :<|> postFrfsFleetOperatorActiveManifest :<|> postFrfsFleetOperatorReportIncident :<|> postFrfsFleetOperatorSubmitInspection :<|> postFrfsFleetOperatorMarkAttendance :<|> getV2FrfsBusTripSchedule
+handler = getV2FrfsRoute :<|> getV2FrfsTripRouteManifest :<|> postFrfsFleetOperatorTripAction :<|> postFrfsFleetOperatorCurrentOperation :<|> postFrfsFleetOperatorActiveManifest :<|> postFrfsFleetOperatorReportIncident :<|> postFrfsFleetOperatorSubmitInspection :<|> postFrfsFleetOperatorMarkAttendance :<|> postFrfsFleetOperatorAttendanceHistory :<|> getV2FrfsBusTripSchedule
 
 getV2FrfsRoute ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
-  (Data.Text.Text -> (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Prelude.Maybe Data.Text.Text -> (Kernel.Types.Beckn.Context.City -> (BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.FRFSRouteAPI)))))
+  (Data.Text.Text -> (Kernel.Prelude.Maybe (Data.Text.Text) -> (Kernel.Prelude.Maybe (Data.Text.Text) -> (Kernel.Types.Beckn.Context.City -> (BecknV2.FRFS.Enums.VehicleCategory -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.FRFSRouteAPI)))))
 getV2FrfsRoute a6 a5 a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a6) $ Domain.Action.UI.FRFSFleetOperator.getV2FrfsRoute (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a6) a5 a4 a3 a2 a1
 
 getV2FrfsTripRouteManifest ::
@@ -263,6 +279,14 @@ postFrfsFleetOperatorMarkAttendance ::
   ) ->
   (API.Types.UI.FRFSFleetOperator.AttendanceMarkReq -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.AttendanceMarkResp)
 postFrfsFleetOperatorMarkAttendance a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorMarkAttendance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+
+postFrfsFleetOperatorAttendanceHistory ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  (API.Types.UI.FRFSFleetOperator.AttendanceHistoryReq -> Environment.FlowHandler API.Types.UI.FRFSFleetOperator.AttendanceHistoryResp)
+postFrfsFleetOperatorAttendanceHistory a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.FRFSFleetOperator.postFrfsFleetOperatorAttendanceHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
 
 getV2FrfsBusTripSchedule ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

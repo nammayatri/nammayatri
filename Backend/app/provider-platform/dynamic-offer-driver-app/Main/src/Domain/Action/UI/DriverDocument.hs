@@ -47,4 +47,4 @@ getDriverDocumentGet (mbPersonId, merchantId, merchantOpCityId) entityId mbDocTy
   mbLanguage <- if mbEntityType == Just Common.DocumentEntity then (>>= (.language)) <$> QPerson.findById personId else pure Nothing
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   moc <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
-  DR.getDriverRegistrationGetDocument merchant.shortId moc.city mbLanguage entityId (SDO.castDocumentType <$> mbDocType) mbEntityType
+  DR.getDocumentFor (Just personId) merchant.shortId moc.city mbLanguage entityId (SDO.castDocumentType <$> mbDocType) mbEntityType

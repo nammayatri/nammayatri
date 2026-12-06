@@ -118,7 +118,6 @@ import qualified Lib.Scheduler.Types as Fields
 import qualified Lib.Yudhishthira.Event.KaalChakra.Internal as Fields
 import qualified Lib.Yudhishthira.Event.KaalChakra.JobControl as ChakraJobControl
 import qualified Lib.Yudhishthira.Flow.Dashboard as YudhishthiraFlow
-import qualified Lib.Yudhishthira.SchemaInstances ()
 import Lib.Yudhishthira.SchemaTH
 import Lib.Yudhishthira.SchemaUtils
 import qualified Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicRollout as CADLR

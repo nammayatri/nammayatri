@@ -52,13 +52,24 @@ data BulkLocUpdateReq = BulkLocUpdateReq
 
 bulkLocUpdate :: BulkLocUpdateReq -> Flow APISuccess
 bulkLocUpdate req = do
+  ride <- QRide.findById req.rideId >>= fromMaybeM (RideNotFound req.rideId.getId)
+  -- The location service only sends a ride's own driver, while the ride is on. NEW is kept because the service
+  -- is told the ride started just before the ride row is set to INPROGRESS.
+  unless (ride.driverId == req.driverId) $ throwError NotAnExecutor
+  if ride.status `elem` [DRide.NEW, DRide.INPROGRESS]
+    then addRideLocations req ride
+    else do
+      logInfo $ "BulkLocUpdate skipped for ride " <> ride.id.getId <> " in status " <> show ride.status
+      pure Success
+
+addRideLocations :: BulkLocUpdateReq -> DRide.Ride -> Flow APISuccess
+addRideLocations req ride = do
   let driverId = req.driverId
       rideId = req.rideId
       loc = req.loc
       accLoc = NE.filter (\w -> maybe True (< 50) w.acc) loc
       accPoints = map (\w -> LatLong w.lat w.lon) accLoc
   logDebug $ "BulkLocUpdate = " <> show rideId <> " " <> show driverId <> " " <> show loc
-  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
   transportConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
   booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
   merchantId <- fromMaybeM (InternalError "Ride does not have a merchantId") $ ride.merchantId

@@ -194,26 +194,36 @@ getContextBapUri context = do
 -- | We send signed callbacks to context.bap_uri, which the BAP chooses. Accept it only on the host the
 -- BAP registered in the registry, or on one of our own BAP hosts (keys of bapHostRedirectMap);
 -- otherwise any participant could point our callbacks at arbitrary URLs, internal ones included.
--- A missing bap_uri is left to the caller (select falls back to the registry URL).
+-- A missing bap_uri is left to the caller (select falls back to the registry URL). Checked only while
+-- enforceSecurityChecks is on.
 validateContextBapUri ::
-  (MonadFlow m, HasFlowEnv m r '["bapHostRedirectMap" ::: BapHostRedirectMap]) =>
+  (MonadFlow m, HasFlowEnv m r '["bapHostRedirectMap" ::: BapHostRedirectMap, "enforceSecurityChecks" ::: Bool]) =>
   Registry.Subscriber ->
   Spec.Context ->
   m ()
-validateContextBapUri subscriber context =
-  Prelude.whenJust context.contextBapUri $ \_ -> do
-    bapUri <- getContextBapUri context
-    bapHostRedirectMap <- asks (.bapHostRedirectMap)
-    let hostOf = T.toLower . T.pack . baseUrlHost
-        bapHost = hostOf bapUri
-        ownBapHosts = T.toLower <$> HMS.keys bapHostRedirectMap
-    unless (bapHost == hostOf subscriber.subscriber_url || bapHost `Prelude.elem` ownBapHosts) $
-      throwError $ InvalidRequest $ "context.bap_uri host " <> bapHost <> " does not match the registered subscriber host"
+validateContextBapUri subscriber context = do
+  enforce <- asks (.enforceSecurityChecks)
+  when enforce $
+    Prelude.whenJust context.contextBapUri $ \_ -> do
+      bapUri <- getContextBapUri context
+      bapHostRedirectMap <- asks (.bapHostRedirectMap)
+      let hostOf = T.toLower . T.pack . baseUrlHost
+          bapHost = hostOf bapUri
+          ownBapHosts = T.toLower <$> HMS.keys bapHostRedirectMap
+      unless (bapHost == hostOf subscriber.subscriber_url || bapHost `Prelude.elem` ownBapHosts) $
+        throwError $ InvalidRequest $ "context.bap_uri host " <> bapHost <> " does not match the registered subscriber host"
+
+-- | While enforceSecurityChecks is off, callbacks go to the request's context.bap_uri as before, so it is read
+-- here (where the handlers always read it); with the flag on they go to the booking's URI instead ('getBookingBapUri').
+getRequestCallbackBapUri :: (MonadFlow m, HasFlowEnv m r '["enforceSecurityChecks" ::: Bool]) => Spec.Context -> m (Maybe BaseUrl)
+getRequestCallbackBapUri context = do
+  enforce <- asks (.enforceSecurityChecks)
+  if enforce then pure Nothing else Just <$> getContextBapUri context
 
 -- | Callbacks after search go to the URI stored on the booking at search time, not to whatever the
--- latest request's context.bap_uri says.
-getBookingBapUri :: MonadFlow m => DBooking.Booking -> m BaseUrl
-getBookingBapUri booking = parseBaseUrl booking.bapUri
+-- latest request's context.bap_uri says, unless 'getRequestCallbackBapUri' returned the request's URI.
+getBookingBapUri :: MonadFlow m => Maybe BaseUrl -> DBooking.Booking -> m BaseUrl
+getBookingBapUri mbRequestBapUri booking = maybe (parseBaseUrl booking.bapUri) pure mbRequestBapUri
 
 getContextBppUri :: MonadFlow m => Spec.Context -> m (Maybe BaseUrl)
 getContextBppUri context = do

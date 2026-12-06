@@ -69,6 +69,7 @@ data BulkAssignUserCohortFromS3ListItem = BulkAssignUserCohortFromS3ListItem
     s3FilePath :: Kernel.Prelude.Text,
     scheduledAt :: Kernel.Prelude.UTCTime,
     status :: BulkUserCohortMappingRunStatus,
+    operationType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     offset :: Kernel.Prelude.Int,
     batchSize :: Kernel.Prelude.Int,
     rescheduleDelaySeconds :: Kernel.Prelude.Int,
@@ -260,6 +261,36 @@ data CreateIncentiveJourneyRes = CreateIncentiveJourneyRes {journeyId :: Kernel.
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data IncentiveJourneyCampaignMemberItem = IncentiveJourneyCampaignMemberItem
+  { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
+    optInStatus :: OptInStatus,
+    optInPeriod :: Kernel.Prelude.Maybe OptInPeriod,
+    optedInAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    optedInBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    assignedAt :: Kernel.Prelude.UTCTime,
+    enabled :: Kernel.Prelude.Bool,
+    validTill :: Kernel.Prelude.UTCTime,
+    activeNow :: Kernel.Prelude.Bool
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data IncentiveJourneyCampaignMembersRes = IncentiveJourneyCampaignMembersRes {summary :: IncentiveJourneyCampaignMembersSummary, members :: [IncentiveJourneyCampaignMemberItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data IncentiveJourneyCampaignMembersSummary = IncentiveJourneyCampaignMembersSummary
+  { total :: Kernel.Prelude.Int,
+    optedIn :: Kernel.Prelude.Int,
+    invited :: Kernel.Prelude.Int,
+    disabled :: Kernel.Prelude.Int,
+    expired :: Kernel.Prelude.Int,
+    optedInToday :: Kernel.Prelude.Int,
+    optInPeriod :: Kernel.Prelude.Maybe OptInPeriod
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data IncentiveJourneyDriverAssignmentItem = IncentiveJourneyDriverAssignmentItem
   { cohortId :: Kernel.Types.Id.Id Dashboard.Common.CohortDetails,
     cohortName :: Kernel.Prelude.Text,
@@ -349,6 +380,7 @@ data IncentiveJourneyStatsHistoryItem = IncentiveJourneyStatsHistoryItem
     status :: JourneyMilestoneStatus,
     rewardType :: MilestoneRewardType,
     rewardValue :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    rewardedAmount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }
@@ -562,6 +594,13 @@ data UpdateCohortJourneyMappingReq = UpdateCohortJourneyMappingReq
 instance Kernel.Types.HideSecrets.HideSecrets UpdateCohortJourneyMappingReq where
   hideSecrets = Kernel.Prelude.identity
 
+data UpdateIncentiveJourneyMilestoneReq = UpdateIncentiveJourneyMilestoneReq {milestoneId :: Kernel.Types.Id.Id Dashboard.Common.IncentiveJourneyMilestone, rewardMetadata :: Kernel.Prelude.Maybe Data.Aeson.Value}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets UpdateIncentiveJourneyMilestoneReq where
+  hideSecrets = Kernel.Prelude.identity
+
 data WaiveIncentiveJourneyMilestoneReq = WaiveIncentiveJourneyMilestoneReq
   { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
     journeyId :: Kernel.Types.Id.Id Dashboard.Common.IncentiveJourney,
@@ -575,7 +614,7 @@ data WaiveIncentiveJourneyMilestoneReq = WaiveIncentiveJourneyMilestoneReq
 instance Kernel.Types.HideSecrets.HideSecrets WaiveIncentiveJourneyMilestoneReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = "incentiveJourney" :> (GetIncentiveJourneyList :<|> (PostIncentiveJourneyCreate :<|> (GetIncentiveJourneyMilestoneList :<|> (PostIncentiveJourneyMilestoneCreate :<|> (GetIncentiveJourneyStatsHistory :<|> (PostIncentiveJourneyStatsWaiveOff :<|> (PostIncentiveJourneyStreakEndInspect :<|> (GetIncentiveJourneyDriverAssignments :<|> (PostIncentiveJourneyCohortCreate :<|> (GetIncentiveJourneyCohortList :<|> (PostIncentiveJourneyCohortJourneyCreate :<|> (PutIncentiveJourneyCohortJourneyUpdate :<|> (PostIncentiveJourneyCohortJourneyRoll :<|> (GetIncentiveJourneyCohortJourneyList :<|> (PostIncentiveJourneyAssign :<|> (PostIncentiveJourneyOptIn :<|> (PostIncentiveJourneyAutoApplyCohortCreate :<|> (PutIncentiveJourneyAutoApplyCohortUpdate :<|> (GetIncentiveJourneyAutoApplyCohortList :<|> (PostIncentiveJourneyUnassign :<|> (PostIncentiveJourneyAssignBulkFromS3 :<|> GetIncentiveJourneyAssignBulkFromS3List)))))))))))))))))))))
+type API = "incentiveJourney" :> (GetIncentiveJourneyList :<|> (PostIncentiveJourneyCreate :<|> (GetIncentiveJourneyMilestoneList :<|> (PostIncentiveJourneyMilestoneCreate :<|> (PutIncentiveJourneyMilestoneUpdate :<|> (GetIncentiveJourneyStatsHistory :<|> (PostIncentiveJourneyStatsWaiveOff :<|> (PostIncentiveJourneyStreakEndInspect :<|> (GetIncentiveJourneyDriverAssignments :<|> (GetIncentiveJourneyCohortJourneyMembers :<|> (PostIncentiveJourneyCohortCreate :<|> (GetIncentiveJourneyCohortList :<|> (PostIncentiveJourneyCohortJourneyCreate :<|> (PutIncentiveJourneyCohortJourneyUpdate :<|> (PostIncentiveJourneyCohortJourneyRoll :<|> (GetIncentiveJourneyCohortJourneyList :<|> (PostIncentiveJourneyAssign :<|> (PostIncentiveJourneyOptIn :<|> (PostIncentiveJourneyAutoApplyCohortCreate :<|> (PutIncentiveJourneyAutoApplyCohortUpdate :<|> (GetIncentiveJourneyAutoApplyCohortList :<|> (PostIncentiveJourneyUnassign :<|> (PostIncentiveJourneyAssignBulkFromS3 :<|> (GetIncentiveJourneyAssignBulkFromS3List :<|> (PostIncentiveJourneyUnassignBulkFromS3 :<|> GetIncentiveJourneyUnassignBulkFromS3List)))))))))))))))))))))))))
 
 type GetIncentiveJourneyList =
   "list"
@@ -604,6 +643,8 @@ type GetIncentiveJourneyMilestoneList =
        )
 
 type PostIncentiveJourneyMilestoneCreate = "milestone" :> ("create" :> (ReqBody ('[JSON]) CreateIncentiveJourneyMilestoneReq :> Post ('[JSON]) CreateIncentiveJourneyMilestoneRes))
+
+type PutIncentiveJourneyMilestoneUpdate = "milestone" :> ("update" :> (ReqBody ('[JSON]) UpdateIncentiveJourneyMilestoneReq :> Put ('[JSON]) Kernel.Types.APISuccess.APISuccess))
 
 type GetIncentiveJourneyStatsHistory =
   "stats"
@@ -638,6 +679,46 @@ type PostIncentiveJourneyStatsWaiveOff = "stats" :> ("waiveOff" :> (ReqBody ('[J
 type PostIncentiveJourneyStreakEndInspect = "streakEnd" :> ("inspect" :> (ReqBody ('[JSON]) InspectStreakEndRewardReq :> Post ('[JSON]) InspectStreakEndRewardRes))
 
 type GetIncentiveJourneyDriverAssignments = "driver" :> (Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> ("assignments" :> Get ('[JSON]) IncentiveJourneyDriverAssignmentListRes))
+
+type GetIncentiveJourneyCohortJourneyMembers =
+  "cohortJourney"
+    :> ( Capture
+           "cohortJourneyMappingId"
+           (Kernel.Types.Id.Id Dashboard.Common.CohortJourneyMapping)
+           :> ( "members"
+                  :> ( QueryParam "optInStatus" OptInStatus
+                         :> ( QueryParam "optedInFrom" Kernel.Prelude.UTCTime
+                                :> ( QueryParam
+                                       "optedInTo"
+                                       Kernel.Prelude.UTCTime
+                                       :> ( QueryParam
+                                              "enabled"
+                                              Kernel.Prelude.Bool
+                                              :> ( QueryParam
+                                                     "activeNow"
+                                                     Kernel.Prelude.Bool
+                                                     :> ( QueryParam
+                                                            "driverId"
+                                                            (Kernel.Types.Id.Id Dashboard.Common.Driver)
+                                                            :> ( QueryParam
+                                                                   "limit"
+                                                                   Kernel.Prelude.Int
+                                                                   :> ( QueryParam
+                                                                          "offset"
+                                                                          Kernel.Prelude.Int
+                                                                          :> Get
+                                                                               ('[JSON])
+                                                                               IncentiveJourneyCampaignMembersRes
+                                                                      )
+                                                               )
+                                                        )
+                                                 )
+                                          )
+                                   )
+                            )
+                     )
+              )
+       )
 
 type PostIncentiveJourneyCohortCreate = "cohort" :> ("create" :> (ReqBody ('[JSON]) CreateCohortDetailsReq :> Post ('[JSON]) CreateCohortDetailsRes))
 
@@ -745,15 +826,43 @@ type GetIncentiveJourneyAssignBulkFromS3List =
               )
        )
 
+type PostIncentiveJourneyUnassignBulkFromS3 =
+  "unassign"
+    :> ( "bulkFromS3"
+           :> ( Kernel.ServantMultipart.MultipartForm
+                  Kernel.ServantMultipart.Tmp
+                  Lib.IncentiveJourney.Domain.Types.BulkAssignUserCohortFromS3.BulkAssignUserCohortFromS3Req
+                  :> Post ('[JSON]) BulkAssignUserCohortFromS3Res
+              )
+       )
+
+type GetIncentiveJourneyUnassignBulkFromS3List =
+  "unassign"
+    :> ( "bulkFromS3"
+           :> ( "list"
+                  :> ( QueryParam "limit" Kernel.Prelude.Int
+                         :> ( QueryParam "offset" Kernel.Prelude.Int
+                                :> ( QueryParam
+                                       "status"
+                                       BulkUserCohortMappingRunStatus
+                                       :> Get ('[JSON]) BulkAssignUserCohortFromS3ListRes
+                                   )
+                            )
+                     )
+              )
+       )
+
 data IncentiveJourneyAPIs = IncentiveJourneyAPIs
   { getIncentiveJourneyList :: (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.IncentiveJourney) -> (Kernel.Prelude.Maybe (IncentiveJourneyType) -> EulerHS.Types.EulerClient IncentiveJourneyListRes)))),
     postIncentiveJourneyCreate :: (CreateIncentiveJourneyReq -> EulerHS.Types.EulerClient CreateIncentiveJourneyRes),
     getIncentiveJourneyMilestoneList :: (Kernel.Types.Id.Id Dashboard.Common.IncentiveJourney -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> EulerHS.Types.EulerClient IncentiveJourneyMilestoneListRes))),
     postIncentiveJourneyMilestoneCreate :: (CreateIncentiveJourneyMilestoneReq -> EulerHS.Types.EulerClient CreateIncentiveJourneyMilestoneRes),
+    putIncentiveJourneyMilestoneUpdate :: (UpdateIncentiveJourneyMilestoneReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
     getIncentiveJourneyStatsHistory :: (Kernel.Types.Id.Id Dashboard.Common.Driver -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.IncentiveJourney) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Data.Time.Day -> (Data.Time.Day -> EulerHS.Types.EulerClient IncentiveJourneyStatsHistoryRes)))))),
     postIncentiveJourneyStatsWaiveOff :: (WaiveIncentiveJourneyMilestoneReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
     postIncentiveJourneyStreakEndInspect :: (InspectStreakEndRewardReq -> EulerHS.Types.EulerClient InspectStreakEndRewardRes),
     getIncentiveJourneyDriverAssignments :: (Kernel.Types.Id.Id Dashboard.Common.Driver -> EulerHS.Types.EulerClient IncentiveJourneyDriverAssignmentListRes),
+    getIncentiveJourneyCohortJourneyMembers :: (Kernel.Types.Id.Id Dashboard.Common.CohortJourneyMapping -> (Kernel.Prelude.Maybe (OptInStatus) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> EulerHS.Types.EulerClient IncentiveJourneyCampaignMembersRes))))))))),
     postIncentiveJourneyCohortCreate :: (CreateCohortDetailsReq -> EulerHS.Types.EulerClient CreateCohortDetailsRes),
     getIncentiveJourneyCohortList :: (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient CohortDetailsListRes)))),
     postIncentiveJourneyCohortJourneyCreate :: (CreateCohortJourneyMappingReq -> EulerHS.Types.EulerClient CreateCohortJourneyMappingRes),
@@ -772,23 +881,32 @@ data IncentiveJourneyAPIs = IncentiveJourneyAPIs
         ) ->
         EulerHS.Types.EulerClient BulkAssignUserCohortFromS3Res
       ),
-    getIncentiveJourneyAssignBulkFromS3List :: (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (BulkUserCohortMappingRunStatus) -> EulerHS.Types.EulerClient BulkAssignUserCohortFromS3ListRes)))
+    getIncentiveJourneyAssignBulkFromS3List :: (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (BulkUserCohortMappingRunStatus) -> EulerHS.Types.EulerClient BulkAssignUserCohortFromS3ListRes))),
+    postIncentiveJourneyUnassignBulkFromS3 ::
+      ( ( Data.ByteString.Lazy.ByteString,
+          Lib.IncentiveJourney.Domain.Types.BulkAssignUserCohortFromS3.BulkAssignUserCohortFromS3Req
+        ) ->
+        EulerHS.Types.EulerClient BulkAssignUserCohortFromS3Res
+      ),
+    getIncentiveJourneyUnassignBulkFromS3List :: (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (BulkUserCohortMappingRunStatus) -> EulerHS.Types.EulerClient BulkAssignUserCohortFromS3ListRes)))
   }
 
 mkIncentiveJourneyAPIs :: Client EulerHS.Types.EulerClient API -> IncentiveJourneyAPIs
 mkIncentiveJourneyAPIs incentiveJourneyClient = (IncentiveJourneyAPIs {..})
   where
-    getIncentiveJourneyList :<|> postIncentiveJourneyCreate :<|> getIncentiveJourneyMilestoneList :<|> postIncentiveJourneyMilestoneCreate :<|> getIncentiveJourneyStatsHistory :<|> postIncentiveJourneyStatsWaiveOff :<|> postIncentiveJourneyStreakEndInspect :<|> getIncentiveJourneyDriverAssignments :<|> postIncentiveJourneyCohortCreate :<|> getIncentiveJourneyCohortList :<|> postIncentiveJourneyCohortJourneyCreate :<|> putIncentiveJourneyCohortJourneyUpdate :<|> postIncentiveJourneyCohortJourneyRoll :<|> getIncentiveJourneyCohortJourneyList :<|> postIncentiveJourneyAssign :<|> postIncentiveJourneyOptIn :<|> postIncentiveJourneyAutoApplyCohortCreate :<|> putIncentiveJourneyAutoApplyCohortUpdate :<|> getIncentiveJourneyAutoApplyCohortList :<|> postIncentiveJourneyUnassign :<|> postIncentiveJourneyAssignBulkFromS3 :<|> getIncentiveJourneyAssignBulkFromS3List = incentiveJourneyClient
+    getIncentiveJourneyList :<|> postIncentiveJourneyCreate :<|> getIncentiveJourneyMilestoneList :<|> postIncentiveJourneyMilestoneCreate :<|> putIncentiveJourneyMilestoneUpdate :<|> getIncentiveJourneyStatsHistory :<|> postIncentiveJourneyStatsWaiveOff :<|> postIncentiveJourneyStreakEndInspect :<|> getIncentiveJourneyDriverAssignments :<|> getIncentiveJourneyCohortJourneyMembers :<|> postIncentiveJourneyCohortCreate :<|> getIncentiveJourneyCohortList :<|> postIncentiveJourneyCohortJourneyCreate :<|> putIncentiveJourneyCohortJourneyUpdate :<|> postIncentiveJourneyCohortJourneyRoll :<|> getIncentiveJourneyCohortJourneyList :<|> postIncentiveJourneyAssign :<|> postIncentiveJourneyOptIn :<|> postIncentiveJourneyAutoApplyCohortCreate :<|> putIncentiveJourneyAutoApplyCohortUpdate :<|> getIncentiveJourneyAutoApplyCohortList :<|> postIncentiveJourneyUnassign :<|> postIncentiveJourneyAssignBulkFromS3 :<|> getIncentiveJourneyAssignBulkFromS3List :<|> postIncentiveJourneyUnassignBulkFromS3 :<|> getIncentiveJourneyUnassignBulkFromS3List = incentiveJourneyClient
 
 data IncentiveJourneyUserActionType
   = GET_INCENTIVE_JOURNEY_LIST
   | POST_INCENTIVE_JOURNEY_CREATE
   | GET_INCENTIVE_JOURNEY_MILESTONE_LIST
   | POST_INCENTIVE_JOURNEY_MILESTONE_CREATE
+  | PUT_INCENTIVE_JOURNEY_MILESTONE_UPDATE
   | GET_INCENTIVE_JOURNEY_STATS_HISTORY
   | POST_INCENTIVE_JOURNEY_STATS_WAIVE_OFF
   | POST_INCENTIVE_JOURNEY_STREAK_END_INSPECT
   | GET_INCENTIVE_JOURNEY_DRIVER_ASSIGNMENTS
+  | GET_INCENTIVE_JOURNEY_COHORT_JOURNEY_MEMBERS
   | POST_INCENTIVE_JOURNEY_COHORT_CREATE
   | GET_INCENTIVE_JOURNEY_COHORT_LIST
   | POST_INCENTIVE_JOURNEY_COHORT_JOURNEY_CREATE
@@ -803,6 +921,8 @@ data IncentiveJourneyUserActionType
   | POST_INCENTIVE_JOURNEY_UNASSIGN
   | POST_INCENTIVE_JOURNEY_ASSIGN_BULK_FROM_S3
   | GET_INCENTIVE_JOURNEY_ASSIGN_BULK_FROM_S3_LIST
+  | POST_INCENTIVE_JOURNEY_UNASSIGN_BULK_FROM_S3
+  | GET_INCENTIVE_JOURNEY_UNASSIGN_BULK_FROM_S3_LIST
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

@@ -42,6 +42,7 @@ import Domain.Types.TranslationKey
 import qualified IssueManagement.Common as IC
 import qualified Kernel.External.Notification.FCM.Types as FCM
 import Kernel.Prelude
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Text.Show
 
 -- | Text stored in @translations@.
@@ -86,6 +87,7 @@ data TranslationKey
   | DocumentField_ImageText DVC.DocumentType Text Text
   | -- A rider-feedback badge, by the key the rider platform sends with it
     FeedbackBadge_Name Text
+  | OfferRedemption_Message DOffer.DriverRedemptionMethod
   deriving stock (Eq)
 
 instance Show TranslationKey where
@@ -126,6 +128,7 @@ instance Show TranslationKey where
     DocumentField_ImageTitle d f n -> dotted ["DocumentField", "ImageTitle", keyName d, f, n]
     DocumentField_ImageText d f n -> dotted ["DocumentField", "ImageText", keyName d, f, n]
     FeedbackBadge_Name badgeKey -> dotted ["FeedbackBadge", "Name", badgeKey]
+    OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
 -- the dashboard lists such keys from where their names live (wallet items from 'allWalletReferences').
@@ -155,7 +158,8 @@ instance IsTranslationKey TranslationKey where
         map ServiceTier_ShortDescription serviceTiers,
         map ServiceTier_LongDescription serviceTiers,
         map OnboardingAs_Name [DI.FLEET_DRIVER, DI.INDIVIDUAL],
-        map PushValue_Word [minBound .. maxBound]
+        map PushValue_Word [minBound .. maxBound],
+        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION]
       ]
     where
       documentTypes = [minBound .. maxBound]
@@ -201,6 +205,7 @@ instance IsTranslationKey TranslationKey where
     DocumentField_ImageTitle {} -> Nothing
     DocumentField_ImageText {} -> Nothing
     FeedbackBadge_Name _ -> Nothing
+    OfferRedemption_Message _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
 allDocumentOnboardingStages =
@@ -364,6 +369,7 @@ data DriverPushKey
   | DriverPush_Ride_ScheduledAssigned
   | DriverPush_Ride_ScheduledAssignedWithGroup
   | DriverPush_Ride_EditDestinationAccepted
+  | DriverPush_Ride_StopsChangeAccepted
   | DriverPush_Ride_PickupInstructions
   | DriverPush_Ride_NewAvailable
   | DriverPush_Ride_Started
@@ -506,6 +512,7 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Ride_ScheduledAssigned,
            DriverPush_Ride_ScheduledAssignedWithGroup,
            DriverPush_Ride_EditDestinationAccepted,
+           DriverPush_Ride_StopsChangeAccepted,
            DriverPush_Ride_PickupInstructions,
            DriverPush_Ride_NewAvailable,
            DriverPush_Ride_Started,
@@ -629,6 +636,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Ride_ScheduledAssigned -> Nothing
     DriverPush_Ride_ScheduledAssignedWithGroup -> Nothing
     DriverPush_Ride_EditDestinationAccepted -> Nothing
+    DriverPush_Ride_StopsChangeAccepted -> Nothing
     DriverPush_Ride_PickupInstructions -> Nothing
     DriverPush_Ride_NewAvailable -> Just "NEW_RIDE_AVAILABLE"
     DriverPush_Ride_Started -> Just "RIDE_STARTED"
@@ -749,6 +757,7 @@ pushNotificationType = \case
   DriverPush_Ride_ScheduledAssigned -> Just FCM.SCHEDULED_RIDE_NOTIFICATION
   DriverPush_Ride_ScheduledAssignedWithGroup -> Just FCM.SCHEDULED_RIDE_NOTIFICATION
   DriverPush_Ride_EditDestinationAccepted -> Just FCM.DRIVER_ACCEPTED_EDITED_LOCATION
+  DriverPush_Ride_StopsChangeAccepted -> Just FCM.DRIVER_ACCEPTED_EDITED_LOCATION
   DriverPush_Ride_PickupInstructions -> Just FCM.PICKUP_INSTRUCTIONS
   DriverPush_Ride_Started -> Just FCM.TRIP_STARTED
   DriverPush_Ride_StartedAc -> Just FCM.TRIP_STARTED

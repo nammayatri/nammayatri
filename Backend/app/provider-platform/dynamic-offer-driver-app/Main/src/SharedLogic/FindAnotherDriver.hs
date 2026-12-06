@@ -60,7 +60,12 @@ recordSwap booking ride mbSwapFee =
 -- counts as the rider cancelling the swapped-away ride, at fault. The charge is the usual one for that:
 -- the deposit on a deposit booking, otherwise the fee set in the city's consequence matrix.
 swapCancelVerdict :: CancellationFault.FaultVerdict
-swapCancelVerdict = CancellationFault.FaultVerdict {atFault = CancellationFault.CustomerAtFault, rule = findAnotherDriverReasonCode}
+swapCancelVerdict =
+  CancellationFault.FaultVerdict
+    { atFault = CancellationFault.CustomerAtFault,
+      rule = findAnotherDriverReasonCode,
+      bailableCancel = False
+    }
 
 -- | For a cancel with no driver assigned: the consequences that charge it, when the trip is marked.
 -- The verdict is recorded on the swapped-away ride first, so deciding the consequences takes it
@@ -71,7 +76,7 @@ swapCancelConsequences merchant booking transporterConfig bookingCR = do
   forM mbSwappedRide $ \ride -> do
     CancellationFault.recordFaultVerdict ride swapCancelVerdict
     driver <- QPers.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
-    decision <- Orchestrator.decideCancellationConsequences booking ride transporterConfig bookingCR.source bookingCR.reasonCode Nothing
+    decision <- Orchestrator.decideCancellationConsequences booking ride driver transporterConfig bookingCR.source bookingCR.reasonCode Nothing
     pure Orchestrator.ConsequenceCtx {merchant = merchant, booking = booking, ride = ride, transporterConfig = transporterConfig, driver = driver, source = bookingCR.source, decision = decision}
 
 -- | The soft-cancel quote for a marked trip with no driver assigned. Cancelling it is at fault

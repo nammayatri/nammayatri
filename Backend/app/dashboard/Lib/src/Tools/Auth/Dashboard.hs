@@ -46,11 +46,14 @@ data VerifyDashboard
 
 data DashboardPayload (at :: DRole.DashboardAccessType)
 
--- | One token per person: identity only. Any merchant/city the caller operates
--- on arrives with the request (body/param for the legacy management endpoints)
--- and is authorized against the person's merchant_access there, not carried here.
-newtype TokenInfo = TokenInfo
-  { personId :: Id DP.Person
+-- | Identity only. Any merchant/city the caller operates on arrives with the
+-- request (body/param for the legacy management endpoints) and is authorized
+-- against the person's merchant_access there, not carried here. @token@ is the
+-- raw token this request authenticated with, so a handler (e.g. logout) can act
+-- on just this session when a person holds several concurrent tokens.
+data TokenInfo = TokenInfo
+  { personId :: Id DP.Person,
+    token :: RegToken
   }
 
 instance VerificationMethod VerifyDashboard where
@@ -84,7 +87,7 @@ verifyDashboard requiredAccessType _pathSegments token = do
   personId <- Common.verifyPerson token
   logInfo "[Auth.verifyDashboard] verifyPerson done"
   void $ verifyDashboardAccess requiredAccessType personId
-  pure TokenInfo {personId}
+  pure TokenInfo {personId, token}
 
 instance
   forall (at :: DRole.DashboardAccessType).

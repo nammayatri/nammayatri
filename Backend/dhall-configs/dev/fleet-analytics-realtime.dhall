@@ -15,7 +15,7 @@ in      base
         , loggerConfig =
                 base.loggerConfig
             //  { logFilePath =
-                    "/tmp/kafka-consumers-fleet-analytics-realtime.log"
+                    "${common.logDir}/kafka-consumers-fleet-analytics-realtime.log"
                 , logRawSql = True
                 }
         }

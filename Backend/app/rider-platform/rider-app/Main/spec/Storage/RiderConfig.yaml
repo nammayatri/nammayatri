@@ -108,45 +108,16 @@ RiderConfig:
       autoSeats: Maybe Int # 3: riders one auto carries
       minRidersPerAuto: Maybe Int # 2: the fewest riders an auto runs with
       seatFare: Maybe HighPrecMoney # 40: the seat fare of every route
+    ParkingConfig:
+      derive: "Eq"
+      advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)
+      holdSeconds: Maybe Int # how long an unpaid parking booking holds its space; null = 300
     SharedCabConfig:
       derive: "Eq"
       enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig
-      allocationWindowSec: Maybe Int
-      atStopRadiusM: Maybe Int
-      arrivingSoonRadiusM: Maybe Int # rider's "arriving soon" push when the allocated cab is within this of the board stop; null = 100
-      onTheWayM: Maybe Int # rider's "on the way" push once the allocated cab has moved this far since the rider was told of it; null = 500
-      standTimerSec: Maybe Int
-      movingTimerSec: Maybe Int
-      maxAttempts: Maybe Int
-      maxNoShows: Maybe Int
-      fallbackAfterSec: Maybe Int
-      findingTimeoutSec: Maybe Int
-      tickSec: Maybe Int
       ltsMaxAgeSec: Maybe Int
-      autoEndAfterDropSec: Maybe Int
-      degradedTimeoutSec: Maybe Int
-      offRouteSec: Maybe Int
-      checkInLeadSec: Maybe Int # seconds before the off-route pause the driver is asked to confirm the route; 0 = off, null = 60
-      boardProximityM: Maybe Int
-      boardAttemptsPer10Min: Maybe Int
-      noLocationSpotBookingsPerVehiclePerDay: Maybe Int
-      maxCabSpeedMps: Maybe Int
-      callEnabled: Maybe Bool # masked rider/driver call; null or Just False is off
-      callMode: Maybe SharedCabCallMode # with calls on, MASKED dials the ExoPhone, DIRECT each other's own number; null = MASKED
-      chatEnabled: Maybe Bool # per-booking rider/driver chat; null or Just False is off
-      driverAcceptEnabled: Maybe Bool # a driver accepts or declines each newly allocated rider; null or Just False is off
-      offerTimeoutSec: Maybe Int
-      offerRetryTimeoutSec: Maybe Int
-      interestWindowSec: Maybe Int
-      demandStopsPerRoute: Maybe Int
-      maxDemandRoutes: Maybe Int
       nearbyDemandRadiusM: Maybe Int
       maxNearbyDemandStands: Maybe Int
-      pickEnabled: Maybe Bool # the rider picks a specific cab; null or Just False is off
-      maxSkipsAndCancels: Maybe Int # rider skips, and separately rider cancels, allowed per search; null = 15
-      skipCancelCountTtlSec: Maybe Int # seconds a search's skip and cancel counts last; null = 18000 (5 h)
-      skipMinEtaSec: Maybe Int # the assigned cab's ETA to the board stop must be over this for the rider to skip it; null = 120
-      riderSkipTtlSec: Maybe Int # seconds a cab the rider skipped stays excluded once the booking is in fallback; null = 120
       demandNudgeEnabled: Maybe Bool
       nudgeIntervalSec: Maybe Int
       nudgeWindowSec: Maybe Int
@@ -313,6 +284,7 @@ RiderConfig:
     qrTicketRestrictionStartTime: Maybe TimeOfDay
     qrTicketRestrictionEndTime: Maybe TimeOfDay
     ticketingPermissionConfig: Maybe Value
+    parkingConfig: "Maybe ParkingConfig" # a missing field takes the code default
     userServiceTierOrderConfig: "[VehicleServiceTierOrderConfig]"
     defaultServiceTierOrderConfig: "[ServiceTierType]"
     specialLocationTierOrderConfig: "Maybe [SpecialLocationTierOrderConfig]"
@@ -344,6 +316,7 @@ RiderConfig:
     flowStatusFeedbackWindowSec: Maybe Seconds
     flowStatusUnpaidJourneyWindowSec: Maybe Seconds
     flowStatusStaleJourneyLookbackSec: Maybe Seconds
+    flowStatusCancellationInfoWindowSec: Maybe Seconds
     serviceTierRelationshipCfg: "Maybe [ServiceTierRelationshipCfg]"
     busScanRouteCalculationEnabledModes: "Maybe Bool"
     trackVehicleKeyExpiry: Maybe Int
@@ -364,11 +337,14 @@ RiderConfig:
     enableOnlinePaymentRide: Maybe Bool
     enableEditLocationWithoutRide: Maybe Bool
     enableRentalStopUpdates: Maybe Bool
+    enableOneWayStopEdits: Maybe Bool # Riders can add, edit, reorder and remove stops on dynamic one-way rides once a driver is assigned; Nothing = off
+    maxStopsOnOneWayRide: Maybe Int # Most stops (reached + unreached) a one-way ride can have after a stop change; Nothing = 2. Keep equal to transporterConfig.maxStopsOnOneWayRide on the driver app: if the rider value is higher, the driver app refuses the change only after the rider has a fare preview request
     enableShareNumberWithDriver: Maybe Bool
     pushConsentToBpp: Maybe Bool
     nearbyBusMaxTimeThreshold: Maybe Int
     specialVehicleNotificationConfigs: "Maybe [SpecialVehicleNotificationConfig]"
     offerListCacheVersion: Maybe Text
+    dynamicLinkTagValidityHours: Maybe Int
     frfsMetricsApiKey: Maybe Text
     subwayRestrictionStartTime: Maybe TimeOfDay
     subwayRestrictionEndTime: Maybe TimeOfDay
@@ -448,6 +424,7 @@ RiderConfig:
     manualChargeApprovalMinCustomerVersion: Maybe Text
     smsOtpAllowedCountryCodes: "Maybe [Text]" # Mobile country codes (e.g. "+91") that may receive an OTP over SMS. Nothing = no restriction
     enablePersonCallIdentity: Maybe Bool # When True, Twilio in-app calls use the per-person call identity (person.call_identity) and the TwiML endpoint checks the caller and whether calling is still allowed. Nothing = per-ride identities, no checks
+    earlyRideEndSafetyCheckThreshold: Maybe Meters
 
   beamType:
     ivrTriggerDelay: Maybe Seconds
@@ -484,6 +461,7 @@ RiderConfig:
     passExtraConfig: Maybe Value
     corporateShuttleConfig: Maybe Value
     sharedCabConfig: Maybe Value
+    parkingConfig: Maybe Value
     fareCacheRentalsConfig : Maybe Value
     fareCacheInterCitySearchLocations : Maybe Value
     userServiceTierOrderConfig: Maybe Value
@@ -559,6 +537,7 @@ RiderConfig:
     passExtraConfig: passExtraConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     corporateShuttleConfig: corporateShuttleConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     sharedCabConfig: sharedCabConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    parkingConfig: parkingConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     fareCacheRentalsConfig : fareCacheRentalsConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Kernel.Utils.JSON.valueToMaybe|E
     userServiceTierOrderConfig: fromMaybe [] (userServiceTierOrderConfig >>= Kernel.Utils.JSON.valueToMaybe)|E
@@ -626,6 +605,7 @@ RiderConfig:
     passExtraConfig: passExtraConfig >>= Just . Data.Aeson.toJSON|E
     corporateShuttleConfig: corporateShuttleConfig >>= Just . Data.Aeson.toJSON|E
     sharedCabConfig: sharedCabConfig >>= Just . Data.Aeson.toJSON|E
+    parkingConfig: parkingConfig >>= Just . Data.Aeson.toJSON|E
     fareCacheRentalsConfig : fareCacheRentalsConfig >>= Just . Data.Aeson.toJSON|E
     fareCacheInterCitySearchLocations : fareCacheInterCitySearchLocations >>= Just . Data.Aeson.toJSON|E
     userServiceTierOrderConfig: (Just . Data.Aeson.toJSON)|I
@@ -775,6 +755,7 @@ RiderConfig:
     blockedUntilInMins: int
     frfsDriverDetailsLeadTimeSeconds: int
     ticketingPermissionConfig: "json"
+    parkingConfig: "json"
     busTrackingConfig: "json"
     busTierSortingConfig: "json"
     specialVehicleNotificationConfigs: "json"

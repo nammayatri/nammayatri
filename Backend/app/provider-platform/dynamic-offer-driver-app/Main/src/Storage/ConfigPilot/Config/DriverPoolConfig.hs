@@ -1,13 +1,11 @@
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 
 module Storage.ConfigPilot.Config.DriverPoolConfig (DriverPoolConfigDimensions (..)) where
 
 import qualified Domain.Types.Common
 import qualified Domain.Types.DriverPoolConfig as DT
 import Kernel.Prelude
-import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
 import Kernel.Types.Id
 import qualified Lib.ConfigPilot.Interface.Getter as LCP
@@ -16,7 +14,6 @@ import qualified Lib.Types.SpecialLocation
 import qualified Lib.Yudhishthira.Types as LYT
 import Lib.Yudhishthira.Types.ConfigPilot (ConfigType (..))
 import Storage.Beam.Yudhishthira ()
-import qualified Storage.CachedQueries.Merchant.DriverPoolConfig as SQ
 import qualified Storage.Queries.DriverPoolConfig as QDriverPoolConfig
 
 data DriverPoolConfigDimensions = DriverPoolConfigDimensions

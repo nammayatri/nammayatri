@@ -1013,13 +1013,28 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN app_attestation_config jsonb ;
 
 ------- SQL updates -------
 
+ALTER TABLE atlas_app.rider_config ADD COLUMN early_ride_end_safety_check_threshold integer ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN dynamic_link_tag_validity_hours integer ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN flow_status_cancellation_info_window_sec integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN parking_config json ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN max_stops_on_one_way_ride integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN enable_one_way_stop_edits boolean ;
+
+
+------- SQL updates -------
+
 ALTER TABLE atlas_app.rider_config ADD COLUMN corporate_shuttle_config json ;
-
-
-------- SQL updates -------
-
-
-
-
-------- SQL updates -------
-

@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 -- | Shared get/put logic for person default emergency contacts.
 -- Apps (rider, driver) supply storage and conversion via callbacks so the
 -- library stays free of app-specific Person/Merchant types.

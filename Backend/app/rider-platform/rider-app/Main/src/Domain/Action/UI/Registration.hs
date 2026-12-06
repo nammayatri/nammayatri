@@ -11,7 +11,6 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
-{-# LANGUAGE OverloadedStrings #-}
 
 module Domain.Action.UI.Registration
   ( AuthReq (..),
@@ -64,7 +63,7 @@ import Data.OpenApi hiding (email, info, tags)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Domain.Action.UI.OpenMeter as DOpenMeter
-import Domain.Action.UI.Person as SP
+import qualified Domain.Action.UI.Person as Person
 import qualified Domain.Types.CustomerBlockTransactions as DCBT
 import qualified Domain.Types.DeletedPerson as Fields
 import qualified Domain.Types.Depot as DDepot
@@ -264,7 +263,7 @@ data AuthRes = AuthRes
     attempts :: Int,
     authType :: SR.LoginType,
     token :: Maybe Text,
-    person :: Maybe PersonAPIEntity,
+    person :: Maybe Person.PersonAPIEntity,
     isPersonBlocked :: Bool,
     depotCode :: Maybe (Id DDepot.Depot),
     isDepotAdmin :: Maybe Bool
@@ -292,7 +291,7 @@ validateAuthVerifyReq AuthVerifyReq {..} =
 
 data AuthVerifyRes = AuthVerifyRes
   { token :: Text,
-    person :: PersonAPIEntity
+    person :: Person.PersonAPIEntity
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -455,7 +454,7 @@ auth req' mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDe
               whenJust mbResetSeconds $ \resetSeconds -> throwError (HitsLimitError resetSeconds)
               SMC.updateCustomerAuthCountersByPhone phoneNumberHashText merchantConfigs
             _ -> pure ()
-      when (identifierType == SP.EMAIL && isNothing person.useFakeOtp) $
+      when (identifierType == SP.EMAIL && isNothing person.useFakeOtp && mbIsDashboardRequest /= Just True) $
         whenJust req.email $ SSL.enforceEmailOtpLimit merchantConfigs
       checkSlidingWindowLimit (authHitsCountKey person)
       smsCfg <- asks (.smsCfg)
@@ -745,16 +744,32 @@ riderTempAppCodeCfg =
       globalFailureWindowSeconds = 60
     }
 
+-- | The settings before the code was made unguessable and single use, kept while enforceSecurityChecks is off.
+legacyRiderTempAppCodeCfg :: TempAppCodeCfg
+legacyRiderTempAppCodeCfg =
+  riderTempAppCodeCfg
+    { codeStrategy = NumericCounter 10000,
+      consumeOnRead = False,
+      globalFailureLimit = maxBound
+    }
+
+getRiderTempAppCodeCfg :: HasFlowEnv m r '["enforceSecurityChecks" ::: Bool] => m TempAppCodeCfg
+getRiderTempAppCodeCfg = do
+  enforce <- asks (.enforceSecurityChecks)
+  pure $ if enforce then riderTempAppCodeCfg else legacyRiderTempAppCodeCfg
+
 generateTempAppCode ::
   ( CacheFlow m r,
     EsqDBFlow m r,
-    Redis.HedisFlow m r
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["enforceSecurityChecks" ::: Bool]
   ) =>
   Id SP.Person ->
   m TempCodeRes
 generateTempAppCode personId = do
   person <- Person.findById personId >>= fromMaybeM (PersonNotFound $ personId.getId)
-  res <- TempAppCode.generateTempAppCode riderTempAppCodeCfg (getId person.id)
+  cfg <- getRiderTempAppCodeCfg
+  res <- TempAppCode.generateTempAppCode cfg (getId person.id)
   return $ TempCodeRes res.code
 
 makeSignature ::
@@ -795,12 +810,13 @@ getToken ::
     EsqDBFlow m r,
     EncFlow m r,
     EsqDBFlow m r,
-    HasFlowEnv m r '["apiRateLimitOptions" ::: APIRateLimitOptions]
+    HasFlowEnv m r '["apiRateLimitOptions" ::: APIRateLimitOptions, "enforceSecurityChecks" ::: Bool]
   ) =>
   GetTokenReq ->
   m AuthRes
 getToken req = do
-  mbPersonId <- TempAppCode.redeemTempAppCode riderTempAppCodeCfg req.appSecretCode
+  cfg <- getRiderTempAppCodeCfg
+  mbPersonId <- TempAppCode.redeemTempAppCode cfg req.appSecretCode
   case Id <$> mbPersonId of
     Just personId -> do
       person <- Person.findById personId >>= fromMaybeM (PersonNotFound $ personId.getId)
@@ -952,6 +968,7 @@ buildPerson req identifierType notificationToken clientBundleVersion clientSdkVe
         falseSafetyAlarmCount = 0,
         safetyCenterDisabledOnDate = Nothing,
         referredByCustomer = Nothing,
+        referralFlaggedAsDriver = Nothing,
         customerReferralCode = Nothing,
         blockedCount = Just 0,
         deviceId = Nothing,
@@ -1032,16 +1049,16 @@ businessEmailSendHitsCountKey personId = "BAP:Registration:businessEmail:send:" 
 businessEmailVerifyHitsCountKey :: Id SP.Person -> Text
 businessEmailVerifyHitsCountKey personId = "BAP:Registration:businessEmail:verify:" <> getId personId <> ":hitsCount"
 
-buildPersonAPIEntity :: (EsqDBFlow m r, EncFlow m r, CacheFlow m r, MonadFlow m) => SP.Person -> m PersonAPIEntity
+buildPersonAPIEntity :: (EsqDBFlow m r, EncFlow m r, CacheFlow m r, MonadFlow m) => SP.Person -> m Person.PersonAPIEntity
 buildPersonAPIEntity person = do
   decPerson <- decrypt person
   customerDisability <- B.runInReplica $ PDisability.findByPersonId person.id
   let tag = customerDisability <&> (.tag)
   safetySettings <- Lib.findSafetySettingsWithFallback (cast person.id) (Lib.getDefaultSafetySettings (cast person.id) (Just $ SLP.riderPersonToSafetySettingsPersonDefaults person))
   isSafetyCenterDisabled <- SLP.checkSafetyCenterDisabled person safetySettings
-  return $ SP.makePersonAPIEntity decPerson tag isSafetyCenterDisabled safetySettings
+  return $ Person.makePersonAPIEntity decPerson tag isSafetyCenterDisabled safetySettings
 
-verifyFlow :: (EsqDBFlow m r, EncFlow m r, CacheFlow m r, MonadFlow m, HasKafkaProducer r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => SP.Person -> SR.RegistrationToken -> Maybe Whatsapp.OptApiMethods -> Maybe Text -> m PersonAPIEntity
+verifyFlow :: (EsqDBFlow m r, EncFlow m r, CacheFlow m r, MonadFlow m, HasKafkaProducer r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => SP.Person -> SR.RegistrationToken -> Maybe Whatsapp.OptApiMethods -> Maybe Text -> m Person.PersonAPIEntity
 verifyFlow person regToken whatsappNotificationEnroll deviceToken = do
   let isNewPerson = person.isNew
   RegistrationToken.deleteByPersonIdExceptNew person.id regToken.id

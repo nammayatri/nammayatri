@@ -1,5 +1,3 @@
-{-# LANGUAGE RankNTypes #-}
-
 module SharedLogic.DriverPool.DriverPoolMigrations
   ( Migrator,
     MigrationEntry (..),

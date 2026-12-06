@@ -133,7 +133,7 @@ initiateTransferOutWithAccrual runFinance rail mbAccrual spec
             -- A credit posted just above moved the stored balance: read the account again so the
             -- breakdown (and with it the amount check) sees it.
             freshAccount <- if isJust mbAccrual then fromMaybe spec.account <$> QAccount.findById spec.account.id else pure spec.account
-            breakdown <- breakdownOf spec.alwaysRedeemableRefs freshAccount spec.legacyOfferHoldKeys
+            breakdown <- breakdownOf spec.alwaysRedeemableRefs spec.ctx.merchantOpCityId freshAccount spec.legacyOfferHoldKeys
             now <- getCurrentTime
             reserved <- QTE.sumUnheldOutboundSince spec.account.id (Time.addUTCTime (negate unheldReservationWindowSeconds) now)
             let cfg = breakdown.config
@@ -222,7 +222,7 @@ initiateTransferOutWithAccrual runFinance rail mbAccrual spec
                 attemptCount = 0,
                 lastError = Nothing,
                 merchantId = spec.account.merchantId,
-                merchantOperatingCityId = spec.account.merchantOperatingCityId,
+                merchantOperatingCityId = spec.ctx.merchantOpCityId,
                 createdAt = now,
                 updatedAt = now
               }
@@ -243,7 +243,7 @@ initiateTransferOutWithAccrual runFinance rail mbAccrual spec
           referenceId = spec.referenceId,
           metadata = spec.metadata,
           merchantId = spec.account.merchantId,
-          merchantOperatingCityId = spec.account.merchantOperatingCityId
+          merchantOperatingCityId = spec.ctx.merchantOpCityId
         }
 
     postHold transfer resolved = do

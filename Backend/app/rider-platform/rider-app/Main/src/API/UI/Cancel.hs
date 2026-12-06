@@ -40,9 +40,10 @@ import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import Servant
+import Servant hiding (throwError)
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.Cancel as SharedCancel
+import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.RideRun as RideRunCore
 import qualified SharedLogic.RideRun.Flow as RideRun
 import qualified SharedLogic.SilentReallocation as SilentRealloc
@@ -97,6 +98,8 @@ softCancel ::
 softCancel bookingId (personId, merchantId) mbLanguage =
   withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ do
     booking <- QBookingLite.findByIdLite bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+    -- Only the rider who booked may cancel; anyone else sees the booking as missing.
+    unless (booking.riderId == personId) $ throwError (BookingDoesNotExist bookingId.getId)
     fullBooking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
     isRunPassenger <- RideRunCore.isPassengerBooking fullBooking
     if isRunPassenger
@@ -136,6 +139,8 @@ cancel ::
 cancel bookingId (personId, merchantId) req =
   withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ do
     booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+    -- Only the rider who booked may cancel; anyone else sees the booking as missing.
+    unless (booking.riderId == personId) $ throwError (BookingDoesNotExist bookingId.getId)
     mbSilentCtx <- SilentRealloc.getSilentReallocation personId
     case mbSilentCtx of
       Just silentCtx | silentCtx.bookingId == booking.id && booking.status == SRB.REALLOCATED -> do
@@ -150,6 +155,7 @@ cancel bookingId (personId, merchantId) req =
           then -- a Beckn cancel would carry the anchor's BPP booking and cancel the run for everyone
             RideRun.passengerLeave booking SBCR.ByUser
           else do
+            SReschedule.ensureNotBeingRescheduled booking
             mRide <- B.runInReplica $ QR.findActiveByRBId booking.id
             dCancelRes <- DCancel.cancel booking mRide req SBCR.ByUser
             void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate

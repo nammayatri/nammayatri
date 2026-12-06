@@ -110,6 +110,7 @@ library
       API.UI.Confirm
       API.UI.Disability
       API.UI.FeedbackForm
+      API.UI.FleetSync
       API.UI.Frontend
       API.UI.GoogleTranslate
       API.UI.HotSpot
@@ -347,7 +348,6 @@ library
       Domain.Action.UI.Disability
       Domain.Action.UI.Dispatcher
       Domain.Action.UI.DriverOffer
-      Domain.Action.UI.EDCMachine
       Domain.Action.UI.EditLocation
       Domain.Action.UI.Estimate
       Domain.Action.UI.EstimateBP
@@ -419,7 +419,6 @@ library
       Domain.Action.UI.Search
       Domain.Action.UI.Select
       Domain.Action.UI.Serviceability
-      Domain.Action.UI.SharedCab
       Domain.Action.UI.SharedCabInternal
       Domain.Action.UI.ShuttleInterest
       Domain.Action.UI.SocialLogin
@@ -467,7 +466,6 @@ library
       Domain.Types.Extra.PlaceNameCache
       Domain.Types.Extra.PurchasedPass
       Domain.Types.Extra.Quote
-      Domain.Types.Extra.RecentLocation
       Domain.Types.Extra.RefundRequest
       Domain.Types.Extra.RentalDetails
       Domain.Types.Extra.Ride
@@ -611,7 +609,9 @@ library
       SharedLogic.DisplayBookingId
       SharedLogic.DriverNumber
       SharedLogic.DummySignatureAuth
+      SharedLogic.EarlyRideEndSafetyCheck
       SharedLogic.EditLocationThrottle
+      SharedLogic.EntityValueLog
       SharedLogic.External.BbpsService.Flow
       SharedLogic.External.LocationTrackingService.API.NearbyDrivers
       SharedLogic.External.LocationTrackingService.API.Sos
@@ -647,6 +647,7 @@ library
       SharedLogic.FRFSSeller.Common
       SharedLogic.FRFSSeller.QuoteStore
       SharedLogic.FRFSStatus
+      SharedLogic.FRFSTripCancel
       SharedLogic.FRFSUtils
       SharedLogic.GatewayLookup
       SharedLogic.GoogleTranslate
@@ -689,6 +690,7 @@ library
       SharedLogic.Quote
       SharedLogic.Referral
       SharedLogic.RenderInvoiceFromTemplate
+      SharedLogic.Reschedule
       SharedLogic.Ride
       SharedLogic.RideFeedback.Actions
       SharedLogic.RideFeedback.Types
@@ -710,7 +712,7 @@ library
       SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
       SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
       SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
-      SharedLogic.Scheduler.Jobs.IssueSharedCabPassTickets
+      SharedLogic.Scheduler.Jobs.FRFSTripCancel
       SharedLogic.Scheduler.Jobs.MetroBusinessHour
       SharedLogic.Scheduler.Jobs.NyRegularInstance
       SharedLogic.Scheduler.Jobs.NyRegularMaster
@@ -728,10 +730,7 @@ library
       SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
       SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
       SharedLogic.Scheduler.Jobs.SettlementReportIngestion
-      SharedLogic.Scheduler.Jobs.SharedCabAllocationTick
-      SharedLogic.Scheduler.Jobs.SharedCabDegradedSweep
       SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
-      SharedLogic.Scheduler.Jobs.SharedCabSessionExpiry
       SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
       SharedLogic.Scheduler.Jobs.UnblockCustomer
       SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
@@ -739,49 +738,14 @@ library
       SharedLogic.Search
       SharedLogic.Serviceability
       SharedLogic.Settlement
-      SharedLogic.SharedCab
-      SharedLogic.SharedCab.Allocation
-      SharedLogic.SharedCab.Allocation.Claim
-      SharedLogic.SharedCab.Allocation.Reallocate
-      SharedLogic.SharedCab.Allocation.Select
-      SharedLogic.SharedCab.Allocation.Types
-      SharedLogic.SharedCab.Approach
-      SharedLogic.SharedCab.Boarding
       SharedLogic.SharedCab.Booking
-      SharedLogic.SharedCab.BookingState
-      SharedLogic.SharedCab.Call
-      SharedLogic.SharedCab.Cancel
-      SharedLogic.SharedCab.CheckIn
       SharedLogic.SharedCab.Config
-      SharedLogic.SharedCab.ConfirmHook
-      SharedLogic.SharedCab.Degraded
       SharedLogic.SharedCab.Demand
       SharedLogic.SharedCab.DemandNudge
-      SharedLogic.SharedCab.DriverAction
-      SharedLogic.SharedCab.Enabled
-      SharedLogic.SharedCab.FindingTimeout
       SharedLogic.SharedCab.Interest
-      SharedLogic.SharedCab.JourneyLeg
-      SharedLogic.SharedCab.Keys
       SharedLogic.SharedCab.LegState
-      SharedLogic.SharedCab.Lock
       SharedLogic.SharedCab.Lts
-      SharedLogic.SharedCab.NoShow
-      SharedLogic.SharedCab.Notify
-      SharedLogic.SharedCab.Offer
-      SharedLogic.SharedCab.RateLimit
-      SharedLogic.SharedCab.RefundDecision
-      SharedLogic.SharedCab.RefundPolicy
-      SharedLogic.SharedCab.RefundRetry
-      SharedLogic.SharedCab.RouteSnapshot
       SharedLogic.SharedCab.Schedule
-      SharedLogic.SharedCab.Seats
-      SharedLogic.SharedCab.Session
-      SharedLogic.SharedCab.SessionState
-      SharedLogic.SharedCab.SessionView
-      SharedLogic.SharedCab.StopProgress
-      SharedLogic.SharedCab.StopProgress.Rules
-      SharedLogic.SharedCab.TripClient
       SharedLogic.SharedCab.WalkUp
       SharedLogic.SharedCabPass
       SharedLogic.SharedCabPassReschedule
@@ -797,6 +761,7 @@ library
       SharedLogic.TicketRule.Apply
       SharedLogic.TicketRule.Core
       SharedLogic.TicketUtils
+      SharedLogic.TimeWindowBooking
       SharedLogic.TollDashboard
       SharedLogic.TollUpsert
       SharedLogic.Type
@@ -927,12 +892,12 @@ library
       Storage.Queries.CancellationReasonExtra
       Storage.Queries.DisabilityExtra
       Storage.Queries.EDCMachineMappingExtra
+      Storage.Queries.EntityValueLogExtra
       Storage.Queries.EstimateBreakup
       Storage.Queries.EstimateExtra
       Storage.Queries.ExophoneExtra
       Storage.Queries.Extra.Transformers.Ride
       Storage.Queries.FareBreakupExtra
-      Storage.Queries.FareBreakupInfoExtra
       Storage.Queries.FeedbackBadgeExtra
       Storage.Queries.FeedbackFormExtra
       Storage.Queries.FRFSQuoteCategoryExtra
@@ -974,7 +939,6 @@ library
       Storage.Queries.QueriesExtra.RideLite
       Storage.Queries.QueriesExtra.SearchRequestLite
       Storage.Queries.QuoteExtra
-      Storage.Queries.RatingExtra
       Storage.Queries.RecentLocationExtra
       Storage.Queries.RefundRequestExtra
       Storage.Queries.RegistrationTokenExtra
@@ -991,7 +955,6 @@ library
       Storage.Queries.ServiceCategoryExtra
       Storage.Queries.ServicePeopleCategoryExtra
       Storage.Queries.StationsExtraInformationExtra
-      Storage.Queries.SvpJourneyExtra
       Storage.Queries.TicketBookingExtra
       Storage.Queries.TicketBookingPeopleCategoryExtra
       Storage.Queries.TicketBookingServiceCategoryExtra
@@ -1155,7 +1118,6 @@ library
       API.Action.UI.CustomerReferral
       API.Action.UI.DeletedPerson
       API.Action.UI.Dispatcher
-      API.Action.UI.EDCMachine
       API.Action.UI.EditLocation
       API.Action.UI.EstimateBP
       API.Action.UI.FavouriteDriver
@@ -1194,7 +1156,6 @@ library
       API.Action.UI.RiderLocation
       API.Action.UI.RiderPreferences
       API.Action.UI.RideRunInternal
-      API.Action.UI.SharedCab
       API.Action.UI.SharedCabInternal
       API.Action.UI.ShuttleInterest
       API.Action.UI.SocialLogin
@@ -1329,7 +1290,6 @@ library
       API.Types.UI.CustomerReferral
       API.Types.UI.DeletedPerson
       API.Types.UI.Dispatcher
-      API.Types.UI.EDCMachine
       API.Types.UI.EditLocation
       API.Types.UI.EstimateBP
       API.Types.UI.FavouriteDriver
@@ -1365,7 +1325,6 @@ library
       API.Types.UI.RiderLocation
       API.Types.UI.RiderPreferences
       API.Types.UI.RideRunInternal
-      API.Types.UI.SharedCab
       API.Types.UI.SharedCabInternal
       API.Types.UI.ShuttleInterest
       API.Types.UI.SocialLogin
@@ -1866,10 +1825,10 @@ library
       Storage.Queries.OrphanInstances.CancellationReason
       Storage.Queries.OrphanInstances.Disability
       Storage.Queries.OrphanInstances.EDCMachineMapping
+      Storage.Queries.OrphanInstances.EntityValueLog
       Storage.Queries.OrphanInstances.Estimate
       Storage.Queries.OrphanInstances.Exophone
       Storage.Queries.OrphanInstances.FareBreakup
-      Storage.Queries.OrphanInstances.FareBreakupInfo
       Storage.Queries.OrphanInstances.Feedback
       Storage.Queries.OrphanInstances.FeedbackBadge
       Storage.Queries.OrphanInstances.FeedbackForm
@@ -1907,7 +1866,6 @@ library
       Storage.Queries.OrphanInstances.PurchasedPass
       Storage.Queries.OrphanInstances.PurchasedPassPayment
       Storage.Queries.OrphanInstances.Quote
-      Storage.Queries.OrphanInstances.Rating
       Storage.Queries.OrphanInstances.RecentLocation
       Storage.Queries.OrphanInstances.RefundRequest
       Storage.Queries.OrphanInstances.RegistrationToken
@@ -1924,7 +1882,6 @@ library
       Storage.Queries.OrphanInstances.ServiceCategory
       Storage.Queries.OrphanInstances.ServicePeopleCategory
       Storage.Queries.OrphanInstances.StationsExtraInformation
-      Storage.Queries.OrphanInstances.SvpJourney
       Storage.Queries.OrphanInstances.TicketBooking
       Storage.Queries.OrphanInstances.TicketBookingPeopleCategory
       Storage.Queries.OrphanInstances.TicketBookingService
@@ -2060,7 +2017,7 @@ library
       PackageImports
       TemplateHaskell
       OverloadedRecordDot
-  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror -Wwarn=ambiguous-fields
+  ghc-options: -fwrite-ide-info -hiedir=.hie -Wall -Wcompat -Widentities -fhide-source-paths -Werror
   build-depends:
       aeson
     , amazonka-core
@@ -2167,9 +2124,9 @@ library
     , zlib
   default-language: Haskell2010
   if flag(Local)
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
   else
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O2 -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O2 -j4
 
 executable rider-app-exe
   main-is: Main.hs
@@ -2313,9 +2270,9 @@ executable rider-app-exe
     , zlib
   default-language: Haskell2010
   if flag(Local)
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
   else
-    ghc-options: -Wno-ambiguous-fields -Wno-incomplete-uni-patterns -Wno-incomplete-record-updates -O2 -j4
+    ghc-options: -Wno-incomplete-uni-patterns -O2 -j4
 
 test-suite rider-app-test
   type: exitcode-stdio-1.0
@@ -2324,28 +2281,8 @@ test-suite rider-app-test
       CorporateShuttleTripRulesTests
       FRFS.DirectQR
       OpenMeter.TransitionsSpec
-      SharedCabAllocationTests
-      SharedCabBoardingTests
-      SharedCabCallTests
-      SharedCabCheckedInStatusTests
-      SharedCabCheckInTests
-      SharedCabConfigTests
-      SharedCabDegradedSweepTests
-      SharedCabDegradedTests
-      SharedCabDemandTests
-      SharedCabDriverActionTests
-      SharedCabExpiryTests
-      SharedCabLegStateTests
-      SharedCabLockTests
-      SharedCabNoShowTests
-      SharedCabNotifyTests
       SharedCabPassRulesTests
-      SharedCabRefundPolicyTests
-      SharedCabRefundRetryTests
-      SharedCabSeatTests
-      SharedCabSessionTests
-      SharedCabStopProgressTests
-      SharedCabWalkUpTests
+      TimeWindowBookingTests
       Paths_rider_app
   hs-source-dirs:
       test

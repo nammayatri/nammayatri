@@ -43,7 +43,6 @@ import Kernel.Storage.Esqueleto as Esq hiding (on)
 import Kernel.Types.Common
 import qualified Kernel.Types.Documents
 import qualified Kernel.Types.Documents as Documents
-import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, logDebug, logWarning)
 import Kernel.Utils.Error.Throwing

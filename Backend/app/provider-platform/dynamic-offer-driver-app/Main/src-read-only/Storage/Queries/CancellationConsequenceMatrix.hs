@@ -17,26 +17,28 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.CancellationConsequenceMatrix as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix] -> m ()
 createMany = traverse_ create
 
 findAllByMerchantOperatingCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix]
 findAllByMerchantOperatingCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
 
-updateActiveById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix -> m ())
+updateActiveById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix -> m ())
 updateActiveById active id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.active active, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix -> m (Maybe Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix))
+  Kernel.Types.Id.Id Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix ->
+  m (Maybe Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix -> m ()
 updateByPrimaryKey (Domain.Types.CancellationConsequenceMatrix.CancellationConsequenceMatrix {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -44,6 +46,7 @@ updateByPrimaryKey (Domain.Types.CancellationConsequenceMatrix.CancellationConse
       Se.Set Beam.area area,
       Se.Set Beam.blacklistDriverForRiderSeconds blacklistDriverForRiderSeconds,
       Se.Set Beam.cancelledBy cancelledBy,
+      Se.Set Beam.cohortJourneyMappingId (Kernel.Types.Id.getId <$> cohortJourneyMappingId),
       Se.Set Beam.collectionMode collectionMode,
       Se.Set Beam.countsTowardCustomerCancellationStats countsTowardCustomerCancellationStats,
       Se.Set Beam.countsTowardDriverCancellationRate countsTowardDriverCancellationRate,
@@ -81,6 +84,7 @@ instance FromTType' Beam.CancellationConsequenceMatrix Domain.Types.Cancellation
             area = area,
             blacklistDriverForRiderSeconds = blacklistDriverForRiderSeconds,
             cancelledBy = cancelledBy,
+            cohortJourneyMappingId = Kernel.Types.Id.Id <$> cohortJourneyMappingId,
             collectionMode = collectionMode,
             countsTowardCustomerCancellationStats = countsTowardCustomerCancellationStats,
             countsTowardDriverCancellationRate = countsTowardDriverCancellationRate,
@@ -117,6 +121,7 @@ instance ToTType' Beam.CancellationConsequenceMatrix Domain.Types.CancellationCo
         Beam.area = area,
         Beam.blacklistDriverForRiderSeconds = blacklistDriverForRiderSeconds,
         Beam.cancelledBy = cancelledBy,
+        Beam.cohortJourneyMappingId = Kernel.Types.Id.getId <$> cohortJourneyMappingId,
         Beam.collectionMode = collectionMode,
         Beam.countsTowardCustomerCancellationStats = countsTowardCustomerCancellationStats,
         Beam.countsTowardDriverCancellationRate = countsTowardDriverCancellationRate,

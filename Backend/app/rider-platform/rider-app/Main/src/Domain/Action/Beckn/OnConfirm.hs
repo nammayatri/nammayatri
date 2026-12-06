@@ -31,6 +31,7 @@ import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.VehicleVariant as DVeh
+import Environment
 import EulerHS.Prelude hiding (id, whenJust)
 import Kernel.Beam.Functions
 import qualified Kernel.Beam.Functions as B
@@ -42,6 +43,7 @@ import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import Kernel.Types.Common hiding (id)
+import qualified Kernel.Types.Flow
 import Kernel.Types.Id
 import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
@@ -50,6 +52,7 @@ import qualified Lib.Finance.Core.Types as Finance
 import Lib.SessionizerMetrics.Types.Event
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.Reschedule as SReschedule
 import qualified Storage.CachedQueries.Merchant as CQM
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
@@ -167,11 +170,22 @@ onConfirm ::
     EventStreamFlow m r,
     HasFlowEnv m r '["isMetroTestTransaction" ::: Bool],
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    HasField "blackListedJobs" r [Text]
+    HasField "blackListedJobs" r [Text],
+    m ~ Kernel.Types.Flow.FlowR AppEnv,
+    r ~ AppEnv
   ) =>
   ValidatedOnConfirmReq ->
   m ()
-onConfirm (ValidatedBookingConfirmed ValidatedBookingConfirmedReq {..}) = do
+onConfirm validatedReq = do
+  onConfirmBooking validatedReq
+  -- Rider reschedule: a confirmed replacement retires the booking it replaces. Only a booking that a
+  -- reschedule confirm marked does any work; any other booking pays one Redis read.
+  SReschedule.completeRescheduleOnConfirm $ case validatedReq of
+    ValidatedRideAssigned rideAssignedReq -> rideAssignedReq.booking
+    ValidatedBookingConfirmed bookingConfirmedReq -> bookingConfirmedReq.booking
+
+onConfirmBooking :: ValidatedOnConfirmReq -> Flow ()
+onConfirmBooking (ValidatedBookingConfirmed ValidatedBookingConfirmedReq {..}) = do
   whenJust specialZoneOtp $ \otp -> do
     void $ QRB.updateOtpCodeBookingId booking.id otp
     fork "notify otp ride confirmed" $ Notify.notifyOtpRideConfirmed booking otp
@@ -194,7 +208,7 @@ onConfirm (ValidatedBookingConfirmed ValidatedBookingConfirmedReq {..}) = do
     _ -> void $ QRB.updateStatus booking.riderId booking.id DRB.CONFIRMED
 -- TODO: Find a Better way to remove this from on_confirm.
 -- void $ QRB.updateStatus booking.id DRB.CONFIRMED
-onConfirm (ValidatedRideAssigned req) = DCommon.rideAssignedReqHandler req
+onConfirmBooking (ValidatedRideAssigned req) = DCommon.rideAssignedReqHandler req
 
 -- TODO: Make sure booking status is new here.
 validateRequest :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, EsqDBReplicaFlow m r, HasHttpClientOptions r c, HasLongDurationRetryCfg r c, HasField "minTripDistanceForReferralCfg" r (Maybe Distance)) => OnConfirmReq -> Text -> Bool -> m ValidatedOnConfirmReq

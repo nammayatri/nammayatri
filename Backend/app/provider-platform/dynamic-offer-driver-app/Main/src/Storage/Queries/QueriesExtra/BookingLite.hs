@@ -89,8 +89,8 @@ findScheduledTransactionIdsLite merchantOpCityId statuses fromTime toTime limit 
                 B.aggregate_ (\booking -> (B.group_ (Beam.transactionId booking), B.max_ (Beam.startTime booking))) $
                   B.filter_'
                     ( \booking ->
-                        B.sqlBool_ (Beam.merchantOperatingCityId booking B.==. B.val_ (Just (Kernel.Types.Id.getId merchantOpCityId)))
-                          B.&&?. B.sqlBool_ (Beam.isScheduled booking B.==. B.val_ (Just True))
+                        (Beam.merchantOperatingCityId booking B.==?. B.val_ (Just (Kernel.Types.Id.getId merchantOpCityId)))
+                          B.&&?. (Beam.isScheduled booking B.==?. B.val_ (Just True))
                           B.&&?. B.sqlBool_ (Beam.status booking `B.in_` (B.val_ <$> statuses))
                           B.&&?. B.sqlBool_ (Beam.startTime booking B.>=. B.val_ fromTime)
                           B.&&?. B.sqlBool_ (Beam.startTime booking B.<=. B.val_ toTime)

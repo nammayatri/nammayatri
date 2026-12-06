@@ -1,5 +1,3 @@
-{-# LANGUAGE TemplateHaskell #-}
-
 module IssueManagement.Domain.Types.Issue.ChatMessage where
 
 import Data.Aeson

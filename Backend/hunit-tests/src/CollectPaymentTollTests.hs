@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | Collect-payment preview of a manual toll declaration
 -- (SharedLogic.ManualTollCharge.previewManualTollChargeResolution).
 --

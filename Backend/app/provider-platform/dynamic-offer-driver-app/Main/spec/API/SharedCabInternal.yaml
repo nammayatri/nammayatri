@@ -14,19 +14,19 @@ types:
     derive: "Show"
 
   SharedCabNudgeStop:
-    code: "!Text"
-    name: "!Text"
+    code: Text
+    name: Text
     point: LatLong
     derive: "Show"
 
   SharedCabOnRouteCab:
-    vehicleNumber: "!Text"
+    vehicleNumber: Text
     nextIdx: Int
     derive: "Show"
 
   SharedCabNudgeRoute:
-    routeCode: "!Text"
-    routeName: "!Text"
+    routeCode: Text
+    routeName: Text
     stops: "[SharedCabNudgeStop]"
     ahead: "[Int]"
     onRoute: "[SharedCabOnRouteCab]"
@@ -44,7 +44,7 @@ types:
 
   SharedCabDemandNudgeReq:
     routes: "[SharedCabNudgeRoute]"
-    onRoutePlates: "[!Text]"
+    onRoutePlates: "[Text]"
     tunables: SharedCabNudgeTunables
     derive: "Show"
 

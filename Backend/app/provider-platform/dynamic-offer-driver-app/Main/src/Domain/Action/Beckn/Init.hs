@@ -30,6 +30,7 @@ import qualified Domain.Types.FarePolicy as DFarePolicy
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
+import qualified Domain.Types.MerchantPaymentMethod as MerchantPaymentMethodD (MerchantPaymentMethodD (..))
 import qualified Domain.Types.Quote as DQ
 import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.SearchRequest as DSR
@@ -48,6 +49,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Types.SpecialLocation as SL
@@ -108,6 +110,8 @@ data InitReq = InitReq
     displayBookingId :: Maybe Text,
     riderGender :: Maybe Text,
     discountAmount :: Maybe HighPrecMoney,
+    fixedPriceIncludedCharges :: Maybe [Text],
+    fixedPriceRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
     paymentChargeDetails :: Maybe PaymentChargeDetails,
     -- | A BAP can select more than one add-on on the same item -- empty when
     -- none was echoed, never a single Maybe.
@@ -265,6 +269,8 @@ handler merchantId req validatedReq = do
           insuredAmount = req.insuredAmount,
           displayBookingId = req.displayBookingId,
           discountAmount = req.discountAmount,
+          fixedPriceIncludedCharges = req.fixedPriceIncludedCharges,
+          fixedPriceRedemptionMethod = req.fixedPriceRedemptionMethod,
           paymentChargeDetails = req.paymentChargeDetails,
           paymentStatus = req.paymentStatus,
           initialStatus = initialStatus',
@@ -278,7 +284,7 @@ handler merchantId req validatedReq = do
         let mbPaymentMethod = find (compareMerchantPaymentMethod (DMPM.bookablePaymentMethodInfo paymentMethodInfo)) allPaymentMethods
         paymentMethod <- mbPaymentMethod & fromMaybeM (InvalidRequest "Payment method not allowed")
         -- Keep the requested instrument: Online books against the UPI method but stays Online on the booking.
-        pure (paymentMethod :: DMPM.MerchantPaymentMethod) {DMPM.paymentInstrument = paymentMethodInfo.paymentInstrument}
+        pure paymentMethod {MerchantPaymentMethodD.paymentInstrument = paymentMethodInfo.paymentInstrument}
       pure (mbPaymentMethod, Nothing) -- TODO : Remove paymentUrl from here altogether
 
 -- | Formerly-closure-captured inputs of buildBooking, so both Beckn init and the
@@ -295,6 +301,8 @@ data BuildBookingReq = BuildBookingReq
     insuredAmount :: Maybe Text,
     displayBookingId :: Maybe Text,
     discountAmount :: Maybe HighPrecMoney,
+    fixedPriceIncludedCharges :: Maybe [Text],
+    fixedPriceRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
     paymentChargeDetails :: Maybe PaymentChargeDetails,
     paymentStatus :: Maybe Text, -- payment.status the BAP sent (Nothing => NOT_PAID on the wire)
     initialStatus :: DRB.BookingStatus,
@@ -347,7 +355,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
   mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
   commission <- FC.calculateCommission driverQuote.fareParams mbFarePolicy
   let cancellationDuesCommission = FC.calculateCancellationDuesCommission searchRequest.customerCancellationDuesCommission driverQuote.fareParams
-  let mbClampedDiscount = FC.clampDiscountToDiscountable driverQuote.fareParams bArgs.discountAmount
+  let mbClampedDiscount = FC.clampDiscountToDiscountable bArgs.fixedPriceIncludedCharges driverQuote.fareParams bArgs.discountAmount
       chargeRes =
         FC.finalisePaymentCharge
           bArgs.paymentChargeDetails
@@ -456,6 +464,8 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         ledgerWriteMode = Nothing,
         financeInvoiceId = Nothing,
         discountAmount = mbClampedDiscount,
+        fixedPriceIncludedCharges = bArgs.fixedPriceIncludedCharges,
+        fixedPriceRedemptionMethod = bArgs.fixedPriceRedemptionMethod,
         -- a Beckn booking is never a shared-route run; the materialiser sets these on the runs it creates
         tripId = Nothing,
         routeCode = Nothing,

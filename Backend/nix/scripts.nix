@@ -513,10 +513,10 @@ _:
             PORTS_TO_KILL=""
             if [[ -f "$REGISTRY" ]]; then
               # For redis-cluster-* ports also emit the cluster-bus port
-              # (client-port + 10000, e.g. 30040 -> 40040): a stale node can
+              # (client-port - 10000, e.g. 30040 -> 20040): a stale node can
               # survive holding only that and block the next cluster startup.
               PORTS_TO_KILL=$(${pkgs.jq}/bin/jq -r --arg me "$DEVBOX_KEY" \
-                '.users[$me].ports // {} | to_entries[] | if (.key | startswith("redis-cluster")) then "\(.value)\n\(.value + 10000)" else "\(.value)" end' \
+                '.users[$me].ports // {} | to_entries[] | if (.key | startswith("redis-cluster")) then "\(.value)\n\(.value - 10000)" else "\(.value)" end' \
                 "$REGISTRY" 2>/dev/null || true)
             fi
             # Kill only processes whose cwd is under our FLAKE_ROOT.

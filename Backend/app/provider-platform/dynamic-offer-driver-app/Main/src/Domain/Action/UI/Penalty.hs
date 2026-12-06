@@ -1,9 +1,6 @@
-{-# OPTIONS_GHC -Wwarn=unused-imports #-}
-
 module Domain.Action.UI.Penalty (postPenaltyCheck) where
 
 import qualified API.Types.UI.Penalty
-import Data.OpenApi (ToSchema)
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.Merchant
@@ -22,9 +19,7 @@ import qualified SharedLogic.CancellationOrchestrator as Orchestrator
 import qualified SharedLogic.FareCalculator as FC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
-import qualified Storage.Queries.CallStatus as QCallStatus
 import qualified Storage.Queries.Ride as QRide
-import Tools.Auth
 import Tools.Error
 
 postPenaltyCheck ::

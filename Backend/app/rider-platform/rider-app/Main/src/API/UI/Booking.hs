@@ -23,7 +23,6 @@ import qualified Domain.Types.PassType
 import qualified Domain.Types.Person as Person
 import Environment
 import EulerHS.Prelude hiding (id)
-import Kernel.Types.APISuccess
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Servant
@@ -85,21 +84,27 @@ type API =
              :> QueryParam "clientId" (Id DC.Client)
              :> ReqBody '[JSON] DBooking.DriverNo
              :> Post '[JSON] DBooking.FavouriteBookingListRes
+           -- Stops. Rentals: as before. Dynamic one-way rides with enableOneWayStopEdits: each call prices a stop
+           -- change and answers with a bookingUpdateRequestId for the edit-result screens.
+           --   addStop     adds a stop after the stops still to reach, just before the drop.
+           --   editStop    replaces the NEXT stop still to reach (StopReq has no index); to change any
+           --               other stop, send the whole list to updateStops.
+           --   updateStops the full list of stops still to reach: reorder, remove, add, replace.
            :<|> Capture "rideBookingId" (Id SRB.Booking)
              :> TokenAuth
              :> "addStop"
              :> ReqBody '[JSON] DBooking.StopReq
-             :> Post '[JSON] APISuccess
+             :> Post '[JSON] DBooking.StopChangeResp
            :<|> Capture "rideBookingId" (Id SRB.Booking)
              :> TokenAuth
              :> "editStop"
              :> ReqBody '[JSON] DBooking.StopReq
-             :> Post '[JSON] APISuccess
+             :> Post '[JSON] DBooking.StopChangeResp
            :<|> Capture "rideBookingId" (Id SRB.Booking)
              :> TokenAuth
              :> "updateStops"
              :> ReqBody '[JSON] DBooking.UpdateStopsReq
-             :> Post '[JSON] APISuccess
+             :> Post '[JSON] DBooking.StopChangeResp
            :<|> Capture "rideBookingId" (Id SRB.Booking)
              :> TokenAuth
              :> "edit"
@@ -143,13 +148,13 @@ bookingStatus bookingId (personId, merchantId) mbDontNeedFareBreakup = withFlowH
 bookingStatusPolling :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> FlowHandler BookingStatusAPIEntity
 bookingStatusPolling bookingId (personId, merchantId) = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DBooking.bookingStatusPolling bookingId (personId, merchantId)
 
-addStop :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.StopReq -> FlowHandler APISuccess
+addStop :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.StopReq -> FlowHandler DBooking.StopChangeResp
 addStop bookingId (personId, merchantId) addStopReq = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DBooking.addStop (personId, merchantId) bookingId addStopReq
 
-editStop :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.StopReq -> FlowHandler APISuccess
+editStop :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.StopReq -> FlowHandler DBooking.StopChangeResp
 editStop bookingId (personId, merchantId) editStopReq = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DBooking.editStop (personId, merchantId) bookingId editStopReq
 
-updateStops :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.UpdateStopsReq -> FlowHandler APISuccess
+updateStops :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.UpdateStopsReq -> FlowHandler DBooking.StopChangeResp
 updateStops bookingId (personId, merchantId) updateStopsReq = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DBooking.updateStops (personId, merchantId) bookingId updateStopsReq
 
 editLocationForBooking :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DRide.EditLocationReq -> FlowHandler DRide.EditLocationResp

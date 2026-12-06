@@ -3,8 +3,10 @@ module Lib.IncentiveJourney.Domain.Action.Dashboard.Provider
     postIncentiveJourneyCreate,
     getIncentiveJourneyMilestoneList,
     postIncentiveJourneyMilestoneCreate,
+    putIncentiveJourneyMilestoneUpdate,
     getIncentiveJourneyStatsHistory,
     getIncentiveJourneyDriverAssignments,
+    getIncentiveJourneyCohortJourneyMembers,
     postIncentiveJourneyStatsWaiveOff,
     postIncentiveJourneyStreakEndInspect,
     postIncentiveJourneyCohortCreate,
@@ -17,6 +19,8 @@ module Lib.IncentiveJourney.Domain.Action.Dashboard.Provider
     postIncentiveJourneyUnassign,
     postIncentiveJourneyAssignBulkFromS3,
     getIncentiveJourneyAssignBulkFromS3List,
+    postIncentiveJourneyUnassignBulkFromS3,
+    getIncentiveJourneyUnassignBulkFromS3List,
     postIncentiveJourneyAutoApplyCohortCreate,
     putIncentiveJourneyAutoApplyCohortUpdate,
     getIncentiveJourneyAutoApplyCohortList,
@@ -186,6 +190,28 @@ postIncentiveJourneyMilestoneCreate handle merchantShortId opCity req = do
   handle.clearMilestoneCacheByJourneyId journeyId
   pure Common.CreateIncentiveJourneyMilestoneRes {milestoneId = ID.cast milestoneId}
 
+-- | Ops can retune NetOff MG / percent / violation slabs on a live milestone.
+-- Condition, order, and rewardType stay fixed. Already-paid stats are not recomputed.
+-- Contract: omitted / null 'rewardMetadata' keeps the stored value (no silent slab wipe).
+-- Send a full JSON object to replace. Clearing payout slabs for NetOff still requires
+-- validateMilestoneReward (rewardValue > 0 or mgAmountSlabs).
+putIncentiveJourneyMilestoneUpdate ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Common.UpdateIncentiveJourneyMilestoneReq ->
+  m APISuccess
+putIncentiveJourneyMilestoneUpdate handle merchantShortId opCity req = do
+  Core.updateMilestoneRewardMetadata
+    handle
+    merchantShortId
+    opCity
+    (ID.cast @Dashboard.Common.IncentiveJourneyMilestone @DIJM.IncentiveJourneyMilestone req.milestoneId)
+    req.rewardMetadata
+    validateMilestoneReward
+  pure Success
+
 ---------------------------------------------------------------------------
 -- Helpers
 ---------------------------------------------------------------------------
@@ -288,14 +314,23 @@ validateMilestoneReward milestone =
     DIJC.PoolingPriority ->
       throwError (InvalidRequest "PoolingPriority reward type is not supported")
     DIJC.NoReward -> pure ()
-    DIJC.NetOffEarnings ->
-      let meta = RM.parseMilestoneRewardMeta milestone.rewardMetadata
-       in case milestone.rewardValue of
-            Just amount | amount > 0 -> pure ()
-            _
-              | not (null meta.mgAmountSlabs) -> pure ()
-              | otherwise ->
-                throwError (InvalidRequest "NetOffEarnings requires rewardValue > 0 or mgAmountSlabs in rewardMetadata")
+    DIJC.NetOffEarnings -> do
+      meta <- case milestone.rewardMetadata of
+        Nothing -> pure $ RM.parseMilestoneRewardMeta Nothing
+        Just v ->
+          case RM.decodeMilestoneRewardMeta v of
+            Right m -> pure m
+            Left _ ->
+              throwError (InvalidRequest "rewardMetadata must be valid NetOff metadata JSON")
+      -- Slabs replace rewardValue at settle; a negative amount would clamp payout to 0.
+      when (any (\s -> s.amount < 0) meta.mgAmountSlabs) $
+        throwError (InvalidRequest "NetOffEarnings mgAmountSlabs amounts must be >= 0")
+      case milestone.rewardValue of
+        Just amount | amount > 0 -> pure ()
+        _
+          | not (null meta.mgAmountSlabs) -> pure ()
+          | otherwise ->
+            throwError (InvalidRequest "NetOffEarnings requires rewardValue > 0 or mgAmountSlabs in rewardMetadata")
 
 -- | Validate streak-end fields when streakEndRewardType is set on cohort_journey_mapping.
 validateStreakEndRewardOnMapping ::
@@ -319,14 +354,22 @@ validateStreakEndRewardOnMapping mbRewardType mbRewardValue mbRewardExpirationAt
     Just DIJC.SubscriptionWaiveOff ->
       validateStoredSubscriptionWaiveOff mbRewardValue mbRewardExpirationAt mbRewardMetadata
     Just DIJC.NoReward -> pure ()
-    Just DIJC.NetOffEarnings ->
-      let meta = RM.parseStreakRewardMeta mbRewardMetadata
-       in case mbRewardValue of
-            Just amount | amount > 0 -> pure ()
-            _
-              | not (null meta.mgAmountSlabs) -> pure ()
-              | otherwise ->
-                throwError (InvalidRequest "Streak-end NetOffEarnings requires streakEndRewardValue > 0 or mgAmountSlabs in metadata")
+    Just DIJC.NetOffEarnings -> do
+      meta <- case mbRewardMetadata of
+        Nothing -> pure $ RM.parseStreakRewardMeta Nothing
+        Just v ->
+          case RM.decodeStreakRewardMeta v of
+            Right m -> pure m
+            Left _ ->
+              throwError (InvalidRequest "streakEndRewardMetadata must be valid NetOff streak metadata JSON")
+      when (any (\s -> s.amount < 0) meta.mgAmountSlabs) $
+        throwError (InvalidRequest "Streak-end NetOffEarnings mgAmountSlabs amounts must be >= 0")
+      case mbRewardValue of
+        Just amount | amount > 0 -> pure ()
+        _
+          | not (null meta.mgAmountSlabs) -> pure ()
+          | otherwise ->
+            throwError (InvalidRequest "Streak-end NetOffEarnings requires streakEndRewardValue > 0 or mgAmountSlabs in metadata")
     Just other -> throwError (InvalidRequest $ show other <> " streak-end reward is not supported yet")
 
 getIncentiveJourneyStatsHistory ::
@@ -371,6 +414,69 @@ getIncentiveJourneyDriverAssignments ::
 getIncentiveJourneyDriverAssignments handle merchantShortId opCity driverId = do
   views <- Core.listAssignmentViews handle merchantShortId opCity (ID.cast @Dashboard.Common.Driver @DIJC.Person driverId)
   pure Common.IncentiveJourneyDriverAssignmentListRes {assignments = map toDriverAssignmentItem views}
+
+getIncentiveJourneyCohortJourneyMembers ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  ID.Id Dashboard.Common.CohortJourneyMapping ->
+  Maybe Common.OptInStatus ->
+  Maybe UTCTime ->
+  Maybe UTCTime ->
+  Maybe Bool ->
+  Maybe Bool ->
+  Maybe (ID.Id Dashboard.Common.Driver) ->
+  Maybe Int ->
+  Maybe Int ->
+  m Common.IncentiveJourneyCampaignMembersRes
+getIncentiveJourneyCohortJourneyMembers handle merchantShortId opCity cjmId mbOptInStatus mbOptedInFrom mbOptedInTo mbEnabled mbActiveNow mbDriverId mbLimit mbOffset = do
+  let flt =
+        Core.CampaignMembersFilter
+          { optInStatus = toDomainOptInStatus <$> mbOptInStatus,
+            optedInFrom = mbOptedInFrom,
+            optedInTo = mbOptedInTo,
+            enabled = mbEnabled,
+            activeNow = mbActiveNow,
+            userId = ID.cast @Dashboard.Common.Driver @DIJC.Person <$> mbDriverId,
+            limit = mbLimit,
+            offset = mbOffset
+          }
+  (summary, members) <-
+    Core.listCampaignMembers
+      handle
+      merchantShortId
+      opCity
+      (ID.cast @Dashboard.Common.CohortJourneyMapping @DCJM.CohortJourneyMapping cjmId)
+      flt
+  pure
+    Common.IncentiveJourneyCampaignMembersRes
+      { summary =
+          Common.IncentiveJourneyCampaignMembersSummary
+            { total = summary.total,
+              optedIn = summary.optedIn,
+              invited = summary.invited,
+              disabled = summary.disabled,
+              expired = summary.expired,
+              optedInToday = summary.optedInToday,
+              optInPeriod = toApiOptInPeriod <$> summary.optInPeriod
+            },
+        members = map toCampaignMemberItem members
+      }
+
+toCampaignMemberItem :: Core.CampaignMemberView -> Common.IncentiveJourneyCampaignMemberItem
+toCampaignMemberItem v =
+  Common.IncentiveJourneyCampaignMemberItem
+    { driverId = ID.cast @DIJC.Person @Dashboard.Common.Driver v.userId,
+      optInStatus = toApiOptInStatus v.optInStatus,
+      optInPeriod = toApiOptInPeriod <$> v.optInPeriod,
+      optedInAt = v.optedInAt,
+      optedInBy = v.optedInBy,
+      assignedAt = v.assignedAt,
+      enabled = v.enabled,
+      validTill = v.validTill,
+      activeNow = v.activeNow
+    }
 
 postIncentiveJourneyStatsWaiveOff ::
   BeamFlow m r =>
@@ -823,7 +929,28 @@ postIncentiveJourneyAssignBulkFromS3 ::
   Kernel.Types.Beckn.Context.City ->
   DBulkAssign.BulkAssignUserCohortFromS3Req ->
   m Common.BulkAssignUserCohortFromS3Res
-postIncentiveJourneyAssignBulkFromS3 handle merchantShortId opCity req = do
+postIncentiveJourneyAssignBulkFromS3 handle merchantShortId opCity req =
+  scheduleBulkUserCohortFromS3 handle merchantShortId opCity req DBulkRun.Assign
+
+postIncentiveJourneyUnassignBulkFromS3 ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  DBulkAssign.BulkAssignUserCohortFromS3Req ->
+  m Common.BulkAssignUserCohortFromS3Res
+postIncentiveJourneyUnassignBulkFromS3 handle merchantShortId opCity req =
+  scheduleBulkUserCohortFromS3 handle merchantShortId opCity req DBulkRun.Unassign
+
+scheduleBulkUserCohortFromS3 ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  DBulkAssign.BulkAssignUserCohortFromS3Req ->
+  DBulkRun.BulkUserCohortMappingOperation ->
+  m Common.BulkAssignUserCohortFromS3Res
+scheduleBulkUserCohortFromS3 handle merchantShortId opCity req operation = do
   (merchant, merchantOpCityId) <- resolveMerchant handle merchantShortId opCity
   when (T.null (T.strip req.s3FilePath)) $
     throwError (InvalidRequest "s3FilePath must not be empty")
@@ -835,6 +962,7 @@ postIncentiveJourneyAssignBulkFromS3 handle merchantShortId opCity req = do
   let batchSize = SH.clampBatchSize $ fromMaybe SH.defaultBatchSize req.batchSize
       delaySecs = max 0 $ fromMaybe SH.defaultRescheduleDelaySeconds req.rescheduleDelaySeconds
       s3Path = T.strip req.s3FilePath
+      operationText = bulkOperationToText operation
   uploadFn <- handle.putBulkAssignCsv & fromMaybeM (InvalidRequest "csv upload not configured")
   uploadFn s3Path req.file
   runIdText <- generateGUIDText
@@ -848,6 +976,7 @@ postIncentiveJourneyAssignBulkFromS3 handle merchantShortId opCity req = do
         s3FilePath = s3Path,
         scheduledAt = req.scheduledAt,
         status = DBulkRun.Scheduled,
+        operationType = Just operation,
         fileOffset = 0,
         batchSize = batchSize,
         rescheduleDelaySeconds = delaySecs,
@@ -860,7 +989,7 @@ postIncentiveJourneyAssignBulkFromS3 handle merchantShortId opCity req = do
         updatedAt = now
       }
   scheduleFn <- handle.scheduleBulkUpload & fromMaybeM (InvalidRequest "scheduleBulkUpload not configured")
-  scheduleFn merchant.id merchantOpCityId s3Path req.scheduledAt batchSize delaySecs runIdText
+  scheduleFn merchant.id merchantOpCityId s3Path req.scheduledAt batchSize delaySecs runIdText operationText
   pure
     Common.BulkAssignUserCohortFromS3Res
       { runId = runIdText,
@@ -880,16 +1009,42 @@ getIncentiveJourneyAssignBulkFromS3List ::
   Maybe Int ->
   Maybe Common.BulkUserCohortMappingRunStatus ->
   m Common.BulkAssignUserCohortFromS3ListRes
-getIncentiveJourneyAssignBulkFromS3List handle merchantShortId opCity mbLimit mbOffset mbStatus = do
+getIncentiveJourneyAssignBulkFromS3List handle merchantShortId opCity mbLimit mbOffset mbStatus =
+  listBulkUserCohortFromS3 handle merchantShortId opCity mbLimit mbOffset mbStatus (Just DBulkRun.Assign)
+
+getIncentiveJourneyUnassignBulkFromS3List ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Common.BulkUserCohortMappingRunStatus ->
+  m Common.BulkAssignUserCohortFromS3ListRes
+getIncentiveJourneyUnassignBulkFromS3List handle merchantShortId opCity mbLimit mbOffset mbStatus =
+  listBulkUserCohortFromS3 handle merchantShortId opCity mbLimit mbOffset mbStatus (Just DBulkRun.Unassign)
+
+listBulkUserCohortFromS3 ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  ID.ShortId DIJC.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Common.BulkUserCohortMappingRunStatus ->
+  Maybe DBulkRun.BulkUserCohortMappingOperation ->
+  m Common.BulkAssignUserCohortFromS3ListRes
+listBulkUserCohortFromS3 handle merchantShortId opCity mbLimit mbOffset mbStatus mbOperation = do
   (_merchant, merchantOpCityId) <- resolveMerchant handle merchantShortId opCity
   let limitVal = Just $ fromMaybe 20 mbLimit
       offsetVal = Just $ fromMaybe 0 mbOffset
   runs <-
-    QBulkRunExtra.findByMerchantOperatingCityIdAndMaybeStatus
+    QBulkRunExtra.findByMerchantOperatingCityIdAndMaybeStatusAndOperation
       limitVal
       offsetVal
       (ID.cast merchantOpCityId)
       (toDomainBulkRunStatus <$> mbStatus)
+      mbOperation
   pure
     Common.BulkAssignUserCohortFromS3ListRes
       { runs = map toBulkAssignListItem runs
@@ -902,6 +1057,7 @@ toBulkAssignListItem run =
       s3FilePath = run.s3FilePath,
       scheduledAt = run.scheduledAt,
       status = toApiBulkRunStatus run.status,
+      operationType = bulkOperationToText <$> run.operationType,
       offset = run.fileOffset,
       batchSize = run.batchSize,
       rescheduleDelaySeconds = run.rescheduleDelaySeconds,
@@ -913,6 +1069,11 @@ toBulkAssignListItem run =
       createdAt = run.createdAt,
       updatedAt = run.updatedAt
     }
+
+bulkOperationToText :: DBulkRun.BulkUserCohortMappingOperation -> Text
+bulkOperationToText = \case
+  DBulkRun.Assign -> "Assign"
+  DBulkRun.Unassign -> "Unassign"
 
 toApiBulkRunStatus :: DBulkRun.BulkUserCohortMappingRunStatus -> Common.BulkUserCohortMappingRunStatus
 toApiBulkRunStatus = \case
@@ -982,6 +1143,7 @@ toStatsHistoryItem journeyById milestoneNameById cjmStartById stats =
           status = toApiStatus stats.status,
           rewardType = toApiRewardType stats.rewardType,
           rewardValue = stats.rewardValue,
+          rewardedAmount = stats.rewardedAmount,
           createdAt = stats.createdAt,
           updatedAt = stats.updatedAt
         }
@@ -1023,6 +1185,12 @@ toApiOptInStatus = \case
   Core.NotRequired -> Common.NotRequired
   Core.Pending -> Common.Pending
   Core.OptedIn -> Common.OptedIn
+
+toDomainOptInStatus :: Common.OptInStatus -> Core.AssignmentOptInStatus
+toDomainOptInStatus = \case
+  Common.NotRequired -> Core.NotRequired
+  Common.Pending -> Core.Pending
+  Common.OptedIn -> Core.OptedIn
 
 toDomainOptInPeriod :: Common.OptInPeriod -> DCJM.OptInPeriod
 toDomainOptInPeriod = \case

@@ -196,7 +196,9 @@ executeAction env action = case action.actionType of
                 xyneTicketBody = Nothing,
                 xyneSenderName = Nothing,
                 xyneExternalId = Nothing,
-                xyneBotLabel = Nothing
+                xyneBotLabel = Nothing,
+                xyneCustomerRating = Nothing,
+                xyneAirportType = Nothing
               }
       (resp, _) <- TTicket.createTicket env.booking.merchantId env.booking.merchantOperatingCityId req
       pure resp.ticketId

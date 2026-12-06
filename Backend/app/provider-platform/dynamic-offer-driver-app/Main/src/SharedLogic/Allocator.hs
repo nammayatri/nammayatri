@@ -135,6 +135,8 @@ data AllocatorJobType
   | MaterialiseSharedRuns
   | CorporateRunEvent
   | CorporateRunAssigned
+  | JudgeBehaviour
+  | CancelUnassignedScheduledBooking
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -228,6 +230,8 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
   restoreAnyJobInfo SCorporateRunEvent jobData = AnyJobInfo <$> restoreJobInfo SCorporateRunEvent jobData
   restoreAnyJobInfo SCorporateRunAssigned jobData = AnyJobInfo <$> restoreJobInfo SCorporateRunAssigned jobData
+  restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
+  restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -943,7 +947,9 @@ data BulkUserCohortMappingUploadJobData = BulkUserCohortMappingUploadJobData
     -- | Stable id returned to dashboard for log/correlation across chunk jobs.
     runId :: Text,
     -- | App-level attempt (Pattern B). Missing/Nothing treated as 1. Not scheduler curr_errors.
-    attemptCount :: Maybe Int
+    attemptCount :: Maybe Int,
+    -- | "Assign" | "Unassign". Nothing / unknown → Assign (legacy jobs).
+    operationType :: Maybe Text
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
@@ -1115,3 +1121,24 @@ data CorporateRunAssignedJobData = CorporateRunAssignedJobData
 instance JobInfoProcessor 'CorporateRunAssigned
 
 type instance JobContent 'CorporateRunAssigned = CorporateRunAssignedJobData
+
+-- | One judge run for a driver (SharedLogic.BehaviourManagement.Judge): runs the rulebook of every
+-- behaviour with an offence pending, never while the driver is on a ride.
+data JudgeBehaviourJobData = JudgeBehaviourJobData
+  { driverId :: Id DP.Person,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'JudgeBehaviour
+
+type instance JobContent 'JudgeBehaviour = JudgeBehaviourJobData
+
+newtype CancelUnassignedScheduledBookingJobData = CancelUnassignedScheduledBookingJobData
+  { bookingId :: Id DB.Booking
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CancelUnassignedScheduledBooking
+
+type instance JobContent 'CancelUnassignedScheduledBooking = CancelUnassignedScheduledBookingJobData

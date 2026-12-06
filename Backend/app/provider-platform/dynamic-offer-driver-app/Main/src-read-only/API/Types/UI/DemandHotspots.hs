@@ -17,6 +17,6 @@ data HotspotCategoryCount = HotspotCategoryCount {frequency :: Kernel.Prelude.In
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data HotspotsDetails = HotspotsDetails {categories :: [HotspotCategoryCount], frequency :: Kernel.Prelude.Int, location :: Kernel.External.Maps.Types.LatLong}
+data HotspotsDetails = HotspotsDetails {categories :: [HotspotCategoryCount], frequency :: Kernel.Prelude.Int, location :: Kernel.External.Maps.Types.LatLong, stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

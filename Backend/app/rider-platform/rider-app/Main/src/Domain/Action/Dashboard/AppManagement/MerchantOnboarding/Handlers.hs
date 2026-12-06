@@ -1,5 +1,3 @@
-{-# LANGUAGE DeriveGeneric #-}
-
 module Domain.Action.Dashboard.AppManagement.MerchantOnboarding.Handlers where
 
 import qualified Data.Map as Map

@@ -190,8 +190,12 @@ mkOfferInfoTagGroup :: SharedLogic.Confirm.DConfirmRes -> Spec.TagGroup
 mkOfferInfoTagGroup res =
   Tags.getFullTagGroup
     Tags.OFFER_INFO
-    [ Tags.mkTag Tags.DISCOUNT_AMOUNT (Kernel.Types.Price.highPrecMoneyToText . (.discountAmount) <$> res.bookingOfferEntity)
-    ]
+    ( Tags.mkTag Tags.DISCOUNT_AMOUNT (Kernel.Types.Price.highPrecMoneyToText . (.discountAmount) <$> res.bookingOfferEntity) :
+      maybeToList (Tags.mkOptionalTag Tags.FIXED_PRICE_INCLUDED_CHARGES (Data.Text.intercalate "," <$> fixedPriceIncludedCharges))
+        <> maybeToList (Tags.mkOptionalTag Tags.FIXED_PRICE_REDEMPTION_METHOD (show <$> (fixedPriceIncludedCharges *> res.fixedPriceRedemptionMethod)))
+    )
+  where
+    fixedPriceIncludedCharges = res.bookingOfferEntity >>= (.fixedPriceIncludedCharges)
 
 mkDeliveryTagGroup :: SharedLogic.Confirm.DConfirmRes -> [Spec.TagGroup]
 mkDeliveryTagGroup res =

@@ -54,18 +54,38 @@ data FaultVerdict = FaultVerdict
     -- MANDATORY: the name the rule author gave the deciding rule inside the JsonLogic
     -- (e.g. "pickup_stall", "customer_no_show"); when later rules in the pipeline
     -- override `atFault`, they must override `rule` too.
-    rule :: Text
+    rule :: Text,
+    -- | From CANCELLATION_FAULT_VERDICT JsonLogic output. When True, campaign
+    -- dafCancel is not bumped (dxCancel still uses atFault + canceller only).
+    -- Default False so existing rules / Redis caches without the key stay unchanged.
+    bailableCancel :: Bool
   }
-  deriving (Eq, Show, Generic, ToJSON, FromJSON)
+  deriving (Eq, Show, Generic, ToJSON)
+
+instance FromJSON FaultVerdict where
+  parseJSON = A.withObject "FaultVerdict" $ \o ->
+    FaultVerdict
+      <$> o A..: "atFault"
+      <*> o A..: "rule"
+      <*> o A..:? "bailableCancel" A..!= False
 
 instance Default FaultVerdict where
-  def = FaultVerdict {atFault = NoFault, rule = noRuleMatched}
+  def =
+    FaultVerdict
+      { atFault = NoFault,
+        rule = noRuleMatched,
+        bailableCancel = False
+      }
 
 noRuleMatched :: Text
 noRuleMatched = "NO_RULE_MATCHED"
 
 unnamedRule :: Text
 unnamedRule = "UNNAMED_RULE"
+
+-- | Campaign dafCancel exclusion — driven by JsonLogic `bailableCancel`, not a rule name.
+isBailableCancel :: Maybe FaultVerdict -> Bool
+isBailableCancel = maybe False (.bailableCancel)
 
 -- Input to the CANCELLATION_FAULT_VERDICT rules: who cancelled, the selected reason, and
 -- the canonical cancellation signals. Field names are the rule-authoring contract.
@@ -193,20 +213,41 @@ computeFaultVerdict ride mbEntityTxnId logics faultData = do
   verdict <- case A.fromJSON resp.result :: A.Result FaultProbe of
     A.Success probe -> case (probe.atFault, probe.rule) of
       (Nothing, _) -> pure def
-      (Just party, Just ruleName) -> pure FaultVerdict {atFault = party, rule = ruleName}
+      (Just party, Just ruleName) ->
+        pure
+          FaultVerdict
+            { atFault = party,
+              rule = ruleName,
+              bailableCancel = fromMaybe False probe.bailableCancel
+            }
       (Just party, Nothing) -> do
         logError $ "CANCELLATION_FAULT_VERDICT rules set atFault without naming the deciding rule (mandatory `rule` output missing), rideId: " <> ride.id.getId
-        pure FaultVerdict {atFault = party, rule = unnamedRule}
+        pure
+          FaultVerdict
+            { atFault = party,
+              rule = unnamedRule,
+              bailableCancel = fromMaybe False probe.bailableCancel
+            }
     A.Error err -> do
       logError $ "Failed to parse CANCELLATION_FAULT_VERDICT output: " <> show err <> ", rideId: " <> ride.id.getId
       pure def
-  logInfo $ "CancellationFaultVerdict for rideId " <> ride.id.getId <> ": " <> show verdict.atFault <> " rule=" <> verdict.rule
+  logInfo $
+    "CancellationFaultVerdict for rideId "
+      <> ride.id.getId
+      <> ": "
+      <> show verdict.atFault
+      <> " rule="
+      <> verdict.rule
+      <> " bailableCancel="
+      <> show verdict.bailableCancel
   pure verdict
 
 -- internal: extract just the verdict keys from the pipeline result, which is the input
 -- object merged with whatever the rules have set (extra keys ignored)
 data FaultProbe = FaultProbe
   { atFault :: Maybe FaultParty,
-    rule :: Maybe Text
+    rule :: Maybe Text,
+    -- Absent / null → False (existing city rules unchanged).
+    bailableCancel :: Maybe Bool
   }
   deriving (Generic, FromJSON)

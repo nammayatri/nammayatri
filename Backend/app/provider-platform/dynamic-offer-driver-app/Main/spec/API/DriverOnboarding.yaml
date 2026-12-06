@@ -473,6 +473,7 @@ apis:
       query:
         paymentMode: PaymentMode
         initiatedBy: InitiatedBy
+        returnUrlHost: Text
       auth: TokenAuth PROVIDER_TYPE
       response:
         type: BankAccountLinkResp

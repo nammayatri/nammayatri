@@ -1,6 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-{-# OPTIONS_GHC -Wno-unused-imports #-}
-
 module Storage.Queries.ScheduledPayoutConfigExtra where
 
 import qualified Domain.Types.MerchantOperatingCity as DMOC

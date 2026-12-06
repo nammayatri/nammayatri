@@ -246,15 +246,17 @@ types:
     refund: Maybe Bool
     derive: "'HideSecrets"
 
-  # Shuttle subscription: seats on one timetable trip (slot). Riders can reschedule a day onto a slot only while it has room.
-  SharedCabSlotCapacityItem:
-    routeId: Text
-    capacity: Int
-
-  SharedCabSlotCapacityUpsertReq:
-    routeId: Text
-    capacity: Int
-    derive: "'HideSecrets"
+  EntityChangeLogEntry:
+    operationId: Text
+    operationType: Text
+    status: Text
+    delta: Maybe Int
+    valueBefore: Maybe Text
+    valueAfter: Maybe Text
+    reason: Maybe Text
+    actorType: Text
+    actorId: Maybe Text
+    createdAt: UTCTime
 
 apis:
   - GET:
@@ -537,21 +539,29 @@ apis:
         capability: city-operations.pass.execute
 
   - GET:
-      endpoint: /sharedCabSlotCapacity/list
-      name: ListSharedCabSlotCapacity
+      endpoint: /purchasedPassPayment/{purchasedPassPaymentId}/history
+      name: GetPurchasedPassPaymentHistory
       auth: ApiAuthV2
+      params:
+        purchasedPassPaymentId: Id PurchasedPassPayment
+      query:
+        limit: Int
+        offset: Int
       response:
-        type: "[SharedCabSlotCapacityItem]"
+        type: "[EntityChangeLogEntry]"
       migrate:
         capability: city-operations.pass.read
 
-  - POST:
-      endpoint: /sharedCabSlotCapacity/upsert
-      name: UpsertSharedCabSlotCapacity
+  - GET:
+      endpoint: /catalog/{passId}/history
+      name: GetPassHistory
       auth: ApiAuthV2
-      request:
-        type: SharedCabSlotCapacityUpsertReq
+      params:
+        passId: Id Pass
+      query:
+        limit: Int
+        offset: Int
       response:
-        type: APISuccess
+        type: "[EntityChangeLogEntry]"
       migrate:
-        capability: city-operations.pass.write
+        capability: city-operations.pass.read

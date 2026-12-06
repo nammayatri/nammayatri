@@ -219,14 +219,26 @@ type API =
                                                                                                                                               )
                                                                                                                                        )
                                                                                                                                 )
-                                                                                                                                  :<|> ( TokenAuth
-                                                                                                                                           :> ( "payment"
-                                                                                                                                                  :> ( "vpaFromNumber"
-                                                                                                                                                         :> Get
-                                                                                                                                                              '[JSON]
-                                                                                                                                                              API.Types.UI.RidePayment.VpaFromNumberResp
-                                                                                                                                                     )
-                                                                                                                                              )
+                                                                                                                                  :<|> ( ( TokenAuth
+                                                                                                                                             :> ( "payment"
+                                                                                                                                                    :> ( "vpaFromNumber"
+                                                                                                                                                           :> Get
+                                                                                                                                                                '[JSON]
+                                                                                                                                                                API.Types.UI.RidePayment.VpaFromNumberResp
+                                                                                                                                                       )
+                                                                                                                                                )
+                                                                                                                                         )
+                                                                                                                                           :<|> ( TokenAuth
+                                                                                                                                                    :> ( "payment"
+                                                                                                                                                           :> ( "stripe"
+                                                                                                                                                                  :> ( "publishableKey"
+                                                                                                                                                                         :> Get
+                                                                                                                                                                              '[JSON]
+                                                                                                                                                                              API.Types.UI.RidePayment.StripePublishableKeyResp
+                                                                                                                                                                     )
+                                                                                                                                                              )
+                                                                                                                                                       )
+                                                                                                                                                )
                                                                                                                                        )
                                                                                                                               )
                                                                                                                      )
@@ -244,7 +256,7 @@ type API =
          )
 
 handler :: Environment.FlowServer API
-handler = getPaymentMethods :<|> postPaymentMethodsMakeDefault :<|> getPaymentIntentSetup :<|> getPaymentIntentPayment :<|> postPaymentMethodUpdate :<|> deletePaymentMethodsDelete :<|> postPaymentAddTip :<|> getPaymentCustomer :<|> postPaymentRefundRequestCreate :<|> getPaymentRefundRequest :<|> getPaymentFareBreakup :<|> getPaymentGetDueAmount :<|> postPaymentClearDues :<|> postPaymentRideCapture :<|> postPaymentVerifyVpa :<|> getPaymentVpaFromNumber
+handler = getPaymentMethods :<|> postPaymentMethodsMakeDefault :<|> getPaymentIntentSetup :<|> getPaymentIntentPayment :<|> postPaymentMethodUpdate :<|> deletePaymentMethodsDelete :<|> postPaymentAddTip :<|> getPaymentCustomer :<|> postPaymentRefundRequestCreate :<|> getPaymentRefundRequest :<|> getPaymentFareBreakup :<|> getPaymentGetDueAmount :<|> postPaymentClearDues :<|> postPaymentRideCapture :<|> postPaymentVerifyVpa :<|> getPaymentVpaFromNumber :<|> getPaymentStripePublishableKey
 
 getPaymentMethods :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.RidePayment.PaymentMethodsResponse
 getPaymentMethods a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.RidePayment.getPaymentMethods (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
@@ -337,3 +349,10 @@ postPaymentVerifyVpa a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdAc
 
 getPaymentVpaFromNumber :: (Kernel.Types.Id.Id Domain.Types.Person.Person, Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Environment.FlowHandler API.Types.UI.RidePayment.VpaFromNumberResp
 getPaymentVpaFromNumber a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.RidePayment.getPaymentVpaFromNumber (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+
+getPaymentStripePublishableKey ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Environment.FlowHandler API.Types.UI.RidePayment.StripePublishableKeyResp
+getPaymentStripePublishableKey a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.RidePayment.getPaymentStripePublishableKey (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
