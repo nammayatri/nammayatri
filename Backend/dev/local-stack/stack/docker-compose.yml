@@ -513,8 +513,13 @@ services:
       #   SMS_COUNTRIES: "+222"                    (Mauritania gets its SMS again)
       #   SMS_INBOX_NUMBERS: "+213=+213783079161"  (Algeria's « text us » again)
       # The apps follow /auth/channels, so no build is needed either way.
+      #
+      # SMS BACK, as the second way in (the boss, 2026-12-06: « let's bring sms
+      # back. put it below whatsapp, whatsapp is still the primary way to verify
+      # the phone number »): the two values above, back. WhatsApp stays first;
+      # the order is the app's (PhoneButtons, app 2026-12-06), not a setting.
       OPEN_COUNTRIES: "+222,+213"
-      SMS_COUNTRIES: ""
+      SMS_COUNTRIES: "+222"
       # Sign-in by an SMS the passenger SENDS (2026-09-29): which office SIM
       # each country texts, `+222=+222XXXXXXXX,+213=+213XXXXXXXXX`. Empty = no
       # such sign-in anywhere, and the app hides its button. Filling it in is
@@ -523,7 +528,9 @@ services:
       # Mauritanian SIM yet -- a +222 text to it would be international.
       #   (2026-11-29: EMPTY, WhatsApp only. It was "+213=+213783079161", the
       #   office phone; the bot says nothing about a phone no country uses.)
-      SMS_INBOX_NUMBERS: ""
+      #   (2026-12-06: back, the boss's word. Only works while the office
+      #   phone's forwarder runs; the bot alerts after 15 min of silence.)
+      SMS_INBOX_NUMBERS: "+213=+213783079161"
       # 2026-10-03: phones that already proved their number sign back in with
       # no code (auth-guard/trusted-phones.js). Hashes only, on the volume
       # below, because /app is read-only and the file must survive a recreate.

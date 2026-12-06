@@ -271,10 +271,13 @@ and since 2026-09-27 **open to sign-in by WhatsApp**, and since 2026-09-29
 also by an SMS the person **sends** to the office SIM (+213 783 07 91 61,
 `SMS_INBOX_NUMBERS`; `auth-guard/sms-inbox.js`). We never text Algeria — no SMS
 provider — so the guard refuses a `+213` SMS start (`OPEN_COUNTRIES` /
-`SMS_COUNTRIES` in `docker-compose.yml`). **Since 2026-11-29 nobody is texted
-anywhere** (the boss: WhatsApp only in both countries, SMS later): `SMS_COUNTRIES`
-and `SMS_INBOX_NUMBERS` are EMPTY, and `docs/sign-in.md` says how to bring SMS
-back. The bot alerts when the office phone goes silent for 15 min, while a country
+`SMS_COUNTRIES` in `docker-compose.yml`). From 2026-11-29 nobody was texted
+(the boss: WhatsApp only, SMS later); **since 2026-12-06 SMS is back as the
+second way in, BELOW WhatsApp** (the boss: « whatsapp is still the primary
+way »): `SMS_COUNTRIES: "+222"`, `SMS_INBOX_NUMBERS: "+213=+213783079161"`, and
+the app draws WhatsApp first (`PhoneButtons.tsx`). Both SMS routes depend on
+outsiders: Moorsyl's account clearance and the office phone's forwarder
+(`docs/sign-in.md`, top). The bot alerts when the office phone goes silent for 15 min, while a country
 depends on it. The whole design — one rider merchant, one driver merchant per
 country, and the search-lock race that design exposed — is in
 `local-stack/docs/countries.md`, section *Two countries*. Read it before touching merchants, tariffs,

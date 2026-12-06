@@ -1,6 +1,32 @@
 # Sign-in — SMS and WhatsApp
 
-## WhatsApp only, in both countries — 2026-11-29
+## SMS back, below WhatsApp — 2026-12-06
+
+The boss: « let's bring sms back. put it below whatsapp, whatsapp is still the
+primary way to verify the phone number ». **The two settings of the section
+below, back:** `SMS_COUNTRIES: "+222"` (Mauritania is texted through Moorsyl) and
+`SMS_INBOX_NUMBERS: "+213=+213783079161"` (Algeria texts the office phone), one
+recreate of the guard by the release. `/auth/channels` then answers
+`{sms: ["+222"], smsIn: ["+213"], whatsapp: true}`.
+
+* **The order is the app's, not a setting.** Until now Mauritania drew
+  « Continuer avec SMS » filled on top and WhatsApp outlined under it; the app of
+  2026-12-06 (`PhoneButtons.tsx`) draws the filled WhatsApp button first in both
+  countries and SMS outlined under it, the keyboard's « done » starts WhatsApp,
+  and the sentence above the field names WhatsApp. SMS leads only the day the
+  server answers `whatsapp: false`. **Apps already on phones still draw SMS
+  first in Mauritania** until they update; the setting cannot change that.
+* **Both SMS routes depend on someone else, and neither was working at the last
+  reading (2026-12-06, read-only, nothing sent):** the office phone's forwarder
+  last posted to `/sms/inbox` on **13 Nov** (`smsInbox.lastAt` null since the
+  guard's restart); Moorsyl answered **403 `COMPLIANCE_REQUIRED`** to every send
+  from 25 Oct to the last attempt in early November, and nothing has been sent
+  since. So: switch the office phone's forwarder back on (the bot alerts after
+  15 min of silence now that a country depends on it), ask Moorsyl whether the
+  account is cleared, then one real sign-in per country. The launch gate's
+  `{signin}` block asks the gateway to deliver again now that a country is texted.
+
+## WhatsApp only, in both countries — 2026-11-29 (superseded 2026-12-06)
 
 The boss: « we start with WhatsApp only for both countries and leave the SMS
 functionality for later ». **A setting, not a removal.** In `stack/docker-compose.yml`
