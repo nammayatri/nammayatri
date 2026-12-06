@@ -17,6 +17,7 @@ module SharedLogic.Confirm where
 import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import qualified BecknV2.OnDemand.Utils.Common as BecknUtils
+import Control.Applicative ((<|>))
 import Control.Monad.Extra (anyM, maybeM)
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Map as M
