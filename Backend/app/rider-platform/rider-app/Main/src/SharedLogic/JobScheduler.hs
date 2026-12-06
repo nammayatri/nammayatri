@@ -17,6 +17,7 @@
 module SharedLogic.JobScheduler where
 
 import Data.Singletons.TH
+import Data.Time (Day)
 import Domain.Types.Booking
 import qualified Domain.Types.BookingStatus as DEB
 import qualified Domain.Types.EmailTemplate as DET
@@ -31,6 +32,7 @@ import qualified Domain.Types.PolicyAndComplianceDocument as DPCD
 import qualified Domain.Types.Ride as DR
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
+import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Price
@@ -83,6 +85,7 @@ data RiderJobType
   | SendLegalPolicyNotification
   | SharedCabDemandNudge
   | SendRideInvoiceEmail
+  | FinaliseShuttleSessions
   | FRFSTripCancel
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
@@ -135,6 +138,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SReconcileRewardInflight jobData = AnyJobInfo <$> restoreJobInfo SReconcileRewardInflight jobData
   restoreAnyJobInfo SSilentReallocationExpiry jobData = AnyJobInfo <$> restoreJobInfo SSilentReallocationExpiry jobData
   restoreAnyJobInfo SSendLegalPolicyNotification jobData = AnyJobInfo <$> restoreJobInfo SSendLegalPolicyNotification jobData
+  restoreAnyJobInfo SFinaliseShuttleSessions jobData = AnyJobInfo <$> restoreJobInfo SFinaliseShuttleSessions jobData
   restoreAnyJobInfo SSharedCabDemandNudge jobData = AnyJobInfo <$> restoreJobInfo SSharedCabDemandNudge jobData
   restoreAnyJobInfo SSendRideInvoiceEmail jobData = AnyJobInfo <$> restoreJobInfo SSendRideInvoiceEmail jobData
 
@@ -553,3 +557,30 @@ data SendRideInvoiceEmailJobData = SendRideInvoiceEmailJobData
 instance JobInfoProcessor 'SendRideInvoiceEmail
 
 type instance JobContent 'SendRideInvoiceEmail = SendRideInvoiceEmailJobData
+
+-- | Corporate shuttle: fixes each session's plan showRideBeforeSec before its first departure (the city's
+-- rider_config.corporateShuttleConfig) and records every rider's trip. Runs every intervalSeconds per city.
+data FinaliseShuttleSessionsJobData = FinaliseShuttleSessionsJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    config :: ShuttleSessionConfig
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+-- | How often the job runs. The sessions' timings are the city's rider_config.corporateShuttleConfig, not the job's.
+-- target: one date and session whose plan is fixed at targetCutoff, whatever the date (the control centre's demo
+-- window); every other session is still fixed by the city's config.
+data ShuttleSessionConfig = ShuttleSessionConfig
+  { intervalSeconds :: Int,
+    targetDate :: Maybe Day,
+    targetSession :: Maybe DShuttleTrip.ShuttleSession,
+    targetCutoff :: Maybe UTCTime
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+defaultShuttleSessionConfig :: ShuttleSessionConfig
+defaultShuttleSessionConfig = ShuttleSessionConfig {intervalSeconds = 300, targetDate = Nothing, targetSession = Nothing, targetCutoff = Nothing}
+
+instance JobInfoProcessor 'FinaliseShuttleSessions
+
+type instance JobContent 'FinaliseShuttleSessions = FinaliseShuttleSessionsJobData

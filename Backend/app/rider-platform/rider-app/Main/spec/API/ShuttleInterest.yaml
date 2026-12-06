@@ -1,0 +1,329 @@
+imports:
+  APISuccess: Kernel.Types.APISuccess
+  DayOfWeek: Data.Time.Calendar
+  TimeOfDay: Data.Time.LocalTime
+  ShuttleTripType: Domain.Types.ShuttleInterest
+  ShuttleLocationSource: Domain.Types.ShuttleInterest
+  ShuttleStopStatus: Domain.Types.ShuttleInterest
+  ShuttleSession: Domain.Types.ShuttleTrip
+  ShuttleTripStatus: Domain.Types.ShuttleTrip
+  Day: Data.Time
+  UTCTime: Kernel.Prelude
+  HighPrecMoney: Kernel.Types.Common
+
+module: ShuttleInterest
+
+types:
+  # The company's shuttle stops as GIMS serves them (the routes fixed and loaded there): the pickup stops, nearest to the
+  # employee's home first, and the office stop every trip ends (morning) or starts (evening) at.
+  ShuttleStopItem:
+    stopCode: "!Text"
+    name: "!Text"
+    lat: Double
+    lon: Double
+    distanceMeters: Maybe Int # from the employee's home (their interest form)
+
+  ShuttleStopsResp:
+    companyName: "Maybe !Text"
+    officeStopCode: "Maybe !Text"
+    officeName: "Maybe !Text"
+    stops: "[ShuttleStopItem]"
+
+  # Cancel (or take back the cancellation of) one trip: a service date and session, before its cancellation window closes.
+  ShuttleTripCancelReq:
+    serviceDate: Day
+    session: ShuttleSession
+    cancel: Bool
+
+  # The employee's trip on a date and session: its route and trip once the session is planned. Once the plan is fixed it
+  # is shown like a scheduled ride: the times at the rider's stop and the office, and until when it can be cancelled or
+  # rescheduled (the city's changeWindowSec before boarding). The driver and vehicle come with the run's ride booking.
+  ShuttleTripResp:
+    serviceDate: Day
+    session: ShuttleSession
+    status: Maybe ShuttleTripStatus # none: not cancelled, not planned yet
+    finalised: Bool
+    stopCode: "Maybe !Text"
+    stopName: "Maybe !Text" # the rider's own stop: their pickup (morning) or drop (evening)
+    routeId: "Maybe !Text"
+    tripId: "Maybe !Text"
+    boardingTime: Maybe UTCTime # when the shuttle is at the stop the rider boards at
+    arrivalTime: Maybe UTCTime # when it reaches the stop they leave at
+    showRide: Bool # within showRideBeforeSec of boarding and not yet arrived: show it as an upcoming ride
+    changeWindowClosesAt: Maybe UTCTime # cancel and reschedule are open until then
+    canCancel: Bool
+    canUndoCancel: Bool # cancelled, the window still open, and a seat still free on the trip
+    canReschedule: Bool # the window is open and another time at the rider's stop has a free seat
+    officeName: "Maybe !Text" # the office end of the trip
+    plan: "Maybe !Text" # FR or DR: the plan the session was confirmed on
+    driverName: "Maybe !Text" # once a driver took the run of the rider's trip
+    driverMobileNumber: "Maybe !Text"
+    vehicleNumber: "Maybe !Text"
+    vehicleModel: "Maybe !Text"
+
+  # The rides to show on the shuttle screen, soonest first: every trip of the caller in the coming week whose cancellation
+  # window is open (to cancel it or take the cancellation back), and every confirmed trip until it arrives.
+  ShuttleUpcomingTripsResp:
+    trips: "[ShuttleTripResp]"
+
+  # Another departure of the same date and session that stops at the rider's stop and has a free seat.
+  ShuttleRescheduleOption:
+    routeId: "!Text"
+    tripId: "!Text"
+    boardingTime: UTCTime
+    arrivalTime: UTCTime
+    freeSeats: Int
+
+  ShuttleRescheduleOptionsResp:
+    options: "[ShuttleRescheduleOption]" # empty: no other time has a free seat, or the window has closed
+
+  # Move the caller's trip of a date and session onto another of its times (one of the reschedule options).
+  ShuttleTripRescheduleReq:
+    serviceDate: Day
+    session: ShuttleSession
+    tripId: "!Text"
+
+  # Corporate shuttle interest form. The person and the company come from the auth token and the verified work email.
+  ShuttleInterestReq:
+    pickupLat: Double
+    pickupLon: Double
+    pickupAddress: "Maybe !Text" # the formatted address; resolved from the coordinates when not given
+    pickupLocationSource: Maybe ShuttleLocationSource # GPS (the phone's position) or MANUAL (an address searched for)
+    pickupAccuracyMeters: Maybe Double # GPS accuracy; a GPS pickup must come with it and be accurate enough
+    dropLat: Double
+    dropLon: Double
+    dropAddress: "Maybe !Text"
+    dropLocationSource: Maybe ShuttleLocationSource
+    dropAccuracyMeters: Maybe Double
+    tripType: ShuttleTripType
+    pickupTime: Maybe TimeOfDay # required for TO_OFFICE and ROUND_TRIP
+    dropTime: Maybe TimeOfDay # required for TO_HOME and ROUND_TRIP
+    daysOfWeek: "[DayOfWeek]"
+    stopCode: "Maybe !Text" # a GIMS stop (/shuttle/stops or /shuttle/stops/nearby): required unless the city allows new stops; none there: the pickup location becomes a new stop, pending approval
+
+  # The caller's saved interest form, to prefill the form when they come back to edit it.
+  ShuttleInterestDetails:
+    companyDomain: "!Text"
+    pickupLat: Double
+    pickupLon: Double
+    pickupAddress: "!Text"
+    pickupLocationSource: Maybe ShuttleLocationSource
+    pickupAccuracyMeters: Maybe Double
+    dropLat: Double
+    dropLon: Double
+    dropAddress: "!Text"
+    dropLocationSource: Maybe ShuttleLocationSource
+    dropAccuracyMeters: Maybe Double
+    tripType: ShuttleTripType
+    pickupTime: Maybe TimeOfDay
+    dropTime: Maybe TimeOfDay
+    daysOfWeek: "[DayOfWeek]"
+    pausedFrom: Maybe Day # the rider paused the shuttle from this date
+    pausedUntil: Maybe Day # through this date; none with pausedFrom: stopped until they resume
+    stop: Maybe ShuttleInterestStop # the rider's stop; none: a new location the planner has not given a stop yet
+    submittedAt: UTCTime
+    updatedAt: UTCTime
+
+  ShuttleInterestStop:
+    stopCode: "!Text"
+    name: "!Text"
+    status: ShuttleStopStatus # PENDING_APPROVAL: planned, not served in GIMS yet; APPROVED: GIMS serves it
+
+  ShuttleInterestResp:
+    interest: Maybe ShuttleInterestDetails # none: a new user, who fills the empty form; else the saved form, to edit
+    allowNewStops: Bool # true: the form takes any location (a new one goes to approval); false: the rider picks a GIMS stop
+    stopStatus: Maybe ShuttleStopStatus # PENDING_APPROVAL also while a new location has no stop yet
+
+  # The company's stops near a location: the one it is at (within stopSnapMeters), else the nearest few to pick from.
+  ShuttleNearbyStopsResp:
+    atStop: Maybe ShuttleStopItem
+    nearest: "[ShuttleStopItem]"
+
+  # The subscription page's commute choices: the days the employee rides and which way (both ways, to office or to home).
+  # Saved on their interest form, so each session's riders follow them.
+  ShuttleCommute:
+    daysOfWeek: "[DayOfWeek]"
+    tripType: ShuttleTripType
+
+  # Subscribe for a month (mock payment, local demo): the pickup stop (one of /shuttle/stops), the days and the direction.
+  ShuttleSubscribeReq:
+    stopCode: "!Text"
+    daysOfWeek: "[DayOfWeek]"
+    tripType: ShuttleTripType
+
+  ShuttleSubscription:
+    passCode: "!Text"
+    stopCode: "Maybe !Text"
+    amount: HighPrecMoney
+    startDate: Day
+    endDate: Day
+    status: "!Text"
+
+  ShuttleSubscriptionResp:
+    subscription: Maybe ShuttleSubscription # the active term covering today, if any
+
+  # Whether the caller can fill the form: their work email is verified and belongs to an onboarded company.
+  ShuttleEligibilityResp:
+    workEmailVerified: Bool # the business email OTP is done
+    eligible: Bool # verified, and the email's domain belongs to a company
+    companyName: "Maybe !Text"
+    officeAddress: "Maybe !Text" # the company's address, to prefill the form's drop
+    officeLat: Maybe Double # the office's location: the form's drop
+    officeLon: Maybe Double
+    hasSubmittedInterest: Bool
+
+  # Pause the shuttle (or stop it: no untilDate) from a date. The rider is not planned on those dates; trips already
+  # planned in them are cancelled while their change window is open, the rest are kept.
+  ShuttlePauseReq:
+    fromDate: Day
+    untilDate: Maybe Day
+
+  ShuttlePauseResp:
+    tripsCancelled: Int # planned trips in the pause that were cancelled
+    tripsKept: Int # planned trips in the pause past their change window (or ticketed): still booked
+
+  # What the home screen's corporate shuttle banner asks the rider to do; the app owns its text.
+  ShuttleBannerAction:
+    enum: "VERIFY_WORK_EMAIL, FILL_INTEREST, RESUME"
+
+  ShuttleBannerResp:
+    showBanner: Bool
+    action: Maybe ShuttleBannerAction
+
+apis:
+  # POST /shuttle/interest  (creates the caller's interest, or replaces the one they already submitted)
+  - POST:
+      endpoint: /shuttle/interest
+      auth: TokenAuth
+      request:
+        type: ShuttleInterestReq
+      response:
+        type: APISuccess
+
+  # GET /shuttle/interest  (the caller's saved form, to prefill it for editing; none for a new user)
+  - GET:
+      endpoint: /shuttle/interest
+      auth: TokenAuth
+      response:
+        type: ShuttleInterestResp
+
+  # POST /shuttle/interest/pause  (pause the shuttle for some dates, or stop it until resumed)
+  - POST:
+      endpoint: /shuttle/interest/pause
+      auth: TokenAuth
+      request:
+        type: ShuttlePauseReq
+      response:
+        type: ShuttlePauseResp
+
+  # POST /shuttle/interest/resume  (end the pause: the rider is planned again from the next session not yet fixed)
+  - POST:
+      endpoint: /shuttle/interest/resume
+      auth: TokenAuth
+      response:
+        type: APISuccess
+
+  # GET /shuttle/banner  (whether to show the home screen banner to the caller, and what it asks them to do)
+  - GET:
+      endpoint: /shuttle/banner
+      auth: TokenAuth
+      response:
+        type: ShuttleBannerResp
+
+  # GET /shuttle/eligibility  (after the work-email OTP: which company the caller belongs to, before showing the form)
+  - GET:
+      endpoint: /shuttle/eligibility
+      auth: TokenAuth
+      response:
+        type: ShuttleEligibilityResp
+
+  - POST:
+      endpoint: /shuttle/trip/cancel
+      auth: TokenAuth
+      request:
+        type: ShuttleTripCancelReq
+      response:
+        type: APISuccess
+
+  - GET:
+      endpoint: /shuttle/trip
+      auth: TokenAuth
+      mandatoryQuery:
+        serviceDate: Day
+        session: ShuttleSession
+      response:
+        type: ShuttleTripResp
+
+  # GET /shuttle/trips/upcoming  (the rides to show now, like scheduled rides)
+  - GET:
+      endpoint: /shuttle/trips/upcoming
+      auth: TokenAuth
+      response:
+        type: ShuttleUpcomingTripsResp
+
+  # GET /shuttle/trip/rescheduleOptions  (the other times the caller can move this trip to: same stop, a free seat)
+  - GET:
+      endpoint: /shuttle/trip/rescheduleOptions
+      auth: TokenAuth
+      mandatoryQuery:
+        serviceDate: Day
+        session: ShuttleSession
+      response:
+        type: ShuttleRescheduleOptionsResp
+
+  # POST /shuttle/trip/reschedule  (move the trip onto one of those times, while the change window is open)
+  - POST:
+      endpoint: /shuttle/trip/reschedule
+      auth: TokenAuth
+      request:
+        type: ShuttleTripRescheduleReq
+      response:
+        type: APISuccess
+
+  - GET:
+      endpoint: /shuttle/stops
+      auth: TokenAuth
+      response:
+        type: ShuttleStopsResp
+
+  # GET /shuttle/stops/nearby  (whether a location is at one of the company's stops, else the nearest ones)
+  - GET:
+      endpoint: /shuttle/stops/nearby
+      auth: TokenAuth
+      mandatoryQuery:
+        lat: Double
+        lon: Double
+      response:
+        type: ShuttleNearbyStopsResp
+
+  # GET /shuttle/commute  (the caller's days and direction, from their interest form)
+  - GET:
+      endpoint: /shuttle/commute
+      auth: TokenAuth
+      response:
+        type: ShuttleCommute
+
+  # POST /shuttle/commute  (change the days and direction, on the subscription page)
+  - POST:
+      endpoint: /shuttle/commute
+      auth: TokenAuth
+      request:
+        type: ShuttleCommute
+      response:
+        type: APISuccess
+
+  # POST /shuttle/subscribe  (a month's subscription for the chosen stop, days and direction; mock payment)
+  - POST:
+      endpoint: /shuttle/subscribe
+      auth: TokenAuth
+      request:
+        type: ShuttleSubscribeReq
+      response:
+        type: ShuttleSubscriptionResp
+
+  # GET /shuttle/subscription  (the caller's active subscription)
+  - GET:
+      endpoint: /shuttle/subscription
+      auth: TokenAuth
+      response:
+        type: ShuttleSubscriptionResp

@@ -67,6 +67,7 @@ data RiderConfig = RiderConfig
     cancellationRateThresholdMonthly :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     cancellationRateThresholdWeekly :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     cancellationRateWindow :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    corporateShuttleConfig :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.CorporateShuttleConfig,
     csAlertTriggerDelay :: Kernel.Prelude.NominalDiffTime,
     cxAgentDetails :: Kernel.Prelude.Maybe [IssueManagement.Common.CxAgentDetails],
     dailyConditionCooldownTimeHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -289,6 +290,24 @@ data BusTrackingConfig = BusTrackingConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
+data CorporateShuttleConfig = CorporateShuttleConfig
+  { allowNewStops :: Kernel.Prelude.Bool,
+    bannerCompanyIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    bannerEnabled :: Kernel.Prelude.Bool,
+    bannerForUnverifiedRiders :: Kernel.Prelude.Bool,
+    changeWindowSec :: Kernel.Prelude.Int,
+    confirmBeforeSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    driverDetailsBeforeSec :: Kernel.Prelude.Int,
+    nearestStopsCount :: Kernel.Prelude.Int,
+    planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
+    requireSubscription :: Kernel.Prelude.Bool,
+    runAnchorPersonId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    seatsPerShuttle :: Kernel.Prelude.Int,
+    showRideBeforeSec :: Kernel.Prelude.Int,
+    stopSnapMeters :: Kernel.Prelude.Int
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+
 data ExternalSOSConfig = ExternalSOSConfig
   { flow :: Domain.Types.RiderConfig.ExternalSOSFlow,
     latLonRequired :: Kernel.Prelude.Bool,
@@ -328,6 +347,11 @@ data ServiceTierSource
   | QUOTES
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
+data SharedCabCallMode
+  = MASKED
+  | DIRECT
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
 data SharedCabConfig = SharedCabConfig
   { demandNudgeEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -347,6 +371,18 @@ data SharedCabConfig = SharedCabConfig
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
+data ShuttlePlannerConfig = ShuttlePlannerConfig
+  { autoSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    isolatedMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxRideMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minRidersPerAuto :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minRidersPerShuttle :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    seatFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
+
 data SpecialVehicleNotificationConfig = SpecialVehicleNotificationConfig {notificationMessage :: Kernel.Prelude.Text, notificationTitle :: Kernel.Prelude.Text, vehicleNo :: Kernel.Prelude.Text}
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
@@ -360,3 +396,5 @@ $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ExternalSOSFlow)
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ExternalSOSTriggerSource)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ServiceTierSource)
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''SharedCabCallMode)

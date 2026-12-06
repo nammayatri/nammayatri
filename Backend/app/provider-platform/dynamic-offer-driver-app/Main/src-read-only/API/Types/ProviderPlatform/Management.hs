@@ -41,6 +41,7 @@ import qualified API.Types.ProviderPlatform.Management.Ride
 import qualified API.Types.ProviderPlatform.Management.RideFeedback
 import qualified API.Types.ProviderPlatform.Management.ScheduledBooking
 import qualified API.Types.ProviderPlatform.Management.SearchTry
+import qualified API.Types.ProviderPlatform.Management.SharedRun
 import qualified API.Types.ProviderPlatform.Management.SosMedia
 import qualified API.Types.ProviderPlatform.Management.SpecialZoneQueue
 import qualified API.Types.ProviderPlatform.Management.TdsDistribution
@@ -95,6 +96,7 @@ data ManagementUserActionType
   | RIDE_FEEDBACK API.Types.ProviderPlatform.Management.RideFeedback.RideFeedbackUserActionType
   | SCHEDULED_BOOKING API.Types.ProviderPlatform.Management.ScheduledBooking.ScheduledBookingUserActionType
   | SEARCH_TRY API.Types.ProviderPlatform.Management.SearchTry.SearchTryUserActionType
+  | SHARED_RUN API.Types.ProviderPlatform.Management.SharedRun.SharedRunUserActionType
   | SOS_MEDIA API.Types.ProviderPlatform.Management.SosMedia.SosMediaUserActionType
   | SPECIAL_ZONE_QUEUE API.Types.ProviderPlatform.Management.SpecialZoneQueue.SpecialZoneQueueUserActionType
   | TDS_DISTRIBUTION API.Types.ProviderPlatform.Management.TdsDistribution.TdsDistributionUserActionType
@@ -146,6 +148,7 @@ instance Text.Show.Show ManagementUserActionType where
     RIDE_FEEDBACK e -> "RIDE_FEEDBACK/" <> show e
     SCHEDULED_BOOKING e -> "SCHEDULED_BOOKING/" <> show e
     SEARCH_TRY e -> "SEARCH_TRY/" <> show e
+    SHARED_RUN e -> "SHARED_RUN/" <> show e
     SOS_MEDIA e -> "SOS_MEDIA/" <> show e
     SPECIAL_ZONE_QUEUE e -> "SPECIAL_ZONE_QUEUE/" <> show e
     TDS_DISTRIBUTION e -> "TDS_DISTRIBUTION/" <> show e
@@ -486,6 +489,15 @@ instance Text.Read.Read ManagementUserActionType where
                    r2
                  )
                  | r1 <- stripPrefix "SEARCH_TRY/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
+            ++ [ ( SHARED_RUN v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "SHARED_RUN/" r,
                    ( v1,
                      r2
                      ) <-

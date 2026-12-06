@@ -49,6 +49,7 @@ import qualified Data.Text as T hiding (count, map)
 import qualified Data.Text as Text
 import Data.Time (Day)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import qualified Domain.Action.Internal.RideRun as RideRunInternal
 import qualified Domain.Action.Internal.ViolationDetection as VID
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.RideDetails as RD
@@ -104,6 +105,7 @@ import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
 import SharedLogic.Ride
+import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import qualified SharedLogic.SharedRun.Session as RunSession
 import SharedLogic.Subscription.BillingModel (isExemptFromPostpaidDuesFlag)
 import Storage.Beam.IssueManagement ()
@@ -303,6 +305,7 @@ buildDriverRideResItem fetchSharedRunPassengers driverId driverInfo driverLangua
       else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
   RideCommon.mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTC.showRoutePerRequest) (bookingCityConfig >>= DTC.enableManualArrival)
     >>= RideCommon.withSharedRunPassengers fetchSharedRunPassengers ride booking
+    >>= RideCommon.withRideRunPassengers fetchSharedRunPassengers ride booking
 
 arrivedAtPickup :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, HasShortDurationRetryCfg r c, HasFlowEnv m r '["nwAddress" ::: BaseUrl], HasHttpClientOptions r c, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], HasFlowEnv m r '["ondcTokenHashMap" ::: HM.HashMap KeyConfig TokenConfig], HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl], Hedis.HedisLTSFlowEnv r, Alloc.SchedulerJobFlow r) => Id DRide.Ride -> ArrivedAtPickupReq -> m APISuccess
 arrivedAtPickup rideId req = do
@@ -350,13 +353,14 @@ data ScheduledRideActivator
   | DashboardActivator (Id DM.Merchant) (Id DMOC.MerchantOperatingCity)
 
 activateScheduledRideAtPickup ::
-  ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c =>
   ScheduledRideActivator ->
   Id DRide.Ride ->
   LatLong ->
-  m APISuccess
+  Flow APISuccess
 activateScheduledRideAtPickup activator rideId driverLocation = do
-  (ride, booking, driver, vehicle, transporterConfig) <- validateScheduledRideActivationAtPickup activator rideId driverLocation
+  (ride', booking, driver, vehicle, transporterConfig) <- validateScheduledRideActivationAtPickup activator rideId driverLocation
+  -- a ride run takes back the OTP-less choice its anchor made at confirm; any other ride is unchanged
+  ride <- RideCommon.applyRideRunOtpLessAtActivation ride'
   ScheduledRideAssignedOnUpdate.activateScheduledRide ride.driverId booking.id booking ride driver vehicle transporterConfig
   pure Success
 
@@ -597,6 +601,7 @@ bookedStopAction rideId pt stopLocId action = do
       let request = CallBAPInternal.StopEventsReq CallBAPInternal.Depart rideId stopLM.order stopInfo.waitingTimeStart (Just now)
       -- a shared-route run has no rider-platform ride; its passengers follow the run through the manifest
       unless (DTrip.isSharedRouteTrip ride.tripCategory) $ void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
+      corporateStopEvent ride "STOP_DEPARTED"
       let mbNextStopFEIndex = if currentStopFEIndex + 1 < length stopsLM then Just (currentStopFEIndex + 1) else Nothing
       fork "FleetEngine:notifyStopDeparted" $
         FleetEngine.notifyStopDeparted ride.merchantOperatingCityId ride.id mbNextStopFEIndex
@@ -624,24 +629,48 @@ bookedStopAction rideId pt stopLocId action = do
       VID.addReachedStop rideId stopLM.order pt nowTs
       let request = CallBAPInternal.StopEventsReq CallBAPInternal.Arrive rideId stopLM.order now Nothing
       unless (DTrip.isSharedRouteTrip ride.tripCategory) $ void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
+      corporateStopEvent ride "STOP_ARRIVED"
       fork "FleetEngine:notifyStopArrived" $
         FleetEngine.notifyStopArrived ride.merchantOperatingCityId ride.id currentStopFEIndex
       -- a shared-route run departs at once from a stop where nobody boards or alights: its passengers are read as the
       -- run's session; the first and last stops are the run's pickup and drop and never come through here
       when (DTrip.isSharedRouteTrip ride.tripCategory) $ do
-        mbStopCode <- (>>= RunSession.stopCodeOf) <$> QLoc.findById stopLocId
-        session <- RunSession.runSession ride
-        whenJust mbStopCode $ \stopCode ->
-          unless (RunSession.boardingAt stopCode session || RunSession.alightingAt stopCode session) $
-            void $ stopAction rideId pt stopLocId DEPART
+        booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+        if CorporateRun.isCorporateRun booking
+          then do
+            -- a corporate run's employees are its ride run on the rider app: a stop none of them boards or alights at
+            -- is departed at once; with nobody listed (or the rider app not answering) the driver handles the stop
+            mbStop <- QLoc.findById stopLocId
+            passengers <- RideCommon.fetchRideRunPassengers ride.id
+            whenJust mbStop $ \stop ->
+              unless (null passengers || any (usesStop stop) passengers) $
+                void $ stopAction rideId pt stopLocId DEPART
+          else do
+            mbStopCode <- (>>= RunSession.stopCodeOf) <$> QLoc.findById stopLocId
+            session <- RunSession.runSession ride
+            whenJust mbStopCode $ \stopCode ->
+              unless (RunSession.boardingAt stopCode session || RunSession.alightingAt stopCode session) $
+                void $ stopAction rideId pt stopLocId DEPART
       pure Success
   where
-    isValidStopArrivedAction stopLM =
-      all (\stopInfo -> stopInfo.stopOrder < stopLM.order && isJust stopInfo.waitingTimeEnd && isJust stopInfo.stopEndLatLng)
+    -- a stop skipped because a shared-run passenger left may lie ahead of the one being reached; it never blocks it
+    isValidStopArrivedAction stopLM stopsInfo' =
+      not (any (\stopInfo -> stopInfo.stopLocId == stopLM.locationId) stopsInfo')
+        && all (\stopInfo -> RideRunInternal.isSkippedStop stopInfo || (stopInfo.stopOrder < stopLM.order && isJust stopInfo.waitingTimeEnd && isJust stopInfo.stopEndLatLng)) stopsInfo'
     -- isValidStopDepartedAction stopsInfo = do
     --   let stopInfo = find (\stop -> stop.stopLocId == stopLocId) stopsInfo
     --   isJust stopInfo
     isValidRideStatus status = status == DRide.INPROGRESS
+    -- a corporate run's employees follow its stops on the rider app (SharedLogic.SharedRun.Corporate)
+    corporateStopEvent ride event =
+      when (DTrip.isSharedRouteTrip ride.tripCategory) $ do
+        booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+        mbStop <- QLoc.findById stopLocId
+        whenJust mbStop $ \stop -> CorporateRun.queueRunEvent booking (Just ride.id) event (Just (stop.lat, stop.lon)) Nothing
+    -- an employee boards or alights at a stop when their pickup or drop is that GIMS stop (both come from GIMS)
+    usesStop stop p =
+      let near lat lon = distanceBetweenInMeters (LatLong stop.lat stop.lon) (LatLong lat lon) <= 50
+       in near p.pickupLat p.pickupLon || near p.dropLat p.dropLon
 
 uploadOdometerReading ::
   Id DMOC.MerchantOperatingCity ->

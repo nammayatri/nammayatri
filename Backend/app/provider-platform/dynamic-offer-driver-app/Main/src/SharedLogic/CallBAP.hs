@@ -162,6 +162,7 @@ import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.GatewayDispatch as GatewayDispatch
 import qualified SharedLogic.MerchantPaymentMethod as DMPM
+import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import qualified SharedLogic.VehicleServiceTier as SVST
 import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.BecknConfig as QBC
@@ -496,6 +497,13 @@ unlessSharedRun :: MonadFlow m => DRB.Booking -> Text -> m () -> m ()
 unlessSharedRun booking what action
   | DTC.isSharedRouteTrip booking.tripCategory = logDebug $ "shared run " <> booking.id.getId <> ": " <> what <> " is not sent to a rider platform"
   | otherwise = action
+
+-- | A corporate-shuttle run's employees are a ride run on the rider app: its events go there as queued run events
+-- (SharedLogic.SharedRun.Corporate) instead of Beckn callbacks. Other bookings: as 'unlessSharedRun'.
+corporateRunOr :: MonadFlow m => m () -> DRB.Booking -> Text -> m () -> m ()
+corporateRunOr corporate booking what action
+  | CorporateRun.isCorporateRun booking = corporate
+  | otherwise = unlessSharedRun booking what action
 
 noRideAssignedPrefetch :: RideAssignedPrefetch
 noRideAssignedPrefetch = RideAssignedPrefetch Nothing Nothing Nothing Nothing Nothing
@@ -917,7 +925,7 @@ sendRideStartedUpdateToBAP ::
   SRide.Ride ->
   Maybe Maps.LatLong ->
   m ()
-sendRideStartedUpdateToBAP booking ride tripStartLocation = unlessSharedRun booking "sendRideStartedUpdateToBAP" $ do
+sendRideStartedUpdateToBAP booking ride tripStartLocation = corporateRunOr (CorporateRun.queueRunEvent booking (Just ride.id) "STARTED" Nothing Nothing) booking "sendRideStartedUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   merchant <-
     CQM.findById booking.providerId
@@ -1033,7 +1041,7 @@ sendRideCompletedUpdateToBAP ::
   Maybe Maps.LatLong ->
   Bool ->
   m ()
-sendRideCompletedUpdateToBAP bookingAtEnd ride fareParams paymentMethodInfo paymentUrl tripEndLocation allowSnapshotVehicleFallback = unlessSharedRun bookingAtEnd "sendRideCompletedUpdateToBAP" $ do
+sendRideCompletedUpdateToBAP bookingAtEnd ride fareParams paymentMethodInfo paymentUrl tripEndLocation allowSnapshotVehicleFallback = corporateRunOr (CorporateRun.queueRunEvent bookingAtEnd (Just ride.id) "COMPLETED" Nothing Nothing) bookingAtEnd "sendRideCompletedUpdateToBAP" $ do
   merchant <-
     CQM.findById bookingAtEnd.providerId
       >>= fromMaybeM (MerchantNotFound bookingAtEnd.providerId.getId)
@@ -1102,7 +1110,7 @@ sendBookingCancelledUpdateToBAP ::
   Maybe HighPrecMoney ->
   Maybe DRide.Ride ->
   m ()
-sendBookingCancelledUpdateToBAP booking transporter cancellationSource cancellationFeeBase cancellationFeeTax mbRide = unlessSharedRun booking "sendBookingCancelledUpdateToBAP" $ do
+sendBookingCancelledUpdateToBAP booking transporter cancellationSource cancellationFeeBase cancellationFeeTax mbRide = corporateRunOr (CorporateRun.queueRunEvent booking ((.id) <$> mbRide) "CANCELLED" Nothing (Just $ show cancellationSource)) booking "sendBookingCancelledUpdateToBAP" $ do
   mbBookingCancellationReason <- QBCR.findByBookingId booking.id
   let cancellationReasonCode = mbBookingCancellationReason >>= (.reasonCode) <&> (\(DCR.CancellationReasonCode code) -> code)
       -- base + tax kept separate by callers; total built only here for the CancellationTerm
@@ -1215,7 +1223,7 @@ sendDriverArrivalUpdateToBAP ::
   SRide.Ride ->
   Maybe UTCTime ->
   m ()
-sendDriverArrivalUpdateToBAP booking ride arrivalTime = unlessSharedRun booking "sendDriverArrivalUpdateToBAP" $ do
+sendDriverArrivalUpdateToBAP booking ride arrivalTime = corporateRunOr (CorporateRun.queueRunEvent booking (Just ride.id) "DRIVER_ARRIVED" Nothing Nothing) booking "sendDriverArrivalUpdateToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   merchant <-
     CQM.findById booking.providerId
@@ -1389,13 +1397,14 @@ sendNewMessageToBAP ::
     HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools]
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
+    Alloc.SchedulerJobFlow r
   ) =>
   DRB.Booking ->
   SRide.Ride ->
   T.Text ->
   m ()
-sendNewMessageToBAP booking ride message = unlessSharedRun booking "sendNewMessageToBAP" $ do
+sendNewMessageToBAP booking ride message = corporateRunOr (CorporateRun.queueRunMessage booking ride.id "NEW_MESSAGE" message) booking "sendNewMessageToBAP" $ do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -1494,7 +1503,8 @@ sendSafetyAlertToBAP ::
     HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
-    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig]
+    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
+    Alloc.SchedulerJobFlow r
   ) =>
   DRB.Booking ->
   SRide.Ride ->
@@ -1502,7 +1512,7 @@ sendSafetyAlertToBAP ::
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendSafetyAlertToBAP booking ride reason driver vehicle = unlessSharedRun booking "sendSafetyAlertToBAP" $ do
+sendSafetyAlertToBAP booking ride reason driver vehicle = corporateRunOr (CorporateRun.queueRunMessage booking ride.id "SAFETY_ALERT" (T.pack (show reason))) booking "sendSafetyAlertToBAP" $ do
   logDebug $ "sendSafetyAlertToBAP: reason: " <> T.pack (show reason)
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   -- Re-routes through on_support for pilot cities (everyone else keeps on_update), since ONDC v2.1.0 categorizes this event under on_support, not on_update, for pilot merchants only.

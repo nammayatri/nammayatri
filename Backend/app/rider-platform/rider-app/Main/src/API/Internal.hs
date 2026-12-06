@@ -9,6 +9,7 @@ import qualified API.Action.UI.AssetReleaseInternal as AssetReleaseInternal
 import qualified API.Action.UI.FRFSInternal as FRFSInternal
 import qualified API.Action.UI.InsuranceInternal as InsuranceInternal
 import qualified API.Action.UI.MeterRideInternal as MeterRideInternal
+import qualified API.Action.UI.RideRunInternal as RideRunInternal
 import qualified API.Action.UI.SharedCabInternal as SharedCabInternal
 import qualified API.Action.UI.ZendeskWebhook as ZendeskWebhook
 import qualified API.Internal.Auth as Auth
@@ -65,6 +66,7 @@ type API =
            :<|> FRFSInternal.API
            :<|> AssetReleaseInternal.API
            :<|> SharedCabInternal.API
+           :<|> RideRunInternal.API
            :<|> ZendeskWebhook.API
            :<|> XyneWebhook.API
            :<|> NotificationWebhook.API
@@ -100,6 +102,7 @@ handler =
     :<|> FRFSInternal.handler
     :<|> AssetReleaseInternal.handler
     :<|> SharedCabInternal.handler
+    :<|> RideRunInternal.handler
     :<|> ZendeskWebhook.handler
     :<|> XyneWebhook.handler
     :<|> NotificationWebhook.handler

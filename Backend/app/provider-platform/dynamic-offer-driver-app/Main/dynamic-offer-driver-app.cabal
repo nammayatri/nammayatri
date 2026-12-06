@@ -61,6 +61,7 @@ library
       API.Internal.Cac
       API.Internal.CallCustomerFCM
       API.Internal.CancellationDues
+      API.Internal.CorporateShuttle
       API.Internal.CustomerCancellationDues
       API.Internal.DriverCoordinates
       API.Internal.DriverInactiveFCM
@@ -91,6 +92,7 @@ library
       API.Internal.Ride
       API.Internal.RideFeedback
       API.Internal.RiderConsent
+      API.Internal.RideRun
       API.Internal.SearchTryPoolStats
       API.Internal.SendEmailOTP
       API.Internal.SendPasswordResetEmail
@@ -289,6 +291,7 @@ library
       Domain.Action.Dashboard.Management.RSFReconciliation
       Domain.Action.Dashboard.Management.ScheduledBooking
       Domain.Action.Dashboard.Management.SearchTry
+      Domain.Action.Dashboard.Management.SharedRun
       Domain.Action.Dashboard.Management.SosMedia
       Domain.Action.Dashboard.Management.SpecialZoneQueue
       Domain.Action.Dashboard.Management.TdsDistribution
@@ -345,6 +348,7 @@ library
       Domain.Action.Internal.Cac
       Domain.Action.Internal.CallCustomerFCM
       Domain.Action.Internal.CancellationDues
+      Domain.Action.Internal.CorporateShuttle
       Domain.Action.Internal.CustomerCancellationDues
       Domain.Action.Internal.DriverCoordinates
       Domain.Action.Internal.DriverInactiveFCM
@@ -370,6 +374,7 @@ library
       Domain.Action.Internal.Ride
       Domain.Action.Internal.RideFeedback
       Domain.Action.Internal.RiderConsent
+      Domain.Action.Internal.RideRun
       Domain.Action.Internal.SearchTryPoolStats
       Domain.Action.Internal.SendEmailOTP
       Domain.Action.Internal.SendPasswordResetEmail
@@ -657,6 +662,8 @@ library
       SharedLogic.Allocator.Jobs.Settlement.SAPRideRevenueDispatch
       SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion
       SharedLogic.Allocator.Jobs.Settlement.SubscriptionTotals
+      SharedLogic.Allocator.Jobs.SharedRun.CorporateRunAssigned
+      SharedLogic.Allocator.Jobs.SharedRun.CorporateRunEvent
       SharedLogic.Allocator.Jobs.SharedRun.MaterialiseSharedRuns
       SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival
       SharedLogic.Allocator.Jobs.SpecialZoneQueue.TriggerSpecialZoneNotify
@@ -878,9 +885,12 @@ library
       SharedLogic.SearchTryLocker
       SharedLogic.Settlement
       SharedLogic.SharedCab.RiderClient
+      SharedLogic.SharedRun.Assign
+      SharedLogic.SharedRun.Corporate
       SharedLogic.SharedRun.Fare
       SharedLogic.SharedRun.Knobs
       SharedLogic.SharedRun.Materialise
+      SharedLogic.SharedRun.Search
       SharedLogic.SharedRun.Session
       SharedLogic.SocialLogin
       SharedLogic.SpecialLocationUpsert
@@ -1095,6 +1105,7 @@ library
       Storage.Queries.DriverReferralExtra
       Storage.Queries.DriverSSNExtra
       Storage.Queries.DriverStatsExtra
+      Storage.Queries.DriverStopPickupCountExtra
       Storage.Queries.DriverUdyamExtra
       Storage.Queries.EntityInfoExtra
       Storage.Queries.ExophoneExtra
@@ -1354,6 +1365,7 @@ library
       API.Action.DashboardAuth.Management.RSFReconciliation
       API.Action.DashboardAuth.Management.ScheduledBooking
       API.Action.DashboardAuth.Management.SearchTry
+      API.Action.DashboardAuth.Management.SharedRun
       API.Action.DashboardAuth.Management.SosMedia
       API.Action.DashboardAuth.Management.SpecialZoneQueue
       API.Action.DashboardAuth.Management.TdsDistribution
@@ -1534,6 +1546,7 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.RSFReconciliation
       API.Types.ProviderPlatform.Management.Endpoints.ScheduledBooking
       API.Types.ProviderPlatform.Management.Endpoints.SearchTry
+      API.Types.ProviderPlatform.Management.Endpoints.SharedRun
       API.Types.ProviderPlatform.Management.Endpoints.SosMedia
       API.Types.ProviderPlatform.Management.Endpoints.SpecialZoneQueue
       API.Types.ProviderPlatform.Management.Endpoints.TdsDistribution
@@ -1567,6 +1580,7 @@ library
       API.Types.ProviderPlatform.Management.RSFReconciliation
       API.Types.ProviderPlatform.Management.ScheduledBooking
       API.Types.ProviderPlatform.Management.SearchTry
+      API.Types.ProviderPlatform.Management.SharedRun
       API.Types.ProviderPlatform.Management.SosMedia
       API.Types.ProviderPlatform.Management.SpecialZoneQueue
       API.Types.ProviderPlatform.Management.TdsDistribution
@@ -1700,6 +1714,7 @@ library
       Domain.Types.DriverRidePayoutBankAccount
       Domain.Types.DriverSSN
       Domain.Types.DriverStats
+      Domain.Types.DriverStopPickupCount
       Domain.Types.DriverUdyam
       Domain.Types.EmailDelivery
       Domain.Types.EntityInfo
@@ -1916,6 +1931,7 @@ library
       Storage.Beam.DriverRidePayoutBankAccount
       Storage.Beam.DriverSSN
       Storage.Beam.DriverStats
+      Storage.Beam.DriverStopPickupCount
       Storage.Beam.DriverUdyam
       Storage.Beam.EmailDelivery
       Storage.Beam.EntityInfo
@@ -2138,6 +2154,7 @@ library
       Storage.Queries.DriverRidePayoutBankAccount
       Storage.Queries.DriverSSN
       Storage.Queries.DriverStats
+      Storage.Queries.DriverStopPickupCount
       Storage.Queries.DriverUdyam
       Storage.Queries.EmailDelivery
       Storage.Queries.EntityInfo
@@ -2247,6 +2264,7 @@ library
       Storage.Queries.OrphanInstances.DriverReferral
       Storage.Queries.OrphanInstances.DriverSSN
       Storage.Queries.OrphanInstances.DriverStats
+      Storage.Queries.OrphanInstances.DriverStopPickupCount
       Storage.Queries.OrphanInstances.Exophone
       Storage.Queries.OrphanInstances.FareProduct
       Storage.Queries.OrphanInstances.Feedback

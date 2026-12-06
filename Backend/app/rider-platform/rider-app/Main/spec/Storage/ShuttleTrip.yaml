@@ -1,0 +1,84 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  UTCTime: Data.Time
+  Day: Data.Time
+
+# Corporate shuttle: one employee's trip on one service date and session (morning to the office, evening home); one row per
+# employee, date and session.
+#   SCHEDULED  made ahead for everyone subscribed and riding that session, with their base route, trip and stop
+#   CANCELLED  they cancelled before the window closed: no route, trip or stop
+#   CONFIRMED  the window closed: their final route, trip and times on the session's plan (FR or DR). Final: the driver
+#              platform's run of that trip carries the trip's CONFIRMED employees
+# The session's routes are not loaded into GIMS (only the base is): they are these rows. A trip's riders are the rows with its
+# trip_id and service_date, and its stops are theirs in stop_time order with the office (every stop has a rider).
+ShuttleTrip:
+  tableName: shuttle_trip
+
+  fields:
+    id: Id ShuttleTrip
+    personId: Id Person
+    serviceDate: Day
+    session: ShuttleSession
+    status: ShuttleTripStatus
+    stopCode: Maybe Text # the employee's pickup (morning) or drop (evening) stop
+    stopName: Maybe Text
+    stopLat: Maybe Double
+    stopLon: Maybe Double
+    stopTime: Maybe Text # HH:MM the shuttle is at their stop: pickup (morning) or drop (evening)
+    officeStopCode: Maybe Text
+    officeName: Maybe Text
+    officeLat: Maybe Double
+    officeLon: Maybe Double
+    officeTime: Maybe Text # HH:MM the shuttle reaches the office (morning) or leaves it (evening)
+    timeSlot: Maybe Text # HH:MM slot they ride, at the office
+    routeId: Maybe Text # e.g. CORP-NY-1
+    tripId: Maybe Text # e.g. CORP-NY-1-0830 (base), CORP-NY-1-0835-D20261204-DR (that date's DR)
+    chosenPlan: Maybe Text # FR or DR: the plan the session was confirmed on (the session's history, per rider)
+    bppRideId: Maybe Text # the driver platform's ride of the run carrying them, once a driver took it (its driver and vehicle)
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  types:
+    ShuttleSession:
+      enum: "MORNING, EVENING"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+    ShuttleTripStatus:
+      enum: "SCHEDULED, CANCELLED, CONFIRMED"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleSession>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <ShuttleTripStatus>
+    - Custom Kernel.Utils.TH.mkHttpInstancesForEnum <ShuttleSession>
+
+  constraints:
+    id: PrimaryKey
+    personId: SecondaryKey
+    tripId: SecondaryKey # findAllByTripIdAndServiceDate: a run's riders, read through KV (a row just confirmed may not be in Postgres yet)
+
+  queries:
+    findAllByMerchantOperatingCityIdAndServiceDateAndSession:
+      kvFunction: findAllWithKV
+      where:
+        and: [merchantOperatingCityId, serviceDate, session]
+
+    findByPersonIdAndServiceDateAndSession:
+      kvFunction: findOneWithKV
+      where:
+        and: [personId, serviceDate, session]
+
+    # a trip's riders on one date: the employees a run of that trip carries
+    findAllByTripIdAndServiceDate:
+      kvFunction: findAllWithKV
+      where:
+        and: [tripId, serviceDate]
+
+    deleteById:
+      kvFunction: deleteWithKV
+      where: id
+
+  excludedFields: [merchantOperatingCityId, merchantId, createdAt, updatedAt]

@@ -133,6 +133,8 @@ data AllocatorJobType
   | WalletIntegrityCheck
   | ChargeWalletPenalty
   | MaterialiseSharedRuns
+  | CorporateRunEvent
+  | CorporateRunAssigned
   | JudgeBehaviour
   | CancelUnassignedScheduledBooking
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
@@ -226,6 +228,8 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
   restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
+  restoreAnyJobInfo SCorporateRunEvent jobData = AnyJobInfo <$> restoreJobInfo SCorporateRunEvent jobData
+  restoreAnyJobInfo SCorporateRunAssigned jobData = AnyJobInfo <$> restoreJobInfo SCorporateRunAssigned jobData
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
 
@@ -1088,6 +1092,35 @@ data MaterialiseSharedRunsJobData = MaterialiseSharedRunsJobData
 instance JobInfoProcessor 'MaterialiseSharedRuns
 
 type instance JobContent 'MaterialiseSharedRuns = MaterialiseSharedRunsJobData
+
+-- | One event of a corporate-shuttle run for the rider app (SharedLogic.SharedRun.Corporate): queued where it happens,
+-- delivered by the allocator, which holds the rider app's internal API.
+data CorporateRunEventJobData = CorporateRunEventJobData
+  { bookingId :: Id DB.Booking,
+    rideId :: Maybe (Id DRide.Ride), -- absent only for CANCELLED of a run with no driver at the time
+    event :: Text,
+    stopLat :: Maybe Double,
+    stopLon :: Maybe Double,
+    cancelledBy :: Maybe Text,
+    message :: Maybe Text -- NEW_MESSAGE: the driver's message; SAFETY_ALERT: the reason code
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CorporateRunEvent
+
+type instance JobContent 'CorporateRunEvent = CorporateRunEventJobData
+
+-- | A driver took a corporate-shuttle run: the rider app is told, so it puts the trip's employees on the ride
+-- (SharedLogic.SharedRun.Corporate). Retried until the rider app has linked the run.
+data CorporateRunAssignedJobData = CorporateRunAssignedJobData
+  { bookingId :: Id DB.Booking,
+    rideId :: Id DRide.Ride
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CorporateRunAssigned
+
+type instance JobContent 'CorporateRunAssigned = CorporateRunAssignedJobData
 
 -- | One judge run for a driver (SharedLogic.BehaviourManagement.Judge): runs the rulebook of every
 -- behaviour with an offence pending, never while the driver is on a ride.

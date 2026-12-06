@@ -12,35 +12,53 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | The shared-run materialiser: turns a city's GTFS timetables into scheduled runs (R1) and hands each new run to the
--- vehicle bound to its route (R2).
+-- | The shared-run materialiser: turns the corporate shuttle's confirmed trips into scheduled runs and starts each new
+-- run's driver search (SharedLogic.SharedRun.Search).
 --
--- A run is a Booking with trip category SharedRoute, built the way a Beckn init would build one but from a GTFS trip:
+-- A session's trips are not in GIMS: once its cancellation window closes the rider platform plans it (FR or DR, from the
+-- GIMS base) and, when the plan is confirmed, sends each trip with its stops and times (shuttle_trip: the riders' stops in
+-- stop_time order and the office at office_time) here ('materialisePlannedRuns'). The daily MaterialiseSharedRuns pass
+-- creates nothing: it looks after the day's runs ('materialiseRuns').
+--
+-- A run is a Booking with trip category SharedRoute, built the way a Beckn init would build one but from a trip:
 -- the trip's stops are its pickup, stops and drop, its first departure is the start time, the city's SharedRoute
 -- fare_product prices it (the run's real fare is the sum of its tickets at run end). One SearchRequest and one Quote
--- stand behind it, because the scheduled-ride accept path reads the quote. The booking goes on the scheduled board;
--- when vehicle_route_mapping binds a vehicle to the route, that vehicle's driver is assigned straight away, as a fleet
--- owner would from the dashboard.
+-- stand behind it, because the scheduled-ride accept path reads the quote. The booking goes on the scheduled board and
+-- its scheduled search is queued once: the allocator's batches hand it silently to an NYOwned-tagged driver when one
+-- is in the pool (best stop score first), offer it to the other drivers as a popup, and cancel it when no try time
+-- is left.
 --
 -- Idempotent: a run is keyed by feed, trip and service day in its transaction id, and a day that already has the run
--- (whatever its status) is left alone. Polymorphic in its monad so the allocator's MaterialiseSharedRuns job runs it
--- in-process once a day per city; the assignment is the scheduled accept's own steps (SharedLogic.Ride.initializeRide).
+-- is left alone, except a still-NEW future run with no live search, whose search is queued again (a safety net for a
+-- search that failed to start). Polymorphic in its monad so the allocator's MaterialiseSharedRuns job runs it
+-- in-process once a day per city.
 module SharedLogic.SharedRun.Materialise
   ( MaterialiseFlow,
     MaterialiseReq (..),
     MaterialiseResp (..),
     DayResult (..),
+    MaterialiseRunLog (..),
     materialiseRuns,
+    PlannedStop (..),
+    PlannedTrip (..),
+    PlannedRunsReq (..),
+    PlannedRunsRes (..),
+    materialisePlannedRuns,
+    recordMaterialiseRun,
+    readMaterialiseRunLog,
     runTransactionId,
     sharedRunBapId,
   )
 where
 
-import qualified Data.HashMap.Strict as HM
+import qualified Data.ByteString as BS
 import Data.List (sortOn)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Data.Time (Day, UTCTime (..), addDays)
+import qualified Data.UUID as UUID
+import qualified Data.UUID.V5 as UUIDV5
 import qualified Domain.Action.Beckn.Init as DInit
 import qualified Domain.Types as DTrip
 import qualified Domain.Types.Booking as DRB
@@ -51,62 +69,44 @@ import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
-import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as DQuote
-import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.SearchRequest as DSR
+import qualified Domain.Types.SearchTry as DST
 import Domain.Types.SharedRoute (ScheduleMode (..), SharedSupplyKnobs (..))
 import qualified Domain.Types.TransporterConfig as DTC
-import qualified Domain.Types.Vehicle as Fields
-import qualified Domain.Types.VehicleRouteMapping as Fields
 import qualified Domain.Types.VehicleServiceTier as Fields
-import Kernel.External.Encryption (decrypt)
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
-import qualified Kernel.Storage.ClickhouseV2 as CH
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import qualified Lib.GtfsDataServer.Flow as Gtfs
-import Lib.GtfsDataServer.Types (GtfsTimetablePattern (..), GtfsTimetableRoute (..), GtfsTimetableStop (..), GtfsTimetableStopTime (..), GtfsTimetableTrip (..), gtfsLocalId)
-import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
+import Lib.GtfsDataServer.Types (GtfsTimetableRoute (..), GtfsTimetableStop (..), GtfsTimetableStopTime (..), GtfsTimetableTrip (..), gtfsLocalId)
 import qualified Lib.Types.SpecialLocation as SL
-import SharedLogic.Allocator (AllocatorJobType (..), ScheduledRideAssignedOnUpdateJobData (..))
+import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (SendSearchRequestJobFlow)
 import qualified SharedLogic.Booking as SBooking
 import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.FarePolicy as SFP
-import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.Ride as SRide
-import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
-import qualified SharedLogic.SearchTryLocker as CS
+import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import qualified SharedLogic.SharedRun.Knobs as Knobs
+import qualified SharedLogic.SharedRun.Search as Search
 import qualified SharedLogic.Type as SLT
-import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.FareProduct as QFareProduct
 import qualified Storage.Queries.IntegratedBPPConfig as QIBC
-import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.SearchRequest as QSR
-import qualified Storage.Queries.Vehicle as QVehicle
-import qualified Storage.Queries.VehicleRouteMapping as QVRM
-import Tools.Error
+import qualified Storage.Queries.SearchTry as QST
 
--- | What the materialiser asks of its environment: what creating a ride asks (the assignment), plus the fare policy's
--- ClickHouse read and the timetable's and own-address lookups. The driver app's Flow and the allocator's both have it.
-type MaterialiseFlow m r c =
-  ( SRide.InitializeRideFlow m r c,
-    CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasFlowEnv m r '["nwAddress" ::: BaseUrl]
-  )
+-- | What the materialiser asks of its environment: what queueing a driver search asks. The allocator has it.
+type MaterialiseFlow m r c = SendSearchRequestJobFlow m r c
 
 data MaterialiseReq = MaterialiseReq
   { merchantId :: Id DM.Merchant,
@@ -126,20 +126,55 @@ data DayResult = DayResult
     trips :: Int,
     created :: Int,
     existing :: Int,
-    assigned :: Int,
-    unassigned :: Int,
+    -- | new runs whose driver search was queued
+    searching :: Int,
+    -- | existing NEW runs with no live search, queued again
+    redispatched :: Int,
     -- | one line per feed or trip that could not be materialised; the others went through
     failures :: [Text]
   }
-  deriving (Generic, Show)
+  deriving (Generic, Show, ToJSON, FromJSON)
+
+-- | One pass of a city's MaterialiseSharedRuns job, kept in Redis (newest first, the last 'runLogSize') for the
+-- control centre's jobs view.
+data MaterialiseRunLog = MaterialiseRunLog
+  { ranAt :: UTCTime,
+    nextRunAt :: UTCTime,
+    -- | the pass failed as a whole (the city's config, say); the days' own failures are in 'days'
+    passError :: Maybe Text,
+    days :: [DayResult]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON)
+
+runLogSize :: Integer
+runLogSize = 30
+
+runLogKey :: Id DMOC.MerchantOperatingCity -> Text
+runLogKey cityId = "sharedRun:materialiseLog:" <> cityId.getId
+
+recordMaterialiseRun :: (Redis.HedisFlow m r, MonadFlow m) => Id DMOC.MerchantOperatingCity -> MaterialiseRunLog -> m ()
+recordMaterialiseRun cityId entry = do
+  Redis.lPush (runLogKey cityId) (entry NE.:| [])
+  Redis.lTrim (runLogKey cityId) 0 (runLogSize - 1)
+  Redis.expire (runLogKey cityId) (60 * 86400)
+
+readMaterialiseRunLog :: (Redis.HedisFlow m r, MonadFlow m) => Id DMOC.MerchantOperatingCity -> m [MaterialiseRunLog]
+readMaterialiseRunLog cityId = Redis.lRange (runLogKey cityId) 0 (runLogSize - 1)
 
 -- | The run's own "BAP": there is none, so the id says so wherever a booking's BAP is read.
 sharedRunBapId :: Text
-sharedRunBapId = "shared-run"
+sharedRunBapId = CorporateRun.corporateRunBapId
 
 -- | The idempotency key of one run: the feed's config, the GTFS trip and the service day.
+-- Hashed into a name-based UUID (v5): the same three always give the same id, and it fits the 36-character
+-- transaction_id of booking (character(36)) and search_request (character varying(36)). The readable key
+-- "sharedRun:<config>:<trip>:<day>" is 58+ characters and Postgres rejects it (SQLSTATE 22001). Nothing parses
+-- the id: callers rebuild it from the same inputs to look a run up, and the trip, route and start time are
+-- stored in their own booking columns.
 runTransactionId :: Id DIBC.IntegratedBPPConfig -> Text -> Day -> Text
-runTransactionId integratedBppConfigId tripId day = "sharedRun:" <> integratedBppConfigId.getId <> ":" <> tripId <> ":" <> show day
+runTransactionId integratedBppConfigId tripId day =
+  UUID.toText . UUIDV5.generateNamed UUID.nil . BS.unpack . TE.encodeUtf8 $
+    "sharedRun:" <> integratedBppConfigId.getId <> ":" <> tripId <> ":" <> show day
 
 materialiseRuns :: MaterialiseFlow m r c => DM.Merchant -> MaterialiseReq -> m MaterialiseResp
 materialiseRuns merchant req = do
@@ -153,8 +188,7 @@ materialiseRuns merchant req = do
       days = case req.serviceDate of
         Just day -> [day]
         Nothing -> [addDays (toInteger d) today | d <- [0 .. max 0 (fromMaybe 1 req.lookaheadDays)]]
-  fareProduct <- runFareProduct moc.id
-  MaterialiseResp <$> forM days (materialiseDay merchant moc transporterConfig knobs fareProduct)
+  MaterialiseResp <$> forM days (materialiseDay merchant moc transporterConfig knobs)
 
 -- | The city's run fare product: the one enabled SharedRoute row, which names the service tier of a run and the fare
 -- policy whose commission config PER_TICKET applies at run end.
@@ -164,39 +198,109 @@ runFareProduct cityId = do
   find (DTrip.isSharedRouteTrip . (.tripCategory)) products
     & fromMaybeM (InvalidRequest $ "No enabled SharedRoute fare_product in city " <> cityId.getId <> "; it names the service tier and fare policy of a run")
 
-data Outcome = Existing | Created Assignment
+-- | One stop of a confirmed trip, in the trip's order: a rider's stop, or the office. @time@ is the local HH:MM the shuttle
+-- is there (shuttle_trip's stop_time or office_time).
+data PlannedStop = PlannedStop
+  { code :: Text,
+    name :: Maybe Text,
+    lat :: Double,
+    lon :: Double,
+    time :: Text
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
-data Assignment = Assigned Text | Unassigned Text
+-- | One confirmed trip of a session: its plan's trip id (e.g. CORP-NY-1-0830-D20261204-DR), the base route code whose
+-- vehicle drives it, the riders' office slot, and its stops in order.
+data PlannedTrip = PlannedTrip
+  { tripId :: Text,
+    routeCode :: Text,
+    session :: Text,
+    timeSlot :: Maybe Text,
+    stops :: [PlannedStop]
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
-materialiseDay :: MaterialiseFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DTC.TransporterConfig -> SharedSupplyKnobs -> DFareProduct.FareProduct -> Day -> m DayResult
-materialiseDay merchant moc transporterConfig knobs fareProduct day = do
-  perFeed <- forM knobs.feeds $ \feedKey -> do
-    configs <- QIBC.findAllByFeedKeyAndCity feedKey moc.id
-    case listToMaybe configs of
-      Nothing -> pure (Left ("feed " <> feedKey <> " has no integrated bpp config in city " <> moc.id.getId), [])
-      Just integratedBppConfig -> do
-        timetable <- withTryCatch "sharedRun:timetable" $ do
-          baseUrl <- SIBC.getGimsBaseUrl integratedBppConfig
-          Gtfs.getFeedTimetableForDate baseUrl integratedBppConfig.feedKey day
-        case timetable of
-          Left err -> pure (Left ("feed " <> feedKey <> ": timetable for " <> show day <> " could not be read: " <> show err), [])
-          Right routes -> do
-            outcomes <- forM [(route, trip) | route <- routes, pat <- route.patterns, trip <- pat.tripsForDate] $ \(route, trip) -> do
-              res <- withTryCatch "sharedRun:materialiseTrip" $ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig day route trip
-              pure $ either (\err -> Left ("trip " <> gtfsLocalId trip.gtfsId <> " of " <> gtfsLocalId route.gtfsId <> ": " <> show err)) Right res
-            pure (Right (), outcomes)
-  let feedFailures = [msg | (Left msg, _) <- perFeed]
-      outcomes = concatMap snd perFeed
-      result =
+data PlannedRunsReq = PlannedRunsReq
+  { serviceDate :: Day,
+    trips :: [PlannedTrip]
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+data PlannedRunsRes = PlannedRunsRes
+  { created :: Int,
+    existing :: Int,
+    failures :: [Text]
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | A confirmed session's trips become runs. Idempotent (a run is keyed by its trip and day): sending a session again
+-- creates only what is missing and looks after the rest as the daily pass does.
+materialisePlannedRuns :: MaterialiseFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> PlannedRunsReq -> m PlannedRunsRes
+materialisePlannedRuns merchant moc req = do
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = moc.id.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound moc.id.getId)
+  knobs <- Knobs.requireSupplyKnobs transporterConfig
+  fareProduct <- runFareProduct moc.id
+  -- the run names the city's corporate feed (its base is in GIMS); its trip id is the plan's
+  feedKey <- listToMaybe knobs.feeds & fromMaybeM (InvalidRequest $ "sharedRunConfig.feeds is empty in city " <> moc.id.getId)
+  integratedBppConfig <- QIBC.findAllByFeedKeyAndCity feedKey moc.id >>= fromMaybeM (InvalidRequest $ "feed " <> feedKey <> " has no integrated bpp config in city " <> moc.id.getId) . listToMaybe
+  outcomes <- forM req.trips $ \planned -> do
+    res <- withTryCatch "sharedRun:plannedTrip" $ do
+      clocks <- forM planned.stops $ \st -> clockSeconds st.time & fromMaybeM (InvalidRequest $ "stop " <> st.code <> " of trip " <> planned.tripId <> ": time " <> st.time <> " is not HH:MM")
+      -- the stops come in the order the shuttle reaches them, on HH:MM clocks: one earlier than the stop before is
+      -- after midnight, so on the next day (GTFS-style seconds past 86400 from the service day's midnight)
+      let onDay = drop 1 $ scanl (\prev c -> until (>= prev) (+ 86400) c) 0 clocks
+      stoptimes <- forM (zip3 [0 ..] planned.stops onDay) $ \(position, st, secs) -> do
+        pure
+          GtfsTimetableStopTime
+            { scheduledArrival = secs,
+              scheduledDeparture = secs,
+              stopPosition = position,
+              stop = GtfsTimetableStop {gtfsId = st.code, code = Just st.code, name = st.name, lat = st.lat, lon = st.lon}
+            }
+      let route = GtfsTimetableRoute {gtfsId = planned.routeCode, shortName = Just planned.routeCode, longName = Nothing, patterns = []}
+          trip = GtfsTimetableTrip {gtfsId = planned.tripId, tripHeadsign = planned.timeSlot, stoptimes}
+      materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig req.serviceDate route trip
+    pure $ either (\err -> Left ("trip " <> planned.tripId <> ": " <> show err)) Right res
+  let result =
+        PlannedRunsRes
+          { created = length [() | Right (Created _) <- outcomes],
+            existing = length [() | Right (Existing _) <- outcomes],
+            failures = [msg | Left msg <- outcomes] <> ["search not queued: " <> why | Right (Created (Just why)) <- outcomes]
+          }
+  logInfo $ "corporate runs for " <> show req.serviceDate <> " in city " <> moc.id.getId <> ": " <> show (length req.trips) <> " confirmed trips, " <> show result
+  pure result
+  where
+    clockSeconds t = case T.splitOn ":" t of
+      [h, m] -> do
+        hours <- readMaybe (T.unpack h)
+        minutes <- readMaybe (T.unpack m)
+        guard (hours >= 0 && minutes >= 0 && minutes < 60)
+        pure (hours * 3600 + minutes * 60)
+      _ -> Nothing
+
+-- | A run of the day: already there (and whether its search was queued again), or created (and whether its search
+-- was queued, or why not).
+data Outcome = Existing Bool | Created (Maybe Text)
+
+materialiseDay :: MaterialiseFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DTC.TransporterConfig -> SharedSupplyKnobs -> Day -> m DayResult
+materialiseDay merchant moc transporterConfig knobs day = do
+  -- runs are created from confirmed trips (materialisePlannedRuns); the day's pass keeps each one's search alive and
+  -- cancels the ones still unassigned at their departure
+  let dayStart = addUTCTime (negate (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc)) (UTCTime day 0)
+  runs <- QRB.findAllByBapIdAndStartTimeWindow moc.id sharedRunBapId dayStart (addUTCTime 86399 dayStart)
+  outcomes <- forM runs $ \booking -> do
+    res <- withTryCatch "sharedRun:lookAfterRun" $ redispatchIfSearchLost merchant booking
+    pure $ either (\err -> Left ("run " <> booking.id.getId <> " (trip " <> fromMaybe "-" booking.tripId <> "): " <> show err)) Right res
+  let result =
         DayResult
           { serviceDate = day,
             feeds = length knobs.feeds,
             trips = length outcomes,
-            created = length [() | Right (Created _) <- outcomes],
-            existing = length [() | Right Existing <- outcomes],
-            assigned = length [() | Right (Created (Assigned _)) <- outcomes],
-            unassigned = length [() | Right (Created (Unassigned _)) <- outcomes],
-            failures = feedFailures <> [msg | Left msg <- outcomes] <> ["unassigned: " <> why | Right (Created (Unassigned why)) <- outcomes]
+            created = 0,
+            existing = length [() | Right _ <- outcomes],
+            searching = 0,
+            redispatched = length [() | Right True <- outcomes],
+            failures = [msg | Left msg <- outcomes]
           }
   logInfo $ "shared runs for " <> show day <> " in city " <> moc.id.getId <> ": " <> show result
   pure result
@@ -208,7 +312,7 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
       transactionId = runTransactionId integratedBppConfig.id tripId day
   stopTimes <- NE.nonEmpty (sortOn (.stopPosition) trip.stoptimes) & fromMaybeM (InternalError $ "trip " <> tripId <> " has no stop times")
   QRB.findByTransactionId transactionId >>= \case
-    Just _ -> pure Existing
+    Just booking -> Existing <$> redispatchIfSearchLost merchant booking
     Nothing -> do
       now <- getCurrentTime
       -- GTFS times count from the service day's local midnight
@@ -468,7 +572,34 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
       QRB.createBooking booking
       SBooking.addScheduledBookingInRedis booking
       logInfo $ "shared run created: booking " <> bookingId.getId <> " for trip " <> tripId <> " of " <> routeCode <> " at " <> show startTime
-      Created <$> assignBoundVehicle merchant transporterConfig booking routeCode
+      searchRes <- withTryCatch "sharedRun:startRunSearch" $ Search.startRunSearch merchant searchRequest quote booking False
+      pure . Created $ either (\err -> Just ("run " <> bookingId.getId <> ": " <> show err)) (const Nothing) searchRes
+
+-- | The safety net: a future run still NEW whose last search try is not ACTIVE (or that has none) has no search
+-- that could assign it, so its search is queued again. A run whose search ran out of try times is CANCELLED, not NEW.
+-- A run still NEW after its departure is cancelled here, so one whose search was lost never stays NEW.
+redispatchIfSearchLost :: MaterialiseFlow m r c => DM.Merchant -> DRB.Booking -> m Bool
+redispatchIfSearchLost merchant booking = do
+  now <- getCurrentTime
+  if booking.status /= DRB.NEW
+    then pure False
+    else do
+      quote <- QQuote.findById (Id booking.quoteId) >>= fromMaybeM (QuoteNotFound booking.quoteId)
+      mbLastTry <- QST.findLastByRequestId quote.searchRequestId
+      if booking.startTime <= now
+        then do
+          logError $ "UNASSIGNED_SHUTTLE_RUN: shared run " <> booking.id.getId <> " (route " <> fromMaybe "-" booking.routeCode <> ", starts " <> show booking.startTime <> ") is still NEW after its departure; cancelling"
+          whenJust (mfilter ((== DST.ACTIVE) . (.status)) mbLastTry) $ \lastTry -> QST.updateStatus DST.CANCELLED lastTry.id
+          SBooking.cancelBooking booking Nothing merchant
+          pure False
+        else
+          if maybe False ((== DST.ACTIVE) . (.status)) mbLastTry
+            then pure False
+            else do
+              searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+              logError $ "shared run " <> booking.id.getId <> " is NEW with no live search (last try: " <> show ((.status) <$> mbLastTry) <> "); queueing it again"
+              void $ Search.startRunSearch merchant searchReq quote booking False
+              pure True
 
 -- | A GTFS stop as a Location row of the run. The address carries the stop's name and, in @extras@, its code.
 stopLocation :: MonadFlow m => DM.Merchant -> DMOC.MerchantOperatingCity -> UTCTime -> GtfsTimetableStopTime -> m DLoc.Location
@@ -500,57 +631,3 @@ stopLocation merchant moc now stopTime = do
         createdAt = now,
         updatedAt = now
       }
-
--- | The run goes to the driver of the first vehicle bound to the route, through the scheduled accept's own steps
--- ('assignRun'). A failed assignment leaves the run on the scheduled board for the next driver or the fallback job,
--- and says why.
-assignBoundVehicle :: MaterialiseFlow m r c => DM.Merchant -> DTC.TransporterConfig -> DRB.Booking -> Text -> m Assignment
-assignBoundVehicle merchant transporterConfig booking routeCode = do
-  mappings <- filter ((== booking.merchantOperatingCityId) . (.merchantOperatingCityId)) <$> QVRM.findAllByRouteCode routeCode
-  if null mappings
-    then pure (Unassigned $ "no vehicle is bound to route " <> routeCode <> "; the run is on the scheduled board")
-    else tryEach mappings []
-  where
-    tryEach [] errors = pure (Unassigned (T.intercalate "; " (reverse errors)))
-    tryEach (mapping : rest) errors = do
-      res <- withTryCatch "sharedRun:assignBoundVehicle" $ do
-        plate <- decrypt mapping.vehicleNumber
-        vehicle <- QVehicle.findByRegistrationNo plate >>= fromMaybeM (InvalidRequest $ "vehicle " <> plate <> " bound to route " <> routeCode <> " is not registered")
-        driver <- QPerson.findById vehicle.driverId >>= fromMaybeM (PersonNotFound vehicle.driverId.getId)
-        assignRun merchant transporterConfig booking driver mapping.fleetOwnerId
-        pure plate
-      case res of
-        Right plate -> do
-          logInfo $ "shared run " <> booking.id.getId <> " handed to the driver of " <> plate
-          pure (Assigned plate)
-        Left err -> tryEach rest (show err : errors)
-
--- | The scheduled accept as a fleet owner's dashboard assignment runs it, step for step with the scheduled branch of
--- Domain.Action.UI.Driver.acceptStaticOfferDriverRequest (the two must move together): the overlap guard, off the
--- scheduled board, the assignment claim, ride creation and the driver's gate under the driver's hold lock, then the
--- pre-ride job. The checks on a driver choosing a ride for themselves (wallet floor, reachability, prepaid credits) do
--- not apply: the vehicle is bound to the route.
-assignRun :: MaterialiseFlow m r c => DM.Merchant -> DTC.TransporterConfig -> DRB.Booking -> DP.Person -> Id DP.Person -> m ()
-assignRun merchant transporterConfig booking driver fleetOwnerId = do
-  SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
-  SBooking.removeBookingFromRedis booking
-  claimed <- CS.tryMarkBookingAssignmentInprogress booking.id
-  unless claimed $ throwError RideRequestAlreadyAccepted
-  (ride, _, _) <-
-    CS.withDriverScheduledHoldLock driver.id $ do
-      -- authoritative re-check under the lock; on a lost race, put the run back on the board before rejecting
-      recheck <- withTryCatch "sharedRun:assignOverlapLocked" $ SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
-      case recheck of
-        Right _ -> pure ()
-        Left exc -> do
-          CS.markBookingAssignmentCompleted booking.id
-          SBooking.addScheduledBookingInRedis booking
-          throwM exc
-      res <- SRide.initializeRide merchant driver booking Nothing Nothing Nothing Nothing (Just fleetOwnerId) False False (Just DRide.AssignedByFleetOwner)
-      SBOC.updateLatestScheduledAsMin driver.id booking
-      pure res
-  now <- getCurrentTime
-  let jobScheduledTime = max 2 (diffUTCTime booking.startTime now - transporterConfig.scheduleRideBufferTime)
-  createJobIn @_ @'ScheduledRideAssignedOnUpdate (Just merchant.id) (Just booking.merchantOperatingCityId) jobScheduledTime $
-    ScheduledRideAssignedOnUpdateJobData {driverId = driver.id, bookingId = booking.id, rideId = ride.id}
-  CS.markBookingAssignmentCompleted booking.id

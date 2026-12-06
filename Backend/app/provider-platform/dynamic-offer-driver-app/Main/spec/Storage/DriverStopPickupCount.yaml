@@ -1,0 +1,34 @@
+imports:
+  Person: Domain.Types.Person
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+
+# How many riders a driver has picked up at a corporate-shuttle stop, over all their runs. The allocator's silent
+# assign of a shuttle run ranks NYOwned-tagged drivers by the sum of these counts over the run's stops (nearest
+# first on a tie). Written by the run's pickup confirmation (confirmRideRunPickup).
+DriverStopPickupCount:
+  tableName: driver_stop_pickup_count
+
+  fields:
+    driverId: Id Person
+    stopCode: Text
+    pickupCount: Int
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    driverId: PrimaryKey
+    stopCode: PrimaryKey
+
+  default:
+    pickupCount: '0'
+    createdAt: 'CURRENT_TIMESTAMP'
+    updatedAt: 'CURRENT_TIMESTAMP'
+
+  excludedDefaultQueries:
+    - findByPrimaryKey
+    - updateByPrimaryKey
+
+  extraOperations:
+    - EXTRA_QUERY_FILE

@@ -2653,6 +2653,36 @@ sendWhatsAppTemplateIfOptedIn person messageKey variables = do
 -- Returns True when it handled a shuttle booking, so the caller SUPPRESSES the generic
 -- FULFILLMENT_SUCCESS push; returns False for non-shuttle bookings (caller sends the generic push).
 -- Best-effort; never throws.
+-- | Shuttle subscription: the rider's boarding OTP, an hour before departure, with the driver and vehicle when
+-- they are assigned. Template key SHARED_CAB_BOARDING_OTP (merchant_push_notification), vars: otp, vehicleNumber,
+-- driverName, driverPhone, pickupTime, source, destination.
+notifySharedCabBoardingOtp ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Seconds ->
+  UTCTime ->
+  Text ->
+  DFRFSTicketBooking.FRFSTicketBooking ->
+  m ()
+notifySharedCabBoardingOtp timeDiffFromUtc departure otp booking = do
+  person <- Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+  let entity = Notification.Entity Notification.Product person.id.getId ()
+  dynamicNotifyPerson
+    person
+    (createNotificationReq "SHARED_CAB_BOARDING_OTP" identity)
+    EmptyDynamicParam
+    entity
+    Nothing
+    [ ("otp", otp),
+      ("vehicleNumber", fromMaybe "" booking.vehicleNumber),
+      ("driverName", fromMaybe "" booking.driverName),
+      ("driverPhone", fromMaybe "" booking.driverMobileNumber),
+      ("pickupTime", showLocalTime timeDiffFromUtc departure),
+      ("source", fromMaybe "" booking.fromStationName),
+      ("destination", fromMaybe "" booking.toStationName)
+    ]
+    Nothing
+    Nothing
+
 notifyShuttleBookingConfirmed ::
   (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
   Id Person ->
@@ -2701,3 +2731,98 @@ notifyShuttleBookingConfirmed personId bookingId = do
           let riderName = fromMaybe "Rider" person.firstName
           sendWhatsAppTemplateIfOptedIn person DMM.WHATSAPP_SHUTTLE_BOOKING_CONFIRMED [Just riderName, Just origin, Just destination, Just departure]
           pure True
+
+-- | What the app gets with the corporate shuttle's trip-planned push: it tells this push apart by notificationKey and
+-- opens the ride card for the date and session.
+data ShuttleTripPlannedData = ShuttleTripPlannedData
+  { notificationKey :: Text,
+    serviceDate :: Day,
+    session :: Text,
+    tripId :: Text,
+    stopName :: Text,
+    boardingTime :: UTCTime
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | The corporate shuttle's daily trip details: sent to each rider once their session's plan is fixed
+-- (showRideBeforeSec before its first departure), with the stop they board at and when.
+notifyShuttleTripPlanned ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  Day ->
+  Text ->
+  Text ->
+  Text ->
+  UTCTime ->
+  m ()
+notifyShuttleTripPlanned person serviceDate session tripId stopName boardingAt = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist merchantOperatingCityId.getId)
+  let boardingTime = showLocalTime riderConfig.timeDiffFromUtc boardingAt
+      payload = ShuttleTripPlannedData {notificationKey = "SHUTTLE_TRIP_PLANNED", serviceDate, session, tripId, stopName, boardingTime = boardingAt}
+  (title, body) <-
+    buildMerchantPNContentWithFallback
+      merchantOperatingCityId
+      person.language
+      RiderPush_Shuttle_TripPlanned
+      [("stopName", stopName), ("boardingTime", boardingTime)]
+      ("Your shuttle is planned", unwords ["Board at", stopName, "on", boardingTime <> "."])
+  let notificationData =
+        Notification.NotificationReq
+          { category = Notification.PASS_RELATED,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product person.id.getId payload,
+            body = body,
+            title = title,
+            dynamicParams = payload,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = Nothing,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing
+
+-- | What the app gets with the corporate shuttle's stop-approved push: it tells this push apart by notificationKey and
+-- opens the shuttle preference page.
+data ShuttleStopApprovedData = ShuttleStopApprovedData
+  { notificationKey :: Text,
+    stopCode :: Text,
+    stopName :: Text
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | The corporate shuttle: the stop planned for the rider's own location now runs (GIMS serves it), so it is approved.
+notifyShuttleStopApproved ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  Person ->
+  Text ->
+  Text ->
+  m ()
+notifyShuttleStopApproved person stopCode stopName = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+      payload = ShuttleStopApprovedData {notificationKey = "SHUTTLE_STOP_APPROVED", stopCode, stopName}
+  (title, body) <-
+    buildMerchantPNContentWithFallback
+      merchantOperatingCityId
+      person.language
+      RiderPush_Shuttle_StopApproved
+      [("stopName", stopName)]
+      ("Your shuttle stop is approved", unwords ["Your stop", stopName, "is approved."])
+  let notificationData =
+        Notification.NotificationReq
+          { category = Notification.PASS_RELATED,
+            subCategory = Nothing,
+            showNotification = Notification.SHOW,
+            messagePriority = Nothing,
+            entity = Notification.Entity Notification.Product person.id.getId payload,
+            body = body,
+            title = title,
+            dynamicParams = payload,
+            auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
+            ttl = Nothing,
+            sound = Nothing,
+            overlayNotificationData = Nothing
+          }
+  notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing

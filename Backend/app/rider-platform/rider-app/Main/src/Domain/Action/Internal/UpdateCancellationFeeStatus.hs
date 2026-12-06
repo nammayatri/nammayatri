@@ -29,7 +29,7 @@ updateCancellationFeeStatus apiKey UpdateCancellationFeeStatusReq {..} = do
   unless (Just internalAPIKey == apiKey) $
     throwError $ AuthBlocked "Invalid BPP internal api key"
   forM_ bppRideIds $ \bppRideId -> do
-    mbRide <- B.runInReplica $ QRide.findByBPPRideId (Id bppRideId)
+    mbRide <- B.runInReplica $ QRide.findAnchorByBPPRideId (Id bppRideId)
     case mbRide of
       Just ride -> QRide.updateCancellationFeeStatus (Just DRide.CLEARED) ride.id
       Nothing -> logWarning $ "UpdateCancellationFeeStatus: Ride not found for bppRideId: " <> bppRideId

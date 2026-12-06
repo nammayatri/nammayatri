@@ -1965,3 +1965,102 @@ sharedCabDemandNudge ::
 sharedCabDemandNudge apiKey internalUrl driverMerchantId req = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (sharedCabDemandNudgeClient driverMerchantId req (Just apiKey)) "SharedCabDemandNudge" sharedCabDemandNudgeApi
+
+-- Ride run (BAP -> BPP): a passenger left a shared ride-hailing run; the BPP marks the given stop points as done on
+-- the run's ride so the driver no longer has to go there. Only points no remaining passenger uses are sent.
+newtype RideRunSkipStopsReq = RideRunSkipStopsReq
+  { points :: [LatLong]
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
+
+type RideRunSkipStopsAPI =
+  "internal"
+    :> "rideRun"
+    :> Capture "rideId" Text
+    :> "skipStops"
+    :> Header "token" Text
+    :> ReqBody '[JSON] RideRunSkipStopsReq
+    :> Post '[JSON] APISuccess
+
+rideRunSkipStopsClient :: Text -> Maybe Text -> RideRunSkipStopsReq -> EulerClient APISuccess
+rideRunSkipStopsClient = client rideRunSkipStopsApi
+
+rideRunSkipStopsApi :: Proxy RideRunSkipStopsAPI
+rideRunSkipStopsApi = Proxy
+
+rideRunSkipStops ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  RideRunSkipStopsReq ->
+  m APISuccess
+rideRunSkipStops apiKey internalUrl bppRideId req = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunSkipStopsClient bppRideId (Just apiKey) req) "RideRunSkipStops" rideRunSkipStopsApi
+
+-- | The corporate shuttle: a confirmed session's trips, each with its stops and times (shuttle_trip), sent to the BPP,
+-- which makes them its runs (dynamic-offer-driver-app's API.Internal.CorporateShuttle).
+data CorporatePlannedStop = CorporatePlannedStop
+  { code :: Text,
+    name :: Maybe Text,
+    lat :: Double,
+    lon :: Double,
+    time :: Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data CorporatePlannedTrip = CorporatePlannedTrip
+  { tripId :: Text,
+    routeCode :: Text,
+    session :: Text,
+    timeSlot :: Maybe Text,
+    stops :: [CorporatePlannedStop]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data CorporatePlannedRunsReq = CorporatePlannedRunsReq
+  { serviceDate :: Day,
+    trips :: [CorporatePlannedTrip]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data CorporatePlannedRunsRes = CorporatePlannedRunsRes
+  { created :: Int,
+    existing :: Int,
+    failures :: [Text]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+type CorporatePlannedRunsAPI =
+  "internal"
+    :> "corporateShuttle"
+    :> Capture "merchantId" Text
+    :> Capture "merchantOperatingCityId" Text
+    :> "plannedRuns"
+    :> Header "token" Text
+    :> ReqBody '[JSON] CorporatePlannedRunsReq
+    :> Post '[JSON] CorporatePlannedRunsRes
+
+corporatePlannedRunsClient :: Text -> Text -> Maybe Text -> CorporatePlannedRunsReq -> EulerClient CorporatePlannedRunsRes
+corporatePlannedRunsClient = client (Proxy @CorporatePlannedRunsAPI)
+
+corporatePlannedRuns ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Text ->
+  CorporatePlannedRunsReq ->
+  m CorporatePlannedRunsRes
+corporatePlannedRuns apiKey internalUrl driverMerchantId driverCityId req = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (corporatePlannedRunsClient driverMerchantId driverCityId (Just apiKey) req) "CorporatePlannedRuns" (Proxy @CorporatePlannedRunsAPI)

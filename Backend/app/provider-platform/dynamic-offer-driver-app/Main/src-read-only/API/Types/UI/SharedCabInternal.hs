@@ -40,3 +40,7 @@ data SharedCabNudgeTunables = SharedCabNudgeTunables
 data SharedCabOnRouteCab = SharedCabOnRouteCab {nextIdx :: Kernel.Prelude.Int, vehicleNumber :: Kernel.Prelude.Text}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SharedRunVehicle = SharedRunVehicle {vehicleNumber :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)

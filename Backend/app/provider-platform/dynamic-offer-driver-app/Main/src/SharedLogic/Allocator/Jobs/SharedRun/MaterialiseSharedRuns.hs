@@ -12,8 +12,8 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | The daily clock of one city's shared-run engine: turns the city's timetables into runs, hands each to its bound
--- vehicle (SharedLogic.SharedRun.Materialise, in-process) and re-arms itself. Started once per city from the
+-- | The daily clock of one city's shared-run engine: turns the city's timetables into runs, queues each new run's
+-- driver search (SharedLogic.SharedRun.Materialise, in-process), logs the pass and re-arms itself. Started once per city from the
 -- dashboard's scheduler trigger (MaterialiseSharedRunsTrigger).
 module SharedLogic.Allocator.Jobs.SharedRun.MaterialiseSharedRuns
   ( materialiseSharedRuns,
@@ -32,8 +32,9 @@ import qualified Storage.CachedQueries.Merchant as CQM
 materialiseSharedRuns :: Materialise.MaterialiseFlow m r c => Job 'MaterialiseSharedRuns -> m ExecutionResult
 materialiseSharedRuns Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
   let jobData = jobInfo.jobData
-  merchant <- CQM.findById jobData.merchantId >>= fromMaybeM (MerchantNotFound jobData.merchantId.getId)
-  resp <-
+  ranAt <- getCurrentTime
+  res <- withTryCatch "sharedRun:materialiseRuns" $ do
+    merchant <- CQM.findById jobData.merchantId >>= fromMaybeM (MerchantNotFound jobData.merchantId.getId)
     Materialise.materialiseRuns merchant $
       Materialise.MaterialiseReq
         { merchantId = jobData.merchantId,
@@ -41,6 +42,16 @@ materialiseSharedRuns Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
           serviceDate = Nothing,
           lookaheadDays = jobData.lookaheadDays
         }
-  logInfo $ "shared runs materialised for city " <> jobData.merchantOperatingCityId.getId <> ": " <> show resp
   now <- getCurrentTime
-  pure $ ReSchedule (addUTCTime (fromIntegral (fromMaybe 86400 jobData.intervalSeconds)) now)
+  let nextRunAt = addUTCTime (fromIntegral (fromMaybe 86400 jobData.intervalSeconds)) now
+  case res of
+    Right resp -> logInfo $ "shared runs materialised for city " <> jobData.merchantOperatingCityId.getId <> ": " <> show resp
+    Left err -> logError $ "shared runs: materialising city " <> jobData.merchantOperatingCityId.getId <> " failed: " <> show err
+  Materialise.recordMaterialiseRun jobData.merchantOperatingCityId $
+    Materialise.MaterialiseRunLog
+      { ranAt,
+        nextRunAt,
+        passError = either (Just . show) (const Nothing) res,
+        days = either (const []) (.days) res
+      }
+  pure $ ReSchedule nextRunAt

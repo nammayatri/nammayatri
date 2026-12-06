@@ -88,7 +88,7 @@ requestTollChargeApproval :: Maybe Text -> Text -> RequestTollChargeApprovalReq 
 requestTollChargeApproval apiKey bppBookingId req = do
   validateInternalApiKey apiKey
   booking <- B.runInReplica $ QBooking.findByBPPBookingId (Id bppBookingId) >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId: " <> bppBookingId)
-  ride <- B.runInReplica $ QRide.findByBPPRideId (Id req.bppRideId) >>= fromMaybeM (RideDoesNotExist req.bppRideId)
+  ride <- B.runInReplica $ QRide.findAnchorByBPPRideId (Id req.bppRideId) >>= fromMaybeM (RideDoesNotExist req.bppRideId)
   unless (ride.bookingId == booking.id && ride.status == DRideStatus.INPROGRESS) $ throwError $ RideInvalidStatus "Toll charge approval needs the booking's ride in progress"
   person <- B.runInReplica $ QPerson.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
   Redis.setExp
