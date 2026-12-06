@@ -93,18 +93,58 @@ CAB_CITIES=("NY_Bangalore" "YS_Kolkata" "NY_Chennai" "BT_Delhi")
 
 # Local FCM: the synced service accounts can't mint a Google token, so pushes never left the apps and
 # never reached the mock FCM (mock-server /fcm). The FCM client reads a cached token from Redis before it
-# touches the service account, so cache a long-lived mock token under every configured fcmTokenKeyPrefix
-# (driver: transporter_config, rider: merchant_service_config). Pushes then go to fcmUrl, i.e. the mock.
+# touches the service account, so cache a long-lived mock token under every configured fcmTokenKeyPrefix.
+# Pushes then go to fcmUrl, i.e. the mock. Every place an app reads its FCM config is covered:
+#   driver: transporter_config (most pushes), merchant_service_config Notification_FCM (overlays and
+#           ride requests, via runWithServiceConfigForProviders) and merchant_client_config (per app package);
+#   rider:  merchant_service_config Notification_FCM.
+# The prefixes are read with python3 + psycopg2, which the nix backend shell provides (it has no psql).
+# Never fails the run, but says what went wrong: tests that read the mock FCM fail without these keys.
 seed_mock_fcm_tokens() {
     local token='{"access_token":"mock-google-oauth-token","expires_in":4102444800,"token_type":"Bearer"}'
-    local q="psql -h $DB_HOST -p $DB_PORT -U $DB_USER_SUPER -d $DB_NAME -At -c"
-    local pre
-    for pre in $($q "select distinct fcm_token_key_prefix from atlas_driver_offer_bpp.transporter_config where fcm_token_key_prefix is not null" 2>/dev/null); do
-        redis-cli -c -p 30001 SET "dynamic-offer-driver-app:${pre}:mobility:fcm_token" "$token" > /dev/null 2>&1 || true
-    done
-    for pre in $($q "select distinct config_json::jsonb->>'fcmTokenKeyPrefix' from atlas_app.merchant_service_config where service_name ilike '%fcm%'" 2>/dev/null); do
-        redis-cli -c -p 30001 SET "app-backend:${pre}:mobility:fcm_token" "$token" > /dev/null 2>&1 || true
-    done
+    local rows
+    # One "<redis key prefix> <fcmTokenKeyPrefix>" line per configured prefix.
+    if ! rows=$(DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_USER="$DB_USER_SUPER" DB_NAME="$DB_NAME" python3 -I - 2>&1 <<'PY'
+import os, psycopg2
+sources = {
+    "dynamic-offer-driver-app": [
+        "select fcm_token_key_prefix from atlas_driver_offer_bpp.transporter_config",
+        "select config_json::jsonb->>'fcmTokenKeyPrefix' from atlas_driver_offer_bpp.merchant_service_config where service_name = 'Notification_FCM'",
+        "select config_json::jsonb->>'fcmTokenKeyPrefix' from atlas_driver_offer_bpp.merchant_client_config where service_name = 'ClientFCMService'",
+    ],
+    "app-backend": [
+        "select config_json::jsonb->>'fcmTokenKeyPrefix' from atlas_app.merchant_service_config where service_name = 'Notification_FCM'",
+    ],
+}
+conn = psycopg2.connect(host=os.environ["DB_HOST"], port=os.environ["DB_PORT"],
+                        user=os.environ["DB_USER"], dbname=os.environ["DB_NAME"])
+with conn, conn.cursor() as cur:
+    for app, queries in sources.items():
+        prefixes = set()
+        for q in queries:
+            cur.execute(q)
+            prefixes.update(p for (p,) in cur.fetchall() if p)
+        for p in sorted(prefixes):
+            print(app, p)
+PY
+    ); then
+        echo "WARNING: mock FCM tokens not seeded: reading fcmTokenKeyPrefix failed: $(echo "$rows" | tail -1)"
+        return 0
+    fi
+    local seeded=0 app pre out
+    while read -r app pre; do
+        [ -n "$pre" ] || continue
+        if out=$(redis-cli -c -p 30001 SET "${app}:${pre}:mobility:fcm_token" "$token" 2>&1) && [ "$out" = "OK" ]; then
+            seeded=$((seeded + 1))
+        else
+            echo "WARNING: mock FCM token not seeded for ${app} prefix ${pre}: redis-cli said: $out"
+        fi
+    done <<< "$rows"
+    if [ "$seeded" -gt 0 ]; then
+        echo "Seeded $seeded mock FCM token(s)"
+    else
+        echo "WARNING: no mock FCM token seeded (no fcmTokenKeyPrefix in the FCM configs?)"
+    fi
 }
 
 flush_redis() {
@@ -403,7 +443,7 @@ run_single() {
             debug_flags+=(--verbose)
         fi
         python3 "$DEBUG_RUNNER" "$collection" "$env_file" "$TEST_LOGS_DIR" \
-            --bail --timeout-request 60000 \
+            --bail --timeout-request 60000 --timeout-script 300000 \
             "${debug_flags[@]+"${debug_flags[@]}"}" \
             || { echo "FAILED: $suite_name ($env_name)"; return 1; }
         echo "PASSED: $suite_name ($env_name)"
