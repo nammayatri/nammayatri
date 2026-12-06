@@ -827,7 +827,8 @@ data FleetOwnerInfoRes = FleetOwnerInfoRes
     addressState :: Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.IndianState,
     addressDocumentType :: Kernel.Prelude.Maybe Dashboard.Common.Driver.AddressDocumentType,
     approved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    enableCashRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
+    enableCashRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    companyOwnership :: Kernel.Prelude.Maybe Dashboard.Common.Driver.DriverCompanyOwnership
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

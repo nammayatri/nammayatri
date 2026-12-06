@@ -40,6 +40,7 @@ imports:
   ApprovalStatusFilter: Dashboard.Common.Driver
   DriverAssociationInfo: Dashboard.Common.Driver
   DisabledReasonFlag: Dashboard.Common.Driver
+  DriverCompanyOwnership: Dashboard.Common.Driver
 module: Driver
 
 apis:
@@ -2296,6 +2297,7 @@ types:
     - addressDocumentType: Maybe AddressDocumentType
     - approved: Maybe Bool
     - enableCashRide: Maybe Bool
+    - companyOwnership: Maybe DriverCompanyOwnership
     - derive: "'HideSecrets"
   FleetConfig:
     - allowAutomaticRoundTripAssignment: Bool

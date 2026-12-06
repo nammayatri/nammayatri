@@ -2787,7 +2787,8 @@ getFleetOrOperatorInfo person = do
             addressState = Nothing,
             addressDocumentType = Nothing,
             approved = Just True,
-            enableCashRide = Nothing
+            enableCashRide = Nothing,
+            companyOwnership = Nothing
           }
     Just fleetOwnerInfo -> do
       fleetConfig <- QFC.findByPrimaryKey personId
@@ -2907,6 +2908,7 @@ getFleetOrOperatorInfo person = do
             addressDocumentType = DDriver.castToCommon <$> addressDocumentType,
             disabledReasonFlag = castDisabledReasonFlag <$> disabledReasonFlag,
             enableCashRide = Just (fromMaybe True enableCashRide),
+            companyOwnership = Just (DCommon.castDriverCompanyOwnership (DFO.fleetCompanyOwnershipOf (Just fleetType))),
             ..
           }
 

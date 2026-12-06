@@ -3815,7 +3815,7 @@
               "",
               "var d = pm.response.code === 200 ? pm.response.json() : null;",
               "var ready = false;",
-              "try { ready = d !== null && (d.total >= 2); } catch (e) { ready = false; }",
+              "try { ready = d !== null && (d.total >= 4); } catch (e) { ready = false; }",
               "var tries = Number(cv('_test_tries') || '0');",
               "if (!ready && tries < 60) {",
               "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
@@ -3826,7 +3826,7 @@
               "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
               "",
               "  pm.test('summary counters CC shows', function () { ['total', 'verified', 'approved', 'pending', 'rejected'].forEach(function (k) { pm.expect(d[k], k).to.be.a('number'); }); });",
-              "  pm.test('both accepted drivers count towards the fleet total', function () { pm.expect(d.total).to.eql(2); pm.expect(d.total).to.be.at.least(d.approved + d.rejected); });",
+              "  pm.test('all four accepted drivers (A, B, C, D) count towards the fleet total', function () { pm.expect(d.total).to.eql(4); pm.expect(d.total).to.be.at.least(d.approved + d.rejected); });",
               "",
               "}"
             ]
