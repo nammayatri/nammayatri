@@ -443,7 +443,7 @@ run_single() {
             debug_flags+=(--verbose)
         fi
         python3 "$DEBUG_RUNNER" "$collection" "$env_file" "$TEST_LOGS_DIR" \
-            --bail --timeout-request 60000 \
+            --bail --timeout-request 60000 --timeout-script 300000 \
             "${debug_flags[@]+"${debug_flags[@]}"}" \
             || { echo "FAILED: $suite_name ($env_name)"; return 1; }
         echo "PASSED: $suite_name ($env_name)"
