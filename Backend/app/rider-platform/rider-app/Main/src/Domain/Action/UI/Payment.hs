@@ -1069,6 +1069,7 @@ juspayWebhookHandler merchantShortId mbCity mbServiceType mbPlaceId authData val
           Payment.Normal -> do
             ticketBooking <- QTB.findById (cast paymentOrder.id)
             return $ ticketBooking <&> (.ticketPlaceId)
+          Payment.ParkingBooking -> SPayment.towingPlaceOfOrder paymentOrder
           _ -> return Nothing
       let orderStatusCall = Payment.orderStatus (cast paymentOrder.merchantId) (cast mocId) ticketPlaceId paymentServiceType (Just paymentOrder.personId.getId) person.clientSdkVersion paymentOrder.isMockPayment
       void $ callWebhookHandlerWithOrderStatus merchantOperatingCity paymentServiceType (ShortId orderShortId) orderStatusCall
@@ -1205,9 +1206,13 @@ mkFulfillmentHandler paymentServiceType merchantId orderId paymentStatusResp = c
   DOrder.FRFSPassPurchase -> do
     status <- DPayment.getTransactionStatus paymentStatusResp
     Pass.passOrderStatusHandler orderId merchantId status
-  DOrder.ParkingBooking -> do
-    status <- DPayment.getTransactionStatus paymentStatusResp
-    ParkingBooking.parkingBookingOrderStatusHandler orderId merchantId status
+  DOrder.ParkingBooking ->
+    -- the online payment of a towing is of this type too; it is found by its payment order id
+    QVRE.findByPaymentOrderId orderId.getId >>= \case
+      Just recovery -> Towing.settlePayment recovery paymentStatusResp
+      Nothing -> do
+        status <- DPayment.getTransactionStatus paymentStatusResp
+        ParkingBooking.parkingBookingOrderStatusHandler orderId merchantId status
   DOrder.BBPS -> do
     paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler merchantId paymentStatusResp
     pure (paymentFulfillStatus, Nothing, Nothing)

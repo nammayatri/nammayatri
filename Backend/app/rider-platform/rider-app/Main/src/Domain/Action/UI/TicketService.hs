@@ -1141,6 +1141,11 @@ getTicketBookingsDetails (_mbPersonId, merchantId') shortId_ = do
             ..
           }
 
+-- | Ticket back-office operations are shared with the ticket dashboard, which calls them with no
+-- person; the rider routes pass the caller's id, and a rider may not run them.
+ticketDashboardOnly :: Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) -> Environment.Flow ()
+ticketDashboardOnly mbPersonId = when (isJust mbPersonId) $ throwError AccessDenied
+
 getTicketPlaceBookings ::
   (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
   Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->

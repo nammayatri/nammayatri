@@ -80,6 +80,10 @@ RiderConfig:
       derive: "Eq"
       advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)
       holdSeconds: Maybe Int # how long an unpaid parking booking holds its space; null = 300
+      violationFines: Maybe Value # fine per violation type, e.g. {"Clamping": 200, "Towing": 1000}; a missing type = 0
+      citizenReportLimits: Maybe Value # perHour, perDay, plateCooldownSeconds; null = 5, 20, 3600
+      towingFee: Maybe HighPrecMoney # null = 500
+      storageFeePerDay: Maybe HighPrecMoney # per started day a towed vehicle stays in the yard; null = 100
     SharedCabConfig:
       derive: "Eq"
       enabled: Maybe Bool # ops off switch: Just False turns shared cab off for the city; null follows the SHARED_CAB IntegratedBPPConfig

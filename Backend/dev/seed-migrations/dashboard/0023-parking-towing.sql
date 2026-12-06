@@ -17,15 +17,21 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
     ('city-operations.parking_towing.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWINGS', 'param:places'),
     ('city-operations.parking_towing.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWING', 'param:places'),
     ('city-operations.parking_towing.manage', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_MANAGE', 'param:places'),
-    -- The tow agent holds `field` only: it reads one towing, and the list of its own towings, through these two.
+    -- The tow agent holds `field` only: it reads one towing, and the list of its own towings, through these two
+    -- (the list gives an agent only its own towings, whatever is asked).
     ('city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWING', 'param:places'),
-    ('city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWINGS_MINE', 'param:places'),
-    ('city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_MEDIA', 'param:places'),
+    ('city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWINGS', 'param:places'),
+    -- Towing photos are uploaded through the violations media route (0022 binds it to parking_violation.write).
+    ('city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_VIOLATION_MEDIA', 'param:places'),
     ('city-operations.parking_towing.field', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_FIELD', 'param:places'),
     ('city-operations.parking_towing.waive', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_WAIVE_FEE', 'param:places'),
     ('city-operations.parking_towing.dispatch', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWING_AGENCIES', 'param:places'),
     ('city-operations.parking_towing.dispatch', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_AGENCY', 'param:places')
 ON CONFLICT (capability_id, server_name, endpoint_id) DO UPDATE SET resource_id_param = EXCLUDED.resource_id_param;
+
+-- Removes the bindings of two routes an earlier run of this file had; they are merged into the ones above.
+DELETE FROM atlas_dashboard.capability_endpoint
+WHERE endpoint_id IN ('RIDER_APP_MANAGEMENT/TICKETS/GET_TICKET_PLACE_TOWINGS_MINE', 'RIDER_APP_MANAGEMENT/TICKETS/POST_TICKET_PLACE_TOWING_MEDIA');
 
 INSERT INTO atlas_dashboard.role (id, name, dashboard_access_type, description, created_at, updated_at)
 SELECT '4e8a2525-67d2-4cc7-b374-039f7c79b053', 'TOWING_AGENCY', 'DASHBOARD_USER', 'Runs the towings of the parking clusters assigned to them: assigns agents, takes payment, releases vehicles', now(), now()
@@ -53,8 +59,8 @@ SELECT r.id, c.cap FROM atlas_dashboard.role r,
      (VALUES ('city-operations.parking_towing.read'), ('city-operations.parking_towing.manage'), ('city-operations.parking_towing.field')) AS c(cap)
 WHERE r.name = 'TOWING_AGENCY' ON CONFLICT DO NOTHING;
 
--- Towing agent: the field side only. It has no `read`, because `read` lists every towing of a cluster; its own list is `field`
--- (GET .../towing/mine). The delete removes the `read` an earlier run of this file gave the role.
+-- Towing agent: the field side only. It has no `read`; the towing list is also bound to `field`, and it gives an agent only its own
+-- towings. The delete removes the `read` an earlier run of this file gave the role.
 INSERT INTO atlas_dashboard.role_capability (role_id, capability_id)
 SELECT r.id, c.cap FROM atlas_dashboard.role r,
      (VALUES ('city-operations.parking_towing.field')) AS c(cap)

@@ -10,8 +10,11 @@ module SharedLogic.ParkingViolation
     getOfPlace,
     decide,
     uploadMedia,
+    mediaOfPlace,
     fetchPhotos,
     toView,
+    withTowings,
+    withTowing,
   )
 where
 
@@ -53,13 +56,16 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import Storage.Beam.DashboardAlert ()
 import Storage.Beam.IssueManagement ()
+import Storage.Beam.VehicleRecovery ()
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.ParkingViolation as QPV
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.TicketBookingService as QTBS
 import qualified Storage.Queries.TicketPlace as QTicketPlace
 import qualified Storage.Queries.TicketService as QTicketService
+import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import Tools.Error
+import qualified VehicleRecovery.Domain.Types.VehicleRecovery as DVR
 
 data RaiseReq = RaiseReq
   { serviceId :: Maybe (Id DTS.TicketService),
@@ -107,7 +113,7 @@ prepare merchantId place req = do
             DARD.VehicleViolationData
               { ticketServiceId = (.getId) <$> req.serviceId,
                 violationType = req.violationType,
-                fineAmount = violationFine parkingConfig req.violationType,
+                fineAmount = violationFine (parkingConfig >>= (.violationFines)) req.violationType,
                 currency = INR,
                 location = req.location,
                 mediaFileIds = (.getId) <$> req.mediaFileIds,
@@ -131,15 +137,15 @@ prepare merchantId place req = do
 create :: DDA.DashboardAlert -> Flow ()
 create = QDA.create
 
-cityParkingConfig :: DTP.TicketPlace -> Flow (Maybe A.Value)
+cityParkingConfig :: DTP.TicketPlace -> Flow (Maybe DRC.ParkingConfig)
 cityParkingConfig place =
   (\(config :: DRC.RiderConfig) -> config.parkingConfig) <$> (getConfig (RiderConfigDimensions {merchantOperatingCityId = place.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist place.merchantOperatingCityId.getId))
 
 -- | rider_config.parkingConfig.violationFines, e.g. {"Clamping": 200, "Towing": 1000}; a missing type and Warning are 0.
 violationFine :: Maybe A.Value -> VehicleViolationType -> HighPrecMoney
 violationFine _ Warning = 0
-violationFine mbCfg violationType =
-  fromMaybe 0 $ mbCfg >>= A.parseMaybe (A.withObject "parkingConfig" $ \o -> o A..: "violationFines" >>= (A..: AK.fromString (show violationType)))
+violationFine mbFines violationType =
+  fromMaybe 0 $ mbFines >>= A.parseMaybe (A.withObject "violationFines" (A..: AK.fromString (show violationType)))
 
 -- | A live parking place of the rider's city.
 citizenPlace :: Id DP.Person -> Id DTP.TicketPlace -> Flow DTP.TicketPlace
@@ -155,7 +161,7 @@ citizenPlace personId placeId = do
 checkCitizenLimits :: Id DP.Person -> DTP.TicketPlace -> Text -> Flow ()
 checkCitizenLimits personId place vehicleNumber = do
   parkingConfig <- cityParkingConfig place
-  let limitOf name def = fromMaybe def $ parkingConfig >>= A.parseMaybe (A.withObject "parkingConfig" $ \o -> o A..: "citizenReportLimits" >>= (A..: name))
+  let limitOf name def = fromMaybe def $ (parkingConfig >>= (.citizenReportLimits)) >>= A.parseMaybe (A.withObject "citizenReportLimits" (A..: name))
       key = ("ParkingViolationReport:" <>)
   checkSlidingWindowLimitWithOptions (key "hour:" <> personId.getId) APIRateLimitOptions {limit = limitOf "perHour" 5, limitResetTimeInSec = 3600}
   checkSlidingWindowLimitWithOptions (key "day:" <> personId.getId) APIRateLimitOptions {limit = limitOf "perDay" 20, limitResetTimeInSec = 86400}
@@ -182,7 +188,7 @@ list cityId mbPlaceId mbStatus mbFrom mbTo mbServiceId mbVehicleNumber mbType mb
       keep v = maybe True ((== v.serviceId) . Just) mbServiceId && maybe True (== v.violationType) mbType
   rows <- QPV.findViolations cityId.getId ((.getId) <$> mbPlaceId) mbStatus mbFrom mbTo plate (guard (not inMemory) $> limit) (guard (not inMemory) $> offset)
   let views = mapMaybe toView rows
-  pure $ if inMemory then take limit . drop offset $ filter keep views else views
+  withTowings $ if inMemory then take limit . drop offset $ filter keep views else views
 
 getOfPlace :: DTP.TicketPlace -> Id DDA.DashboardAlert -> Flow DDA.DashboardAlert
 getOfPlace place violationId = do
@@ -242,6 +248,18 @@ toView alert = case alert.requestData of
           reportedBy = alert.requestorId.getId,
           reporterType = alert.requestorType,
           createdAt = alert.createdAt,
-          updatedAt = alert.updatedAt
+          updatedAt = alert.updatedAt,
+          towingId = Nothing -- filled in by withTowings
         }
   _ -> Nothing
+
+-- | Fills in the towing of each Towing violation, with one query for all of them.
+withTowings :: [API.ParkingViolation] -> Flow [API.ParkingViolation]
+withTowings views = do
+  let towingViolationIds = [view.id.getId | view <- views, view.violationType == Towing]
+  towings <- if null towingViolationIds then pure [] else QVRE.findBySources DVR.ViolationRequest towingViolationIds
+  let towingOf (view :: API.ParkingViolation) = (.id) <$> find (\towing -> towing.sourceId == view.id.getId) towings
+  pure [(view :: API.ParkingViolation) {API.towingId = towingOf view} | view <- views]
+
+withTowing :: API.ParkingViolation -> Flow API.ParkingViolation
+withTowing view = fromMaybe view . listToMaybe <$> withTowings [view]

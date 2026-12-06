@@ -302,7 +302,14 @@ data ExternalSOSTriggerSource
   | DASHBOARD
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data ParkingConfig = ParkingConfig {advanceBookingMaxDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int, holdSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+data ParkingConfig = ParkingConfig
+  { advanceBookingMaxDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    citizenReportLimits :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    holdSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    storageFeePerDay :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    towingFee :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    violationFines :: Kernel.Prelude.Maybe Data.Aeson.Value
+  }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data PassExtraConfig = PassExtraConfig {profilePhotoRefill :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, profilePhotoRefillMaxSdkVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
