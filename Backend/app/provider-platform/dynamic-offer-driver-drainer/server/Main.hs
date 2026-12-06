@@ -3,7 +3,7 @@ module Main where
 -- import Config.Config as Config
 import Config.Env as Env
 import qualified Constants as C
-import Control.Concurrent (forkIO, threadDelay)
+import Control.Concurrent (ThreadId, forkFinally, myThreadId, threadDelay, throwTo)
 import Control.Concurrent.Async (async, cancel)
 import qualified DBSync.DBSync as DBSync
 import qualified Data.HashSet as HS
@@ -38,6 +38,7 @@ import Utils.Utils
 
 main :: IO ()
 main = do
+  mainThread <- myThreadId
   appCfg <- (id :: AppCfg -> AppCfg) <$> readDhallConfigDefault "driver-drainer"
   hostname <- (T.pack <$>) <$> lookupEnv "POD_NAME"
   let connString = getConnectionString $ appCfg.esqDBCfg
@@ -66,17 +67,21 @@ main = do
           let environment = Env (T.pack C.kvRedis) dbSyncMetric kafkaProducerTools appCfg.dontEnableForDb appCfg.dontEnableForKafka connectionPool appCfg.esqDBCfg
           R.runFlow flowRt (runReaderT DBSync.fetchAndSetKvConfigs environment)
           -- one thread per stream by default; set either env count to 0 to stop draining that stream
-          spawnDrainerThread criticalThreadCount True flowRt environment
-          spawnDrainerThread normalThreadCount False flowRt environment
+          spawnDrainerThread mainThread criticalThreadCount True flowRt environment
+          spawnDrainerThread mainThread normalThreadCount False flowRt environment
           forever $ threadDelay 60000000
       )
 
-spawnDrainerThread :: Int -> Bool -> R.FlowRuntime -> TDB.Env -> IO ()
-spawnDrainerThread count isCritical flowRt env
+-- | A drainer thread that dies (e.g. the DB went away and its connection
+-- threw) is rethrown to the main thread, so the process exits and whatever
+-- supervises it restarts it. Before, the main thread kept sleeping and the
+-- process looked alive while nothing drained.
+spawnDrainerThread :: ThreadId -> Int -> Bool -> R.FlowRuntime -> TDB.Env -> IO ()
+spawnDrainerThread mainThread count isCritical flowRt env
   | count <= 0 = pure ()
   | otherwise = do
-    void . forkIO $ R.runFlow flowRt (runReaderT (DBSync.startDBSync isCritical) env)
-    spawnDrainerThread (count -1) isCritical flowRt env
+    void $ forkFinally (R.runFlow flowRt (runReaderT (DBSync.startDBSync isCritical) env)) (either (throwTo mainThread) (const (pure ())))
+    spawnDrainerThread mainThread (count -1) isCritical flowRt env
 
 getConnectionString :: EsqDBConfig -> ByteString
 getConnectionString dbConfig =

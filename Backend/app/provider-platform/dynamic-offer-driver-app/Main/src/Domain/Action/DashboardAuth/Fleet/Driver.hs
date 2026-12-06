@@ -86,13 +86,13 @@ import Tools.Auth.DashboardUserAuth
 postDriverFleetAddVehicles :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.CreateVehiclesReq -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.APISuccessWithUnprocessedEntities)
 postDriverFleetAddVehicles a5 a4 a3 a2 a1 = do
   Tools.Auth.DashboardUserAuth.checkFleetOwnerVerification a3
-  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
+  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetAddVehicles a5 a4 a1 {CreateVehiclesReq.fleetOwnerId = mbFleetOwnerId, CreateVehiclesReq.requestorId = Kernel.Prelude.Just requestorId}
 
 postDriverFleetAddVehicle :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Dashboard.Common.Role) -> API.Types.ProviderPlatform.Fleet.Driver.AddVehicleReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetAddVehicle a8 a7 a6 a5 a4 a3 a2 a1 = do
   Tools.Auth.DashboardUserAuth.checkFleetOwnerVerification a6
-  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a6) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a6) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a6) a3
+  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a6) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a6) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a6) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a6) a3
   -- Auto-approve comes from the caller's access type, as for a single document register.
   let autoApprove = a6.person.dashboardAccessType == Kernel.Prelude.Just DDashboardRole.DASHBOARD_ADMIN
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetAddVehicle autoApprove a8 a7 a5 requestorId mbFleetOwnerId a4 a2 a1
@@ -121,19 +121,19 @@ getDriverFleetGetAllDriver a17 a16 a15 a14 a13 a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 
 postDriverFleetUnlink :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetUnlink a6 a5 a4 a3 a2 a1 = do
   Tools.Auth.DashboardUserAuth.checkFleetOwnerVerification a4
-  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a4) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a4) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) a1
+  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a4) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a4) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a4) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) a1
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetUnlink a6 a5 requestorId a3 a2 mbFleetOwnerId
 
 postDriverFleetRemoveVehicle :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetRemoveVehicle a5 a4 a3 a2 a1 = do
   Tools.Auth.DashboardUserAuth.checkFleetOwnerVerification a3
-  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a1
+  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a1
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetRemoveVehicle a5 a4 fleetOwnerId a2 (Kernel.Prelude.Just requestorId)
 
 postDriverFleetRemoveDriver :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetRemoveDriver a6 a5 a4 a3 a2 a1 = do
   Tools.Auth.DashboardUserAuth.checkFleetOwnerVerification a4
-  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a4) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a4) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) a2
+  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a4) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a4) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a4) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) a2
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetRemoveDriver a6 a5 requestorId a3 mbFleetOwnerId a1
 
 getDriverFleetTotalEarning :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.FleetTotalEarningResponse)
@@ -159,7 +159,7 @@ getDriverFleetDriverVehicleAssociation a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 = do
 
 getDriverFleetDriverListStats :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Data.Time.Day) -> Kernel.Prelude.Maybe (Data.Time.Day) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (API.Types.ProviderPlatform.Fleet.Driver.FleetDriverListStatsSortOn) -> Kernel.Prelude.Maybe (API.Types.ProviderPlatform.Fleet.Driver.FleetDriverStatsResponseType) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.FleetDriverStatsListRes)
 getDriverFleetDriverListStats a14 a13 a12 a11 a10 a9 a8 a7 a6 a5 a4 a3 a2 a1 = do
-  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a12) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a12) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a12) a9
+  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a12) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a12) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a12) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a12) a9
   Domain.Action.Dashboard.Fleet.Driver.getDriverFleetDriverListStats a14 a13 requestorId a11 a10 mbFleetOwnerId a8 a7 a6 a5 a4 a3 a2 a1
 
 getDriverFleetDriverAssociation :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> Kernel.Prelude.Maybe (API.Types.ProviderPlatform.Fleet.Driver.DriverMode) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.DrivertoVehicleAssociationResT)
@@ -188,13 +188,13 @@ getDriverFleetVehicleAssociation a18 a17 a16 a15 a14 a13 a12 a11 a10 a9 a8 a7 a6
 postDriverFleetVehicleEdit :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.EditVehicleReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetVehicleEdit a8 a7 a6 a5 a4 a3 a2 a1 = do
   Tools.Auth.DashboardUserAuth.checkFleetOwnerVerification a6
-  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a6) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a6) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a6) a5
+  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a6) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a6) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a6) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a6) a5
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetVehicleEdit a8 a7 requestorId mbFleetOwnerId a4 a3 a2 a1
 
 postDriverFleetVehicleDriverRcStatus :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.RCStatusReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetVehicleDriverRcStatus a6 a5 a4 a3 a2 a1 = do
   Tools.Auth.DashboardUserAuth.checkFleetOwnerVerification a4
-  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a4) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a4) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) a2
+  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a4) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a4) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a4) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) a2
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetVehicleDriverRcStatus a6 a5 a3 requestorId mbFleetOwnerId a1
 
 postDriverUpdateFleetOwnerInfo :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.UpdateFleetOwnerInfoReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
@@ -215,12 +215,12 @@ getDriverFleetOperatorInfo a7 a6 _a5 a4 a3 a2 a1 = do
 
 postDriverFleetSendJoiningOtp :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Dashboard.ProviderPlatform.Management.DriverRegistration.AuthReq -> Environment.Flow Dashboard.ProviderPlatform.Management.DriverRegistration.AuthRes)
 postDriverFleetSendJoiningOtp a5 a4 a3 a2 a1 = do
-  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
+  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetSendJoiningOtp a5 a4 (Tools.Auth.DashboardUserAuth.dashboardRequestorName a3) (Kernel.Prelude.Just fleetOwnerId) (Kernel.Prelude.Just requestorId) a1
 
 postDriverFleetVerifyJoiningOtp :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.VerifyFleetJoiningOtpReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetVerifyJoiningOtp a6 a5 a4 a3 a2 a1 = do
-  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a4) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a4) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) a2
+  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a4) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a4) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a4) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a4) a2
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetVerifyJoiningOtp a6 a5 fleetOwnerId a3 (Kernel.Prelude.Just requestorId) a1
 
 getDriverFleetRoutes :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.External.Maps.Types.LatLong) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Int -> Kernel.Prelude.Int -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.RouteAPIResp)
@@ -241,7 +241,7 @@ postDriverFleetTripPlanner a5 a4 a3 a2 a1 = do
 postDriverFleetAddDrivers :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.CreateDriversReq -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.AddDriversResp)
 postDriverFleetAddDrivers a5 a4 a3 a2 a1 = do
   Tools.Auth.DashboardUserAuth.checkFleetOwnerVerification a3
-  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
+  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetAddDrivers a5 a4 (Kernel.Prelude.Just requestorId) a1 {CreateDriversReq.fleetOwnerId = mbFleetOwnerId}
 
 postDriverFleetAddDriverBusRouteMapping :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.CreateDriverBusRouteMappingReq -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.APISuccessWithUnprocessedEntities)
@@ -252,7 +252,7 @@ postDriverFleetAddDriverBusRouteMapping a5 a4 a3 a2 a1 = do
 postDriverFleetLinkRCWithDriver :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.LinkRCWithDriverForFleetReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetLinkRCWithDriver a5 a4 a3 a2 a1 = do
   Tools.Auth.DashboardUserAuth.checkFleetOwnerVerification a3
-  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
+  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetLinkRCWithDriver a5 a4 fleetOwnerId (Kernel.Prelude.Just requestorId) a1
 
 postDriverDashboardFleetWmbTripEnd :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.TripTransaction -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Dashboard.Common.ActionSource) -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
@@ -284,7 +284,7 @@ postDriverDashboardFleetTrackDriver a5 a4 a3 a2 a1 = do
 
 getDriverFleetStatus :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.DriverStatusRes)
 getDriverFleetStatus a4 a3 a2 a1 = do
-  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a2) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a2) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2) a1
+  (mbFleetOwnerId, requestorId) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a2) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a2) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a2) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2) a1
   Domain.Action.Dashboard.Fleet.Driver.getDriverFleetStatus a4 a3 requestorId mbFleetOwnerId
 
 postDriverFleetGetNearbyDriversV2 :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Fleet.Driver.NearbyDriversReqV2 -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.NearbyDriversRespTV2)
@@ -301,12 +301,12 @@ postDriverFleetGetNearbyDriversV2 a4 a3 a2 a1 = do
 
 getDriverFleetDashboardAnalyticsAllTime :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.AllTimeFleetAnalyticsRes)
 getDriverFleetDashboardAnalyticsAllTime a4 a3 a2 a1 = do
-  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a2) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a2) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2) a1
+  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a2) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a2) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a2) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a2) a1
   Domain.Action.Dashboard.Fleet.Driver.getDriverFleetDashboardAnalyticsAllTime a4 a3 fleetOwnerId (Kernel.Prelude.Just requestorId)
 
 getDriverFleetDashboardAnalytics :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (API.Types.ProviderPlatform.Fleet.Driver.FleetAnalyticsResponseType) -> Data.Time.Day -> Data.Time.Day -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.FleetAnalyticsRes)
 getDriverFleetDashboardAnalytics a7 a6 a5 a4 a3 a2 a1 = do
-  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a5) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a5) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a5) a4
+  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a5) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a5) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a5) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a5) a4
   Domain.Action.Dashboard.Fleet.Driver.getDriverFleetDashboardAnalytics a7 a6 fleetOwnerId (Kernel.Prelude.Just requestorId) a3 a2 a1
 
 postDriverDashboardFleetEstimateRoute :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.EstimateRouteReq -> Environment.Flow Kernel.External.Maps.GetRoutesResp)
@@ -321,7 +321,7 @@ postDriverFleetApproveDriver a4 a3 a2 a1 = do
 
 postDriverFleetOnboardingLinkConsent :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> API.Types.ProviderPlatform.Fleet.Driver.OnboardingLinkConsentReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postDriverFleetOnboardingLinkConsent a5 a4 a3 a2 a1 = do
-  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
+  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a2
   Domain.Action.Dashboard.Fleet.Driver.postDriverFleetOnboardingLinkConsent a5 a4 fleetOwnerId (Kernel.Prelude.Just requestorId) a1
 
 postDriverFleetDriverUpdate :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Dashboard.Common.Driver -> API.Types.ProviderPlatform.Fleet.Driver.UpdateDriverReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
@@ -335,7 +335,7 @@ postDriverFleetDriverUpdate a5 a4 a3 a2 a1 = do
 
 getDriverFleetVehicleListStats :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Data.Time.Day -> Data.Time.Day -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.FleetVehicleStatsRes)
 getDriverFleetVehicleListStats a9 a8 a7 a6 a5 a4 a3 a2 a1 = do
-  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a7) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a7) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a7) a6
+  (fleetOwnerId, requestorId) <- SharedLogic.Fleet.getFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a7) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a7) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a7) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a7) a6
   Domain.Action.Dashboard.Fleet.Driver.getDriverFleetVehicleListStats a9 a8 fleetOwnerId (Kernel.Prelude.Just requestorId) a5 a4 a3 a2 a1
 
 getDriverFleetDriverOnboardedDriversAndUnlinkedVehicles :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.OnboardedDriversAndUnlinkedVehiclesRes)
@@ -345,7 +345,7 @@ getDriverFleetDriverOnboardedDriversAndUnlinkedVehicles a6 a5 a4 a3 a2 a1 = do
 
 getDriverFleetStatusSummary :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Fleet.Driver.EntityOperationType -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.StatusSummaryResponse)
 getDriverFleetStatusSummary a5 a4 a3 a2 a1 = do
-  (mbFleetOwnerId, _) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a1
+  (mbFleetOwnerId, _) <- SharedLogic.Fleet.getMbFleetOwnerAndRequestorIdMerchantBased (Tools.Auth.DashboardUserAuth.requestorHasFleetMemberHierarchy a3) (Tools.Auth.DashboardUserAuth.requestorIsFleetOwner a3) (Tools.Auth.DashboardUserAuth.requestorIsAdmin a3) (Tools.Auth.DashboardUserAuth.dashboardRequestorId a3) a1
   Domain.Action.Dashboard.Fleet.Driver.getDriverFleetStatusSummary a5 a4 a2 mbFleetOwnerId
 
 getDriverVehicleInfo :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Environment.Flow API.Types.ProviderPlatform.Fleet.Driver.VehicleInfo)

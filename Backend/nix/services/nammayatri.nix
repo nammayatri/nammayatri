@@ -392,6 +392,15 @@ in
                     { ${prev}.condition = prevChainCondition prev; }
                 );
               shutdown.signal = 9;
+            } // lib.optionalAttrs (lib.hasSuffix "-drainer-exe" name) {
+              # A drainer exits when a drain thread dies (e.g. the DB was
+              # restarted under it); bring it back instead of leaving writes
+              # stuck in Redis.
+              availability = {
+                restart = "on_failure";
+                backoff_seconds = 5;
+                max_restarts = 30;
+              };
             };
           })
           cabalExecutables);
