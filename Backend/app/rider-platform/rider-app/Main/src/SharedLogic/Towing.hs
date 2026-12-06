@@ -10,7 +10,6 @@ module SharedLogic.Towing
     getOfPlace,
     list,
     detail,
-    uploadMedia,
     accept,
     assignAgency,
     agencies,
@@ -32,9 +31,6 @@ import qualified AWS.S3 as S3
 import qualified Dashboard.Common as Common
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import qualified DashboardAlert.Storage.Queries.DashboardAlert as QDA
-import qualified Data.Aeson as A
-import qualified Data.Aeson.Key as AK
-import qualified Data.Aeson.Types as A
 import qualified Data.List as L
 import qualified Data.Text as T
 import Data.Time (nominalDay)
@@ -49,8 +45,6 @@ import qualified Domain.Types.RiderConfig as DRC
 import qualified "this" Domain.Types.TicketBooking as DTTB
 import qualified Domain.Types.TicketPlace as DTP
 import Environment
-import qualified IssueManagement.Common.UI.Issue as IssueCommon
-import qualified IssueManagement.Domain.Action.UI.Issue as IssueAction
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
 import Kernel.External.Encryption
@@ -84,7 +78,7 @@ import qualified Tools.Wallet as Wallet
 import qualified VehicleRecovery.Domain.Types.VehicleRecovery as DVR
 import qualified VehicleRecovery.Storage.Queries.VehicleRecovery as QVR
 
-cityParkingConfig :: DTP.TicketPlace -> Flow (Maybe A.Value)
+cityParkingConfig :: DTP.TicketPlace -> Flow (Maybe DRC.ParkingConfig)
 cityParkingConfig place =
   (\(config :: DRC.RiderConfig) -> config.parkingConfig) <$> (getConfig (RiderConfigDimensions {merchantOperatingCityId = place.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist place.merchantOperatingCityId.getId))
 
@@ -92,8 +86,7 @@ cityParkingConfig place =
 towingFees :: DTP.TicketPlace -> Flow (HighPrecMoney, HighPrecMoney)
 towingFees place = do
   parkingConfig <- cityParkingConfig place
-  let amountOf name def = fromMaybe def $ parkingConfig >>= A.parseMaybe (A.withObject "parkingConfig" (A..: AK.fromString name))
-  pure (amountOf "towingFee" 500, amountOf "storageFeePerDay" 100)
+  pure (fromMaybe 500 (parkingConfig >>= (.towingFee)), fromMaybe 100 (parkingConfig >>= (.storageFeePerDay)))
 
 -- | Whether the violation is one that gets a towing.
 isTowingViolation :: DDA.DashboardAlert -> Bool
@@ -218,7 +211,7 @@ detail recovery = do
     let mbPath = do
           path <- mbMedia >>= (.s3FilePath)
           placeId <- recovery.ticketPlaceId
-          guard (mediaOfPlace placeId path)
+          guard (PV.mediaOfPlace (Id placeId) path)
           pure path
     content <- maybe (pure Nothing) fetchPhoto mbPath
     pure
@@ -234,7 +227,7 @@ detail recovery = do
           capturedAt = photo.capturedAt
         }
   release' <- releaseView recovery
-  violation <- (>>= PV.toView) <$> QDA.findByPrimaryKey (Id recovery.sourceId)
+  violation <- traverse PV.withTowing . (>>= PV.toView) =<< QDA.findByPrimaryKey (Id recovery.sourceId)
   let feeRunning = recovery.status == DVR.Delivered && recovery.paymentStatus == DVR.Unpaid
   pure
     API.TowingDetail
@@ -427,7 +420,7 @@ pay city place recovery requestorId req = do
     API.Online -> (\(updated, order) -> (updated, Just order)) <$> payOnline city place recovery now req
 
 -- | Online payment, the way the on-spot booking takes it: the payer is found or created from the phone number, and the order is of the
--- Normal type for the place. The order of an earlier try is reused while it can still be paid, as the on-spot booking has one order per
+-- ParkingBooking type, paid on the place's own payment account when it has one. The order of an earlier try is reused while it can still be paid, as the on-spot booking has one order per
 -- booking, so a payment on an older link still finds its towing; the fee stays as it was when that order was made. A new order is made
 -- for the current total only when there is none or the payment library calls it expired (the rule every service shares). The order has
 -- the gateway's configured validity, so the framework refunds a payment that lands after it. The webhook finds the towing by the order id.
@@ -452,12 +445,10 @@ payOnline city place recovery now req = do
   personPhone <- person.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber") >>= decrypt
   (newOrderId :: Text) <- generateGUID
   (orderShortId :: ShortId DVR.VehicleRecovery) <- generateShortId
-  isSplitEnabled <- Payment.getIsSplitEnabled merchantId city.id (Just place.id) Payment.Normal
-  splitSettlementDetails <- Payment.mkSplitSettlementDetails isSplitEnabled total [] False False
   staticCustomerId <- SLUtils.getStaticCustomerId person personPhone
   nwAddress <- asks (.nwAddress)
   udf1 <- SLUtils.getPersonUdf1 person
-  offerBasket <- Payment.mkOfferBasket merchantId city.id (Just place.id) Payment.Normal total 1
+  offerBasket <- Payment.mkOfferBasket merchantId city.id (Just place.id) Payment.ParkingBooking total 1
   let createOrderReqFor orderId =
         Payment.CreateOrderReq
           { orderId = orderId,
@@ -477,7 +468,7 @@ payOnline city place recovery now req = do
             metadataExpiryInMins = Nothing,
             metadataGatewayReferenceId = Nothing,
             webhookUrl = Just nwAddress,
-            splitSettlementDetails = splitSettlementDetails,
+            splitSettlementDetails = Nothing, -- a towing fee has no vendors to split between
             basket = offerBasket,
             paymentRules = Nothing,
             autoRefundPostSuccess = Nothing,
@@ -488,13 +479,13 @@ payOnline city place recovery now req = do
           }
   let commonMerchantId = cast @DM.Merchant @DPayment.Merchant merchantId
       commonPersonId = cast @DP.Person @DPayment.Person payerId
-      createOrderCall = Payment.createOrder merchantId city.id (Just place.id) Payment.Normal (Just person.id.getId) person.clientSdkVersion Nothing
+      createOrderCall = Payment.createOrder merchantId city.id (Just place.id) Payment.ParkingBooking (Just person.id.getId) person.clientSdkVersion Nothing
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
   let createWalletCall = Wallet.createWallet merchantId city.id
   -- The gateway's configured order validity, as the FRFS orders pass it: the order gets a validTill, and the payment framework refunds a
   -- payment that lands after it or that no longer matches a towing.
-  mbPaymentOrderValidity <- Payment.getPaymentOrderValidity merchantId city.id (Just place.id) Payment.Normal
-  let createOrderWithId orderId = DPayment.createOrderService commonMerchantId (Just $ cast city.id) commonPersonId mbPaymentOrderValidity Nothing Payment.Normal isMetroTestTransaction (createOrderReqFor orderId) createOrderCall (Just createWalletCall) False Nothing False
+  mbPaymentOrderValidity <- Payment.getPaymentOrderValidity merchantId city.id (Just place.id) Payment.ParkingBooking
+  let createOrderWithId orderId = DPayment.createOrderService commonMerchantId (Just $ cast city.id) commonPersonId mbPaymentOrderValidity Nothing Payment.ParkingBooking isMetroTestTransaction (createOrderReqFor orderId) createOrderCall (Just createWalletCall) False Nothing False
   mbOpenOrder <- openOrder recovery
   -- Nothing back from the payment library means that the open order has expired, by the library's own rule (the same for every service).
   mbReused <- join <$> traverse (createOrderWithId . (.id.getId)) mbOpenOrder
@@ -596,8 +587,9 @@ fieldSteps =
     (DVR.InTransit, DVR.Delivered)
   ]
 
--- | A field step: moves the status one step, adds photos, or both. Only the assigned agent, or the person who assigned the
--- towing, may do it. At least 4 Pickup photos are needed before InTransit and at least 2 Yard photos before Delivered.
+-- | A field step: moves the status one step, adds photos (uploaded through the violations media route of the place), or both. Only the
+-- assigned agent, or the person who assigned the towing, may do it. At least 4 Pickup photos are needed before InTransit and at least
+-- 2 Yard photos before Delivered.
 field :: DTP.TicketPlace -> TA.TowingCaller -> DVR.VehicleRecovery -> Text -> API.TowingFieldReq -> Flow (DVR.VehicleRecovery, Int)
 field place caller recovery requestorId req = do
   -- Other staff (the city manager) may add photos, as ParkWise lets anyone upload evidence, but cannot move the towing on.
@@ -608,7 +600,7 @@ field place caller recovery requestorId req = do
   forM_ req.newPhotos $ \photo -> do
     unless (photo.stage `elem` ["Pickup", "Yard", "ReleaseVehicle", "ReleaseId", "Other"]) $ throwError $ InvalidRequest "stage must be Pickup, Yard, ReleaseVehicle, ReleaseId or Other"
     mbMedia <- mediaFileOf photo.mediaFileId
-    unless (maybe False (mediaOfPlace place.id.getId) (mbMedia >>= (.s3FilePath))) $ throwError $ InvalidRequest "Photo not found"
+    unless (maybe False (PV.mediaOfPlace place.id) (mbMedia >>= (.s3FilePath))) $ throwError $ InvalidRequest "Photo not found"
   let added =
         [ DVR.RecoveryPhoto
             { stage = photo.stage,
@@ -639,19 +631,8 @@ field place caller recovery requestorId req = do
 mediaFileOf :: Text -> Flow (Maybe DMF.MediaFile)
 mediaFileOf = QMediaFile.findById . Id
 
-mediaDomain :: Text
-mediaDomain = "parking-towing"
-
-mediaOfPlace :: Text -> Text -> Bool
-mediaOfPlace placeId path = (mediaDomain <> "/" <> placeId <> "/") `T.isInfixOf` path && not (".." `T.isInfixOf` path)
-
 -- | Base64 content of a stored photo; a photo that can't be read is left out.
 fetchPhoto :: Text -> Flow (Maybe Text)
 fetchPhoto path =
   withTryCatch "Towing:fetchPhoto" (S3.get (T.unpack path))
     >>= either (\err -> logError ("Towing photo " <> path <> ": " <> show err) $> Nothing) (pure . Just)
-
-uploadMedia :: DM.Merchant -> DTP.TicketPlace -> IssueCommon.IssueMediaUploadReq -> Flow IssueCommon.IssueMediaUploadRes
-uploadMedia merchant place req = do
-  (mbUploaded, _) <- IssueAction.mediaUploadToS3WithFallback merchant.mediaFileSizeUpperLimit merchant.mediaFileUrlPattern req mediaDomain place.id.getId
-  mbUploaded & fromMaybeM (InvalidRequest "Photo upload failed")

@@ -520,6 +520,7 @@ apis:
         capability: city-operations.parking.read
 
   # Towing: vehicle_recovery rows (recoveryType Towing), created when a Towing violation is approved, see SharedLogic/Towing.hs
+  # Also the tow agent's list of its own jobs: the seed grants this route to parking_towing.field too, and an agent only gets its own.
   - GET:
       endpoint: /ticket/places/{placeId}/towing
       name: GetTicketPlaceTowings
@@ -540,27 +541,6 @@ apis:
         actorInfo: requestorId
       migrate:
         capability: city-operations.parking_towing.read
-
-  # The caller's own towings, for the tow agent: the list is always of the caller (requestorId), whatever is asked.
-  # Declared before /towing/{recoveryId} so that "mine" is never read as a towing id.
-  - GET:
-      endpoint: /ticket/places/{placeId}/towing/mine
-      name: GetTicketPlaceTowingsMine
-      auth: ApiAuthV2
-      params:
-        placeId: Id TicketPlace
-      query:
-        - status: RecoveryStatus
-        - limit: Int
-        - offset: Int
-      response:
-        type: TowingListResp
-      helperApiExtra:
-        query:
-          - requestorId: Text
-        actorInfo: requestorId
-      migrate:
-        capability: city-operations.parking_towing.field
 
   # The agencies the city manager can give a towing to: logins with the TOWING_AGENCY role, and whether each holds this cluster.
   # Declared before /towing/{recoveryId} so that "agencies" is never read as a towing id.
@@ -627,19 +607,6 @@ apis:
         actorInfo: requestorId
       migrate:
         capability: city-operations.parking_towing.dispatch
-
-  - POST:
-      endpoint: /ticket/places/{placeId}/towing/media
-      name: PostTicketPlaceTowingMedia
-      auth: ApiAuthV2
-      params:
-        placeId: Id TicketPlace
-      multipart:
-        type: IssueMediaUploadReq
-      response:
-        type: IssueMediaUploadRes
-      migrate:
-        capability: city-operations.parking_towing.field
 
   - POST:
       endpoint: /ticket/places/{placeId}/towing/{recoveryId}/field
@@ -713,6 +680,7 @@ types:
     reporterType: RequestorType
     createdAt: UTCTime
     updatedAt: UTCTime
+    towingId: Maybe (Id VehicleRecovery) # the towing of an approved Towing violation; Nothing when there is none
   TowingManageAction:
     enum: "Accept,Assign,Cancel,Pay,Release"
     derive: "HttpInstance"
@@ -742,7 +710,7 @@ types:
 
   TowingPhotoReq:
     stage: Text # Pickup, Yard or Other
-    mediaFileId: Text # uploaded through /towing/media of the same place
+    mediaFileId: Text # uploaded through /violations/media of the same place
     caption: Maybe Text
     lat: Maybe Double
     lon: Maybe Double

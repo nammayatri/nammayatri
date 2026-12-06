@@ -40,12 +40,10 @@ module Domain.Action.Dashboard.AppManagement.Tickets
     postTicketPlaceViolationRespond,
     getTicketCityViolations,
     getTicketPlaceTowings,
-    getTicketPlaceTowingsMine,
     getTicketPlaceTowingAgencies,
     postTicketPlaceTowingAgency,
     getTicketPlaceTowing,
     postTicketPlaceTowingManage,
-    postTicketPlaceTowingMedia,
     postTicketPlaceTowingField,
     postTicketPlaceTowingWaiveFee,
   )
@@ -601,7 +599,7 @@ getTicketPlaceViolation merchantShortId opCity placeId violationId = do
   city <- operatingCity merchantShortId opCity
   place <- placeInCity city placeId
   violation <- PV.getOfPlace place violationId
-  details <- PV.toView violation & fromMaybeM (InvalidRequest "Violation not found")
+  details <- PV.toView violation & fromMaybeM (InvalidRequest "Violation not found") >>= PV.withTowing
   photos <- PV.fetchPhotos place.id details.mediaFileIds
   pure details {API.photos = Just photos}
 
@@ -646,22 +644,6 @@ getTicketPlaceTowings merchantShortId opCity placeId status vehicleNumber agentI
   place <- placeInCity city placeId
   caller <- TA.callerKind requestorId
   Towing.list place caller requestorId status vehicleNumber agentId limit offset
-
--- | The caller's own towings, for the tow agent: always of the caller (requestorId), so no agent can read another agent's list.
-getTicketPlaceTowingsMine ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  Kernel.Types.Id.Id DTP.TicketPlace ->
-  Kernel.Prelude.Maybe DVR.RecoveryStatus ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  Environment.Flow API.TowingListResp
-getTicketPlaceTowingsMine merchantShortId opCity placeId status limit offset mbRequestorId = do
-  requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
-  city <- operatingCity merchantShortId opCity
-  place <- placeInCity city placeId
-  Towing.list place TA.CallerAgent requestorId status Nothing Nothing limit offset
 
 getTicketPlaceTowing ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -730,18 +712,6 @@ postTicketPlaceTowingManage merchantShortId opCity placeId recoveryId mbRequesto
     API.Pay -> Towing.pay city place recovery requestorId req
     API.Release -> (\r -> (r, Nothing)) <$> Towing.release recovery req
   pure API.TowingManageResp {request = Towing.toSummary updated, orderResponse = orderResponse}
-
-postTicketPlaceTowingMedia ::
-  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
-  Kernel.Types.Beckn.Context.City ->
-  Kernel.Types.Id.Id DTP.TicketPlace ->
-  IssueManagement.Common.UI.Issue.IssueMediaUploadReq ->
-  Environment.Flow IssueManagement.Common.UI.Issue.IssueMediaUploadRes
-postTicketPlaceTowingMedia merchantShortId opCity placeId req = do
-  merchant <- findMerchantByShortId merchantShortId
-  city <- operatingCity merchantShortId opCity
-  place <- placeInCity city placeId
-  Towing.uploadMedia merchant place req
 
 -- | Moves a towing through its field steps and adds photos: the work of the agent.
 postTicketPlaceTowingField ::

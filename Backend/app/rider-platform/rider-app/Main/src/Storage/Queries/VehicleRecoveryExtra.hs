@@ -1,6 +1,6 @@
-module Storage.Queries.VehicleRecoveryExtra (findBySource, findByPaymentOrderId, findTowingsOfPlace) where
+module Storage.Queries.VehicleRecoveryExtra (findBySource, findBySources, findByPaymentOrderId, findTowingsOfPlace) where
 
-import Kernel.Beam.Functions (findAllWithOptionsKV, findOneWithKV)
+import Kernel.Beam.Functions (findAllWithKV, findAllWithOptionsKV, findOneWithKV)
 import Kernel.Prelude
 import qualified Sequelize as Se
 import qualified VehicleRecovery.Domain.Types.VehicleRecovery as DVR
@@ -19,6 +19,20 @@ findBySource sourceType sourceId =
     [ Se.And
         [ Se.Is Beam.sourceType $ Se.Eq sourceType,
           Se.Is Beam.sourceId $ Se.Eq sourceId
+        ]
+    ]
+
+-- | The recoveries made for any of these sources of one type, for example the towings of a page of violations.
+findBySources ::
+  BeamFlow m r =>
+  DVR.RecoverySourceType ->
+  [Text] ->
+  m [DVR.VehicleRecovery]
+findBySources sourceType sourceIds =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.sourceType $ Se.Eq sourceType,
+          Se.Is Beam.sourceId $ Se.In sourceIds
         ]
     ]
 
