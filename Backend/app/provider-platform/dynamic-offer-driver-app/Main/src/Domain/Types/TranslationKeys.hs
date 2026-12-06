@@ -20,6 +20,7 @@ module Domain.Types.TranslationKeys
     AcUsageMessage (..),
     DummyRideSkipReason (..),
     dummyRideSkipReasonText,
+    PreferenceLockSource (..),
     PushWord (..),
     RcRuleFailure (..),
     DocumentRejectReason (..),
@@ -97,6 +98,8 @@ data TranslationKey
   | -- A rider-feedback badge, by the key the rider platform sends with it
     FeedbackBadge_Name Text
   | OfferRedemption_Message DOffer.DriverRedemptionMethod
+  | -- Who manages the driver's locked preferences, on the preference GETs
+    PreferenceLock_Message PreferenceLockSource
   deriving stock (Eq)
 
 instance Show TranslationKey where
@@ -143,6 +146,7 @@ instance Show TranslationKey where
     DocumentField_ImageText d f n -> dotted ["DocumentField", "ImageText", keyName d, f, n]
     FeedbackBadge_Name badgeKey -> dotted ["FeedbackBadge", "Name", badgeKey]
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
+    PreferenceLock_Message source -> dotted ["PreferenceLock", "Message", keyName source]
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
 -- the dashboard lists such keys from where their names live (wallet items from 'allWalletReferences').
@@ -176,7 +180,8 @@ instance IsTranslationKey TranslationKey where
         map ServiceTier_LongDescription serviceTiers,
         map OnboardingAs_Name [DI.FLEET_DRIVER, DI.INDIVIDUAL],
         map PushValue_Word [minBound .. maxBound],
-        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION]
+        map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION],
+        map PreferenceLock_Message [minBound .. maxBound]
       ]
     where
       documentTypes = [minBound .. maxBound]
@@ -228,6 +233,7 @@ instance IsTranslationKey TranslationKey where
     DocumentField_ImageText {} -> Nothing
     FeedbackBadge_Name _ -> Nothing
     OfferRedemption_Message _ -> Nothing
+    PreferenceLock_Message _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
 allDocumentOnboardingStages =
@@ -325,6 +331,10 @@ dummyRideSkipReasonText = \case
   DriverAlreadyOnRide -> "Driver on ride"
   GpsIssue -> "GPS issue"
   UnknownReason -> "Unknown error"
+
+-- | Who manages a driver's locked preferences ("Managed by your fleet" / "Managed by your campaign").
+data PreferenceLockSource = FleetLock | CampaignLock
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The praise word in the ride-started push.
 data PushWord = OfferAdjective

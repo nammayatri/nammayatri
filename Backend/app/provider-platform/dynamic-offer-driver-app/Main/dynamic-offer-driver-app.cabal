@@ -539,6 +539,7 @@ library
       Domain.Types.DocumentOnboardingStage
       Domain.Types.DriverFlowStatus
       Domain.Types.DriverLocation
+      Domain.Types.DriverPreferencePolicy
       Domain.Types.DriverWallet
       Domain.Types.Event.RideEndedEvent
       Domain.Types.External.LiveEKD
@@ -635,6 +636,7 @@ library
       SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout
       SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout
       SharedLogic.Allocator.Jobs.PickupProgress.CheckDriverPickupProgress
+      SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy
       SharedLogic.Allocator.Jobs.Reconciliation.Reconciliation
       SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationScheduler
       SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationSweep
@@ -741,6 +743,7 @@ library
       SharedLogic.DriverPool.DriverPoolMigrations
       SharedLogic.DriverPool.LTSDataSync
       SharedLogic.DriverPool.Types
+      SharedLogic.DriverPreferencePolicy
       SharedLogic.DriverSupplyCounter
       SharedLogic.DriverSupplyMetrics
       SharedLogic.DummySignatureAuth
@@ -2702,6 +2705,9 @@ test-suite driver-app-test
   main-is: Main.hs
   other-modules:
       ClientFeaturesTests
+      DriverPreferencePolicyTests
+      Fixtures
+      MgCampaignTests
       MgMetricsTimeWindowTests
       NavigationGuidePointsTests
       NavigationTilesTests

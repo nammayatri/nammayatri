@@ -3,6 +3,7 @@
 module API.Types.UI.DriverAreaPreference where
 
 import Data.OpenApi (ToSchema)
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Maps
 import qualified Kernel.Prelude
@@ -12,6 +13,7 @@ import Tools.Auth
 
 data AreaPreferenceInfoRes = AreaPreferenceInfoRes
   { enabled :: Kernel.Prelude.Bool,
+    lockMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     lockedByFleet :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     minCells :: Kernel.Prelude.Int,
     radiusArea :: Kernel.Prelude.Maybe RadiusAreaSelection,

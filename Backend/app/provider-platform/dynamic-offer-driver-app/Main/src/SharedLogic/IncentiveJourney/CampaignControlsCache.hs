@@ -53,7 +53,10 @@ data CampaignControls = CampaignControls
     autoAssign :: Maybe A.Value,
     autoAssignEnableIn :: Mg.ControlFeatureEnableIn,
     poolingPriority :: Maybe A.Value,
-    poolingEnableIn :: Mg.ControlFeatureEnableIn
+    poolingEnableIn :: Mg.ControlFeatureEnableIn,
+    preferencePolicy :: Maybe A.Value,
+    preferencePolicyEnableIn :: Mg.ControlFeatureEnableIn,
+    showAssuredLabel :: Bool
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
@@ -118,5 +121,8 @@ toControls cjm milestones journeyType =
           autoAssign = parsed.autoAssign,
           autoAssignEnableIn = parsed.autoAssignEnableIn,
           poolingPriority = parsed.poolingPriority,
-          poolingEnableIn = parsed.poolingEnableIn
+          poolingEnableIn = parsed.poolingEnableIn,
+          preferencePolicy = parsed.preferencePolicy,
+          preferencePolicyEnableIn = parsed.preferencePolicyEnableIn,
+          showAssuredLabel = parsed.showAssuredLabel
         }

@@ -99,7 +99,7 @@ domains :: [Domain]
 domains =
   map translationsDomain ["Document", "FleetOwnerDocument"]
     <> [onboardingStageDomain, onboardingFlowDomain]
-    <> map translationsDomain ["Verification", "ServiceTier", "OnboardingAs", "FleetType", "DocumentDecision", "RcRule", "DocumentReason", "AcUsage", "DummyRide", "Coins", "Earnings", "PushValue", "OfferRedemption"]
+    <> map translationsDomain ["Verification", "ServiceTier", "OnboardingAs", "FleetType", "DocumentDecision", "RcRule", "DocumentReason", "AcUsage", "DummyRide", "Coins", "Earnings", "PushValue", "OfferRedemption", "PreferenceLock"]
     <> [walletDomain, documentFieldDomain, pushDomain, smsDomain]
 
 findDomain :: Text -> Flow Domain

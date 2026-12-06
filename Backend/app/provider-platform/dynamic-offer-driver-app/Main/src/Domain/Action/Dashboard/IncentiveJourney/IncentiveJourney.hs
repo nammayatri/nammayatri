@@ -31,6 +31,7 @@ where
 import qualified API.Types.ProviderPlatform.IncentiveJourney.IncentiveJourney as Common
 import qualified AWS.S3 as S3
 import qualified Dashboard.Common
+import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import Data.Time (Day)
@@ -52,6 +53,7 @@ import qualified Lib.IncentiveJourney.Domain.Action.Dashboard.Provider as LibPro
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Types.BulkAssignUserCohortFromS3 as DBulkAssign
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as Fields
+import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourney as CQJourney
@@ -63,9 +65,9 @@ import SharedLogic.Allocator
   ( AllocatorJobType (..),
     BulkUserCohortMappingUploadJobData (..),
   )
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.FleetDriverSettings as FDS
 import qualified SharedLogic.IncentiveJourney as SLJourney
-import qualified SharedLogic.IncentiveJourney.CampaignControlsCache as CampaignControlsCache
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaignSync
 import qualified SharedLogic.Merchant as SMerchant
 import Storage.Beam.Finance ()
@@ -75,6 +77,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVeh
+import Tools.Error (FleetDriverSettingsError (InvalidPreferencePolicy))
 import qualified Tools.Fields as Fields
 
 mkHandle :: ServiceHandle Environment.Flow
@@ -323,16 +326,21 @@ postIncentiveJourneyCohortJourneyCreate ::
   Kernel.Types.Beckn.Context.City ->
   Common.CreateCohortJourneyMappingReq ->
   Environment.Flow Common.CreateCohortJourneyMappingRes
-postIncentiveJourneyCohortJourneyCreate merchantShortId =
-  LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId)
+postIncentiveJourneyCohortJourneyCreate merchantShortId opCity req = do
+  validateControlFeatures req.controlFeatures
+  res <- LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId) opCity req
+  DPP.onCampaignSaved (cast res.cohortJourneyMappingId)
+  pure res
 
 postIncentiveJourneyCohortJourneyRoll ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
   Common.RollCohortJourneyMappingReq ->
   Environment.Flow Common.RollCohortJourneyMappingRes
-postIncentiveJourneyCohortJourneyRoll merchantShortId =
-  LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId)
+postIncentiveJourneyCohortJourneyRoll merchantShortId opCity req = do
+  res <- LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId) opCity req
+  DPP.onCampaignSaved (cast res.cohortJourneyMappingId)
+  pure res
 
 putIncentiveJourneyCohortJourneyUpdate ::
   ShortId DM.Merchant ->
@@ -340,9 +348,28 @@ putIncentiveJourneyCohortJourneyUpdate ::
   Common.UpdateCohortJourneyMappingReq ->
   Environment.Flow APISuccess
 putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity req = do
+  validateControlFeatures req.controlFeatures
   res <- LibProvider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId) opCity req
-  CampaignControlsCache.refreshCampaignControls (cast req.cohortJourneyMappingId)
+  DPP.onCampaignSaved (cast req.cohortJourneyMappingId)
   pure res
+
+-- | Before any write: the PreferencePolicy perk decodes strictly, and the Assured label sits next to a perk.
+validateControlFeatures :: Maybe A.Value -> Environment.Flow ()
+validateControlFeatures controlFeatures = do
+  when (Mg.assuredLabelWithoutPerk controlFeatures) $
+    throwError $
+      InvalidRequest "ShowAssuredLabel needs a perk in controlFeatures (AutoAssign, PoolingPriority, CanDxCancelBooking or PreferencePolicy)"
+  -- One perk slot: a second or empty PreferencePolicy entry would be silently dropped or lock nothing.
+  let policyEntries = case controlFeatures of
+        Just (A.Array items) -> length (filter ((== Just "PreferencePolicy") . Mg.featureName) (toList items))
+        _ -> 0
+      policyConfig = (Mg.parseControlFeatures controlFeatures).preferencePolicy
+  when (policyEntries > 1) $ throwError $ InvalidPreferencePolicy "Only one PreferencePolicy entry is allowed"
+  when (policyEntries == 1 && isNothing policyConfig) $
+    throwError $ InvalidPreferencePolicy "PreferencePolicy needs a config"
+  whenJust policyConfig $ \config -> case A.fromJSON config of
+    A.Error err -> throwError $ InvalidPreferencePolicy (T.pack err)
+    A.Success policy -> whenJust (DPP.campaignPolicyError policy) (throwError . InvalidPreferencePolicy)
 
 getIncentiveJourneyCohortJourneyList ::
   ShortId DM.Merchant ->
