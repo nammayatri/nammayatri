@@ -774,8 +774,18 @@ getDriverOperatorDashboardAnalyticsAllTime merchantShortId opCity requestorId = 
               ++ AnalyticsExtra.zipJusts gaugeMetrics mbGaugeRes
       else AnalyticsExtra.handleCacheMissForAnalyticsAllTimeCommon transporterConfig DP.OPERATOR operator.id.getId allTimeKeysData
   logTagInfo "AllTimeFallbackRes" (show res)
-  (totalRides, ratingSum, ratingCount, cancelCount, acceptationCount, totalRequestCount, redisAssociated, redisActive, redisEnabled) <-
+  (operatorRides, operatorRatingSum, operatorRatingCount, operatorCancels, operatorAccepts, operatorRequests, redisAssociated, redisActive, redisEnabled) <-
     Analytics.extractOperatorAnalyticsData res
+  (totalRides, ratingSum, ratingCount, cancelCount, acceptationCount, totalRequestCount) <-
+    AnalyticsExtra.addActiveFleetOwnerRateCounters
+      transporterConfig
+      operator.id.getId
+      operatorRides
+      operatorRatingSum
+      operatorRatingCount
+      operatorCancels
+      operatorAccepts
+      operatorRequests
   mbStats <- QFleetOps.findByPrimaryKey operator.id.getId
   -- No stats row yet: keep the Redis gauges extract returned. A row uses its columns.
   let (mbTotalAssociatedDriver, mbTotalActiveDrivers, mbTotalEnabledDrivers) =
@@ -828,7 +838,10 @@ getDriverOperatorDashboardAnalyticsAllTime merchantShortId opCity requestorId = 
         incompleteFirstSubscription = kpis.incompleteFirstSubscription,
         documentSubmissionCompletedDrivers = kpis.documentSubmissionCompletedDrivers,
         documentSubmissionCompletedVehicles = kpis.documentSubmissionCompletedVehicles,
-        planActiveDrivers = kpis.planActiveDrivers,
+        planActiveDrivers =
+          case (mbTotalActiveDrivers, kpis.fleetMediatedDriverCount) of
+            (Just dcoActive, Just fleetDrivers) -> Just (dcoActive + fleetDrivers)
+            _ -> Nothing,
         lowSubscriptionBalanceDrivers = kpis.lowSubscriptionBalanceDrivers,
         inactiveDrivers30 = kpis.inactiveDrivers30,
         inactiveDrivers60 = kpis.inactiveDrivers60,

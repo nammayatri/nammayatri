@@ -567,9 +567,10 @@ incrementTotalRequestCountBatch ::
   [(Text, Text)] -> -- List of (fleetOwnerId, driverId) pairs
   DTTC.TransporterConfig ->
   -- | Runs the Postgres writes, then the Redis counters, inside the entity lock.
-  (Text -> m () -> m () -> m ()) ->
+  -- The Redis action receives the per-metric once-guard from the claim.
+  (Text -> m () -> ((Text -> m () -> m ()) -> m ()) -> m ()) ->
   -- | Redis counters. Runs after the overall and daily Postgres rows, with the driver count added.
-  (Text -> Int -> m ()) ->
+  ((Text -> m () -> m ()) -> Text -> Int -> m ()) ->
   m ()
 incrementTotalRequestCountBatch fleetDriverPairs transporterConfig claimEntity afterOverallWrite = do
   nowUTCTime <- getCurrentTime
@@ -583,7 +584,7 @@ incrementTotalRequestCountBatch fleetDriverPairs transporterConfig claimEntity a
   forM_ groupedByFleet $ \(fleetOwnerId, driverIds) ->
     Redis.withWaitAndLockRedis (makeFleetOperatorMetricLockKey fleetOwnerId) 10 5000 $ do
       let driverCount = length driverIds
-      claimEntity fleetOwnerId (writeRequestCounts fleetOwnerId driverIds driverCount nowUTCTime merchantLocalDate) (afterOverallWrite fleetOwnerId driverCount)
+      claimEntity fleetOwnerId (writeRequestCounts fleetOwnerId driverIds driverCount nowUTCTime merchantLocalDate) (\once -> afterOverallWrite once fleetOwnerId driverCount)
   where
     writeRequestCounts fleetOwnerId driverIds driverCount nowUTCTime merchantLocalDate = do
       -- Update or create overall stats (increment by number of drivers)

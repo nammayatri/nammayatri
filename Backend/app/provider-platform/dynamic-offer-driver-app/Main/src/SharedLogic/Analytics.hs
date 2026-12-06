@@ -74,6 +74,25 @@ useClickhouseForOnlineDuration :: Maybe Day -> Day -> Bool
 useClickhouseForOnlineDuration mbCutoff fromDay =
   maybe False (fromDay >=) mbCutoff
 
+-- | The fleet dashboard's totalActiveDrivers: drivers linked to the fleet. Redis holds the count.
+-- A missing key uses the same association count the fleet all-time fallback uses.
+-- Nothing means that lookup failed. Just 0 is an empty association list.
+fleetActiveDriverCount ::
+  ( MonadFlow m,
+    Redis.HedisFlow m r,
+    HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
+  ) =>
+  Text ->
+  m (Maybe Int)
+fleetActiveDriverCount fleetOwnerId = do
+  mbCount <- Redis.get @Int (makeFleetAnalyticsKey fleetOwnerId ACTIVE_DRIVER_COUNT)
+  case mbCount of
+    Just n -> pure (Just n)
+    Nothing -> do
+      mbDriverIds <- CFDA.getDriverIdsByFleetOwnerId fleetOwnerId
+      pure $ length <$> mbDriverIds
+
 -- | Inactive drivers in a window: average online hours below the threshold.
 -- Drivers with no summed row count as 0 hours. The caller passes only drivers eligible for that window.
 countInactiveDriversInWindow ::
@@ -99,7 +118,7 @@ data OperatorAllTimeKpis = OperatorAllTimeKpis
     incompleteFirstSubscription :: Maybe Int,
     documentSubmissionCompletedDrivers :: Maybe Int,
     documentSubmissionCompletedVehicles :: Maybe Int,
-    planActiveDrivers :: Maybe Int,
+    fleetMediatedDriverCount :: Maybe Int,
     lowSubscriptionBalanceDrivers :: Maybe Int,
     inactiveDrivers30 :: Maybe Int,
     inactiveDrivers60 :: Maybe Int,
@@ -117,7 +136,7 @@ emptyOperatorAllTimeKpis =
       incompleteFirstSubscription = Nothing,
       documentSubmissionCompletedDrivers = Nothing,
       documentSubmissionCompletedVehicles = Nothing,
-      planActiveDrivers = Nothing,
+      fleetMediatedDriverCount = Nothing,
       lowSubscriptionBalanceDrivers = Nothing,
       inactiveDrivers30 = Nothing,
       inactiveDrivers60 = Nothing,
@@ -148,9 +167,11 @@ computeOperatorAllTimeKpis transporterConfig operatorId = do
 
   roster <- SDFStatus.getOperatorAssociatedDrivers operatorId
   let driverIds = Set.toList $ Set.fromList roster.allDriverIds
-      ownerIds = map getId driverIds
       dcoDriverIds = Set.toList $ Set.fromList roster.dcoDriverIds
+      dcoOwnerIds = map getId dcoDriverIds
       fleetOwnerIds = roster.fleetOwnerIds
+  fleetActiveCounts <- mapM fleetActiveDriverCount fleetOwnerIds
+  let fleetMediatedDriverCount = sum <$> sequence fleetActiveCounts
 
   -- Lifetime ride buckets from driver_stats.total_rides (one row per driver).
   -- >=1 / >=10 / >=50 are totalRides > 0 / > 9 / > 49.
@@ -190,14 +211,14 @@ computeOperatorAllTimeKpis transporterConfig operatorId = do
                 mbTotal <- QDriverStatsExtra.sumOnlineDurationSeconds (cast <$> enabledIds)
                 pure $ fromSeconds =<< mbTotal
 
-  -- Plan-active now (all associated). Status ACTIVE only — expiry job is source of truth.
-  planActiveOwnerIds <- QSubscriptionPurchaseExtra.findActiveOwnerIdsByOwnerIds ownerIds DSP.DRIVER
+  -- Direct drivers with an active subscription. Plan Active Drivers adds each associated
+  -- fleet owner's totalActiveDrivers in the handler. This list is only the direct drivers,
+  -- and low balance still needs their ids.
+  planActiveOwnerIds <- QSubscriptionPurchaseExtra.findActiveOwnerIdsByOwnerIds dcoOwnerIds DSP.DRIVER
   let planActiveSet = Set.fromList planActiveOwnerIds
-      planActiveDrivers = Set.size planActiveSet
 
   -- Incomplete first subscription: DCO (operator-code) associations − completed/active first purchase.
-  -- Fleet-mediated drivers excluded until product confirms roster scope.
-  let dcoOwnerIds = map getId dcoDriverIds
+  -- Fleet drivers cannot buy a subscription, so they stay out of this gap too.
   purchasedCount <-
     QSubscriptionPurchaseExtra.findDistinctOwnersWithStatuses
       dcoOwnerIds
@@ -219,9 +240,9 @@ computeOperatorAllTimeKpis transporterConfig operatorId = do
   verifiedRcIds <- Set.fromList <$> QVRCExtra.findVerifiedIdsByIds (Set.toList rcIds)
   let documentSubmissionCompletedVehicles = Set.size verifiedRcIds
 
-  -- Low subscription balance: RideCredit among drivers with an active plan only
-  -- (no plan / no account ⇒ excluded)
-  accounts <-
+  -- Low balance: direct drivers under the threshold, plus every driver of a fleet whose own
+  -- RideCredit balance is under the threshold. A fleet with no account adds nobody.
+  dcoAccounts <-
     if null planActiveOwnerIds
       then pure []
       else
@@ -230,17 +251,33 @@ computeOperatorAllTimeKpis transporterConfig operatorId = do
           (Just Account.DRIVER)
           Account.RideCredit
           Nothing
-  let lowBalanceTotal =
-        Set.size $
-          Set.fromList $
-            mapMaybe
-              ( \acc ->
-                  acc.counterpartyId >>= \cid ->
-                    if Set.member cid planActiveSet && acc.balance < lowBalanceThreshold
-                      then Just cid
-                      else Nothing
-              )
-              accounts
+  fleetAccounts <-
+    if null fleetOwnerIds
+      then pure []
+      else
+        QAccount.findAllByCounterpartyIdsAndType
+          (map Just fleetOwnerIds)
+          (Just Account.FLEET_OWNER)
+          Account.RideCredit
+          Nothing
+  let lowFleetOwnerIds =
+        mapMaybe
+          ( \acc ->
+              acc.counterpartyId >>= \cid ->
+                if acc.balance < lowBalanceThreshold then Just cid else Nothing
+          )
+          fleetAccounts
+  lowFleetActiveCounts <- mapM fleetActiveDriverCount lowFleetOwnerIds
+  let dcoLowDrivers =
+        mapMaybe
+          ( \acc ->
+              acc.counterpartyId >>= \cid ->
+                if Set.member cid planActiveSet && acc.balance < lowBalanceThreshold
+                  then Just cid
+                  else Nothing
+          )
+          dcoAccounts
+      lowBalanceTotal = (Set.size (Set.fromList dcoLowDrivers) +) <$> (sum <$> sequence lowFleetActiveCounts)
 
   -- Inactive 30/60/90 over completed days only (through yesterday), so today's
   -- unflushed Redis duration is excluded. Nothing unless collection covers that window.
@@ -310,8 +347,8 @@ computeOperatorAllTimeKpis transporterConfig operatorId = do
         incompleteFirstSubscription = Just incompleteFirstSubscription,
         documentSubmissionCompletedDrivers = Just documentSubmissionCompletedDrivers,
         documentSubmissionCompletedVehicles = Just documentSubmissionCompletedVehicles,
-        planActiveDrivers = Just planActiveDrivers,
-        lowSubscriptionBalanceDrivers = Just lowBalanceTotal,
+        fleetMediatedDriverCount,
+        lowSubscriptionBalanceDrivers = lowBalanceTotal,
         inactiveDrivers30,
         inactiveDrivers60,
         inactiveDrivers90
@@ -474,7 +511,7 @@ applyFleetOperatorAnalytics ::
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv
   ) =>
   TC.TransporterConfig ->
-  (Text -> m () -> m () -> m ()) ->
+  (Text -> m () -> ((Text -> m () -> m ()) -> m ()) -> m ()) ->
   FleetOperatorAnalytics ->
   m ()
 applyFleetOperatorAnalytics transporterConfig claimEntity fact =
@@ -507,15 +544,17 @@ applyFleetOperatorAnalytics transporterConfig claimEntity fact =
           then pure Nothing
           else fmap Just $
             awaitableFork "AnalyticsSearchOperator" $
-              SFleetOperatorStats.incrementTotalRequestCountBatch operatorDriverPairs transporterConfig claimEntity $ \operatorId driverCount ->
-                incrOperatorCounter transporterConfig operatorId TOTAL_REQUEST_COUNT (fromIntegral driverCount)
+              SFleetOperatorStats.incrementTotalRequestCountBatch operatorDriverPairs transporterConfig claimEntity $ \once operatorId driverCount ->
+                once (show TOTAL_REQUEST_COUNT) $
+                  incrOperatorCounter transporterConfig operatorId TOTAL_REQUEST_COUNT (fromIntegral driverCount)
       fleetAwaitable <-
         if null fleetDriverPairs
           then pure Nothing
           else
             fmap Just $
               awaitableFork "AnalyticsSearchFleet" $
-                SFleetOperatorStats.incrementTotalRequestCountBatch fleetDriverPairs transporterConfig claimEntity (\_ _ -> pure ())
+                SFleetOperatorStats.incrementTotalRequestCountBatch fleetDriverPairs transporterConfig claimEntity $ \once fleetOwnerId driverCount ->
+                  incrFleetRateCounters once transporterConfig fleetOwnerId [(TOTAL_REQUEST_COUNT, fromIntegral driverCount)]
       awaitFleetAnalytics (catMaybes [operatorAwaitable, fleetAwaitable])
     RatingSubmitted driverId ratingValue shouldIncrementCount _rideId _totalRatingCount _submissionId ->
       forOperatorAndFleet
@@ -542,12 +581,15 @@ applyFleetOperatorAnalytics transporterConfig claimEntity fact =
               claimEntity
                 operatorId
                 (step operatorId)
-                (forM_ operatorCounters $ \(metric, amount) -> incrOperatorCounter transporterConfig operatorId metric amount)
+                ( \once ->
+                    forM_ operatorCounters $ \(metric, amount) ->
+                      once (show metric) (incrOperatorCounter transporterConfig operatorId metric amount)
+                )
       fleetAwaitable <-
         forM mbFleetOwner $ \fleetOwner ->
           awaitableFork tag $
             Redis.withWaitAndLockRedis (SFleetOperatorStats.makeFleetOperatorMetricLockKey fleetOwner.fleetOwnerId) 10 5000 $
-              claimEntity fleetOwner.fleetOwnerId (step fleetOwner.fleetOwnerId) (pure ())
+              claimEntity fleetOwner.fleetOwnerId (step fleetOwner.fleetOwnerId) (\once -> incrFleetRateCounters once transporterConfig fleetOwner.fleetOwnerId operatorCounters)
       awaitFleetAnalytics (operatorAwaitables <> maybeToList fleetAwaitable)
     awaitFleetAnalytics awaitables = do
       results <- mapM (L.await Nothing) awaitables
