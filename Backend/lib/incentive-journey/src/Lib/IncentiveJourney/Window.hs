@@ -11,6 +11,8 @@ module Lib.IncentiveJourney.Window
     isJourneyWindowActive,
     isWithinTimeBound,
     onlineMinuteCreditSegments,
+    onlineMinutesInsideOutside,
+    onlineMinutesInsideOutsideIntervals,
   )
 where
 
@@ -62,6 +64,29 @@ onlineMinuteCreditSegments mbTb startLocal endLocal
      in concatMap
           (filter (\(_, mins) -> mins > 0) . segmentsForLocalDay mbTb startLocal endLocal)
           days
+
+-- | Classify one credited local window into (insideMinutes, outsideMinutes) via timeBounds.
+-- Unbounded / Nothing → all minutes inside (matches Redis daily-key banking).
+onlineMinutesInsideOutside :: Maybe TB.TimeBound -> UTCTime -> UTCTime -> (Int, Int)
+onlineMinutesInsideOutside mbTb startLocal endLocal =
+  foldl'
+    ( \(ins, out) (sample, mins) ->
+        if isWithinTimeBound sample mbTb
+          then (ins + mins, out)
+          else (ins, out + mins)
+    )
+    (0, 0)
+    (onlineMinuteCreditSegments mbTb startLocal endLocal)
+
+-- | Sum inside/outside over many credited local intervals (ping gap stream).
+onlineMinutesInsideOutsideIntervals :: Maybe TB.TimeBound -> [(UTCTime, UTCTime)] -> (Int, Int)
+onlineMinutesInsideOutsideIntervals mbTb =
+  foldl'
+    ( \(ins, out) (s, e) ->
+        let (i, o) = onlineMinutesInsideOutside mbTb s e
+         in (ins + i, out + o)
+    )
+    (0, 0)
 
 segmentsForLocalDay :: Maybe TB.TimeBound -> UTCTime -> UTCTime -> Day -> [(UTCTime, Int)]
 segmentsForLocalDay mbTb startLocal endLocal day =

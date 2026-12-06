@@ -8,6 +8,7 @@
 -- | Behaviour-tick path: sync currentMetrics only (no condition eval, no reward).
 module Lib.IncentiveJourney.Domain.Action.StatsSync
   ( syncBehaviorMetricToStats,
+    syncOnlineMinutesSplitToStats,
     eventNameToMetricBase,
     withStatsRowLock,
   )
@@ -24,6 +25,7 @@ import Lib.BehaviorTracker.CampaignNames
     campaignMetricText,
     campaignTickActionText,
   )
+import qualified Lib.IncentiveJourney.BehaviorMetric as BM
 import qualified Lib.IncentiveJourney.Convert as Convert
 import qualified Lib.IncentiveJourney.Deferred as Deferred
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
@@ -116,6 +118,67 @@ syncBehaviorMetricToStats actor personId merchantId merchantOpCityId journey cjm
               inside
               delta
               redisFloor
+      now <- getCurrentTime
+      statsId <- maybe generateGUID (pure . (.id)) mbExisting
+      void $
+        CQStats.upsertJourneyStats
+          actor
+          DIJS.IncentiveJourneyStats
+            { id = statsId,
+              personId = personId,
+              merchantId = merchantId,
+              merchantOperatingCityId = merchantOpCityId,
+              cohortId = cjm.cohortId,
+              campaignUserLinkType = (mbExisting >>= (.campaignUserLinkType)) <|> cjm.campaignUserLinkType,
+              cohortJourneyMappingId = Just cjm.id,
+              journeyId = journey.id,
+              milestoneId = milestone.id,
+              periodKey = periodKey,
+              conditionType = milestone.conditionType,
+              conditionOperator = milestone.conditionOperator,
+              conditionValue = milestone.conditionValue,
+              currentValue = maybe 0 (.currentValue) mbExisting,
+              currentMetrics = newMetrics,
+              status = maybe DIJS.InProgress (.status) mbExisting,
+              rewardType = milestone.rewardType,
+              rewardValue = mbExisting >>= (.rewardValue),
+              rewardedAmount = mbExisting >>= (.rewardedAmount),
+              createdAt = maybe now (.createdAt) mbExisting,
+              updatedAt = now
+            }
+
+-- | Saarthi refresh / absolute ping SoT: force-set onlineMinutes Inside/OutsideTimebound
+-- per milestone timeBounds from credited local ping intervals (does not use "now" peak gate).
+syncOnlineMinutesSplitToStats ::
+  (BeamFlow m r) =>
+  JourneyActor ->
+  Id Common.Person ->
+  Id Common.Merchant ->
+  Id Common.MerchantOperatingCity ->
+  DIJ.IncentiveJourney ->
+  DCJM.CohortJourneyMapping ->
+  [DIJM.IncentiveJourneyMilestone] ->
+  UTCTime -> -- localTime (periodKey only)
+  [(UTCTime, UTCTime)] -> -- credited local intervals
+  m ()
+syncOnlineMinutesSplitToStats actor personId merchantId merchantOpCityId journey cjm milestones localTime intervals = do
+  let periodKey =
+        Period.mkJourneyPeriodKeyWithStart
+          localTime
+          (Convert.toLibPeriodType journey.journeyType)
+          cjm.startDate
+      syncMilestones = filter needsBehaviorStatsSync milestones
+  forM_ syncMilestones $ \milestone ->
+    withStatsRowLock personId cjm.id milestone.id periodKey $ do
+      mbExisting <-
+        QStats.findStatsByPersonCjmAndMilestonePeriod personId cjm.id milestone.id periodKey
+      let (ins, out) = Window.onlineMinutesInsideOutsideIntervals milestone.timeBounds intervals
+          newMetrics =
+            Evaluation.setMetricCountSplitInCurrentMetrics
+              (mbExisting >>= (.currentMetrics))
+              BM.varOnlineMinutes
+              ins
+              out
       now <- getCurrentTime
       statsId <- maybe generateGUID (pure . (.id)) mbExisting
       void $
