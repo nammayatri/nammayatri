@@ -16,7 +16,6 @@ import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.Ride as SRide
 import Domain.Types.Trip
-import Domain.Types.VehicleVariant
 import Kernel.External.Encryption
 import Kernel.External.Maps.Types
 import Kernel.Prelude
@@ -160,7 +159,6 @@ cancelBooking' notifyBAP booking mbDriver transporter = do
         False
         booking.id.getId
         booking.pickupGateId
-        (show $ castServiceTierToVariant booking.vehicleServiceTier)
         ((.id) <$> mbDriver)
 
     when notifyBAP $

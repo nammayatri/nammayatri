@@ -54,7 +54,6 @@ import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.TransporterConfig as DTC
-import qualified Domain.Types.VehicleVariant as Veh
 import qualified Environment
 import EulerHS.Prelude hiding (whenJust)
 import Kernel.External.Maps
@@ -254,7 +253,6 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
                 (bookingCReason.source == SBCR.ByDriver)
                 booking.id.getId
                 booking.pickupGateId
-                (show $ Veh.castServiceTierToVariant booking.vehicleServiceTier)
                 (Just ride.driverId)
 
             fork "cancelRide - Notify driver" $ do
