@@ -629,7 +629,8 @@ transferWithEntryType entryType mbSettlementStatus fromRole toRole amount refTyp
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
                 settlementStatus = mbSettlementStatus <|> ctx.initialSettlementStatus,
-                isOnline = Just ctx.isOnline
+                isOnline = Just ctx.isOnline,
+                expiresAt = Nothing
               }
       result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
       collectAffectedAccount fromAcc
@@ -668,7 +669,8 @@ transferWithoutAttribution fromRole toRole amount refType = do
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
                 settlementStatus = ctx.initialSettlementStatus,
-                isOnline = Just ctx.isOnline
+                isOnline = Just ctx.isOnline,
+                expiresAt = Nothing
               }
       result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
       collectAffectedAccount fromAcc
@@ -708,7 +710,8 @@ transfer_ fromRole toRole amount refType = do
               merchantId = ctx.merchantId,
               merchantOperatingCityId = ctx.merchantOpCityId,
               settlementStatus = ctx.initialSettlementStatus,
-              isOnline = Just ctx.isOnline
+              isOnline = Just ctx.isOnline,
+              expiresAt = Nothing
             }
     _result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
     collectAffectedAccount fromAcc
@@ -762,7 +765,8 @@ transferPendingWithEntryType entryType metadata fromRole toRole amount refType =
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
                 settlementStatus = ctx.initialSettlementStatus,
-                isOnline = Just ctx.isOnline
+                isOnline = Just ctx.isOnline,
+                expiresAt = Nothing
               }
       result <- liftFinanceM (createEntry entryInput)
       collectEntryId result.id
@@ -801,7 +805,8 @@ transferAllowZero fromRole toRole amount refType = do
                 merchantId = ctx.merchantId,
                 merchantOperatingCityId = ctx.merchantOpCityId,
                 settlementStatus = ctx.initialSettlementStatus,
-                isOnline = Just ctx.isOnline
+                isOnline = Just ctx.isOnline,
+                expiresAt = Nothing
               }
       result <- liftFinanceM (createEntryWithBalanceUpdate entryInput)
       collectAffectedAccount fromAcc
