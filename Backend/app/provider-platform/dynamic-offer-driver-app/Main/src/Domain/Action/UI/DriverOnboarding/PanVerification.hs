@@ -68,6 +68,7 @@ import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.DriverOnboarding
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import SharedLogic.Finance.TdsRate (materializeTdsRateFor)
 import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
@@ -180,6 +181,7 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
   if isNameCompareRequired transporterConfig verifyBy || gstPanLinkCheckRequired
     then Redis.withWaitAndLockRedisWithTimeout (makeDocumentVerificationLockKey personId.getId) 10 10 50000 runBody
     else runBody
+  void $ withTryCatch "verifyPan:dropImagesProcessingAccess" $ dropImagesProcessingAccess [Id req.imageId]
   mdriverPanCard <- DPQuery.findByDriverId person.id
   logInfo ("mdriverPanCard isJust: " <> show (isJust mdriverPanCard))
   verifyPanAadhaarLinkageIfAadhaarExists person merchantOpCityId mdriverPanCard
@@ -357,6 +359,7 @@ onVerifyPanHandler person imageId1 imageId2 output = do
             Nothing
             Nothing
             DocumentInvalid
+      void $ withTryCatch "onVerifyPanHandler:dropImagesProcessingAccess" $ dropImagesProcessingAccess (imageId1 : maybeToList imageId2)
       case person.role of
         role | DCommon.checkFleetOwnerRole role -> do
           QFOI.updatePanImage mEncryptedPanNumber (Just imageId1.getId) person.id

@@ -88,6 +88,7 @@ import SharedLogic.Analytics as Analytics
 import SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.DriverFleetOperatorAssociation as SA
 import qualified SharedLogic.DriverOnboarding as SDO
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
@@ -1189,6 +1190,7 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
         let imageIds = map (.id) images
         IQuery.updateVerificationStatusAndFailureReasonForIds (Just Documents.INVALID) (Just $ ImageNotValid rejectedReason) imageIds
         invalidateSpecificDocument entityType reqId docDetail.documentType (Just rejectedReason)
+        void $ withTryCatch "applyDocRejections:dropImagesProcessingAccess" $ dropImagesProcessingAccess imageIds
 
     invalidateSpecificDocument entityType entityIdTxt docType rejectReason = do
       now <- getCurrentTime

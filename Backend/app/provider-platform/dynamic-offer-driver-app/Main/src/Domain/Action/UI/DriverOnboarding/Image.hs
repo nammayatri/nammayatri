@@ -74,7 +74,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified SharedLogic.DriverFleetOperatorAssociation as DFOA
 import SharedLogic.DriverOnboarding
-import SharedLogic.DriverOnboarding.DocumentProtection (readDocument, readDocumentIfAvailable, storeDocument)
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument, readDocumentIfAvailable, storeDocument)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
@@ -473,6 +473,8 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
         Right dataKey -> pure dataKey
       let imageEntity = (unsavedImage :: Domain.Image) {Domain.encryptedDataKey = encryptedDataKey}
       Query.create imageEntity
+      when (isJust imageEntity.encryptedDataKey && imageEntity.verificationStatus == Just Documents.INVALID) $
+        void $ withTryCatch "validateImage:dropImagesProcessingAccess" $ dropImagesProcessingAccess [imageEntity.id]
 
       -- skipping validation for rc as validation not available in idfy
       let validationFromDocConfigs =

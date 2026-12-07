@@ -154,6 +154,7 @@ import qualified SharedLogic.Association.Change as AC
 import qualified SharedLogic.DriverFleetOperatorAssociation as DFOA
 import qualified SharedLogic.DriverOnboarding as SDO
 import qualified SharedLogic.DriverOnboarding.Common as SOnbCommon
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
@@ -2670,8 +2671,9 @@ doApproveWithRevert imageIds action = do
   case result of
     Right () -> pure ()
     Left err -> do
-      unless (null imageIds) $
+      unless (null imageIds) $ do
         QImage.updateVerificationStatusByIds (Just INVALID) (map (Id . (.getId)) imageIds)
+        void $ withTryCatch "doApproveWithRevert:dropImagesProcessingAccess" $ dropImagesProcessingAccess (map (Id . (.getId)) imageIds)
       throwM err
 
 handleRejectRequest :: Common.RejectDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
@@ -2726,7 +2728,9 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
       now <- getCurrentTime
       QOHR.updateByPrimaryKey request {DOHR.requestStatus = DOHR.REJECTED, DOHR.remarks = Just inspectionHubRejectReq.reason, DOHR.updatedAt = now}
   where
-    rejectImageWith reason imgId = QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid reason) imgId
+    rejectImageWith reason imgId = do
+      QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid reason) imgId
+      void $ withTryCatch "handleRejectRequest:dropImagesProcessingAccess" $ dropImagesProcessingAccess [imgId]
 
     rejectImageDocument imageRejectReq image = do
       let imageId = image.id

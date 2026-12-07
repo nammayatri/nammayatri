@@ -99,7 +99,7 @@ import SharedLogic.DriverOnboarding.Digilocker
     verifyDigiLockerEnabled,
   )
 import qualified SharedLogic.DriverOnboarding.Digilocker as DigilockerLockerShared
-import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
@@ -122,6 +122,7 @@ import Storage.ConfigPilot.Config.DocumentVerificationStagesConfig (DocumentVeri
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import Storage.DocumentVault (DocumentVault)
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.BackgroundVerification as QBV
 import qualified Storage.Queries.Booking as QBooking
@@ -935,6 +936,7 @@ postDriverRegisterPancardHelper (mbPersonId, merchantId, merchantOpCityId) isDas
       mbDriverPanCard <- QDPC.findByDriverId personId
       panCardDetails <- buildPanCard merchantId person updatedReq verificationStatus (Just merchantOpCityId)
       QDPC.upsertPanRecord panCardDetails mbDriverPanCard
+      void $ withTryCatch "postDriverRegisterPancardHelper:dropImagesProcessingAccess" $ dropImagesProcessingAccess (panCardDetails.documentImageId1 : maybeToList panCardDetails.documentImageId2)
       let allowPanAadhaarLink = fromMaybe True transporterConfig.allowPanAadhaarLinkage
       unless allowPanAadhaarLink $
         logInfo $
@@ -1113,7 +1115,9 @@ postDriverRegisterGstin (mbPersonId, merchantId, merchantOpCityId) req = do
       callIdfy transporterConfig person.id.getId
     _ -> pure Documents.VALID
 
-  QDGTIN.upsertGstinRecord =<< buildGstCard merchantId person req verificationStatus (Just merchantOpCityId)
+  gstCard <- buildGstCard merchantId person req verificationStatus (Just merchantOpCityId)
+  QDGTIN.upsertGstinRecord gstCard
+  void $ withTryCatch "postDriverRegisterGstin:dropImagesProcessingAccess" $ dropImagesProcessingAccess (gstCard.documentImageId1 : maybeToList gstCard.documentImageId2)
   return Success
   where
     getImage :: Id Image.Image -> Flow Text
@@ -1312,7 +1316,7 @@ validateAadhaarChecks personId = do
 -- | Create and store Aadhaar record
 -- Can be called independently from DigiLocker (without SDK validation)
 createAadhaarRecord ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, HasField "documentVault" r (Maybe DocumentVault)) =>
   Id Domain.Types.Person.Person ->
   Id Domain.Types.Merchant.Merchant ->
   Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
@@ -1340,6 +1344,7 @@ createAadhaarRecord personId merchantId merchantOperatingCityId API.Types.UI.Dri
             ..
           }
   QAadhaarCard.upsertAadhaarRecord aadhaarCard
+  void $ withTryCatch "createAadhaarRecord:dropImagesProcessingAccess" $ dropImagesProcessingAccess (catMaybes [aadhaarFrontImageId, aadhaarBackImageId])
 
 getDriverRegisterBankAccountLink ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),

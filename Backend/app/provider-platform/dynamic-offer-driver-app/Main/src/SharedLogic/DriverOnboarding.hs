@@ -83,7 +83,7 @@ import qualified SharedLogic.Allocator.Jobs.Overlay.SendOverlay as ACOverlay
 import SharedLogic.Analytics as Analytics
 import qualified SharedLogic.Association.Change as AC
 import SharedLogic.DriverOnboarding.DocumentIdentifier
-import SharedLogic.DriverOnboarding.DocumentProtection (readDocument)
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.MessageBuilder (addBroadcastMessageToKafka)
 import SharedLogic.VehicleServiceTier
@@ -1186,6 +1186,7 @@ runDocFaceMatch person config docImageId mbDocImage mbPlainDocNumber
                     then pure FMPass
                     else do
                       ImageQuery.updateVerificationStatusAndFailureReason Documents.INVALID FaceMatchFailed docImageId
+                      void $ withTryCatch "runDocFaceMatch:dropImagesProcessingAccess" $ dropImagesProcessingAccess [docImageId]
                       logInfo $ "Face match failed for document " <> show config.documentType <> " of driver " <> person.id.getId
                       pure FMFail
             _ -> pure FMDeferred -- PENDING / MANUAL_VERIFICATION_REQUIRED: resolve when image becomes VALID
