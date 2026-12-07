@@ -18,14 +18,16 @@ Provider/driver **Incentive Journey** E2E for **NAMMA_YATRI** (Bangalore): dashb
    - Ride-end: `kafka-ride-events-consumer-exe` (`RIDE_EVENTS_CONSUMER` / `DriverCoinsAndJourney`). Without it, ride-end milestone polls fail.
    - Behaviour ticks: `kafka-ij-behavior-tick-consumer-exe` (`IJ_BEHAVIOR_TICK_CONSUMER`, Redis stream `dynamic-offer-driver-app:ij_behavior_tick_stream_*`). Accept publishes via `publishBehaviorMetricTick`; without it, suite `03`'s BehaviourMetricTick-only award poll fails. Restart the stack (or start that process) after pulling this wiring.
 
-3. **Dashboard auth** (auto-run by `./run-tests.sh incentive-journey`, or after DB reset):
+3. **Dashboard auth** (auto-run by `./run-tests.sh incentive-journey` / `./run-tests.sh --setup`, test-tool **Run** re-applies `local-testing-data` for Local, or after DB reset / config-sync / logging into the dashboard UI as `juspay_admin` — login **wipes** the fixed Postman token):
    ```bash
    psql -h localhost -p 5434 -U atlas_superuser -d atlas_dev \
-     -f Backend/dev/local-testing-data/provider-dashboard.sql \
+     -f Backend/dev/local-testing-data/dashboard.sql \
      -f Backend/dev/migrations-read-only/dashboard/API_IncentiveJourney_IncentiveJourney.sql \
      -f Backend/dev/migrations-read-only/dashboard/Local_API_IncentiveJourney_IncentiveJourney.sql
    ```
-   The last two files map `PROVIDER_INCENTIVE_JOURNEY/*` endpoints to `system-config.coins.*` and grant those capabilities to the local admin role. Without them, every dashboard IJ call returns 403.
+   `dashboard.sql` UPSERTs `local-admin-token-bangalore-namma-yatri` (env `dashboard_token`). Missing row → `401 INVALID_TOKEN` on Add Vehicle / IJ dashboard steps. The last two files map `PROVIDER_INCENTIVE_JOURNEY/*` endpoints to `system-config.coins.*` and grant those capabilities to the local admin role — without them every IJ call returns **403**.
+
+   **Services wait (test-tool):** `[services] still waiting` only gates on rider-app / driver-app / mock-registry HTTP. Flapping clickhouse / redis-cluster / kafka / LTS / notification / config-sync / redis / zookeeper do **not** block the run. After a stack wipe, if startup seed was skipped, hit **Run** (reapplies `dashboard.sql`) or re-seed manually as above — do not wait for those infra processes.
 
 3b. **Driver wallet (Cash/NetOff)** — `local-testing-data/dynamic-offer-driver-app.sql` §14 sets Bangalore `enableDriverWallet` + Liability/`DRIVER` `transfer_in_enabled` after config-sync (S3 `master_to_local` often ships wallet-off / omits `finance_account_config`). Re-seed that file after sync; clear Redis `Finance:AccountConfig:7f7896dd-…` or restart driver-app. Collections still set VPA as payout fallback.
 

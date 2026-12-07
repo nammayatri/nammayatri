@@ -61,6 +61,7 @@ import Kernel.Storage.Hedis (HedisLTSFlowEnv)
 import qualified Kernel.Storage.Hedis as Hedis
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Storage.Hedis.Config (HedisFlow)
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Id
 import Kernel.Utils.Common
@@ -547,6 +548,7 @@ flushOpenOnlineMinutesForList ::
     HedisLTSFlowEnv r,
     IJBeamFlow.BeamFlow m r,
     Metrics.CoreMetrics m,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   ) =>
   Id DP.Person ->
@@ -604,6 +606,7 @@ flushOpenOnlineMinutesForList driverId transporterConfig = do
 forkSettleClosedPeriodsForList ::
   ( JourneyRewardDispatchFlow m r,
     Metrics.CoreMetrics m,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   ) =>
   Id DP.Person ->
@@ -769,6 +772,7 @@ forkEnsureAssignedCampaignTags driverId =
 publishBehaviorMetricTick ::
   ( MonadFlow m,
     HedisFlow m r,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Metrics.CoreMetrics m
   ) =>
@@ -791,6 +795,7 @@ bumpCampaignBehaviorMetric ::
     CacheFlow m r,
     HedisFlow m r,
     IJBeamFlow.BeamFlow m r,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Metrics.CoreMetrics m
   ) =>
@@ -819,6 +824,7 @@ bumpCampaignBehaviorMetricFromMemberships ::
     CacheFlow m r,
     HedisFlow m r,
     IJBeamFlow.BeamFlow m r,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Metrics.CoreMetrics m
   ) =>
@@ -852,6 +858,7 @@ recordQuoteResponseAndCampaignMetrics ::
     CacheFlow m r,
     HedisFlow m r,
     IJBeamFlow.BeamFlow m r,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Metrics.CoreMetrics m
   ) =>
@@ -886,6 +893,7 @@ bumpCampaignSilentAssignMetrics ::
     CacheFlow m r,
     HedisFlow m r,
     IJBeamFlow.BeamFlow m r,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Metrics.CoreMetrics m
   ) =>
@@ -914,6 +922,7 @@ publishAfterCampaignBump ::
     EsqDBFlow m r,
     CacheFlow m r,
     HedisFlow m r,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Metrics.CoreMetrics m
   ) =>

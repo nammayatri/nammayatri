@@ -15,6 +15,7 @@ import EulerHS.Prelude hiding (id, state)
 import GHC.Records (HasField)
 import Kernel.Storage.Esqueleto.Config (EsqDBFlow)
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.CacheFlow (CacheFlow)
 import Kernel.Types.Id
@@ -46,6 +47,7 @@ processingChangeOnline ::
     Redis.HedisFlow m r,
     Metrics.CoreMetrics m,
     BeamFlow m r,
+    HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg)
   ) =>
   Id DP.Person ->
