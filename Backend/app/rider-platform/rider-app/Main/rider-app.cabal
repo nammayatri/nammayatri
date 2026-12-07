@@ -447,6 +447,8 @@ library
       Domain.Types.Extra.AssetRelease
       Domain.Types.Extra.Booking
       Domain.Types.Extra.CancellationReason
+      Domain.Types.Extra.CancellationReasonTemplate
+      Domain.Types.CancellationReasonTemplate
       Domain.Types.Extra.FeedbackForm
       Domain.Types.Extra.FRFSCachedQuote
       Domain.Types.Extra.IntegratedBPPConfig
@@ -589,6 +591,8 @@ library
       SharedLogic.CallIGMBPP
       SharedLogic.Cancel
       SharedLogic.CancellationFee
+      SharedLogic.CancellationReasonTemplate
+      Storage.Beam.CancellationReasonTemplate
       SharedLogic.Confirm
       SharedLogic.CreateFareForMultiModal
       SharedLogic.DisplayBookingId
@@ -835,6 +839,7 @@ library
       Storage.Clickhouse.Sos
       Storage.ConfigPilot.Config.BecknConfig
       Storage.ConfigPilot.Config.CancellationReason
+      Storage.ConfigPilot.Config.CancellationReasonTemplate
       Storage.ConfigPilot.Config.Exophone
       Storage.ConfigPilot.Config.FRFSConfig
       Storage.ConfigPilot.Config.HotSpotConfig
@@ -866,6 +871,8 @@ library
       Storage.Queries.CachedRouteResponseExtra
       Storage.Queries.CallStatusExtra
       Storage.Queries.CancellationReasonExtra
+      Storage.Queries.CancellationReasonTemplateCurrent
+      Storage.Queries.CancellationReasonTemplate
       Storage.Queries.DisabilityExtra
       Storage.Queries.EDCMachineMappingExtra
       Storage.Queries.EntityValueLogExtra
@@ -2233,6 +2240,7 @@ test-suite rider-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      CancellationReasonTemplateTests
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec

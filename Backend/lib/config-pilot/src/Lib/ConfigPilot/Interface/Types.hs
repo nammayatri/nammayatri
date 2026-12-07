@@ -104,6 +104,7 @@ data SConfigType (cfg :: ConfigType) where
   STranslationDriver :: SConfigType 'TranslationDriver
   STranslationRider :: SConfigType 'TranslationRider
   SCancellationReason :: SConfigType 'CancellationReason
+  SCancellationReasonTemplate :: SConfigType 'CancellationReasonTemplate
   SMerchantPaymentMethod :: SConfigType 'MerchantPaymentMethod
   SPassCategory :: SConfigType 'PassCategory
   SIntegratedBPPConfig :: SConfigType 'IntegratedBPPConfig

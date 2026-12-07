@@ -15,14 +15,18 @@
 module Domain.Action.UI.CancelLogic
   ( CancellationReasonConfig (..),
     CancellationReasonInput (..),
+    ResolvedReason (..),
     computeCancellationReasons,
   )
 where
 
 import qualified Data.Aeson as A
 import qualified Data.HashMap.Strict as HM
+import qualified Domain.Types.CancellationReasonTemplate as DCRT
+import Domain.Types.Extra.CancellationReasonTemplate (CancellationReasonItem (..))
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.RiderConfig as Fields
+import Domain.Types.ServiceTierType (ServiceTierType)
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import Kernel.Types.Id
@@ -31,6 +35,8 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Yudhishthira.Tools.Utils as LYTU
 import qualified Lib.Yudhishthira.Types as LYT
 import Storage.Beam.Yudhishthira ()
+import SharedLogic.CancellationReasonTemplate (pickTemplate)
+import Storage.ConfigPilot.Config.CancellationReasonTemplate (CancellationReasonTemplateDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Tools.DynamicLogic as DynamicLogic
 
@@ -46,7 +52,35 @@ data CancellationReasonInput = CancellationReasonInput
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
+-- | A reason as sent to the app: the fixes are names only, the action behind each one lives in the app.
+data ResolvedReason = ResolvedReason
+  { code :: Text,
+    iconUrl :: Text,
+    -- | Nothing for the existing list (the app then uses its own fixes); Just for a template row, even if empty.
+    fixes :: Maybe [Text]
+  }
+  deriving (Generic, Show, Eq)
+
+-- | The reasons for a booking: the ops-managed template row for its exact vehicle when there is one,
+-- otherwise the existing dynamic-logic list (what every vehicle gets today).
 computeCancellationReasons ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    EsqDBReplicaFlow m r
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  ServiceTierType ->
+  Bool ->
+  Bool ->
+  m [ResolvedReason]
+computeCancellationReasons merchantOpCityId vehicle hasRideAssigned isAC = do
+  templates <- getConfig (CancellationReasonTemplateDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleServiceTier = Nothing}) Nothing
+  case pickTemplate vehicle templates of
+    Just (template :: DCRT.CancellationReasonTemplate) -> pure $ map (\CancellationReasonItem {code, iconUrl, fixes} -> ResolvedReason {code, iconUrl, fixes = Just fixes}) template.reasons
+    Nothing -> map (\CancellationReasonConfig {code, iconUrl} -> ResolvedReason {code, iconUrl, fixes = Nothing}) <$> computeLegacyCancellationReasons merchantOpCityId hasRideAssigned isAC
+
+computeLegacyCancellationReasons ::
   ( MonadFlow m,
     CacheFlow m r,
     EsqDBFlow m r,
@@ -56,7 +90,7 @@ computeCancellationReasons ::
   Bool ->
   Bool ->
   m [CancellationReasonConfig]
-computeCancellationReasons merchantOpCityId hasRideAssigned isAC = do
+computeLegacyCancellationReasons merchantOpCityId hasRideAssigned isAC = do
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
   let timeDiffFromUtc = maybe (Seconds 19800) (.timeDiffFromUtc) mbRiderConfig
   localTime <- getLocalCurrentTime timeDiffFromUtc

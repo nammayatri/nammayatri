@@ -7,6 +7,7 @@ import "rider-app" Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude
 import EulerHS.Runtime (withFlowRuntime)
+import qualified CancellationReasonTemplateTests
 import qualified FRFS.DirectQR as DirectQR
 import qualified FRFSSellerSigningKeyTests
 import Kernel.Beam.Types (KafkaConn (..))
@@ -39,4 +40,4 @@ main = do
 
   -- -- Let the Logs be flushed
   -- threadDelaySec (Seconds 10)
-  defaultMain $ testGroup "rider-app" [FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, openMeterTransitionsTests]
+  defaultMain $ testGroup "rider-app" [FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, openMeterTransitionsTests, CancellationReasonTemplateTests.tests]
