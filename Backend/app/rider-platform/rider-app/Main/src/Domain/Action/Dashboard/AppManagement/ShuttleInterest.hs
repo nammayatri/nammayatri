@@ -19,6 +19,7 @@ module Domain.Action.Dashboard.AppManagement.ShuttleInterest
     RiderLeg (..),
     RiderTripView (..),
     TripOption (..),
+    baseTripOptions,
     riderTripView,
     upcomingRides,
     rescheduleOptions,
@@ -1300,6 +1301,14 @@ droppedStopsKey, cutoffKey :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttl
 droppedStopsKey cityId date session = "CorporateShuttle:Dropped:" <> cityId.getId <> ":" <> show date <> ":" <> show session
 cutoffKey cityId date session = "CorporateShuttle:Cutoff:" <> cityId.getId <> ":" <> show date <> ":" <> show session
 
+-- | The base trips riders rescheduled onto for one date and session (rider -> base trip id), before its plan was fixed:
+-- the planner keeps them there (withChosenTrips). Kept as long as the session's other state.
+rescheduledKey :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
+rescheduledKey cityId date session = "CorporateShuttle:Rescheduled:" <> cityId.getId <> ":" <> show date <> ":" <> show session
+
+rescheduledTrips :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow (Map.Map Text Text)
+rescheduledTrips cityId date session = fromMaybe Map.empty <$> Redis.safeGet (rescheduledKey cityId date session)
+
 -- | When a session nobody confirmed is confirmed on the default plan (the job saves it, for the control centre).
 confirmByKey :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
 confirmByKey cityId date session = "CorporateShuttle:ConfirmBy:" <> cityId.getId <> ":" <> show date <> ":" <> show session
@@ -1376,8 +1385,9 @@ livePlan config merchantOperatingCity date session = do
 planForRiders :: DIBC.IntegratedBPPConfig -> DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Set.Set Text -> Map.Map Text Text -> Environment.Flow Plan
 planForRiders config merchantOperatingCity date session riders chosen = do
   planned <- basePlanned config merchantOperatingCity
+  moved <- rescheduledTrips merchantOperatingCity.id date session
   let day = T.toLower (show (dayOfWeek date))
-      full = withChosenStops (sessionDirection session) chosen planned
+      full = withChosenTrips day (sessionDirection session) moved (withChosenStops (sessionDirection session) chosen planned)
       isComing route (tid, d) r = d == day && Set.member r riders && (snd <$> Map.lookup tid route.tripSlots) == Just (sessionDirection session)
   map tag <$> comingPlan config merchantOperatingCity isComing full
   where
@@ -1443,6 +1453,35 @@ withChosenStops dir chosen plan = foldl move plan (Map.toList chosen)
          in case find (\(_, _, slot) -> slot `elem` slots) serving <|> listToMaybe serving of
               Just (code, tid, _) | not (null days) -> [(if r.routeCode == code then onto tid (offAll r) else offAll r, rows) | (r, rows) <- p]
               _ -> p
+
+-- | Riders who rescheduled their trip of a date (rider -> base trip id) ride the trip they chose that day, at the stop the
+-- plan has them at: off the trips it has them on that day and way, onto that one. A rider the chosen trip does not stop
+-- for (their stop changed since, or ops changed the trip) stays where the plan put them.
+withChosenTrips :: Text -> Text -> Map.Map Text Text -> Plan -> Plan
+withChosenTrips day dir moved plan = foldl move plan (Map.toList moved)
+  where
+    inDir :: PlannedRoute -> Text -> Bool
+    inDir r tid = (snd <$> Map.lookup tid r.tripSlots) == Just dir
+    ridesOnDay :: Text -> PlannedRoute -> Bool
+    ridesOnDay rider r = or [rider `elem` ids | ((tid, d), ids) <- Map.toList r.tripRiders, d == day, inDir r tid]
+    servesAt :: Text -> Text -> PlannedRoute -> Bool
+    servesAt target stop r = inDir r target && any (\st -> not st.isOffice && st.stopCode == stop) r.stops
+    move p (rider, target) =
+      case listToMaybe [st.stopCode | (r, _) <- p, ridesOnDay rider r, st <- r.stops, not st.isOffice, rider `elem` st.stopRiders] of
+        Just stop | any (servesAt target stop . fst) p -> [(shift rider target stop r, rows) | (r, rows) <- p]
+        _ -> p
+    shift :: Text -> Text -> Text -> PlannedRoute -> PlannedRoute
+    shift rider target stop r =
+      let rode = ridesOnDay rider r
+          onTarget = inDir r target
+          off = Map.mapWithKey (\(tid, d) ids -> if d == day && inDir r tid then filter (/= rider) ids else ids) r.tripRiders
+          trips = if onTarget then Map.insertWith (\new old -> nubOrd (old <> new)) (target, day) [rider] off else off
+          atStop st
+            | st.isOffice = st
+            | onTarget && st.stopCode == stop = st {stopRiders = nubOrd (rider : st.stopRiders)}
+            | rode = st {stopRiders = filter (/= rider) st.stopRiders}
+            | otherwise = st
+       in if rode || onTarget then r {tripRiders = trips, stops = map atStop r.stops} else r
 
 -- | The employee cancels one trip (or takes the cancellation back) while its session's window is open. Cancelled, their row
 -- has no route; taken back, it has their base route again.
@@ -1561,12 +1600,13 @@ planPlaces plan =
         st <- take 1 [x | x <- r.stops, not x.isOffice, rider `elem` x.stopRiders]
     ]
 
--- | Every base rider's leg on a date and session (chosen: the pickup stops riders subscribed with).
-baseLegs :: SavedBase -> Day -> DShuttleTrip.ShuttleSession -> Map.Map Text Text -> Map.Map Text TS.RiderLeg
-baseLegs base date session chosen =
+-- | Every base rider's leg on a date and session (chosen: the pickup stops riders subscribed with; moved: the base trips
+-- riders rescheduled onto that date).
+baseLegs :: SavedBase -> Day -> DShuttleTrip.ShuttleSession -> Map.Map Text Text -> Map.Map Text Text -> Map.Map Text TS.RiderLeg
+baseLegs base date session chosen moved =
   Map.fromList
     [ (p.rider, leg)
-      | p <- planPlaces (sessionBaseOf (T.toLower (show (dayOfWeek date))) dir (withChosenStops dir chosen base.savedPlan)),
+      | p <- planPlaces (sessionBaseOf (dayName date) dir (withChosenTrips (dayName date) dir moved (withChosenStops dir chosen base.savedPlan))),
         Just leg <- [Map.lookup p.plannedTrip trips >>= TS.legAt p.stop]
     ]
   where
@@ -1582,8 +1622,9 @@ ownBaseLeg merchantOperatingCity date session personId = do
   interest <- mfilter (ridesOn date session) <$> QShuttleInterest.findByPrimaryKey personId
   riding <- enrolledOn shuttleCfg date (maybeToList interest)
   mbBase <- loadBase config merchantOperatingCity
+  moved <- Map.filterWithKey (\rider _ -> rider == personId.getId) <$> rescheduledTrips merchantOperatingCity.id date session
   pure $ case (mbBase, riding) of
-    (Just base, (i, term) : _) -> Map.lookup personId.getId (baseLegs base date session (maybe Map.empty (Map.singleton personId.getId) (i.stopCode <|> (term >>= (.sourceStopCode)))))
+    (Just base, (i, term) : _) -> Map.lookup personId.getId (baseLegs base date session (maybe Map.empty (Map.singleton personId.getId) (i.stopCode <|> (term >>= (.sourceStopCode)))) moved)
     _ -> Nothing
 
 -- | Before a session's window closes: everyone subscribed and riding it has a row with their base route (SCHEDULED), and a
@@ -1604,8 +1645,9 @@ scheduleRows config merchantOperatingCity date session =
     Nothing -> pure ()
     Just base -> do
       (subscribed, chosen) <- sessionSubscribers merchantOperatingCity date session
+      moved <- rescheduledTrips merchantOperatingCity.id date session
       existing <- QShuttleTrip.findAllByMerchantOperatingCityIdAndServiceDateAndSession merchantOperatingCity.id date session
-      let legs = Map.restrictKeys (baseLegs base date session chosen) subscribed
+      let legs = Map.restrictKeys (baseLegs base date session chosen moved) subscribed
           rowOf = Map.fromList [(t.personId.getId, t) | t <- existing]
           -- the list only says whose row may need writing: changeTrip reads each again, and leaves a cancelled one
           stale = [(rider, leg) | (rider, leg) <- Map.toList legs, maybe True (\t -> t.status `elem` [DShuttleTrip.SCHEDULED, DShuttleTrip.CANCELLED] && not (saysLeg leg t)) (Map.lookup rider rowOf)]
@@ -1698,6 +1740,51 @@ tripOptions cfg timeDiff now date session plan taken current (_, tid, stop)
           free > 0
       ]
 
+-- | When a base leg boards and arrives on a date: the stop, then the office in the morning; the office, then the stop in
+-- the evening. An arrival earlier on the clock than the boarding is the next day.
+baseLegTimes :: Seconds -> Day -> TS.RiderLeg -> (UTCTime, UTCTime)
+baseLegTimes timeDiff date leg =
+  let (board, alight) = if leg.trip.toOffice then (leg.atStop.minutes, leg.atOffice.minutes) else (leg.atOffice.minutes, leg.atStop.minutes)
+      clockAt m = Rules.departureAt timeDiff date (m * 60)
+   in (clockAt board, clockAt (if alight < board then alight + 1440 else alight))
+
+-- | Before a session's plan is fixed: the other base trips of that date and session the rider's SCHEDULED trip can move to.
+-- Same company and way, already carrying riders that day (so a shuttle runs it), stopping at the rider's stop, with a free
+-- seat, and boarding later than changeWindowSec from now, as the rider's own trip must too. Soonest first.
+baseTripOptions :: DRC.CorporateShuttleConfig -> Seconds -> UTCTime -> Day -> [TS.ShuttleTripStops] -> Map.Map Text Int -> DShuttleTrip.ShuttleTrip -> [TripOption]
+baseTripOptions cfg timeDiff now date trips taken row = fromMaybe [] $ do
+  guard (row.status == DShuttleTrip.SCHEDULED)
+  current <- row.tripId
+  stop <- row.stopCode
+  mine <- find ((== current) . (.tripId)) trips
+  myLeg <- TS.legAt stop mine
+  guard (TripRules.changeOpen cfg now (fst (baseLegTimes timeDiff date myLeg)))
+  pure $
+    sortOn
+      (.optionBoardingAt)
+      [ TripOption {optionRouteId = t.routeCode, optionTripId = t.tripId, optionBoardingAt = board, optionArrivalAt = arrival, optionFreeSeats = free}
+        | t <- trips,
+          t.tripId /= current,
+          t.company == mine.company,
+          t.toOffice == mine.toOffice,
+          Map.member t.tripId taken,
+          Just leg <- [TS.legAt stop t],
+          let (board, arrival) = baseLegTimes timeDiff date leg,
+          TripRules.changeOpen cfg now board,
+          let free = TripRules.freeSeats cfg (Map.findWithDefault 0 t.tripId taken),
+          free > 0
+      ]
+
+-- | baseTripOptions for the rider's row, from the session's rows and the saved base's trips.
+openTripOptions :: Id.Id DMOC.MerchantOperatingCity -> Seconds -> UTCTime -> Day -> DShuttleTrip.ShuttleSession -> DShuttleTrip.ShuttleTrip -> Environment.Flow [TripOption]
+openTripOptions cityId timeDiff now date session row
+  | row.status /= DShuttleTrip.SCHEDULED || isNothing row.tripId = pure []
+  | otherwise = do
+    cfg <- SShuttleConfig.getShuttleConfig cityId
+    copy :: Maybe BaseCopy <- Redis.safeGet (baseCopyKey cityId)
+    taken <- seatsTaken <$> QShuttleTrip.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId date session
+    pure (baseTripOptions cfg timeDiff now date (maybe [] (.copyTrips) copy) taken row)
+
 -- | The rider's trip of a date and session as the app shows it.
 data RiderTripView = RiderTripView
   { viewTrip :: Maybe DShuttleTrip.ShuttleTrip,
@@ -1746,8 +1833,8 @@ riderTripView person date session = do
   cutoff :: Maybe UTCTime <- Redis.safeGet (cutoffKey cityId date session)
   closed <- windowClosed cityId date session now
   finalisedPlan cityId date session >>= \case
-    -- not confirmed yet: the trip can be cancelled (or the cancellation taken back) while the window is open, and there is no
-    -- ride to show
+    -- not confirmed yet: the trip can be cancelled (or the cancellation taken back) while the window is open, and moved to
+    -- another base trip of the session with a free seat; there is no ride to show
     -- A manual session (control centre) has no fixed plan, but its run already has the driver ops chose: the rider sees
     -- that driver and tracks the run as on any confirmed trip.
     Nothing -> do
@@ -1755,6 +1842,9 @@ riderTripView person date session = do
           times = mbTrip >>= rowTimes timeDiff
       cfg <- SShuttleConfig.getShuttleConfig cityId
       driverRide <- if manual then maybe (pure Nothing) (runRideOf person.id) mbTrip else pure Nothing
+      options <- case mbTrip of
+        Just t | notPast && not closed -> openTripOptions cityId timeDiff now date session t
+        _ -> pure []
       pure
         RiderTripView
           { viewTrip = mbTrip,
@@ -1765,7 +1855,7 @@ riderTripView person date session = do
             viewChangeClosesAt = cutoff,
             viewCanCancel = notPast && not closed && status /= Just DShuttleTrip.CANCELLED,
             viewCanUndoCancel = notPast && not closed && status == Just DShuttleTrip.CANCELLED,
-            viewCanReschedule = False,
+            viewCanReschedule = not (null options),
             viewDriverRide = driverRide
           }
     Just plan -> do
@@ -1838,16 +1928,21 @@ cancelTripsInPause person fromDate mbUntil = do
       _ -> pure Nothing
   pure (length [() | Just True <- results], length [() | Just False <- results])
 
--- | The rider's other times for their trip of a date and session (see tripOptions).
+-- | The rider's other times for their trip of a date and session: before the session's plan is fixed, the base trips with
+-- a free seat (see baseTripOptions); once it is confirmed, its other trips (see tripOptions).
 rescheduleOptions :: DPerson.Person -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow [TripOption]
 rescheduleOptions person date session = do
   let cityId = person.merchantOperatingCityId
+  timeDiff <- SharedCabPass.cityTimeDiff cityId
+  now <- getCurrentTime
   finalisedPlan cityId date session >>= \case
-    Nothing -> pure []
+    Nothing -> do
+      closed <- windowClosed cityId date session now
+      if closed || date < Rules.localDay timeDiff now
+        then pure []
+        else QShuttleTrip.findByPersonIdAndServiceDateAndSession person.id date session >>= maybe (pure []) (openTripOptions cityId timeDiff now date session)
     Just plan -> do
       cfg <- SShuttleConfig.getShuttleConfig cityId
-      timeDiff <- SharedCabPass.cityTimeDiff cityId
-      now <- getCurrentTime
       QShuttleTrip.findByPersonIdAndServiceDateAndSession person.id date session >>= \case
         Just trip | trip.status == DShuttleTrip.CONFIRMED,
                     Just p@(rid, tid, stop) <- tripPlace trip,
@@ -1856,27 +1951,48 @@ rescheduleOptions person date session = do
           pure (tripOptions cfg timeDiff now date session plan taken leg p)
         _ -> pure []
 
--- | Moves the rider's trip of a date and session onto another of its times (one of tripOptions), under the session's lock
--- so two riders cannot both take a trip's last seat.
+-- | Moves the rider's trip of a date and session onto another of its times (one of rescheduleOptions), under the session's
+-- lock so two riders cannot both take a trip's last seat.
 rescheduleTrip :: DPerson.Person -> Day -> DShuttleTrip.ShuttleSession -> Text -> Environment.Flow ()
 rescheduleTrip person date session newTripId = do
   let cityId = person.merchantOperatingCityId
   Redis.withWaitAndLockRedis (sessionLockKey cityId date session) 300 100000 $ do
-    plan <- finalisedPlan cityId date session >>= fromMaybeM (InvalidRequest "The shuttle times for this trip are not set yet")
     cfg <- SShuttleConfig.getShuttleConfig cityId
     timeDiff <- SharedCabPass.cityTimeDiff cityId
     now <- getCurrentTime
     trip <- QShuttleTrip.findByPersonIdAndServiceDateAndSession person.id date session >>= fromMaybeM (InvalidRequest "You have no shuttle trip in this session")
-    unless (trip.status == DShuttleTrip.CONFIRMED) $ throwError (InvalidRequest "Only a confirmed trip can be rescheduled")
-    p@(routeId, tid, stop) <- tripPlace trip & fromMaybeM (InvalidRequest "This trip has no shuttle time yet")
-    leg <- legOn timeDiff date session plan routeId tid stop & fromMaybeM (InvalidRequest "This trip is no longer in the shuttle plan")
-    unless (changeableOnceFixed cfg now leg.boardingAt) $ throwError (InvalidRequest "The rescheduling window for this trip has closed")
-    taken <- seatsTaken <$> QShuttleTrip.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId date session
-    option <-
-      find ((== newTripId) . (.optionTripId)) (tripOptions cfg timeDiff now date session plan taken leg p)
-        & fromMaybeM (InvalidRequest "That time has no free seat at your stop, or can no longer be changed to")
-    savePlan cityId date session (reseat person.id.getId (dayName date) stop (Just (routeId, tid)) (Just (option.optionRouteId, option.optionTripId)) plan)
-    QShuttleTrip.updateByPrimaryKey trip {DShuttleTrip.routeId = Just option.optionRouteId, DShuttleTrip.tripId = Just option.optionTripId, DShuttleTrip.updatedAt = now}
+    finalisedPlan cityId date session >>= \case
+      Nothing -> rescheduleOpenTrip cfg timeDiff now trip
+      Just plan -> rescheduleFixedTrip cfg timeDiff now trip plan
+  where
+    noSeat = InvalidRequest "That time has no free seat at your stop, or can no longer be changed to"
+    -- before the plan is fixed: onto another base trip, kept for the planner (withChosenTrips) and on the rider's row
+    rescheduleOpenTrip cfg timeDiff now trip = do
+      let cityId = person.merchantOperatingCityId
+      closed <- windowClosed cityId date session now
+      when (closed || date < Rules.localDay timeDiff now) $ throwError (InvalidRequest "The rescheduling window for this trip has closed")
+      unless (trip.status == DShuttleTrip.SCHEDULED && isJust trip.tripId) $ throwError (InvalidRequest "This trip has no shuttle time yet")
+      copy :: BaseCopy <- Redis.safeGet (baseCopyKey cityId) >>= fromMaybeM (InvalidRequest "The shuttle times for this trip are not set yet")
+      taken <- seatsTaken <$> QShuttleTrip.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId date session
+      unless (any ((== newTripId) . (.optionTripId)) (baseTripOptions cfg timeDiff now date copy.copyTrips taken trip)) $ throwError noSeat
+      leg <- (trip.stopCode >>= \stop -> find ((== newTripId) . (.tripId)) copy.copyTrips >>= TS.legAt stop) & fromMaybeM noSeat
+      moved <- rescheduledTrips cityId date session
+      Redis.setExp (rescheduledKey cityId date session) (Map.insert person.id.getId newTripId moved) sessionTtl
+      QShuttleTrip.updateByPrimaryKey (withLeg (Just leg) trip) {DShuttleTrip.updatedAt = now}
+      logInfo $ "Corporate shuttle: " <> show date <> " " <> show session <> ": " <> person.id.getId <> " rescheduled from " <> fromMaybe "-" trip.tripId <> " to " <> newTripId
+    -- once confirmed: onto another trip of the fixed plan
+    rescheduleFixedTrip cfg timeDiff now trip plan = do
+      let cityId = person.merchantOperatingCityId
+      unless (trip.status == DShuttleTrip.CONFIRMED) $ throwError (InvalidRequest "Only a confirmed trip can be rescheduled")
+      p@(routeId, tid, stop) <- tripPlace trip & fromMaybeM (InvalidRequest "This trip has no shuttle time yet")
+      leg <- legOn timeDiff date session plan routeId tid stop & fromMaybeM (InvalidRequest "This trip is no longer in the shuttle plan")
+      unless (changeableOnceFixed cfg now leg.boardingAt) $ throwError (InvalidRequest "The rescheduling window for this trip has closed")
+      taken <- seatsTaken <$> QShuttleTrip.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId date session
+      option <-
+        find ((== newTripId) . (.optionTripId)) (tripOptions cfg timeDiff now date session plan taken leg p)
+          & fromMaybeM noSeat
+      savePlan cityId date session (reseat person.id.getId (dayName date) stop (Just (routeId, tid)) (Just (option.optionRouteId, option.optionTripId)) plan)
+      QShuttleTrip.updateByPrimaryKey trip {DShuttleTrip.routeId = Just option.optionRouteId, DShuttleTrip.tripId = Just option.optionTripId, DShuttleTrip.updatedAt = now}
 
 -- | When the first shuttle of each session of these dates leaves, from the base routes: the
 -- session's plan is fixed showRideBeforeSec before that. The plan for the riders still coming has the same slots, its
@@ -2538,9 +2654,10 @@ sessionPlans :: SessionReplanConfig -> DIBC.IntegratedBPPConfig -> DMOC.Merchant
 sessionPlans cfg config merchantOperatingCity date session = do
   planned <- basePlanned config merchantOperatingCity
   (riders, chosen) <- sessionRiders merchantOperatingCity date session
+  moved <- rescheduledTrips merchantOperatingCity.id date session
   let dir = sessionDirection session
       day = T.toLower (show (dayOfWeek date))
-      full = withChosenStops dir chosen planned
+      full = withChosenTrips day dir moved (withChosenStops dir chosen planned)
       inSession :: PlannedRoute -> (Text, Text) -> Bool
       inSession route (tid, d) = d == day && (snd <$> Map.lookup tid route.tripSlots) == Just dir
       isComing route key r = inSession route key && Set.member r riders
