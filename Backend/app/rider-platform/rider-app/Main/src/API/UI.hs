@@ -74,6 +74,7 @@ import qualified API.UI.CancellationReason as CancellationReason
 import qualified API.UI.ChangeServiceTier as ChangeServiceTier
 import qualified API.UI.Confirm as Confirm
 import qualified API.UI.Disability as Disability
+import qualified API.UI.FavouriteBus as FavouriteBus
 import qualified API.UI.FeedbackForm as FeedbackForm
 import qualified API.UI.FleetSync as FleetSync
 import qualified API.UI.Frontend as Frontend
@@ -155,6 +156,7 @@ type API =
            :<|> CancellationReason.API
            :<|> CancellationChargesWaiveOff.API
            :<|> SavedReqLocation.API
+           :<|> FavouriteBus.API
            :<|> Frontend.API
            :<|> Whatsapp.API
            :<|> Sos.API
@@ -301,6 +303,7 @@ handler =
     :<|> CancellationReason.handler
     :<|> CancellationChargesWaiveOff.handler
     :<|> SavedReqLocation.handler
+    :<|> FavouriteBus.handler
     :<|> Frontend.handler
     :<|> Whatsapp.handler
     :<|> Sos.handler

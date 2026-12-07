@@ -51,6 +51,23 @@ data RiderTranslationKey
     Frfs_UpdatedField_DriverAndBus
   | Frfs_UpdatedField_BusNumber
   | Frfs_UpdatedField_Driver
+  | -- The end-of-ride fare-change line on the booking (SharedLogic.FareUpdateReason): one whole
+    -- sentence per outcome ({amount}, {distance}, {time}), and the units ({value})
+    FareUpdate_Sentence_Increased
+  | FareUpdate_Sentence_IncreasedDistanceLonger
+  | FareUpdate_Sentence_IncreasedTimeLonger
+  | FareUpdate_Sentence_IncreasedDistanceAndTimeLonger
+  | FareUpdate_Sentence_IncreasedWaitTimeLonger
+  | FareUpdate_Sentence_IncreasedDistanceLongerWaitTimeLonger
+  | FareUpdate_Sentence_IncreasedTimeLongerWaitTimeLonger
+  | FareUpdate_Sentence_IncreasedDistanceAndTimeLongerWaitTimeLonger
+  | FareUpdate_Sentence_Reduced
+  | FareUpdate_Sentence_ReducedDistanceShorter
+  | FareUpdate_Sentence_ReducedRideShorter
+  | FareUpdate_Unit_Kilometres
+  | FareUpdate_Unit_Metres
+  | FareUpdate_Unit_Hours
+  | FareUpdate_Unit_Minutes
   | -- An offer row's texts, by the row's id; the dashboard lists them from the city's offers
     Offer_Title Text
   | Offer_Description Text
@@ -84,7 +101,22 @@ instance IsTranslationKey RiderTranslationKey where
           Frfs_UpdatedField_DriverAndBus,
           Frfs_UpdatedField_BusNumber,
           Frfs_UpdatedField_Driver,
-          FareBreakup_Title_RideEditCharge
+          FareBreakup_Title_RideEditCharge,
+          FareUpdate_Sentence_Increased,
+          FareUpdate_Sentence_IncreasedDistanceLonger,
+          FareUpdate_Sentence_IncreasedTimeLonger,
+          FareUpdate_Sentence_IncreasedDistanceAndTimeLonger,
+          FareUpdate_Sentence_IncreasedWaitTimeLonger,
+          FareUpdate_Sentence_IncreasedDistanceLongerWaitTimeLonger,
+          FareUpdate_Sentence_IncreasedTimeLongerWaitTimeLonger,
+          FareUpdate_Sentence_IncreasedDistanceAndTimeLongerWaitTimeLonger,
+          FareUpdate_Sentence_Reduced,
+          FareUpdate_Sentence_ReducedDistanceShorter,
+          FareUpdate_Sentence_ReducedRideShorter,
+          FareUpdate_Unit_Kilometres,
+          FareUpdate_Unit_Metres,
+          FareUpdate_Unit_Hours,
+          FareUpdate_Unit_Minutes
         ]
       ]
     where
@@ -105,6 +137,21 @@ instance IsTranslationKey RiderTranslationKey where
     Frfs_UpdatedField_BusNumber -> Nothing
     Frfs_UpdatedField_Driver -> Nothing
     FareBreakup_Title_RideEditCharge -> Nothing
+    FareUpdate_Sentence_Increased -> Nothing
+    FareUpdate_Sentence_IncreasedDistanceLonger -> Nothing
+    FareUpdate_Sentence_IncreasedTimeLonger -> Nothing
+    FareUpdate_Sentence_IncreasedDistanceAndTimeLonger -> Nothing
+    FareUpdate_Sentence_IncreasedWaitTimeLonger -> Nothing
+    FareUpdate_Sentence_IncreasedDistanceLongerWaitTimeLonger -> Nothing
+    FareUpdate_Sentence_IncreasedTimeLongerWaitTimeLonger -> Nothing
+    FareUpdate_Sentence_IncreasedDistanceAndTimeLongerWaitTimeLonger -> Nothing
+    FareUpdate_Sentence_Reduced -> Nothing
+    FareUpdate_Sentence_ReducedDistanceShorter -> Nothing
+    FareUpdate_Sentence_ReducedRideShorter -> Nothing
+    FareUpdate_Unit_Kilometres -> Nothing
+    FareUpdate_Unit_Metres -> Nothing
+    FareUpdate_Unit_Hours -> Nothing
+    FareUpdate_Unit_Minutes -> Nothing
     -- The offer rows are stored under the name the offer lookup builds from the offer id
     Offer_Title offerId -> Just ("OFFER_" <> offerId <> "_title")
     Offer_Description offerId -> Just ("OFFER_" <> offerId <> "_description")
@@ -198,6 +245,9 @@ data RiderPushKey
   | RiderPush_Shuttle_StopRejected
   | RiderPush_Ticket_Cancelled
   | RiderPush_Pass_ExpiryReminder
+  | RiderPush_FavBus_Live
+  | RiderPush_FavBus_Scheduled
+  | RiderPush_FavBus_NoBus
   | -- Payment order status, one key per service type and outcome
     RiderPush_Payment DOrder.PaymentServiceType Notification.Category
   deriving stock (Eq, Generic)
@@ -290,7 +340,10 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Shuttle_StopApproved,
            RiderPush_Shuttle_StopRejected,
            RiderPush_Ticket_Cancelled,
-           RiderPush_Pass_ExpiryReminder
+           RiderPush_Pass_ExpiryReminder,
+           RiderPush_FavBus_Live,
+           RiderPush_FavBus_Scheduled,
+           RiderPush_FavBus_NoBus
          ]
       <> map RiderPush_Ride_EditDestError [minBound .. maxBound]
       <> [ RiderPush_Payment serviceType category
@@ -387,6 +440,9 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Shuttle_StopRejected -> Nothing
     RiderPush_Ticket_Cancelled -> Just "TICKET_CANCELLED"
     RiderPush_Pass_ExpiryReminder -> Just "PASS_EXPIRY_REMINDER"
+    RiderPush_FavBus_Live -> Just "FAV_BUS_REMINDER_LIVE"
+    RiderPush_FavBus_Scheduled -> Just "FAV_BUS_REMINDER_SCHEDULED"
+    RiderPush_FavBus_NoBus -> Just "FAV_BUS_REMINDER_NO_BUS"
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the
@@ -413,6 +469,9 @@ pushNotificationType = \case
   RiderPush_Safety_PostRideCheck -> Just Notification.POST_RIDE_SAFETY_CHECK
   RiderPush_Safety_EarlyRideEndCheck -> Just Notification.EARLY_RIDE_END_SAFETY_CHECK
   RiderPush_Safety_EmergencyContactAdded -> Just Notification.EMERGENCY_CONTACT_ADDED
+  RiderPush_FavBus_Live -> Just Notification.BUS_REMINDER
+  RiderPush_FavBus_Scheduled -> Just Notification.BUS_REMINDER
+  RiderPush_FavBus_NoBus -> Just Notification.BUS_REMINDER
   RiderPush_Payment _ category -> Just category
   RiderPush_Shuttle_TripPlanned -> Just Notification.PASS_RELATED
   RiderPush_Shuttle_StopApproved -> Just Notification.PASS_RELATED

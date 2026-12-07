@@ -1,6 +1,8 @@
 imports:
   Person: Domain.Types.Person
   ServiceTierType: Domain.Types.ServiceTierType
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
 
 
 SavedReqLocation:
@@ -24,6 +26,9 @@ SavedReqLocation:
       locationName : Maybe Text
       preferredServiceTierType: Maybe ServiceTierType
       derive': Generic,FromJSON,ToJSON,Show,ToSchema
+    SavedReqLocationKind:
+      enum: "PLACE,BUS_ROUTE"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
   fields:
     id: Id SavedReqLocation
     lat: Double
@@ -45,6 +50,20 @@ SavedReqLocation:
     ward: Maybe Text
     locationName: Maybe Text
     preferredServiceTierType: Maybe ServiceTierType
+    kind: Maybe SavedReqLocationKind
+    routeCode: Maybe Text
+    fromStopCode: Maybe Text
+    reminderTime: Maybe Text
+    recurrenceRuleDays: Maybe [Int]
+    riderGeoHash: Maybe Text
+    merchantId: Maybe (Id Merchant)
+    merchantOperatingCityId: Maybe (Id MerchantOperatingCity)
+    activityPushToken: Maybe Text
+    activityStartedAt: Maybe UTCTime
+    reminderScheduleVersion: Maybe Int
+
+  default:
+    kind: "'PLACE'"
 
   sqlType:
     ward: character varying(255)
@@ -60,10 +79,19 @@ SavedReqLocation:
     placeId: text
     locationName: character varying(500)
     preferredServiceTierType: character varying(60)
+    kind: character varying(30)
+    routeCode: character varying(255)
+    fromStopCode: character varying(255)
+    reminderTime: character varying(5)
+    recurrenceRuleDays: integer[]
+    riderGeoHash: character varying(12)
+    merchantId: character varying(36)
+    merchantOperatingCityId: character varying(36)
+    activityPushToken: text
 
-  excludedFields:
-    - merchantId
-    - merchantOperatingCityId
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <SavedReqLocationKind>
+
   constraints:
     id: PrimaryKey
     riderId: SecondaryKey

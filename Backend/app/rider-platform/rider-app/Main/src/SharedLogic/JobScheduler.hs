@@ -32,6 +32,7 @@ import qualified Domain.Types.PolicyAndComplianceDocument as DPCD
 import qualified Domain.Types.Ride as DR
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
+import qualified Domain.Types.SavedReqLocation as DSRL
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -86,6 +87,8 @@ data RiderJobType
   | SharedCabDemandNudge
   | SendRideInvoiceEmail
   | FinaliseShuttleSessions
+  | FavouriteBusCardStart
+  | FavouriteBusCardTick
   | FRFSTripCancel
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
@@ -141,6 +144,8 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SFinaliseShuttleSessions jobData = AnyJobInfo <$> restoreJobInfo SFinaliseShuttleSessions jobData
   restoreAnyJobInfo SSharedCabDemandNudge jobData = AnyJobInfo <$> restoreJobInfo SSharedCabDemandNudge jobData
   restoreAnyJobInfo SSendRideInvoiceEmail jobData = AnyJobInfo <$> restoreJobInfo SSendRideInvoiceEmail jobData
+  restoreAnyJobInfo SFavouriteBusCardStart jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusCardStart jobData
+  restoreAnyJobInfo SFavouriteBusCardTick jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusCardTick jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -584,3 +589,33 @@ defaultShuttleSessionConfig = ShuttleSessionConfig {intervalSeconds = 300, targe
 instance JobInfoProcessor 'FinaliseShuttleSessions
 
 type instance JobContent 'FinaliseShuttleSessions = FinaliseShuttleSessionsJobData
+
+-- | The daily start of one favourite's bus card. It makes the next day's start itself, so one favourite has one chain.
+-- A job whose key no longer matches the favourite (time, days or stop were edited) drops itself.
+data FavouriteBusCardStartJobData = FavouriteBusCardStartJobData
+  { savedLocationId :: Id DSRL.SavedReqLocation,
+    scheduleKey :: Text,
+    scheduledFor :: UTCTime,
+    -- | A start made after a stop edit, to show the new stop's card at once. It does not queue tomorrow's start, because
+    -- the edit already queued the regular chain. Optional, so start jobs queued before this field existed still decode.
+    oneOff :: Maybe Bool,
+    -- | The favourite's schedule version when queued. The job runs only if it is still current. Missing means 0.
+    reminderScheduleVersion :: Maybe Int
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'FavouriteBusCardStart
+
+type instance JobContent 'FavouriteBusCardStart = FavouriteBusCardStartJobData
+
+-- | Updates one running card every few seconds until its hour is over. `startedAt` names the run, so a tick left over
+-- from an earlier run (or after the favourite was edited or deleted) stops by itself.
+data FavouriteBusCardTickJobData = FavouriteBusCardTickJobData
+  { savedLocationId :: Id DSRL.SavedReqLocation,
+    startedAt :: UTCTime
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'FavouriteBusCardTick
+
+type instance JobContent 'FavouriteBusCardTick = FavouriteBusCardTickJobData

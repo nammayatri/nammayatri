@@ -1460,6 +1460,35 @@ instance IsHTTPError MetaWebhookError where
 
 instance IsAPIError MetaWebhookError
 
+-- | Thrown by Domain.Action.UI.MetaXyneDeskWebhook, the relay for the Xyne
+-- desk's Facebook Page and Instagram webhooks. A failed forward to Xyne is
+-- an ExternalAPICallError, not one of these.
+data MetaXyneDeskWebhookError
+  = MetaXyneDeskVerifyFailed
+  | MetaXyneDeskAppSecretNotConfigured
+  | MetaXyneDeskSignatureInvalid
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''MetaXyneDeskWebhookError
+
+instance IsBaseError MetaXyneDeskWebhookError where
+  toMessage = \case
+    MetaXyneDeskVerifyFailed -> Just "Xyne desk Meta webhook verification failed: hub.verify_token did not match the configured token."
+    MetaXyneDeskAppSecretNotConfigured -> Just "Xyne desk Meta webhook app secret is not configured for this platform."
+    MetaXyneDeskSignatureInvalid -> Just "Xyne desk Meta webhook X-Hub-Signature-256 did not match the computed HMAC."
+
+instance IsHTTPError MetaXyneDeskWebhookError where
+  toErrorCode = \case
+    MetaXyneDeskVerifyFailed -> "META_XYNE_DESK_WEBHOOK_VERIFY_FAILED"
+    MetaXyneDeskAppSecretNotConfigured -> "META_XYNE_DESK_APP_SECRET_NOT_CONFIGURED"
+    MetaXyneDeskSignatureInvalid -> "META_XYNE_DESK_WEBHOOK_SIGNATURE_INVALID"
+  toHttpCode = \case
+    MetaXyneDeskVerifyFailed -> E400
+    MetaXyneDeskAppSecretNotConfigured -> E500
+    MetaXyneDeskSignatureInvalid -> E400
+
+instance IsAPIError MetaXyneDeskWebhookError
+
 -- | Thrown by WhatsappBot.Adapter.Translations.resolveField when a wired
 -- @wa_bot_*@ field's translation row is missing for a language, with no
 -- fallback available (not even the global English row) -- see that module's

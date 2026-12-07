@@ -221,7 +221,7 @@ instance IsBaseError ShardMappingError where
 
 instanceExceptionWithParent 'BaseException ''ShardMappingError
 
-data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating | ExtraFareEvents deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(mkBeamInstancesForEnum ''BlockReasonFlag)
 
@@ -1514,6 +1514,7 @@ data DriverOnboardingError
   | RCTakeoverVerificationStale
   | RCTakeoverNoClash
   | RCTakeoverCheckUnavailable
+  | RCTakeoverPhotoHitsLimit Int
   | RCActivationAutoTakeoverRefused
   | RCDataMismatch Text
   | VehicleIsNotRegistered
@@ -1630,6 +1631,7 @@ instance IsBaseError DriverOnboardingError where
     RCTakeoverVerificationStale -> Just "This vehicle's status changed. Take a new photo to continue."
     RCTakeoverNoClash -> Just "No photo is needed to switch to this vehicle."
     RCTakeoverCheckUnavailable -> Just "The vehicle photo check is unavailable right now. Try again later."
+    RCTakeoverPhotoHitsLimit retryAfterSec -> Just $ "Hits limit reached. Try again in " <> show retryAfterSec <> " sec."
     RCActivationAutoTakeoverRefused -> Just "This vehicle is active on another driver account and was not switched automatically."
     RCDataMismatch fields -> Just $ "Submitted RC data does not match the approved Vehicle Registration Certificate. Mismatched fields: " <> fields <> "."
     RCActivationFailedPaymentDue id_ -> Just $ "cannot activate RC for person \"" <> id_ <> "\" Due to paymentDue."
@@ -1745,6 +1747,8 @@ instance IsHTTPError DriverOnboardingError where
     RCTakeoverVerificationStale -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
     RCTakeoverNoClash -> "INVALID_REQUEST"
     RCTakeoverCheckUnavailable -> "SERVICE_UNAVAILABLE"
+    -- same code and status as the kernel's HitsLimitError, so older apps still show "Try again later"
+    RCTakeoverPhotoHitsLimit _ -> "HITS_LIMIT_EXCEED"
     RCActivationAutoTakeoverRefused -> "RC_ACTIVE_ON_OTHER_ACCOUNT"
     RCDataMismatch _ -> "RC_DATA_MISMATCH"
     RCActivationFailedPaymentDue _ -> "RC_ACTIVATION_FAILED_PAYMENT_DUE"
@@ -1852,6 +1856,7 @@ instance IsHTTPError DriverOnboardingError where
     RCTakeoverVerificationStale -> E400
     RCTakeoverNoClash -> E400
     RCTakeoverCheckUnavailable -> E503
+    RCTakeoverPhotoHitsLimit _ -> E429
     RCActivationAutoTakeoverRefused -> E400
     RCDataMismatch _ -> E400
     RCActivationFailedPaymentDue _ -> E400
@@ -1913,6 +1918,7 @@ instance IsHTTPError DriverOnboardingError where
     DigiLockerAllDocumentsVerified -> E400
 
 instance IsAPIError DriverOnboardingError where
+  toPayload err@(RCTakeoverPhotoHitsLimit retryAfterSec) = object ["reasonCode" .= rcActivationReasonCode err, "retryAfterSec" .= retryAfterSec]
   toPayload err = maybe Null (\reasonCode -> object ["reasonCode" .= reasonCode]) (rcActivationReasonCode err)
 
 -- | Specific reason for an RC activation rejection, sent alongside the backward-compatible errorCode.
@@ -1932,6 +1938,7 @@ rcActivationReasonCode = \case
   RCTakeoverVerificationStale -> Just "RC_TAKEOVER_VERIFICATION_STALE"
   RCTakeoverNoClash -> Just "RC_TAKEOVER_NO_CLASH"
   RCTakeoverCheckUnavailable -> Just "RC_TAKEOVER_CHECK_UNAVAILABLE"
+  RCTakeoverPhotoHitsLimit _ -> Just "RC_TAKEOVER_PHOTO_HITS_LIMIT"
   RCActivationAutoTakeoverRefused -> Just "RC_AUTO_TAKEOVER_REFUSED"
   _ -> Nothing
 

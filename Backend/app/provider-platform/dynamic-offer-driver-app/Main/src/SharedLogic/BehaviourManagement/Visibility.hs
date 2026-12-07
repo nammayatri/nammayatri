@@ -48,7 +48,7 @@ defaultDriverDomainConfig =
           (DP.rideCancellationActionType, DP.rideCancellationCounterConfig),
           ( "ISSUE_BREACH_EXTRA_FARE",
             BTT.CounterConfig
-              { windowSizeDays = 30, -- default; actual value comes from TransporterConfig.issueBreachConfig.ibCountWindowSizeInDays
+              { windowSizeDays = 30, -- display default for the old daily/weekly counters (deprecated); extra fare is now counted in its events window
                 counters = [BTT.ACTION_COUNT, BTT.ELIGIBLE_COUNT],
                 periods =
                   [ BTT.mkPeriodConfig "daily" 1,
@@ -124,6 +124,7 @@ defaultDriverDomainConfig =
           "CancellationRateEvents",
           "ExtraFareDaily",
           "ExtraFareWeekly",
+          "ExtraFareEvents",
           "DrunkAndDriveViolation",
           "AC_USAGE",
           "HARD_BLOCK",

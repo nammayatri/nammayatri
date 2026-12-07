@@ -29,232 +29,238 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "merchant" :> (PostMerchantUpdate :<|> (GetMerchantServiceUsageConfig :<|> (PostMerchantServiceConfigMapsUpdate :<|> (PostMerchantServiceUsageConfigMapsUpdate :<|> (PostMerchantServiceConfigSmsUpdate :<|> (PostMerchantServiceUsageConfigSmsUpdate :<|> (PostMerchantConfigOperatingCityCreate :<|> (PostMerchantConfigSpecialLocationUpsert :<|> (GetMerchantConfigSpecialLocationList :<|> (GetMerchantConfigGeometryList :<|> (PutMerchantConfigGeometryUpdate :<|> (PostMerchantSpecialLocationUpsert :<|> (DeleteMerchantSpecialLocationDelete :<|> (PostMerchantSpecialLocationGatesUpsert :<|> (DeleteMerchantSpecialLocationGatesDelete :<|> (PostMerchantConfigTollUpsert :<|> (GetMerchantConfigTollList :<|> (PostMerchantTollUpsert :<|> (DeleteMerchantTollDelete :<|> (PostMerchantConfigFailover :<|> (PostMerchantTicketConfigUpsert :<|> (PostMerchantSchedulerTrigger :<|> (PostMerchantSchedulerRevive :<|> (PostMerchantConfigOperatingCityWhiteList :<|> (PostMerchantConfigAllowedDestinationStates :<|> (GetMerchantConfigAllowedDestinationStates :<|> (PostMerchantConfigMerchantCreate :<|> (GetMerchantRiderConfigEstimatesOrder :<|> (PostMerchantRiderConfigEstimatesOrderUpdate :<|> (GetMerchantConfigPaymentMethodList :<|> (PostMerchantConfigPaymentMethodPaymentChargeUpdate :<|> (GetMerchantRiderConfigCalling :<|> (PostMerchantRiderConfigCallingUpdate :<|> (PostMerchantConfigDebugLogUpdate :<|> (GetMerchantMerchantMessageCatalog :<|> (PostMerchantMerchantMessageUpsert :<|> (DeleteMerchantMerchantMessage :<|> (PostMerchantCloudUpdate :<|> PostMerchantCloudCityUpdate))))))))))))))))))))))))))))))))))))))
+type API = "merchant" :> (PostMerchantUpdate :<|> (GetMerchantServiceUsageConfig :<|> (PostMerchantServiceConfigMapsUpdate :<|> (PostMerchantServiceUsageConfigMapsUpdate :<|> (PostMerchantServiceConfigSmsUpdate :<|> (PostMerchantServiceUsageConfigSmsUpdate :<|> (PostMerchantConfigOperatingCityCreate :<|> (PostMerchantConfigSpecialLocationUpsert :<|> (GetMerchantConfigSpecialLocationList :<|> (GetMerchantConfigGeometryList :<|> (PutMerchantConfigGeometryUpdate :<|> (PostMerchantSpecialLocationUpsert :<|> (DeleteMerchantSpecialLocationDelete :<|> (PostMerchantSpecialLocationGatesUpsert :<|> (DeleteMerchantSpecialLocationGatesDelete :<|> (PostMerchantConfigTollUpsert :<|> (GetMerchantConfigTollList :<|> (PostMerchantTollUpsert :<|> (DeleteMerchantTollDelete :<|> (PostMerchantConfigFailover :<|> (PostMerchantTicketConfigUpsert :<|> (PostMerchantSchedulerTrigger :<|> (PostMerchantSchedulerRevive :<|> (PostMerchantConfigOperatingCityWhiteList :<|> (GetMerchantConfigOperatingCityWhiteListList :<|> (PostMerchantConfigAllowedDestinationStates :<|> (GetMerchantConfigAllowedDestinationStates :<|> (PostMerchantConfigMerchantCreate :<|> (GetMerchantRiderConfigEstimatesOrder :<|> (PostMerchantRiderConfigEstimatesOrderUpdate :<|> (GetMerchantConfigPaymentMethodList :<|> (PostMerchantConfigPaymentMethodPaymentChargeUpdate :<|> (GetMerchantRiderConfigCalling :<|> (PostMerchantRiderConfigCallingUpdate :<|> (PostMerchantConfigDebugLogUpdate :<|> (GetMerchantMerchantMessageCatalog :<|> (PostMerchantMerchantMessageUpsert :<|> (DeleteMerchantMerchantMessage :<|> (PostMerchantCloudUpdate :<|> PostMerchantCloudCityUpdate)))))))))))))))))))))))))))))))))))))))
 
-type PostMerchantUpdate = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_UPDATE" :> API.Types.RiderPlatform.Management.Merchant.PostMerchantUpdate
+type PostMerchantUpdate = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_UPDATE" :> API.Types.RiderPlatform.Management.Merchant.PostMerchantUpdate
 
 type GetMerchantServiceUsageConfig =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_SERVICE_USAGE_CONFIG"
     :> API.Types.RiderPlatform.Management.Merchant.GetMerchantServiceUsageConfig
 
 type PostMerchantServiceConfigMapsUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_SERVICE_CONFIG_MAPS_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantServiceConfigMapsUpdate
 
 type PostMerchantServiceUsageConfigMapsUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_SERVICE_USAGE_CONFIG_MAPS_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantServiceUsageConfigMapsUpdate
 
 type PostMerchantServiceConfigSmsUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_SERVICE_CONFIG_SMS_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantServiceConfigSmsUpdate
 
 type PostMerchantServiceUsageConfigSmsUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_SERVICE_USAGE_CONFIG_SMS_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantServiceUsageConfigSmsUpdate
 
 type PostMerchantConfigOperatingCityCreate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_OPERATING_CITY_CREATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantConfigOperatingCityCreate
 
 type PostMerchantConfigSpecialLocationUpsert =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_SPECIAL_LOCATION_UPSERT"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantConfigSpecialLocationUpsert
 
 type GetMerchantConfigSpecialLocationList =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_SPECIAL_LOCATION_LIST"
     :> API.Types.RiderPlatform.Management.Merchant.GetMerchantConfigSpecialLocationList
 
 type GetMerchantConfigGeometryList =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_GEOMETRY_LIST"
     :> API.Types.RiderPlatform.Management.Merchant.GetMerchantConfigGeometryList
 
 type PutMerchantConfigGeometryUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/PUT_MERCHANT_CONFIG_GEOMETRY_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PutMerchantConfigGeometryUpdate
 
 type PostMerchantSpecialLocationUpsert =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_SPECIAL_LOCATION_UPSERT"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantSpecialLocationUpsert
 
 type DeleteMerchantSpecialLocationDelete =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/DELETE_MERCHANT_SPECIAL_LOCATION_DELETE"
     :> API.Types.RiderPlatform.Management.Merchant.DeleteMerchantSpecialLocationDelete
 
 type PostMerchantSpecialLocationGatesUpsert =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_SPECIAL_LOCATION_GATES_UPSERT"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantSpecialLocationGatesUpsert
 
 type DeleteMerchantSpecialLocationGatesDelete =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/DELETE_MERCHANT_SPECIAL_LOCATION_GATES_DELETE"
     :> API.Types.RiderPlatform.Management.Merchant.DeleteMerchantSpecialLocationGatesDelete
 
 type PostMerchantConfigTollUpsert =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_TOLL_UPSERT"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantConfigTollUpsert
 
 type GetMerchantConfigTollList =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_TOLL_LIST"
     :> API.Types.RiderPlatform.Management.Merchant.GetMerchantConfigTollList
 
-type PostMerchantTollUpsert = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_TOLL_UPSERT" :> API.Types.RiderPlatform.Management.Merchant.PostMerchantTollUpsert
+type PostMerchantTollUpsert = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_TOLL_UPSERT" :> API.Types.RiderPlatform.Management.Merchant.PostMerchantTollUpsert
 
 type DeleteMerchantTollDelete =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/DELETE_MERCHANT_TOLL_DELETE"
     :> API.Types.RiderPlatform.Management.Merchant.DeleteMerchantTollDelete
 
 type PostMerchantConfigFailover =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_FAILOVER"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantConfigFailover
 
 type PostMerchantTicketConfigUpsert =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_TICKET_CONFIG_UPSERT"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantTicketConfigUpsert
 
 type PostMerchantSchedulerTrigger =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_SCHEDULER_TRIGGER"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantSchedulerTrigger
 
 type PostMerchantSchedulerRevive =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_SCHEDULER_REVIVE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantSchedulerRevive
 
 type PostMerchantConfigOperatingCityWhiteList =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_OPERATING_CITY_WHITE_LIST"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantConfigOperatingCityWhiteList
 
+type GetMerchantConfigOperatingCityWhiteListList =
+  DashboardUserAuth
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_OPERATING_CITY_WHITE_LIST_LIST"
+    :> API.Types.RiderPlatform.Management.Merchant.GetMerchantConfigOperatingCityWhiteListList
+
 type PostMerchantConfigAllowedDestinationStates =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_ALLOWED_DESTINATION_STATES"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantConfigAllowedDestinationStates
 
 type GetMerchantConfigAllowedDestinationStates =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_ALLOWED_DESTINATION_STATES"
     :> API.Types.RiderPlatform.Management.Merchant.GetMerchantConfigAllowedDestinationStates
 
 type PostMerchantConfigMerchantCreate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_MERCHANT_CREATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantConfigMerchantCreate
 
 type GetMerchantRiderConfigEstimatesOrder =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_RIDER_CONFIG_ESTIMATES_ORDER"
     :> API.Types.RiderPlatform.Management.Merchant.GetMerchantRiderConfigEstimatesOrder
 
 type PostMerchantRiderConfigEstimatesOrderUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_RIDER_CONFIG_ESTIMATES_ORDER_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantRiderConfigEstimatesOrderUpdate
 
 type GetMerchantConfigPaymentMethodList =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_PAYMENT_METHOD_LIST"
     :> API.Types.RiderPlatform.Management.Merchant.GetMerchantConfigPaymentMethodList
 
 type PostMerchantConfigPaymentMethodPaymentChargeUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_PAYMENT_METHOD_PAYMENT_CHARGE_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantConfigPaymentMethodPaymentChargeUpdate
 
 type GetMerchantRiderConfigCalling =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_RIDER_CONFIG_CALLING"
     :> API.Types.RiderPlatform.Management.Merchant.GetMerchantRiderConfigCalling
 
 type PostMerchantRiderConfigCallingUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_RIDER_CONFIG_CALLING_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantRiderConfigCallingUpdate
 
 type PostMerchantConfigDebugLogUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_DEBUG_LOG_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantConfigDebugLogUpdate
 
 type GetMerchantMerchantMessageCatalog =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_MERCHANT_MESSAGE_CATALOG"
     :> API.Types.RiderPlatform.Management.Merchant.GetMerchantMerchantMessageCatalog
 
 type PostMerchantMerchantMessageUpsert =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_MERCHANT_MESSAGE_UPSERT"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantMerchantMessageUpsert
 
 type DeleteMerchantMerchantMessage =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/DELETE_MERCHANT_MERCHANT_MESSAGE"
     :> API.Types.RiderPlatform.Management.Merchant.DeleteMerchantMerchantMessage
 
-type PostMerchantCloudUpdate = DashboardUserAuth ('APP_BACKEND_MANAGEMENT) "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CLOUD_UPDATE" :> API.Types.RiderPlatform.Management.Merchant.PostMerchantCloudUpdate
+type PostMerchantCloudUpdate = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CLOUD_UPDATE" :> API.Types.RiderPlatform.Management.Merchant.PostMerchantCloudUpdate
 
 type PostMerchantCloudCityUpdate =
   DashboardUserAuth
-    ('APP_BACKEND_MANAGEMENT)
+    'APP_BACKEND_MANAGEMENT
     "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CLOUD_CITY_UPDATE"
     :> API.Types.RiderPlatform.Management.Merchant.PostMerchantCloudCityUpdate
 
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> Environment.FlowServer API)
-handler merchantId city = postMerchantUpdate merchantId city :<|> getMerchantServiceUsageConfig merchantId city :<|> postMerchantServiceConfigMapsUpdate merchantId city :<|> postMerchantServiceUsageConfigMapsUpdate merchantId city :<|> postMerchantServiceConfigSmsUpdate merchantId city :<|> postMerchantServiceUsageConfigSmsUpdate merchantId city :<|> postMerchantConfigOperatingCityCreate merchantId city :<|> postMerchantConfigSpecialLocationUpsert merchantId city :<|> getMerchantConfigSpecialLocationList merchantId city :<|> getMerchantConfigGeometryList merchantId city :<|> putMerchantConfigGeometryUpdate merchantId city :<|> postMerchantSpecialLocationUpsert merchantId city :<|> deleteMerchantSpecialLocationDelete merchantId city :<|> postMerchantSpecialLocationGatesUpsert merchantId city :<|> deleteMerchantSpecialLocationGatesDelete merchantId city :<|> postMerchantConfigTollUpsert merchantId city :<|> getMerchantConfigTollList merchantId city :<|> postMerchantTollUpsert merchantId city :<|> deleteMerchantTollDelete merchantId city :<|> postMerchantConfigFailover merchantId city :<|> postMerchantTicketConfigUpsert merchantId city :<|> postMerchantSchedulerTrigger merchantId city :<|> postMerchantSchedulerRevive merchantId city :<|> postMerchantConfigOperatingCityWhiteList merchantId city :<|> postMerchantConfigAllowedDestinationStates merchantId city :<|> getMerchantConfigAllowedDestinationStates merchantId city :<|> postMerchantConfigMerchantCreate merchantId city :<|> getMerchantRiderConfigEstimatesOrder merchantId city :<|> postMerchantRiderConfigEstimatesOrderUpdate merchantId city :<|> getMerchantConfigPaymentMethodList merchantId city :<|> postMerchantConfigPaymentMethodPaymentChargeUpdate merchantId city :<|> getMerchantRiderConfigCalling merchantId city :<|> postMerchantRiderConfigCallingUpdate merchantId city :<|> postMerchantConfigDebugLogUpdate merchantId city :<|> getMerchantMerchantMessageCatalog merchantId city :<|> postMerchantMerchantMessageUpsert merchantId city :<|> deleteMerchantMerchantMessage merchantId city :<|> postMerchantCloudUpdate merchantId city :<|> postMerchantCloudCityUpdate merchantId city
+handler merchantId city = postMerchantUpdate merchantId city :<|> getMerchantServiceUsageConfig merchantId city :<|> postMerchantServiceConfigMapsUpdate merchantId city :<|> postMerchantServiceUsageConfigMapsUpdate merchantId city :<|> postMerchantServiceConfigSmsUpdate merchantId city :<|> postMerchantServiceUsageConfigSmsUpdate merchantId city :<|> postMerchantConfigOperatingCityCreate merchantId city :<|> postMerchantConfigSpecialLocationUpsert merchantId city :<|> getMerchantConfigSpecialLocationList merchantId city :<|> getMerchantConfigGeometryList merchantId city :<|> putMerchantConfigGeometryUpdate merchantId city :<|> postMerchantSpecialLocationUpsert merchantId city :<|> deleteMerchantSpecialLocationDelete merchantId city :<|> postMerchantSpecialLocationGatesUpsert merchantId city :<|> deleteMerchantSpecialLocationGatesDelete merchantId city :<|> postMerchantConfigTollUpsert merchantId city :<|> getMerchantConfigTollList merchantId city :<|> postMerchantTollUpsert merchantId city :<|> deleteMerchantTollDelete merchantId city :<|> postMerchantConfigFailover merchantId city :<|> postMerchantTicketConfigUpsert merchantId city :<|> postMerchantSchedulerTrigger merchantId city :<|> postMerchantSchedulerRevive merchantId city :<|> postMerchantConfigOperatingCityWhiteList merchantId city :<|> getMerchantConfigOperatingCityWhiteListList merchantId city :<|> postMerchantConfigAllowedDestinationStates merchantId city :<|> getMerchantConfigAllowedDestinationStates merchantId city :<|> postMerchantConfigMerchantCreate merchantId city :<|> getMerchantRiderConfigEstimatesOrder merchantId city :<|> postMerchantRiderConfigEstimatesOrderUpdate merchantId city :<|> getMerchantConfigPaymentMethodList merchantId city :<|> postMerchantConfigPaymentMethodPaymentChargeUpdate merchantId city :<|> getMerchantRiderConfigCalling merchantId city :<|> postMerchantRiderConfigCallingUpdate merchantId city :<|> postMerchantConfigDebugLogUpdate merchantId city :<|> getMerchantMerchantMessageCatalog merchantId city :<|> postMerchantMerchantMessageUpsert merchantId city :<|> deleteMerchantMerchantMessage merchantId city :<|> postMerchantCloudUpdate merchantId city :<|> postMerchantCloudCityUpdate merchantId city
 
 postMerchantUpdate :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (API.Types.RiderPlatform.Management.Merchant.MerchantUpdateReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))
 postMerchantUpdate a4 a3 a2 a1 =
@@ -327,7 +333,7 @@ postMerchantConfigSpecialLocationUpsert a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Merchant.postMerchantConfigSpecialLocationUpsert a4 a3 a1
     )
 
-getMerchantConfigSpecialLocationList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Lib.Types.SpecialLocation.SpecialLocationType) -> (Kernel.Prelude.Maybe ([Lib.Types.SpecialLocation.SpecialLocationType]) -> Environment.FlowHandler API.Types.RiderPlatform.Management.Merchant.SpecialLocationResp))))))
+getMerchantConfigSpecialLocationList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Lib.Types.SpecialLocation.SpecialLocationType -> (Kernel.Prelude.Maybe [Lib.Types.SpecialLocation.SpecialLocationType] -> Environment.FlowHandler API.Types.RiderPlatform.Management.Merchant.SpecialLocationResp))))))
 getMerchantConfigSpecialLocationList a7 a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -335,7 +341,7 @@ getMerchantConfigSpecialLocationList a7 a6 a5 a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a5 $ Domain.Action.Dashboard.Merchant.getMerchantConfigSpecialLocationList a7 a6 a4 a3 a2 a1
     )
 
-getMerchantConfigGeometryList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> Environment.FlowHandler API.Types.RiderPlatform.Management.Merchant.GeometryResp)))))
+getMerchantConfigGeometryList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Environment.FlowHandler API.Types.RiderPlatform.Management.Merchant.GeometryResp)))))
 getMerchantConfigGeometryList a6 a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -397,7 +403,7 @@ postMerchantConfigTollUpsert a4 a3 a2 a1 =
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Merchant.postMerchantConfigTollUpsert a4 a3 a1
     )
 
-getMerchantConfigTollList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Environment.FlowHandler API.Types.RiderPlatform.Management.Merchant.TollListResp))))
+getMerchantConfigTollList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler API.Types.RiderPlatform.Management.Merchant.TollListResp))))
 getMerchantConfigTollList a5 a4 a3 a2 a1 =
   withDashboardFlowHandlerAPI $
     ( do
@@ -466,6 +472,14 @@ postMerchantConfigOperatingCityWhiteList a4 a3 a2 a1 =
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a2 a4 a3
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_CONFIG_OPERATING_CITY_WHITE_LIST" a2 (Kernel.Prelude.Just a1)
         Tools.ActorInfo.withDashboardUserActorInfo a2 $ Domain.Action.Dashboard.Merchant.postMerchantConfigOperatingCityWhiteList a4 a3 a1
+    )
+
+getMerchantConfigOperatingCityWhiteListList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> Environment.FlowHandler Dashboard.Common.Merchant.WhiteListOrgListRes))))
+getMerchantConfigOperatingCityWhiteListList a5 a4 a3 a2 a1 =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser a3 a5 a4
+        Tools.ActorInfo.withDashboardUserActorInfo a3 $ Domain.Action.Dashboard.Merchant.getMerchantConfigOperatingCityWhiteListList a5 a4 a2 a1
     )
 
 postMerchantConfigAllowedDestinationStates :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> (Kernel.Types.Beckn.Context.City -> (DashboardUser -> (Dashboard.Common.Merchant.UpsertAllowedDestinationStatesReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess)))

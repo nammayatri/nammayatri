@@ -337,6 +337,8 @@ let RiderJobType =
       | SendRideInvoiceEmail
       | FinaliseShuttleSessions
       | FRFSTripCancel
+      | FavouriteBusCardStart
+      | FavouriteBusCardTick
       >
 
 let jobRetryOnExceptionMapx =
@@ -393,6 +395,8 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.SilentReallocationExpiry, mapValue = True }
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
+      , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
+      , { mapKey = RiderJobType.FavouriteBusCardTick, mapValue = False }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -657,4 +661,8 @@ in  { esqDBCfg
     , bapHostRedirectMap = [] : List { mapKey : Text, mapValue : Optional Text }
     , xyneWebhookSigningSecret = "<XYNE_WEBHOOK_SIGNING_SECRET>"
     , xyneWebhookBearerToken = "<XYNE_WEBHOOK_BEARER_TOKEN>"
+    , xyneDeskIngestUrl = "http://localhost:3001/"
+    , xyneDeskMetaVerifyToken = sec.xyneDeskMetaVerifyToken
+    , xyneDeskFacebookAppSecret = sec.xyneDeskFacebookAppSecret
+    , xyneDeskInstagramAppSecret = sec.xyneDeskInstagramAppSecret
     }

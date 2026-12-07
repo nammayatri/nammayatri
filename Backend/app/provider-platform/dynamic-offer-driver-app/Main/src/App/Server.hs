@@ -34,11 +34,12 @@ import Tools.Auth
 import qualified "lib-dashboard" Tools.Auth.DashboardLoginFlow as DashboardLogin
 import Tools.Auth.DashboardUserAuth (verifyDashboardUserAction)
 import "lib-dashboard" Tools.Servant.HeaderAuth (guardVerification)
+import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
-run :: Http.Manager -> Env -> Application
-run proxyManager = withModifiedEnv' driverOfferAPI $ \modifiedEnv ->
+run :: Http.Manager -> CCP.ForwardSigning -> Env -> Application
+run proxyManager forwardSigning = withModifiedEnv' driverOfferAPI $ \modifiedEnv ->
   BU.run driverOfferAPI driverOfferServer context modifiedEnv
-    & crossCloudProxy proxyManager modifiedEnv
+    & crossCloudProxy proxyManager forwardSigning modifiedEnv
     & logRequestAndResponse' modifiedEnv
     -- & logBecknRequest modifiedEnv
     & addServantInfo modifiedEnv.appEnv.version driverOfferAPI

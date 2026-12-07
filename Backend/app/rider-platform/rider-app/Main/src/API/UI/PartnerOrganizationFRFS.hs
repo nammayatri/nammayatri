@@ -25,10 +25,13 @@ import qualified Domain.Action.UI.FRFSTicketService as DFRFSTicketService
 import qualified Domain.Action.UI.PartnerOrganizationFRFS as DPOFRFS
 import qualified Domain.Types.FRFSQuote as Fields
 import Domain.Types.FRFSRouteDetails
+import qualified Domain.Types.FRFSSearch as DFRFSSearch
 import qualified Domain.Types.FRFSTicketBooking as DFTB
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
+import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.PartnerOrgConfig as DPOC
 import Domain.Types.PartnerOrganization
+import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Route as Fields
 import Environment
 import EulerHS.Prelude hiding (map)
@@ -57,10 +60,12 @@ type API =
     :> ( "partnerOrganization"
            :> PartnerOrganizationAPIKey
            :> ( "upsertPersonAndGetFare"
+                  :> TokenAuth
                   :> QueryParam "integratedBppConfigId" (Id DIBC.IntegratedBPPConfig)
                   :> ReqBody '[JSON] DPOFRFS.GetFareReq
                   :> Post '[JSON] DPOFRFS.GetFareResp
                   :<|> "getConfig"
+                    :> TokenAuth
                     :> ( "fromStation"
                            :> Capture "fromGMMStationId" Text
                            :> "toStation"
@@ -69,24 +74,38 @@ type API =
                            :> Get '[JSON] DPOFRFS.GetConfigResp
                        )
                   :<|> "getFareV2"
+                    :> TokenAuth
                     :> QueryParam "integratedBppConfigId" (Id DIBC.IntegratedBPPConfig)
                     :> ReqBody '[JSON] DPOFRFS.GetFareReqV2
                     :> Post '[JSON] DPOFRFS.GetFareRespV2
+                  :<|> "getFareV2"
+                    :> TokenAuth
+                    :> Capture "searchId" (Id DFRFSSearch.FRFSSearch)
+                    :> "quotes"
+                    :> Get '[JSON] DPOFRFS.GetFareRespV2
                   :<|> "upsertPersonAndQuoteConfirm"
+                    :> TokenAuth
+                    :> Header' '[Required, Strict] "token" RegToken
                     :> ReqBody '[JSON] DPOFRFS.UpsertPersonAndQuoteConfirmReq
                     :> Post '[JSON] DPOFRFS.UpsertPersonAndQuoteConfirmRes
                   :<|> "routes"
+                    :> TokenAuth
                     :> QueryParam "city" Context.City
                     :> QueryParam "vehicleType" Spec.VehicleCategory
                     :> Get '[JSON] [DFRFSTypes.FRFSRouteAPI]
                   :<|> "stations"
+                    :> TokenAuth
                     :> QueryParam "city" Context.City
                     :> QueryParam "vehicleType" Spec.VehicleCategory
                     :> QueryParam "routeCode" Text
                     :> Get '[JSON] [DFRFSTypes.FRFSStationAPI]
                   :<|> "config"
+                    :> TokenAuth
                     :> QueryParam "city" Context.City
                     :> Get '[JSON] DFRFSTypes.FRFSConfigAPIRes
+                  :<|> "auth"
+                    :> ReqBody '[JSON] DPOFRFS.PartnerOrgAuthReq
+                    :> Post '[JSON] DPOFRFS.PartnerOrgAuthRes
               )
            :<|> "shareTicketInfo"
              :> Capture "ticketBookingId" (Id DFTB.FRFSTicketBooking)
@@ -110,13 +129,15 @@ handler =
       upsertPersonAndGetFare pOrg
         :<|> getConfigByStationIds pOrg
         :<|> getFareV2 pOrg
+        :<|> getFareV2Quotes pOrg
         :<|> upsertPersonAndQuoteConfirm pOrg
         :<|> getRoutesByCity pOrg
         :<|> getStationsByRouteCode pOrg
         :<|> getConfigByCity pOrg
+        :<|> partnerOrgAuthByMobile pOrg
 
-upsertPersonAndGetFare :: PartnerOrganization -> Maybe (Id DIBC.IntegratedBPPConfig) -> DPOFRFS.GetFareReq -> FlowHandler DPOFRFS.GetFareResp
-upsertPersonAndGetFare partnerOrg mbIntegratedBPPConfigId req = withFlowHandlerAPI . withLogTag $ do
+upsertPersonAndGetFare :: PartnerOrganization -> (Id SP.Person, Id DM.Merchant) -> Maybe (Id DIBC.IntegratedBPPConfig) -> DPOFRFS.GetFareReq -> FlowHandler DPOFRFS.GetFareResp
+upsertPersonAndGetFare partnerOrg _ mbIntegratedBPPConfigId req = withFlowHandlerAPI . withLogTag $ do
   checkRateLimit partnerOrg.orgId getFareHitsCountKey
 
   let vehicleType = fromMaybe Spec.METRO req.vehicleType
@@ -160,8 +181,8 @@ upsertPersonAndGetFare partnerOrg mbIntegratedBPPConfigId req = withFlowHandlerA
     buildFRFSSearchReq :: Text -> Text -> Maybe Text -> Int -> DFRFSTypes.FRFSSearchAPIReq
     buildFRFSSearchReq fromStationCode toStationCode routeCode quantity = DFRFSTypes.FRFSSearchAPIReq {recentLocationId = Nothing, searchAsParentStops = Nothing, serviceTier = Nothing, busLocationData = Nothing, vehicleNumber = Nothing, platformType = Nothing, tripTime = Nothing, imeiNumber = Nothing, ..}
 
-getConfigByStationIds :: PartnerOrganization -> Text -> Text -> Maybe (Id DIBC.IntegratedBPPConfig) -> FlowHandler DPOFRFS.GetConfigResp
-getConfigByStationIds partnerOrg fromGMMStationId toGMMStationId mbIntegratedBPPConfigId =
+getConfigByStationIds :: PartnerOrganization -> (Id SP.Person, Id DM.Merchant) -> Text -> Text -> Maybe (Id DIBC.IntegratedBPPConfig) -> FlowHandler DPOFRFS.GetConfigResp
+getConfigByStationIds partnerOrg _ fromGMMStationId toGMMStationId mbIntegratedBPPConfigId =
   withFlowHandlerAPI . withLogTag $
     do
       void $ checkRateLimit partnerOrg.orgId getConfigHitsCountKey
@@ -180,22 +201,22 @@ getConfigByStationIds partnerOrg fromGMMStationId toGMMStationId mbIntegratedBPP
     getConfigHitsCountKey :: Text
     getConfigHitsCountKey = "BAP:FRFS:PartnerOrgId:" <> getId partnerOrg.orgId <> ":GetConfig:hitsCount"
 
-getRoutesByCity :: PartnerOrganization -> Maybe Context.City -> Maybe Spec.VehicleCategory -> FlowHandler [DFRFSTypes.FRFSRouteAPI]
-getRoutesByCity partnerOrg mbCity mbVehicleType = withFlowHandlerAPI . withLogTag $ do
+getRoutesByCity :: PartnerOrganization -> (Id SP.Person, Id DM.Merchant) -> Maybe Context.City -> Maybe Spec.VehicleCategory -> FlowHandler [DFRFSTypes.FRFSRouteAPI]
+getRoutesByCity partnerOrg _ mbCity mbVehicleType = withFlowHandlerAPI . withLogTag $ do
   city <- mbCity & fromMaybeM (InvalidRequest "city query param is required")
   DPOFRFS.getRoutesByCity partnerOrg city (fromMaybe Spec.METRO mbVehicleType)
   where
     withLogTag = Log.withLogTag ("FRFS:GetRoutes:PartnerOrgId:" <> getId partnerOrg.orgId)
 
-getStationsByRouteCode :: PartnerOrganization -> Maybe Context.City -> Maybe Spec.VehicleCategory -> Maybe Text -> FlowHandler [DFRFSTypes.FRFSStationAPI]
-getStationsByRouteCode partnerOrg mbCity mbVehicleType mbRouteCode = withFlowHandlerAPI . withLogTag $ do
+getStationsByRouteCode :: PartnerOrganization -> (Id SP.Person, Id DM.Merchant) -> Maybe Context.City -> Maybe Spec.VehicleCategory -> Maybe Text -> FlowHandler [DFRFSTypes.FRFSStationAPI]
+getStationsByRouteCode partnerOrg _ mbCity mbVehicleType mbRouteCode = withFlowHandlerAPI . withLogTag $ do
   city <- mbCity & fromMaybeM (InvalidRequest "city query param is required")
   DPOFRFS.getStationsByRouteCode partnerOrg city (fromMaybe Spec.METRO mbVehicleType) mbRouteCode
   where
     withLogTag = Log.withLogTag ("FRFS:GetStations:PartnerOrgId:" <> getId partnerOrg.orgId)
 
-getConfigByCity :: PartnerOrganization -> Maybe Context.City -> FlowHandler DFRFSTypes.FRFSConfigAPIRes
-getConfigByCity partnerOrg mbCity = withFlowHandlerAPI . withLogTag $ do
+getConfigByCity :: PartnerOrganization -> (Id SP.Person, Id DM.Merchant) -> Maybe Context.City -> FlowHandler DFRFSTypes.FRFSConfigAPIRes
+getConfigByCity partnerOrg _ mbCity = withFlowHandlerAPI . withLogTag $ do
   city <- mbCity & fromMaybeM (InvalidRequest "city query param is required")
   DFRFSTicketService.getFrfsConfig (Nothing, partnerOrg.merchantId) city
   where
@@ -221,8 +242,8 @@ checkRateLimit partnerOrgId apiHitsCountKey = Log.withLogTag "checkRateLimit" $ 
   rateLimitPOCfg <- DPOC.getRateLimitConfig pOrgCfg.config
   checkSlidingWindowLimitWithOptions apiHitsCountKey rateLimitPOCfg.rateLimitOptions
 
-getFareV2 :: PartnerOrganization -> Maybe (Id DIBC.IntegratedBPPConfig) -> DPOFRFS.GetFareReqV2 -> FlowHandler DPOFRFS.GetFareRespV2
-getFareV2 partnerOrg mbIntegratedBPPConfigId req = withFlowHandlerAPI . withLogTag $ do
+getFareV2 :: PartnerOrganization -> (Id SP.Person, Id DM.Merchant) -> Maybe (Id DIBC.IntegratedBPPConfig) -> DPOFRFS.GetFareReqV2 -> FlowHandler DPOFRFS.GetFareRespV2
+getFareV2 partnerOrg _ mbIntegratedBPPConfigId req = withFlowHandlerAPI . withLogTag $ do
   checkRateLimit partnerOrg.orgId getFareV2HitsCountKey
 
   let vehicleType = fromMaybe Spec.METRO req.vehicleType
@@ -241,15 +262,24 @@ getFareV2 partnerOrg mbIntegratedBPPConfigId req = withFlowHandlerAPI . withLogT
     getFareV2HitsCountKey :: Text
     getFareV2HitsCountKey = "BAP:FRFS:PartnerOrgId:" <> partnerOrg.orgId.getId <> ":GetFareV2:hitsCount"
 
-upsertPersonAndQuoteConfirm :: PartnerOrganization -> DPOFRFS.UpsertPersonAndQuoteConfirmReq -> FlowHandler DPOFRFS.UpsertPersonAndQuoteConfirmRes
-upsertPersonAndQuoteConfirm partnerOrg req = withFlowHandlerAPI . ActorInfo.withRequestIdActorInfo . withLogTag $ do
+getFareV2Quotes :: PartnerOrganization -> (Id SP.Person, Id DM.Merchant) -> Id DFRFSSearch.FRFSSearch -> FlowHandler DPOFRFS.GetFareRespV2
+getFareV2Quotes partnerOrg _ searchId = withFlowHandlerAPI . withLogTag $ do
+  checkRateLimit partnerOrg.orgId getFareV2QuotesHitsCountKey
+  DPOFRFS.getFareV2Quotes searchId
+  where
+    withLogTag = Log.withLogTag ("FRFS:GetFareV2Quotes:PartnerOrgId:" <> partnerOrg.orgId.getId <> " SearchId:" <> searchId.getId)
+
+    getFareV2QuotesHitsCountKey :: Text
+    getFareV2QuotesHitsCountKey = "BAP:FRFS:PartnerOrgId:" <> partnerOrg.orgId.getId <> ":GetFareV2Quotes:" <> searchId.getId <> ":hitsCount"
+
+upsertPersonAndQuoteConfirm :: PartnerOrganization -> (Id SP.Person, Id DM.Merchant) -> RegToken -> DPOFRFS.UpsertPersonAndQuoteConfirmReq -> FlowHandler DPOFRFS.UpsertPersonAndQuoteConfirmRes
+upsertPersonAndQuoteConfirm partnerOrg (personId, _) token req = withFlowHandlerAPI . ActorInfo.withRequestIdActorInfo . withLogTag $ do
   checkRateLimit partnerOrg.orgId partnerQuoteConfirmHitsCountKey
   quote <- QQuote.findById req.quoteId >>= fromMaybeM (FRFSQuoteNotFound req.quoteId.getId)
   let merchantId = quote.merchantId
   unless (merchantId == partnerOrg.merchantId) $
     throwError . InvalidRequest $ "apiKey of partnerOrgId:" +|| partnerOrg.orgId ||+ " not valid for merchantId:" +|| merchantId ||+ ""
-
-  DPOFRFS.upsertPersonAndQuoteConfirm partnerOrg req
+  DPOFRFS.upsertPersonAndQuoteConfirm partnerOrg (personId, token) req
   where
     withLogTag = Log.withLogTag ("FRFS:UpsertPersonAndQuoteConfirm:PartnerOrgId:" <> partnerOrg.orgId.getId <> " FRFS:UpsertPersonAndQuoteConfirm:SearchId:" <> req.searchId.getId)
     partnerQuoteConfirmHitsCountKey :: Text
@@ -260,6 +290,15 @@ partnerOrgAuth bookingId = withFlowHandlerAPI . withLogTag $ do
   DPOFRFS.partnerOrgAuth bookingId
   where
     withLogTag = Log.withLogTag ("FRFS:AuthPartnerOrg:TicketBookingId:" <> bookingId.getId)
+
+partnerOrgAuthByMobile :: PartnerOrganization -> DPOFRFS.PartnerOrgAuthReq -> FlowHandler DPOFRFS.PartnerOrgAuthRes
+partnerOrgAuthByMobile partnerOrg req = withFlowHandlerAPI . withLogTag $ do
+  checkRateLimit partnerOrg.orgId authByMobileHitsCountKey
+  DPOFRFS.partnerOrgAuthByMobile partnerOrg req
+  where
+    withLogTag = Log.withLogTag ("FRFS:AuthByMobile:PartnerOrgId:" <> partnerOrg.orgId.getId)
+    authByMobileHitsCountKey :: Text
+    authByMobileHitsCountKey = "BAP:FRFS:PartnerOrgId:" <> partnerOrg.orgId.getId <> ":AuthByMobile:hitsCount"
 
 partnerOrgAuthVerify :: DPOFRFS.PartnerOrgAuthVerifyReq -> FlowHandler DPOFRFS.PartnerOrgAuthVerifyRes
 partnerOrgAuthVerify req = withFlowHandlerAPI . withLogTag $ do

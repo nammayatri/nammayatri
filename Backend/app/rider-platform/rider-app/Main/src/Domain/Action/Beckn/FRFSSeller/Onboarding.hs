@@ -59,15 +59,17 @@ onSubscribe operator req = do
 --
 -- This route is deliberately unauthenticated -- the registry fetches it anonymously to prove
 -- we control the domain -- so it must NEVER sign caller-supplied input. An earlier version
--- accepted a @request_id@ query parameter (per the ONDC docs) and signed it: because
--- @.signingKey@ is the same Ed25519 key @Environment.getSigningKey@ hands to the Beckn
--- SignatureAuth manager, that made this page a public signing oracle. Anyone could have
--- obtained a signature over an arbitrary Beckn signing string and forged an Authorization
--- header impersonating this subscriber to any BPP on the network.
+-- accepted a @request_id@ query parameter (per the ONDC docs) and signed it: because this
+-- page is signed with the same Ed25519 key the Beckn SignatureAuth manager uses for this
+-- subscriber, that made it a public signing oracle. Anyone could have obtained a signature
+-- over an arbitrary Beckn signing string and forged an Authorization header impersonating
+-- this subscriber to any BPP on the network.
 siteVerification :: Text -> Flow C8.ByteString
 siteVerification operator = do
   becknConfig <- sellerBecknConfig operator
-  signingKey <- asks (.signingKey)
+  sellerConfigs <- Common.sellerKeyRows
+  appKey <- asks (.signingKey)
+  signingKey <- maybe (pure appKey) (Common.subscriberSigningKey appKey) $ becknConfig.merchantId >>= (`Common.sellerKeyConfig` sellerConfigs)
   case Onboarding.signRequestId signingKey becknConfig.subscriberId of
     Left err -> throwError (InternalError $ "Could not sign the request id: " <> err)
     Right signed -> pure (verificationPage signed)

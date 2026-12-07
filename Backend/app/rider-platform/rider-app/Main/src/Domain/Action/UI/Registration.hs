@@ -47,6 +47,11 @@ module Domain.Action.UI.Registration
     cleanCachedTokens,
     extractClientIP,
     registerAppAttestKey,
+    resolveAuthMerchantAndCity,
+    authCityOf,
+    resolvePasswordAuthMerchantAndCity,
+    resolveSignatureAuthMerchantAndCity,
+    resolveAttestKeyMerchantAndCity,
   )
 where
 
@@ -79,9 +84,11 @@ import qualified Domain.Types.PersonDisability as Fields
 import qualified Domain.Types.PersonStats as DPS
 import Domain.Types.RegistrationToken (RegistrationToken)
 import qualified Domain.Types.RegistrationToken as SR
+import qualified Domain.Types.SavedReqLocation as DSRL
 import qualified Domain.Types.Yudhishthira as Y
 import qualified Email.Flow as Email
 import Email.Types (EmailServiceConfig)
+import Environment (Flow)
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions as B
@@ -120,6 +127,7 @@ import qualified SharedLogic.AppAttestation as SAttestation
 import qualified SharedLogic.External.Nandi.Flow as NandiFlow
 import SharedLogic.External.Nandi.Types (GimsVerifyReq (..))
 import qualified SharedLogic.External.Nandi.Types as Fields
+import SharedLogic.FavouriteBusCardSender (endCard)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MerchantConfig as SMC
 import qualified SharedLogic.OTP as SOTP
@@ -143,6 +151,7 @@ import qualified Storage.Queries.PersonPTStats as QPersonPTStats
 import qualified Storage.Queries.PersonStats as QPS
 import qualified Storage.Queries.RegistrationToken as RegistrationToken
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.SavedReqLocation as QSavedReqLocation
 import qualified System.Environment as SE
 import qualified TempAppCode.Flow as TempAppCode
 import TempAppCode.Types
@@ -370,7 +379,7 @@ auth req' mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDe
         let notificationToken = req.notificationToken
             otpChannel = fromMaybe SOTP.defaultOTPChannel req.otpChannel
         mobileNumberHash <- getDbHash mobileNumber
-        mbPerson <- Person.findByRoleAndMobileNumberAndMerchantId SP.USER countryCode mobileNumberHash merchant.id
+        mbPerson <- findAuthPerson merchant req
         return
           ( mbPerson,
             createPerson req SP.MOBILENUMBER notificationToken mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion (getDeviceFromText mbDevice) cloudType merchant Nothing Nothing,
@@ -382,7 +391,7 @@ auth req' mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDe
         email <- req.email & fromMaybeM (InvalidRequest "Email is required for email auth")
         emailHash <- getDbHash email
         let reqWithoutUnverifiedPhone = (req :: AuthReq) {mobileNumber = Nothing, mobileCountryCode = Nothing}
-        mbPerson <- SSL.findPersonByEmail merchant.id email
+        mbPerson <- findAuthPerson merchant req
         return
           ( mbPerson,
             createPerson reqWithoutUnverifiedPhone SP.EMAIL Nothing mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion (getDeviceFromText mbDevice) cloudType merchant Nothing Nothing,
@@ -400,7 +409,7 @@ auth req' mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDe
             || maybe False (`elem` merchant.fakeOtpEmails) req.email
   attestationVerdict <- case mbAttestationHeaders of
     Just attestationHeaders | not usesStaticOtp -> do
-      merchantOperatingCityId <- maybe (defaultMerchantOperatingCityId merchant) (pure . (.merchantOperatingCityId)) mbExistingPerson
+      merchantOperatingCityId <- authCityOf merchant mbExistingPerson
       (,Just merchantOperatingCityId)
         <$> SAttestation.runGate
           merchantOperatingCityId
@@ -550,6 +559,55 @@ auth req' mbBundleVersion mbClientVersion mbClientConfigVersion mbRnVersion mbDe
       SAttestation.markSilentlyDropped authId (cast attestationCityId) scfg.attempts
       return $ AuthRes (Id authId) scfg.attempts SR.OTP Nothing Nothing False Nothing Nothing
 
+-- | For the cross-cloud proxy: an @auth@ login's merchant and city, using the same
+-- lookups as 'auth'.
+resolveAuthMerchantAndCity ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r) =>
+  AuthReq ->
+  m (Id DMerchant.Merchant, Id DMOC.MerchantOperatingCity)
+resolveAuthMerchantAndCity req = do
+  merchant <- findAuthMerchant req.merchantId
+  mbPerson <- findAuthPerson merchant req
+  (merchant.id,) <$> authCityOf merchant mbPerson
+
+-- | The existing rider for a login: by phone, or by normalised email.
+findAuthPerson ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r) =>
+  DMerchant.Merchant ->
+  AuthReq ->
+  m (Maybe SP.Person)
+findAuthPerson merchant req = case fromMaybe SP.MOBILENUMBER req.identifierType of
+  SP.MOBILENUMBER -> case (req.mobileCountryCode, req.mobileNumber) of
+    (Just countryCode, Just mobileNumber) -> do
+      mobileNumberHash <- getDbHash mobileNumber
+      Person.findByRoleAndMobileNumberAndMerchantId SP.USER countryCode mobileNumberHash merchant.id
+    _ -> pure Nothing
+  SP.EMAIL -> maybe (pure Nothing) (SSL.findPersonByEmail merchant.id . SSL.normalizeEmail) req.email
+  SP.AADHAAR -> pure Nothing
+  SP.CONDUCTORTOKEN -> pure Nothing
+
+-- | Login city: the rider's city, else the merchant's default city (where new riders go).
+authCityOf :: (CacheFlow m r, EsqDBFlow m r) => DMerchant.Merchant -> Maybe SP.Person -> m (Id DMOC.MerchantOperatingCity)
+authCityOf merchant = maybe (defaultMerchantOperatingCityId merchant) (pure . (.merchantOperatingCityId))
+
+-- | For the cross-cloud proxy: a signature login's merchant and city, using the same
+-- lookups as 'signatureAuth' (badge token or decrypted phone). Never calls GIMS.
+resolveSignatureAuthMerchantAndCity ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r) =>
+  AuthReq ->
+  m (Id DMerchant.Merchant, Id DMOC.MerchantOperatingCity)
+resolveSignatureAuthMerchantAndCity req = do
+  let merchantShortId = if req.merchantId.getShortId == "YATRI" then ShortId "NAMMA_YATRI" else req.merchantId
+  merchant <- QMerchant.findByShortId merchantShortId >>= fromMaybeM (MerchantNotFound $ getShortId merchantShortId)
+  mbPerson <- case fromMaybe SP.MOBILENUMBER req.identifierType of
+    SP.CONDUCTORTOKEN -> maybe (pure Nothing) (\badgeToken -> Person.findByOperatorBadgeTokenAndMerchantId (Just badgeToken) merchant.id) req.operatorBadgeToken
+    _ -> case (req.mobileCountryCode, req.mobileNumber) of
+      (Just countryCode, Just encryptedMobileNumber) -> do
+        mobileNumberHash <- decryptAES128 merchant.cipherText encryptedMobileNumber >>= getDbHash
+        Person.findByRoleAndMobileNumberAndMerchantId SP.USER countryCode mobileNumberHash merchant.id
+      _ -> pure Nothing
+  (merchant.id,) <$> authCityOf merchant mbPerson
+
 findAuthMerchant :: (CacheFlow m r, EsqDBFlow m r) => ShortId DMerchant.Merchant -> m DMerchant.Merchant
 findAuthMerchant merchantShortId = do
   let shortId = if merchantShortId.getShortId == "YATRI" then ShortId "NAMMA_YATRI" else merchantShortId
@@ -568,14 +626,21 @@ registerAppAttestKey ::
   Attestation.RegisterKeyReq ->
   m Attestation.RegisterKeyRes
 registerAppAttestKey mbXForwardedFor attestReq = do
+  (merchantId, merchantOperatingCityId) <- resolveAttestKeyMerchantAndCity attestReq
+  mbClientIP <- extractClientIP mbXForwardedFor
+  mbAttestationConfig <- SAttestation.findAttestationConfig merchantOperatingCityId
+  Attestation.registerKey (cast merchantId) (cast merchantOperatingCityId) mbAttestationConfig mbClientIP attestReq
+
+-- | Merchant and city for an App Attest key: the body's city, else the default city.
+-- Shared with the proxy.
+resolveAttestKeyMerchantAndCity :: (CacheFlow m r, EsqDBFlow m r) => Attestation.RegisterKeyReq -> m (Id DMerchant.Merchant, Id DMOC.MerchantOperatingCity)
+resolveAttestKeyMerchantAndCity attestReq = do
   merchant <- findAuthMerchant (ShortId attestReq.merchantId)
   merchantOperatingCityId <-
     case attestReq.city of
       Nothing -> defaultMerchantOperatingCityId merchant
       Just city -> CQMOC.findByMerchantIdAndCity merchant.id city >>= maybe (defaultMerchantOperatingCityId merchant) (pure . (.id))
-  mbClientIP <- extractClientIP mbXForwardedFor
-  mbAttestationConfig <- SAttestation.findAttestationConfig merchantOperatingCityId
-  Attestation.registerKey (cast merchant.id) (cast merchantOperatingCityId) mbAttestationConfig mbClientIP attestReq
+  pure (merchant.id, merchantOperatingCityId)
 
 defaultMerchantOperatingCityId :: (CacheFlow m r, EsqDBFlow m r) => DMerchant.Merchant -> m (Id DMOC.MerchantOperatingCity)
 defaultMerchantOperatingCityId merchant =
@@ -824,6 +889,28 @@ getToken req = do
       return $ AuthRes registrationToken.id 1 SR.PASSWORD (Just registrationToken.token) Nothing person.blocked Nothing Nothing
     Nothing -> throwError $ GetUserIdError req.appSecretCode
 
+-- | A password login's rate-limit key, medium and person lookup.
+-- 'Nothing' if neither phone nor email is given.
+passwordAuthLookup ::
+  (CacheFlow m r, EsqDBFlow m r, EncFlow m r) =>
+  PasswordAuthReq ->
+  Maybe (Text, SR.Medium, m (Maybe SP.Person))
+passwordAuthLookup req = case (req.userMobileNumber, req.userCountryCode, req.userEmail) of
+  (Just mobileNumber, Just countryCode, Nothing) ->
+    Just (mobileNumber, SR.MOBILE_NUMBER, getDbHash mobileNumber >>= \mobileNumberHash -> Person.findByRoleAndMobileNumberAndMerchantId SP.USER countryCode mobileNumberHash req.userMerchantId)
+  (Nothing, _, Just email) -> Just (email, SR.EMAIL, Person.findByEmailAndMerchantId req.userMerchantId email)
+  _ -> Nothing
+
+-- | For the cross-cloud proxy: a password login's merchant and city (the person's city).
+-- 'Nothing' if there's no such person; password logins never create one.
+resolvePasswordAuthMerchantAndCity ::
+  (CacheFlow m r, EsqDBFlow m r, EncFlow m r) =>
+  PasswordAuthReq ->
+  m (Maybe (Id DMerchant.Merchant, Id DMOC.MerchantOperatingCity))
+resolvePasswordAuthMerchantAndCity req = case passwordAuthLookup req of
+  Nothing -> pure Nothing
+  Just (_, _, findPerson) -> fmap (\person -> (req.userMerchantId, person.merchantOperatingCityId)) <$> findPerson
+
 passwordBasedAuth ::
   ( CacheFlow m r,
     EsqDBFlow m r,
@@ -834,16 +921,9 @@ passwordBasedAuth ::
   PasswordAuthReq ->
   m AuthRes
 passwordBasedAuth req = do
-  (mbPerson, method) <-
-    case (req.userMobileNumber, req.userCountryCode, req.userEmail) of
-      (Just mobileNumber, Just countryCode, Nothing) -> do
-        checkSlidingWindowLimit (verifyHitsCountKey . Id $ mobileNumber <> "_PASSWORD_AUTH")
-        mobileNumberHash <- getDbHash mobileNumber
-        (,SR.MOBILE_NUMBER) <$> Person.findByRoleAndMobileNumberAndMerchantId SP.USER countryCode mobileNumberHash req.userMerchantId
-      (Nothing, _, Just email) -> do
-        checkSlidingWindowLimit (verifyHitsCountKey . Id $ email <> "_PASSWORD_AUTH")
-        (,SR.EMAIL) <$> Person.findByEmailAndMerchantId req.userMerchantId email
-      _ -> throwError $ InvalidRequest "Invalid request"
+  (limitedIdentifier, method, findPerson) <- passwordAuthLookup req & fromMaybeM (InvalidRequest "Invalid request")
+  checkSlidingWindowLimit (verifyHitsCountKey . Id $ limitedIdentifier <> "_PASSWORD_AUTH")
+  mbPerson <- findPerson
   person <- fromMaybeM (PersonNotFound $ getId req.userMerchantId) mbPerson
   passwordHash <- getDbHash req.userPassword
   unless (person.passwordHash == Just passwordHash) $ throwError $ InvalidRequest "Invalid password"
@@ -984,6 +1064,7 @@ buildPerson req identifierType notificationToken clientBundleVersion clientSdkVe
         payoutVpa = Nothing,
         frequentLocGeohashes = Just [],
         liveActivityToken = Nothing,
+        busEtaPushToStartToken = Nothing,
         dateOfBirth = Nothing,
         profilePicture = Nothing,
         verificationChannel = Nothing,
@@ -1388,19 +1469,28 @@ cleanCachedTokens personId = do
     let key = authTokenCacheKey regToken.token
     void $ Redis.del key
 
-logout ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    Redis.HedisFlow m r
-  ) =>
-  Id SP.Person ->
-  m APISuccess
+logout :: Id SP.Person -> Flow APISuccess
 logout personId = do
+  -- the end push needs the device token, so running favourite-bus cards end before it is cleared
+  endRunningFavouriteBusCards personId
   cleanCachedTokens personId
   void $ Person.updateDeviceToken Nothing personId
+  -- The favourite-bus card is started remotely through this token, so it must not outlive the login on a shared phone.
+  void $ Person.updateBusEtaPushToStartToken Nothing personId
   void $ RegistrationToken.deleteByPersonId personId
   DOpenMeter.autoEndRunningRides personId
   pure AP.Success
+
+endRunningFavouriteBusCards :: Id SP.Person -> Flow ()
+endRunningFavouriteBusCards personId =
+  withTryCatch "logout:endFavouriteBusCards" endAll
+    >>= either (\err -> logError $ "FAV_BUS_LOGOUT_END_FAILED riderId=" <> personId.getId <> " err=" <> show err) pure
+  where
+    endAll = do
+      running <- filter (isJust . (.activityStartedAt)) <$> QSavedReqLocation.findAllBusRouteByRiderId personId
+      unless (null running) $ do
+        person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+        for_ running $ endCard person
 
 authHitOTPChannel :: Id SP.Person -> Text
 authHitOTPChannel personId = "BAP:Registration:auth" <> getId personId <> ":OtpChannel"

@@ -11,6 +11,12 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+
+-- | DEPRECATED, do not set. The old extra-fare system (counters, daily/weekly blocks, the arrival
+-- warning flag). Extra fare is now counted in its events window and judged by the judge
+-- (SharedLogic.BehaviourManagement.Packs, ISSUE_BREACH_BEHAVIOR). Everything here runs only if
+-- transporter_config.issue_breach_config is set; it must stay unset in every city. To be removed
+-- after the events window is live.
 module SharedLogic.BehaviourManagement.IssueBreachMitigation where
 
 import qualified Domain.Types.Common as DriverInfo

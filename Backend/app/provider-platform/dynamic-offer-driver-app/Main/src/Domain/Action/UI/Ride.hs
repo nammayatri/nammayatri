@@ -327,6 +327,9 @@ arrivedAtPickup rideId req = do
         BP.sendDriverArrivalUpdateToBAP booking ride (Just now)
         QRide.updateArrival rideId now
         -- Extra Fare Mitigation warning --
+        -- DEPRECATED, do not set: the flag is set only by the old extra-fare system, which runs only if
+        -- transporter_config.issue_breach_config is set (it must stay unset). Extra fare now sends its
+        -- overlays from its events rulebook. To be removed after the events window is live.
         driverInfo <- runInReplica $ QDI.findById ride.driverId >>= fromMaybeM (DriverNotFound ride.driverId.getId)
         when (fromMaybe False driverInfo.extraFareMitigationFlag) $ fork "Extra Fare Mitigation Warning" $ notifyDriverOnExtraFareWarning ride.driverId ride.merchantOperatingCityId
   unless (isJust ride.driverArrivalTime) $

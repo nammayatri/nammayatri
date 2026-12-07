@@ -46,6 +46,7 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import qualified SharedLogic.EntityValueLog as SEntityValueLog
+import qualified SharedLogic.External.Nandi.Types as Fields
 import qualified SharedLogic.FRFSCancelJourney as FRFSCancelJourney
 import qualified SharedLogic.FRFSLiveTrip as FRFSLiveTrip
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
@@ -204,6 +205,7 @@ confirmTripCancel merchantOperatingCityId tripId req = do
   unless (null blocked) $
     throwError . InvalidRequest $
       "Cancellation is not allowed for these bookings by city, provider or service tier config: " <> show blocked
+  markTripCancelledInGims tripId classified
   locked <- Redis.tryLockRedis (lockKey merchantOperatingCityId tripId) lockTtlSeconds
   unless locked $ throwError (InvalidRequest "A cancellation for this trip is already in progress or could not be started, try again")
   flip finally (Redis.unlockRedis (lockKey merchantOperatingCityId tripId)) $ do
@@ -222,6 +224,28 @@ confirmTripCancel merchantOperatingCityId tripId req = do
           QEntityValueLog.updateByPrimaryKey logEntry {DEntityValueLog.status = DEntityValueLog.FAILED}
         throwError (InternalError $ "Could not schedule the trip cancellation: " <> show err)
   pure API.TripCancelResp {accepted = length toCancel}
+
+markTripCancelledInGims :: Text -> [ClassifiedBooking] -> Flow ()
+markTripCancelledInGims tripId classified =
+  case (parseTripId tripId, find ((== Spec.BUS) . (.cbBooking.vehicleType)) classified) of
+    (Nothing, _) -> logWarning $ "FRFS trip cancel: could not parse waybill and trip number from tripId-" <> tripId <> ", not marking it cancelled in GIMS"
+    (_, Nothing) -> logWarning $ "FRFS trip cancel: no bus booking on tripId-" <> tripId <> ", not marking it cancelled in GIMS"
+    (Just (waybillNo, tripNumber), Just c) -> do
+      integratedBPPConfig <- SIBC.findIntegratedBPPConfigFromEntity c.cbBooking
+      withTryCatch "frfsTripCancel:gimsMark" (OTPRest.postBusTripCancel waybillNo tripNumber integratedBPPConfig) >>= \case
+        Left err -> do
+          logError $ "FRFS trip cancel: GIMS mark failed for tripId-" <> tripId <> ": " <> show err
+          throwError (InternalError "Could not mark trip cancelled in GIMS, retry")
+        Right resp
+          | not resp.found -> logWarning $ "FRFS trip cancel: GIMS has no internal waybill/trip for tripId-" <> tripId <> ", nothing marked"
+          | otherwise -> logInfo $ "FRFS trip cancel: GIMS marked tripId-" <> tripId <> " cancelled-" <> show resp.cancelled
+
+parseTripId :: Text -> Maybe (Text, Int)
+parseTripId tripId = do
+  let (waybillWithDash, tripNumberText) = T.breakOnEnd "-" tripId
+  waybillNo <- T.stripSuffix "-" waybillWithDash
+  tripNumber <- readMaybe (T.unpack tripNumberText)
+  if T.null waybillNo then Nothing else Just (waybillNo, tripNumber)
 
 runTripCancel :: TripCancelJobFlow m r c => Id DEntityValueLog.EntityValueLog -> m ()
 runTripCancel logId = do
@@ -362,7 +386,7 @@ cancelOne operatorCancellation booking = do
   whenJust mbSideEffectData $ \(_, _, _, _, updatedBooking) -> do
     void . withTryCatch "frfsTripCancel:cancelJourney" $ FRFSCancelJourney.cancelJourneyIfOnlyTransitLeg updatedBooking.searchId.getId
     let (pnKey, whatsappKey) = operatorCancelMessageKeys (bookingPaymentMode updatedBooking)
-    void . withTryCatch "frfsTripCancel:notify" $ Notify.notifyFrfsTripCancelledByOperator updatedBooking.riderId updatedBooking.id.getId pnKey whatsappKey updatedBooking.fromStationName updatedBooking.toStationName
+    void . withTryCatch "frfsTripCancel:notify" $ Notify.notifyFrfsTripCancelledByOperator updatedBooking pnKey whatsappKey
 
 bookingPaymentMode :: DFRFSTicketBooking.FRFSTicketBooking -> API.TripCancelPaymentMode
 bookingPaymentMode booking

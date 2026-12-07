@@ -791,7 +791,13 @@ data RouteStopMappingInMemoryServer = RouteStopMappingInMemoryServer
     -- the kerb in). Absent on stations and on stops the feed gives no label.
     platform :: Maybe Text,
     stageNumber :: Maybe Int,
-    isStageStop :: Maybe Bool
+    isStageStop :: Maybe Bool,
+    -- The stop is out of use for now: GIMS keeps it on the route so an app can
+    -- show it and refuse it. Absent unless true.
+    unserviceable :: Maybe Bool,
+    -- The route's line passes more than 100 m from the stop: the bus may not
+    -- stop here. Only on a route's own mapping of the stop. Absent unless true.
+    offRouteLine :: Maybe Bool
   }
   deriving (Generic, FromJSON, ToJSON, ToSchema, Show)
 
@@ -1057,6 +1063,12 @@ data BusScheduleDetail = BusScheduleDetail
   deriving (Generic, FromJSON, ToJSON, ToSchema, Show)
 
 type BusScheduleDetails = [BusScheduleDetail]
+
+data BusTripCancelResp = BusTripCancelResp
+  { found :: Bool,
+    cancelled :: Bool
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema, Show)
 
 data NandiTrip = NandiTrip
   { id :: Text,

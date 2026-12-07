@@ -88,6 +88,7 @@ library
       API.Internal.ViolationDetection
       API.Internal.XyneWebhook
       API.MetaWhatsappWebhook
+      API.MetaXyneDeskWebhook
       API.OnixBapWebhook
       API.Types.Dashboard.AppManagement.OrphanInstances.MerchantOnboarding
       API.Types.Dashboard.AppManagement.OrphanInstances.TicketDashboard
@@ -109,6 +110,7 @@ library
       API.UI.ChangeServiceTier
       API.UI.Confirm
       API.UI.Disability
+      API.UI.FavouriteBus
       API.UI.FeedbackForm
       API.UI.FleetSync
       API.UI.Frontend
@@ -352,6 +354,7 @@ library
       Domain.Action.UI.Estimate
       Domain.Action.UI.EstimateBP
       Domain.Action.UI.FareBreakup
+      Domain.Action.UI.FavouriteBus
       Domain.Action.UI.FavouriteDriver
       Domain.Action.UI.Feedback
       Domain.Action.UI.FeedbackForm
@@ -377,6 +380,7 @@ library
       Domain.Action.UI.Maps
       Domain.Action.UI.MerchantPaymentMethod
       Domain.Action.UI.MetaWhatsappWebhook
+      Domain.Action.UI.MetaXyneDeskWebhook
       Domain.Action.UI.MeterRideInternal
       Domain.Action.UI.Metrics
       Domain.Action.UI.Miscellaneous
@@ -625,6 +629,11 @@ library
       SharedLogic.External.Nandi.Types
       SharedLogic.FareBreakdown
       SharedLogic.FareBreakupInfo
+      SharedLogic.FareUpdateReason
+      SharedLogic.FavouriteBusCard
+      SharedLogic.FavouriteBusCardCompute
+      SharedLogic.FavouriteBusCardSender
+      SharedLogic.FavouriteBusSchedule
       SharedLogic.FeedbackForm
       SharedLogic.Finance.CashbackPayout
       SharedLogic.Finance.Rails
@@ -711,6 +720,7 @@ library
       SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
       SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
       SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
+      SharedLogic.Scheduler.Jobs.FavouriteBusCard
       SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
       SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
       SharedLogic.Scheduler.Jobs.FRFSTripCancel
@@ -2282,7 +2292,9 @@ test-suite rider-app-test
   main-is: Main.hs
   other-modules:
       CorporateShuttleTripRulesTests
+      FavouriteBusCardTests
       FRFS.DirectQR
+      FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
       SharedCabPassRulesTests
       TimeWindowBookingTests

@@ -592,6 +592,20 @@ issueUpdate merchantShortId opCity issueReportId issueHandle identifier req = do
 -- Idempotent: if every selected message is already the tail of issue.chats we skip
 -- the write, so an accidental double-click from the agent dashboard or a webhook
 -- retry doesn't pollute the conversation with duplicate prompts.
+-- | Reopen-cap enforcement shared by 'appendAgentResolvedChats' and the
+-- Kapture-callback bypass branch in 'ticketStatusCallBack'. CLOSED stays
+-- CLOSED. RESOLVED downgrades to CLOSED when the ticket has already hit the
+-- city's allowed reopen count (@reopenedCount >= reopenCount@) — matters for
+-- cities like MSIL where @reopenCount = 0@: every Kapture-Complete must land
+-- in CLOSED immediately, not sit in RESOLVED until 'processIssueReport'
+-- auto-closes it hours later. Any other 'targetStatus' is returned unchanged.
+resolveEffectiveStatus :: IssueStatus -> DIR.IssueReport -> DICFG.IssueConfig -> IssueStatus
+resolveEffectiveStatus targetStatus issueReport issueConfig =
+  let shouldUseCloseMsgs =
+        targetStatus == CLOSED
+          || (targetStatus == RESOLVED && issueReport.reopenedCount >= issueConfig.reopenCount)
+   in if shouldUseCloseMsgs then CLOSED else targetStatus
+
 appendAgentResolvedChats ::
   BeamFlow m r =>
   DIR.IssueReport ->
@@ -602,11 +616,9 @@ appendAgentResolvedChats ::
   m IssueStatus
 appendAgentResolvedChats issueReport targetStatus merchantOpCityId identifier issueHandle = do
   issueConfig <- issueHandle.findIssueConfig merchantOpCityId identifier >>= fromMaybeM (IssueConfigNotFound merchantOpCityId.getId)
-  let shouldUseCloseMsgs =
-        targetStatus == CLOSED
-          || (targetStatus == RESOLVED && issueReport.reopenedCount >= issueConfig.reopenCount)
+  let effectiveStatus = resolveEffectiveStatus targetStatus issueReport issueConfig
+      shouldUseCloseMsgs = effectiveStatus == CLOSED
       selectedMsgs = if shouldUseCloseMsgs then issueConfig.onIssueCloseMsgs else issueConfig.onKaptMarkIssueResMsgs
-      effectiveStatus = if shouldUseCloseMsgs then CLOSED else targetStatus
   mbIssueMessages <- mapM (`CQIM.findById` identifier) selectedMsgs
   let issueMessageIds = mapMaybe ((.id) <$>) mbIssueMessages
       newChatIds = map (.getId) issueMessageIds
@@ -710,7 +722,10 @@ ticketStatusCallBack reqJson issueHandle identifier = do
   Redis.withWaitAndLockRedisWithTimeout (issueTicketExecLockKey req.ticketId) 10 30 50000 $ do
     mbIssueReport <- B.runInMasterDbAndRedis $ QIR.findByTicketId req.ticketId
     let isOffUs = maybe False (\ir -> ir.issueFlowType == Just OFF_US && isJust ir.becknIssueId) mbIssueReport
-    transformedStatus <- transformKaptureStatus isOffUs req
+    driverPendingAsInProgress <- case (mbIssueReport >>= (.merchantOperatingCityId), issueHandle.mbDriverPendingAsInProgress) of
+      (Just mocId, Just f) -> f mocId
+      _ -> pure False
+    transformedStatus <- transformKaptureStatus driverPendingAsInProgress isOffUs req
     let mbResolution = req.resolution
     case transformedStatus of
       RESOLVED -> do
@@ -721,18 +736,25 @@ ticketStatusCallBack reqJson issueHandle identifier = do
             (return person.merchantOperatingCityId)
             return
             issueReport.merchantOperatingCityId
-        effectiveStatus <- appendAgentResolvedChats issueReport RESOLVED merchantOpCityId identifier issueHandle
-        -- Pull the external ticket conversation snapshot and persist it onto the issue
-        -- chat (legacy webhook only — agent-internal flow already has chat in our DB).
         merchantId <- maybe (return person.merchantId) (const $ return person.merchantId) issueReport.merchantId
-        kaptureData <- case issueHandle.kaptureGetTicket of
-          Just getTicketFunc -> do
-            ticketDetails <- getTicketFunc merchantId merchantOpCityId (TIT.GetTicketReq req.ticketId "all")
-            return $ case ticketDetails of
-              (firstTicket : _) -> Just firstTicket.conversationType.chat
-              [] -> Nothing
-          Nothing -> return Nothing
-        safeCreateOrUpdateIssueChatWithKapture req.ticketId issueReport.rideId issueReport.personId kaptureData (Just issueReport.id)
+        syncChatOnResolved <-
+          maybe (pure True) ($ merchantOpCityId) issueHandle.mbSyncChatOnResolved
+        effectiveStatus <-
+          if syncChatOnResolved
+            then do
+              s <- appendAgentResolvedChats issueReport RESOLVED merchantOpCityId identifier issueHandle
+              kaptureData <- case issueHandle.kaptureGetTicket of
+                Just getTicketFunc -> do
+                  ticketDetails <- getTicketFunc merchantId merchantOpCityId (TIT.GetTicketReq req.ticketId "all")
+                  return $ case ticketDetails of
+                    (firstTicket : _) -> Just firstTicket.conversationType.chat
+                    [] -> Nothing
+                Nothing -> return Nothing
+              safeCreateOrUpdateIssueChatWithKapture req.ticketId issueReport.rideId issueReport.personId kaptureData (Just issueReport.id)
+              pure s
+            else do
+              issueConfig <- issueHandle.findIssueConfig merchantOpCityId identifier >>= fromMaybeM (IssueConfigNotFound merchantOpCityId.getId)
+              pure $ resolveEffectiveStatus RESOLVED issueReport issueConfig
         igmAlreadyClosed <- if isOffUs then isIgmIssueClosed issueReport.becknIssueId else pure False
         unless igmAlreadyClosed $ do
           when isOffUs $ do
@@ -851,10 +873,14 @@ recordWebhookRespondentAction issueReport' action mbShortDesc issueHandle' =
     let actionSummary = fromMaybe (show action) mbShortDesc
     recordRespondentActionTrail becknIssueId action actionSummary now igmIssue igmConfig merchant
 
-transformKaptureStatus :: BeamFlow m r => Bool -> Common.TicketStatusCallBackReq -> m IssueStatus
-transformKaptureStatus isOffUs req = case req.status of
+-- | 'driverPendingAsInProgress' is a per-city override (see
+-- 'ServiceHandle.mbDriverPendingAsInProgress'): when True, Kapture "Pending"
+-- maps to IN_PROGRESS for driver-created ('isOffUs=False') issues too; False
+-- keeps the legacy @if isOffUs then IN_PROGRESS else PENDING_EXTERNAL@ mapping.
+transformKaptureStatus :: BeamFlow m r => Bool -> Bool -> Common.TicketStatusCallBackReq -> m IssueStatus
+transformKaptureStatus driverPendingAsInProgress isOffUs req = case req.status of
   "Complete" -> return RESOLVED
-  "Pending" -> return $ if isOffUs then IN_PROGRESS else PENDING_EXTERNAL
+  "Pending" -> return $ if isOffUs || driverPendingAsInProgress then IN_PROGRESS else PENDING_EXTERNAL
   _ -> throwError $ InvalidRequest ("Invalid ticket status " <> req.status <> " for ticket id " <> req.ticketId)
 
 validateCreateIssueMessageReq :: BeamFlow m r => DIC.CategoryType -> [Common.CreateIssueMessageReq] -> Identifier -> m ()

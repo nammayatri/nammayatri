@@ -14,6 +14,7 @@ import qualified Kernel.Types.APISuccess as APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (fromMaybeM, throwError)
+import SharedLogic.FavouriteBusCardSender (endCard)
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.PersonPTStats as SPersonPTStats
 import qualified SharedLogic.SocialLogin as SSocialLogin
@@ -51,6 +52,7 @@ postDeletedPerson (mbPersonId, merchantId) (API.Types.UI.DeletedPerson.DeletedPe
   SSocialLogin.deleteSocialIdentities personId
   -- Open meter rides are kept. A running one is auto-ended, because no device can end it once the account is gone.
   DOpenMeter.autoEndRunningRides personId
+  QSRL.findAllBusRouteByRiderId personId >>= mapM_ (endCard person)
   _ <- QP.deleteById personId
   _ <- QSRL.deleteAllByRiderId personId
   pure APISuccess.Success
