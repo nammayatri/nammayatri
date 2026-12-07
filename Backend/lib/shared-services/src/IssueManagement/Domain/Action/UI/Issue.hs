@@ -1224,7 +1224,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             xyneExternalId = Just ticketExternalId,
             xyneBotLabel = mbBotLabel,
             xyneCustomerRating = Nothing,
-            xyneAirportType = Nothing
+            xyneAirportType = mbRide >>= (.airportType)
           }
 
     buildRideInfo :: (BeamFlow m r, EncFlow m r) => MerchantOperatingCity -> UTCTime -> Maybe Ride -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> ServiceHandle m -> m TIT.RideInfo
@@ -2149,7 +2149,9 @@ xyneTicketFormFields req =
         req.subCategory >>= nonEmpty "Sub Category",
         req.name >>= nonEmpty "Customer Name",
         req.phoneNo >>= nonEmpty "Customer Phone Number",
-        req.xyneBotLabel >>= nonEmpty "Bot Label"
+        req.xyneBotLabel >>= nonEmpty "Bot Label",
+        (\rating -> ("Customer Rating", T.pack $ show rating)) <$> req.xyneCustomerRating,
+        req.xyneAirportType >>= nonEmpty "Airport Type"
       ]
         <> maybe [] rideFields req.rideDescription
         <> mediaField req.mediaFiles
