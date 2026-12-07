@@ -2093,12 +2093,15 @@ notifyCancellationConsequence personId bookingId pnKey = do
               }
       notifyPerson person.merchantId person.merchantOperatingCityId person.id (Just merchantPN.notificationCategory) notificationData Nothing
 
-notifyFrfsTripCancelledByOperator :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => Id Person -> Text -> Text -> DMM.MessageKey -> Maybe Text -> Maybe Text -> m ()
-notifyFrfsTripCancelledByOperator personId bookingId pnKey whatsappKey mbFromStop mbToStop = do
-  pushResult <- withTryCatch "notifyFrfsTripCancelledByOperator:push" $ notifyCancellationConsequence personId bookingId pnKey
+notifyFrfsTripCancelledByOperator :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => DFRFSTicketBooking.FRFSTicketBooking -> Text -> DMM.MessageKey -> m ()
+notifyFrfsTripCancelledByOperator booking pnKey whatsappKey = do
+  let bookingId = booking.id.getId
+  pushResult <- withTryCatch "notifyFrfsTripCancelledByOperator:push" $ notifyCancellationConsequence booking.riderId bookingId pnKey
   either (\err -> logError $ "FRFS operator cancel push failed for bookingId-" <> bookingId <> ": " <> show err) pure pushResult
-  person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  sendWhatsAppTemplateIfOptedIn person whatsappKey [mbFromStop, mbToStop]
+  person <- Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+  mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+  let tripTime = showLocalTime (maybe (Seconds 19800) (.timeDiffFromUtc) mbRiderConfig) (fromMaybe booking.createdAt booking.startTime)
+  sendWhatsAppTemplateIfOptedIn person whatsappKey [booking.fromStationName, booking.toStationName, Just tripTime]
 
 getAllOtherRelatedPartyPersons :: ServiceFlow m r => SRB.Booking -> m [Person]
 getAllOtherRelatedPartyPersons booking = do
