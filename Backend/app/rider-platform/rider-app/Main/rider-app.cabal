@@ -610,6 +610,7 @@ library
       SharedLogic.External.Nandi.Types
       SharedLogic.FareBreakdown
       SharedLogic.FareBreakupInfo
+      SharedLogic.FareUpdateReason
       SharedLogic.FeedbackForm
       SharedLogic.Finance.CashbackPayout
       SharedLogic.Finance.Rails
