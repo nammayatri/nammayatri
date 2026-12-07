@@ -46,6 +46,7 @@ import qualified API.Action.UI.Rewards as Rewards
 import qualified API.Action.UI.RideEvidence as RideEvidence
 import qualified API.Action.UI.RideFeedback as RideFeedback
 import qualified API.Action.UI.RidePayment as RidePayment
+import qualified API.Action.UI.RideRunOverview as RideRunOverview
 import qualified API.Action.UI.RiderLocation as RiderLocation
 import qualified API.Action.UI.RiderPreferences as RiderPreferences
 import qualified API.Action.UI.ShuttleInterest as ShuttleInterest
@@ -201,6 +202,7 @@ type API =
            :<|> Insurance.API
            :<|> Metrics.API
            :<|> PickupInstructions.API
+           :<|> RideRunOverview.API
            :<|> RiderPreferences.API
            :<|> RideFeedback.API
            :<|> BookingDeposit.API
@@ -346,6 +348,7 @@ handler =
     :<|> Insurance.handler
     :<|> Metrics.handler
     :<|> PickupInstructions.handler
+    :<|> RideRunOverview.handler
     :<|> RiderPreferences.handler
     :<|> RideFeedback.handler
     :<|> BookingDeposit.handler

@@ -216,7 +216,10 @@ data BookingAPIEntity = BookingAPIEntity
     fleetEngineEnabled :: Maybe Bool,
     rentalStops :: Maybe [RentalStopAPIEntity],
     maxPendingRentalStops :: Maybe Int,
-    stopsVersion :: Maybe Int
+    stopsVersion :: Maybe Int,
+    -- | Just True only for a passenger of a shared ride run (SharedLogic.RideRun): the app then shows the whole run
+    -- (GET /rideRun/{bookingId}/overview). Absent for every other booking, so older apps and normal rides are unchanged.
+    isSharedRun :: Maybe Bool
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -456,6 +459,7 @@ makeBookingAPIEntity ::
   m BookingAPIEntity
 makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreakups fareBreakups collectedFareBreakups mbExophone paymentMethodId hasNightIssue mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon mbCancellationReason refunds cardInfo = do
   bookingDetails <- mkBookingAPIDetails booking requesterId
+  isSharedRun <- sharedRunPassengerFlag booking (activeRide <|> listToMaybe allRides)
   merchant <- CQM.findById booking.merchantId
   let isOnlinePayment = maybe False (.onlinePayment) merchant
   rides <- mapM (buildRideAPIEntity (requesterId, booking, isOnlinePayment)) allRides
@@ -566,7 +570,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
         fleetEngineEnabled = fleetEngineEnabled,
         rentalStops = fst <$> mbRentalStops,
         maxPendingRentalStops = snd <$> mbRentalStops,
-        stopsVersion = mbStopsVersion
+        stopsVersion = mbStopsVersion,
+        isSharedRun = isSharedRun
       }
   where
     getRideDuration :: Maybe DRide.Ride -> Maybe Seconds
@@ -575,6 +580,16 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
       startTime <- ride.rideStartTime
       endTime <- ride.rideEndTime
       return $ nominalDiffTimeToSeconds $ diffUTCTime endTime startTime
+
+-- | A passenger of a shared ride run holds no BPP booking id of its own but has a ride, which shares its BPP ride id
+-- with the run's other rides (SharedLogic.RideRun). Every other booking either holds the BPP booking id or has no ride
+-- yet, so it is answered without a query.
+sharedRunPassengerFlag :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Booking -> Maybe DRide.Ride -> m (Maybe Bool)
+sharedRunPassengerFlag booking mbRide = case (booking.bppBookingId, mbRide) of
+  (Nothing, Just ride) -> do
+    runRides <- QRide.findAllByBPPRideId ride.bppRideId
+    pure $ if length runRides >= 2 then Just True else Nothing
+  _ -> pure Nothing
 
 -- | Looks up the BAP FleetEngine service config for the city and returns its 'enabled' flag.
 -- Nothing when no FE config exists for that city (consumer app treats as SDK-off).
