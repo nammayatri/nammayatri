@@ -5,6 +5,7 @@ imports:
   ShuttleTripType: Domain.Types.ShuttleInterest
   ShuttleLocationSource: Domain.Types.ShuttleInterest
   ShuttleStopStatus: Domain.Types.ShuttleInterest
+  ShuttleStopRequestType: Domain.Types.ShuttleInterest
   ShuttleSession: Domain.Types.ShuttleTrip
   ShuttleTripStatus: Domain.Types.ShuttleTrip
   Day: Data.Time
@@ -22,6 +23,7 @@ types:
     lat: Double
     lon: Double
     distanceMeters: Maybe Int # from the employee's home (their interest form)
+    routeCodes: "[!Text]" # the company's GIMS routes that stop here, e.g. CORP-NY-1
 
   ShuttleStopsResp:
     companyName: "Maybe !Text"
@@ -99,7 +101,7 @@ types:
     pickupTime: Maybe TimeOfDay # required for TO_OFFICE and ROUND_TRIP
     dropTime: Maybe TimeOfDay # required for TO_HOME and ROUND_TRIP
     daysOfWeek: "[DayOfWeek]"
-    stopCode: "Maybe !Text" # a GIMS stop (/shuttle/stops or /shuttle/stops/nearby): required unless the city allows new stops; none there: the pickup location becomes a new stop, pending approval
+    stopCode: "Maybe !Text" # a GIMS stop (/shuttle/stops or /shuttle/stops/nearby): required when the company's stop mode is GIMS stops; none in any-location mode: the pickup location is the request. Either waits for ops
 
   # The caller's saved interest form, to prefill the form when they come back to edit it.
   ShuttleInterestDetails:
@@ -121,6 +123,8 @@ types:
     pausedFrom: Maybe Day # the rider paused the shuttle from this date
     pausedUntil: Maybe Day # through this date; none with pausedFrom: stopped until they resume
     stop: Maybe ShuttleInterestStop # the rider's stop; none: a new location the planner has not given a stop yet
+    morningRouteId: "Maybe !Text" # their base route each way (shuttle_interest), once ops saved the base
+    eveningRouteId: "Maybe !Text"
     submittedAt: UTCTime
     updatedAt: UTCTime
 
@@ -131,8 +135,19 @@ types:
 
   ShuttleInterestResp:
     interest: Maybe ShuttleInterestDetails # none: a new user, who fills the empty form; else the saved form, to edit
-    allowNewStops: Bool # true: the form takes any location (a new one goes to approval); false: the rider picks a GIMS stop
-    stopStatus: Maybe ShuttleStopStatus # PENDING_APPROVAL also while a new location has no stop yet
+    allowNewStops: Bool # the company's stop mode: true: the form takes any location; false: the rider picks a GIMS stop
+    stopStatus: Maybe ShuttleStopStatus # ops' review of the request: PENDING_APPROVAL (waiting), APPROVED or REJECTED
+    stopRequestType: Maybe ShuttleStopRequestType # what the request asked for: a GIMS stop or the rider's own location
+    reviewNote: Maybe TranslatedText # ops' note (why it was rejected), as they typed it
+    reviewedAt: Maybe UTCTime
+    currentStop: Maybe ShuttleCurrentStop # the stop the rider rides from now (their base stop), to set beside a new request
+    previousInterest: Maybe ShuttleInterestDetails # the form before the rider's latest request, to show what they changed
+
+  # The rider's base stop: where their saved base route picks them up. Only saving the base changes it, so while a new
+  # stop request waits for ops, this is still the stop they ride from.
+  ShuttleCurrentStop:
+    stopCode: "!Text"
+    name: "!Text"
 
   # The company's stops near a location: the one it is at (within stopSnapMeters), else the nearest few to pick from.
   ShuttleNearbyStopsResp:

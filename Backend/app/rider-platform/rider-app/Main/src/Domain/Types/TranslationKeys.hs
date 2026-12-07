@@ -195,6 +195,7 @@ data RiderPushKey
   | RiderPush_Shuttle_TrackingOnStart
   | RiderPush_Shuttle_TripPlanned
   | RiderPush_Shuttle_StopApproved
+  | RiderPush_Shuttle_StopRejected
   | RiderPush_Ticket_Cancelled
   | RiderPush_Pass_ExpiryReminder
   | -- Payment order status, one key per service type and outcome
@@ -287,6 +288,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Shuttle_TrackingOnStart,
            RiderPush_Shuttle_TripPlanned,
            RiderPush_Shuttle_StopApproved,
+           RiderPush_Shuttle_StopRejected,
            RiderPush_Ticket_Cancelled,
            RiderPush_Pass_ExpiryReminder
          ]
@@ -382,6 +384,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Shuttle_TrackingOnStart -> Just "SHUTTLE_TRACKING_ON_START"
     RiderPush_Shuttle_TripPlanned -> Nothing
     RiderPush_Shuttle_StopApproved -> Nothing
+    RiderPush_Shuttle_StopRejected -> Nothing
     RiderPush_Ticket_Cancelled -> Just "TICKET_CANCELLED"
     RiderPush_Pass_ExpiryReminder -> Just "PASS_EXPIRY_REMINDER"
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
@@ -413,6 +416,7 @@ pushNotificationType = \case
   RiderPush_Payment _ category -> Just category
   RiderPush_Shuttle_TripPlanned -> Just Notification.PASS_RELATED
   RiderPush_Shuttle_StopApproved -> Just Notification.PASS_RELATED
+  RiderPush_Shuttle_StopRejected -> Just Notification.PASS_RELATED
   _ -> Nothing
 
 -- | Text stored in @merchant_message@. The row's key column stays the 'DMM.MessageKey' enum;

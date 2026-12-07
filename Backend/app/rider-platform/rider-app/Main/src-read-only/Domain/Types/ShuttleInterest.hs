@@ -16,6 +16,7 @@ import qualified Domain.Types.Person
 import qualified Kernel.Beam.Lib.UtilsTH
 import Kernel.Prelude
 import qualified Kernel.Types.Id
+import qualified Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data ShuttleInterest = ShuttleInterest
@@ -46,10 +47,14 @@ data ShuttleInterest = ShuttleInterest
     pickupLocationSource :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource,
     pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    previousForm :: Kernel.Prelude.Maybe Data.Aeson.Value,
     stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     stopLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     stopLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopRequestType :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType,
+    stopReviewNote :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopReviewedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
     updatedAt :: Data.Time.UTCTime
@@ -61,9 +66,15 @@ data ShuttleLocationSource
   | MANUAL
   deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
 
+data ShuttleStopRequestType
+  = GIMS_STOP
+  | CUSTOM_LOCATION
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
+
 data ShuttleStopStatus
   = PENDING_APPROVAL
   | APPROVED
+  | REJECTED
   deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
 
 data ShuttleTripType
@@ -77,3 +88,7 @@ $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleTripType))
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleLocationSource))
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleStopStatus))
+
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''ShuttleStopRequestType))
+
+$(Kernel.Utils.TH.mkHttpInstancesForEnum (''ShuttleStopStatus))

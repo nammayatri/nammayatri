@@ -52,3 +52,16 @@ ALTER TABLE atlas_app.shuttle_interest ADD COLUMN morning_route_id text ;
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN evening_trip_id text ;
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN evening_stop_code text ;
 ALTER TABLE atlas_app.shuttle_interest ADD COLUMN evening_route_id text ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_reviewed_at timestamp with time zone ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_review_note text ;
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN stop_request_type text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.shuttle_interest ADD COLUMN previous_form json ;

@@ -5,6 +5,8 @@ imports:
   Person: Domain.Types.Person
   PassOrganization: Domain.Types.PassOrganization
   ShuttleTripType: Domain.Types.ShuttleInterest
+  ShuttleStopStatus: Domain.Types.ShuttleInterest
+  ShuttleStopRequestType: Domain.Types.ShuttleInterest
   ShuttleSession: Domain.Types.ShuttleTrip
   Day: Data.Time
   APISuccess: Kernel.Types.APISuccess
@@ -291,6 +293,51 @@ types:
   ShuttleHistoryResp:
     sessions: "[ShuttleHistorySession]" # newest first; only dates and sessions with a trip
 
+  # A rider's stop request, for ops to approve or reject: the GIMS stop they picked, or their own location (the company's
+  # stop mode decides which they could send).
+  ShuttleStopRequestItem:
+    personId: Id Person
+    employeeName: "Maybe !Text"
+    passOrganizationId: Id PassOrganization
+    companyName: "Maybe !Text"
+    requestType: Maybe ShuttleStopRequestType
+    pickupLat: Double
+    pickupLon: Double
+    pickupAddress: "!Text"
+    stopCode: "Maybe !Text"
+    stopName: "Maybe !Text"
+    status: Maybe ShuttleStopStatus
+    reviewNote: "Maybe !Text"
+    reviewedAt: Maybe UTCTime
+    submittedAt: UTCTime
+
+  ShuttleStopRequestListResp:
+    requests: "[ShuttleStopRequestItem]"
+
+  # Approve or reject a rider's stop request; note: why (shown to the rider)
+  ShuttleStopRequestReviewReq:
+    personId: Id Person
+    approve: Bool
+    note: "Maybe !Text"
+    derive: "'HideSecrets"
+
+  # A company's stop mode: allowAnyLocation true: employees pick any location; false: one of the company's GIMS stops.
+  # cityDefault: the company has no mode of its own and follows the city's corporateShuttleConfig.allowNewStops.
+  ShuttleCompanyStopModeItem:
+    passOrganizationId: Id PassOrganization
+    companyName: "!Text"
+    allowAnyLocation: Bool
+    cityDefault: Bool
+
+  ShuttleCompanyStopModeListResp:
+    companies: "[ShuttleCompanyStopModeItem]"
+
+  # Set a company's stop mode; allowAnyLocation none: follow the city's default again
+  ShuttleCompanyStopModeReq:
+    passOrganizationId: Id PassOrganization
+    allowAnyLocation: Maybe Bool
+    derive: "'HideSecrets"
+
 apis:
   - GET:
       endpoint: /list
@@ -431,5 +478,40 @@ apis:
         - serviceDate: Day
         - session: ShuttleSession
         - minutes: Int # the session's cancellation window closes this many minutes from now (it opens at once)
+      response:
+        type: APISuccess
+  - GET:
+      endpoint: /stopRequests
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      query:
+        - status: ShuttleStopStatus # e.g. PENDING_APPROVAL: the requests waiting for ops
+        - passOrganizationId: Id PassOrganization
+      response:
+        type: ShuttleStopRequestListResp
+  - POST:
+      endpoint: /stopRequests/review
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      request:
+        type: ShuttleStopRequestReviewReq
+      response:
+        type: APISuccess
+  - GET:
+      endpoint: /companies/stopMode
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.interest.read
+      response:
+        type: ShuttleCompanyStopModeListResp
+  - POST:
+      endpoint: /companies/stopMode
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      request:
+        type: ShuttleCompanyStopModeReq
       response:
         type: APISuccess

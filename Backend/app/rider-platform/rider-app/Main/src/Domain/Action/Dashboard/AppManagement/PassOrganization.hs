@@ -248,7 +248,9 @@ mkPassOrganization req emailDomains officeLocation personId merchantShortId opCi
         DPassOrganization.depotId = Nothing,
         DPassOrganization.emailDomains = emailDomains,
         DPassOrganization.officeLat = fst <$> officeLocation,
-        DPassOrganization.officeLon = snd <$> officeLocation
+        DPassOrganization.officeLon = snd <$> officeLocation,
+        -- a new company follows the city's corporate shuttle stop mode until ops set its own
+        DPassOrganization.shuttleAllowAnyLocation = Nothing
       }
 
 getPassOrganizationGetOrganizations ::

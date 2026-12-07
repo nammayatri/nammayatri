@@ -9,7 +9,8 @@ module Domain.Action.Dashboard.AppManagement.ShuttleInterest
     cancelTrip,
     cancelTripsInPause,
     companyGimsStops,
-    approveServedStops,
+    companyGimsMappings,
+    splitOfficeStop,
     isFinalised,
     confirmDefaultPlan,
     saveConfirmBy,
@@ -34,6 +35,10 @@ module Domain.Action.Dashboard.AppManagement.ShuttleInterest
     postShuttleInterestSessionInGims,
     getShuttleInterestHistory,
     postShuttleInterestSessionWindow,
+    getShuttleInterestStopRequests,
+    postShuttleInterestStopRequestsReview,
+    getShuttleInterestCompaniesStopMode,
+    postShuttleInterestCompaniesStopMode,
     currentTestWindow,
     sendRunsIfUnsent,
   )
@@ -53,6 +58,7 @@ import Data.Hashable (hash)
 import qualified Data.IntMap.Strict as IntMap
 import Data.List (elemIndex, partition, sort, sortOn)
 import qualified Data.List.NonEmpty as NE
+import Data.Ord (Down (..))
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
@@ -880,6 +886,8 @@ ridersOf interests =
           riderDays = days
         }
       | interest <- interests,
+        -- only riders whose stop request ops approved are planned
+        SShuttleConfig.isPlannable interest,
         let days = nubOrd (map (T.toLower . show) interest.daysOfWeek),
         not (null days)
     ]
@@ -2080,7 +2088,7 @@ postShuttleInterestShuttleRoutesPublish merchantShortId opCity mbSubscribedOnly 
   Redis.withWaitAndLockRedis ("CorporateShuttle:Publish:Lock:" <> config.feedKey) 60 100000 $ do
     timetable <- QShuttlePublishedTrip.findAllByFeedKeyAndMerchantOperatingCityId config.feedKey merchantOperatingCity.id
     replaceTrips config (nubOrd (map (.routeCode) timetable <> map ((.routeCode) . fst) published)) timetable (concatMap snd published)
-  -- the city's plan (not one date's): riders at a new location get the stop it planned for them, pending until GIMS serves it
+  -- the city's plan (not one date's): riders ops approved at their own location get the stop it planned for them
   when (isNothing mbServiceDate) $ assignNewStops merchantOperatingCity published
   let city = T.drop 5 config.feedKey
       folder = city <> ".corp_shuttle.gtfs"
@@ -2088,63 +2096,51 @@ postShuttleInterestShuttleRoutesPublish merchantShortId opCity mbSubscribedOnly 
       archive = foldr (\(name, body) -> Zip.addEntryToArchive (Zip.toEntry (T.unpack (folder <> "/" <> name)) 315532800 (BL.fromStrict (TE.encodeUtf8 body)))) Zip.emptyArchive files
   pure ShuttleInterestAPI.ShuttleRoutesPublishResp {ShuttleInterestAPI.fileName = folder <> ".zip", ShuttleInterestAPI.gtfsZipBase64 = TE.decodeUtf8 (B64.encode (BL.toStrict (Zip.fromArchive archive)))}
 
--- | Riders whose stop is not approved get the home-side stop the published plan gave them, pending approval: it is
--- approved once ops load the feed and GIMS serves it (approveServedStops).
+-- | Riders ops approved at their own location get the home-side stop the published plan gave them (it stays approved:
+-- ops approved the location; the planner only names its stop).
 assignNewStops :: DMOC.MerchantOperatingCity -> Plan -> Environment.Flow ()
 assignNewStops merchantOperatingCity published = do
   interests <- QShuttleInterest.findAllByMerchantOperatingCityId Nothing Nothing merchantOperatingCity.id
   now <- getCurrentTime
   let stopOf rider = listToMaybe [st | (r, _) <- published, st <- r.stops, not st.isOffice, rider `elem` st.stopRiders]
-  forM_ (filter ((/= Just DShuttleInterest.APPROVED) . (.stopStatus)) interests) $ \i ->
+      ownLocation i = i.stopRequestType == Just DShuttleInterest.CUSTOM_LOCATION && i.stopStatus == Just DShuttleInterest.APPROVED
+  forM_ (filter ownLocation interests) $ \i ->
     forM_ (stopOf i.personId.getId) $ \st ->
-      when (Just st.stopCode /= i.stopCode || isNothing i.stopStatus) $
+      when (Just st.stopCode /= i.stopCode) $
         QShuttleInterest.updateByPrimaryKey
           i
             { DShuttleInterest.stopCode = Just st.stopCode,
               DShuttleInterest.stopName = Just st.name,
               DShuttleInterest.stopLat = Just st.lat,
               DShuttleInterest.stopLon = Just st.lon,
-              DShuttleInterest.stopStatus = Just DShuttleInterest.PENDING_APPROVAL,
               DShuttleInterest.updatedAt = now
             }
 
 -- | The company's stops as GIMS serves them: every stop on its routes (CORP-<ORG>-...) in the city's corporate feed. The
 -- one nearest the company's office is the office stop; the rest are home-side stops. Empty until ops load a feed.
 companyGimsStops :: DMOC.MerchantOperatingCity -> DPassOrganization.PassOrganization -> Environment.Flow (Maybe NandiTypes.RouteStopMappingInMemoryServer, [NandiTypes.RouteStopMappingInMemoryServer])
-companyGimsStops merchantOperatingCity company =
+companyGimsStops merchantOperatingCity company = splitOfficeStop company <$> companyGimsMappings merchantOperatingCity company
+
+-- | Every stop of every company route in GIMS, one per route it is on (a stop on two routes comes twice).
+companyGimsMappings :: DMOC.MerchantOperatingCity -> DPassOrganization.PassOrganization -> Environment.Flow [NandiTypes.RouteStopMappingInMemoryServer]
+companyGimsMappings merchantOperatingCity company =
   findCorpConfig merchantOperatingCity >>= \case
-    Nothing -> pure (Nothing, [])
+    Nothing -> pure []
     Just config -> do
       baseUrl <- MM.getOTPRestServiceReq config.merchantId config.merchantOperatingCityId
       let prefix = "CORP-" <> orgCode company.name <> "-"
           codeOf (r :: NandiTypes.RouteInfoNandi) = T.takeWhileEnd (/= ':') r.id
       routes <- filter (prefix `T.isPrefixOf`) . map codeOf <$> NandiFlow.getRoutesByGtfsId baseUrl config.feedKey
-      mappings <- concat <$> mapM (\code -> NandiFlow.getRouteStopMappingInMemoryServer baseUrl config.feedKey (Just code) Nothing Nothing) routes
-      let stops = Map.elems (Map.fromList [(m.stopCode, m) | (m :: NandiTypes.RouteStopMappingInMemoryServer) <- mappings])
-          office = case (company.officeLat, company.officeLon) of
-            (Just lat, Just lon) -> listToMaybe (sortOn (RP.metersBetween (Maps.LatLong lat lon) . (.stopPoint)) stops)
-            _ -> Nothing
-      pure (office, filter (\m -> Just m.stopCode /= ((.stopCode) <$> office)) stops)
+      concat <$> mapM (\code -> NandiFlow.getRouteStopMappingInMemoryServer baseUrl config.feedKey (Just code) Nothing Nothing) routes
 
--- | Pending stops that GIMS now serves are approved, and each rider is told (the finalise job runs it every run).
-approveServedStops :: Id.Id DMOC.MerchantOperatingCity -> Environment.Flow ()
-approveServedStops cityId = do
-  pending <- filter (\i -> i.stopStatus == Just DShuttleInterest.PENDING_APPROVAL && isJust i.stopCode) <$> QShuttleInterest.findAllByMerchantOperatingCityId Nothing Nothing cityId
-  unless (null pending) $ do
-    merchantOperatingCity <- QMerchantOperatingCity.findById cityId >>= fromMaybeM (InvalidRequest ("City not found: " <> cityId.getId))
-    companies <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum cityId DPassType.RegularPass
-    forM_ companies $ \company -> do
-      let mine = filter ((== company.id) . (.passOrganizationId)) pending
-      unless (null mine) $ do
-        (_, pickups) <- companyGimsStops merchantOperatingCity company
-        let served = Map.fromList [(m.stopCode, m) | m <- pickups]
-        forM_ mine $ \i -> forM_ (i.stopCode >>= (`Map.lookup` served)) $ \m -> do
-          now <- getCurrentTime
-          QShuttleInterest.updateByPrimaryKey i {DShuttleInterest.stopName = Just m.stopName, DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED, DShuttleInterest.updatedAt = now}
-          logInfo ("Corporate shuttle: stop " <> m.stopCode <> " approved for " <> i.personId.getId)
-          withTryCatch "shuttleStop:notify" (QPerson.findById i.personId >>= mapM_ (\person -> Notify.notifyShuttleStopApproved person m.stopCode m.stopName)) >>= \case
-            Right () -> pure ()
-            Left err -> logError ("Corporate shuttle: could not tell " <> i.personId.getId <> " their stop is approved: " <> show err)
+-- | The company's stops, once each: the office stop (the one nearest its office) and the home-side stops.
+splitOfficeStop :: DPassOrganization.PassOrganization -> [NandiTypes.RouteStopMappingInMemoryServer] -> (Maybe NandiTypes.RouteStopMappingInMemoryServer, [NandiTypes.RouteStopMappingInMemoryServer])
+splitOfficeStop company mappings =
+  let stops = Map.elems (Map.fromList [(m.stopCode, m) | (m :: NandiTypes.RouteStopMappingInMemoryServer) <- mappings])
+      office = case (company.officeLat, company.officeLon) of
+        (Just lat, Just lon) -> listToMaybe (sortOn (RP.metersBetween (Maps.LatLong lat lon) . (.stopPoint)) stops)
+        _ -> Nothing
+   in (office, filter (\m -> Just m.stopCode /= ((.stopCode) <$> office)) stops)
 
 -- | Seat fares for every forward stop pair of the route, as the FRFS fare tables read them (one fare policy per route).
 writeFares :: DIBC.IntegratedBPPConfig -> DMOC.MerchantOperatingCity -> DFRFSVehicleServiceTier.FRFSVehicleServiceTier -> UTCTime -> PlannedRoute -> Environment.Flow ()
@@ -3125,4 +3121,97 @@ postShuttleInterestSessionWindow merchantShortId opCity serviceDate session minu
   -- everyone riding it is on their base route while they can still cancel
   scheduleSession cityId serviceDate session
   logEvent merchantOperatingCity serviceDate session "WINDOW_OPENED" Nothing ("Cancellation window opened for " <> show minutes <> " min") Nothing
+  pure Success
+
+-- | Stop requests of the dashboard's city (optionally one status or company), newest first: what each rider asked for
+-- and ops' review of it.
+getShuttleInterestStopRequests :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe DShuttleInterest.ShuttleStopStatus -> Maybe (Id.Id DPassOrganization.PassOrganization) -> Environment.Flow ShuttleInterestAPI.ShuttleStopRequestListResp
+getShuttleInterestStopRequests merchantShortId opCity mbStatus mbPassOrganizationId = do
+  merchantOperatingCity <- findCity merchantShortId opCity
+  companies <- filter (\c -> not (null c.emailDomains)) <$> QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
+  let mine = maybe companies (\cid -> filter ((== cid) . (.id)) companies) mbPassOrganizationId
+  interests <- filter (\i -> isJust i.stopStatus && maybe True ((== i.stopStatus) . Just) mbStatus) . concat <$> forM mine (allInterests merchantOperatingCity)
+  employeeNames <- getEmployeeNames interests
+  let companyNames = Map.fromList [(company.id, company.name) | company <- companies]
+  pure
+    ShuttleInterestAPI.ShuttleStopRequestListResp
+      { ShuttleInterestAPI.requests =
+          [ ShuttleInterestAPI.ShuttleStopRequestItem
+              { ShuttleInterestAPI.personId = i.personId,
+                ShuttleInterestAPI.employeeName = Map.lookup i.personId employeeNames,
+                ShuttleInterestAPI.passOrganizationId = i.passOrganizationId,
+                ShuttleInterestAPI.companyName = Map.lookup i.passOrganizationId companyNames,
+                ShuttleInterestAPI.requestType = requestTypeOf i,
+                ShuttleInterestAPI.pickupLat = i.pickupLat,
+                ShuttleInterestAPI.pickupLon = i.pickupLon,
+                ShuttleInterestAPI.pickupAddress = i.pickupAddress,
+                ShuttleInterestAPI.stopCode = i.stopCode,
+                ShuttleInterestAPI.stopName = i.stopName,
+                ShuttleInterestAPI.status = i.stopStatus,
+                ShuttleInterestAPI.reviewNote = i.stopReviewNote,
+                ShuttleInterestAPI.reviewedAt = i.stopReviewedAt,
+                ShuttleInterestAPI.submittedAt = i.updatedAt
+              }
+            | i <- sortOn (Down . (.updatedAt)) interests
+          ]
+      }
+
+-- | What a request asked for; a form saved before requests were typed: a GIMS stop when it has one.
+requestTypeOf :: DShuttleInterest.ShuttleInterest -> Maybe DShuttleInterest.ShuttleStopRequestType
+requestTypeOf i = i.stopRequestType <|> Just (if isJust i.stopCode then DShuttleInterest.GIMS_STOP else DShuttleInterest.CUSTOM_LOCATION)
+
+-- | Ops approve or reject a rider's stop request; the rider is told either way. Approved: the planner plans them (at their
+-- GIMS stop, or a stop it plans at their own location); rejected: not planned until they send a new request.
+postShuttleInterestStopRequestsReview :: Id.ShortId DMerchant.Merchant -> Context.City -> ShuttleInterestAPI.ShuttleStopRequestReviewReq -> Environment.Flow APISuccess
+postShuttleInterestStopRequestsReview merchantShortId opCity req = do
+  merchantOperatingCity <- findCity merchantShortId opCity
+  interest <- QShuttleInterest.findByPrimaryKey req.personId >>= fromMaybeM (InvalidRequest ("No shuttle interest form for " <> req.personId.getId))
+  unless (interest.merchantOperatingCityId == merchantOperatingCity.id) $ throwError (InvalidRequest "That rider is in another city")
+  when (isNothing interest.stopStatus) $ throwError (InvalidRequest "That rider has no stop request")
+  let note = mfilter (not . T.null) (T.strip <$> req.note)
+      status = if req.approve then DShuttleInterest.APPROVED else DShuttleInterest.REJECTED
+  when (not req.approve && isNothing note) $ throwError (InvalidRequest "Say why the request is rejected: the rider sees it")
+  now <- getCurrentTime
+  QShuttleInterest.updateByPrimaryKey
+    interest
+      { DShuttleInterest.stopStatus = Just status,
+        DShuttleInterest.stopRequestType = requestTypeOf interest,
+        DShuttleInterest.stopReviewNote = note,
+        DShuttleInterest.stopReviewedAt = Just now,
+        DShuttleInterest.updatedAt = now
+      }
+  logInfo ("Corporate shuttle: stop request of " <> req.personId.getId <> " " <> show status)
+  withTryCatch "shuttleStop:notify" (QPerson.findById req.personId >>= mapM_ (\person -> Notify.notifyShuttleStopReviewed person req.approve interest.stopCode interest.stopName)) >>= \case
+    Right () -> pure ()
+    Left err -> logError ("Corporate shuttle: could not tell " <> req.personId.getId <> " about their stop review: " <> show err)
+  pure Success
+
+-- | Each company's stop mode in the dashboard's city: any location or GIMS stops, and whether it follows the city's.
+getShuttleInterestCompaniesStopMode :: Id.ShortId DMerchant.Merchant -> Context.City -> Environment.Flow ShuttleInterestAPI.ShuttleCompanyStopModeListResp
+getShuttleInterestCompaniesStopMode merchantShortId opCity = do
+  merchantOperatingCity <- findCity merchantShortId opCity
+  mbCfg <- SShuttleConfig.findShuttleConfig merchantOperatingCity.id
+  companies <- filter (\c -> not (null c.emailDomains)) <$> QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
+  pure
+    ShuttleInterestAPI.ShuttleCompanyStopModeListResp
+      { ShuttleInterestAPI.companies =
+          [ ShuttleInterestAPI.ShuttleCompanyStopModeItem
+              { ShuttleInterestAPI.passOrganizationId = c.id,
+                ShuttleInterestAPI.companyName = c.name,
+                ShuttleInterestAPI.allowAnyLocation = SShuttleConfig.allowsAnyLocation mbCfg c,
+                ShuttleInterestAPI.cityDefault = isNothing c.shuttleAllowAnyLocation
+              }
+            | c <- sortOn (.name) companies
+          ]
+      }
+
+-- | Ops set a company's stop mode: its employees pick any location, or one of its GIMS stops (none: the city's default).
+-- Requests already sent keep their review: only the next form follows the new mode.
+postShuttleInterestCompaniesStopMode :: Id.ShortId DMerchant.Merchant -> Context.City -> ShuttleInterestAPI.ShuttleCompanyStopModeReq -> Environment.Flow APISuccess
+postShuttleInterestCompaniesStopMode merchantShortId opCity req = do
+  merchantOperatingCity <- findCity merchantShortId opCity
+  company <- QPassOrganization.findById req.passOrganizationId >>= fromMaybeM (InvalidRequest ("No company " <> req.passOrganizationId.getId))
+  unless (company.merchantOperatingCityId == merchantOperatingCity.id && not (null company.emailDomains)) $ throwError (InvalidRequest "That is not a corporate shuttle company of this city")
+  QPassOrganization.updateShuttleAllowAnyLocation req.allowAnyLocation company.id
+  logInfo ("Corporate shuttle: stop mode of " <> company.name <> " set to " <> maybe "the city default" (\b -> if b then "any location" else "GIMS stops") req.allowAnyLocation)
   pure Success

@@ -3,6 +3,7 @@
 
 module Storage.Beam.ShuttleInterest where
 
+import qualified Data.Aeson
 import qualified Data.Time
 import qualified Data.Time.LocalTime
 import qualified Database.Beam as B
@@ -41,10 +42,14 @@ data ShuttleInterestT f = ShuttleInterestT
     pickupLocationSource :: (B.C f (Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleLocationSource)),
     pickupLon :: (B.C f Kernel.Prelude.Double),
     pickupTime :: (B.C f (Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay)),
+    previousForm :: (B.C f (Kernel.Prelude.Maybe Data.Aeson.Value)),
     stopCode :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
     stopLat :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
     stopLon :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Double)),
     stopName :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    stopRequestType :: (B.C f (Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType)),
+    stopReviewNote :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    stopReviewedAt :: (B.C f (Kernel.Prelude.Maybe Data.Time.UTCTime)),
     stopStatus :: (B.C f (Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus)),
     tripType :: (B.C f Domain.Types.ShuttleInterest.ShuttleTripType),
     updatedAt :: (B.C f Data.Time.UTCTime)
