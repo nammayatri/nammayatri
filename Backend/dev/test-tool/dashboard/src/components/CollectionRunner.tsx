@@ -4,7 +4,7 @@ import {
   CollectionGroup, CollectionEnvironment, CollectionSuite,
   fetchCollections, fetchCollection,
   fetchConfigSyncStatus, triggerConfigSync,
-  isTollCollectionDir, seedTollDashboardAccess,
+  isTollCollectionDir, seedTollDashboardAccess, reapplyLocalTestingData,
   mockServerBase, MockHit,
   startLogCapture, stopLogCapture
 } from '../services/context';
@@ -135,8 +135,9 @@ interface ServicesReady {
 }
 
 // Poll context-api's /api/services-ready until rider/driver/mock-registry health
-// endpoints all return 2xx. Used after a config import — services restart and
-// their DB pools spend a while draining locks, during which /v2 returns 408.
+// endpoints all return 2xx. Infra that flaps locally (clickhouse, redis-cluster,
+// kafka, notification-service, …) is non-blocking — collections do not need it.
+// Used after a config import — apps restart and DB pools drain briefly.
 async function waitForServicesReady(
   onLog: (level: LogEntry['level'], message: string, extra?: Partial<LogEntry>) => void,
   timeoutMs = 10 * 60 * 1000,
@@ -150,7 +151,7 @@ async function waitForServicesReady(
       if (r.ok) {
         const j: ServicesReady = await r.json();
         if (j.ready) {
-          onLog('success', '[services] all healthy');
+          onLog('success', '[services] rider-app / driver-app / mock-registry healthy');
           return true;
         }
         const summary = j.services
@@ -167,7 +168,7 @@ async function waitForServicesReady(
     }
     await new Promise(res => setTimeout(res, 2000));
   }
-  onLog('error', `[services] timed out after ${Math.round(timeoutMs / 1000)}s — services never became healthy`);
+  onLog('error', `[services] timed out after ${Math.round(timeoutMs / 1000)}s — rider/driver/mock-registry never became healthy`);
   return false;
 }
 
@@ -633,6 +634,24 @@ export const CollectionRunner: React.FC<Props> = ({ onLog }) => {
     return false;
   }, [selectedDir, selectedSyncEnv, onLog]);
 
+  // Always re-apply dashboard.sql (and other local-testing-data) before a Local run.
+  // Startup seed is skipped when process-compose infra flaps forever; without this,
+  // Add Vehicle / IJ dashboard steps 401 INVALID_TOKEN on the fixed Postman token.
+  const ensureLocalTestingDataSeed = useCallback(async (): Promise<boolean> => {
+    if (selectedEnvType !== 'Local') return true;
+    onLog('info', '[local-testing-data] re-applying dashboard token + seed SQL…');
+    const seed = await reapplyLocalTestingData();
+    if (seed.ok) {
+      onLog('success', '[local-testing-data] done (dashboard_token restored)');
+      return true;
+    }
+    onLog(
+      'error',
+      `[local-testing-data] failed: ${seed.error ?? 'unknown'} — run: psql -h localhost -p 5434 -U atlas_superuser -d atlas_dev -f Backend/dev/local-testing-data/dashboard.sql`,
+    );
+    return false;
+  }, [selectedEnvType, onLog]);
+
   // Run all steps sequentially
   const runAll = useCallback(async () => {
     if (isRunning || visibleSteps.length === 0) return;
@@ -640,6 +659,8 @@ export const CollectionRunner: React.FC<Props> = ({ onLog }) => {
     if (!sync.ok) return;
     const tollReady = await ensureTollDashboardSeed(sync.configSyncApplied);
     if (!tollReady) return;
+    const ltdReady = await ensureLocalTestingDataSeed();
+    if (!ltdReady) return;
     abortRef.current = false;
     setIsRunning(true);
     setStepStates({});
@@ -739,7 +760,7 @@ export const CollectionRunner: React.FC<Props> = ({ onLog }) => {
     setIsRunning(false);
     setRunningStepId(null);
     onLog('info', '-- Collection run complete --');
-  }, [isRunning, visibleSteps, currentEnv, currentSuite, selectedDir, selectedSuite, selectedEnv, selectedEnvType, selectedSyncEnv, ensureSyncedFrom, ensureTollDashboardSeed, isMockOnlyStep, onLog]);
+  }, [isRunning, visibleSteps, currentEnv, currentSuite, selectedDir, selectedSuite, selectedEnv, selectedEnvType, selectedSyncEnv, ensureSyncedFrom, ensureTollDashboardSeed, ensureLocalTestingDataSeed, isMockOnlyStep, onLog]);
 
   // Run a backendOnly group (ny-qa-automation: NY/MSIL/YS) through Newman on
   // test-local-api instead of in-browser — these collections rely on
@@ -1031,6 +1052,21 @@ export const CollectionRunner: React.FC<Props> = ({ onLog }) => {
       }
     } else {
       onLog('info', '[config-sync] no Local-stack jobs — skipping sync');
+    }
+
+    if (hasLocal) {
+      onLog('info', '[local-testing-data] re-applying dashboard token + seed SQL…');
+      const ltd = await reapplyLocalTestingData();
+      if (!ltd.ok) {
+        onLog(
+          'error',
+          `[local-testing-data] failed: ${ltd.error ?? 'unknown'} — aborting Run All. Run: psql -h localhost -p 5434 -U atlas_superuser -d atlas_dev -f Backend/dev/local-testing-data/dashboard.sql`,
+        );
+        setIsRunning(false);
+        setRunAllProgress(null);
+        return;
+      }
+      onLog('success', '[local-testing-data] done (dashboard_token restored)');
     }
 
     const hasToll = jobs.some(j => isTollCollectionDir(j.group.directory));
