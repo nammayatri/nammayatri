@@ -1,6 +1,7 @@
 module Domain.Action.UI.CustomerReferral where
 
 import API.Types.UI.CustomerReferral
+import qualified Data.List as DL
 import qualified Domain.Action.Beckn.Common as Common
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as MerchantOpCity
@@ -23,7 +24,10 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Domain.Types.Account as DA
+import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import qualified Lib.Finance.Domain.Types.Transfer as Fields
+import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerExtra
 import qualified Lib.Finance.Storage.Queries.Transfer as QTransfer
 import Lib.Finance.Transfer.Rail (RailSubmitResult (..))
 import qualified Lib.Payment.Domain.Action as DP
@@ -91,44 +95,76 @@ getReferralPayoutHistory :: (Maybe (Id Person.Person), Id Merchant.Merchant) -> 
 getReferralPayoutHistory (mbPersonId, _mbMerchantId) mbLimit mbOffset = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  payoutOrders <- QPayoutOrder.findAllByCustomerIdWithLimitOffset mbLimit mbOffset personId.getId
-  history <- forM payoutOrders $ \payoutOrder -> do
-    -- the kernel transfer is the status authority; rows from before the migration have
-    -- no transfer and fall back to the order status through the ONE classify mapping
-    mbTransfer <- findTransferForOrder payoutOrder
-    -- Pre-migration rows have no transfer; main also honored a TERMINAL PayoutRequest
-    -- when the order was stuck non-terminal — without this, a CREDITED pre-migration
-    -- payout shows Processing and re-polls the gateway on every history load, forever.
-    mbRequestOverride <- case mbTransfer of
-      Just _ -> pure Nothing
-      Nothing ->
-        maybe
-          (pure Nothing)
-          (fmap (>>= terminalRequestStatus) . QPR.findById . Id)
-          (Kernel.Prelude.listToMaybe =<< payoutOrder.entityIds)
-    let derivedStatus order =
-          maybe
-            (fromMaybe (FinanceRails.payoutOrderFallbackStatus order.status) mbRequestOverride)
-            (FinanceRails.transferStatusToPayoutStatus . (.status))
-            mbTransfer
-        status0 = derivedStatus payoutOrder
-    if status0 `elem` [PS.Success, PS.Failed]
-      then pure $ mkPayoutItem payoutOrder status0
-      else do
-        void $
-          withTryCatch ("getReferralPayoutHistory:refreshPayoutStatus:" <> payoutOrder.orderId) $ do
-            payoutConfig <-
-              getOneConfig
-                (PayoutConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, vehicleCategory = Just VehicleCategory.AUTO_CATEGORY, isPayoutEnabled = Nothing, payoutEntity = Nothing})
-                Nothing
-                >>= fromMaybeM (PayoutConfigNotFound "AUTO_CATEGORY" person.merchantOperatingCityId.getId)
-            let payoutStatusServiceReq = DP.PayoutStatusServiceReq {orderId = payoutOrder.orderId, mbExpand = payoutConfig.expand}
-                payoutOrderStatusCall = TPayout.payoutOrderStatus person.clientSdkVersion person.merchantId person.merchantOperatingCityId (Just personId.getId)
-            DP.payoutStatusService (cast person.merchantId) (cast personId) payoutStatusServiceReq payoutOrderStatusCall
-        refreshedOrder <- QPayoutOrder.findByOrderId payoutOrder.orderId <&> fromMaybe payoutOrder
-        pure $ mkPayoutItem refreshedOrder (derivedStatus refreshedOrder)
+  -- The history merges payout orders with expired (forfeited) offer cashback, which never
+  -- got a payout order. Each source gives its newest offset+limit rows; the merged list,
+  -- newest first, is then cut to the page.
+  let offset = fromMaybe 0 mbOffset
+      perSourceLimit = (+ offset) <$> mbLimit
+  payoutOrders <- QPayoutOrder.findAllByCustomerIdWithLimitOffset perSourceLimit (Just 0) personId.getId
+  expiredCashback <-
+    RidePaymentFinance.getWalletAccountByOwner DA.RIDER personId.getId
+      >>= maybe (pure []) (\wallet -> QLedgerExtra.findForfeitedByToAccountAndReferenceType wallet.id RidePaymentFinance.ridePaymentRefCashbackPayout perSourceLimit)
+  let rows =
+        DL.sortBy (\a b -> compare (fst b) (fst a)) $
+          map (\o -> (o.createdAt, Left o)) payoutOrders <> map (\e -> (expiredAt e, Right e)) expiredCashback
+      afterOffset = drop offset (map snd rows)
+      page = maybe afterOffset (`take` afterOffset) mbLimit
+  history <- forM page $ either (payoutOrderItem person) (pure . expiredCashbackItem)
   pure $ PayoutHistory {..}
   where
+    expiredAt :: LE.LedgerEntry -> Kernel.Prelude.UTCTime
+    expiredAt e = fromMaybe e.updatedAt e.settlementTimestamp
+
+    -- an offer cashback the rider did not redeem before its deadline; it has no payout
+    -- order, so the ride id stands in for the order id
+    expiredCashbackItem :: LE.LedgerEntry -> PayoutItem
+    expiredCashbackItem e =
+      PayoutItem
+        { amount = e.amount,
+          vpa = Nothing,
+          payoutAt = expiredAt e,
+          payoutStatus = PS.Expired,
+          orderId = e.referenceId
+        }
+
+    payoutOrderItem :: Person.Person -> Fields.PayoutOrder -> Flow PayoutItem
+    payoutOrderItem person payoutOrder = do
+      let personId = person.id
+      -- the kernel transfer is the status authority; rows from before the migration have
+      -- no transfer and fall back to the order status through the ONE classify mapping
+      mbTransfer <- findTransferForOrder payoutOrder
+      -- Pre-migration rows have no transfer; main also honored a TERMINAL PayoutRequest
+      -- when the order was stuck non-terminal — without this, a CREDITED pre-migration
+      -- payout shows Processing and re-polls the gateway on every history load, forever.
+      mbRequestOverride <- case mbTransfer of
+        Just _ -> pure Nothing
+        Nothing ->
+          maybe
+            (pure Nothing)
+            (fmap (>>= terminalRequestStatus) . QPR.findById . Id)
+            (Kernel.Prelude.listToMaybe =<< payoutOrder.entityIds)
+      let derivedStatus order =
+            maybe
+              (fromMaybe (FinanceRails.payoutOrderFallbackStatus order.status) mbRequestOverride)
+              (FinanceRails.transferStatusToPayoutStatus . (.status))
+              mbTransfer
+          status0 = derivedStatus payoutOrder
+      if status0 `elem` [PS.Success, PS.Failed]
+        then pure $ mkPayoutItem payoutOrder status0
+        else do
+          void $
+            withTryCatch ("getReferralPayoutHistory:refreshPayoutStatus:" <> payoutOrder.orderId) $ do
+              payoutConfig <-
+                getOneConfig
+                  (PayoutConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, vehicleCategory = Just VehicleCategory.AUTO_CATEGORY, isPayoutEnabled = Nothing, payoutEntity = Nothing})
+                  Nothing
+                  >>= fromMaybeM (PayoutConfigNotFound "AUTO_CATEGORY" person.merchantOperatingCityId.getId)
+              let payoutStatusServiceReq = DP.PayoutStatusServiceReq {orderId = payoutOrder.orderId, mbExpand = payoutConfig.expand}
+                  payoutOrderStatusCall = TPayout.payoutOrderStatus person.clientSdkVersion person.merchantId person.merchantOperatingCityId (Just personId.getId)
+              DP.payoutStatusService (cast person.merchantId) (cast personId) payoutStatusServiceReq payoutOrderStatusCall
+          refreshedOrder <- QPayoutOrder.findByOrderId payoutOrder.orderId <&> fromMaybe payoutOrder
+          pure $ mkPayoutItem refreshedOrder (derivedStatus refreshedOrder)
+
     terminalRequestStatus pr = case pr.status of
       DPR.CREDITED -> Just PS.Success
       DPR.CASH_PAID -> Just PS.Success
