@@ -35,6 +35,7 @@ data PersonT f = PersonT
     blockedCount :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     blockedReason :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     blockedUntil :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
+    busEtaPushToStartToken :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     businessEmailEncrypted :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     businessEmailHash :: B.C f (Kernel.Prelude.Maybe Kernel.External.Encryption.DbHash),
     businessProfileVerified :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),

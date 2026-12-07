@@ -64,6 +64,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSTripCancel
+import "rider-app" SharedLogic.Scheduler.Jobs.FavouriteBusCard
 import "rider-app" SharedLogic.Scheduler.Jobs.MetroBusinessHour
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularInstance
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularMaster
@@ -157,6 +158,8 @@ schedulerHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env runNyRegularMasterJob
           & putJobHandlerInListWrapper flowRt env runPassExpiryReminderMaster
           & putJobHandlerInListWrapper flowRt env runNyRegularInstanceJob
+          & putJobHandlerInListWrapper flowRt env favouriteBusCardStartJob
+          & putJobHandlerInListWrapper flowRt env favouriteBusCardTickJob
           & putJobHandlerInListWrapper flowRt env unblockCustomer
           & putJobHandlerInListWrapper flowRt env updateCRISRDSBalanceJob
           & putJobHandlerInListWrapper flowRt env frfsSeatHoldReaper

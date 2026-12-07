@@ -394,6 +394,7 @@ mkBackendHandle merchantId mocId ctx =
           androidId = Nothing,
           firebaseAppInstanceId = Nothing,
           liveActivityToken = Nothing,
+          busEtaPushToStartToken = Nothing,
           dateOfBirth = Nothing,
           profilePicture = Nothing,
           verificationChannel = Nothing,

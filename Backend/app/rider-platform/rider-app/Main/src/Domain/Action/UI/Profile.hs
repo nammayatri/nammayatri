@@ -218,6 +218,8 @@ data UpdateProfileReq = UpdateProfileReq
     androidId :: Maybe Text,
     firebaseAppInstanceId :: Maybe Text,
     liveActivityToken :: Maybe Text,
+    -- | iOS push-to-start token of the favourite bus card. Missing leaves it as is, an empty value clears it.
+    busEtaPushToStartToken :: Maybe Text,
     dateOfBirth :: Maybe UTCTime,
     profilePicture :: Maybe Text,
     verificationChannel :: Maybe Text,
@@ -481,6 +483,13 @@ marketingEvents req = do
 
 updatePerson :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, EventStreamFlow m r, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], SSL.SocialLoginFlowM m r) => Id Person.Person -> Id Merchant.Merchant -> UpdateProfileReq -> Maybe Text -> Maybe Version -> Maybe Version -> Maybe Version -> Maybe Text -> Maybe Text -> m APISuccess.APISuccess
 updatePerson personId merchantId req mbRnVersion mbBundleVersion mbClientVersion mbClientConfigVersion mbDevice mbClientId = do
+  -- An empty value clears the token (the app sends it when Live Activities are turned off).
+  whenJust req.busEtaPushToStartToken $ \token ->
+    if T.null (T.strip token)
+      then QPerson.updateBusEtaPushToStartToken Nothing personId
+      else do
+        when (T.length token > 1000) $ throwError $ InvalidRequest "Invalid token"
+        QPerson.updateBusEtaPushToStartToken (Just token) personId
   let mbNormalizedEmail = SSL.normalizeEmail <$> req.email
   mPerson <- join <$> SSL.findPersonByEmail merchantId `mapM` mbNormalizedEmail
   whenJust mPerson (\person -> when (person.id /= personId) $ throwError PersonEmailExists)

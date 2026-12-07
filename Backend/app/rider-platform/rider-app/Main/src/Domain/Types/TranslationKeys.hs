@@ -242,6 +242,9 @@ data RiderPushKey
   | RiderPush_Shuttle_TrackingOnStart
   | RiderPush_Ticket_Cancelled
   | RiderPush_Pass_ExpiryReminder
+  | RiderPush_FavBus_Live
+  | RiderPush_FavBus_Scheduled
+  | RiderPush_FavBus_NoBus
   | -- Payment order status, one key per service type and outcome
     RiderPush_Payment DOrder.PaymentServiceType Notification.Category
   deriving stock (Eq, Generic)
@@ -331,7 +334,10 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Frfs_TripDetailsUpdated,
            RiderPush_Shuttle_TrackingOnStart,
            RiderPush_Ticket_Cancelled,
-           RiderPush_Pass_ExpiryReminder
+           RiderPush_Pass_ExpiryReminder,
+           RiderPush_FavBus_Live,
+           RiderPush_FavBus_Scheduled,
+           RiderPush_FavBus_NoBus
          ]
       <> map RiderPush_Ride_EditDestError [minBound .. maxBound]
       <> [ RiderPush_Payment serviceType category
@@ -425,6 +431,9 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Shuttle_TrackingOnStart -> Just "SHUTTLE_TRACKING_ON_START"
     RiderPush_Ticket_Cancelled -> Just "TICKET_CANCELLED"
     RiderPush_Pass_ExpiryReminder -> Just "PASS_EXPIRY_REMINDER"
+    RiderPush_FavBus_Live -> Just "FAV_BUS_REMINDER_LIVE"
+    RiderPush_FavBus_Scheduled -> Just "FAV_BUS_REMINDER_SCHEDULED"
+    RiderPush_FavBus_NoBus -> Just "FAV_BUS_REMINDER_NO_BUS"
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the
@@ -451,6 +460,9 @@ pushNotificationType = \case
   RiderPush_Safety_PostRideCheck -> Just Notification.POST_RIDE_SAFETY_CHECK
   RiderPush_Safety_EarlyRideEndCheck -> Just Notification.EARLY_RIDE_END_SAFETY_CHECK
   RiderPush_Safety_EmergencyContactAdded -> Just Notification.EMERGENCY_CONTACT_ADDED
+  RiderPush_FavBus_Live -> Just Notification.BUS_REMINDER
+  RiderPush_FavBus_Scheduled -> Just Notification.BUS_REMINDER
+  RiderPush_FavBus_NoBus -> Just Notification.BUS_REMINDER
   RiderPush_Payment _ category -> Just category
   _ -> Nothing
 
