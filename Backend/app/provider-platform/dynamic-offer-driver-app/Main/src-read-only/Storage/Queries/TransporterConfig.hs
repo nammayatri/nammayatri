@@ -395,6 +395,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.isPlanMandatory isPlanMandatory,
       Se.Set Beam.isStrongNameCheckRequired (Just isStrongNameCheckRequired),
       Se.Set Beam.issueBreachConfig (Kernel.Prelude.toJSON <$> issueBreachConfig),
+      Se.Set Beam.kaptureCallbackConfig (Data.Aeson.toJSON <$> kaptureCallbackConfig),
       Se.Set Beam.kaptureDisposition kaptureDisposition,
       Se.Set Beam.kaptureQueue kaptureQueue,
       Se.Set Beam.knowledgeCenterSopTypes ((Just . Data.Aeson.toJSON) knowledgeCenterSopTypes),

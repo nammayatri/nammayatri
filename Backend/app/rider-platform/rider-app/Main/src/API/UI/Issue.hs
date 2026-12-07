@@ -151,7 +151,9 @@ customerIssueHandle =
       mbUpdateTicketStatus = Just castUpdateTicketStatus,
       mbUpdateTicketCsat = Just castUpdateTicketCsat,
       mbKapturePullTicket = Nothing,
-      mbUseKaptureAsSourceForOngoingIssues = Nothing
+      mbUseKaptureAsSourceForOngoingIssues = Nothing,
+      mbSyncChatOnResolved = Nothing,
+      mbDriverPendingAsInProgress = Nothing
     }
 
 -- | Fetch a MediaFile's bytes directly from S3 (returning the base64 payload

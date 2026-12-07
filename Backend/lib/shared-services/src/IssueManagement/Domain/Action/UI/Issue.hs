@@ -150,7 +150,9 @@ data ServiceHandle m = ServiceHandle
     -- the call a no-op. Only XyneSpaces has a matching endpoint.
     mbUpdateTicketCsat :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.UpdateTicketCsatReq -> m ()),
     mbKapturePullTicket :: Maybe (Id Merchant -> Id MerchantOperatingCity -> TIT.KapturePullTicketReq -> m TIT.KapturePullTicketResp),
-    mbUseKaptureAsSourceForOngoingIssues :: Maybe (Id MerchantOperatingCity -> m Bool)
+    mbUseKaptureAsSourceForOngoingIssues :: Maybe (Id MerchantOperatingCity -> m Bool),
+    mbSyncChatOnResolved :: Maybe (Id MerchantOperatingCity -> m Bool),
+    mbDriverPendingAsInProgress :: Maybe (Id MerchantOperatingCity -> m Bool)
   }
 
 data IssueReportCreationContext = IssueReportCreationContext
