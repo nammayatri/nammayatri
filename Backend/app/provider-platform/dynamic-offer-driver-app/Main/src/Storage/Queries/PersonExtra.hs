@@ -8,6 +8,7 @@ where
 
 import Control.Applicative ((<|>))
 import qualified Dashboard.Common as Common
+import Data.Char (isAlphaNum)
 import qualified Data.HashMap.Strict as HashMap
 import qualified Data.Text as T
 import qualified Database.Beam as B
@@ -784,3 +785,29 @@ findByOperatorBadgeTokenAndMerchantId operatorBadgeToken (Id merchantId) =
           Se.Is BeamP.merchantId $ Se.Eq merchantId
         ]
     ]
+
+-- | A city's drivers carrying a tag of this name (person.driver_tag, any value, expired or not: the caller applies the
+-- tag's rules). The corporate shuttle reads its NYOwned fleet here, wherever its drivers are and online or not.
+-- The tag name is matched as a LIKE prefix, so only a plain name is accepted.
+findAllDriversWithTagNameInCity :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Text -> m [Person]
+findAllDriversWithTagNameInCity cityId tagName =
+  if T.null tagName || not (T.all isAlphaNum tagName)
+    then pure []
+    else do
+      dbConf <- getReplicaBeamConfig
+      result <- L.runDB dbConf $
+        L.findRows $
+          B.select $
+            B.filter_'
+              ( \person ->
+                  person.merchantOperatingCityId B.==?. B.val_ (Just cityId.getId)
+                    B.&&?. person.role B.==?. B.val_ Person.DRIVER
+                    B.&&?. B.sqlBool_ (B.customExpr_ (fromString (T.unpack ("EXISTS (SELECT 1 FROM unnest(driver_tag) AS driver_tag_value WHERE driver_tag_value LIKE '" <> tagName <> "#%')"))))
+              )
+              do
+                B.all_ (BeamCommon.person BeamCommon.atlasDB)
+      case result of
+        Right persons -> catMaybes <$> mapM fromTType' persons
+        Left err -> do
+          logError $ "findAllDriversWithTagNameInCity " <> tagName <> ": " <> show err
+          pure []

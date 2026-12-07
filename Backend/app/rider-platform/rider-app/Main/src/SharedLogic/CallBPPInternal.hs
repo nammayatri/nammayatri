@@ -2019,7 +2019,9 @@ data CorporatePlannedTrip = CorporatePlannedTrip
     routeCode :: Text,
     session :: Text,
     timeSlot :: Maybe Text,
-    stops :: [CorporatePlannedStop]
+    stops :: [CorporatePlannedStop],
+    -- the seats the run needs: its confirmed riders (the driver platform gives it only to a vehicle with as many seats)
+    seats :: Maybe Int
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

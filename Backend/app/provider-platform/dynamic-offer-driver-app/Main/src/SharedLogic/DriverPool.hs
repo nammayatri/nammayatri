@@ -1051,6 +1051,8 @@ data CalculateDriverPoolReq a = CalculateDriverPoolReq
     airportEntryFee :: Maybe HighPrecMoney,
     isAirportRequest :: Bool,
     passengerLuggage :: Maybe SPL.PassengerLuggage,
+    -- | count the group's seats on the vehicle's own capacity (a corporate-shuttle run), not on the tier's
+    seatsOfVehicle :: Bool,
     pickupSpecialLocationId :: Maybe (Id SL.SpecialLocation),
     paymentInstrument :: Maybe MP.PaymentInstrument,
     isRental :: Bool,
@@ -1266,6 +1268,7 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
             airportEntryFee,
             isAirportRequest,
             passengerLuggage,
+            seatsOfVehicle,
             isValueAddNP,
             onlinePayment,
             now,

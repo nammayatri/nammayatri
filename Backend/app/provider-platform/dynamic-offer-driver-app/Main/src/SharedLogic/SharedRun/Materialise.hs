@@ -216,7 +216,10 @@ data PlannedTrip = PlannedTrip
     routeCode :: Text,
     session :: Text,
     timeSlot :: Maybe Text,
-    stops :: [PlannedStop]
+    stops :: [PlannedStop],
+    -- | the seats the run needs (its confirmed riders): only a vehicle with as many seats gets it. Kept on the run's
+    -- search request and booking as numberOfPassengers, which the driver pool's seat check reads
+    seats :: Maybe Int
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -259,7 +262,7 @@ materialisePlannedRuns merchant moc req = do
             }
       let route = GtfsTimetableRoute {gtfsId = planned.routeCode, shortName = Just planned.routeCode, longName = Nothing, patterns = []}
           trip = GtfsTimetableTrip {gtfsId = planned.tripId, tripHeadsign = planned.timeSlot, stoptimes}
-      materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig req.serviceDate route trip
+      materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig req.serviceDate route trip planned.seats
     pure $ either (\err -> Left ("trip " <> planned.tripId <> ": " <> show err)) Right res
   let result =
         PlannedRunsRes
@@ -305,14 +308,16 @@ materialiseDay merchant moc transporterConfig knobs day = do
   logInfo $ "shared runs for " <> show day <> " in city " <> moc.id.getId <> ": " <> show result
   pure result
 
-materialiseTrip :: MaterialiseFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DTC.TransporterConfig -> DFareProduct.FareProduct -> DIBC.IntegratedBPPConfig -> Day -> GtfsTimetableRoute -> GtfsTimetableTrip -> m Outcome
-materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig day route trip = do
+materialiseTrip :: MaterialiseFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DTC.TransporterConfig -> DFareProduct.FareProduct -> DIBC.IntegratedBPPConfig -> Day -> GtfsTimetableRoute -> GtfsTimetableTrip -> Maybe Int -> m Outcome
+materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig day route trip seats = do
   let tripId = gtfsLocalId trip.gtfsId
       routeCode = gtfsLocalId route.gtfsId
       transactionId = runTransactionId integratedBppConfig.id tripId day
   stopTimes <- NE.nonEmpty (sortOn (.stopPosition) trip.stoptimes) & fromMaybeM (InternalError $ "trip " <> tripId <> " has no stop times")
   QRB.findByTransactionId transactionId >>= \case
-    Just booking -> Existing <$> redispatchIfSearchLost merchant booking
+    Just booking -> do
+      updateSeats booking
+      Existing <$> redispatchIfSearchLost merchant booking
     Nothing -> do
       now <- getCurrentTime
       -- GTFS times count from the service day's local midnight
@@ -414,7 +419,7 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
                 numberOfLuggages = Nothing,
                 numberOfCheckInBags = Nothing,
                 numberOfCabinBags = Nothing,
-                numberOfPassengers = Nothing,
+                numberOfPassengers = seats,
                 userBackendAppVersion = Nothing,
                 userBundleVersion = Nothing,
                 userClientDevice = Nothing,
@@ -556,7 +561,7 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
                 numberOfLuggages = Nothing,
                 numberOfCheckInBags = Nothing,
                 numberOfCabinBags = Nothing,
-                numberOfPassengers = Nothing,
+                numberOfPassengers = seats,
                 addOnData = [],
                 exotelDeclinedCallStatusReceivingTime = Nothing,
                 reconciliationStatus = Nothing,
@@ -574,6 +579,13 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
       logInfo $ "shared run created: booking " <> bookingId.getId <> " for trip " <> tripId <> " of " <> routeCode <> " at " <> show startTime
       searchRes <- withTryCatch "sharedRun:startRunSearch" $ Search.startRunSearch merchant searchRequest quote booking False
       pure . Created $ either (\err -> Just ("run " <> bookingId.getId <> ": " <> show err)) (const Nothing) searchRes
+  where
+    -- the rider app sent the trip again with a different rider count: the run's search request and booking get it
+    updateSeats booking = whenJust seats $ \n -> when (booking.numberOfPassengers /= Just n) $ do
+      quote <- QQuote.findById (Id booking.quoteId) >>= fromMaybeM (QuoteNotFound booking.quoteId)
+      QSR.updatePassengerLuggage quote.searchRequestId True (Just n) Nothing Nothing
+      QRB.updateNumberOfPassengers booking.id (Just n)
+      logInfo $ "shared run " <> booking.id.getId <> ": seats " <> show booking.numberOfPassengers <> " -> " <> show n
 
 -- | The safety net: a future run still NEW whose last search try is not ACTIVE (or that has none) has no search
 -- that could assign it, so its search is queued again. A run whose search ran out of try times is CANCELLED, not NEW.

@@ -152,6 +152,14 @@ updateStatus rbId rbStatus = do
     [Se.Set BeamB.status rbStatus, Se.Set BeamB.updatedAt now]
     [Se.Is BeamB.id (Se.Eq $ getId rbId)]
 
+-- | The seats a corporate-shuttle run needs (its confirmed riders), when the rider app sends its trip again with a new count.
+updateNumberOfPassengers :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> Maybe Int -> m ()
+updateNumberOfPassengers rbId numberOfPassengers = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [Se.Set BeamB.numberOfPassengers numberOfPassengers, Se.Set BeamB.updatedAt now]
+    [Se.Is BeamB.id (Se.Eq $ getId rbId)]
+
 updateReallocationReset :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> UTCTime -> Bool -> Id Booking -> m ()
 updateReallocationReset newQuoteId newStartTime newIsScheduled bookingId = do
   now <- getCurrentTime

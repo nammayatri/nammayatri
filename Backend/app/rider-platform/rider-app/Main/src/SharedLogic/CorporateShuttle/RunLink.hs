@@ -386,7 +386,7 @@ sendConfirmedTrips moc date session = do
             DShuttleTrip.MORNING -> stops <> [office]
             DShuttleTrip.EVENING -> office : stops
       guard (not (null stops))
-      pure CallBPPInternal.CorporatePlannedTrip {tripId = tid, routeCode, session = show session, timeSlot = row.timeSlot, stops = ordered}
+      pure CallBPPInternal.CorporatePlannedTrip {tripId = tid, routeCode, session = show session, timeSlot = row.timeSlot, stops = ordered, seats = Just (length rs)}
     riderStop r = do
       lat <- r.stopLat
       lon <- r.stopLon
