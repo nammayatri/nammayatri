@@ -356,7 +356,9 @@ processSendSearchRequestJobWithMode dispatchMode jobId jobData = withLogTag ("Jo
         HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
         HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
         CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
-        ClickhouseFlow m r
+        ClickhouseFlow m r,
+        HasField "enableAPILatencyLogging" r Bool,
+        HasField "enableAPIPrometheusMetricLogging" r Bool
       ) =>
       SearchTry ->
       DSR.SearchRequest ->
