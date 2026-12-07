@@ -41,6 +41,7 @@ module Tools.InternalClient
     PasswordEmailKind (..),
     SendPasswordResetEmailReq (..),
     callBPPInternalSendPasswordResetEmail,
+    callBAPInternalSendPasswordResetEmail,
   )
 where
 
@@ -322,13 +323,13 @@ callBPPInternalSendWelcomeEmail merchantShortId city req = do
 
 -- Force password reset email
 
--- | Mirror of driver-app's @PasswordEmailKind@ (Domain.Action.Internal.SendPasswordResetEmail).
+-- | Mirror of the @PasswordEmailKind@ in both apps' Domain.Action.Internal.SendPasswordResetEmail.
 -- Constructor names are the wire contract.
 data PasswordEmailKind = FORCE_RESET | FORGOT_PASSWORD | PASSWORD_CHANGED
   deriving stock (Show, Eq, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
--- | Mirror of driver-app's @SendPasswordResetEmailReq@. Field names are the wire contract.
+-- | Mirror of the @SendPasswordResetEmailReq@ in both apps. Field names are the wire contract.
 -- @resetLink@ carries a one-time secret: never log it.
 data SendPasswordResetEmailReq = SendPasswordResetEmailReq
   { email :: Text,
@@ -350,8 +351,7 @@ type SendPasswordResetEmailAPI =
 sendPasswordResetEmailClient :: Text -> City.City -> Maybe Text -> SendPasswordResetEmailReq -> Euler.EulerClient APISuccess
 sendPasswordResetEmailClient = Euler.client (Proxy @SendPasswordResetEmailAPI)
 
--- | The template lives with the driver app, so @merchantShortId@ must be the
--- driver-app (X_PARTNER) short id.
+-- | For a driver-app merchant: @merchantShortId@ is its own (X_PARTNER) short id.
 callBPPInternalSendPasswordResetEmail ::
   ( CoreMetrics m,
     HasFlowEnv m r '["dataServers" ::: [DSN.DataServer]],
@@ -368,3 +368,21 @@ callBPPInternalSendPasswordResetEmail merchantShortId city req = do
   dataServer <- maybe (throwError $ InternalError "DRIVER_OFFER_BPP data server not found") pure mbDataServer
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   callApiUnwrappingApiError (identity @Error) Nothing Nothing (Just internalEndPointHashMap) dataServer.url (sendPasswordResetEmailClient merchantShortId city (Just dataServer.token) req) "callBPPInternalSendPasswordResetEmail" (Proxy :: Proxy Raw)
+
+-- | For a rider-app merchant: @merchantShortId@ is its own (X) short id.
+callBAPInternalSendPasswordResetEmail ::
+  ( CoreMetrics m,
+    HasFlowEnv m r '["dataServers" ::: [DSN.DataServer]],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  City.City ->
+  SendPasswordResetEmailReq ->
+  m APISuccess
+callBAPInternalSendPasswordResetEmail merchantShortId city req = do
+  dataServers <- asks (.dataServers)
+  let mbDataServer = find (\s -> s.name == DSN.APP_BACKEND) dataServers
+  dataServer <- maybe (throwError $ InternalError "APP_BACKEND data server not found") pure mbDataServer
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  callApiUnwrappingApiError (identity @Error) Nothing Nothing (Just internalEndPointHashMap) dataServer.url (sendPasswordResetEmailClient merchantShortId city (Just dataServer.token) req) "callBAPInternalSendPasswordResetEmail" (Proxy :: Proxy Raw)
