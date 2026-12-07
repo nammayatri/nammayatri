@@ -369,6 +369,7 @@ data PassError
   | PassRequestedVehicleOnOppositeRoute Text
   | PassInvalidVehicleNumber Text
   | PassUnserviceableBetweenRequestedStops Text Text
+  | PassRoundTripUnserviceable Text Text -- outbound sourceStopName, destinationStopName
   | PassUnserviceableOnServiceTier Text
   | PassRecentTicketExists Int
   deriving (Eq, Show, IsBecknAPIError)
@@ -395,6 +396,7 @@ instance IsBaseError PassError where
   toMessage (PassRequestedVehicleOnOppositeRoute vehicleNumber) = Just $ "Bus " <> vehicleNumber <> " is running in the opposite direction of your trip."
   toMessage (PassInvalidVehicleNumber vehicleNumber) = Just $ "Bus number " <> vehicleNumber <> " is invalid. Please check again."
   toMessage (PassUnserviceableBetweenRequestedStops sourceStopCode destinationStopCode) = Just $ "This pass cannot be used between " <> sourceStopCode <> " and " <> destinationStopCode
+  toMessage (PassRoundTripUnserviceable sourceStopCode destinationStopCode) = Just $ "This pass works from " <> sourceStopCode <> " to " <> destinationStopCode <> ", but not the return leg (" <> destinationStopCode <> " to " <> sourceStopCode <> ")"
   toMessage (PassUnserviceableOnServiceTier serviceTier) = Just $ "This pass cannot be used on " <> serviceTier <> " buses"
   toMessage (PassRecentTicketExists windowSeconds) = Just $ "You already booked a ticket with this pass in the last " <> show (max 1 (windowSeconds `div` 60)) <> " minute(s)."
 
@@ -419,6 +421,7 @@ instance IsHTTPError PassError where
     PassRequestedVehicleOnOppositeRoute _ -> "REQUESTED_VEHICLE_ON_OPPOSITE_ROUTE"
     PassInvalidVehicleNumber _ -> "INVALID_VEHICLE_NUMBER"
     PassUnserviceableBetweenRequestedStops _ _ -> "PASS_UNSERVICEABLE_BETWEEN_REQUESTED_STOPS"
+    PassRoundTripUnserviceable _ _ -> "PASS_ROUND_TRIP_UNSERVICEABLE"
     PassUnserviceableOnServiceTier _ -> "PASS_UNSERVICEABLE_ON_SERVICE_TIER"
     PassRecentTicketExists _ -> "PASS_RECENT_TICKET_EXISTS"
   toHttpCode = \case
@@ -441,6 +444,7 @@ instance IsHTTPError PassError where
     PassRequestedVehicleOnOppositeRoute _ -> E400
     PassInvalidVehicleNumber _ -> E400
     PassUnserviceableBetweenRequestedStops _ _ -> E400
+    PassRoundTripUnserviceable _ _ -> E400
     PassUnserviceableOnServiceTier _ -> E400
     PassRecentTicketExists _ -> E400
 

@@ -92,13 +92,23 @@ resolveRoutePassTerm person pass config selection = do
   integratedBPPConfig <- SIBC.findIntegratedBPPConfig Nothing pass.merchantOperatingCityId (frfsVehicleCategoryToBecknVehicleCategory pass.vehicleType) DIBC.MULTIMODAL
   void $ normaliseStopCode integratedBPPConfig sourceStopCode
   void $ normaliseStopCode integratedBPPConfig destinationStopCode
-  ensureRouteServesApplicableTier integratedBPPConfig pass sourceStopCode destinationStopCode
+  -- GIMS doesn't model service tiers for METRO at all, so the tier-coverage check is meaningless there.
+  unless (pass.vehicleType == Spec.METRO) $
+    ensureRouteServesApplicableTier integratedBPPConfig pass sourceStopCode destinationStopCode
   let serviceTier = config.pricing.primaryServiceTier
   outboundFare <- passReferenceFare person pass integratedBPPConfig serviceTier sourceStopCode destinationStopCode
   referenceFare <-
     if selection.roundTrip == Just True
       then do
-        returnFare <- passReferenceFare person pass integratedBPPConfig serviceTier destinationStopCode sourceStopCode
+        returnFare <-
+          try @_ @PassError (passReferenceFare person pass integratedBPPConfig serviceTier destinationStopCode sourceStopCode) >>= \case
+            Right fare -> pure fare
+            -- Outbound (sourceStopCode -> destinationStopCode) already succeeded above; say which direction failed.
+            Left (PassUnserviceableBetweenRequestedStops _ _) -> do
+              sourceStopName <- stopNameForError integratedBPPConfig sourceStopCode
+              destinationStopName <- stopNameForError integratedBPPConfig destinationStopCode
+              throwError (PassRoundTripUnserviceable sourceStopName destinationStopName)
+            Left e -> throwError e
         pure (max outboundFare returnFare)
       else pure outboundFare
   let perTripAmount = roundToUnits (max 0 (referenceFare - pricingSaving config.pricing referenceFare))
@@ -207,7 +217,8 @@ passReferenceFare person pass integratedBPPConfig serviceTier sourceStopCode des
 -- | Any pass can be restricted to specific service tiers (DPass.applicableVehicleServiceTiers,
 -- the same field instant-book/journey-leg matching already gates on); an empty list means
 -- unrestricted. A tier-restricted pass is only purchasable between stops where some route
--- actually runs one of its tiers.
+-- actually runs one of its tiers. Callers must skip this for METRO: GIMS never populates
+-- Route.serviceTierType/applicableServiceTypes there, so it would always reject.
 ensureRouteServesApplicableTier ::
   RoutePassFlow m r c =>
   DIBC.IntegratedBPPConfig ->
