@@ -587,13 +587,27 @@ let rideEventsPublisherCfg =
             else  None { kafkaTopic : Text }
         }
 
+let ijBehaviorTickRedisEnabled =
+      env:IJ_BEHAVIOR_TICK_REDIS_PUBLISH_ENABLED ? True
+
+let ijBehaviorTickKafkaEnabled =
+      env:IJ_BEHAVIOR_TICK_KAFKA_PUBLISH_ENABLED ? False
+
 let ijBehaviorTickRedisCfg =
       { streamPrefix = "ij_behavior_tick_stream_", shardCount = +10 }
 
+let ijBehaviorTickKafkaCfg = { kafkaTopic = "ij-behavior-tick" }
+
 let ijBehaviorTickPublisherCfg =
       Some
-        { redisConfig = Some ijBehaviorTickRedisCfg
-        , kafkaConfig = None { kafkaTopic : Text }
+        { redisConfig =
+            if    ijBehaviorTickRedisEnabled
+            then  Some ijBehaviorTickRedisCfg
+            else  None { streamPrefix : Text, shardCount : Integer }
+        , kafkaConfig =
+            if    ijBehaviorTickKafkaEnabled
+            then  Some ijBehaviorTickKafkaCfg
+            else  None { kafkaTopic : Text }
         }
 
 let dashboardLoginRateLimitOptions =
