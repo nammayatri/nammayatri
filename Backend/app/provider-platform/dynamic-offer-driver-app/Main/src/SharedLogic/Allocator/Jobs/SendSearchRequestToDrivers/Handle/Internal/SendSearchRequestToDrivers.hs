@@ -730,8 +730,10 @@ attemptNyOwnedRunAssign ::
   DTR.TransporterConfig ->
   [SDP.DriverPoolWithActualDistResult] ->
   m [SDP.DriverPoolWithActualDistResult]
-attemptNyOwnedRunAssign merchant searchTry transporterConfig batch = do
+attemptNyOwnedRunAssign merchant searchTry transporterConfig batchAll = do
   mbBooking <- QRBooking.findByQuoteId searchTry.estimateId
+  -- a driver kept to one shuttle route (ShuttleRoute tag) gets no popup for another route's run
+  let batch = DL.filter (SharedRunAssign.pinnedRouteAllows (mbBooking >>= (.routeCode)) . (.driverPoolResult.driverTags)) batchAll
   case mbBooking of
     Just booking | booking.status == DRB.NEW -> do
       -- the city's free NYOwned drivers, wherever they are and online or not, not only those in this batch

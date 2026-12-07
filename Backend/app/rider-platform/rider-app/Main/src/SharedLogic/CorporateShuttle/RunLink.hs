@@ -28,6 +28,7 @@ module SharedLogic.CorporateShuttle.RunLink
   ( linkAssignedRun,
     applyRunEvent,
     sendConfirmedTrips,
+    dropSessionRuns,
     requireRunAnchor,
   )
 where
@@ -342,6 +343,17 @@ onTripDay tripStart m = case tripStart of
 -- | Minutes after a service day's local midnight, as UTC.
 localTimeOn :: Seconds -> Day -> Int -> Maybe UTCTime
 localTimeOn timeDiff day minutes = Just $ addUTCTime (fromIntegral (minutes * 60) - secondsToNominalDiffTime timeDiff) (UTCTime day 0)
+
+-- | A session reset (test mode): the day's runs of these trips go on the driver platform, so the plan confirmed next
+-- is sent as new runs. Throws when the driver platform could not be reached.
+dropSessionRuns :: DMOC.MerchantOperatingCity -> Day -> [Text] -> Flow ()
+dropSessionRuns _ _ [] = pure ()
+dropSessionRuns moc date tripIds = do
+  merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
+  driverCityId <- moc.driverOfferMerchantOperatingCityId & fromMaybeM (InvalidRequest $ "city " <> moc.id.getId <> " has no driverOfferMerchantOperatingCityId")
+  res <- CallBPPInternal.corporateDropRuns merchant.driverOfferApiKey merchant.driverOfferBaseUrl merchant.driverOfferMerchantId driverCityId CallBPPInternal.CorporateDropRunsReq {serviceDate = date, tripIds}
+  logInfo $ "corporate shuttle " <> show date <> ": " <> show res.dropped <> " runs dropped of " <> show (length tripIds) <> " trips"
+  unless (null res.failures) $ throwError (InternalError $ "runs not dropped on the driver platform: " <> show res.failures)
 
 -- | A confirmed session's trips, sent to the driver platform to become runs (each with its riders' stops in stop_time
 -- order and the office at office_time: office last in the morning, first in the evening). Idempotent on the driver

@@ -57,6 +57,7 @@ import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.RiderDriverCorrelation as QFavDrivers
 import Tools.Maps as Maps
 
@@ -201,7 +202,10 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
       -- Blocklisted drivers are excluded at LTS-level inside calculateDriverPoolWithActualDist;
       -- previously-attempted drivers are sorted to the tail of LTS candidates (chunking only
       -- pulls them in if fresher drivers run out — replaces the old fillBatch backfill).
-      (allDriversNotOnRideBeforeTollFilter, allOnRidePoolResultsBeforeTollFilter) <- withTimeAPI "driverPooling" "calcDriverPool" $ calcDriverPool poolType transporterConfig blockListedDrivers previousBatchesDrivers airportEntryFee isAirportRequest
+      -- a driver kept to another shuttle route is left out here, before the pool reserves one of their parallel
+      -- request slots: otherwise the city's other runs fill the slots their own run needs
+      pinnedElsewhere <- driversPinnedToOtherRoutes searchTry
+      (allDriversNotOnRideBeforeTollFilter, allOnRidePoolResultsBeforeTollFilter) <- withTimeAPI "driverPooling" "calcDriverPool" $ calcDriverPool poolType transporterConfig (blockListedDrivers <> pinnedElsewhere) previousBatchesDrivers airportEntryFee isAirportRequest
       let queueRank = Map.fromList (zip ((.driverPoolResult.driverId) <$> allDriversNotOnRideBeforeTollFilter) [0 :: Int ..])
           restoreQueueOrder pool = case poolType of
             SpecialZoneQueuePool -> DL.sortOn (\dp -> Map.lookup dp.driverPoolResult.driverId queueRank) pool
@@ -669,3 +673,17 @@ extractPriorityDriverTags = maybe [] (mapMaybe extractTag)
     extractTag (LYT.TagNameValue raw) = case T.stripPrefix priorityDriverTagPrefix raw of
       Just name | not (T.null name) -> Just name
       _ -> Nothing
+
+-- | Corporate shuttle drivers kept to one route (a demo, say): Redis key "sharedRun:routePins", a JSON list of
+-- [driverId, routeCode] pairs, set by hand. A shuttle run's search leaves out every driver pinned to another route
+-- (SharedRun.Assign.pinnedRouteAllows does the same for the ShuttleRoute driver tag, at assignment).
+driversPinnedToOtherRoutes :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DST.SearchTry -> m [Id Driver]
+driversPinnedToOtherRoutes searchTry
+  | not (DVST.isSharedRouteTrip searchTry.tripCategory) = pure []
+  | otherwise = do
+    pins <- fromMaybe [] <$> Redis.withCrossAppRedis (Redis.safeGet @[(Text, Text)] "sharedRun:routePins")
+    if null pins
+      then pure []
+      else do
+        mbRouteCode <- (>>= (.routeCode)) <$> QRB.findByQuoteId searchTry.estimateId
+        pure [Id driverId | (driverId, routeCode) <- pins, Just (T.toUpper routeCode) /= (T.toUpper <$> mbRouteCode)]

@@ -44,6 +44,9 @@ module SharedLogic.SharedRun.Materialise
     PlannedRunsReq (..),
     PlannedRunsRes (..),
     materialisePlannedRuns,
+    DropRunsReq (..),
+    DropRunsRes (..),
+    dropPlannedRuns,
     recordMaterialiseRun,
     readMaterialiseRunLog,
     runTransactionId,
@@ -52,7 +55,7 @@ module SharedLogic.SharedRun.Materialise
 where
 
 import qualified Data.ByteString as BS
-import Data.List (sortOn)
+import Data.List (nub, sortOn)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -280,6 +283,46 @@ materialisePlannedRuns merchant moc req = do
         guard (hours >= 0 && minutes >= 0 && minutes < 60)
         pure (hours * 3600 + minutes * 60)
       _ -> Nothing
+
+data DropRunsReq = DropRunsReq
+  { serviceDate :: Day,
+    tripIds :: [Text]
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+data DropRunsRes = DropRunsRes
+  { dropped :: Int,
+    failures :: [Text]
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | A session reset (control centre, test mode): the day's runs of these trips go. Each is cancelled first (its
+-- search stops, a driver on it is freed), then its booking and search request are removed, so the plan sent next for
+-- the day makes its runs afresh (a run is keyed by trip and day, so a kept one would read as already there).
+dropPlannedRuns :: MaterialiseFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DropRunsReq -> m DropRunsRes
+dropPlannedRuns merchant moc req = do
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = moc.id.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound moc.id.getId)
+  knobs <- Knobs.requireSupplyKnobs transporterConfig
+  feedKey <- listToMaybe knobs.feeds & fromMaybeM (InvalidRequest $ "sharedRunConfig.feeds is empty in city " <> moc.id.getId)
+  integratedBppConfig <- QIBC.findAllByFeedKeyAndCity feedKey moc.id >>= fromMaybeM (InvalidRequest $ "feed " <> feedKey <> " has no integrated bpp config in city " <> moc.id.getId) . listToMaybe
+  outcomes <- forM (nub req.tripIds) $ \tripId -> do
+    res <-
+      withTryCatch "sharedRun:dropTrip" $
+        QRB.findByTransactionId (runTransactionId integratedBppConfig.id tripId req.serviceDate) >>= \case
+          Nothing -> pure False
+          Just booking -> do
+            mbQuote <- QQuote.findById (Id booking.quoteId)
+            whenJust mbQuote $ \quote -> do
+              mbLastTry <- QST.findLastByRequestId quote.searchRequestId
+              whenJust (mfilter ((== DST.ACTIVE) . (.status)) mbLastTry) $ \lastTry -> QST.updateStatus DST.CANCELLED lastTry.id
+            when (booking.status `notElem` [DRB.CANCELLED, DRB.COMPLETED]) $ SBooking.cancelBooking booking Nothing merchant
+            whenJust mbQuote $ \quote -> QSR.deleteSharedRunSearchRequest quote.searchRequestId
+            QRB.deleteSharedRunBooking booking.id
+            pure True
+    pure $ either (\err -> Left ("trip " <> tripId <> ": " <> show err)) Right res
+  let result = DropRunsRes {dropped = length [() | Right True <- outcomes], failures = [msg | Left msg <- outcomes]}
+  logInfo $ "corporate runs dropped for " <> show req.serviceDate <> " in city " <> moc.id.getId <> ": " <> show (length req.tripIds) <> " trips asked, " <> show result
+  pure result
 
 -- | A run of the day: already there (and whether its search was queued again), or created (and whether its search
 -- was queued, or why not).

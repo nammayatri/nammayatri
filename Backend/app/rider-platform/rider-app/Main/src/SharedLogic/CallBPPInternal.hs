@@ -2066,3 +2066,45 @@ corporatePlannedRuns ::
 corporatePlannedRuns apiKey internalUrl driverMerchantId driverCityId req = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (corporatePlannedRunsClient driverMerchantId driverCityId (Just apiKey) req) "CorporatePlannedRuns" (Proxy @CorporatePlannedRunsAPI)
+
+data CorporateDropRunsReq = CorporateDropRunsReq
+  { serviceDate :: Day,
+    tripIds :: [Text]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+data CorporateDropRunsRes = CorporateDropRunsRes
+  { dropped :: Int,
+    failures :: [Text]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+type CorporateDropRunsAPI =
+  "internal"
+    :> "corporateShuttle"
+    :> Capture "merchantId" Text
+    :> Capture "merchantOperatingCityId" Text
+    :> "dropRuns"
+    :> Header "token" Text
+    :> ReqBody '[JSON] CorporateDropRunsReq
+    :> Post '[JSON] CorporateDropRunsRes
+
+corporateDropRunsClient :: Text -> Text -> Maybe Text -> CorporateDropRunsReq -> EulerClient CorporateDropRunsRes
+corporateDropRunsClient = client (Proxy @CorporateDropRunsAPI)
+
+-- | A reset session's runs go on the driver platform (test mode).
+corporateDropRuns ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Text ->
+  CorporateDropRunsReq ->
+  m CorporateDropRunsRes
+corporateDropRuns apiKey internalUrl driverMerchantId driverCityId req = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (corporateDropRunsClient driverMerchantId driverCityId (Just apiKey) req) "CorporateDropRuns" (Proxy @CorporateDropRunsAPI)

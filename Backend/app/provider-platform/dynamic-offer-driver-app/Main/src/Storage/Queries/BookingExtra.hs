@@ -369,6 +369,10 @@ findBookingBySpecialZoneOTP merchantId otpCode now specialZoneBookingOtpExpiry =
   let otpExpiryCondition = addUTCTime (- (fromIntegral specialZoneBookingOtpExpiry * 60) :: NominalDiffTime) now
   findOneWithKVRedis [Se.And [Se.Is BeamB.specialZoneOtpCode $ Se.Eq (Just otpCode), Se.Is BeamB.providerId $ Se.Eq merchantId, Se.Is BeamB.createdAt $ Se.GreaterThanOrEq otpExpiryCondition, Se.Is BeamB.status $ Se.Eq NEW]]
 
+-- | A corporate shuttle run dropped by a session reset (SharedLogic.SharedRun.Materialise.dropPlannedRuns).
+deleteSharedRunBooking :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> m ()
+deleteSharedRunBooking bookingId = deleteWithKV [Se.Is BeamB.id $ Se.Eq bookingId.getId]
+
 cancelBookings :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Booking] -> UTCTime -> m ()
 cancelBookings bookingIds now =
   updateWithKV
