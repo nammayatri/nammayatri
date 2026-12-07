@@ -250,6 +250,7 @@ data TransporterConfigT f = TransporterConfigT
     isPlanMandatory :: B.C f Kernel.Prelude.Bool,
     isStrongNameCheckRequired :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     issueBreachConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    kaptureCallbackConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     kaptureDisposition :: B.C f Kernel.Prelude.Text,
     kaptureQueue :: B.C f Kernel.Prelude.Text,
     knowledgeCenterSopTypes :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),

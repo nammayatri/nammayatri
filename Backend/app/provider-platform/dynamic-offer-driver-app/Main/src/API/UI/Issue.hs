@@ -10,6 +10,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DR
+import Domain.Types.TransporterConfig (KaptureCallbackConfig (..))
 import Environment
 import EulerHS.Prelude hiding (elem, id)
 import qualified IssueManagement.API.UI.Issue as IA
@@ -146,13 +147,24 @@ driverIssueHandle =
       mbUpdateTicketStatus = Just castUpdateTicketStatus,
       mbUpdateTicketCsat = Just castUpdateTicketCsat,
       mbKapturePullTicket = Just (\mId moCityId req -> TT.kapturePullTicket (cast mId) (cast moCityId) req),
-      mbUseKaptureAsSourceForOngoingIssues = Just getUseKaptureFlag
+      mbUseKaptureAsSourceForOngoingIssues = Just getUseKaptureFlag,
+      mbSyncChatOnResolved = Just (getKaptureCallbackFlag (.syncChatOnResolved) True),
+      mbDriverPendingAsInProgress = Just (getKaptureCallbackFlag (.driverPendingAsInProgress) False)
     }
 
 getUseKaptureFlag :: Id Common.MerchantOperatingCity -> Flow Bool
 getUseKaptureFlag mocId = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
   pure $ fromMaybe False transporterConfig.useKaptureAsSourceForOngoingIssues
+
+getKaptureCallbackFlag ::
+  (KaptureCallbackConfig -> Maybe Bool) ->
+  Bool ->
+  Id Common.MerchantOperatingCity ->
+  Flow Bool
+getKaptureCallbackFlag field def mocId = do
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
+  pure $ fromMaybe def (transporterConfig.kaptureCallbackConfig >>= field)
 
 isXyneTicketService :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> Flow Bool
 isXyneTicketService _merchantId mocId = do

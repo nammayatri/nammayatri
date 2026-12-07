@@ -258,6 +258,7 @@ data TransporterConfig = TransporterConfig
     isPlanMandatory :: Kernel.Prelude.Bool,
     isStrongNameCheckRequired :: Kernel.Prelude.Bool,
     issueBreachConfig :: Kernel.Prelude.Maybe [SharedLogic.BehaviourManagement.IssueBreach.IssueBreachConfig],
+    kaptureCallbackConfig :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.KaptureCallbackConfig,
     kaptureDisposition :: Kernel.Prelude.Text,
     kaptureQueue :: Kernel.Prelude.Text,
     knowledgeCenterSopTypes :: Domain.Types.Extra.TransporterConfig.KnowledgeCenterSopTypesConfig,
@@ -596,6 +597,9 @@ data InvoiceConfig = InvoiceConfig
     walletInvoiceSupplierName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, Eq)
+
+data KaptureCallbackConfig = KaptureCallbackConfig {driverPendingAsInProgress :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, syncChatOnResolved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool}
+  deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 
 data LimitsConfig = LimitsConfig
   { cashRideSyncBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
