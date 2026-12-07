@@ -325,19 +325,23 @@ dropPlannedRuns merchant moc req = do
       withTryCatch "sharedRun:dropTrip" $
         QRB.findByTransactionId (runTransactionId integratedBppConfig.id tripId req.serviceDate) >>= \case
           Nothing -> pure False
-          Just booking -> do
-            mbQuote <- QQuote.findById (Id booking.quoteId)
-            whenJust mbQuote $ \quote -> do
-              mbLastTry <- QST.findLastByRequestId quote.searchRequestId
-              whenJust (mfilter ((== DST.ACTIVE) . (.status)) mbLastTry) $ \lastTry -> QST.updateStatus DST.CANCELLED lastTry.id
-            when (booking.status `notElem` [DRB.CANCELLED, DRB.COMPLETED]) $ SBooking.cancelBooking booking Nothing merchant
-            whenJust mbQuote $ \quote -> QSR.deleteSharedRunSearchRequest quote.searchRequestId
-            QRB.deleteSharedRunBooking booking.id
-            pure True
+          Just booking -> True <$ removeRun merchant booking
     pure $ either (\err -> Left ("trip " <> tripId <> ": " <> show err)) Right res
   let result = DropRunsRes {dropped = length [() | Right True <- outcomes], failures = [msg | Left msg <- outcomes]}
   logInfo $ "corporate runs dropped for " <> show req.serviceDate <> " in city " <> moc.id.getId <> ": " <> show (length req.tripIds) <> " trips asked, " <> show result
   pure result
+
+-- | A run gone from the driver platform: its search stopped, the booking cancelled (its driver released) and deleted with
+-- its search request, so its trip can be made a run again.
+removeRun :: MaterialiseFlow m r c => DM.Merchant -> DRB.Booking -> m ()
+removeRun merchant booking = do
+  mbQuote <- QQuote.findById (Id booking.quoteId)
+  whenJust mbQuote $ \quote -> do
+    mbLastTry <- QST.findLastByRequestId quote.searchRequestId
+    whenJust (mfilter ((== DST.ACTIVE) . (.status)) mbLastTry) $ \lastTry -> QST.updateStatus DST.CANCELLED lastTry.id
+  when (booking.status `notElem` [DRB.CANCELLED, DRB.COMPLETED]) $ SBooking.cancelBooking booking Nothing merchant
+  whenJust mbQuote $ \quote -> QSR.deleteSharedRunSearchRequest quote.searchRequestId
+  QRB.deleteSharedRunBooking booking.id
 
 -- | A run of the day: already there (and whether its search was queued again), or created (and whether its search
 -- was queued, or why not).
@@ -372,14 +376,17 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
       routeCode = gtfsLocalId route.gtfsId
       transactionId = runTransactionId integratedBppConfig.id tripId day
   stopTimes <- NE.nonEmpty (sortOn (.stopPosition) trip.stoptimes) & fromMaybeM (InternalError $ "trip " <> tripId <> " has no stop times")
+  now <- getCurrentTime
   QRB.findByTransactionId transactionId >>= \case
-    Just booking -> do
+    Just booking | booking.status /= DRB.CANCELLED || booking.startTime <= now -> do
       updateSeats booking
       case mbDriver of
         Nothing -> Existing <$> redispatchIfSearchLost merchant booking
         Just driver -> Existing False <$ assignManualDriver merchant transporterConfig booking driver
-    Nothing -> do
-      now <- getCurrentTime
+    mbCancelled -> do
+      -- a run cancelled before its start (unassigned in Driver Assignment, or its search ran out) is made again when
+      -- its trip is sent again (manual send, or the session's runs sent again)
+      whenJust mbCancelled (removeRun merchant)
       -- GTFS times count from the service day's local midnight
       let dayStart = addUTCTime (negate (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc)) (UTCTime day 0)
           firstStop = NE.head stopTimes
