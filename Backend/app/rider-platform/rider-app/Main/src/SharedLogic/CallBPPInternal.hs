@@ -2061,7 +2061,10 @@ data CorporatePlannedTrip = CorporatePlannedTrip
     timeSlot :: Maybe Text,
     stops :: [CorporatePlannedStop],
     -- the seats the run needs: its confirmed riders (the driver platform gives it only to a vehicle with as many seats)
-    seats :: Maybe Int
+    seats :: Maybe Int,
+    -- manual mode: the driver ops chose, by mobile number; the run is handed to them and never searched for
+    driverMobileNumber :: Maybe Text,
+    driverMobileCountryCode :: Maybe Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

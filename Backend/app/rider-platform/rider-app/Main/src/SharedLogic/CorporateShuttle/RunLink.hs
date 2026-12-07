@@ -29,6 +29,7 @@ module SharedLogic.CorporateShuttle.RunLink
     applyRunEvent,
     sendConfirmedTrips,
     dropSessionRuns,
+    sendManualTrips,
     requireRunAnchor,
   )
 where
@@ -367,7 +368,7 @@ sendConfirmedTrips moc date session = do
       trips = mapMaybe plannedTrip byTrip
       -- not sent, and not counted as failures: logged so a trip or stop missing from the runs can be traced
       droppedTrips = [tid | (tid, rs) <- byTrip, isNothing (plannedTrip (tid, rs))]
-      droppedStops = [(tid, r.personId.getId) | (tid, r) <- confirmed, isNothing (riderStop r)]
+      droppedStops = [(tid, r.personId.getId) | (tid, r) <- confirmed, isNothing (plannedRiderStop r)]
   unless (null droppedTrips) $
     logError $ "corporate shuttle " <> show date <> " " <> show session <> ": trips not sent (no route, office or stop with lat, lon and time): " <> show droppedTrips
   unless (null droppedStops) $
@@ -378,37 +379,65 @@ sendConfirmedTrips moc date session = do
       pure True
     else do
       -- a run nobody can be linked to is not sent: the session is sent again (FinaliseShuttleSessions) once it is set
-      void $ requireRunAnchor moc.id
-      merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
-      driverCityId <- moc.driverOfferMerchantOperatingCityId & fromMaybeM (InvalidRequest $ "city " <> moc.id.getId <> " has no driverOfferMerchantOperatingCityId")
-      res <- CallBPPInternal.corporatePlannedRuns merchant.driverOfferApiKey merchant.driverOfferBaseUrl merchant.driverOfferMerchantId driverCityId CallBPPInternal.CorporatePlannedRunsReq {serviceDate = date, trips}
+      res <- sendPlannedTrips moc date trips
       logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": " <> show (length trips) <> " trips sent, " <> show res.created <> " runs created, " <> show res.existing <> " already there"
       unless (null res.failures) $ logError $ "corporate shuttle " <> show date <> " " <> show session <> ": runs not made: " <> show res.failures
       pure (null res.failures)
   where
-    plannedTrip (tid, rs) = do
-      row <- listToMaybe rs
-      routeCode <- row.routeId
-      office <- officeStop row
-      -- in the order the shuttle reaches them, read from the trip's start (a trip past midnight wraps on the clock)
-      let start = tripStartMinutes rs
-          reached st = onTripDay start <$> clockMinutes st.time
-          stops = nubBy ((==) `on` (.code)) . sortOn reached $ mapMaybe riderStop rs
-          ordered = case session of
-            DShuttleTrip.MORNING -> stops <> [office]
-            DShuttleTrip.EVENING -> office : stops
-      guard (not (null stops))
-      pure CallBPPInternal.CorporatePlannedTrip {tripId = tid, routeCode, session = show session, timeSlot = row.timeSlot, stops = ordered, seats = Just (length rs)}
-    riderStop r = do
-      lat <- r.stopLat
-      lon <- r.stopLon
-      time <- r.stopTime
-      pure CallBPPInternal.CorporatePlannedStop {code = fromMaybe (show lat <> "," <> show lon) r.stopCode, name = r.stopName, lat, lon, time}
+    plannedTrip = plannedTripOf session Nothing
+
+-- | Manual mode (control centre): the session's manual trips sent as runs, each handed to the driver ops named (by mobile
+-- number) instead of being searched for. Gives the driver platform's answer: what was made and what failed.
+sendManualTrips :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [(Text, Text)] -> Flow CallBPPInternal.CorporatePlannedRunsRes
+sendManualTrips moc date session drivers = do
+  trips <- forM drivers $ \(tid, mobileNumber) -> do
+    -- by trip id: the rows were just written and may be in KV only, which the city/date/session query does not see
+    rows <- QShuttleTrip.findAllByTripIdAndServiceDate (Just tid) date
+    let riders = [r | r <- rows, r.session == session, r.merchantOperatingCityId == moc.id, r.status == DShuttleTrip.CONFIRMED]
+    plannedTripOf session (Just mobileNumber) (tid, riders)
+      & fromMaybeM (InvalidRequest $ "trip " <> tid <> " has no rider with a stop, or no office")
+  res <- sendPlannedTrips moc date trips
+  logInfo $ "corporate shuttle " <> show date <> " " <> show session <> " (manual): " <> show (length trips) <> " trips sent, " <> show res.created <> " runs created, " <> show res.existing <> " already there, failures " <> show res.failures
+  pure res
+
+-- | Trips to the driver platform, to become runs (idempotent there). Not sent when no account can hold their anchors.
+sendPlannedTrips :: DMOC.MerchantOperatingCity -> Day -> [CallBPPInternal.CorporatePlannedTrip] -> Flow CallBPPInternal.CorporatePlannedRunsRes
+sendPlannedTrips moc date trips = do
+  void $ requireRunAnchor moc.id
+  merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
+  driverCityId <- moc.driverOfferMerchantOperatingCityId & fromMaybeM (InvalidRequest $ "city " <> moc.id.getId <> " has no driverOfferMerchantOperatingCityId")
+  CallBPPInternal.corporatePlannedRuns merchant.driverOfferApiKey merchant.driverOfferBaseUrl merchant.driverOfferMerchantId driverCityId CallBPPInternal.CorporatePlannedRunsReq {serviceDate = date, trips}
+
+-- | A trip of the session as a run: its riders' stops in the order the shuttle reaches them and the office (last in the
+-- morning, first in the evening). Nothing without a route, an office or a stop. A driver mobile number hands it to
+-- that driver (manual mode).
+plannedTripOf :: DShuttleTrip.ShuttleSession -> Maybe Text -> (Text, [DShuttleTrip.ShuttleTrip]) -> Maybe CallBPPInternal.CorporatePlannedTrip
+plannedTripOf session driverMobileNumber (tid, rs) = do
+  row <- listToMaybe rs
+  routeCode <- row.routeId
+  office <- officeStop row
+  -- in the order the shuttle reaches them, read from the trip's start (a trip past midnight wraps on the clock)
+  let start = tripStartMinutes rs
+      reached st = onTripDay start <$> clockMinutes st.time
+      stops = nubBy ((==) `on` (.code)) . sortOn reached $ mapMaybe plannedRiderStop rs
+      ordered = case session of
+        DShuttleTrip.MORNING -> stops <> [office]
+        DShuttleTrip.EVENING -> office : stops
+  guard (not (null stops))
+  pure CallBPPInternal.CorporatePlannedTrip {tripId = tid, routeCode, session = show session, timeSlot = row.timeSlot, stops = ordered, seats = Just (length rs), driverMobileNumber, driverMobileCountryCode = Nothing}
+  where
     officeStop r = do
       lat <- r.officeLat
       lon <- r.officeLon
       time <- r.officeTime
       pure CallBPPInternal.CorporatePlannedStop {code = fromMaybe "OFFICE" r.officeStopCode, name = r.officeName, lat, lon, time}
+
+plannedRiderStop :: DShuttleTrip.ShuttleTrip -> Maybe CallBPPInternal.CorporatePlannedStop
+plannedRiderStop r = do
+  lat <- r.stopLat
+  lon <- r.stopLon
+  time <- r.stopTime
+  pure CallBPPInternal.CorporatePlannedStop {code = fromMaybe (show lat <> "," <> show lon) r.stopCode, name = r.stopName, lat, lon, time}
 
 -- | The run's anchor booking with a live ride on the request's BPP ride: made the first time, given a new ride when
 -- the driver changed (the old ride's employees and anchor ride are closed first).

@@ -67,8 +67,9 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
   scheduleNext jobData
   pure Complete
   where
+    -- a manual session (its routes typed in by ops) is left alone: its trips are sent when ops send them
     step name date session action =
-      withTryCatch "FinaliseShuttleSessions:step" action >>= \case
+      withTryCatch "FinaliseShuttleSessions:step" (unlessM (DShuttleSession.isManualSession jobInfo.jobData.merchantOperatingCityId date session) action) >>= \case
         Right () -> pure ()
         Left err -> logError $ "FinaliseShuttleSessions: " <> name <> " " <> show date <> " " <> show session <> " failed: " <> show err
 

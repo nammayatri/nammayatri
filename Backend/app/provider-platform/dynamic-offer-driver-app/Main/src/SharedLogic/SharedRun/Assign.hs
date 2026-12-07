@@ -29,7 +29,6 @@ module SharedLogic.SharedRun.Assign
     vehicleSeats,
     ensureSeatsFit,
     assignRun,
-    pinnedRouteAllows,
   )
 where
 
@@ -39,7 +38,6 @@ import qualified Data.Aeson.KeyMap as AKM
 import Data.List (partition, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
-import qualified Data.Text as T
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.DriverStopPickupCount as Fields
@@ -86,15 +84,6 @@ isNyOwnedTagged = \case
     Just (A.String v) -> v /= "false"
     Just _ -> True
   _ -> False
-
--- | A driver tagged ShuttleRoute#<route code> (kept to one route, e.g. for a demo) is offered only that route's runs;
--- a driver without the tag is offered any run.
-pinnedRouteAllows :: Maybe Text -> A.Value -> Bool
-pinnedRouteAllows mbRouteCode = \case
-  A.Object keymap -> case AKM.lookup (AK.fromText "ShuttleRoute") keymap of
-    Just (A.String pinned) -> Just (T.toUpper pinned) == (T.toUpper <$> mbRouteCode)
-    _ -> True
-  _ -> True
 
 -- | The stop codes of a run, first stop to last; the materialiser keeps each stop's code in its Location's address extras.
 runStopCodes :: DRB.Booking -> [Text]

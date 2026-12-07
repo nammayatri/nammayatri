@@ -68,17 +68,21 @@ import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Exophone as DExophone
 import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.FareProduct as DFareProduct
+import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as DQuote
+import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchTry as DST
 import Domain.Types.SharedRoute (ScheduleMode (..), SharedSupplyKnobs (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.VehicleServiceTier as Fields
+import Kernel.External.Encryption (getDbHash)
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -94,6 +98,8 @@ import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (SendSearchRequestJ
 import qualified SharedLogic.Booking as SBooking
 import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.FarePolicy as SFP
+import qualified SharedLogic.Ride as SRide
+import qualified SharedLogic.SharedRun.Assign as SharedRunAssign
 import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import qualified SharedLogic.SharedRun.Knobs as Knobs
 import qualified SharedLogic.SharedRun.Search as Search
@@ -103,10 +109,14 @@ import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.FareProduct as QFareProduct
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.IntegratedBPPConfig as QIBC
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Quote as QQuote
+import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSR
 import qualified Storage.Queries.SearchTry as QST
+import Tools.Error (DriverError (DriverNotFound))
 
 -- | What the materialiser asks of its environment: what queueing a driver search asks. The allocator has it.
 type MaterialiseFlow m r c = SendSearchRequestJobFlow m r c
@@ -222,7 +232,11 @@ data PlannedTrip = PlannedTrip
     stops :: [PlannedStop],
     -- | the seats the run needs (its confirmed riders): only a vehicle with as many seats gets it. Kept on the run's
     -- search request and booking as numberOfPassengers, which the driver pool's seat check reads
-    seats :: Maybe Int
+    seats :: Maybe Int,
+    -- | manual mode (control centre): the driver ops chose for the run, by mobile number. The run is handed to them
+    -- (as an NYOwned run is) and never searched for
+    driverMobileNumber :: Maybe Text,
+    driverMobileCountryCode :: Maybe Text
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -241,7 +255,7 @@ data PlannedRunsRes = PlannedRunsRes
 
 -- | A confirmed session's trips become runs. Idempotent (a run is keyed by its trip and day): sending a session again
 -- creates only what is missing and looks after the rest as the daily pass does.
-materialisePlannedRuns :: MaterialiseFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> PlannedRunsReq -> m PlannedRunsRes
+materialisePlannedRuns :: (MaterialiseFlow m r c, SRide.InitializeRideFlow m r c) => DM.Merchant -> DMOC.MerchantOperatingCity -> PlannedRunsReq -> m PlannedRunsRes
 materialisePlannedRuns merchant moc req = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = moc.id.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound moc.id.getId)
   knobs <- Knobs.requireSupplyKnobs transporterConfig
@@ -265,13 +279,14 @@ materialisePlannedRuns merchant moc req = do
             }
       let route = GtfsTimetableRoute {gtfsId = planned.routeCode, shortName = Just planned.routeCode, longName = Nothing, patterns = []}
           trip = GtfsTimetableTrip {gtfsId = planned.tripId, tripHeadsign = planned.timeSlot, stoptimes}
-      materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig req.serviceDate route trip planned.seats
+      mbDriver <- forM planned.driverMobileNumber $ manualDriver merchant (fromMaybe "+91" planned.driverMobileCountryCode)
+      materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig req.serviceDate route trip planned.seats mbDriver
     pure $ either (\err -> Left ("trip " <> planned.tripId <> ": " <> show err)) Right res
   let result =
         PlannedRunsRes
           { created = length [() | Right (Created _) <- outcomes],
             existing = length [() | Right (Existing _) <- outcomes],
-            failures = [msg | Left msg <- outcomes] <> ["search not queued: " <> why | Right (Created (Just why)) <- outcomes]
+            failures = [msg | Left msg <- outcomes] <> [why | Right (Created (Just why)) <- outcomes]
           }
   logInfo $ "corporate runs for " <> show req.serviceDate <> " in city " <> moc.id.getId <> ": " <> show (length req.trips) <> " confirmed trips, " <> show result
   pure result
@@ -351,8 +366,8 @@ materialiseDay merchant moc transporterConfig knobs day = do
   logInfo $ "shared runs for " <> show day <> " in city " <> moc.id.getId <> ": " <> show result
   pure result
 
-materialiseTrip :: MaterialiseFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DTC.TransporterConfig -> DFareProduct.FareProduct -> DIBC.IntegratedBPPConfig -> Day -> GtfsTimetableRoute -> GtfsTimetableTrip -> Maybe Int -> m Outcome
-materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig day route trip seats = do
+materialiseTrip :: (MaterialiseFlow m r c, SRide.InitializeRideFlow m r c) => DM.Merchant -> DMOC.MerchantOperatingCity -> DTC.TransporterConfig -> DFareProduct.FareProduct -> DIBC.IntegratedBPPConfig -> Day -> GtfsTimetableRoute -> GtfsTimetableTrip -> Maybe Int -> Maybe DP.Person -> m Outcome
+materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig day route trip seats mbDriver = do
   let tripId = gtfsLocalId trip.gtfsId
       routeCode = gtfsLocalId route.gtfsId
       transactionId = runTransactionId integratedBppConfig.id tripId day
@@ -360,7 +375,9 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
   QRB.findByTransactionId transactionId >>= \case
     Just booking -> do
       updateSeats booking
-      Existing <$> redispatchIfSearchLost merchant booking
+      case mbDriver of
+        Nothing -> Existing <$> redispatchIfSearchLost merchant booking
+        Just driver -> Existing False <$ assignManualDriver merchant transporterConfig booking driver
     Nothing -> do
       now <- getCurrentTime
       -- GTFS times count from the service day's local midnight
@@ -620,8 +637,13 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
       QRB.createBooking booking
       SBooking.addScheduledBookingInRedis booking
       logInfo $ "shared run created: booking " <> bookingId.getId <> " for trip " <> tripId <> " of " <> routeCode <> " at " <> show startTime
-      searchRes <- withTryCatch "sharedRun:startRunSearch" $ Search.startRunSearch merchant searchRequest quote booking False
-      pure . Created $ either (\err -> Just ("run " <> bookingId.getId <> ": " <> show err)) (const Nothing) searchRes
+      case mbDriver of
+        Nothing -> do
+          searchRes <- withTryCatch "sharedRun:startRunSearch" $ Search.startRunSearch merchant searchRequest quote booking False
+          pure . Created $ either (\err -> Just ("search not queued: run " <> bookingId.getId <> ": " <> show err)) (const Nothing) searchRes
+        Just driver -> do
+          assignRes <- withTryCatch "sharedRun:manualAssign" $ assignManualDriver merchant transporterConfig booking driver
+          pure . Created $ either (\err -> Just ("driver not assigned: run " <> bookingId.getId <> ": " <> show err)) (const Nothing) assignRes
   where
     -- the rider app sent the trip again with a different rider count: the run's search request and booking get it
     updateSeats booking = whenJust seats $ \n -> when (booking.numberOfPassengers /= Just n) $ do
@@ -629,6 +651,28 @@ materialiseTrip merchant moc transporterConfig fareProduct integratedBppConfig d
       QSR.updatePassengerLuggage quote.searchRequestId True (Just n) Nothing Nothing
       QRB.updateNumberOfPassengers booking.id (Just n)
       logInfo $ "shared run " <> booking.id.getId <> ": seats " <> show booking.numberOfPassengers <> " -> " <> show n
+
+-- | Manual mode: the driver ops typed in, by mobile number.
+manualDriver :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => DM.Merchant -> Text -> Text -> m DP.Person
+manualDriver merchant countryCode mobileNumber = do
+  numberHash <- getDbHash mobileNumber
+  QPerson.findByMobileNumberAndMerchantAndRole countryCode numberHash merchant.id DP.DRIVER >>= fromMaybeM (DriverNotFound mobileNumber)
+
+-- | Manual mode: the run is handed to ops' driver, as an NYOwned run is (SharedRun.Assign.assignRun); a live search of
+-- it is closed by the hand-over. A run already with that driver is left as it is; one with another driver is not
+-- taken from them (ops unassign it in Driver Assignment first).
+assignManualDriver :: (MaterialiseFlow m r c, SRide.InitializeRideFlow m r c) => DM.Merchant -> DTC.TransporterConfig -> DRB.Booking -> DP.Person -> m ()
+assignManualDriver merchant transporterConfig booking driver
+  | booking.status == DRB.NEW = do
+    quote <- QQuote.findById (Id booking.quoteId) >>= fromMaybeM (QuoteNotFound booking.quoteId)
+    mbLiveTry <- mfilter ((== DST.ACTIVE) . (.status)) <$> QST.findLastByRequestId quote.searchRequestId
+    mbFleetOwnerId <- fmap (Id . (.fleetOwnerId)) <$> QFDA.findByDriverId driver.id True
+    void $ SharedRunAssign.assignRun merchant transporterConfig booking driver mbFleetOwnerId mbLiveTry DRide.AssignedByOps
+    logInfo $ "shared run " <> booking.id.getId <> " handed to ops' driver " <> driver.id.getId
+  | otherwise = do
+    mbRide <- QRide.findActiveByRBId booking.id
+    unless (((.driverId) <$> mbRide) == Just driver.id) $
+      throwError (InvalidRequest $ "run " <> booking.id.getId <> " is " <> show booking.status <> maybe "" (\r -> " with driver " <> r.driverId.getId) mbRide <> "; unassign it in Driver Assignment first")
 
 -- | The safety net: a future run still NEW whose last search try is not ACTIVE (or that has none) has no search
 -- that could assign it, so its search is queued again. A run whose search ran out of try times is CANCELLED, not NEW.
@@ -647,8 +691,9 @@ redispatchIfSearchLost merchant booking = do
           whenJust (mfilter ((== DST.ACTIVE) . (.status)) mbLastTry) $ \lastTry -> QST.updateStatus DST.CANCELLED lastTry.id
           SBooking.cancelBooking booking Nothing merchant
           pure False
-        else
-          if maybe False ((== DST.ACTIVE) . (.status)) mbLastTry
+        else -- a manual run (control centre: trip MANUAL-...) waits for the driver ops name, it is never searched for
+
+          if maybe False ((== DST.ACTIVE) . (.status)) mbLastTry || maybe False ("MANUAL-" `T.isPrefixOf`) booking.tripId
             then pure False
             else do
               searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
