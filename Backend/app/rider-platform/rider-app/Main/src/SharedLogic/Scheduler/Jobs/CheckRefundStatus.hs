@@ -141,7 +141,8 @@ processRefundStatus refundEntry person paymentOrder = do
       unknownDepositOutcome = paymentServiceType == Payment.BookingDeposit && BookingDepositLedger.unknownRefundOutcome refundEntry
   if refundEntry.status `elem` nonTerminalStatuses || unknownDepositOutcome
     then do
-      let orderStatusCall = Payment.orderStatus person.merchantId person.merchantOperatingCityId Nothing paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
+      towingPlaceId <- SPayment.towingPlaceOfOrder paymentOrder
+      let orderStatusCall = Payment.orderStatus person.merchantId person.merchantOperatingCityId towingPlaceId paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
           commonMerchantOperatingCityId = Kernel.Types.Id.cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity person.merchantOperatingCityId
       paymentStatusResponse <- DPayment.orderStatusService commonMerchantOperatingCityId paymentOrder.personId paymentOrder.id orderStatusCall
       let matchingRefund = find (\refund -> refund.requestId == refundEntry.id.getId) paymentStatusResponse.refunds

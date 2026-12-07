@@ -309,6 +309,8 @@ data ParkingConfig = ParkingConfig
   { advanceBookingMaxDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     citizenReportLimits :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.CitizenReportLimits,
     holdSeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    storageFeePerDay :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    towingFee :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     violationFines :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ParkingViolationFines
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
