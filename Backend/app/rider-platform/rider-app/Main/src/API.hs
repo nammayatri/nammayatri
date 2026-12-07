@@ -32,6 +32,7 @@ import qualified API.IGM as IGM
 import qualified API.Internal as Internal
 import qualified API.MetaWhatsappWebhook as MetaWhatsappWebhook
 import qualified API.OnixBapWebhook as OnixBapWebhook
+import qualified API.ParkingVendorWebhook as ParkingVendorWebhook
 import qualified API.UI as UI
 import qualified API.UnifiedDashboard as UnifiedDashboard
 import qualified Data.ByteString as BS
@@ -105,6 +106,8 @@ type MainAPI =
          )
     :<|> FRFSMetrics.API
     :<|> MetaWhatsappWebhook.API
+    :<|> ParkingVendorWebhook.API
+    :<|> ParkingVendorWebhook.RiderAPI
 
 riderAPI :: Proxy API
 riderAPI = Proxy
@@ -140,6 +143,8 @@ mainServer =
     :<|> juspayPayoutWebhookHandlerV2
     :<|> FRFSMetrics.handler
     :<|> MetaWhatsappWebhook.handler
+    :<|> ParkingVendorWebhook.handler
+    :<|> ParkingVendorWebhook.riderHandler
 
 type SwaggerAPI = "swagger" :> Get '[HTML] BS.ByteString
 

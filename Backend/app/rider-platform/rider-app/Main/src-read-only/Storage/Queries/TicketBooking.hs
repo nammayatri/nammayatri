@@ -35,6 +35,12 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 findByShortId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> m (Maybe Domain.Types.TicketBooking.TicketBooking)
 findByShortId shortId = do findOneWithKV [Se.Is Beam.shortId $ Se.Eq (Kernel.Types.Id.getShortId shortId)]
 
+findByVendorBooking ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Domain.Types.TicketBooking.TicketBooking])
+findByVendorBooking vendorId vendorBookingId = do findAllWithKV [Se.And [Se.Is Beam.vendorId $ Se.Eq vendorId, Se.Is Beam.vendorBookingId $ Se.Eq vendorBookingId]]
+
 getAllBookingsByPersonId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
@@ -122,7 +128,11 @@ updateByPrimaryKey (Domain.Types.TicketBooking.TicketBooking {..}) = do
       Se.Set Beam.ticketPlaceId (Kernel.Types.Id.getId ticketPlaceId),
       Se.Set Beam.ticketSubPlaceId (Kernel.Types.Id.getId <$> ticketSubPlaceId),
       Se.Set Beam.updatedAt _now,
+      Se.Set Beam.vendorBookingId vendorBookingId,
+      Se.Set Beam.vendorId vendorId,
+      Se.Set Beam.vendorPaymentMethod vendorPaymentMethod,
       Se.Set Beam.vendorSplitDetails (Data.Aeson.toJSON <$> vendorSplitDetails),
+      Se.Set Beam.vendorTransactionId vendorTransactionId,
       Se.Set Beam.visitDate visitDate,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId)
     ]

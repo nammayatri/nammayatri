@@ -783,7 +783,11 @@ createTicketBooking personId merchantOperatingCityId ticketBookingId placeId sub
         blockExpirationTime = mbBlockExpiryTime,
         peopleTicketQuantity = peopleTicketQuantity,
         paymentMethod = paymentMethod,
-        ticketBookedBy = mbTicketBookedBy
+        ticketBookedBy = mbTicketBookedBy,
+        vendorId = Nothing,
+        vendorBookingId = Nothing,
+        vendorTransactionId = Nothing,
+        vendorPaymentMethod = Nothing
       }
 
 -- Create a ticket booking service with categories

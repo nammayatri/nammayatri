@@ -36,7 +36,11 @@ data TicketBooking = TicketBooking
     ticketPlaceId :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace,
     ticketSubPlaceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketSubPlace.TicketSubPlace),
     updatedAt :: Kernel.Prelude.UTCTime,
+    vendorBookingId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vendorId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    vendorPaymentMethod :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     vendorSplitDetails :: Kernel.Prelude.Maybe [Tools.Payment.VendorSplitDetails],
+    vendorTransactionId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     visitDate :: Data.Time.Day,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant)
   }

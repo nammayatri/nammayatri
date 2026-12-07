@@ -636,6 +636,11 @@ TicketBooking:
     peopleTicketQuantity: "Maybe [PeopleTicketQuantity]"
     paymentMethod: Maybe PaymentMethod
     ticketBookedBy: Maybe Text
+    # A parking booking made and paid on an external vendor's site, reported by its webhook (null for NY's own bookings)
+    vendorId: Maybe Text
+    vendorBookingId: Maybe Text
+    vendorTransactionId: Maybe Text
+    vendorPaymentMethod: Maybe Text
 
   types:
     PeopleTicketQuantity:
@@ -671,6 +676,7 @@ TicketBooking:
     id: PrimaryKey
     shortId: SecondaryKey
     personId: SecondaryKey
+    vendorBookingId: SecondaryKey
 
   default:
     bookedSeats: "0"
@@ -709,6 +715,10 @@ TicketBooking:
       orderBy:
         field: createdAt
         order: desc
+    findByVendorBooking:
+      kvFunction: findAllWithKV
+      where:
+        and: [vendorId, vendorBookingId]
 
   extraOperations:
   - EXTRA_QUERY_FILE
