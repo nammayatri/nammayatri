@@ -77,6 +77,7 @@ import Data.Time (UTCTime (..), fromGregorian)
 import qualified Domain.Action.UI.CancelLogic as CancelLogic
 import qualified Domain.Types.BecknConfig as DTBC
 import qualified Domain.Types.CancellationReason as DCR
+import qualified Domain.Types.CancellationReasonTemplate as DCRT
 import qualified Domain.Types.Exophone as DTE
 import qualified Domain.Types.FRFSConfig as DFRFS
 import qualified Domain.Types.HotSpotConfig as DHSC
@@ -84,6 +85,7 @@ import qualified "beckn-spec" Domain.Types.Invoice as DTI
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantConfig as DTM
 import qualified Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.MerchantPushNotification as DTPN
 import qualified Domain.Types.MerchantServiceConfig as DTMSC
@@ -136,6 +138,7 @@ import qualified Lib.Yudhishthira.Types.KaalChakraJobRun as DKCJR
 import qualified Lib.Yudhishthira.Types.NammaTagTriggerV2 as Fields
 import qualified Lib.Yudhishthira.Types.NammaTagV2
 import qualified Lib.Yudhishthira.TypesTH as YTH
+import SharedLogic.CancellationReasonTemplate (cancellationReasonTemplateErrors, cancellationReasonTemplateWarnings)
 import qualified SharedLogic.FeedbackForm as FeedbackFormLogic
 import SharedLogic.JobScheduler (RiderJobType (..))
 import SharedLogic.Merchant
@@ -162,6 +165,7 @@ import qualified Storage.CachedQueries.RideRelatedNotificationConfig as SQRRNC
 import qualified Storage.CachedQueries.UiRiderConfig as UIRC
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
 import Storage.ConfigPilot.Config.CancellationReason ()
+import Storage.ConfigPilot.Config.CancellationReasonTemplate (CancellationReasonTemplateDimensions (..))
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
 import Storage.ConfigPilot.Config.FRFSConfig (FRFSConfigDimensions (..))
 import Storage.ConfigPilot.Config.HotSpotConfig (HotSpotConfigDimensions (..))
@@ -181,6 +185,8 @@ import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
 import qualified Storage.Queries.CancellationReason as SQCR
+import qualified Storage.Queries.CancellationReasonTemplate as SQCRT
+import qualified Storage.Queries.CancellationReasonTemplateCurrent as SQCRTC
 import qualified Storage.Queries.HotSpotConfig as SQHSC
 import qualified Storage.Queries.IntegratedBPPConfig as SQIBC
 import qualified Storage.Queries.MerchantPaymentMethod as SQMPM
@@ -209,6 +215,8 @@ $(YTH.generateGenericDefault ''DTE.Exophone)
 $(YTH.generateGenericDefault ''DHSC.HotSpotConfig)
 $(YTH.generateGenericDefault ''DMPM.MerchantPaymentMethod)
 $(YTH.generateGenericDefault ''DCR.CancellationReason)
+
+$(YTH.generateGenericDefault ''DCRT.CancellationReasonTemplate)
 $(YTH.generateGenericDefault ''DTL.Translations)
 
 $(YTH.generateGenericDefault ''DIC.IssueConfig)
@@ -229,6 +237,8 @@ $(genToSchema ''DTBC.BecknConfig)
 $(genToSchema ''DTE.Exophone)
 $(genToSchema ''DHSC.HotSpotConfig)
 $(genToSchema ''DCR.CancellationReason)
+
+$(genToSchema ''DCRT.CancellationReasonTemplate)
 $(genToSchema ''DTL.Translations)
 
 -- IntegratedBPPConfig is skipped: its ProviderConfig sub-types contain encrypted/secret
@@ -521,6 +531,18 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       let configWrap = LYTU.Config def' Nothing 1
       logicData :: (LYTU.Config DCR.CancellationReason) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
       YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DCR.CancellationReason)) req logicData
+    LYTU.RIDER_CONFIG LYTU.CancellationReasonTemplate -> do
+      -- The generic check only parses the patch output on a default row. Every row of the city must also stay
+      -- valid once the staged rules are applied (stored rows, base patch, then these rules), before it is saved.
+      cityErrors <- cancellationReasonTemplatePatchErrors merchantOpCityId req.rules
+      when (fromMaybe False req.shouldUpdateRule && not (null cityErrors)) $
+        throwError $ InvalidRequest (Text.intercalate "; " cityErrors)
+      def' <- fromMaybeM (InvalidRequest "CancellationReasonTemplate not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DCRT.CancellationReasonTemplate))
+      let configWrap = LYTU.Config def' Nothing 1
+      logicData :: (LYTU.Config DCRT.CancellationReasonTemplate) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
+      verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DCRT.CancellationReasonTemplate)) req logicData
+      let LYTU.AppDynamicLogicResp verifiedResult verifiedIsRuleUpdated verifiedDomain verifiedVersion verifiedErrors = verified
+      pure $ LYTU.AppDynamicLogicResp verifiedResult verifiedIsRuleUpdated verifiedDomain verifiedVersion (verifiedErrors <> map Text.unpack cityErrors)
     LYTU.RIDER_CONFIG LYTU.Translation -> do
       def' <- fromMaybeM (InvalidRequest "Translations not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DTL.Translations))
       let configWrap = LYTU.Config def' Nothing 1
@@ -826,6 +848,13 @@ getNammaTagAppDynamicLogicGetDomainSchema _mrchntShortId _opCity domain = do
           { LYTU.defaultValue = A.toJSON (LYTU.Config def' Nothing 1),
             LYTU.schema = toInlinedSchemaValue (Proxy @(LYTU.Config DCR.CancellationReason))
           }
+    LYTU.RIDER_CONFIG LYTU.CancellationReasonTemplate -> do
+      def' <- fromMaybeM (InvalidRequest "CancellationReasonTemplate not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DCRT.CancellationReasonTemplate))
+      return $
+        LYTU.DomainSchemaResp
+          { LYTU.defaultValue = A.toJSON (LYTU.Config def' Nothing 1),
+            LYTU.schema = toInlinedSchemaValue (Proxy @(LYTU.Config DCRT.CancellationReasonTemplate))
+          }
     LYTU.RIDER_CONFIG LYTU.Translation -> do
       def' <- fromMaybeM (InvalidRequest "Translations not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DTL.Translations))
       return $
@@ -1098,6 +1127,9 @@ postNammaTagConfigPilotGetConfigWithDimensions merchantShortId opCity configType
     LYTU.RideRelatedNotificationConfigRider -> do
       cfgs <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = mocId, timeDiffEvent = Nothing}) (Just (SQRRNC.findAllByMerchantOperatingCityId (Id mocId) (Just [])))
       pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
+    LYTU.CancellationReasonTemplate -> do
+      cfgs <- getConfig (CancellationReasonTemplateDimensions {merchantOperatingCityId = mocId, vehicleServiceTier = Nothing}) (Just (SQCRTC.findAllCurrent (Id mocId)))
+      pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
     LYTU.RiderChargePolicy -> do
       cfgs <- getConfig (RiderChargePolicyDimensions {merchantOperatingCityId = mocId, purpose = Nothing, vehicleCategory = Nothing, isScheduled = Nothing, paymentInstrument = Nothing}) (Just (CPRiderChargePolicy.findAllCurrent (Id mocId)))
       pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
@@ -1151,6 +1183,8 @@ getNammaTagConfigPilotGetDimensionSchema _merchantShortId _opCity configType = d
       pure $ mkDimSchema (Proxy @MerchantConfigDimensions)
     LYTU.RideRelatedNotificationConfigRider ->
       pure $ mkDimSchema (Proxy @RideRelatedNotificationConfigDimensions)
+    LYTU.CancellationReasonTemplate ->
+      pure $ mkDimSchema (Proxy @CancellationReasonTemplateDimensions)
     LYTU.RiderChargePolicy ->
       pure $ mkDimSchema (Proxy @RiderChargePolicyDimensions)
     LYTU.HotSpotConfig ->
@@ -1251,6 +1285,18 @@ postNammaTagConfigPilotCreateRow merchantShortId opCity configType req = do
       cfg :: DCR.CancellationReason <- parseConfigData req.configData
       SQCR.create cfg
       invalidateConfigInMem LYTU.CancellationReason
+    LYTU.CancellationReasonTemplate -> do
+      cfg :: DCRT.CancellationReasonTemplate <- parseConfigData req.configData
+      unless (cfg.merchantOperatingCityId == mocId) $
+        throwError $ InvalidRequest "merchantOperatingCityId in the row does not match the city in the path"
+      unless (cfg.merchantId == merchantOperatingCity.merchantId) $
+        throwError $ InvalidRequest "merchantId in the row does not match the merchant in the path"
+      existing <- SQCRTC.findAllCurrent mocId
+      let errs = cancellationReasonTemplateErrors existing cfg
+      unless (null errs) $ throwError $ InvalidRequest (Text.intercalate "; " errs)
+      forM_ (cancellationReasonTemplateWarnings cfg) $ \w -> logWarning ("CancellationReasonTemplate " <> cfg.id.getId <> ": " <> w)
+      SQCRT.create cfg
+      invalidateConfigInMem LYTU.CancellationReasonTemplate
     LYTU.Translation -> do
       cfg :: DTL.Translations <- parseConfigData req.configData
       SQTL.create cfg
@@ -1379,6 +1425,23 @@ chakraJobControlResult :: Either Text () -> Environment.Flow Kernel.Types.APISuc
 chakraJobControlResult = \case
   Left err -> throwError (InvalidRequest err)
   Right () -> pure Kernel.Types.APISuccess.Success
+
+-- | What is wrong with each of a city's cancellation reason template rows once @rules@ are applied on top of
+-- the base patch. Each patched row is checked against the other patched rows, so a staged change cannot
+-- leave two rows for one vehicle or a row that breaks the template rules.
+cancellationReasonTemplatePatchErrors :: Id DMOC.MerchantOperatingCity -> [A.Value] -> Environment.Flow [Text]
+cancellationReasonTemplatePatchErrors merchantOpCityId rules = do
+  rows <- SQCRTC.findAllCurrent merchantOpCityId
+  let domain = LYTU.RIDER_CONFIG LYTU.CancellationReasonTemplate
+  mbBase <- CADLR.findBaseRolloutByMerchantOpCityAndDomain (cast merchantOpCityId) domain
+  baseLogics <- maybe (pure []) (\base -> map (\(e :: ADLE.AppDynamicLogicElement) -> e.logic) <$> CADLE.findByDomainAndVersion domain base.version) mbBase
+  patched <- forM (zip [0 ..] rows) $ \(identifier, row) -> do
+    resp <- LYTU.runLogics (baseLogics <> rules) (LYTU.Config row Nothing identifier)
+    pure $ case A.fromJSON resp.result of
+      A.Success (cfg :: LYTU.Config DCRT.CancellationReasonTemplate) -> Right cfg.config
+      A.Error err -> Left (show row.vehicleServiceTier <> ": " <> Text.pack err)
+  let (parseErrors, ok) = partitionEithers patched
+  pure $ parseErrors <> concatMap (\row -> map ((show row.vehicleServiceTier <> ": ") <>) (cancellationReasonTemplateErrors ok row)) ok
 
 -- | What is wrong with each of a city's rider Charge policy rows once @rules@ are applied on top of the
 --   base patch (SharedLogic.RiderPayment.Policy.riderChargePolicyErrors).
