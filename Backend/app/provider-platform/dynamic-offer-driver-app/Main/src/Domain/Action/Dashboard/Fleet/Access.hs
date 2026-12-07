@@ -21,12 +21,14 @@ where
 
 import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Types.FleetOperatorAssociation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Person as DP
 import Environment
 import Kernel.Beam.Functions as B
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOperatorAssociation as QFleetOperatorAssociation
 import qualified Storage.Queries.Person as QP
 import Tools.Error
@@ -81,4 +83,18 @@ checkRequestorAccessToBankAccountPerson mbRequestorId targetId = do
       DP.DRIVER -> do
         unless (Just targetId == mbRequestorId) $ throwError AccessDenied
         pure mbTarget
-      _ -> Just . (.fleetOwner) <$> checkRequestorAccessToFleet False mbRequestorId targetId
+      _ -> do
+        handlesTarget <- maybe (pure False) (handlesBankAccountOf requestor) mbTarget
+        if handlesTarget
+          then pure mbTarget
+          else Just . (.fleetOwner) <$> checkRequestorAccessToFleet False mbRequestorId targetId
+  where
+    -- A fleet whose drivers run their own company (DriverOwned, e.g. a rental fleet) can do the bank account setup of a driver in it on their behalf.
+    handlesBankAccountOf :: DP.Person -> DP.Person -> Flow Bool
+    handlesBankAccountOf requestor target
+      | DCommon.checkFleetOwnerRole requestor.role && target.role == DP.DRIVER = do
+        companyOwnership <- QFDA.fleetCompanyOwnership requestor.id
+        if companyOwnership == DFO.DriverOwned
+          then isJust <$> QFDA.findByDriverIdAndFleetOwnerId target.id requestor.id.getId True
+          else pure False
+      | otherwise = pure False
