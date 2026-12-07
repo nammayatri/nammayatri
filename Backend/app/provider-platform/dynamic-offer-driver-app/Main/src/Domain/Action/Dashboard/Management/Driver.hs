@@ -175,6 +175,7 @@ import qualified SharedLogic.DriverFyEarnings as SDFE
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding as SDO
+import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import SharedLogic.DriverOnboarding.Status (ResponseStatus (..))
@@ -947,7 +948,9 @@ postDriverUpdateByPhoneNumber merchantShortId _ phoneNumber req = do
   driver <- QPerson.findByMobileNumberAndMerchantAndRole "+91" mobileNumberHash merchant.id DP.DRIVER >>= fromMaybeM (InvalidRequest "Person not found")
   res <- QAadhaarCard.findByPrimaryKey driver.id
   case res of
-    Just _ -> QAadhaarCard.findByPhoneNumberAndUpdate (Just req.driverName) (Just req.driverGender) (Just req.driverDob) (Just aadhaarNumberHash) (bool Documents.INVALID Documents.VALID req.isVerified) driver.id
+    Just existingAadhaar -> do
+      QAadhaarCard.findByPhoneNumberAndUpdate (Just req.driverName) (Just req.driverGender) (Just req.driverDob) (Just aadhaarNumberHash) (bool Documents.INVALID Documents.VALID req.isVerified) driver.id
+      void $ withTryCatch "postDriverUpdateByPhoneNumber:dropImagesProcessingAccess" $ dropImagesProcessingAccess (catMaybes [existingAadhaar.aadhaarFrontImageId, existingAadhaar.aadhaarBackImageId])
     Nothing -> do
       aadhaarEntity <- AVD.mkAadhaar merchant.id driver.merchantOperatingCityId driver.id req.driverName req.driverGender req.driverDob (Just req.driverAadhaarNumber) Nothing True Nothing
       QAadhaarCard.create aadhaarEntity
