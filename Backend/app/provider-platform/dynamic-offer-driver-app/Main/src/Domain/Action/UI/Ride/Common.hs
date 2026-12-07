@@ -1089,8 +1089,9 @@ fetchSharedRunPassengers runRideId = do
       pure []
 
 -- | A shared ride-hailing run is an ordinary ride whose passengers live on the BAP; no column marks it, so only an
--- active ride that could be a run asks the BAP: one with stops, or an OTP-less one (a run with a single pickup and drop
--- has no stops, but is always OTP-less). Normal rides that ask get an empty list back and stay unmarked.
+-- active ride that could be a run reads them: one with stops, or an OTP-less one (a run with a single pickup and drop
+-- has no stops, but is always OTP-less). The BAP pushes the list on every change and it is read from Redis here
+-- (see 'RideRunInternal.rideRunPassengers'). Normal rides read an empty list and stay unmarked.
 withRideRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes -> Flow DriverRideRes
 withRideRunPassengers fetch ride booking res
   | fetch && couldBeRun && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
@@ -1125,14 +1126,9 @@ applyRideRunOtpLessAtActivation ride = do
             pure ride {DRide.enableOtpLessRide = Just atConfirm}
     _ -> pure ride
 
+-- | Kept on this side (the BAP pushes the list on every change), so the driver's polls make no call to the BAP.
 fetchRideRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.RideRunPassenger]
-fetchRideRunPassengers rideId = do
-  bap <- asks (.appBackendBapInternal)
-  withTryCatch "rideRunPassengers" (IM.withInMemCache ["RideRunPassengers", rideId.getId] 3 $ CallBAPInternal.getRideRunPassengers bap.apiKey bap.url rideId.getId) >>= \case
-    Right passengers -> pure passengers
-    Left err -> do
-      logError $ "Ride run passengers failed for ride " <> rideId.getId <> ": " <> T.pack (show err)
-      pure []
+fetchRideRunPassengers = RideRunInternal.rideRunPassengers
 
 -- | The driver confirmed who got in at a pickup of a ride run: forwarded to the BAP, which boards the ticked passengers
 -- and cancels the no-shows. The app sends it before the start / depart-stop call.

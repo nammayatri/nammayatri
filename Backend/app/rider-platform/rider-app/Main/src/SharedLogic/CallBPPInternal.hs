@@ -16,6 +16,7 @@ module SharedLogic.CallBPPInternal where
 
 import API.Types.UI.FavouriteDriver
 import qualified API.Types.UI.RideFeedback as RideFeedbackAPI
+import qualified API.Types.UI.RideRunInternal as RideRunAPI
 import qualified Dashboard.Common.Merchant as DM
 import qualified Data.Aeson as A
 import qualified Data.ByteString.Lazy as LBS
@@ -2002,6 +2003,45 @@ rideRunSkipStops ::
 rideRunSkipStops apiKey internalUrl bppRideId req = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunSkipStopsClient bppRideId (Just apiKey) req) "RideRunSkipStops" rideRunSkipStopsApi
+
+-- | Ride run (BAP -> BPP): the run's passengers as they are now, sent whenever one of them changes (attached, boarded,
+-- dropped, left). The BPP keeps the list for the driver's ride screen instead of asking for it on every poll. asOf is
+-- when the list was read here: the BPP keeps the newest list when two arrive out of order.
+data RideRunPassengersPush = RideRunPassengersPush
+  { asOf :: UTCTime,
+    passengers :: [RideRunAPI.RideRunPassenger]
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+type RideRunPushPassengersAPI =
+  "internal"
+    :> "rideRun"
+    :> Capture "rideId" Text
+    :> "passengers"
+    :> Header "token" Text
+    :> ReqBody '[JSON] RideRunPassengersPush
+    :> Post '[JSON] APISuccess
+
+rideRunPushPassengersClient :: Text -> Maybe Text -> RideRunPassengersPush -> EulerClient APISuccess
+rideRunPushPassengersClient = client rideRunPushPassengersApi
+
+rideRunPushPassengersApi :: Proxy RideRunPushPassengersAPI
+rideRunPushPassengersApi = Proxy
+
+rideRunPushPassengers ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  RideRunPassengersPush ->
+  m APISuccess
+rideRunPushPassengers apiKey internalUrl bppRideId req = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunPushPassengersClient bppRideId (Just apiKey) req) "RideRunPushPassengers" rideRunPushPassengersApi
 
 -- | The corporate shuttle: a confirmed session's trips, each with its stops and times (shuttle_trip), sent to the BPP,
 -- which makes them its runs (dynamic-offer-driver-app's API.Internal.CorporateShuttle).

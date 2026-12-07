@@ -100,6 +100,7 @@ attachPassengers anchorBookingId req = do
         logInfo $ "Ride run " <> anchorRide.bppRideId.getId <> ": passenger " <> p.personId <> " is already on it"
         pure Nothing
       else Just <$> attachOne anchorBooking anchorRide fareShare p
+  pushPassengers anchorRide.bppRideId
   pure API.AttachRunPassengersRes {bookingIds = map (.getId) (catMaybes bookingIds), bppRideId = anchorRide.bppRideId.getId}
 
 -- | Each passenger is shown an equal share of the run's fare (payment is out of scope for now).
@@ -207,27 +208,43 @@ buildLocation anchorBooking now point = do
 
 -- | Every passenger of the run (dropped and cancelled ones included, so the driver sees who left), never the anchor.
 listPassengers :: Id DRide.BPPRide -> Flow [API.RideRunPassenger]
-listPassengers bppRideId =
+listPassengers bppRideId = loadRun bppRideId >>= maybe (pure []) passengerEntries
+
+-- | Sends the run's passengers as they are now to the BPP, which keeps them for the driver's ride screen (so the
+-- driver's polls never call back here). Called after every change to a passenger: attached, activated, boarded,
+-- dropped, left. Read fresh, after the change. A failed push is logged and never fails the change itself.
+pushPassengers :: Id DRide.BPPRide -> Flow ()
+pushPassengers bppRideId = safely "push passengers" $ do
+  asOf <- getCurrentTime
   loadRun bppRideId >>= \case
-    Nothing -> pure []
-    Just run -> forM run.passengers $ \m -> do
-      mbPerson <- QP.findById m.booking.riderId
-      let dropLoc = m.ride.toLocation
-      pure
-        API.RideRunPassenger
-          { bookingId = m.booking.id.getId,
-            rideId = m.ride.id.getId,
-            personId = m.booking.riderId.getId,
-            name = maybe "Passenger" personName mbPerson,
-            bookingStatus = m.booking.status,
-            rideStatus = m.ride.status,
-            pickupLat = m.booking.fromLocation.lat,
-            pickupLon = m.booking.fromLocation.lon,
-            pickupAddress = addressText m.booking.fromLocation,
-            dropLat = maybe 0 (.lat) dropLoc,
-            dropLon = maybe 0 (.lon) dropLoc,
-            dropAddress = maybe "" addressText dropLoc
-          }
+    Nothing -> pure ()
+    Just run -> do
+      passengers <- passengerEntries run
+      let merchantId = run.anchor.booking.merchantId
+      merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+      void . withShortRetry $
+        CallBPPInternal.rideRunPushPassengers merchant.driverOfferApiKey merchant.driverOfferBaseUrl bppRideId.getId CallBPPInternal.RideRunPassengersPush {asOf, passengers}
+
+passengerEntries :: Run -> Flow [API.RideRunPassenger]
+passengerEntries run =
+  forM run.passengers $ \m -> do
+    mbPerson <- QP.findById m.booking.riderId
+    let dropLoc = m.ride.toLocation
+    pure
+      API.RideRunPassenger
+        { bookingId = m.booking.id.getId,
+          rideId = m.ride.id.getId,
+          personId = m.booking.riderId.getId,
+          name = maybe "Passenger" personName mbPerson,
+          bookingStatus = m.booking.status,
+          rideStatus = m.ride.status,
+          pickupLat = m.booking.fromLocation.lat,
+          pickupLon = m.booking.fromLocation.lon,
+          pickupAddress = addressText m.booking.fromLocation,
+          dropLat = maybe 0 (.lat) dropLoc,
+          dropLon = maybe 0 (.lon) dropLoc,
+          dropAddress = maybe "" addressText dropLoc
+        }
 
 personName :: DP.Person -> Text
 personName person = case catMaybes [person.firstName, person.lastName] of
@@ -244,7 +261,11 @@ addressText loc = fromMaybe "" $ loc.address.title <|> loc.address.area <|> loc.
 -- anchor's BPP booking and cancel the run for everyone). The BPP skips the stops nobody else needs; when the last
 -- passenger leaves, the run itself is cancelled with a real Beckn cancel on the anchor.
 passengerLeave :: DRB.Booking -> DBCR.CancellationSource -> Flow ()
-passengerLeave booking source = do
+passengerLeave booking source = leaveRun booking source >>= pushPassengers
+
+-- | 'passengerLeave' without telling the BPP the new list: the caller does, once for all its changes. Gives the run.
+leaveRun :: DRB.Booking -> DBCR.CancellationSource -> Flow (Id DRide.BPPRide)
+leaveRun booking source = do
   run <- loadRunForBooking booking >>= fromMaybeM (InvalidRequest $ "Booking " <> booking.id.getId <> " is not a passenger of a ride run")
   member <- find (\m -> m.booking.id == booking.id) run.passengers & fromMaybeM (InvalidRequest "The anchor booking cannot leave its own run")
   when (member.booking.status `elem` [DRB.CANCELLED, DRB.COMPLETED]) $ throwError (BookingInvalidStatus $ show member.booking.status)
@@ -253,16 +274,17 @@ passengerLeave booking source = do
   Common.cancellationTransaction member.booking (Just member.ride) source Nothing Nothing Nothing Nothing Nothing False False (PaymentCharge.settlementFromTags Nothing)
   let remaining = filter (\m -> m.booking.id /= booking.id) (activePassengers run)
       bppRideId = run.anchor.ride.bppRideId
-  if null remaining
-    then do
-      logInfo $ "Ride run " <> bppRideId.getId <> ": the last passenger left, cancelling the run"
-      cancelRun run
-    else do
-      let unused point = not (any (\m -> boardsAt point m || alightsAt point m) remaining)
-          points = filter unused (passengerPickup member : maybeToList (passengerDrop member))
-      unless (null points) $ do
-        merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
-        void $ CallBPPInternal.rideRunSkipStops merchant.driverOfferApiKey merchant.driverOfferBaseUrl bppRideId.getId (CallBPPInternal.RideRunSkipStopsReq points)
+  bppRideId
+    <$ if null remaining
+      then do
+        logInfo $ "Ride run " <> bppRideId.getId <> ": the last passenger left, cancelling the run"
+        cancelRun run
+      else do
+        let unused point = not (any (\m -> boardsAt point m || alightsAt point m) remaining)
+            points = filter unused (passengerPickup member : maybeToList (passengerDrop member))
+        unless (null points) $ do
+          merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
+          void $ CallBPPInternal.rideRunSkipStops merchant.driverOfferApiKey merchant.driverOfferBaseUrl bppRideId.getId (CallBPPInternal.RideRunSkipStopsReq points)
 
 -- | The driver confirmed a pickup (at the run's start or when departing a stop). Ticked passengers go on board now
 -- instead of waiting for the start/depart rule to guess it; unticked ones did not show up and leave the run as
@@ -275,7 +297,8 @@ confirmPickup bppRideId boardedIds noShowIds = do
   forM_ (waiting boardedIds) $ \m -> safely "confirm board" (markBoarded m)
   forM_ (waiting noShowIds) $ \m -> do
     logInfo $ "Ride run " <> bppRideId.getId <> ": passenger " <> m.booking.riderId.getId <> " did not show up"
-    safely "no show" (passengerLeave m.booking DBCR.ByDriver)
+    safely "no show" (void $ leaveRun m.booking DBCR.ByDriver)
+  pushPassengers bppRideId
 
 -- | A real Beckn cancel on the anchor: the BPP cancels the run, and its on_cancel comes back to the anchor.
 cancelRun :: Run -> Flow ()
@@ -300,6 +323,11 @@ cancelRun run = do
 runOf :: Id DRide.BPPRide -> (Run -> Flow ()) -> Flow ()
 runOf bppRideId f = loadRun bppRideId >>= maybe (pure ()) f
 
+-- | 'runOf' for an event that changes passengers the driver sees (their ride status): the BPP gets the new list after.
+-- A ride that is not a run is read once, as with 'runOf'.
+runOfThenPush :: Id DRide.BPPRide -> (Run -> Flow ()) -> Flow ()
+runOfThenPush bppRideId f = loadRun bppRideId >>= maybe (pure ()) (\run -> f run >> pushPassengers bppRideId)
+
 runPickup :: Run -> LatLong
 runPickup run = passengerPickup run.anchor
 
@@ -307,7 +335,7 @@ runPickup run = passengerPickup run.anchor
 -- passenger still waiting for the run does the same and gets the "driver assigned" push. A no-op for any ride that is
 -- not a run, and for passengers already NEW (a non-scheduled run, or a replayed activation).
 onRunActivated :: Id DRide.BPPRide -> Flow ()
-onRunActivated bppRideId = runOf bppRideId $ \run ->
+onRunActivated bppRideId = runOfThenPush bppRideId $ \run ->
   forM_ (filter (\m -> m.ride.status == DRide.UPCOMING) (activePassengers run)) $ \m -> safely "activate" $ do
     QERide.updateStatus m.ride.id DRide.NEW
     QPFS.clearCache m.booking.riderId
@@ -315,7 +343,7 @@ onRunActivated bppRideId = runOf bppRideId $ \run ->
 
 -- | The run started at its pickup: whoever boards there is now on board.
 onRunStarted :: Id DRide.BPPRide -> Flow ()
-onRunStarted bppRideId = runOf bppRideId $ \run ->
+onRunStarted bppRideId = runOfThenPush bppRideId $ \run ->
   forM_ (filter (boardsAt (runPickup run)) (activePassengers run)) markBoarded
 
 -- | The run ended: everyone still on it is dropped.
@@ -355,7 +383,7 @@ onRunStopArrived bppRideId point = runOf bppRideId $ \run ->
 
 -- | The driver left an intermediate stop: those boarding there are on board, those alighting there are dropped.
 onRunStopDeparted :: Id DRide.BPPRide -> LatLong -> Flow ()
-onRunStopDeparted bppRideId point = runOf bppRideId $ \run ->
+onRunStopDeparted bppRideId point = runOfThenPush bppRideId $ \run ->
   forM_ (activePassengers run) $ \m ->
     if m.ride.status == DRide.INPROGRESS && alightsAt point m
       then safely "drop" (completePassenger m)

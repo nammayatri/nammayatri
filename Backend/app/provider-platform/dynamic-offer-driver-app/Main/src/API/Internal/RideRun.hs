@@ -18,9 +18,19 @@ type API =
     :> Header "token" Text
     :> ReqBody '[JSON] Domain.SkipStopsReq
     :> Post '[JSON] APISuccess
+    -- the run's passengers, sent by the BAP after every change to them (kept for the driver's ride screen)
+    :<|> "rideRun"
+      :> Capture "rideId" (Id Ride)
+      :> "passengers"
+      :> Header "token" Text
+      :> ReqBody '[JSON] Domain.RideRunPassengersPush
+      :> Post '[JSON] APISuccess
 
 handler :: FlowServer API
-handler = skipStops
+handler = skipStops :<|> storePassengers
 
 skipStops :: Id Ride -> Maybe Text -> Domain.SkipStopsReq -> FlowHandler APISuccess
 skipStops rideId apiKey = withFlowHandlerAPI . Domain.skipStops rideId apiKey
+
+storePassengers :: Id Ride -> Maybe Text -> Domain.RideRunPassengersPush -> FlowHandler APISuccess
+storePassengers rideId apiKey = withFlowHandlerAPI . Domain.storePassengers rideId apiKey
