@@ -172,8 +172,14 @@ rehearsed 2026-10-18 on a copy of that night's backup, via `restore.sh rehearse`
 and its `REHEARSE_HOOK`), `launch-gate.sh` (read-only go / no-go: test mode,
 bypasses, the fleet, wallet drift, backup age, keys, certificates, disk), and
 `backup.sh` / `restore.sh rehearse` for the proof the backup can be put back.
-**Nothing there has been run for real yet.** The real clean-up is a production
-step, run by the owner on the day before launch.
+**Run for real on 2026-12-07** (owner): the clean-up with `--keep-review`, then
+the same evening a fourth tool, `launch-reset.sh`, which DELETES everything from
+before launch -- rides, searches, ratings, reports, wallet history -- and every
+account not on a keep list (`/opt/ny/secrets/launch-keep.numbers`, never in git),
+so the console starts at zero (runbook 3f). **The six store-review numbers are
+never deleted** (owner, 2026-12-07): they stay in `SMS_BYPASS` for every store
+update, the reset keeps them whatever its list says, and the gate shows them as
+a WARN. Never run `launch-cleanup.sh` without `--keep-review` again.
 
 ## What we actually run
 

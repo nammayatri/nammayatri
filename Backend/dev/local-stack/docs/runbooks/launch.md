@@ -57,7 +57,7 @@ This restores last night's off-site backup into throwaway containers (about 70 s
     sudo ./launch-cleanup.sh              # who would go, and what stays. Writes nothing.
     sudo ./launch-cleanup.sh --apply      # does it
 
-> **While Apple or Google is still reviewing** (the launch plan of 2026-12-07: the clean-up runs the evening before, the reviews may not be over), add `--keep-review` to both commands: every account that has an `SMS_BYPASS` number — the two review accounts (`+222 22000701` passenger, `22000702` driver) and the owner's Algerian ones (`+213 0555000194..197`) — is left exactly as it is, out of the list and out of the « nobody is left » check, and `SMS_BYPASS` is not touched (the owner keeps it for the reviews: a bypass number whose account was erased signs into an empty account, and a driver's has no car and no approval). **The welcome gift of a kept account** (2026-12-07: 200 DA on `+213 0555000196`, from testing the acceptance) is NOT taken back while the reviews last: taking it back would leave that driver short of a day's credit, and « no top-up, no work » would keep the review driver offline. **The day the last review ends:** take the gift back (`db/welcome-credit/take-back.sql` in the website repository, the driver's id), empty `SMS_BYPASS`, then run `sudo ./launch-cleanup.sh` and `--apply` again **without** the option: it finds exactly those accounts and erases them. Until then `launch-gate.sh` keeps two expected FAILs (the bypass, and the clean-up still finding accounts).
+> **While Apple or Google is still reviewing** (the launch plan of 2026-12-07: the clean-up runs the evening before, the reviews may not be over), add `--keep-review` to both commands: every account that has an `SMS_BYPASS` number — the two review accounts (`+222 22000701` passenger, `22000702` driver) and the owner's Algerian ones (`+213 0555000194..197`) — is left exactly as it is, out of the list and out of the « nobody is left » check, and `SMS_BYPASS` is not touched (the owner keeps it for the reviews: a bypass number whose account was erased signs into an empty account, and a driver's has no car and no approval). **The welcome gift of a kept account** (2026-12-07: 200 DA on `+213 0555000196`, from testing the acceptance) is NOT taken back while the reviews last: taking it back would leave that driver short of a day's credit, and « no top-up, no work » would keep the review driver offline. **The day the last review ends:** take the gift back (`db/welcome-credit/take-back.sql` in the website repository, the driver's id), and nothing more. **Since the evening of 2026-12-07 the review accounts are never deleted** (the owner: « don't delete them ever »; the reviewers sign in again at every store update): `SMS_BYPASS` keeps exactly those numbers, `launch-reset.sh` (3f) keeps them whatever its list says, and `launch-gate.sh` shows them as a WARN, not a FAIL (any OTHER bypass number is still a FAIL). Never run `launch-cleanup.sh` without `--keep-review` again: it would erase them.
 
 `--apply` takes a fresh backup first, dumps the three account schemas into `/root/pre-launch-clean/` (root-only: it is the way back if a number was wrong, and it holds **real** people's data), stops and removes the simulated fleet **before** erasing (otherwise the daemon signs the cars back in), erases each account with the console's own `anonymise.sql` (one transaction each, an audit row each), drops their Redis sessions and checks again. It asks you to type `erase N accounts`, N being what it found (16 with every test account still there, more with the review accounts).
 
@@ -66,7 +66,7 @@ What it does **not** do, and you do:
 - **Papers on the documents volume.** If a target has uploaded papers it stops and names the files; delete them, then re-run with `--papers-handled`.
 - **Profile photographs** on the maps-shim avatars volume, keyed by person id: the simulated cars have none unless someone gave them one.
 - **`auth-guard/driver-codes.json`**: the script warns if a target's number is in it.
-- **The rides and the wallet ledger stay**, on purpose ([deleting an account](../account-deletion.md)). The console keeps counting the test rides and the test day-charges (« test accounts are counted, not excluded », the owner, 2026-09-15). **A decision for the owner:** keep them as the history of the pilot, or have the console count from the launch date. It is the console's business, not the script's.
+- **The rides and the wallet ledger stay**, on purpose ([deleting an account](../account-deletion.md)). The console keeps counting the test rides and the test day-charges (« test accounts are counted, not excluded », the owner, 2026-09-15). **Decided 2026-12-07:** the console counts from launch day (website `COUNT_FROM`), and the same evening the owner had the whole pre-launch history deleted: 3f.
 
 ### 3c. Remove the temporary safety copies
 
@@ -79,6 +79,7 @@ What a person can find lying around from the phone-number protection work and th
 |---|---|---|
 | `/root/pre-removal/` | dump of the account schemas before the 2026-10-01 erase, numbers under the **old** keys | once the launch has settled: it can no longer be read after the key rotation without the old store, and it holds real data |
 | `/root/pre-launch-clean/` | dump taken by 3b | after the first week without a problem |
+| `/root/pre-launch-reset/` | dump taken by 3f, before everything was deleted | after the first week without a problem |
 | `/opt/ny/secrets/*.before-*` | the pre-launch `SMS_BYPASS` and driver-codes files | now: they list numbers that no longer exist |
 | `/opt/ny/local-stack.prev` | the one-level rollback of the last release | never by hand: the next release replaces it |
 | `ny-passetto-db`, `/root/key-rotation.*` | the old key store and the rotation's work folders | **already removed**, 2026-10-15 (`key-rotation/cleanup.sh`) |
@@ -97,6 +98,21 @@ What a person can find lying around from the phone-number protection work and th
     sudo ./launch-gate.sh
 
 It is read-only and ends **NO FAIL** or the list of what blocks the launch: a container down, a health check, Chargily on test, a bypass open, the fleet still there, a wallet that disagrees with its ledger, a backup older than 26 hours, a key that no longer opens the numbers, a certificate near its end, the disk. A **WARN** is read and decided on; a **FAIL** is not launched over. Run it again in the morning.
+
+### 3f. The launch reset: everything before launch deleted (the owner, 2026-12-07)
+
+3b erases test accounts and keeps the history; the console then counted from launch day, and still listed the erased accounts as « supprimé » and every old report, sanction, message, proposed place and wallet line. The owner wanted it all at zero, so that everything in the console from launch on is real: `stack/launch-reset.sh` **deletes** every ride, search, rating, report, sanction, message, proposed place and wallet movement, and every account that is not on a keep list, the erased ones included.
+
+**Who stays** is a list of numbers in `/opt/ny/secrets/launch-keep.numbers`, one per line (`+213 05XXXXXXXX`, `+222 2XXXXXXX`; `#` comments), written by the owner on the server and **never in git** (this repository is public). A kept number keeps its driver and its passenger account, with papers, approval, sessions, saved places and its wallet **balance** (one « opening balance » line; a welcome gift's row stays, for `take-back.sql`). The six store-review numbers are kept always, whatever the file says. Prices, merchants, maps, settings, message templates, the console's users and `admin_audit` are not touched.
+
+    sudo nano /opt/ny/secrets/launch-keep.numbers && sudo chmod 600 /opt/ny/secrets/launch-keep.numbers
+    sudo REHEARSE_HOOK='./launch-reset.sh --rehearsal "$R_PG" --apply' ./restore.sh rehearse offsite:latest
+    sudo ./launch-reset.sh                               # the whole reset, rolled back: lists and counts
+    sudo ./launch-reset.sh --apply 2>&1 | tee ~/launch-reset.log
+
+The dry run does the real deletes in one transaction and rolls them back, so its table of « before / after » is exactly what `--apply` does. It refuses, changing nothing, on a keep list with a line that is not a number or a number that matches no account (a typo would delete the person meant), on an account made after the list was read (`NEW_SINCE`; `--include-new` once looked at), on a ride in progress or an open deletion request, and, inside the transaction, if a review or kept account would be lost, an unlisted one would remain, or a wallet would no longer equal its ledger. `--apply` takes an off-site backup (`movin-backup.service`) and a dump into `/root/pre-launch-reset/` first, asks you to type `delete everything before launch`, then drops the old rides' Redis keys and those of deleted people, and removes the paper folders of deleted drivers and every profile photograph that is not a kept person's. The way back is the backup: `restore.sh live`. Tested in `tests/launch-reset.test.js` (PGlite, mutation-checked).
+
+Afterwards: `sudo ./launch-gate.sh`, the console (every count at zero, the lists only the kept people), and one sign-in with a kept account and one with a review account.
 
 ## 4. Launch day
 

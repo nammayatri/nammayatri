@@ -62,11 +62,19 @@ case "$key" in
 esac
 if [ -s "$SECRETS/moosyl.env" ]; then pass "the Moosyl key file exists and is not empty (not shown)"
 else fail "$SECRETS/moosyl.env is missing or empty: top-ups in Mauritania cannot be created"; fi
-byp="$(envof ny-auth-guard | sed -n 's/^SMS_BYPASS=//p')"
-[ -z "$byp" ] && pass "no number skips the SMS gateway in the compose file" || fail "SMS_BYPASS is not empty in the guard: someone signs in without a code"
-if [ -f "$SECRETS/test-accounts.env" ] && grep -Eq '^SMS_BYPASS=.+' "$SECRETS/test-accounts.env"; then
-  fail "$SECRETS/test-accounts.env still lists bypass numbers"
-else pass "no bypass list on disk (a reviewer's number is added only for the review, then removed)"; fi
+# The store-review numbers stay for good (the owner, 2026-12-07: the reviewers
+# sign in at every store update, and launch-reset.sh never deletes them). Only
+# THOSE may skip the gateway: a warning, so it stays visible; any other is a fail.
+REVIEW_BYPASS_RE='^\+(22222000701|22222000702|2130?55500019[4-7])$'
+bypass_check() {  # $1 = where, $2 = the comma list
+  local other
+  other="$(tr ',' '\n' <<<"$2" | tr -d ' ' | grep -v '^$' | grep -Ev "$REVIEW_BYPASS_RE" || true)"
+  if [ -z "$2" ]; then pass "no number skips the SMS gateway ($1)"
+  elif [ -z "$other" ]; then warn "only the store-review numbers skip the SMS gateway ($1): kept for every store review"
+  else fail "a number that is not a store-review one skips the SMS gateway ($1): $(tr '\n' ' ' <<<"$other")"; fi
+}
+bypass_check "the guard" "$(envof ny-auth-guard | sed -n 's/^SMS_BYPASS=//p')"
+bypass_check "$SECRETS/test-accounts.env" "$( [ -f "$SECRETS/test-accounts.env" ] && sed -n 's/^SMS_BYPASS=//p' "$SECRETS/test-accounts.env" | tail -1 || true)"
 mode="$(envof ny-auth-guard | sed -n 's/^SMS_MODE=//p')"
 [ "$mode" = verify ] && pass "SMS_MODE is verify (the live gateway)" || warn "SMS_MODE is '$mode', not verify"
 # {signin}
@@ -126,7 +134,7 @@ vr="$(envof ny-maps-shim | sed -n 's/^VIRTUAL_RIDER=//p')"
 if [ "$vr" = "on" ]; then fail "the virtual passenger is ON (VIRTUAL_RIDER=on in maps-shim): remove it from the stack's .env and recreate maps-shim (runbook launch.md, 3b)"
 else pass "the virtual passenger is off"; fi
 # {/vr}
-left="$(./launch-cleanup.sh 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+left="$(./launch-cleanup.sh --keep-review 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
 if grep -q 'nothing to do' <<<"$left"; then pass "none of the 12 cars or 2 test passengers can be found by their numbers"
 else fail "launch-cleanup.sh still finds test accounts: run it (see docs/runbooks/launch.md, day 1)"; fi
 online="$(pg -c "select count(*) from atlas_driver_offer_bpp.driver_location where updated_at > now() - interval '10 minutes'")"
