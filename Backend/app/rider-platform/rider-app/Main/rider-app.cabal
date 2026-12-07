@@ -88,6 +88,7 @@ library
       API.Internal.ViolationDetection
       API.Internal.XyneWebhook
       API.MetaWhatsappWebhook
+      API.MetaXyneDeskWebhook
       API.OnixBapWebhook
       API.Types.Dashboard.AppManagement.OrphanInstances.MerchantOnboarding
       API.Types.Dashboard.AppManagement.OrphanInstances.TicketDashboard
@@ -376,6 +377,7 @@ library
       Domain.Action.UI.Maps
       Domain.Action.UI.MerchantPaymentMethod
       Domain.Action.UI.MetaWhatsappWebhook
+      Domain.Action.UI.MetaXyneDeskWebhook
       Domain.Action.UI.MeterRideInternal
       Domain.Action.UI.Metrics
       Domain.Action.UI.Miscellaneous
