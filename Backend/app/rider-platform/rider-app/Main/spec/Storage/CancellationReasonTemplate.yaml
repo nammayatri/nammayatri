@@ -1,0 +1,38 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  ServiceTierType: Domain.Types.ServiceTierType
+  CancellationReasonItem: Domain.Types.Extra.CancellationReasonTemplate
+  Value: Data.Aeson
+  Text: Data.Text
+
+CancellationReasonTemplate:
+  tableName: cancellation_reason_template
+  derives: "Generic,Show,ToJSON,FromJSON,Eq,ToSchema"
+
+  fields:
+    id: Id CancellationReasonTemplate
+    vehicleServiceTier: ServiceTierType
+    reasons: "[CancellationReasonItem]"
+
+  beamType:
+    reasons: Value
+
+  sqlType:
+    vehicleServiceTier: character varying(60)
+    reasons: jsonb
+
+  toTType:
+    reasons: Data.Aeson.toJSON reasons|E
+
+  fromTType:
+    reasons: Kernel.Prelude.fromMaybe [] (Kernel.Utils.JSON.valueToMaybe reasons)|E
+
+  constraints:
+    id: PrimaryKey
+
+  queries:
+    findAllByMerchantOperatingCityId:
+      kvFunction: findAllWithKV
+      where: merchantOperatingCityId
+

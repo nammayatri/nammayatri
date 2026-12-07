@@ -8,6 +8,7 @@ types:
   CancellationReasonEntity:
     code: "!Text"
     iconUrl: "!Text"
+    fixes: "Maybe [!Text]"
     text: TranslatedText
     derive: "Show"
 

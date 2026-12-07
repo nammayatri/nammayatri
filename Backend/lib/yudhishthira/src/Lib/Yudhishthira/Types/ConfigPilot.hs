@@ -69,6 +69,7 @@ data ConfigType
   | TranslationDriver
   | TranslationRider
   | CancellationReason
+  | CancellationReasonTemplate
   | MerchantPaymentMethod
   | PassCategory
   | IntegratedBPPConfig
