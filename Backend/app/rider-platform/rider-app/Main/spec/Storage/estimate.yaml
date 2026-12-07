@@ -109,7 +109,7 @@ Estimate:
     personalDiscountInfo : Maybe PersonalDiscountInfo
     status : EstimateStatus|NoRelation
     waitingCharges : WaitingCharges
-    driversLocation : "[LatLong]"
+    driversLocation : "Maybe [LatLong]"
     specialLocationTag : Maybe Text
     specialLocationName : Maybe Text
     fareSettlementType : Maybe FareSettlementType

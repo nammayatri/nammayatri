@@ -126,7 +126,7 @@ mkEstimateAPIEntity isReferredRide mbOffer mbPaymentCharge bppDetails valueAddNP
         agencyCompletedRidesCount = providerCompletedRidesCount,
         tripTerms = [],
         estimateFareBreakup = (mkEstimateBreakupAPIEntity <$> (FB.withoutHiddenLines (.title) estimateBreakupList <> mbBaseDistanceFareEB)),
-        driversLatLong = driversLocation,
+        driversLatLong = [],
         nightShiftRate = mkNightShiftRateAPIEntity <$> nightShiftInfo,
         providerId = providerId,
         providerName = bppDetails.name,
