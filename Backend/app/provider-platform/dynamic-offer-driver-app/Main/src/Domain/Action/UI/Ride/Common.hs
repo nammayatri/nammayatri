@@ -91,6 +91,7 @@ import Kernel.Types.Price
 import qualified Kernel.Types.Time as Fields
 import Kernel.Utils.Common (fromMaybeM)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Queries.SpecialLocation as QSL
 import qualified Lib.Types.GateInfoExtra as DGI
@@ -279,6 +280,7 @@ data DriverRideRes = DriverRideRes
     amountToBeSettledOnline :: Maybe HighPrecMoney,
     amountToCollectInCashWithCurrency :: Maybe PriceAPIEntity,
     amountToBeSettledOnlineWithCurrency :: Maybe PriceAPIEntity,
+    offerRedemptionMessage :: Maybe Text,
     rideEarnings :: Maybe RideEarnings,
     customerLanguage :: Maybe Maps.Language,
     driverCancellationNotAllowed :: Maybe Bool,
@@ -453,7 +455,7 @@ buildFootnotes ::
   m [FareUIComponent]
 buildFootnotes lang booking ride estimatedFareParams finalFareParams mbFreeWaitingTime = do
   (logics, _mbVersion) <- getAppDynamicLogic (cast ride.merchantOperatingCityId) LYT.RIDE_FOOTNOTES_DISPLAY ride.createdAt Nothing Nothing
-  if null logics
+  if null logics || ride.status == DRide.CANCELLED
     then pure []
     else do
       let waitingTimeSeconds = case (ride.tripStartTime, ride.driverArrivalTime) of
@@ -597,6 +599,20 @@ mkExoPhone mbExophone booking =
     (\exophone -> if not exophone.isPrimaryDown then exophone.primaryPhone else exophone.backupPhone)
     mbExophone
 
+fixedPriceOfferMessage :: Monad m => KET.Language -> DRB.Booking -> DRide.Ride -> m (Maybe Text)
+fixedPriceOfferMessage language booking ride
+  | isJust booking.fixedPriceIncludedCharges && ride.status == DRide.COMPLETED && maybe False (> 0) ride.discountAmount = do
+    let mbOfferMessage = (ride.offerDriverMessages >>= decodeMessages) >>= \messages -> Map.lookup (pack (show language)) messages <|> Map.lookup (pack (show KET.ENGLISH)) messages
+    pure . Just $ fromMaybe (defaultMessage redemptionMethod) mbOfferMessage
+  | otherwise = pure Nothing
+  where
+    redemptionMethod = fromMaybe DOffer.MANUAL_REDEMPTION booking.fixedPriceRedemptionMethod
+    defaultMessage = \case
+      DOffer.CREDIT_TO_WALLET -> "Offer amount will be added to your wallet"
+      DOffer.MANUAL_REDEMPTION -> "Offer amount will be paid to you separately"
+    decodeMessages :: A.Value -> Maybe (Map.Map Text Text)
+    decodeMessages = A.parseMaybe A.parseJSON
+
 mkDriverRideRes ::
   ( EncFlow m r,
     LYBF.BeamFlow m r,
@@ -738,6 +754,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
     Just earningsLabels -> do
       Just <$> buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
     Nothing -> pure Nothing
+  offerRedemptionMessage <- fixedPriceOfferMessage language booking ride
 
   return $
     DriverRideRes
@@ -867,6 +884,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         amountToBeSettledOnline = roundAmountByCurrency' ride.currency <$> mbAmountToBeSettledOnline,
         amountToCollectInCashWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> mbAmountToCollectInCash,
         amountToBeSettledOnlineWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency' ride.currency amt) ride.currency) <$> mbAmountToBeSettledOnline,
+        offerRedemptionMessage,
         rideEarnings = mbRideEarningsVal,
         customerLanguage = booking.customerLanguage,
         isAutoAccepted = booking.isAutoAccepted,

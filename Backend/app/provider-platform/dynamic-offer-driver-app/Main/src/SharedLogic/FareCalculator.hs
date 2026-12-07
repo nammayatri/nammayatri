@@ -48,6 +48,7 @@ module SharedLogic.FareCalculator
     buildComponentMap,
     componentAmount,
     clampDiscountToDiscountable,
+    includedChargesDiscount,
     ComponentMap,
     entryFeeForGateId,
     parseCodeValue,
@@ -1564,12 +1565,23 @@ finalisePaymentCharge mbDetails currentFare appliedCharge mbDiscount fareParams 
           paymentChargeBearer = show <$> mbBearer
         }
 
-clampDiscountToDiscountable :: FareParameters -> Maybe HighPrecMoney -> Maybe HighPrecMoney
-clampDiscountToDiscountable fareParams mbRaw = do
+-- | Caps an offer discount at the discountable fare, plus the charges a fixed-price offer also pays for.
+clampDiscountToDiscountable :: Maybe [Text] -> FareParameters -> Maybe HighPrecMoney -> Maybe HighPrecMoney
+clampDiscountToDiscountable fixedPriceIncludedCharges fareParams mbRaw = do
   raw <- mbRaw
-  let edcCollects = FB.RideTaxRates {rideFare = False, toll = False, parking = True, airportEntryFee = True, cancellationFee = False, platformFee = False, paymentCharge = False}
-      edcLine l collects isCharge titles = collects && (isCharge l.title || l.title `elem` titles)
-      edcCollected l = SL.edcCollectsParking fareParams.fareSettlementType && or (edcLine l <$> edcCollects <*> FB.isChargeTitle <*> FB.taxTitles)
-      breakupLines = filter (not . edcCollected) (mkFareParamsBreakups True (\amount -> amount) FB.BreakupLine fareParams)
-      clamped = FB.clampDiscount (fareSum fareParams Nothing) breakupLines raw
+  let clamped = FB.clampOfferDiscount fixedPriceIncludedCharges (fareSum fareParams Nothing) (offerBreakupLines fareParams) raw
   if clamped > 0 then Just clamped else Nothing
+
+-- | The parts of a fixed-price discount taken off each charge it includes and that charge's tax, worked out on
+--   the same fare lines the discount is capped on.
+includedChargesDiscount :: [Text] -> FareParameters -> HighPrecMoney -> FB.RideTaxRates (HighPrecMoney, HighPrecMoney)
+includedChargesDiscount includedCharges fareParams discount =
+  FB.componentLines (FB.includedChargesDiscountLines includedCharges (fareSum fareParams Nothing) (offerBreakupLines fareParams) discount)
+
+-- | The fare lines an offer discount is worked out on: the breakup without what the booth collects.
+offerBreakupLines :: FareParameters -> [FB.BreakupLine]
+offerBreakupLines fareParams = filter (not . edcCollected) (mkFareParamsBreakups True (\amount -> amount) FB.BreakupLine fareParams)
+  where
+    edcCollects = FB.RideTaxRates {rideFare = False, toll = False, parking = True, airportEntryFee = True, cancellationFee = False, platformFee = False, paymentCharge = False}
+    edcLine l collects isCharge titles = collects && (isCharge l.title || l.title `elem` titles)
+    edcCollected l = SL.edcCollectsParking fareParams.fareSettlementType && or (edcLine l <$> edcCollects <*> FB.isChargeTitle <*> FB.taxTitles)

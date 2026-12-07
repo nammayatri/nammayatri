@@ -9,10 +9,14 @@ module Domain.Action.Dashboard.Offer
 where
 
 import qualified API.Types.RiderPlatform.Management.Offer as Common
+import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
+import qualified Data.Map.Strict as Map
+import qualified Data.Text as T
 import qualified Domain.Types.Merchant as DM
 import Environment
+import Kernel.External.Types (Language (..))
 import Kernel.Prelude
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context as Context
@@ -71,11 +75,15 @@ postOfferCreate merchantShortId opCity req = do
             frequencyType = req.frequencyType,
             maxApplyCount = req.maxApplyCount,
             showMilestoneCard = req.showMilestoneCard,
+            fixedPriceIncludedCharges = req.fixedPriceIncludedCharges,
+            driverRedemptionMethod = req.driverRedemptionMethod,
+            driverMessages = req.driverMessages,
             merchantId = merchant.id.getId,
             merchantOperatingCityId = merchantOpCity.id.getId,
             createdAt = now,
             updatedAt = now
           }
+  validateFixedPriceOffer offer
   QOffer.create offer
   pure Success
 
@@ -110,9 +118,13 @@ postOfferUpdate merchantShortId opCity offerId req = do
             DOffer.frequencyType = req.frequencyType <|> offer.frequencyType,
             DOffer.maxApplyCount = req.maxApplyCount <|> offer.maxApplyCount,
             DOffer.showMilestoneCard = req.showMilestoneCard <|> offer.showMilestoneCard,
+            DOffer.fixedPriceIncludedCharges = req.fixedPriceIncludedCharges <|> offer.fixedPriceIncludedCharges,
+            DOffer.driverRedemptionMethod = req.driverRedemptionMethod <|> offer.driverRedemptionMethod,
+            DOffer.driverMessages = req.driverMessages <|> offer.driverMessages,
             DOffer.updatedAt = now
           }
   validateValidityWindow updatedOffer.validFrom updatedOffer.validTill
+  validateFixedPriceOffer updatedOffer
   QOffer.updateByPrimaryKey updatedOffer
   pure Success
 
@@ -125,6 +137,32 @@ validateMaxApplyCount :: Maybe Int -> Flow ()
 validateMaxApplyCount mbMaxApplyCount =
   whenJust mbMaxApplyCount $ \maxApplyCount ->
     when (maxApplyCount < 1) $ throwError (InvalidRequest "maxApplyCount must be at least 1")
+
+validateFixedPriceOffer :: DOffer.Offer -> Flow ()
+validateFixedPriceOffer offer = do
+  when (offer.discountType /= DOffer.FIXED_PRICE && isJust offer.fixedPriceIncludedCharges) $ throwError (InvalidRequest "fixedPriceIncludedCharges is only for FIXED_PRICE offers")
+  when (offer.discountType /= DOffer.FIXED_PRICE && (isJust offer.driverRedemptionMethod || isJust offer.driverMessages)) $
+    throwError (InvalidRequest "driverRedemptionMethod and driverMessages are only for FIXED_PRICE offers")
+  whenJust offer.driverMessages validateDriverMessages
+  when (offer.discountType == DOffer.FIXED_PRICE) $ do
+    when (offer.offerType /= DOffer.DISCOUNT) $ throwError (InvalidRequest "FIXED_PRICE offers must have offerType DISCOUNT")
+    when (isNothing offer.driverRedemptionMethod) $ throwError (InvalidRequest "FIXED_PRICE offers need driverRedemptionMethod")
+    when (offer.discountValue <= 0) $ throwError (InvalidRequest "FIXED_PRICE offers need a discountValue above 0")
+    when (maybe False (<= 0) offer.maxDiscount) $ throwError (InvalidRequest "A FIXED_PRICE maxDiscount, the most the company pays per ride, must be above 0")
+    includedCharges <- fromMaybeM (InvalidRequest "FIXED_PRICE offers need fixedPriceIncludedCharges") offer.fixedPriceIncludedCharges
+    let unknownCharges = filter (`notElem` FB.fixedPriceChargeCodes) includedCharges
+    unless (null unknownCharges) $ throwError (InvalidRequest $ "Unknown fixedPriceIncludedCharges: " <> T.intercalate ", " unknownCharges)
+
+validateDriverMessages :: A.Value -> Flow ()
+validateDriverMessages driverMessages = do
+  messages <- case A.fromJSON driverMessages of
+    A.Success (messages :: Map.Map Text Text) -> pure messages
+    A.Error _ -> throwError (InvalidRequest "driverMessages must map a language name to its text, e.g. {\"ENGLISH\": \"...\"}")
+  let languageNames = map show [minBound .. maxBound :: Language]
+      unknownLanguages = filter (`notElem` languageNames) (Map.keys messages)
+  unless (null unknownLanguages) $ throwError (InvalidRequest $ "Unknown languages in driverMessages: " <> T.intercalate ", " unknownLanguages)
+  when (any (T.null . T.strip) (Map.elems messages)) $ throwError (InvalidRequest "driverMessages cannot have an empty text")
+  unless (Map.member (show ENGLISH) messages) $ throwError (InvalidRequest "driverMessages needs an ENGLISH text")
 
 validateValidityWindow :: Maybe UTCTime -> Maybe UTCTime -> Flow ()
 validateValidityWindow mbValidFrom mbValidTill =
@@ -166,6 +204,9 @@ mkOfferResp offer =
       frequencyType = offer.frequencyType,
       maxApplyCount = offer.maxApplyCount,
       showMilestoneCard = offer.showMilestoneCard,
+      fixedPriceIncludedCharges = offer.fixedPriceIncludedCharges,
+      driverRedemptionMethod = offer.driverRedemptionMethod,
+      driverMessages = offer.driverMessages,
       createdAt = offer.createdAt,
       updatedAt = offer.updatedAt
     }

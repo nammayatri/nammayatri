@@ -26,6 +26,8 @@ module SharedLogic.OneShotAssign
   )
 where
 
+import BecknV2.OnDemand.Settlement (offerDiscountForEstimate, offerIncludedChargesForEstimate, offerRedemptionMethodForEstimate)
+import qualified Data.Text as T
 import qualified Domain.Action.Beckn.Init as DInit
 import qualified Domain.Action.UI.Person as SP
 import qualified Domain.Action.UI.Ride as DRideUI
@@ -113,7 +115,9 @@ oneShotAssign OneShotAssignReq {..} = do
               isInsured = Nothing,
               insuredAmount = Nothing,
               displayBookingId = Nothing,
-              discountAmount = searchTry.discountAmount,
+              discountAmount = offerDiscountForEstimate driverQuote.estimateId.getId searchTry.estimateOfferDiscounts,
+              fixedPriceIncludedCharges = offerIncludedChargesForEstimate driverQuote.estimateId.getId searchTry.estimateOfferDiscounts,
+              fixedPriceRedemptionMethod = readMaybe . T.unpack =<< offerRedemptionMethodForEstimate driverQuote.estimateId.getId searchTry.estimateOfferDiscounts,
               paymentChargeDetails = searchTry.paymentChargeDetails,
               initialStatus = DRB.TRIP_ASSIGNED,
               riderId = searchReq.riderId,

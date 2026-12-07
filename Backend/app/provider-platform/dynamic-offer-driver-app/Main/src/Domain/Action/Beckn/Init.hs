@@ -48,6 +48,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Types.SpecialLocation as SL
@@ -107,6 +108,8 @@ data InitReq = InitReq
     displayBookingId :: Maybe Text,
     riderGender :: Maybe Text,
     discountAmount :: Maybe HighPrecMoney,
+    fixedPriceIncludedCharges :: Maybe [Text],
+    fixedPriceRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
     paymentChargeDetails :: Maybe PaymentChargeDetails,
     -- | A BAP can select more than one add-on on the same item -- empty when
     -- none was echoed, never a single Maybe.
@@ -264,6 +267,8 @@ handler merchantId req validatedReq = do
           insuredAmount = req.insuredAmount,
           displayBookingId = req.displayBookingId,
           discountAmount = req.discountAmount,
+          fixedPriceIncludedCharges = req.fixedPriceIncludedCharges,
+          fixedPriceRedemptionMethod = req.fixedPriceRedemptionMethod,
           paymentChargeDetails = req.paymentChargeDetails,
           initialStatus = initialStatus',
           riderId = riderId',
@@ -291,6 +296,8 @@ data BuildBookingReq = BuildBookingReq
     insuredAmount :: Maybe Text,
     displayBookingId :: Maybe Text,
     discountAmount :: Maybe HighPrecMoney,
+    fixedPriceIncludedCharges :: Maybe [Text],
+    fixedPriceRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
     paymentChargeDetails :: Maybe PaymentChargeDetails,
     initialStatus :: DRB.BookingStatus,
     riderId :: Maybe (Id DRD.RiderDetails),
@@ -342,7 +349,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
   mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing
   commission <- FC.calculateCommission driverQuote.fareParams mbFarePolicy
   let cancellationDuesCommission = FC.calculateCancellationDuesCommission searchRequest.customerCancellationDuesCommission driverQuote.fareParams
-  let mbClampedDiscount = FC.clampDiscountToDiscountable driverQuote.fareParams bArgs.discountAmount
+  let mbClampedDiscount = FC.clampDiscountToDiscountable bArgs.fixedPriceIncludedCharges driverQuote.fareParams bArgs.discountAmount
       chargeRes =
         FC.finalisePaymentCharge
           bArgs.paymentChargeDetails
@@ -449,6 +456,8 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         ledgerWriteMode = Nothing,
         financeInvoiceId = Nothing,
         discountAmount = mbClampedDiscount,
+        fixedPriceIncludedCharges = bArgs.fixedPriceIncludedCharges,
+        fixedPriceRedemptionMethod = bArgs.fixedPriceRedemptionMethod,
         ..
       }
 

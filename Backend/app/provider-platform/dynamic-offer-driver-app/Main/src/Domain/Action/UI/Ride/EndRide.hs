@@ -564,8 +564,8 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                           pure (d, f, p, Nothing)
                 pure (chargeableDistance, finalFare, mbUpdatedFareParams, ride, Just pickupDropOutsideOfThreshold, Just distanceCalculationFailed, mbApproxUsed)
     let baseFareParams = fromMaybe booking.fareParams mbUpdatedFareParams
-    rawDiscountAmount <- CallBAPInternal.refreshOfferDiscount booking booking.discountAmount Nothing booking.fareParams baseFareParams
-    let discountAmount = Fare.clampDiscountToDiscountable baseFareParams rawDiscountAmount
+    offerDiscountResp <- CallBAPInternal.refreshOfferDiscountWithTerms (Just tripEndPoint) booking booking.discountAmount Nothing booking.fareParams baseFareParams
+    let discountAmount = Fare.clampDiscountToDiscountable booking.fixedPriceIncludedCharges baseFareParams offerDiscountResp.discountAmount
     -- Airport/parking charge is already in fareParams and finalFare from estimate/quote.
     mbFarePolicy <- FarePolicy.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
     finalCommission <- Fare.calculateCommission baseFareParams mbFarePolicy
@@ -583,6 +583,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
         mbPaymentChargeBearer = chargeRes.paymentChargeBearer
         rideFareParams = chargeRes.adjustedFareParams
         mbFareParamsToPersist = chargeRes.adjustedFareParams <$ mbUpdatedFareParams
+        mbOfferDriverMessages = offerDiscountResp.driverMessages <* mfilter (> 0) discountAmount
     clearEditDestinationWayAndSnappedPointsFork <- awaitableFork "endRide->clearEditDestinationWayAndSnappedPoints" $ withTimeAPI "endRide" "clearEditDestinationWayAndSnappedPoints" $ clearEditDestinationWayAndSnappedPoints driverId
     clearReachedStopLocationsFork <- awaitableFork "endRide->clearReachedStopLocations" $ withTimeAPI "endRide" "clearReachedStopLocations" $ clearReachedStopLocations rideOld.id
     let updRide' =
@@ -605,6 +606,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                DRide.paymentCharge = mbPaymentCharge,
                DRide.paymentChargeBearer = mbPaymentChargeBearer,
                DRide.discountAmount = discountAmount,
+               DRide.offerDriverMessages = mbOfferDriverMessages,
                DRide.recomputeReason = (\d -> RD.mkShadowRecordText d chargeableDistance) <$> mbRecomputeDecision
               }
     let mbDriverFromReq = case req of

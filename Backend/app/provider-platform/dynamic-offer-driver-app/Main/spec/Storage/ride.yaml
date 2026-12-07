@@ -160,6 +160,7 @@ Ride:
     paymentCharge: Maybe HighPrecMoney
     paymentChargeBearer: Maybe Text
     discountAmount: Maybe HighPrecMoney
+    offerDriverMessages: Maybe Value
     driverGpsTurnedOff: Maybe Bool
     finalFarePolicyId: Maybe (Id FarePolicy)
     subscriptionPurchaseIds: Maybe [Id SubscriptionPurchase]
@@ -187,6 +188,7 @@ Ride:
     merchantOperatingCityId: character(36)
     startOdometerReadingValue: double precision
     endOdometerReadingValue: double precision
+    offerDriverMessages: json
     startOdometerReadingFileId: character varying(36)
     endOdometerReadingFileId: character varying(36)
     deliveryFileIds: "text[]"
