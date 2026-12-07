@@ -385,7 +385,12 @@ data FRFSRouteDetailsAPI = FRFSRouteDetailsAPI
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data FRFSRouteLegAPI = FRFSRouteLegAPI {interchangeStopCode :: Data.Maybe.Maybe Data.Text.Text, legRoute :: FRFSRouteAPI}
+data FRFSRouteLegAPI = FRFSRouteLegAPI
+  { applicableServiceTypes :: Data.Maybe.Maybe [BecknV2.FRFS.Enums.ServiceTierType],
+    interchangeStopCode :: Data.Maybe.Maybe Data.Text.Text,
+    legRoute :: FRFSRouteAPI,
+    serviceTierType :: Data.Maybe.Maybe BecknV2.FRFS.Enums.ServiceTierType
+  }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

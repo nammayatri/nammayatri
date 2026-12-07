@@ -294,13 +294,14 @@ getFrfsRoutesV2 ::
 getFrfsRoutesV2 (_personId, _mId) mbEndStationCode mbPlatformType mbServiceTier mbStartStationCode _city _vehicleType = do
   merchantOpCity <- CQMOC.findByMerchantIdAndCity _mId _city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> _mId.getId <> "-city-" <> show _city)
   let platformType = fromMaybe DIBC.APPLICATION mbPlatformType
-      tierMatches route = maybe True (\tier -> route.serviceTierType == Just tier) mbServiceTier
+      -- A route may run more than one tier (route.applicableServiceTypes); serviceTierType alone is Nothing then.
+      tierMatches route = maybe True (\tier -> tier `elem` fromMaybe (maybeToList route.serviceTierType) route.applicableServiceTypes) mbServiceTier
   integratedBPPConfigs <- SIBC.findAllIntegratedBPPConfig merchantOpCity.id (frfsVehicleCategoryToBecknVehicleCategory _vehicleType) platformType
   SIBC.fetchAllIntegratedBPPConfigResult integratedBPPConfigs $ \integratedBPPConfig ->
     case (mbStartStationCode, mbEndStationCode) of
       (Just startStationCode, Just endStationCode) -> do
         directRoutesInfo <- filter (tierMatches . (.route)) <$> getPossibleRoutesBetweenEquivalentStops startStationCode endStationCode integratedBPPConfig
-        let directJourneys = map (\routeInfo -> FRFSTicketService.FRFSJourneyRouteAPI {legs = [FRFSTicketService.FRFSRouteLegAPI {legRoute = toFRFSRouteAPI integratedBPPConfig routeInfo, interchangeStopCode = Nothing}]}) directRoutesInfo
+        let directJourneys = map (\routeInfo -> FRFSTicketService.FRFSJourneyRouteAPI {legs = [FRFSTicketService.FRFSRouteLegAPI {legRoute = toFRFSRouteAPI integratedBPPConfig routeInfo, interchangeStopCode = Nothing, serviceTierType = routeInfo.route.serviceTierType, applicableServiceTypes = routeInfo.route.applicableServiceTypes}]}) directRoutesInfo
         if not (null directJourneys) || _vehicleType /= Spec.METRO
           then return directJourneys
           else do
@@ -333,7 +334,9 @@ getFrfsRoutesV2 (_personId, _mId) mbEndStationCode mbPlatformType mbServiceTier 
                   { legs =
                       [ FRFSTicketService.FRFSRouteLegAPI
                           { legRoute = FRFSTicketService.FRFSRouteAPI {totalStops = Nothing, stops = Nothing, waypoints = Nothing, timeBounds = Nothing, integratedBppConfigId = integratedBPPConfig.id, ..},
-                            interchangeStopCode = Nothing
+                            interchangeStopCode = Nothing,
+                            serviceTierType,
+                            applicableServiceTypes
                           }
                       ]
                   }
@@ -373,11 +376,11 @@ buildHopLeg integratedBPPConfig mbServiceTier isLastLeg hopLeg = do
   -- A stop pair can be served by more than one line, so an unmatched hop leg must be dropped
   -- rather than resolved to whichever route happens to come first. A route that doesn't carry
   -- the requested service tier is unmatched the same way.
-  let tierMatches ri = maybe True (\tier -> ri.route.serviceTierType == Just tier) mbServiceTier
+  let tierMatches ri = maybe True (\tier -> tier `elem` fromMaybe (maybeToList ri.route.serviceTierType) ri.route.applicableServiceTypes) mbServiceTier
       mbRouteInfo = find (\ri -> (ri.route.code == hopLeg.routeCode || ri.route.code `elem` hopLeg.alternateRouteCodes) && tierMatches ri) routesInfo
       interchangeStopCode = if isLastLeg then Nothing else Just hopLeg.destStopCode
   case mbRouteInfo of
-    Just routeInfo -> return $ Just FRFSTicketService.FRFSRouteLegAPI {legRoute = toFRFSRouteAPI integratedBPPConfig routeInfo, interchangeStopCode}
+    Just routeInfo -> return $ Just FRFSTicketService.FRFSRouteLegAPI {legRoute = toFRFSRouteAPI integratedBPPConfig routeInfo, interchangeStopCode, serviceTierType = routeInfo.route.serviceTierType, applicableServiceTypes = routeInfo.route.applicableServiceTypes}
     Nothing -> do
       -- Bare route metadata (no stops) isn't used here, since it would skip the stop-membership, direction and serviceability checks getPossibleRoutesBetweenTwoStops performs.
       logError $ "Metro hop leg not currently serviceable between " <> hopLeg.srcStopCode <> " and " <> hopLeg.destStopCode <> " for route " <> hopLeg.routeCode
