@@ -57,7 +57,7 @@ This restores last night's off-site backup into throwaway containers (about 70 s
     sudo ./launch-cleanup.sh              # who would go, and what stays. Writes nothing.
     sudo ./launch-cleanup.sh --apply      # does it
 
-> **While Apple or Google is still reviewing** (the launch plan of 2026-12-07: the clean-up runs the evening before, the reviews may not be over), add `--keep-review` to both commands: every account that has an `SMS_BYPASS` number — the two review accounts (`+222 22000701` passenger, `22000702` driver) and the owner's Algerian ones (`+213 0555000194..197`) — is left exactly as it is, out of the list and out of the « nobody is left » check, and `SMS_BYPASS` is not touched (the owner keeps it for the reviews: a bypass number whose account was erased signs into an empty account, and a driver's has no car and no approval). **The day the last review ends:** empty `SMS_BYPASS`, then run `sudo ./launch-cleanup.sh` and `--apply` again **without** the option: it finds exactly those accounts and erases them. Until then `launch-gate.sh` keeps two expected FAILs (the bypass, and the clean-up still finding accounts).
+> **While Apple or Google is still reviewing** (the launch plan of 2026-12-07: the clean-up runs the evening before, the reviews may not be over), add `--keep-review` to both commands: every account that has an `SMS_BYPASS` number — the two review accounts (`+222 22000701` passenger, `22000702` driver) and the owner's Algerian ones (`+213 0555000194..197`) — is left exactly as it is, out of the list and out of the « nobody is left » check, and `SMS_BYPASS` is not touched (the owner keeps it for the reviews: a bypass number whose account was erased signs into an empty account, and a driver's has no car and no approval). **The welcome gift of a kept account** (2026-12-07: 200 DA on `+213 0555000196`, from testing the acceptance) is NOT taken back while the reviews last: taking it back would leave that driver short of a day's credit, and « no top-up, no work » would keep the review driver offline. **The day the last review ends:** take the gift back (`db/welcome-credit/take-back.sql` in the website repository, the driver's id), empty `SMS_BYPASS`, then run `sudo ./launch-cleanup.sh` and `--apply` again **without** the option: it finds exactly those accounts and erases them. Until then `launch-gate.sh` keeps two expected FAILs (the bypass, and the clean-up still finding accounts).
 
 `--apply` takes a fresh backup first, dumps the three account schemas into `/root/pre-launch-clean/` (root-only: it is the way back if a number was wrong, and it holds **real** people's data), stops and removes the simulated fleet **before** erasing (otherwise the daemon signs the cars back in), erases each account with the console's own `anonymise.sql` (one transaction each, an audit row each), drops their Redis sessions and checks again. It asks you to type `erase N accounts`, N being what it found (16 with every test account still there, more with the review accounts).
 
@@ -86,10 +86,11 @@ What a person can find lying around from the phone-number protection work and th
 
 ### 3d. A fresh backup, and proof it can be restored
 
-    sudo ./backup.sh
-    ./restore.sh rehearse offsite:latest
+    sudo systemctl start movin-backup.service    # waits until it is done; it is a oneshot
+    sudo journalctl -u movin-backup.service -n 20 --no-pager
+    sudo ./restore.sh rehearse offsite:latest
 
-The second command is 3a without the hook. It must end *rehearsal passed*, with every table's rows exact and the sample of phone numbers decrypted. A backup nobody has restored is a hope.
+**Through the unit, not `sudo ./backup.sh`**: the off-site destination (`RCLONE_REMOTE`) is set in the unit, so a backup started by hand stays on the server only and says `BAD RCLONE_REMOTE is not set` (seen on 2026-12-07: the backup `launch-cleanup.sh --apply` takes itself is local for the same reason; it is still the way back, kept in `/var/backups/movin`). The last command is 3a without the hook. It must end *rehearsal passed*, with every table's rows exact and the sample of phone numbers decrypted. A backup nobody has restored is a hope.
 
 ### 3e. The gate
 
