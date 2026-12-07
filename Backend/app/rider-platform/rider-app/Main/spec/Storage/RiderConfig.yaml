@@ -82,6 +82,8 @@ RiderConfig:
       holdSeconds: Maybe Int # how long an unpaid parking booking holds its space; null = 300
       violationFines: Maybe ParkingViolationFines
       citizenReportLimits: Maybe CitizenReportLimits
+      towingFee: Maybe HighPrecMoney # null = 500
+      storageFeePerDay: Maybe HighPrecMoney # per started day a towed vehicle stays in the yard; null = 100
     ParkingViolationFines:
       derive: "Eq"
       clamping: Maybe Kernel.Types.Common.HighPrecMoney # null = 0
