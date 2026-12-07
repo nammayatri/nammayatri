@@ -10,6 +10,7 @@
 //     both stored forms of an Algerian number;
 //   * a kept number keeps its driver and its passenger, and nothing else does --
 //     not the same digits in the other country, not an erased « supprimé » row;
+//     with `passenger` or `driver` after it, only that side stays;
 //   * the ADMIN rows of the driver side are never touched;
 //   * every pre-launch record goes, whoever it belongs to;
 //   * a kept driver keeps his balance, as one opening line, with the ledger
@@ -139,6 +140,11 @@ const SCHEMA = `
   await driver('rv-d1', '+222', '22000702', 'Review driver');
   await rider('rv-r1', '+222', '22000701', 'Review passenger');
   await driver('rv-d2', '+213', '555000196', 'Review DZ driver', DZ);
+  // One side only: « +213 0790000001 passenger » and « +222 33000001 driver ».
+  await driver('p-only-d', '+213', '0790000001', 'His driver application', DZ);
+  await rider('p-only-r', '+213', '0790000001', 'Kept as passenger only');
+  await driver('d-only-d', '+222', '33000001', 'Kept as driver only');
+  await rider('d-only-r', '+222', '33000001', 'His passenger account');
   await rider('rv-r2', '+213', '0555000197', 'Review DZ passenger');
   // Gone: real-looking people not on the list, the same digits in the other
   // country, erased rows, the 2022 sample drivers.
@@ -150,8 +156,8 @@ const SCHEMA = `
   await driver('g-seed', '+91', '9999999999', 'Sample 2022');
   // The platform's own row on the driver side: never considered.
   await driver('admin-1', null, null, 'Admin', MR, 'ADMIN');
-  const KEPT_D = ['admin-1', 'k-dz-d', 'k-mr-d', 'rv-d1', 'rv-d2'];
-  const KEPT_R = ['k-dz-r', 'k-mr-r', 'rv-r1', 'rv-r2'];
+  const KEPT_D = ['admin-1', 'd-only-d', 'k-dz-d', 'k-mr-d', 'rv-d1', 'rv-d2'];
+  const KEPT_R = ['k-dz-r', 'k-mr-r', 'p-only-r', 'rv-r1', 'rv-r2'];
 
   const history = async () => {
     await db.exec(`
@@ -217,7 +223,7 @@ const SCHEMA = `
     INSERT INTO atlas_app.saved_location VALUES ('s1','k-mr-r'), ('s2','g-live-r');
     INSERT INTO atlas_app.person_flow_status VALUES ('k-mr-r','{"status":"PENDING_RATING","rideId":"r1"}',now()), ('g-live-r','{"status":"IDLE"}',now());
     INSERT INTO movin.driver_document VALUES ('k-dz-d','k-dz-d/licence.jpg'), ('g-live-d','g-live-d/licence.jpg');
-    INSERT INTO movin.driver_validation (driver_id) VALUES ('k-dz-d'), ('g-live-d');
+    INSERT INTO movin.driver_validation (driver_id) VALUES ('k-dz-d'), ('g-live-d'), ('p-only-d');
     INSERT INTO movin.driver_declaration VALUES ('g-live-d');
     INSERT INTO movin.driver_declaration_correction VALUES ('g-live-d');
     INSERT INTO movin.admin_audit VALUES ('owner@movin', 'deletion.anonymise');
@@ -234,7 +240,8 @@ const SCHEMA = `
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-reset-'));
   const keep = path.join(dir, 'keep.numbers');
-  const KEEP = '# the owner\'s list\n+213 0563000001\n+222 28000001\n+222   36000001  # spaces are fine\n\n+213 0563000001\n';
+  const KEEP = '# the owner\'s list\n+213 0563000001\n+222 28000001\n+222   36000001  # spaces are fine\n\n+213 0563000001\n'
+    + '+213 0790000001 passenger  # his own number: not a driver\n+222 33000001   driver\n';
   fs.writeFileSync(keep, KEEP);
   const fd = await fakeDocker.start(db);
   const env = { ...process.env, PATH: `${fd.bin}:${process.env.PATH}`, KEEP_FILE: keep, NEW_SINCE: '2026-12-01 00:00:00+00', FAKE_DOCKER_PORT: '' };
@@ -253,16 +260,17 @@ const SCHEMA = `
     let r = await run(['--rehearsal', 'fake-pg'], env);
     t.ok(r.code === 0, 'exit 0', r.out.slice(-600));
     const stays = (r.out.split('== who stays')[1] || '').split('== who goes')[0];
-    for (const name of ['Kept DZ driver', 'Kept DZ passenger, same number', 'Kept MR driver', 'Kept MR passenger', 'Review driver', 'Review passenger', 'Review DZ driver', 'Review DZ passenger']) {
+    for (const name of ['Kept DZ driver', 'Kept DZ passenger, same number', 'Kept MR driver', 'Kept MR passenger', 'Review driver', 'Review passenger', 'Review DZ driver', 'Review DZ passenger', 'Kept as passenger only', 'Kept as driver only']) {
       t.ok(stays.includes(name), `stays: ${name}`);
     }
     t.ok((stays.match(/STORE REVIEW/g) || []).length === 4, 'the four review accounts are marked as such');
     const goes = (r.out.split('== who goes')[1] || '').split('== the reset')[0];
-    for (const name of ['Not on the list', 'Not on the list either', 'Kept digits, other country', 'Sample 2022']) t.ok(goes.includes(name), `goes: ${name}`);
+    for (const name of ['Not on the list', 'Not on the list either', 'Kept digits, other country', 'Sample 2022', 'His driver application', 'His passenger account']) t.ok(goes.includes(name), `goes: ${name}`);
+    t.ok(!/His (driver application|passenger account)/.test(stays), 'the side the list did not name is not in « who stays »', stays);
     t.ok(!/Kept|Review/.test(goes.replace('Kept digits, other country', '')), 'no kept or review account is in « who goes »', goes);
     t.ok(/1 driver\(s\) and 1 passenger\(s\)/.test(goes), 'the erased rows are counted');
-    t.ok(/kept: 4 driver\(s\), 4 passenger\(s\), of which 4 store-review/.test(r.out), 'kept: 4 + 4, of which 4 review accounts', r.out.split('\n').filter((l) => /kept:/.test(l)).join());
-    t.ok(/4 driver\(s\) and 2 passenger\(s\) would be deleted/.test(r.out), 'four drivers and two passengers would go', r.out.split('\n').filter((l) => /would be deleted/.test(l)).join());
+    t.ok(/kept: 5 driver\(s\), 5 passenger\(s\), of which 4 store-review/.test(r.out), 'kept: 5 + 5, of which 4 review accounts', r.out.split('\n').filter((l) => /kept:/.test(l)).join());
+    t.ok(/5 driver\(s\) and 3 passenger\(s\) would be deleted/.test(r.out), 'five drivers and three passengers would go', r.out.split('\n').filter((l) => /would be deleted/.test(l)).join());
     t.ok(/dry run: all of that was rolled back/.test(r.out), 'says it rolled back');
     t.ok((await snapshot()) === before, 'and nothing changed');
 
@@ -279,7 +287,11 @@ const SCHEMA = `
     await refuse('a line that is not a number', ['--rehearsal', 'fake-pg', '--apply'], { KEEP_FILE: path.join(dir, 'bad') }, /not a Mauritanian .* or Algerian/);
     fs.writeFileSync(path.join(dir, 'typo'), '+213 0563000001\n+222 28000009\n');
     await refuse('a number that matches no account (a typo)', ['--rehearsal', 'fake-pg', '--apply'], { KEEP_FILE: path.join(dir, 'typo') }, /match no account.*\+222 28000009/s);
-    await refuse('more drivers than it was written for', ['--rehearsal', 'fake-pg', '--apply'], { MAX_GONE_DRIVERS: '3' }, /4 drivers would go; at most 3/);
+    fs.writeFileSync(path.join(dir, 'side'), '+213 0563000001\n+222 28000001 passenger\n');
+    await refuse('a side that number does not have (a driver kept as « passenger »)', ['--rehearsal', 'fake-pg', '--apply'], { KEEP_FILE: path.join(dir, 'side') }, /match no account.*\+222 28000001 passenger/s);
+    fs.writeFileSync(path.join(dir, 'word'), '+213 0563000001 chauffeur\n');
+    await refuse('a word after the number that is not passenger or driver', ['--rehearsal', 'fake-pg', '--apply'], { KEEP_FILE: path.join(dir, 'word') }, /not a Mauritanian .* or Algerian/);
+    await refuse('more drivers than it was written for', ['--rehearsal', 'fake-pg', '--apply'], { MAX_GONE_DRIVERS: '3' }, /5 drivers would go; at most 3/);
     await db.sql("UPDATE atlas_driver_offer_bpp.ride SET status = 'INPROGRESS' WHERE id = 'dr2'");
     await refuse('a ride in progress', ['--rehearsal', 'fake-pg', '--apply'], {}, /1 ride\(s\) are not finished/);
     await db.sql("UPDATE atlas_driver_offer_bpp.ride SET status = 'CANCELLED' WHERE id = 'dr2'");
@@ -292,7 +304,7 @@ const SCHEMA = `
     t.ok(rr.code === 1 && /NEW SINCE THE LIST: passenger ?\| ?\+222 ?\| ?22445566 ?\| ?Signed up tonight/.test(rr.out) && /--include-new/.test(rr.out), 'an account made after the list was read: stopped, naming it', rr.out.slice(-400));
     t.ok((await snapshot()) === before2, 'and nothing changed');
     rr = await run(['--rehearsal', 'fake-pg', '--include-new'], env);
-    t.ok(rr.code === 0 && /3 passenger\(s\) would be deleted/.test(rr.out), 'with --include-new it goes on (dry run here)', rr.out.slice(-300));
+    t.ok(rr.code === 0 && /4 passenger\(s\) would be deleted/.test(rr.out), 'with --include-new it goes on (dry run here)', rr.out.slice(-300));
 
     t.section('3. one failure inside the reset changes nothing');
     await db.exec("CREATE TABLE atlas_app.stranger (ride_id text REFERENCES atlas_app.ride (id)); INSERT INTO atlas_app.stranger VALUES ('r1');");
@@ -332,7 +344,9 @@ const SCHEMA = `
     }
     for (const tbl of ['driver_license', 'image', 'driver_rc_association', 'idfy_verification']) t.ok((await n(`atlas_driver_offer_bpp.${tbl}`)) === 0, `${tbl}: the gone driver's rows are gone`);
     t.ok((await q('SELECT driver_id FROM movin.driver_document')).map((x) => x.driver_id).join() === 'k-dz-d', 'papers: the kept driver\'s stay, the gone driver\'s go');
-    t.ok((await q('SELECT driver_id FROM movin.driver_validation')).map((x) => x.driver_id).join() === 'k-dz-d', 'approval: the kept driver keeps his');
+    t.ok((await n('movin.driver_validation')) === 0, 'the console\'s history of decisions is gone, the kept drivers\' too');
+    t.ok((await q("SELECT 1 FROM atlas_driver_offer_bpp.driver_information WHERE driver_id = 'k-dz-d'")).length === 1, 'and the kept driver\'s own record (his approval) stays');
+    t.ok((await q("SELECT 1 FROM atlas_driver_offer_bpp.person WHERE id IN ('p-only-d', 'd-only-r') UNION ALL SELECT 1 FROM atlas_app.person WHERE id = 'd-only-r'")).length === 0, 'the side the list did not name is deleted');
     t.ok((await n('movin.driver_declaration')) === 0 && (await n('movin.driver_declaration_correction')) === 0, 'the gone driver\'s declaration and correction are gone');
     t.ok((await n('movin.admin_audit')) === 1, 'admin_audit is untouched');
 

@@ -19,12 +19,15 @@
 # The numbers in $KEEP_FILE (default /opt/ny/secrets/launch-keep.numbers, NOT in
 # git: this repository is public), one per line, `+213 05XXXXXXXX` or
 # `+222 2XXXXXXX`; # starts a comment. A kept number keeps its driver AND its
-# passenger account. The store-review numbers are kept ALWAYS, whatever the file
+# passenger account; `passenger` or `driver` after it keeps only that one, and
+# the other is deleted (the owner, 2026-12-07: his own number stays a passenger,
+# not a driver). The store-review numbers are kept ALWAYS, whatever the file
 # says (the owner, 2026-12-07: « don't delete them ever »): +222 22000701 /
 # 22000702 and +213 0555000194..197. The two ADMIN rows of the driver side are
 # never considered.
 #
-# A kept account keeps its papers, its approval, its sessions, its saved places
+# A kept account keeps its papers, its approval (driver_information.enabled; the
+# console's history of decisions goes like the rest), its sessions, its saved places
 # and its wallet BALANCE, which becomes one « opening balance » line (the ledger
 # history goes; a welcome gift's own row stays, for take-back.sql). Its rides,
 # ratings and the rest of its history go like everyone's.
@@ -36,8 +39,10 @@
 # including the deletions that people asked for.
 #
 # ── It refuses, changing nothing, when ─────────────────────────────────────
-#   * the keep file is missing, empty, or has a line that is not a number;
-#   * a number in it matches no account (a typo would delete the person meant);
+#   * the keep file is missing, empty, or has a line that is not a number
+#     (optionally followed by `passenger` or `driver`);
+#   * a number in it matches no account, of that side when one is named (a typo
+#     would delete the person meant);
 #   * an account it would delete was made after $NEW_SINCE, i.e. after the owner
 #     read the list (--include-new to go on anyway, once he has looked);
 #   * a ride is not finished, or a deletion request is still open;
@@ -86,7 +91,7 @@ while [ $# -gt 0 ]; do
     --apply) APPLY=1 ;;
     --rehearsal) REHEARSAL=1; PG="${2:?--rehearsal needs the database container}"; shift ;;
     --include-new) INCLUDE_NEW=1 ;;
-    -h|--help) sed -n '2,58p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,62p' "$0"; exit 0 ;;
     *) echo "usage: ./launch-reset.sh [--apply] [--rehearsal CONTAINER] [--include-new]" >&2; exit 2 ;;
   esac
   shift
@@ -107,44 +112,49 @@ docker inspect -f '{{.State.Running}}' "$PG" 2>/dev/null | grep -qx true || die 
 pg -At -c 'select 1' >/dev/null || die "the database does not answer"
 ok "the database $PG / $DB answers"
 [ -f "$RESET_SQL" ] || die "$RESET_SQL is missing"
-[ -f "$KEEP_FILE" ] || die "the keep list $KEEP_FILE is missing: one number per line, e.g. +213 05XXXXXXXX"
+[ -f "$KEEP_FILE" ] || die "the keep list $KEEP_FILE is missing: one number per line, e.g. +213 05XXXXXXXX (or +213 05XXXXXXXX passenger)"
 
 # The keep list, checked line by line: a line that is not a number stops it.
 KEEP_LINES="$(sed -e 's/#.*//' -e 's/[[:space:]]\+/ /g' -e 's/^ //' -e 's/ $//' "$KEEP_FILE" | grep -v '^$' || true)"
 [ -n "$KEEP_LINES" ] || die "the keep list $KEEP_FILE has no number in it: that would delete everyone but the review accounts"
 while read -r line; do
-  [[ "$line" =~ ^\+222\ [234][0-9]{7}$ || "$line" =~ ^\+213\ 0?[567][0-9]{8}$ ]] \
-    || die "not a Mauritanian (+222 8 digits) or Algerian (+213 0 and 9 digits) number in the keep list: « $line »"
+  [[ "$line" =~ ^\+222\ [234][0-9]{7}(\ (passenger|driver))?$ || "$line" =~ ^\+213\ 0?[567][0-9]{8}(\ (passenger|driver))?$ ]] \
+    || die "not a Mauritanian (+222 8 digits) or Algerian (+213 0 and 9 digits) number, optionally followed by passenger or driver, in the keep list: « $line »"
 done <<<"$KEEP_LINES"
 ok "the keep list: $(wc -l <<<"$KEEP_LINES") number(s), plus the 6 store-review numbers, always"
 
 # One VALUES row per stored form: Algerian numbers are seen with and without the trunk zero.
+# d / r: whether the number keeps its driver / its passenger account (both, unless one is named).
 values() {
-  local review="$1" cc num
-  while read -r cc num; do
+  local review="$1" cc num role d r
+  while read -r cc num role; do
     [ -n "$cc" ] || continue
+    d=true r=true
+    case "$role" in passenger) d=false ;; driver) r=false ;; esac
     if [ "$cc" = "+213" ]; then
       num="${num#0}"
-      printf "('%s','0%s',%s),('%s','%s',%s),\n" "$cc" "$num" "$review" "$cc" "$num" "$review"
+      printf "('%s','0%s',%s,%s,%s),('%s','%s',%s,%s,%s),\n" "$cc" "$num" "$review" "$d" "$r" "$cc" "$num" "$review" "$d" "$r"
     else
-      printf "('%s','%s',%s),\n" "$cc" "$num" "$review"
+      printf "('%s','%s',%s,%s,%s),\n" "$cc" "$num" "$review" "$d" "$r"
     fi
   done
 }
 KEEP_VALUES="$( { values true <<<"$REVIEW"; values false <<<"$KEEP_LINES"; } | sed '$ s/,$//')"
 HEADER="BEGIN;
 SET LOCAL lock_timeout = '10s';
-CREATE TEMP TABLE _keep_num (cc text, num text, review boolean) ON COMMIT DROP;
+CREATE TEMP TABLE _keep_num (cc text, num text, review boolean, d boolean, r boolean) ON COMMIT DROP;
 INSERT INTO _keep_num VALUES
 $KEEP_VALUES;"
 # The same list, for the reads below (outside the reset's transaction).
-KEEP_CTE="WITH k(cc, num, review) AS (VALUES $(tr -d '\n' <<<"$KEEP_VALUES"))"
+KEEP_CTE="WITH k(cc, num, review, d, r) AS (VALUES $(tr -d '\n' <<<"$KEEP_VALUES"))"
 
-missing="$(while read -r cc num; do
+missing="$(while read -r cc num role; do
   n="${num#0}"
-  c=$(count "select (select count(*) from atlas_driver_offer_bpp.person where role = 'DRIVER' and mobile_country_code = '$cc' and unencrypted_mobile_number in ('$num','$n','0$n'))
-             + (select count(*) from atlas_app.person where role = 'USER' and mobile_country_code = '$cc' and unencrypted_mobile_number in ('$num','$n','0$n'))")
-  if [ "$c" = 0 ]; then printf '%s %s; ' "$cc" "$num"; fi
+  dsql="(select count(*) from atlas_driver_offer_bpp.person where role = 'DRIVER' and mobile_country_code = '$cc' and unencrypted_mobile_number in ('$num','$n','0$n'))"
+  rsql="(select count(*) from atlas_app.person where role = 'USER' and mobile_country_code = '$cc' and unencrypted_mobile_number in ('$num','$n','0$n'))"
+  case "$role" in passenger) dsql=0 ;; driver) rsql=0 ;; esac
+  c=$(count "select $dsql + $rsql")
+  if [ "$c" = 0 ]; then printf '%s %s %s; ' "$cc" "$num" "$role"; fi
 done <<<"$KEEP_LINES")"
 [ -z "$missing" ] || die "these numbers of the keep list match no account (a typo would delete the person meant): $missing"
 ok "every number of the keep list matches an account"
@@ -161,23 +171,23 @@ say "who stays"
 pg -F' | ' -At -c "$KEEP_CTE
   select 'driver', p.mobile_country_code, p.unencrypted_mobile_number, coalesce(p.first_name,''), to_char(p.created_at,'YYYY-MM-DD'),
          case when bool_or(k.review) then 'STORE REVIEW' else '' end
-    from atlas_driver_offer_bpp.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number
+    from atlas_driver_offer_bpp.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.d
    where p.role = 'DRIVER' group by p.id, 2, 3, 4, 5
   union all
   select 'passenger', p.mobile_country_code, p.unencrypted_mobile_number, coalesce(p.first_name,''), to_char(p.created_at,'YYYY-MM-DD'),
          case when bool_or(k.review) then 'STORE REVIEW' else '' end
-    from atlas_app.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number
+    from atlas_app.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.r
    where p.role = 'USER' group by p.id, 2, 3, 4, 5
   order by 1, 2, 3" | sed 's/^/   /'
 
 say "who goes"
 GONE_LIVE="$(pg -F' | ' -At -c "$KEEP_CTE
   select 'driver', p.mobile_country_code, p.unencrypted_mobile_number, coalesce(p.first_name,''), to_char(p.created_at,'YYYY-MM-DD HH24:MI')
-    from atlas_driver_offer_bpp.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number
+    from atlas_driver_offer_bpp.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.d
    where p.role = 'DRIVER' and k.cc is null and p.unencrypted_mobile_number is not null
   union all
   select 'passenger', p.mobile_country_code, p.unencrypted_mobile_number, coalesce(p.first_name,''), to_char(p.created_at,'YYYY-MM-DD HH24:MI')
-    from atlas_app.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number
+    from atlas_app.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.r
    where p.role = 'USER' and k.cc is null and p.unencrypted_mobile_number is not null
   order by 1, 2, 5")"
 info "accounts with a number (people who could still sign in), deleted:"
@@ -187,11 +197,11 @@ info "accounts already erased (« supprimé », no number), deleted: $erased"
 
 NEW="$(pg -F' | ' -At -c "$KEEP_CTE
   select 'driver', p.mobile_country_code, p.unencrypted_mobile_number, coalesce(p.first_name,''), p.created_at
-    from atlas_driver_offer_bpp.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number
+    from atlas_driver_offer_bpp.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.d
    where p.role = 'DRIVER' and k.cc is null and p.created_at >= '$NEW_SINCE'
   union all
   select 'passenger', p.mobile_country_code, p.unencrypted_mobile_number, coalesce(p.first_name,''), p.created_at
-    from atlas_app.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number
+    from atlas_app.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.r
    where p.role = 'USER' and k.cc is null and p.created_at >= '$NEW_SINCE'")"
 if [ -n "$NEW" ]; then
   sed 's/^/   NEW SINCE THE LIST: /' <<<"$NEW"
@@ -246,14 +256,14 @@ if [ "$REHEARSAL" != 1 ]; then
   ok "$DUMP ($(du -h "$DUMP" | cut -f1)), root-only. REAL data: remove it when the launch has settled."
 
   # Read before the rows that hold them are gone.
-  TOKENS="$(count "$KEEP_CTE select t.token from atlas_driver_offer_bpp.registration_token t where t.entity_id::text not in (select p.id::text from atlas_driver_offer_bpp.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number)
-                    union all select t.token from atlas_app.registration_token t where t.entity_id::text not in (select p.id::text from atlas_app.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number)")"
-  GONE_IDS="$(count "$KEEP_CTE select p.id::text from atlas_driver_offer_bpp.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number where p.role = 'DRIVER' and k.cc is null
-                     union all select p.id::text from atlas_app.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number where p.role = 'USER' and k.cc is null")"
-  KEEP_DRIVER_IDS="$(count "$KEEP_CTE select p.id::text from atlas_driver_offer_bpp.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number where p.role = 'DRIVER'")"
+  TOKENS="$(count "$KEEP_CTE select t.token from atlas_driver_offer_bpp.registration_token t where t.entity_id::text not in (select p.id::text from atlas_driver_offer_bpp.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.d)
+                    union all select t.token from atlas_app.registration_token t where t.entity_id::text not in (select p.id::text from atlas_app.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.r)")"
+  GONE_IDS="$(count "$KEEP_CTE select p.id::text from atlas_driver_offer_bpp.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.d where p.role = 'DRIVER' and k.cc is null
+                     union all select p.id::text from atlas_app.person p left join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.r where p.role = 'USER' and k.cc is null")"
+  KEEP_DRIVER_IDS="$(count "$KEEP_CTE select p.id::text from atlas_driver_offer_bpp.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.d where p.role = 'DRIVER'")"
   # maps-shim/avatars.js: d_<driver id>, h_<first 32 hex of the passenger's number hash>.
   KEEP_AVATARS="$( { sed 's/^/d_/' <<<"$KEEP_DRIVER_IDS";
-                     count "$KEEP_CTE select 'h_' || left(encode(p.mobile_number_hash, 'hex'), 32) from atlas_app.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number where p.role = 'USER' and p.mobile_number_hash is not null"; } | grep -v '^d_$' || true)"
+                     count "$KEEP_CTE select 'h_' || left(encode(p.mobile_number_hash, 'hex'), 32) from atlas_app.person p join k on k.cc = p.mobile_country_code and k.num = p.unencrypted_mobile_number and k.r where p.role = 'USER' and p.mobile_number_hash is not null"; } | grep -v '^d_$' || true)"
 fi
 
 say "the reset, kept"

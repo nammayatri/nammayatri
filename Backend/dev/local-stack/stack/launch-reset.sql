@@ -9,21 +9,24 @@
 -- database, and this file deletes.
 --
 -- What the script has already put in front, in the same transaction:
---   _keep_num (cc, num)  the numbers to keep, both forms of an Algerian one;
---                        the store-review numbers are always among them.
+--   _keep_num (cc, num, review, d, r)  the numbers to keep, both forms of an
+--                        Algerian one; d / r: it keeps its driver / its passenger
+--                        account (both unless the list named one side); the
+--                        store-review numbers are always among them, both sides.
 --
 -- ── Who stays and who goes ────────────────────────────────────────────────
--- By number, on either side: a kept number keeps its driver AND its passenger.
+-- By number, on either side: a kept number keeps its driver AND its passenger,
+-- unless the list named one side (the other is then deleted like anyone's).
 -- DISTINCT: a number may be listed twice (once as a review number too).
 -- Only DRIVER and USER rows are considered: the two ADMIN rows of the driver
 -- side are the platform's own and are never touched.
 CREATE TEMP TABLE _keep_driver ON COMMIT DROP AS
   SELECT DISTINCT p.id::text AS id FROM atlas_driver_offer_bpp.person p
-    JOIN _keep_num k ON k.cc = p.mobile_country_code AND k.num = p.unencrypted_mobile_number
+    JOIN _keep_num k ON k.cc = p.mobile_country_code AND k.num = p.unencrypted_mobile_number AND k.d
    WHERE p.role = 'DRIVER';
 CREATE TEMP TABLE _keep_rider ON COMMIT DROP AS
   SELECT DISTINCT p.id::text AS id FROM atlas_app.person p
-    JOIN _keep_num k ON k.cc = p.mobile_country_code AND k.num = p.unencrypted_mobile_number
+    JOIN _keep_num k ON k.cc = p.mobile_country_code AND k.num = p.unencrypted_mobile_number AND k.r
    WHERE p.role = 'USER';
 CREATE TEMP TABLE _gone_driver ON COMMIT DROP AS
   SELECT p.id::text AS id FROM atlas_driver_offer_bpp.person p
@@ -124,6 +127,9 @@ DELETE FROM movin.deletion_request;
 DELETE FROM movin.suggested_place_decision;
 DELETE FROM movin.suggested_place;            -- its photos go with it (ON DELETE CASCADE)
 DELETE FROM movin.message_send;
+-- The console's « Décisions » history, the kept drivers' too (the owner,
+-- 2026-12-07). Approval itself is driver_information.enabled and stays.
+DELETE FROM movin.driver_validation;
 
 -- Whatever a kept person was in the middle of pointed at the rows above.
 UPDATE atlas_app.person_flow_status SET flow_status = '{"status":"IDLE"}', updated_at = now()
@@ -149,7 +155,6 @@ DELETE FROM atlas_app.person_flow_status WHERE person_id::text IN (SELECT id FRO
 DELETE FROM atlas_app.registration_token WHERE entity_id::text IN (SELECT id FROM _gone_rider);
 DELETE FROM atlas_app.person             WHERE id::text IN (SELECT id FROM _gone_rider);
 
-DELETE FROM movin.driver_validation             WHERE driver_id IN (SELECT id FROM _gone_driver);
 DELETE FROM movin.driver_document               WHERE driver_id IN (SELECT id FROM _gone_driver);
 DELETE FROM movin.driver_declaration_correction WHERE driver_id IN (SELECT id FROM _gone_driver);
 DELETE FROM movin.driver_declaration            WHERE driver_id IN (SELECT id FROM _gone_driver);
