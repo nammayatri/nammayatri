@@ -454,6 +454,8 @@ types:
   FRFSRouteLegAPI:
     legRoute: FRFSRouteAPI
     interchangeStopCode: "Maybe !Text"
+    serviceTierType: Maybe ServiceTierType
+    applicableServiceTypes: "Maybe [ServiceTierType]"
     derive: "Show"
 
   FRFSJourneyRouteAPI:
