@@ -98,7 +98,9 @@ isAllowedExtraFee extraFee val = extraFee.minFee <= val && val <= extraFee.maxFe
 -- | Everything needed to build a driver quote, cache its fare policy, event-stream it, and offer it to the BAP.
 -- Shared by acceptDynamicOfferDriverRequest and every path that replays it server-side (silent-assign, reassignment on cancel/pickup-stall/schedule-update).
 type AcceptDynamicOfferFlow m r c =
-  ( MonadFlow m,
+  ( HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool,
+    MonadFlow m,
     MonadReader r m,
     CoreMetrics m,
     CacheFlow m r,
