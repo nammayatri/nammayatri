@@ -16,12 +16,10 @@ module Domain.Action.Internal.SendPasswordResetEmail
   ( sendPasswordResetEmail,
     SendPasswordResetEmailReq (..),
     PasswordEmailKind (..),
-    renderTemplate,
   )
 where
 
 import qualified Control.Exception as E
-import qualified Data.Text as T
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Email.Flow as Email
 import qualified Email.Types as EmailT
@@ -38,25 +36,8 @@ import qualified Storage.CachedQueries.Merchant.MerchantMessage as CQMM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Tools.Fields as Fields
-
--- | Which Control Centre password email to send.
-data PasswordEmailKind
-  = -- | A super admin forced a password reset (the default, for callers that send no kind).
-    FORCE_RESET
-  | -- | The user asked for a reset link from the login page; needs @resetLink@.
-    FORGOT_PASSWORD
-  | -- | The password was just changed through a reset link.
-    PASSWORD_CHANGED
-  deriving (Show, Eq, Generic, FromJSON, ToJSON, ToSchema)
-
--- | A Control Centre user to email about their password. @resetLink@ carries a one-time secret:
--- never log it.
-data SendPasswordResetEmailReq = SendPasswordResetEmailReq
-  { email :: Text,
-    kind :: Maybe PasswordEmailKind,
-    resetLink :: Maybe Text
-  }
-  deriving (Generic, FromJSON, ToJSON, ToSchema)
+import "lib-dashboard" Tools.InternalClient (PasswordEmailKind (..), SendPasswordResetEmailReq (..))
+import "lib-dashboard" Tools.PasswordEmailContent (defaultBody, defaultSubject, renderTemplate)
 
 messageKey :: PasswordEmailKind -> DMM.MessageKey
 messageKey = \case
@@ -64,38 +45,12 @@ messageKey = \case
   FORGOT_PASSWORD -> DMM.DASHBOARD_FORGOT_PASSWORD_EMAIL
   PASSWORD_CHANGED -> DMM.DASHBOARD_PASSWORD_CHANGED_EMAIL
 
-defaultSubject :: PasswordEmailKind -> Text
-defaultSubject = \case
-  FORCE_RESET -> "Password reset requested"
-  FORGOT_PASSWORD -> "Reset your Control Centre password"
-  PASSWORD_CHANGED -> "Your Control Centre password was changed"
-
--- | Used when the operating city has no template row for the kind. The support line is only
--- included when the city has a support address.
-defaultBody :: PasswordEmailKind -> Maybe Text -> Text
-defaultBody kind mbSupportEmail = T.intercalate "\n\n" $ case kind of
-  FORCE_RESET ->
-    [ "An administrator requires you to set a new password for your Control Centre account ({#email#}).",
-      "You have been signed out. Go to the Control Centre login page and choose Reset password to get a link by email."
-    ]
-      <> supportLine "If you did not expect this, please contact {#supportEmail#}."
-  FORGOT_PASSWORD ->
-    [ "We received a request to reset the password for your Control Centre account ({#email#}).",
-      "Open this link to set a new password:\n{#link#}",
-      "The link works once and expires in 30 minutes. If you did not ask for this, ignore this email: your password stays the same."
-    ]
-  PASSWORD_CHANGED ->
-    [ "The password for your Control Centre account ({#email#}) was just changed, and you were signed out everywhere."
-    ]
-      <> maybe ["If this was not you, contact your administrator right away."] (const ["If this was not you, contact {#supportEmail#} right away."]) mbSupportEmail
-  where
-    supportLine l = maybe [] (const [l]) mbSupportEmail
-
 -- | Sends one of the Control Centre password emails (see 'PasswordEmailKind'). Works for every
 -- merchant:
 --
 -- * text: the operating city's merchant message row for the kind when there is one
---   (@title@ = subject, @message@ = body), otherwise the defaults above;
+--   (@title@ = subject, @message@ = body), otherwise the shared defaults
+--   ("Tools.PasswordEmailContent", also used by the rider app);
 -- * From: the row's @senderEmail@, otherwise the city's email OTP sender
 --   (@transporterConfig.emailOtpConfig.fromEmail@), the address the 2FA OTP emails already use;
 -- * support address: the first of the city's @supportEmails@, when set.
@@ -147,14 +102,3 @@ sendPasswordResetEmail apiKey merchantShortIdText city req = do
           logError $ "Failed to send " <> show kind <> " password email for merchantOperatingCityId " <> merchantOpCity.id.getId
           throwError $ InternalError "Failed to send password email"
         Right _ -> pure Success
-
--- | Fills the placeholders {#email#}, {#supportEmail#} and {#link#}. A template that mentions the
--- support address in a city without one gets "your administrator" instead. The link is filled
--- last so that placeholder-like text inside it is never expanded.
-renderTemplate :: SendPasswordResetEmailReq -> Maybe Text -> Text -> Text
-renderTemplate req mbSupportEmail =
-  replacePlaceholder "link" (fromMaybe "" req.resetLink)
-    . replacePlaceholder "supportEmail" (fromMaybe "your administrator" mbSupportEmail)
-    . replacePlaceholder "email" req.email
-  where
-    replacePlaceholder key = T.replace ("{#" <> key <> "#}")

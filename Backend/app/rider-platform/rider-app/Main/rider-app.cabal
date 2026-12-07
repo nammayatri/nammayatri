@@ -79,6 +79,7 @@ library
       API.Internal.Rating
       API.Internal.RideSearchExpired
       API.Internal.SendEmailOTP
+      API.Internal.SendPasswordResetEmail
       API.Internal.SendSMS
       API.Internal.Sos
       API.Internal.StopEvents
@@ -308,6 +309,7 @@ library
       Domain.Action.Internal.Rating
       Domain.Action.Internal.RideSearchExpired
       Domain.Action.Internal.SendEmailOTP
+      Domain.Action.Internal.SendPasswordResetEmail
       Domain.Action.Internal.SendSMS
       Domain.Action.Internal.Sos
       Domain.Action.Internal.StopEvents
