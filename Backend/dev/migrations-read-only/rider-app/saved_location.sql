@@ -29,3 +29,31 @@ ALTER TABLE atlas_app.saved_location ADD COLUMN location_name character varying(
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.saved_location ADD COLUMN preferred_service_tier_type character varying(60) ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.saved_location ADD COLUMN route_code character varying(255) ;
+ALTER TABLE atlas_app.saved_location ADD COLUMN reminder_time character varying(5) ;
+ALTER TABLE atlas_app.saved_location ADD COLUMN recurrence_rule_days integer[] ;
+ALTER TABLE atlas_app.saved_location ADD COLUMN kind character varying(30)  default 'PLACE';
+ALTER TABLE atlas_app.saved_location ADD COLUMN from_stop_code character varying(255) ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.saved_location ADD COLUMN merchant_operating_city_id character varying(36) ;
+ALTER TABLE atlas_app.saved_location ADD COLUMN merchant_id character varying(36) ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.saved_location ADD COLUMN activity_started_at timestamp with time zone ;
+ALTER TABLE atlas_app.saved_location ADD COLUMN activity_push_token text ;
+ALTER TABLE atlas_app.saved_location ADD COLUMN rider_geo_hash character varying(12) ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.saved_location ADD COLUMN reminder_schedule_version integer ;

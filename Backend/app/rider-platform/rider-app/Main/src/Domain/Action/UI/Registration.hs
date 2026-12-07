@@ -84,9 +84,11 @@ import qualified Domain.Types.PersonDisability as Fields
 import qualified Domain.Types.PersonStats as DPS
 import Domain.Types.RegistrationToken (RegistrationToken)
 import qualified Domain.Types.RegistrationToken as SR
+import qualified Domain.Types.SavedReqLocation as DSRL
 import qualified Domain.Types.Yudhishthira as Y
 import qualified Email.Flow as Email
 import Email.Types (EmailServiceConfig)
+import Environment (Flow)
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions as B
@@ -125,6 +127,7 @@ import qualified SharedLogic.AppAttestation as SAttestation
 import qualified SharedLogic.External.Nandi.Flow as NandiFlow
 import SharedLogic.External.Nandi.Types (GimsVerifyReq (..))
 import qualified SharedLogic.External.Nandi.Types as Fields
+import SharedLogic.FavouriteBusCardSender (endCard)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MerchantConfig as SMC
 import qualified SharedLogic.OTP as SOTP
@@ -148,6 +151,7 @@ import qualified Storage.Queries.PersonPTStats as QPersonPTStats
 import qualified Storage.Queries.PersonStats as QPS
 import qualified Storage.Queries.RegistrationToken as RegistrationToken
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.SavedReqLocation as QSavedReqLocation
 import qualified System.Environment as SE
 import qualified TempAppCode.Flow as TempAppCode
 import TempAppCode.Types
@@ -1060,6 +1064,7 @@ buildPerson req identifierType notificationToken clientBundleVersion clientSdkVe
         payoutVpa = Nothing,
         frequentLocGeohashes = Just [],
         liveActivityToken = Nothing,
+        busEtaPushToStartToken = Nothing,
         dateOfBirth = Nothing,
         profilePicture = Nothing,
         verificationChannel = Nothing,
@@ -1464,19 +1469,28 @@ cleanCachedTokens personId = do
     let key = authTokenCacheKey regToken.token
     void $ Redis.del key
 
-logout ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    Redis.HedisFlow m r
-  ) =>
-  Id SP.Person ->
-  m APISuccess
+logout :: Id SP.Person -> Flow APISuccess
 logout personId = do
+  -- the end push needs the device token, so running favourite-bus cards end before it is cleared
+  endRunningFavouriteBusCards personId
   cleanCachedTokens personId
   void $ Person.updateDeviceToken Nothing personId
+  -- The favourite-bus card is started remotely through this token, so it must not outlive the login on a shared phone.
+  void $ Person.updateBusEtaPushToStartToken Nothing personId
   void $ RegistrationToken.deleteByPersonId personId
   DOpenMeter.autoEndRunningRides personId
   pure AP.Success
+
+endRunningFavouriteBusCards :: Id SP.Person -> Flow ()
+endRunningFavouriteBusCards personId =
+  withTryCatch "logout:endFavouriteBusCards" endAll
+    >>= either (\err -> logError $ "FAV_BUS_LOGOUT_END_FAILED riderId=" <> personId.getId <> " err=" <> show err) pure
+  where
+    endAll = do
+      running <- filter (isJust . (.activityStartedAt)) <$> QSavedReqLocation.findAllBusRouteByRiderId personId
+      unless (null running) $ do
+        person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+        for_ running $ endCard person
 
 authHitOTPChannel :: Id SP.Person -> Text
 authHitOTPChannel personId = "BAP:Registration:auth" <> getId personId <> ":OtpChannel"

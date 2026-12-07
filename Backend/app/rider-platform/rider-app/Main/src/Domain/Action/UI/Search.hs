@@ -132,8 +132,8 @@ hotSpotUpdate ::
   Maybe HotSpotConfig ->
   m ()
 hotSpotUpdate merchantId mbFavourite origin isSourceManuallyMoved mbHotSpotConfig = case mbFavourite of
-  Just SavedReqLocation {..} ->
-    frequencyUpdator merchantId origin.gps (Just origin.address) (bool NonManualSaved ManualSaved (isMoved == Just True)) mbHotSpotConfig
+  Just SavedReqLocation {isMoved = savedIsMoved} ->
+    frequencyUpdator merchantId origin.gps (Just origin.address) (bool NonManualSaved ManualSaved (savedIsMoved == Just True)) mbHotSpotConfig
   Nothing ->
     frequencyUpdator merchantId origin.gps (Just origin.address) (bool NonManualPickup ManualPickup (isSourceManuallyMoved == Just True)) mbHotSpotConfig
 
