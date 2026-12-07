@@ -33,6 +33,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as Fields
 import qualified Domain.Types.Ride as Ride
 import qualified Domain.Types.TicketBooking as Fields
+import qualified Domain.Types.TicketPlace as DTP
 import Kernel.External.Encryption
 import qualified Kernel.External.Notification as Notification
 import qualified Kernel.External.Payment.Interface as Payment
@@ -73,6 +74,7 @@ import SharedLogic.Offer
 import qualified SharedLogic.RiderPayment.Refund as Refund
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
+import Storage.Beam.VehicleRecovery ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
 import qualified Storage.CachedQueries.Merchant as CQM
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
@@ -90,6 +92,7 @@ import qualified Storage.Queries.PurchasedPass as QPurchasedPass
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.TicketBooking as QTB
+import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import Tools.Error
 import qualified Tools.Fields as Fields
 import Tools.Metrics.BAPMetrics
@@ -97,6 +100,8 @@ import qualified Tools.Notifications as TNotifications
 import qualified Tools.Payment as TPayment
 import TransactionLogs.Types
 import qualified UrlShortner.Common as UrlShortner
+import qualified VehicleRecovery.Domain.Types.VehicleRecovery as DVR
+import qualified VehicleRecovery.Storage.BeamFlow as VRBeamFlow
 
 -------------------------------------------------------------------------------------------------------
 ----------------------------------- Payment Order Status Handler --------------------------------------
@@ -546,8 +551,9 @@ initiateRefundWithPaymentStatusRespSync personId paymentOrderId = do
   paymentServiceType <- paymentOrder.paymentServiceType & fromMaybeM (InvalidRequest "Payment service type not found")
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   processRefund person paymentOrder paymentServiceType
+  towingPlaceId <- towingPlaceOfOrder paymentOrder
   let merchantOperatingCityId = fromMaybe person.merchantOperatingCityId (cast <$> paymentOrder.merchantOperatingCityId)
-      orderStatusCall = TPayment.orderStatus (cast paymentOrder.merchantId) merchantOperatingCityId Nothing paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
+      orderStatusCall = TPayment.orderStatus (cast paymentOrder.merchantId) merchantOperatingCityId towingPlaceId paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
       commonMerchantOperatingCityId = cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity merchantOperatingCityId
   paymentStatusResp <- DPayment.orderStatusService commonMerchantOperatingCityId paymentOrder.personId paymentOrder.id orderStatusCall
   refundStatusHandler paymentOrder paymentServiceType
@@ -569,7 +575,8 @@ initiateRefundWithPaymentStatusRespSync personId paymentOrderId = do
       m ()
     processRefund person paymentOrder paymentServiceType = do
       let merchantOperatingCityId = fromMaybe person.merchantOperatingCityId (cast <$> paymentOrder.merchantOperatingCityId)
-      let refundsOrderCall = TPayment.refundOrder (cast paymentOrder.merchantId) merchantOperatingCityId Nothing paymentServiceType (Just person.id.getId) person.clientSdkVersion
+      towingPlaceId <- towingPlaceOfOrder paymentOrder
+      let refundsOrderCall = TPayment.refundOrder (cast paymentOrder.merchantId) merchantOperatingCityId towingPlaceId paymentServiceType (Just person.id.getId) person.clientSdkVersion
       let commonMerchantOperatingCityId = cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity merchantOperatingCityId
       mbRefundResp <- DPayment.createRefundService commonMerchantOperatingCityId paymentOrder.shortId refundsOrderCall
       whenJust mbRefundResp $ \refundResp -> do
@@ -716,9 +723,17 @@ syncOrderStatus fulfillmentHandler merchantId personId paymentOrder = do
         ticketBooking <- QTB.findById (cast paymentOrder.id)
         return $ ticketBooking <&> (.ticketPlaceId)
       DOrder.RideBooking -> return Nothing
+      DOrder.ParkingBooking -> towingPlaceOfOrder paymentOrder
       _ -> return Nothing
   let orderStatusCall = TPayment.orderStatus merchantId mocId ticketPlaceId paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
   orderStatusHandler mocId fulfillmentHandler paymentServiceType paymentOrder orderStatusCall
+
+-- | The parking place of a towing's online payment, so that its status and refund calls go to the place's own payment account.
+-- Only a ParkingBooking order that belongs to a towing has one; every other order keeps the account of its city.
+towingPlaceOfOrder :: (VRBeamFlow.BeamFlow m r) => DOrder.PaymentOrder -> m (Maybe (Id DTP.TicketPlace))
+towingPlaceOfOrder paymentOrder
+  | paymentOrder.paymentServiceType == Just DOrder.ParkingBooking = (>>= fmap Id . (.ticketPlaceId)) <$> QVRE.findByPaymentOrderId paymentOrder.id.getId
+  | otherwise = pure Nothing
 
 -------------------------------------------------------------------------------------------------------
 ------------------------------------- Payment Utility Functions ---------------------------------------
