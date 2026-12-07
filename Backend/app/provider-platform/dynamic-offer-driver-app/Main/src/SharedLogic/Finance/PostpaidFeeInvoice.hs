@@ -19,7 +19,7 @@ module SharedLogic.Finance.PostpaidFeeInvoice
 where
 
 import Control.Applicative ((<|>))
-import Data.List (nub, sortOn)
+import Data.List (nub, nubBy, sortOn)
 import qualified Data.Text as T
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import qualified Domain.Types.DriverFee as DDF
@@ -56,7 +56,7 @@ import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as IndirectTax
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QFinanceInvoiceExtra
-import SharedLogic.DriverFee (roundToHalf)
+import SharedLogic.DriverFee (calculatePlatformFeeAttr, roundToHalf)
 import qualified SharedLogic.Finance.EInvoice as EInvoice
 import SharedLogic.Finance.GstBreakdown (computeGstBreakdownForPerson, computeGstBreakdownGSTIN)
 import SharedLogic.Finance.RideInvoice (resolveInvoiceIssuedToAddress)
@@ -241,9 +241,13 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
               else computeGstBreakdownForPerson subscriptionGst merchantOperatingCity person.id isFleetOwner mbFleetInfo Nothing totalGst
       feePlans <- fmap catMaybes . forM (nub [(pId, pMode) | f <- invoiceableFees, Just pId <- [f.planId], Just pMode <- [f.planMode]]) $
         \(pId, pMode) -> CQPlan.findByIdAndPaymentModeWithServiceName pId pMode DPlan.YATRI_SUBSCRIPTION
-      let effectiveGstRate = if taxableValue > 0 then realToFrac (totalGst / taxableValue) * 100 else 0 :: Double
-          planGstRate = case nub (map (\p -> realToFrac (p.cgstPercentage + p.sgstPercentage) * 100 :: Double) feePlans) of
-            [rate] | rate > 0 && abs (rate - effectiveGstRate) <= 0.5 -> Just rate
+      let splitMatchesPlan plan f =
+            let (_, cgst, sgst) = calculatePlatformFeeAttr (feeBase f + feeGst f) plan
+             in f.platformFee.cgst == cgst
+                  && f.platformFee.sgst == sgst
+                  && roundTo2 (feePenalty f / (1 + plan.cgstPercentage + plan.sgstPercentage)) == penaltyBase f
+          planGstRate = case nubBy (\a b -> (a.cgstPercentage, a.sgstPercentage) == (b.cgstPercentage, b.sgstPercentage)) feePlans of
+            [plan] | plan.cgstPercentage + plan.sgstPercentage > 0 && all (splitMatchesPlan plan) invoiceableFees -> Just (realToFrac (plan.cgstPercentage + plan.sgstPercentage) * 100 :: Double)
             _ -> Nothing
       eInvoiceEnabled <- EInvoice.isEInvoiceEnabledForCity person.merchantOperatingCityId.getId
       let invoiceInput =
