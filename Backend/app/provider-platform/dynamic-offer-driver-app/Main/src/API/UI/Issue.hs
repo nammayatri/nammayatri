@@ -222,7 +222,8 @@ mkRide merchantId ride = do
       counterPartyRideId = Nothing,
       createdAt = ride.createdAt,
       merchantId = maybe merchantId cast ride.merchantId,
-      driverId = cast <$> (Just ride.driverId)
+      driverId = cast <$> (Just ride.driverId),
+      airportType = Nothing
     }
 
 castMOCityById :: Id Common.MerchantOperatingCity -> Flow (Maybe Common.MerchantOperatingCity)
@@ -268,7 +269,7 @@ castRideByBookingId bookingId merchantId = do
   return $ fmap castRideMapping ride
   where
     castRideMapping ride =
-      Common.Ride (cast ride.id) (ShortId ride.shortId.getShortId) (cast ride.merchantOperatingCityId) ride.createdAt Nothing (maybe merchantId cast ride.merchantId) (cast <$> (Just ride.driverId))
+      Common.Ride (cast ride.id) (ShortId ride.shortId.getShortId) (cast ride.merchantOperatingCityId) ride.createdAt Nothing (maybe merchantId cast ride.merchantId) (cast <$> (Just ride.driverId)) Nothing
 
 castMerchantById :: Id Common.Merchant -> Flow (Maybe Common.Merchant)
 castMerchantById merchantId = do
