@@ -82,6 +82,7 @@ data RideRunPassenger = RideRunPassenger
     dropAddress :: Kernel.Prelude.Text,
     dropLat :: Kernel.Prelude.Double,
     dropLon :: Kernel.Prelude.Double,
+    maskedMobileNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     name :: Kernel.Prelude.Text,
     personId :: Kernel.Prelude.Text,
     pickupAddress :: Kernel.Prelude.Text,
@@ -90,6 +91,10 @@ data RideRunPassenger = RideRunPassenger
     rideId :: Kernel.Prelude.Text,
     rideStatus :: Domain.Types.RideStatus.RideStatus
   }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RideRunPassengerPhone = RideRunPassengerPhone {mobileCountryCode :: Kernel.Prelude.Text, mobileNumber :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

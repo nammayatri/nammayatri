@@ -32,6 +32,7 @@ where
 import Data.Aeson as DA
 import Data.Text as Text
 import Data.Time (Day)
+import qualified Domain.Action.UI.Call as DCall
 import qualified Domain.Action.UI.Ride as DRide
 import qualified Domain.Action.UI.Ride.CancelRide as RideCancel
 import qualified Domain.Action.UI.Ride.CollectPayment as RideCollectPayment
@@ -196,6 +197,13 @@ type API =
                     :> Post '[JSON] APISuccess
                     :<|> TokenAuth
                     :> Capture "rideId" (Id Ride.Ride)
+                    :> "rideRun"
+                    :> "passenger"
+                    :> Capture "bookingId" Text
+                    :> "call"
+                    :> Post '[JSON] DCall.CallRes
+                    :<|> TokenAuth
+                    :> Capture "rideId" (Id Ride.Ride)
                     :> "driverGpsTurnedOff"
                     :> Post '[JSON] APISuccess
                 )
@@ -252,6 +260,7 @@ handler =
              :<|> arrivedStop
              :<|> departedStop
              :<|> confirmRideRunPickup
+             :<|> callRideRunPassenger
              :<|> markDriverGpsTurnedOff
          )
 
@@ -389,6 +398,10 @@ departedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock rid
 -- | Shared ride run: the driver confirms who got in at this pickup (sent before start / depart-stop).
 confirmRideRunPickup :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> CallBAPInternal.ConfirmRunPickupReq -> FlowHandler APISuccess
 confirmRideRunPickup (requestorId, _, _) rideId req = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ RideCommon.confirmRideRunPickup (cast requestorId) rideId req
+
+-- | Shared ride run: the driver calls one passenger, bridged through the masked-call provider (the number stays hidden).
+callRideRunPassenger :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Text -> FlowHandler DCall.CallRes
+callRideRunPassenger (requestorId, _, _) rideId bookingId = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ RideCommon.callRideRunPassenger (cast requestorId) rideId bookingId
 
 -- One stop update per ride at a time: concurrent taps would otherwise both see a stop as unreached and record it twice.
 withStopLock :: Id Ride.Ride -> Flow APISuccess -> Flow APISuccess
