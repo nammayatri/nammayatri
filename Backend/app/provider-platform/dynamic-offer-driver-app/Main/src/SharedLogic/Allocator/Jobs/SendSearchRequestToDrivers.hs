@@ -190,7 +190,9 @@ buildDriversExhaustedMarker searchReq searchTry batchNumber = do
       }
 
 type SendSearchRequestJobFlow m r c =
-  ( EncFlow m r,
+  ( HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool,
+    EncFlow m r,
     TranslateFlow m r,
     EsqDBReplicaFlow m r,
     Metrics.HasSendSearchRequestToDriverMetrics m r,
@@ -386,7 +388,9 @@ processSendSearchRequestJobWithMode dispatchMode jobId jobData = withLogTag ("Jo
         HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
         HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
         CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
-        ClickhouseFlow m r
+        ClickhouseFlow m r,
+        HasField "enableAPILatencyLogging" r Bool,
+        HasField "enableAPIPrometheusMetricLogging" r Bool
       ) =>
       SearchTry ->
       DSR.SearchRequest ->
