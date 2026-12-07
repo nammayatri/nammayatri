@@ -22,6 +22,7 @@ module Domain.Action.UI.Feedback
     knowYourDriver,
     audioFeedbackUpload,
     findByBadgeKey,
+    airportTypeFromSpecialLocationTag,
   )
 where
 

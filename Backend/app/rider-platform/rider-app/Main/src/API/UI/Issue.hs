@@ -12,6 +12,7 @@ import qualified BecknV2.OnDemand.Enums as OnDemandSpec
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Ride as DRide
+import qualified Domain.Action.UI.Feedback as DFeedback
 import Domain.Action.UI.IGM
 import qualified Domain.Action.UI.Person as Fields
 import qualified Domain.Action.UI.Sos as Sos
@@ -323,6 +324,7 @@ mkRide merchantId ride = do
   merchantOpCityId <- case ride.merchantOperatingCityId of
     Just moCityId -> return moCityId
     Nothing -> (.id) <$> CQM.getDefaultMerchantOperatingCity (fromMaybe (cast merchantId) ride.merchantId)
+  mbBooking <- runInReplica $ QB.findById ride.bookingId
   pure $
     Common.Ride
       { id = cast ride.id,
@@ -331,7 +333,8 @@ mkRide merchantId ride = do
         counterPartyRideId = Just ride.bppRideId.getId,
         createdAt = ride.createdAt,
         merchantId = maybe merchantId cast ride.merchantId,
-        driverId = Nothing
+        driverId = Nothing,
+        airportType = DFeedback.airportTypeFromSpecialLocationTag (mbBooking >>= (.specialLocationTag))
       }
 
 castMOCityById :: Id Common.MerchantOperatingCity -> Flow (Maybe Common.MerchantOperatingCity)

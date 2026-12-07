@@ -1219,7 +1219,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             xyneExternalId = Just ticketExternalId,
             xyneBotLabel = mbBotLabel,
             xyneCustomerRating = Nothing,
-            xyneAirportType = Nothing
+            xyneAirportType = mbRide >>= (.airportType)
           }
 
     buildRideInfo :: (BeamFlow m r, EncFlow m r) => MerchantOperatingCity -> UTCTime -> Maybe Ride -> Maybe RideInfoRes -> Maybe FRFSTicketBooking -> Person -> ServiceHandle m -> m TIT.RideInfo
