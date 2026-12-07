@@ -386,7 +386,7 @@ cancelOne operatorCancellation booking = do
   whenJust mbSideEffectData $ \(_, _, _, updatedBooking) -> do
     void . withTryCatch "frfsTripCancel:cancelJourney" $ FRFSCancelJourney.cancelJourneyIfOnlyTransitLeg updatedBooking.searchId.getId
     let (pnKey, whatsappKey) = operatorCancelMessageKeys (bookingPaymentMode updatedBooking)
-    void . withTryCatch "frfsTripCancel:notify" $ Notify.notifyFrfsTripCancelledByOperator updatedBooking.riderId updatedBooking.id.getId pnKey whatsappKey updatedBooking.fromStationName updatedBooking.toStationName
+    void . withTryCatch "frfsTripCancel:notify" $ Notify.notifyFrfsTripCancelledByOperator updatedBooking pnKey whatsappKey
 
 bookingPaymentMode :: DFRFSTicketBooking.FRFSTicketBooking -> API.TripCancelPaymentMode
 bookingPaymentMode booking
