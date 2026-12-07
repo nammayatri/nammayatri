@@ -6,8 +6,10 @@
 module SharedRunAssignTests (tests) where
 
 import Kernel.Types.Id (Id (..))
+import qualified Lib.Yudhishthira.Types as LYT
 import "dynamic-offer-driver-app" SharedLogic.PassengerLuggage (seatsFit)
 import "dynamic-offer-driver-app" SharedLogic.SharedRun.Assign (NyOwnedCandidate (..), rankNyOwnedCandidates)
+import "dynamic-offer-driver-app" Storage.CachedQueries.NyOwnedDrivers (hasNyOwnedTag)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Prelude
@@ -16,7 +18,7 @@ tests :: TestTree
 tests =
   testGroup
     "shared run assign"
-    [seatsFitting, ranking]
+    [seatsFitting, ranking, nyOwnedSetMembership]
 
 seatsFitting :: TestTree
 seatsFitting =
@@ -59,3 +61,23 @@ ranking =
     car name s score = NyOwnedCandidate {driverId = Id name, seats = Just s, stopScore = score}
     unknown name score = NyOwnedCandidate {driverId = Id name, seats = Nothing, stopScore = score}
     order needed = map (getId . (.driverId)) . rankNyOwnedCandidates needed
+
+nyOwnedSetMembership :: TestTree
+nyOwnedSetMembership =
+  testGroup
+    "NY-fleet set membership"
+    [ testCase "NYOwned#true is in the set" $
+        has ["DCO#true", "NYOwned#true"] @?= True,
+      testCase "an NYOwned tag with an expiry is in the set (the reader checks the expiry)" $
+        has ["NYOwned#true#2026-12-31T00:00:00Z"] @?= True,
+      testCase "NYOwned#false is in the set (the reader checks the value)" $
+        has ["NYOwned#false"] @?= True,
+      testCase "a tag that only starts with NYOwned is not" $
+        has ["NYOwnedFleet#true"] @?= False,
+      testCase "other tags are not" $
+        has ["DCO#true"] @?= False,
+      testCase "no tags are not" $
+        hasNyOwnedTag Nothing @?= False
+    ]
+  where
+    has = hasNyOwnedTag . Just . map LYT.TagNameValueExpiry

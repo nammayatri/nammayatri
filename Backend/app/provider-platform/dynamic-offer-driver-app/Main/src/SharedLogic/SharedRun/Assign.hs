@@ -35,7 +35,7 @@ where
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as AK
 import qualified Data.Aeson.KeyMap as AKM
-import Data.List (sortOn)
+import Data.List (partition, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
 import qualified Domain.Types.Booking as DRB
@@ -43,6 +43,7 @@ import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.DriverStopPickupCount as Fields
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SearchTry as DST
@@ -62,6 +63,8 @@ import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
 import SharedLogic.SharedRun.Corporate (isCorporateRun)
 import Storage.Beam.SchedulerJob ()
+import Storage.CachedQueries.NyOwnedDrivers (nyOwnedTag)
+import qualified Storage.CachedQueries.NyOwnedDrivers as CQNyOwnedDrivers
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverStopPickupCount as QDSPC
@@ -71,10 +74,6 @@ import qualified Storage.Queries.SearchRequestForDriver as QSRD
 import qualified Storage.Queries.SearchTry as QST
 import qualified Storage.Queries.Vehicle as QVehicle
 import Tools.Error
-
--- | The driver tag of the NY-owned fleet ("NYOwned#true" on person.driver_tag).
-nyOwnedTag :: Text
-nyOwnedTag = "NYOwned"
 
 -- | Whether a pool result's tags (the JSON object convertTags builds) carry the NYOwned tag, with any value but false.
 isNyOwnedTagged :: A.Value -> Bool
@@ -135,6 +134,25 @@ rankNyOwnedCandidates needed = sortOn rank . filter (SPL.seatsFit needed . (.sea
   where
     rank c = (if isJust needed then fromMaybe maxBound c.seats else 0, Down c.stopScore, c.driverId.getId)
 
+-- | The city's NY-fleet drivers, from the city's Redis set (one read; kept by updateDriverTag) and their rows by id.
+-- Only when the set is missing (first use, the daily expiry, a Redis flush) is person scanned for the tag, and the set
+-- filled from it. Members that are no longer drivers of the city with an NYOwned tag are dropped from the set.
+nyOwnedDriversOfCity :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => Id DMOC.MerchantOperatingCity -> m [DP.Person]
+nyOwnedDriversOfCity cityId =
+  CQNyOwnedDrivers.getCityMembers cityId >>= \case
+    Just [] -> pure []
+    Just memberIds -> do
+      persons <- QPerson.getDriversByIdIn memberIds
+      let stillTagged p = p.merchantOperatingCityId == cityId && p.role == DP.DRIVER && CQNyOwnedDrivers.hasNyOwnedTag p.driverTag
+          (tagged, stale) = partition stillTagged persons
+          gone = filter (`notElem` map (.id) persons) memberIds
+      CQNyOwnedDrivers.dropMembers cityId (map (.id) stale <> gone)
+      pure tagged
+    Nothing -> do
+      tagged <- QPerson.findAllDriversWithTagNameInCity cityId nyOwnedTag
+      CQNyOwnedDrivers.fillCity cityId (map (.id) tagged)
+      pure tagged
+
 -- | The city's NYOwned drivers free for this run, ranked (rankNyOwnedCandidates). Free: tagged NYOwned (the tag
 -- unexpired, its value not false), enabled, not blocked and not on a ride now; online or offline alike, wherever they
 -- are. A driver who already lost this run (cancelled it, or dropped by the activation check, e.g. still offline when it
@@ -143,7 +161,7 @@ rankNyOwnedCandidates needed = sortOn rank . filter (SPL.seatsFit needed . (.sea
 nyOwnedCandidates :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => DRB.Booking -> m [NyOwnedCandidate]
 nyOwnedCandidates booking = do
   now <- getCurrentTime
-  tagged <- QPerson.findAllDriversWithTagNameInCity booking.merchantOperatingCityId nyOwnedTag
+  tagged <- nyOwnedDriversOfCity booking.merchantOperatingCityId
   let nyOwned = [p.id | p <- tagged, isNyOwnedTagged (Yudhishthira.convertTags (Yudhishthira.filterExpiredTags' now (fromMaybe [] p.driverTag)))]
   if null nyOwned
     then pure []

@@ -996,6 +996,7 @@ library
       Storage.CachedQueries.Merchant.PayoutConfig
       Storage.CachedQueries.Merchant.TransporterConfig
       Storage.CachedQueries.MonetaryRewardConfig
+      Storage.CachedQueries.NyOwnedDrivers
       Storage.CachedQueries.OTPRest.Common
       Storage.CachedQueries.OTPRest.OTPRest
       Storage.CachedQueries.PlanExtra
