@@ -2705,6 +2705,13 @@ postShuttleInterestSessionReset merchantShortId opCity serviceDate session = do
   let cityId = merchantOperatingCity.id
   Redis.withWaitAndLockRedis (sessionLockKey cityId serviceDate session) 300 100000 $ do
     trips <- QShuttleTrip.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId serviceDate session
+    -- the runs sent for the session go on the driver platform first: the riders' trips and both plans' (FR and DR,
+    -- an ops switch can leave the other's runs), so the plan confirmed next is what Driver Assignment shows
+    storedPlans <- Redis.safeGet (sessionPlansKey cityId serviceDate session) :: Environment.Flow (Maybe SessionPlans)
+    finalised <- fromMaybe [] <$> finalisedPlan cityId serviceDate session
+    let planTrips plan = [row.tripId | (_, rows) <- plan, row <- rows]
+        sentTrips = nubOrd $ mapMaybe (.tripId) trips <> concatMap planTrips (finalised : maybe [] (\p -> [p.fixedPlan, p.dynamicPlan]) storedPlans)
+    RunLink.dropSessionRuns merchantOperatingCity serviceDate sentTrips
     -- everyone back to their base route (below), the cancelled ones too
     allInParallel (\t -> changeTrip merchantOperatingCity serviceDate session t.personId (\x -> Just (withLeg Nothing x) {DShuttleTrip.status = DShuttleTrip.SCHEDULED, DShuttleTrip.chosenPlan = Nothing, DShuttleTrip.bppRideId = Nothing})) trips
     forM_ [sessionKey, sessionPlansKey, chosenPlanKey, droppedStopsKey, cutoffKey, confirmByKey, runsSentKey] $ \k -> void (Redis.del (k cityId serviceDate session))

@@ -17,6 +17,7 @@ import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified Domain.Types.FleetOwnerInformation as Fields
 import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Person as Person
+import qualified Domain.Types.Vehicle as Fields
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
@@ -29,6 +30,7 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QP
+import qualified Storage.Queries.Vehicle as QVehicle
 
 -- | A migrator takes a batch of LTS-loaded entries and returns the same entries
 -- with ONLY the fields it owns rewritten from DB. It MUST NOT touch
@@ -79,7 +81,8 @@ migrations =
     MigrationEntry 7 backfillRideBillingModel,
     MigrationEntry 8 backfillFleetOwnerId,
     MigrationEntry 9 backfillWalletBalance,
-    MigrationEntry 10 backfillCompanyOwnership
+    MigrationEntry 10 backfillCompanyOwnership,
+    MigrationEntry 11 backfillVehicleCapacity
   ]
 
 -- | The "head" version, derived from the registry. Equals the largest
@@ -183,6 +186,18 @@ backfillCompanyOwnership entries = do
   backfillEffectiveBankAccount $
     map
       (\e -> e {companyOwnership = HashMap.lookup (cast e.driverId :: Id Person.Person) companyOwnershipMap})
+      entries
+
+-- | v11: backfill 'vehicleCapacity' (the vehicle's seats) from the vehicle row, which the corporate-shuttle seat check reads.
+backfillVehicleCapacity ::
+  (BeamFlow m r, MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Migrator m
+backfillVehicleCapacity entries = do
+  vehicles <- QVehicle.findAllByDriverIds (map (cast . (.driverId)) entries)
+  let capacityMap = HashMap.fromList $ map (\v -> (cast v.driverId :: Id Person.Person, v.capacity)) vehicles
+  pure $
+    map
+      (\e -> e {vehicleCapacity = join (HashMap.lookup (cast e.driverId :: Id Person.Person) capacityMap)})
       entries
 
 -- | v9: backfill the new 'walletBalance' field (balance of the driver's own wallet).

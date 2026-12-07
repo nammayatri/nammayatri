@@ -152,6 +152,14 @@ updateStatus rbId rbStatus = do
     [Se.Set BeamB.status rbStatus, Se.Set BeamB.updatedAt now]
     [Se.Is BeamB.id (Se.Eq $ getId rbId)]
 
+-- | The seats a corporate-shuttle run needs (its confirmed riders), when the rider app sends its trip again with a new count.
+updateNumberOfPassengers :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> Maybe Int -> m ()
+updateNumberOfPassengers rbId numberOfPassengers = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [Se.Set BeamB.numberOfPassengers numberOfPassengers, Se.Set BeamB.updatedAt now]
+    [Se.Is BeamB.id (Se.Eq $ getId rbId)]
+
 updateReallocationReset :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> UTCTime -> Bool -> Id Booking -> m ()
 updateReallocationReset newQuoteId newStartTime newIsScheduled bookingId = do
   now <- getCurrentTime
@@ -360,6 +368,10 @@ findBookingBySpecialZoneOTP :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Te
 findBookingBySpecialZoneOTP merchantId otpCode now specialZoneBookingOtpExpiry = do
   let otpExpiryCondition = addUTCTime (- (fromIntegral specialZoneBookingOtpExpiry * 60) :: NominalDiffTime) now
   findOneWithKVRedis [Se.And [Se.Is BeamB.specialZoneOtpCode $ Se.Eq (Just otpCode), Se.Is BeamB.providerId $ Se.Eq merchantId, Se.Is BeamB.createdAt $ Se.GreaterThanOrEq otpExpiryCondition, Se.Is BeamB.status $ Se.Eq NEW]]
+
+-- | A corporate shuttle run dropped by a session reset (SharedLogic.SharedRun.Materialise.dropPlannedRuns).
+deleteSharedRunBooking :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> m ()
+deleteSharedRunBooking bookingId = deleteWithKV [Se.Is BeamB.id $ Se.Eq bookingId.getId]
 
 cancelBookings :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Booking] -> UTCTime -> m ()
 cancelBookings bookingIds now =

@@ -20,9 +20,19 @@ type API =
     :> Header "token" Text
     :> ReqBody '[JSON] Materialise.PlannedRunsReq
     :> Post '[JSON] Materialise.PlannedRunsRes
+    :<|> "corporateShuttle"
+      :> Capture "merchantId" (Id DM.Merchant)
+      :> Capture "merchantOperatingCityId" (Id DMOC.MerchantOperatingCity)
+      :> "dropRuns"
+      :> Header "token" Text
+      :> ReqBody '[JSON] Materialise.DropRunsReq
+      :> Post '[JSON] Materialise.DropRunsRes
 
 handler :: FlowServer API
-handler = plannedRuns
+handler = plannedRuns :<|> dropRuns
 
 plannedRuns :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe Text -> Materialise.PlannedRunsReq -> FlowHandler Materialise.PlannedRunsRes
 plannedRuns merchantId cityId apiKey = withFlowHandlerAPI . Domain.plannedRuns merchantId cityId apiKey
+
+dropRuns :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe Text -> Materialise.DropRunsReq -> FlowHandler Materialise.DropRunsRes
+dropRuns merchantId cityId apiKey = withFlowHandlerAPI . Domain.dropRuns merchantId cityId apiKey

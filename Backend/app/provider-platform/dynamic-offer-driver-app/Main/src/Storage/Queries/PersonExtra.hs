@@ -8,6 +8,7 @@ where
 
 import Control.Applicative ((<|>))
 import qualified Dashboard.Common as Common
+import Data.Char (isAlphaNum)
 import qualified Data.HashMap.Strict as HashMap
 import qualified Data.Text as T
 import qualified Database.Beam as B
@@ -54,6 +55,7 @@ import qualified Storage.Beam.Ride as BeamR
 import qualified Storage.Beam.Vehicle as BeamV
 import qualified Storage.Beam.VehicleRegistrationCertificate as BeamVRC
 import qualified Storage.CachedQueries.CoinsConfig as CQCoinsConfig
+import qualified Storage.CachedQueries.NyOwnedDrivers as CQNyOwnedDrivers
 import Storage.Queries.Booking ()
 import qualified Storage.Queries.DriverInformation.Internal as Int
 import qualified Storage.Queries.DriverLicense ()
@@ -767,7 +769,12 @@ updateDeviceToken token personId = do
 updateDriverTag :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) => Maybe [LYT.TagNameValueExpiry] -> Id Person -> m ()
 updateDriverTag driverTag personId = do
   now <- getCurrentTime
+  mbPerson <- findOneWithKV [Se.Is BeamP.id $ Se.Eq (getId personId)]
   updateOneWithKV [Se.Set BeamP.driverTag (Yudhishthira.tagsNameValueExpiryToTType driverTag), Se.Set BeamP.updatedAt now] [Se.Is BeamP.id $ Se.Eq (getId personId)]
+  -- keeps the city's NY-fleet set (read by the corporate-shuttle allocator) in step with the tags
+  whenJust mbPerson $ \person ->
+    when (person.role == Person.DRIVER) $
+      CQNyOwnedDrivers.syncDriver person.merchantOperatingCityId personId person.driverTag driverTag
   LTSSync.syncDriverPoolDataToLTS (cast personId) $
     LTSSync.emptyUpdate {LTSSync.driverTag = LTSSync.Set driverTag}
   CQCoinsConfig.clearDriverIncentiveConfigHashForDriver personId
@@ -784,3 +791,29 @@ findByOperatorBadgeTokenAndMerchantId operatorBadgeToken (Id merchantId) =
           Se.Is BeamP.merchantId $ Se.Eq merchantId
         ]
     ]
+
+-- | A city's drivers carrying a tag of this name (person.driver_tag, any value, expired or not: the caller applies the
+-- tag's rules). The corporate shuttle reads its NYOwned fleet here, wherever its drivers are and online or not.
+-- The tag name is matched as a LIKE prefix, so only a plain name is accepted.
+findAllDriversWithTagNameInCity :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Text -> m [Person]
+findAllDriversWithTagNameInCity cityId tagName =
+  if T.null tagName || not (T.all isAlphaNum tagName)
+    then pure []
+    else do
+      dbConf <- getReplicaBeamConfig
+      result <- L.runDB dbConf $
+        L.findRows $
+          B.select $
+            B.filter_'
+              ( \person ->
+                  person.merchantOperatingCityId B.==?. B.val_ (Just cityId.getId)
+                    B.&&?. person.role B.==?. B.val_ Person.DRIVER
+                    B.&&?. B.sqlBool_ (B.customExpr_ (fromString (T.unpack ("EXISTS (SELECT 1 FROM unnest(driver_tag) AS driver_tag_value WHERE driver_tag_value LIKE '" <> tagName <> "#%')"))))
+              )
+              do
+                B.all_ (BeamCommon.person BeamCommon.atlasDB)
+      case result of
+        Right persons -> catMaybes <$> mapM fromTType' persons
+        Left err -> do
+          logError $ "findAllDriversWithTagNameInCity " <> tagName <> ": " <> show err
+          pure []

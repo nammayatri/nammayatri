@@ -42,6 +42,13 @@ types:
     dropLat: Double
     dropLon: Double
     dropAddress: "!Text"
+    maskedMobileNumber: "Maybe !Text" # the passenger's number with all but its last 4 digits hidden, for the driver's list
+
+  # A run passenger's number, for the driver platform to bridge the driver's call to them through its masked-call
+  # provider. Never sent on to the driver app.
+  RideRunPassengerPhone:
+    mobileNumber: "!Text"
+    mobileCountryCode: "!Text"
 
   # The driver confirms who got in at a pickup (start of the run, or departing a stop). Ticked passengers are on board;
   # unticked ones did not show up and are cancelled (by the driver). Sent before the start/depart call itself.
@@ -104,6 +111,16 @@ apis:
         bppRideId: Text
       response:
         type: "[RideRunPassenger]"
+  - GET:
+      endpoint: /rideRun/{bppRideId}/passenger/{bookingId}/phone
+      auth: NoAuth
+      headers:
+        token: Text
+      params:
+        bppRideId: Text
+        bookingId: Id Booking
+      response:
+        type: RideRunPassengerPhone
   - POST:
       endpoint: /rideRun/passenger/{bookingId}/leave
       auth: NoAuth

@@ -158,7 +158,9 @@ data RideRunPassenger = RideRunPassenger
     pickupAddress :: Text,
     dropLat :: Double,
     dropLon :: Double,
-    dropAddress :: Text
+    dropAddress :: Text,
+    -- | All but the last 4 digits hidden: the driver sees which passenger they are calling, never the number itself.
+    maskedMobileNumber :: Maybe Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -189,6 +191,45 @@ getRideRunPassengers ::
 getRideRunPassengers apiKey internalUrl bppRideId = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunPassengersClient bppRideId (Just apiKey)) "GetRideRunPassengers" rideRunPassengersApi
+
+-- | A run passenger's number (the rider app's RideRunPassengerPhone), to bridge the driver's call to them. Never sent
+-- on to the driver app.
+data RideRunPassengerPhone = RideRunPassengerPhone
+  { mobileNumber :: Text,
+    mobileCountryCode :: Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+type RideRunPassengerPhoneAPI =
+  "internal"
+    :> "rideRun"
+    :> Capture "bppRideId" Text
+    :> "passenger"
+    :> Capture "bookingId" Text
+    :> "phone"
+    :> Header "token" Text
+    :> Get '[JSON] RideRunPassengerPhone
+
+rideRunPassengerPhoneClient :: Text -> Text -> Maybe Text -> EulerClient RideRunPassengerPhone
+rideRunPassengerPhoneClient = client (Proxy @RideRunPassengerPhoneAPI)
+
+rideRunPassengerPhoneApi :: Proxy RideRunPassengerPhoneAPI
+rideRunPassengerPhoneApi = Proxy
+
+getRideRunPassengerPhone ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  Text ->
+  m RideRunPassengerPhone
+getRideRunPassengerPhone apiKey internalUrl bppRideId bookingId = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunPassengerPhoneClient bppRideId bookingId (Just apiKey)) "GetRideRunPassengerPhone" rideRunPassengerPhoneApi
 
 -- | A point of a corporate-shuttle run, as the rider app's RideRunPoint.
 data CorporateRunPoint = CorporateRunPoint

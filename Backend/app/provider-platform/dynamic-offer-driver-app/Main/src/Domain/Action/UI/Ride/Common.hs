@@ -16,6 +16,7 @@ module Domain.Action.UI.Ride.Common
     translatedTierName,
     withSharedRunPassengers,
     fetchRideRunPassengers,
+    callRideRunPassenger,
     withRideRunPassengers,
     applyRideRunOtpLessAtActivation,
     CallingNumberType (..),
@@ -62,6 +63,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime, diffUTCTime)
 import qualified Domain.Action.Internal.RideRun as RideRunInternal
+import qualified Domain.Action.UI.Call as DCall
 import qualified Domain.Action.UI.Location as DLocUI
 import qualified Domain.Action.UI.RideEvidence as RideEvidence
 import qualified Domain.Types as DTC
@@ -115,7 +117,7 @@ import qualified Kernel.Types.Distance as Fields
 import Kernel.Types.Id
 import Kernel.Types.Price
 import qualified Kernel.Types.Time as Fields
-import Kernel.Utils.Common (fromMaybeM, logError, logInfo, throwError, withTryCatch)
+import Kernel.Utils.Common (fromMaybeM, generateGUID, logError, logInfo, logTagInfo, throwError, withTryCatch)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
@@ -142,6 +144,7 @@ import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.BookingCancellationReason as QBCR
+import qualified Storage.Queries.CallStatus as QCallStatus
 import qualified Storage.Queries.CancellationDuesDetails as QCDD
 import qualified Storage.Queries.DriverStopPickupCount as QDSPC
 import qualified Storage.Queries.FareParameters as SQFP
@@ -151,6 +154,7 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideExtra as QRideE
 import qualified Storage.Queries.RiderDetails as QRiderDetails
 import qualified Storage.Queries.StopInformation as QSI
+import qualified Tools.Call as TCall
 import Tools.DynamicLogic (getAppDynamicLogic)
 import Tools.Error (BookingError (BookingNotFound), GenericError (InvalidRequest), LocationMappingError (..))
 import qualified Tools.Fields as Fields
@@ -1150,6 +1154,26 @@ confirmRideRunPickup driverId rideId req = do
     pure ()
   whenJust req.stopId $ \stopId -> recordRunStopPickups ride booking (Id stopId) (length req.boardedBookingIds)
   pure Success
+
+-- | The driver calls one passenger of their ride run. The rider platform gives the passenger's number to this backend
+-- only, and the call is bridged through the masked-call provider as on a normal ride: it rings the driver, then the
+-- passenger, and neither sees the other's number.
+callRideRunPassenger :: Id DPerson.Person -> Id DRide.Ride -> Text -> Flow DCall.CallRes
+callRideRunPassenger driverId rideId bookingId = do
+  ride <- QRide.findById rideId >>= fromMaybeM (InvalidRequest $ "Ride not found: " <> rideId.getId)
+  when (ride.driverId /= driverId) $ throwError (InvalidRequest "This ride belongs to another driver")
+  when (ride.status `notElem` [DRide.NEW, DRide.INPROGRESS]) $
+    throwError $ InvalidRequest ("Passengers can only be called on an active ride: " <> T.pack (show ride.status))
+  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+  bap <- asks (.appBackendBapInternal)
+  passenger <- CallBAPInternal.getRideRunPassengerPhone bap.apiKey bap.url rideId.getId bookingId
+  driverPhone <- DCall.getDriverPhone ride
+  callStatusId <- generateGUID
+  callResp <- TCall.initiateCall booking.providerId booking.merchantOperatingCityId (DCall.driverCallReq driverPhone (passenger.mobileCountryCode <> passenger.mobileNumber) callStatusId rideId.getId)
+  logTagInfo ("RideId: " <> rideId.getId) ("Call initiated from driver to run passenger " <> bookingId)
+  callStatus <- DCall.buildDriverCallStatus callStatusId rideId.getId booking.providerId booking.merchantOperatingCityId callResp
+  QCallStatus.create callStatus
+  pure $ DCall.CallRes callStatusId
 
 -- | Adds the riders boarded at a stop of a shared run to the driver's pickup count at that stop (keyed by the stop
 -- code the materialiser keeps in the Location's address extras). A stop is counted once per ride: a resent or

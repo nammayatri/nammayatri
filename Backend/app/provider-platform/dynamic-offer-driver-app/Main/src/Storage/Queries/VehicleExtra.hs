@@ -40,6 +40,7 @@ create vehicle = do
         LTSSync.mYManufacturing = LTSSync.Set vehicle.mYManufacturing,
         LTSSync.airConditioned = LTSSync.Set vehicle.airConditioned,
         LTSSync.luggageCapacity = LTSSync.Set vehicle.luggageCapacity,
+        LTSSync.vehicleCapacity = LTSSync.Set vehicle.capacity,
         LTSSync.vehicleRating = LTSSync.Set vehicle.vehicleRating
       }
 
@@ -86,6 +87,7 @@ upsert a@Vehicle {..} = do
         LTSSync.vehicleTags = LTSSync.Set vehicleTags,
         LTSSync.airConditioned = LTSSync.Set airConditioned,
         LTSSync.luggageCapacity = LTSSync.Set effectiveLuggageCapacity,
+        LTSSync.vehicleCapacity = LTSSync.Set capacity,
         LTSSync.vehicleRating = LTSSync.Set vehicleRating
       }
 

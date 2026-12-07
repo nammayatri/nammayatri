@@ -209,8 +209,10 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
             shuttleRunDeparted = DTC.isSharedRouteTrip searchTry.tripCategory && now >= searchReq.startTime
         if shuttleRunDeparted
           then cancelUnassignedRun searchTry
-          else
-            if not searchTry.isScheduled || (instantReallocation && isRepeatSearch)
+          else -- a corporate-shuttle run looks for its driver as soon as it is made (NYOwned silent assign, then
+          -- popups), not scheduleTryTimes before departure
+
+            if not searchTry.isScheduled || (instantReallocation && isRepeatSearch) || DTC.isSharedRouteTrip searchTry.tripCategory
               then do
                 -- Write this try's budget before the inline first batch: under CONTINUOUS batching that
                 -- batch checks the budget, and the key is shared with any earlier try of this search.

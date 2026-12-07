@@ -1,6 +1,7 @@
 module Domain.Action.UI.RideRunInternal
   ( postRideRunAttachPassengers,
     getRideRunPassengers,
+    getRideRunPassengerPhone,
     postRideRunPassengerLeave,
     postRideRunConfirmPickup,
     postCorporateShuttleRunAssigned,
@@ -64,3 +65,9 @@ postCorporateShuttleRunEvent mbToken req = do
   checkToken mbToken
   RunLink.applyRunEvent req
   pure APISuccess.Success
+
+-- | One passenger's number, for the driver platform to bridge the driver's call to them (never sent to the driver app).
+getRideRunPassengerPhone :: Text -> Id DRB.Booking -> Maybe Text -> Environment.Flow API.RideRunPassengerPhone
+getRideRunPassengerPhone bppRideId bookingId mbToken = do
+  checkToken mbToken
+  RideRun.passengerPhone (Id bppRideId) bookingId

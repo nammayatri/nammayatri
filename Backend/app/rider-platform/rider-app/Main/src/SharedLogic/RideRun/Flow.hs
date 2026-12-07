@@ -18,6 +18,7 @@
 module SharedLogic.RideRun.Flow
   ( attachPassengers,
     listPassengers,
+    passengerPhone,
     passengerLeave,
     confirmPickup,
     onRunActivated,
@@ -51,6 +52,7 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import Environment
+import Kernel.External.Encryption (decrypt)
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import Kernel.Types.Error
@@ -229,6 +231,7 @@ passengerEntries :: Run -> Flow [API.RideRunPassenger]
 passengerEntries run =
   forM run.passengers $ \m -> do
     mbPerson <- QP.findById m.booking.riderId
+    mbMobileNumber <- join <$> forM mbPerson (\person -> mapM decrypt person.mobileNumber)
     let dropLoc = m.ride.toLocation
     pure
       API.RideRunPassenger
@@ -243,8 +246,25 @@ passengerEntries run =
           pickupAddress = addressText m.booking.fromLocation,
           dropLat = maybe 0 (.lat) dropLoc,
           dropLon = maybe 0 (.lon) dropLoc,
-          dropAddress = maybe "" addressText dropLoc
+          dropAddress = maybe "" addressText dropLoc,
+          maskedMobileNumber = maskMobileNumber <$> mbMobileNumber
         }
+
+-- | A run passenger's number, for the driver platform to bridge the driver's call to them. Only someone riding this
+-- run can be called, and not once they have left it.
+passengerPhone :: Id DRide.BPPRide -> Id DRB.Booking -> Flow API.RideRunPassengerPhone
+passengerPhone bppRideId bookingId = do
+  run <- loadRun bppRideId >>= fromMaybeM (RideDoesNotExist bppRideId.getId)
+  member <- find (\m -> m.booking.id == bookingId) run.passengers & fromMaybeM (InvalidRequest $ "Booking " <> bookingId.getId <> " is not a passenger of this run")
+  when (member.booking.status == DRB.CANCELLED || member.ride.status == DRide.CANCELLED) $
+    throwError (BookingInvalidStatus $ show member.booking.status)
+  person <- QP.findById member.booking.riderId >>= fromMaybeM (PersonNotFound member.booking.riderId.getId)
+  mobileNumber <- mapM decrypt person.mobileNumber >>= fromMaybeM (PersonFieldNotPresent "mobileNumber")
+  pure API.RideRunPassengerPhone {mobileNumber, mobileCountryCode = fromMaybe "+91" person.mobileCountryCode}
+
+-- | All but the last 4 digits hidden: "9876504321" -> "******4321".
+maskMobileNumber :: Text -> Text
+maskMobileNumber number = T.replicate (T.length number - 4) "*" <> T.takeEnd 4 number
 
 personName :: DP.Person -> Text
 personName person = case catMaybes [person.firstName, person.lastName] of

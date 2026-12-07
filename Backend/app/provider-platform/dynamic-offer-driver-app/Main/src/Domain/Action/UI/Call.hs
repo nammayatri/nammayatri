@@ -23,6 +23,7 @@ module Domain.Action.UI.Call
     GetCallStatusRes,
     AddOzonetelCampaignDataReq (..),
     initiateCallToCustomer,
+    getDriverPhone,
     driverCallReq,
     buildDriverCallStatus,
     callStatusCallback,
