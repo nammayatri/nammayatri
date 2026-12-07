@@ -57,6 +57,8 @@ This restores last night's off-site backup into throwaway containers (about 70 s
     sudo ./launch-cleanup.sh              # who would go, and what stays. Writes nothing.
     sudo ./launch-cleanup.sh --apply      # does it
 
+> **While Apple or Google is still reviewing** (the launch plan of 2026-12-07: the clean-up runs the evening before, the reviews may not be over), add `--keep-review` to both commands: every account that has an `SMS_BYPASS` number — the two review accounts (`+222 22000701` passenger, `22000702` driver) and the owner's Algerian ones (`+213 0555000194..197`) — is left exactly as it is, out of the list and out of the « nobody is left » check, and `SMS_BYPASS` is not touched (the owner keeps it for the reviews: a bypass number whose account was erased signs into an empty account, and a driver's has no car and no approval). **The day the last review ends:** empty `SMS_BYPASS`, then run `sudo ./launch-cleanup.sh` and `--apply` again **without** the option: it finds exactly those accounts and erases them. Until then `launch-gate.sh` keeps two expected FAILs (the bypass, and the clean-up still finding accounts).
+
 `--apply` takes a fresh backup first, dumps the three account schemas into `/root/pre-launch-clean/` (root-only: it is the way back if a number was wrong, and it holds **real** people's data), stops and removes the simulated fleet **before** erasing (otherwise the daemon signs the cars back in), erases each account with the console's own `anonymise.sql` (one transaction each, an audit row each), drops their Redis sessions and checks again. It asks you to type `erase N accounts`, N being what it found (16 with every test account still there, more with the review accounts).
 
 What it does **not** do, and you do:

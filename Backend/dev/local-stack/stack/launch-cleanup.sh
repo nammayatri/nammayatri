@@ -7,6 +7,14 @@
 #   sudo ./launch-cleanup.sh               who would go and what stays. Writes nothing.
 #   sudo ./launch-cleanup.sh --apply       do it, after a backup, and after you type
 #                                          the confirmation it asks for
+#   --keep-review                          leave every account that has an SMS_BYPASS
+#                                          number in place while Apple or Google is
+#                                          still reviewing: the two store-review ones
+#                                          (+222 22000701 / 22000702) and the owner's
+#                                          Algerian ones (+213 0555000194..197). Run it
+#                                          again WITHOUT it the day the reviews end
+#                                          (launch plan, 2026-12-07; the owner keeps
+#                                          the bypass for the reviews)
 #
 #   Rehearsal, on a throwaway copy of last night's backup (nothing live is touched):
 #     REHEARSE_HOOK='./launch-cleanup.sh --rehearsal "$R_PG" --apply' \
@@ -60,17 +68,25 @@ SAFETY_DIR="${SAFETY_DIR:-/root/pre-launch-clean}"
 TARGETS_SQL="$HERE/launch-cleanup-targets.sql"
 ACTOR="${ACTOR:-owner: test accounts removed for the launch $(date -u +%F)}"
 NOTE="${NOTE:-launch clean-up: simulated cars and test passengers}"
-MAX_DRIVERS=14   # the twelve cars + the two review accounts (2026-10-25)
-MAX_RIDERS=6     # the four test passengers (two since 2026-11-18) + the two review accounts
+# Every row launch-cleanup-targets.sql can name, at most (raised 2026-12-07: the
+# owner's Algerian accounts of 2026-11-22/25 had been added to the list, not here).
+MAX_DRIVERS=16   # the twelve cars + the two review numbers + 0555000196 / 197
+MAX_RIDERS=10    # the four test passengers + the two review numbers + 0555000194..197
 
-APPLY=0 REHEARSAL=0 PAPERS_HANDLED=0
+APPLY=0 REHEARSAL=0 PAPERS_HANDLED=0 KEEP_REVIEW=0
+# The accounts with a bypass number, as launch-cleanup-targets.sql names them
+# (Algerian ones with and without the trunk zero). --keep-review leaves exactly
+# these out of the list, and out of the « nobody is left » check.
+KEEP_MR='22000701|22000702'
+KEEP_DZ='0?55500019[4-7]'
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
     --rehearsal) REHEARSAL=1; PG="${2:?--rehearsal needs the database container}"; shift ;;
     --papers-handled) PAPERS_HANDLED=1 ;;
+    --keep-review) KEEP_REVIEW=1 ;;
     -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
-    *) echo "usage: ./launch-cleanup.sh [--apply] [--rehearsal CONTAINER] [--papers-handled]" >&2; exit 2 ;;
+    *) echo "usage: ./launch-cleanup.sh [--apply] [--rehearsal CONTAINER] [--papers-handled] [--keep-review]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -88,6 +104,17 @@ die() { printf '\n\033[1;31mSTOPPED: \033[0m%s\n' "$*" >&2; exit 1; }
 pg() { docker exec "$PG" psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -X -q "$@"; }
 pgf() { docker exec -i "$PG" psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -X -q "$@"; }
 count() { pg -At -c "$1"; }
+# The list, minus the bypass accounts when they are kept. Lines are
+# side|id|cc|number|name; the country code is part of the match.
+targets() {
+  local all
+  all="$(pgf -At -F'|' -f - < "$TARGETS_SQL")"
+  if [ "$KEEP_REVIEW" = 1 ]; then
+    grep -Ev "^[a-z]+\|[^|]*\|(\+222\|(${KEEP_MR})|\+213\|(${KEEP_DZ}))\|" <<<"$all" || true
+  else
+    printf '%s' "$all"
+  fi
+}
 
 say "checks"
 [ "$REHEARSAL" = 1 ] || [ "$(id -u)" = 0 ] || die "run it with sudo"
@@ -99,7 +126,8 @@ ok "the database $PG / $DB answers"
 ok "anonymise.sql is the console's own file ($(sha256sum "$ANON" | cut -c1-12))"
 
 say "the accounts to remove"
-TARGETS="$(pgf -At -F'|' -f - < "$TARGETS_SQL")"
+[ "$KEEP_REVIEW" = 1 ] && info "--keep-review: the accounts with a bypass number stay (+222 22000701, 22000702; +213 0555000194..197)"
+TARGETS="$(targets)"
 if [ -z "$TARGETS" ]; then
   ok "none of the listed numbers exists any more: nothing to do"
   exit 0
@@ -200,7 +228,7 @@ if [ "$REHEARSAL" != 1 ]; then
 fi
 
 say "after"
-left="$(pgf -At -F'|' -f - < "$TARGETS_SQL")"
+left="$(targets)"
 [ -z "$left" ] || die "these are still found by their number after the erase: $left"
 ok "none of the listed numbers can be found any more"
 AFTER_DRV=$(count "select count(*) from atlas_driver_offer_bpp.person where role = 'DRIVER'")

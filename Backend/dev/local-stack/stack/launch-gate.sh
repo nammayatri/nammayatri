@@ -100,9 +100,20 @@ fi
 # Secrets are the owner's alone: every file in the secrets folder is checked for its mode.
 open="$(find "$SECRETS" -maxdepth 1 -type f -perm -004 2>/dev/null | sed "s#^$SECRETS/##" | paste -sd' ')"
 [ -z "$open" ] && pass "every file in $SECRETS has the right mode" || fail "these files in $SECRETS have the wrong mode: $open"
-if [ -s "$HERE/auth-guard/driver-codes.json" ] && [ "$(tr -d ' \n\t' < "$HERE/auth-guard/driver-codes.json")" != '{}' ]; then
-  warn "auth-guard/driver-codes.json has personal drivers' codes: expected empty on the live server"
-else pass "no personal driver codes"; fi
+# Counted the way the guard reads the file (auth-guard/personal-codes.js: only its
+# `codes` object): the live file is {"codes": {}}, which the old test (« is the file
+# exactly {} ») reported as codes present (2026-12-07).
+ncodes="$(python3 -c 'import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    c = d.get("codes") if isinstance(d, dict) else None
+    print(len(c) if isinstance(c, dict) else 0)
+except FileNotFoundError:
+    print(0)
+except Exception:
+    print("unreadable")' "$HERE/auth-guard/driver-codes.json" 2>/dev/null || echo unreadable)"
+if [ "$ncodes" = 0 ]; then pass "no personal driver codes"
+else warn "auth-guard/driver-codes.json: $ncodes personal driver code(s): expected none on the live server"; fi
 
 say "the simulated fleet and the test accounts are gone"
 if systemctl is-active --quiet movin-fleet 2>/dev/null; then fail "movin-fleet is running: simulated cars answer real ride requests"

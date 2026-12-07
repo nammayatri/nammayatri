@@ -13,7 +13,10 @@
 //     four test passengers -- two since 2026-11-18) and no one
 //     else, leaves an audit row each, and is idempotent;
 //   * it refuses, changing nothing, when the selection is not what it was
-//     written for or when a target has papers on a volume SQL cannot reach.
+//     written for or when a target has papers on a volume SQL cannot reach;
+//   * --keep-review (2026-12-07) leaves every account with a bypass number (the
+//     two store-review ones and the owner's Algerian ones) exactly as they are
+//     while the stores review, and a later run without it erases them.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -58,6 +61,14 @@ const run = (args, env) => new Promise((resolve) => {
       [`car${i}`, MR, 'DRIVER', n, cc(n), `Car${i}`]);
   }
   await db.sql("INSERT INTO atlas_app.person (id, unencrypted_mobile_number, mobile_country_code, first_name) VALUES ('rider-mr','22778899','+222','Test MR'), ('rider-dz','0555000199','+213','Test DZ'), ('rider-mr2','22778898','+222','Test MR 2'), ('rider-dz2','0555000198','+213','Test DZ 2')");
+  // The store-review accounts (2026-10-25): a passenger on 22000701, a driver on 22000702.
+  await db.sql("INSERT INTO atlas_app.person (id, unencrypted_mobile_number, mobile_country_code, first_name) VALUES ('review-r','22000701','+222','Review passenger')");
+  await db.sql("INSERT INTO atlas_driver_offer_bpp.person (id, merchant_id, role, unencrypted_mobile_number, mobile_country_code, first_name) VALUES ('review-d',$1,'DRIVER','22000702','+222','Review driver')", [MR]);
+  // The owner's Algerian bypass accounts (2026-11-22/25), one stored without the trunk zero.
+  await db.sql("INSERT INTO atlas_app.person (id, unencrypted_mobile_number, mobile_country_code, first_name) VALUES ('dz-r1','0555000197','+213','DZ test passenger'), ('dz-r2','555000195','+213','DZ test passenger 2')");
+  await db.sql("INSERT INTO atlas_driver_offer_bpp.person (id, merchant_id, role, unencrypted_mobile_number, mobile_country_code, first_name) VALUES ('dz-d','algeria0-0000-0000-0000-00000algeria','DRIVER','0555000196','+213','DZ test driver')");
+  const KEPT = ['review-r', 'review-d', 'dz-r1', 'dz-r2', 'dz-d'];
+  const reviewKept = async () => (await db.sql(`SELECT id FROM atlas_app.person WHERE first_name <> 'deleted' UNION ALL SELECT id FROM atlas_driver_offer_bpp.person WHERE first_name <> 'deleted'`)).filter((x) => KEPT.includes(x.id)).length === KEPT.length;
 
   // People who must survive, and the ones that only look like targets.
   const keep = [
@@ -91,11 +102,16 @@ const run = (args, env) => new Promise((resolve) => {
   const rowsOf = (sql) => db.sql(sql);
 
   try {
-    t.section('1. a dry run lists the sixteen and writes nothing');
+    t.section('1. a dry run lists the sixteen (and the five bypass accounts) and writes nothing');
     const total = await people();
     let r = await run(['--rehearsal', 'fake-pg'], env);
     t.ok(r.code === 0, 'exit 0', r.out.slice(-300));
-    t.ok(/12 driver\(s\) and 4 passenger\(s\)/.test(r.out), 'twelve cars and four passengers', r.out.split('\n').filter((l) => /driver\(s\)/.test(l)).join());
+    t.ok(/14 driver\(s\) and 7 passenger\(s\)/.test(r.out), 'twelve cars, four passengers and the five bypass accounts', r.out.split('\n').filter((l) => /driver\(s\)/.test(l)).join());
+    t.ok(['22000701', '22000702', '0555000197', '555000195', '0555000196'].every((n) => r.out.includes(n)), 'without --keep-review the bypass accounts are listed');
+    r = await run(['--rehearsal', 'fake-pg', '--keep-review'], env);
+    t.ok(r.code === 0 && /12 driver\(s\) and 4 passenger\(s\)/.test(r.out), '--keep-review: twelve cars and four passengers', r.out.split('\n').filter((l) => /driver\(s\)/.test(l)).join());
+    const listed = (r.out.split('the accounts to remove')[1] || '').split('dry run')[0];
+    t.ok(!['22000701', '22000702', '0555000197', '555000195', '0555000196'].some((n) => new RegExp(`\\s${n}\\s`).test(listed)), '--keep-review: no bypass account is listed', listed);
     for (const n of [...cars, '22778899', '0555000199', '22778898', '0555000198']) t.ok(r.out.includes(n), `lists ${n}`);
     for (const [, id] of keep) t.ok(!r.out.includes(id), `does not list ${id}`);
     t.ok(!r.out.includes('real-d4'), 'does not list the non-driver on a car number');
@@ -103,31 +119,38 @@ const run = (args, env) => new Promise((resolve) => {
     t.ok((await rowsOf("SELECT 1 FROM atlas_driver_offer_bpp.person WHERE first_name = 'deleted'")).length === 0
       && (await rowsOf('SELECT 1 FROM movin.admin_audit')).length === 0, 'and wrote nothing');
 
-    t.section('2. the rehearsal erases those sixteen and nobody else');
-    r = await run(['--rehearsal', 'fake-pg', '--apply'], env);
+    t.section('2. the rehearsal erases those sixteen and nobody else (bypass accounts kept)');
+    r = await run(['--rehearsal', 'fake-pg', '--apply', '--keep-review'], env);
     t.ok(r.code === 0, 'exit 0', r.out.slice(-400));
     const gone = await rowsOf("SELECT id FROM atlas_driver_offer_bpp.person WHERE first_name = 'deleted' ORDER BY id");
     const goneR = await rowsOf("SELECT id FROM atlas_app.person WHERE first_name = 'deleted' ORDER BY id");
     t.ok(gone.length === 12 && goneR.length === 4, 'twelve drivers and four passengers erased', `${gone.length}/${goneR.length}`);
     const left = await rowsOf("SELECT id FROM atlas_driver_offer_bpp.person WHERE first_name <> 'deleted' ORDER BY id");
-    t.ok(left.map((x) => x.id).join() === 'real-d1,real-d2,real-d3,real-d4', 'the four look-alikes and the real driver are untouched', left.map((x) => x.id).join());
+    t.ok(left.map((x) => x.id).join() === 'dz-d,real-d1,real-d2,real-d3,real-d4,review-d', 'the look-alikes, the real driver and the two bypass drivers are untouched', left.map((x) => x.id).join());
     const leftR = await rowsOf("SELECT id FROM atlas_app.person WHERE first_name <> 'deleted' ORDER BY id");
-    t.ok(leftR.map((x) => x.id).join() === 'real-r1,real-r2,real-r3', 'the real passengers are untouched', leftR.map((x) => x.id).join());
+    t.ok(leftR.map((x) => x.id).join() === 'dz-r1,dz-r2,real-r1,real-r2,real-r3,review-r', 'the real passengers and the three bypass passengers are untouched', leftR.map((x) => x.id).join());
+    t.ok(await reviewKept(), 'every bypass account keeps its number and name');
     t.ok((await people()) === total, 'no person row was deleted: erased, not removed');
     t.ok((await rowsOf("SELECT 1 FROM movin.admin_audit WHERE actor_email = 'owner: test run'")).length === 16, 'one audit row per account');
     t.ok(/none of the listed numbers can be found any more/.test(r.out), 'it checked afterwards that none can be found');
 
-    t.section('3. run again: nothing to do');
-    r = await run(['--rehearsal', 'fake-pg', '--apply'], env);
-    t.ok(r.code === 0 && /nothing to do/.test(r.out), 'a second run finds none and says so', r.out.slice(-200));
+    t.section('3. run again: nothing to do while the reviews last; without --keep-review, the bypass accounts go');
+    r = await run(['--rehearsal', 'fake-pg', '--apply', '--keep-review'], env);
+    t.ok(r.code === 0 && /nothing to do/.test(r.out), 'a second run with --keep-review finds none and says so', r.out.slice(-200));
     t.ok((await rowsOf('SELECT 1 FROM movin.admin_audit')).length === 16, 'and writes no more audit rows');
+    r = await run(['--rehearsal', 'fake-pg', '--apply'], env);
+    t.ok(r.code === 0 && /2 driver\(s\) and 3 passenger\(s\)/.test(r.out), 'the day the reviews end: exactly the five bypass accounts', r.out.split('\n').filter((l) => /driver\(s\)/.test(l)).join());
+    t.ok(!(await reviewKept()) && (await rowsOf(`SELECT 1 FROM atlas_driver_offer_bpp.person WHERE first_name = 'deleted' AND id IN ('review-d','dz-d') UNION ALL SELECT 1 FROM atlas_app.person WHERE first_name = 'deleted' AND id IN ('review-r','dz-r1','dz-r2')`)).length === 5, 'all five erased');
+    t.ok((await rowsOf('SELECT 1 FROM movin.admin_audit')).length === 21, 'five more audit rows');
+    r = await run(['--rehearsal', 'fake-pg', '--apply'], env);
+    t.ok(r.code === 0 && /nothing to do/.test(r.out), 'and then there is nothing left to do', r.out.slice(-200));
 
     t.section('4. it refuses, changing nothing, when the selection is not what it was written for');
-    // More than fourteen drivers: a duplicate of a car's number, and fourteen extras.
+    // More than sixteen drivers: a duplicate of a car's number, and sixteen extras.
     await db.sql("INSERT INTO atlas_driver_offer_bpp.person (id, merchant_id, role, unencrypted_mobile_number, mobile_country_code, first_name) VALUES ('dup', $1, 'DRIVER', '22100001', '+222', 'Duplicate')", [MR]);
-    await db.sql("INSERT INTO atlas_driver_offer_bpp.person (id, merchant_id, role, unencrypted_mobile_number, mobile_country_code, first_name) SELECT 'x' || g, $1, 'DRIVER', '2210000' || (g % 6 + 1), '+222', 'Extra' FROM generate_series(1, 14) g", [MR]);
+    await db.sql("INSERT INTO atlas_driver_offer_bpp.person (id, merchant_id, role, unencrypted_mobile_number, mobile_country_code, first_name) SELECT 'x' || g, $1, 'DRIVER', '2210000' || (g % 6 + 1), '+222', 'Extra' FROM generate_series(1, 16) g", [MR]);
     r = await run(['--rehearsal', 'fake-pg', '--apply'], env);
-    t.ok(r.code === 1 && /at most 14 were expected/.test(r.out), 'more than fourteen drivers (twelve cars + two review accounts): stopped', r.out.slice(-200));
+    t.ok(r.code === 1 && /at most 16 were expected/.test(r.out), 'more than sixteen drivers (twelve cars + four bypass numbers): stopped', r.out.slice(-200));
     t.ok((await rowsOf("SELECT 1 FROM atlas_driver_offer_bpp.person WHERE id = 'dup' AND first_name = 'Duplicate'")).length === 1, 'and nothing was erased');
     await db.sql("DELETE FROM atlas_driver_offer_bpp.person WHERE id = 'dup' OR id LIKE 'x%'");
 
