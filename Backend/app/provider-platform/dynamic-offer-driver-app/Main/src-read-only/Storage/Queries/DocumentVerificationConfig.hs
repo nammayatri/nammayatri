@@ -6,6 +6,7 @@ module Storage.Queries.DocumentVerificationConfig (module Storage.Queries.Docume
 
 import qualified Data.Text
 import qualified Domain.Types.DocumentVerificationConfig
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.VehicleCategory
 import Kernel.Beam.Functions
@@ -20,30 +21,33 @@ import qualified Storage.Beam.DocumentVerificationConfig as Beam
 import Storage.Queries.DocumentVerificationConfigExtra as ReExport
 import Storage.Queries.Transformers.DocumentVerificationConfig
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig] -> m ()
 createMany = traverse_ create
 
 findAllByMerchantOpCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Maybe Int -> Maybe Int -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig])
+  Maybe Int ->
+  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig]))
 findAllByMerchantOpCityId limit offset merchantOperatingCityId = do findAllWithOptionsKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)] (Se.Asc Beam.order) limit offset
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.DocumentVerificationConfig.DocumentType -> Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig))
-findByPrimaryKey documentType merchantOperatingCityId vehicleCategory = do
+  Domain.Types.DocumentVerificationConfig.DocumentType ->
+  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Domain.Types.FleetOwnership.OnboardingType -> (Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig))))
+findByPrimaryKey documentType merchantOperatingCityId onboardingType vehicleCategory = do
   findOneWithKV
     [ Se.And
         [ Se.Is Beam.documentType $ Se.Eq documentType,
           Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId),
+          Se.Is Beam.onboardingType $ Se.Eq onboardingType,
           Se.Is Beam.vehicleCategory $ Se.Eq vehicleCategory
         ]
     ]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig -> m ()
 updateByPrimaryKey (Domain.Types.DocumentVerificationConfig.DocumentVerificationConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -91,6 +95,7 @@ updateByPrimaryKey (Domain.Types.DocumentVerificationConfig.DocumentVerification
     [ Se.And
         [ Se.Is Beam.documentType $ Se.Eq documentType,
           Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId),
+          Se.Is Beam.onboardingType $ Se.Eq onboardingType,
           Se.Is Beam.vehicleCategory $ Se.Eq vehicleCategory
         ]
     ]

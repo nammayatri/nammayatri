@@ -54,6 +54,7 @@ import Data.List (groupBy, nub, sortOn)
 import qualified Data.Text as T
 import qualified "lib-dashboard" Domain.Action.Dashboard.Person as DDashboardPersonAction
 import qualified "lib-dashboard" Domain.Action.Dashboard.Registration as DRegistration
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
 import qualified Domain.Types.MerchantPair as Fields
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
@@ -77,7 +78,7 @@ import qualified "lib-dashboard" Storage.Queries.MerchantPair as QDashboardMerch
 import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified "lib-dashboard" Storage.Queries.RegistrationToken as QDashboardRegToken
 import qualified "lib-dashboard" Storage.Queries.Role as QDashboardRole
-import Tools.Auth.DashboardUser (DashboardAuthFlow, DashboardUser (..))
+import Tools.Auth.DashboardUser (DashboardAuthFlow, DashboardUser (..), fleetOwnerAccessType)
 import qualified "lib-dashboard" Tools.Error as DashboardError
 
 -- | What the dashboard-side half of these flows needs from the environment.
@@ -175,12 +176,14 @@ createFleetOwnerDashboardPerson ::
   Text ->
   Text ->
   Text ->
+  Maybe DFO.FleetType ->
   m ()
-createFleetOwnerDashboardPerson merchantShortId opCity mobileNumber mobileCountryCode personId = runInDashboardDb $ do
+createFleetOwnerDashboardPerson merchantShortId opCity mobileNumber mobileCountryCode personId mbFleetType = runInDashboardDb $ do
   merchant <- merchantByShortId merchantShortId
+  let fleetRole = fleetOwnerAccessType (fromMaybe DFO.NORMAL_FLEET mbFleetType)
   fleetOwnerRole <-
-    QDashboardRole.findByDashboardAccessType DDashboardRole.FLEET_OWNER
-      >>= fromMaybeM (DashboardError.RoleNotFound $ show DDashboardRole.FLEET_OWNER)
+    QDashboardRole.findByDashboardAccessType fleetRole
+      >>= fromMaybeM (DashboardError.RoleNotFound $ show fleetRole)
   -- the shape provider-dashboard built in buildFleetOwnerRegisterReqV2: a
   -- placeholder name that the register step later overwrites
   let req =

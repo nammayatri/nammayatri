@@ -46,10 +46,10 @@ import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
 import SharedLogic.Allocator (AllocatorJobType (..))
 import qualified SharedLogic.Allocator as Fields
+import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Driver.OnBoarding as CQO
-import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverLicense as DLQuery
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
@@ -94,7 +94,17 @@ retryDocumentVerificationJob jobDetails = withLogTag ("JobId-" <> jobDetails.id.
           logInfo $ "Skipping retry — doc already in terminal state for driver " <> verificationReq.driverId.getId <> ", docType: " <> show parsedDocType <> ", requestId: " <> jobData.requestId
           IVQuery.updateStatus "source_down_cancelled" verificationReq.requestId
         else do
-          documentVerificationConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, documentType = Just parsedDocType, vehicleCategory = Just (fromMaybe DVC.CAR verificationReq.vehicleCategory)}) Nothing >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show parsedDocType))
+          documentVerificationConfig <-
+            listToMaybe
+              <$> DocConfigs.findDocConfigs
+                DocConfigs.DocConfigContext
+                  { merchantOperatingCityId = person.merchantOperatingCityId,
+                    requestorId = person.id,
+                    docsRequired = DocConfigs.All,
+                    documentType = Just parsedDocType,
+                    vehicleCategory = Just (fromMaybe DVC.CAR verificationReq.vehicleCategory)
+                  }
+              >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show parsedDocType))
           let maxRetryCount = documentVerificationConfig.maxRetryCount
           if (fromMaybe 0 verificationReq.retryCount) <= maxRetryCount
             then do

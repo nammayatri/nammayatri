@@ -19,24 +19,25 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.DriverUdyam as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverUdyam.DriverUdyam -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverUdyam.DriverUdyam -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.DriverUdyam.DriverUdyam] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.DriverUdyam.DriverUdyam] -> m ()
 createMany = traverse_ create
 
-deleteByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+deleteByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 deleteByDriverId driverId = do deleteWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
-findAllByEncryptedUdyamNumber :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.External.Encryption.DbHash -> m [Domain.Types.DriverUdyam.DriverUdyam])
+findAllByEncryptedUdyamNumber :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.External.Encryption.DbHash -> m [Domain.Types.DriverUdyam.DriverUdyam]
 findAllByEncryptedUdyamNumber udyamNumberHashBeam = do findAllWithKV [Se.Is Beam.udyamNumberHash $ Se.Eq udyamNumberHashBeam]
 
-findByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam))
+findByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam)
 findByDriverId driverId = do findOneWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 findByDriverIdAndVerificationStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.Types.Documents.VerificationStatus -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam))
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  (Kernel.Types.Documents.VerificationStatus -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam))
 findByDriverIdAndVerificationStatus driverId verificationStatus = do
   findOneWithKV
     [ Se.And
@@ -45,28 +46,29 @@ findByDriverIdAndVerificationStatus driverId verificationStatus = do
         ]
     ]
 
-findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.DriverUdyam.DriverUdyam -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam))
+findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.DriverUdyam.DriverUdyam -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByImageId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Image.Image -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam))
+findByImageId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Image.Image -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam)
 findByImageId documentImageId = do findOneWithKV [Se.Is Beam.documentImageId $ Se.Eq (Kernel.Types.Id.getId documentImageId)]
 
-updateVerificationStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Documents.VerificationStatus -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateVerificationStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Documents.VerificationStatus -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updateVerificationStatus verificationStatus driverId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 updateVerificationStatusAndRejectReason ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Documents.VerificationStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.DriverUdyam.DriverUdyam -> m ())
+  Kernel.Types.Documents.VerificationStatus ->
+  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.DriverUdyam.DriverUdyam -> m ()))
 updateVerificationStatusAndRejectReason verificationStatus rejectReason id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.rejectReason rejectReason, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.DriverUdyam.DriverUdyam -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.DriverUdyam.DriverUdyam -> m (Maybe Domain.Types.DriverUdyam.DriverUdyam)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverUdyam.DriverUdyam -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverUdyam.DriverUdyam -> m ()
 updateByPrimaryKey (Domain.Types.DriverUdyam.DriverUdyam {..}) = do
   _now <- getCurrentTime
   updateWithKV

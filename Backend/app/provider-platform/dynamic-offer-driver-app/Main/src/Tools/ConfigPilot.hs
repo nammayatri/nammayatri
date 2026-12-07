@@ -96,7 +96,7 @@ returnConfigs logicDomain merchantOpCityId merchantId opCity = do
       msuc <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
       return LYT.TableDataResp {configs = map A.toJSON (maybeToList msuc)}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationConfig -> do
-      dvCfg <- getConfigList (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing})
+      dvCfg <- getConfigList (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON dvCfg}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationStagesConfig -> do
       dvsCfg <- getConfigList (DocumentVerificationStagesConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, applicableTo = Nothing, documentCategory = Nothing})
@@ -178,7 +178,7 @@ returnDBConfigs logicDomain merchantOpCityId merchantId opCity = do
       msuc <- getConfigFromDB (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
       return LYT.TableDataResp {configs = map A.toJSON (maybeToList msuc)}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationConfig -> do
-      dvCfg <- getConfigFromDB (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing})
+      dvCfg <- getConfigFromDB (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON dvCfg}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationStagesConfig -> do
       dvsCfg <- getConfigFromDB (DocumentVerificationStagesConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, applicableTo = Nothing, documentCategory = Nothing})

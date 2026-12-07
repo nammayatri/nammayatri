@@ -423,6 +423,7 @@ otpRideCreate driver otpCode booking clientId = do
   when (booking.status `elem` [DRB.COMPLETED, DRB.CANCELLED]) $ throwError (BookingInvalidStatus $ show booking.status)
   driverInfo <- QDI.findById (cast driver.id) >>= fromMaybeM DriverInfoNotFound
   mFleetOwnerId <- QFDA.findByDriverId driver.id True
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId driver.id ((.fleetOwnerId) <$> mFleetOwnerId)
   -- Postpaid-only dues gate: `subscribed` is never set for a prepaid driver, so applying it
   -- to them would block every OTP ride. Prepaid solvency is enforced by the wallet hold in
   -- initializeRide below, which is the authority for this ride's funding.
@@ -431,7 +432,7 @@ otpRideCreate driver otpCode booking clientId = do
   -- and then refused here. The live association is the right one to read: the ride does not
   -- exist yet, and initializeRide below is handed this very value.
   let isPrepaidEnabled = fromMaybe False transporter.prepaidSubscriptionAndWalletEnabled
-  unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled (mFleetOwnerId <&> (.fleetOwnerId)) driverInfo.rideBillingModel) $
+  unless (isExemptFromPostpaidDuesFlag isPrepaidEnabled mbFinanceFleetOwnerId driverInfo.rideBillingModel) $
     unless (driverInfo.subscribed || isKaaliPeeliBooking booking) $ throwError DriverUnsubscribed
   unless (driverInfo.enabled || fromMaybe False transporterConfig.allowDisableDriverToTakeSpecialZoneRide) $ throwError DriverAccountDisabled
   when driverInfo.blocked $ throwError (DriverAccountBlocked (mkBlockErrorPayload driverInfo.blockExpiryTime driverInfo.blockReasonFlag driverInfo.blockedReason))

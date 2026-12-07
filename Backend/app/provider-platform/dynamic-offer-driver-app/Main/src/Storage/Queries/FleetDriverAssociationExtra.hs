@@ -1,6 +1,6 @@
 module Storage.Queries.FleetDriverAssociationExtra where
 
-import Control.Applicative (liftA3)
+import Control.Applicative (liftA3, (<|>))
 import Data.List.Split (chunksOf)
 import qualified Data.Map as M
 import Data.Text (takeEnd, toLower)
@@ -13,6 +13,7 @@ import qualified Domain.Types.FleetConfig as DFC
 import Domain.Types.FleetDriverAssociation
 import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetOwnerInformation as Fields
+import qualified Domain.Types.FleetOwnership as DFO
 import Domain.Types.Merchant (Merchant)
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person
@@ -52,6 +53,64 @@ import Storage.Queries.OrphanInstances.Person ()
 driverFleetLockKey :: Text -> Text -> Text
 driverFleetLockKey dId fId = "fleet_driver_association:driver:" <> dId <> ":fleet_owner:" <> fId
 
+fleetLinkRequestedBy :: FleetDriverAssociation -> RequestedBy
+fleetLinkRequestedBy fda = fromMaybe (if isJust fda.requestReason then DFDA.Driver else DFDA.Fleet) fda.requestedBy
+
+-- | Whether the link was accepted. Set when the fleet approves / rejects or the driver consents / declines.
+-- Without it only an active link reads True. An inactive one is Nothing: a pending request, or a row
+-- from before consent_given existed whose answer is unknown (it may have been unlinked, not refused).
+fleetConsentGiven :: FleetDriverAssociation -> Maybe Bool
+fleetConsentGiven fda = fda.consentGiven <|> (if fda.isActive then Just True else Nothing)
+
+companyOwnershipWith :: DriverInformation -> Maybe FleetDriverAssociation -> Maybe Fields.FleetOwnerInformation -> Maybe DFO.CompanyOwnership
+companyOwnershipWith driverInfo mbFda mbFleetOwnerInfo = maybe (DFO.onboardingCompanyOwnership <$> mfilter (const (driverInfo.onboardingAs /= Just FLEET_DRIVER)) driverInfo.onboardingType) (const (Just (companyOwnershipOfFleet mbFleetOwnerInfo))) mbFda
+
+driverOnboardingType :: DriverInformation -> Maybe DFO.FleetType -> DFO.OnboardingType
+driverOnboardingType driverInfo mbFleetType
+  | driverInfo.onboardingAs == Just FLEET_DRIVER = DFO.FleetOnboarding (maybe DFO.AnyFleet DFO.Fleet mbFleetType)
+  | isNothing driverInfo.onboardingAs, Just fleetType <- mbFleetType = DFO.FleetOnboarding (DFO.Fleet fleetType)
+  | otherwise = fromMaybe DFO.individualBaseOnboardingType driverInfo.onboardingType
+
+findDriverFleetType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DriverInformation -> m (Maybe DFO.FleetType)
+findDriverFleetType driverInfo
+  | driverInfo.onboardingAs == Just INDIVIDUAL = pure Nothing
+  | otherwise = do
+    associations <- findAllByDriverIdWithStatus driverInfo.driverId
+    case listToMaybe (filter (.isActive) associations) <|> (guard (driverInfo.onboardingAs == Just FLEET_DRIVER) *> listToMaybe associations) of
+      Nothing -> pure Nothing
+      Just fda -> fmap (.fleetType) <$> FOI.findByPrimaryKey (Id fda.fleetOwnerId)
+
+fleetOnboardingType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m DFO.OnboardingType
+fleetOnboardingType fleetOwnerId = DFO.FleetOnboarding . maybe DFO.AnyFleet (DFO.Fleet . (.fleetType)) <$> FOI.findByPrimaryKey fleetOwnerId
+
+findDriverOnboardingType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m DFO.OnboardingType
+findDriverOnboardingType driverId =
+  QDIE.findById (cast driverId) >>= \case
+    Nothing -> pure DFO.individualBaseOnboardingType
+    Just driverInfo -> driverOnboardingType driverInfo <$> findDriverFleetType driverInfo
+
+findVehicleOnboardingType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Text -> Id Person -> m DFO.OnboardingType
+findVehicleOnboardingType mbFleetOwnerId driverId = maybe (fromMaybe DFO.individualBaseOnboardingType . (>>= (.onboardingType)) <$> QDIE.findById (cast driverId)) (fleetOnboardingType . Id) mbFleetOwnerId
+
+companyOwnershipOfFleet :: Maybe Fields.FleetOwnerInformation -> DFO.CompanyOwnership
+companyOwnershipOfFleet = DFO.fleetCompanyOwnershipOf . fmap (.fleetType)
+
+fleetCompanyOwnership :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m DFO.CompanyOwnership
+fleetCompanyOwnership fleetOwnerId = companyOwnershipOfFleet <$> FOI.findByPrimaryKey fleetOwnerId
+
+financeFleetOwnerIdFor :: DFO.CompanyOwnership -> Text -> Maybe Text
+financeFleetOwnerIdFor DFO.DriverOwned _ = Nothing
+financeFleetOwnerIdFor _ fleetOwnerId = Just fleetOwnerId
+
+resolveFinanceFleetOwnerId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe Text -> m (Maybe Text)
+resolveFinanceFleetOwnerId _ = maybe (pure Nothing) (\fleetOwnerId -> (`financeFleetOwnerIdFor` fleetOwnerId) <$> fleetCompanyOwnership (Id fleetOwnerId))
+
+findFinanceFleetOwnerIdByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe Text)
+findFinanceFleetOwnerIdByDriverId driverId = resolveFinanceFleetOwnerId driverId . fmap (.fleetOwnerId) =<< findByDriverId driverId True
+
+resolveFinanceFleetOwner :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> Maybe (Id Person) -> m (Maybe (Id Person))
+resolveFinanceFleetOwner driverId mbFleetOwnerId = fmap Id <$> resolveFinanceFleetOwnerId driverId (getId <$> mbFleetOwnerId)
+
 isActiveFleetAssociation :: UTCTime -> FleetDriverAssociation -> Bool
 isActiveFleetAssociation now fda = fda.isActive && maybe False (> now) fda.associatedTill
 
@@ -72,6 +131,7 @@ createFleetDriverAssociationIfNotExists ::
   Maybe (Id Person) ->
   VehicleCategory ->
   Bool ->
+  RequestedBy ->
   Maybe Text ->
   Maybe (Id Merchant) ->
   Maybe (Id MerchantOperatingCity) ->
@@ -82,7 +142,7 @@ createFleetDriverAssociationIfNotExists ::
   -- Storage.Queries, so importing it here would be circular).
   m () ->
   m ()
-createFleetDriverAssociationIfNotExists driverId fleetOwnerId onboardedOperatorId onboardingVehicleCategory isActive requestReason merchantId merchantOperatingCityId onCreated = do
+createFleetDriverAssociationIfNotExists driverId fleetOwnerId onboardedOperatorId onboardingVehicleCategory isActive requestedBy requestReason merchantId merchantOperatingCityId onCreated = do
   now <- getCurrentTime
   Redis.withWaitAndLockRedisWithTimeout (driverFleetLockKey driverId.getId fleetOwnerId.getId) 10 10 50000 $ do
     mbFleetDriverAssociation <- findAllWithOptionsKV [Se.And [Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId, Se.Is BeamFDVA.isActive $ Se.Eq isActive, Se.Is BeamFDVA.associatedTill (Se.GreaterThan $ Just now)]] (Se.Desc BeamFDVA.createdAt) (Just 1) Nothing <&> listToMaybe
@@ -110,6 +170,8 @@ createFleetDriverAssociationIfNotExists driverId fleetOwnerId onboardedOperatorI
                   createdAt = now,
                   updatedAt = now,
                   responseReason = Nothing,
+                  requestedBy = Just requestedBy,
+                  consentGiven = Nothing,
                   ..
                 }
         createWithKV newAssociation
@@ -149,6 +211,8 @@ createFleetDriverAssociationWithLTSSync driverId fleetOwnerId onboardedOperatorI
               onboardedOperatorId,
               requestReason = Nothing,
               responseReason = Nothing,
+              requestedBy = Just DFDA.Fleet,
+              consentGiven = Nothing,
               enableCashRide = Nothing,
               docsVerificationStatusUpdatedAt = mbDriverInfo >>= (.docsVerificationStatusUpdatedAt),
               merchantId,
@@ -170,16 +234,35 @@ syncFleetLinkToLTS ::
   Maybe FleetDriverAssociation ->
   m ()
 syncFleetLinkToLTS now driverId fleetOwnerId mbDriverCashRide mbAssociation = do
-  (mbFleetBa :: Maybe DDBA.DriverBankAccount) <- findOneWithKV [Se.Is BeamDBA.driverId $ Se.Eq fleetOwnerId.getId]
   mbFleetOwnerInfo <- FOI.findByPrimaryKey fleetOwnerId
+  let mbCompanyOwnership = companyOwnershipOfFleet mbFleetOwnerInfo <$ mbAssociation
+      bankAccountOwnerId = if mbCompanyOwnership == Just DFO.DriverOwned then driverId else fleetOwnerId
+  (mbOwnerBa :: Maybe DDBA.DriverBankAccount) <- findOneWithKV [Se.Is BeamDBA.driverId $ Se.Eq bankAccountOwnerId.getId]
   let cashRideEffective = effectiveEnableCashRide now mbDriverCashRide mbAssociation (mbFleetOwnerInfo >>= (.enableCashRide))
   LTSSync.syncDriverPoolDataToLTS (cast driverId) $
     LTSSync.emptyUpdate
       { LTSSync.fleetOwnerId = LTSSync.Set (Just fleetOwnerId.getId),
-        LTSSync.chargesEnabled = LTSSync.Set (maybe False (.chargesEnabled) mbFleetBa),
-        LTSSync.bankAccountPaymentMode = LTSSync.Set ((.paymentMode) =<< mbFleetBa),
+        LTSSync.companyOwnership = LTSSync.Set mbCompanyOwnership,
+        LTSSync.chargesEnabled = LTSSync.Set (maybe False (.chargesEnabled) mbOwnerBa),
+        LTSSync.bankAccountPaymentMode = LTSSync.Set ((.paymentMode) =<< mbOwnerBa),
         LTSSync.enableCashRide = LTSSync.Set (Just cashRideEffective)
       }
+
+resyncFleetDriversToLTS :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisLTSFlowEnv r) => Id Person -> m ()
+resyncFleetDriversToLTS fleetOwnerId = do
+  companyOwnership <- fleetCompanyOwnership fleetOwnerId
+  associations <- findAllActiveByFleetOwnerIds [fleetOwnerId.getId]
+  let bankAccountOwnerIds = if companyOwnership == DFO.DriverOwned then map (.driverId.getId) associations else [fleetOwnerId.getId]
+  (bankAccounts :: [DDBA.DriverBankAccount]) <- if null associations then pure [] else findAllWithKV [Se.Is BeamDBA.driverId $ Se.In bankAccountOwnerIds]
+  let bankAccountByOwner = M.fromList [(bankAccount.driverId.getId, bankAccount) | bankAccount <- bankAccounts]
+  forM_ associations $ \association -> do
+    let mbOwnerBa = M.lookup (if companyOwnership == DFO.DriverOwned then association.driverId.getId else fleetOwnerId.getId) bankAccountByOwner
+    LTSSync.syncDriverPoolDataToLTS (cast association.driverId) $
+      LTSSync.emptyUpdate
+        { LTSSync.companyOwnership = LTSSync.Set (Just companyOwnership),
+          LTSSync.chargesEnabled = LTSSync.Set (maybe False (.chargesEnabled) mbOwnerBa),
+          LTSSync.bankAccountPaymentMode = LTSSync.Set ((.paymentMode) =<< mbOwnerBa)
+        }
 
 findAllActiveByFleetOwnerIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Text] -> m [FleetDriverAssociation]
 findAllActiveByFleetOwnerIds [] = pure []
@@ -345,6 +428,16 @@ findActiveOrMostRecentByDriverIds driverIds = do
           _ -> pure Nothing
   pure $ activeAssocs <> mostRecentAssocs
 
+findLastEndedByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe FleetDriverAssociation)
+findLastEndedByDriverId driverId = do
+  now <- getCurrentTime
+  listToMaybe
+    <$> findAllWithOptionsKV
+      [Se.And [Se.Is BeamFDVA.driverId $ Se.Eq driverId.getId, Se.Is BeamFDVA.associatedTill $ Se.LessThanOrEq (Just now)]]
+      (Se.Desc BeamFDVA.associatedTill)
+      (Just 1)
+      Nothing
+
 getActiveDriverIdsByFleetOwnerId ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Text ->
@@ -408,6 +501,14 @@ findPendingById ::
 findPendingById associationId = do
   now <- getCurrentTime
   findOneWithKV [Se.And [Se.Is BeamFDVA.id $ Se.Eq associationId.getId, Se.Is BeamFDVA.isActive $ Se.Eq False, Se.Is BeamFDVA.associatedTill (Se.GreaterThan $ Just now)]]
+
+findLatestByDriverIdAndFleetOwnerId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Id Person ->
+  Text ->
+  m (Maybe FleetDriverAssociation)
+findLatestByDriverIdAndFleetOwnerId driverId fleetOwnerId =
+  findAllWithOptionsKV [Se.And [Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId]] (Se.Desc BeamFDVA.createdAt) (Just 1) Nothing <&> listToMaybe
 
 findByDriverIdAndFleetOwnerIdWithStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
@@ -634,7 +735,7 @@ endFleetDriverAssociation fleetOwnerId (Id driverId) = do
     mbDriverInfo <- QDIE.findById (Id driverId)
     let effective = effectiveEnableCashRide now (mbDriverInfo >>= (.enableCashRide)) Nothing Nothing
     LTSSync.syncDriverPoolDataToLTS (Id driverId) $
-      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
+      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
 
 findAllDriversByFleetOwnerIdByMode :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> DI.DriverMode -> Maybe Bool -> Integer -> Integer -> m [FleetDriverAssociation]
 findAllDriversByFleetOwnerIdByMode fleetOwnerId mode mbIsActive limitVal offsetVal = do
@@ -1018,44 +1119,49 @@ findAllActiveDriverByFleetOwnerIdWithDriverInfoMF fleetOwnerIds merchantId merch
 
 approveFleetDriverAssociation ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  Id FleetDriverAssociation ->
   Id Person ->
   Id Person ->
   Maybe Text ->
   m ()
-approveFleetDriverAssociation driverId fleetOwnerId responseReason = do
+approveFleetDriverAssociation associationId driverId fleetOwnerId responseReason = do
   now <- getCurrentTime
   Redis.withWaitAndLockRedisWithTimeout (driverFleetLockKey driverId.getId fleetOwnerId.getId) 10 10 50000 $ do
     updateWithKV
       [ Se.Set BeamFDVA.isActive True,
+        Se.Set BeamFDVA.consentGiven (Just True),
         Se.Set BeamFDVA.responseReason responseReason,
         Se.Set BeamFDVA.updatedAt now
       ]
-      [Se.And [Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId]]
+      [Se.And [Se.Is BeamFDVA.id $ Se.Eq associationId.getId, Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId]]
     mbAssociation <- findByDriverIdAndFleetOwnerIdWithStatus driverId fleetOwnerId.getId
     syncFleetLinkToLTS now driverId fleetOwnerId Nothing mbAssociation
 
 rejectFleetDriverAssociation ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id FleetDriverAssociation ->
   Id Person ->
   Id Person ->
   Maybe Text ->
   m ()
-rejectFleetDriverAssociation driverId fleetOwnerId responseReason = do
+rejectFleetDriverAssociation associationId driverId fleetOwnerId responseReason = do
   now <- getCurrentTime
   updateWithKV
     [ Se.Set BeamFDVA.isActive False,
+      Se.Set BeamFDVA.consentGiven (Just False),
       Se.Set BeamFDVA.responseReason responseReason,
       Se.Set BeamFDVA.associatedTill (Just now),
       Se.Set BeamFDVA.updatedAt now
     ]
-    [Se.And [Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId]]
+    [Se.And [Se.Is BeamFDVA.id $ Se.Eq associationId.getId, Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId]]
 
 revokeFleetDriverAssociation ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  Id FleetDriverAssociation ->
   Id Person ->
   Id Person ->
   m ()
-revokeFleetDriverAssociation driverId fleetOwnerId = do
+revokeFleetDriverAssociation associationId driverId fleetOwnerId = do
   now <- getCurrentTime
   Redis.withWaitAndLockRedisWithTimeout (driverFleetLockKey driverId.getId fleetOwnerId.getId) 10 10 50000 $ do
     updateWithKV
@@ -1063,11 +1169,11 @@ revokeFleetDriverAssociation driverId fleetOwnerId = do
         Se.Set BeamFDVA.isActive False,
         Se.Set BeamFDVA.updatedAt now
       ]
-      [Se.And [Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId]]
+      [Se.And [Se.Is BeamFDVA.id $ Se.Eq associationId.getId, Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId]]
     mbDriverInfo <- QDIE.findById driverId
     let effective = effectiveEnableCashRide now (mbDriverInfo >>= (.enableCashRide)) Nothing Nothing
     LTSSync.syncDriverPoolDataToLTS (cast driverId) $
-      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
+      LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
 
 -- Mark the association ended (isActive=false, associatedTill=now). This UPDATE
 -- streams to ClickHouse (drainer -> Kafka) as the terminal history event; the

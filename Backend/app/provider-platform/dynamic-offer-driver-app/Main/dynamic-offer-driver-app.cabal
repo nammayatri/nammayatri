@@ -585,6 +585,7 @@ library
       Domain.Types.FinancialYear
       Domain.Types.FleetOperatorIncidentType
       Domain.Types.FleetOperatorTripAction
+      Domain.Types.FleetOwnership
       Domain.Types.FleetPoolingPriority
       Domain.Types.Geometry
       Domain.Types.InterCityTravelCities
@@ -725,6 +726,7 @@ library
       SharedLogic.DriverOnboarding.ApprovalComms
       SharedLogic.DriverOnboarding.Common
       SharedLogic.DriverOnboarding.Digilocker
+      SharedLogic.DriverOnboarding.DocConfigs
       SharedLogic.DriverOnboarding.DocumentIdentifier
       SharedLogic.DriverOnboarding.DocumentProtection
       SharedLogic.DriverOnboarding.OnboardingComms
@@ -956,6 +958,7 @@ library
       Storage.CachedQueries.BlockedRoute
       Storage.CachedQueries.CancellationConsequenceMatrix
       Storage.CachedQueries.CoinsConfig
+      Storage.CachedQueries.DocumentOnboardingFlowConfig
       Storage.CachedQueries.DocumentVerificationConfig
       Storage.CachedQueries.DocumentVerificationStagesConfig
       Storage.CachedQueries.DomainDiscountConfig
@@ -1684,6 +1687,7 @@ library
       Domain.Types.DailyStats
       Domain.Types.DepotManager
       Domain.Types.DigilockerVerification
+      Domain.Types.DocumentOnboardingFlowConfig
       Domain.Types.DocumentReminderHistory
       Domain.Types.DocumentVerificationConfig
       Domain.Types.DocumentVerificationStagesConfig
@@ -1901,6 +1905,7 @@ library
       Storage.Beam.DailyStats
       Storage.Beam.DepotManager
       Storage.Beam.DigilockerVerification
+      Storage.Beam.DocumentOnboardingFlowConfig
       Storage.Beam.DocumentReminderHistory
       Storage.Beam.DocumentVerificationConfig
       Storage.Beam.DocumentVerificationStagesConfig
@@ -2124,6 +2129,7 @@ library
       Storage.Queries.DailyStats
       Storage.Queries.DepotManager
       Storage.Queries.DigilockerVerification
+      Storage.Queries.DocumentOnboardingFlowConfig
       Storage.Queries.DocumentReminderHistory
       Storage.Queries.DocumentVerificationConfig
       Storage.Queries.DocumentVerificationStagesConfig

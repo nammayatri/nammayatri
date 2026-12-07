@@ -86,6 +86,7 @@ getDriverProfileSummary :: (CacheFlow m r, Esq.EsqDBReplicaFlow m r, EncFlow m r
 getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
   person <- B.runInReplica $ QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   vehicleMB <- B.runInReplica $ QVehicle.findById person.id
+  mbVehicleDims <- mapM SD.vehicleDims vehicleMB
   (fleetOwnerMobileNumber, fleetOwnerName) <- case fleetInfo of
     Just True -> do
       mbFda <- FDV.findByDriverId driverId True
@@ -156,7 +157,7 @@ getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
         totalRidesAssigned = fromMaybe 0 driverStats.totalRidesAssigned,
         mobileNumber = decMobNum,
         rating = SP.roundToOneDecimal <$> driverStats.rating,
-        linkedVehicle = SD.makeVehicleAPIEntity mbDefaultServiceTier <$> vehicleMB,
+        linkedVehicle = SD.makeVehicleAPIEntity mbDefaultServiceTier <$> mbVehicleDims <*> vehicleMB,
         totalDistanceTravelled = driverStats.totalDistance,
         totalDistanceTravelledWithUnit = convertMetersToDistance driverStats.distanceUnit driverStats.totalDistance,
         language = person.language,

@@ -14,6 +14,8 @@
 module SharedLogic.DriverOnboarding.OnboardingComms
   ( setOnboardingAs,
     setOnboardingAsWithoutLock,
+    chooseOnboardingAs,
+    guardFleetMovesDriver,
     resetOnboardingAsIfNoFleet,
     notifyOnFleetOwnerChange,
     UnlinkInitiator (..),
@@ -23,6 +25,7 @@ module SharedLogic.DriverOnboarding.OnboardingComms
   )
 where
 
+import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -85,21 +88,31 @@ fleetOwnerDriverDeclinedInviteKey :: DriverPushKey
 fleetOwnerDriverDeclinedInviteKey = DriverPush_FleetOwner_DriverDeclinedInvite
 
 setOnboardingAs :: (OnboardingFlow m r, Forkable m) => DTC.TransporterConfig -> SGuard.Actor -> DP.Person -> DI.OnboardingAs -> m ()
-setOnboardingAs transporterConfig actor driver onboardingAs = setOnboardingAsHelper transporterConfig actor driver onboardingAs True
+setOnboardingAs transporterConfig actor driver onboardingAs = setOnboardingAsHelper transporterConfig actor driver onboardingAs True False
 
 -- | For callers already inside the driver's onboarding guard: the guard's lock isn't re-entrant,
 --   so this skips the guard (and its recompute, which the caller's guard runs).
 setOnboardingAsWithoutLock :: (OnboardingFlow m r, Forkable m) => DTC.TransporterConfig -> DP.Person -> DI.OnboardingAs -> m ()
-setOnboardingAsWithoutLock transporterConfig driver onboardingAs = setOnboardingAsHelper transporterConfig SGuard.None driver onboardingAs False
+setOnboardingAsWithoutLock transporterConfig driver onboardingAs = setOnboardingAsHelper transporterConfig SGuard.None driver onboardingAs False False
 
-setOnboardingAsHelper :: (OnboardingFlow m r, Forkable m) => DTC.TransporterConfig -> SGuard.Actor -> DP.Person -> DI.OnboardingAs -> Bool -> m ()
-setOnboardingAsHelper transporterConfig actor driver onboardingAs locked = do
+chooseOnboardingAs :: (OnboardingFlow m r, Forkable m) => DTC.TransporterConfig -> SGuard.Actor -> DP.Person -> DI.OnboardingAs -> m ()
+chooseOnboardingAs transporterConfig actor driver onboardingAs = setOnboardingAsHelper transporterConfig actor driver onboardingAs True True
+
+guardFleetMovesDriver :: OnboardingFlow m r => DTC.TransporterConfig -> SGuard.Actor -> DP.Person -> m ()
+guardFleetMovesDriver transporterConfig actor driver = do
+  mbOnboardingAs <- ((.onboardingAs) =<<) <$> QDIExtra.findById (cast driver.id)
+  unless (mbOnboardingAs == Just DI.FLEET_DRIVER) $
+    SGuard.guardOnboardingAction transporterConfig actor SGuard.SetOnboardingAs (SGuard.TargetDriver driver.id)
+
+setOnboardingAsHelper :: (OnboardingFlow m r, Forkable m) => DTC.TransporterConfig -> SGuard.Actor -> DP.Person -> DI.OnboardingAs -> Bool -> Bool -> m ()
+setOnboardingAsHelper transporterConfig actor driver onboardingAs locked chosen = do
   mbCurrent <- ((.onboardingAs) =<<) <$> QDIExtra.findById (cast driver.id)
   -- Same type again: no write and no push, but the guard still runs for its recompute.
   let onboardingAsUnchanged = mbCurrent == Just onboardingAs
   endFleetAssociationsOnLeavingFleetDriver mbCurrent
   guarded actor SGuard.SetOnboardingAs $
-    unless onboardingAsUnchanged $ QDIExtra.updateOnboardingAs (Just onboardingAs) (cast driver.id)
+    unless (onboardingAsUnchanged && not chosen) $ do
+      QDIExtra.updateOnboardingAs (Just onboardingAs) (chosen && onboardingAs == DI.FLEET_DRIVER) (cast driver.id)
   unless onboardingAsUnchanged $
     fork "Onboarding as changed notification" $ do
       notifyOnOnboardingAsChange driver onboardingAs
@@ -113,6 +126,8 @@ setOnboardingAsHelper transporterConfig actor driver onboardingAs locked = do
           associations <- QFDA.findAllByDriverIdWithStatus driver.id
           forM_ associations $ \association ->
             guarded (SGuard.ActorFleetAndDriver (Id association.fleetOwnerId) driver.id) SGuard.UnlinkFromFleet $ do
+              when association.isActive $
+                DomainRC.endRCAssociationsAndRemoveVehicle transporterConfig (DomainRC.FleetRC association.fleetOwnerId) driver.id
               QFDA.endFleetDriverAssociation association.fleetOwnerId association.driverId
               -- findAllByDriverIdWithStatus returns unexpired rows regardless of isActive, and
               -- only active ones are counted in ACTIVE_DRIVER_COUNT -- so decrement just for those,
@@ -122,15 +137,15 @@ setOnboardingAsHelper transporterConfig actor driver onboardingAs locked = do
               fork "Driver fleet unlink notification" $
                 notifyOnDriverFleetUnlink driver.merchantOperatingCityId driver association.fleetOwnerId ByDriver
 
--- | Once a driver has no fleet link left, they stay a fleet driver where the city lets fleet
--- drivers look for a fleet, and become self-employed everywhere else.
 resetOnboardingAsIfNoFleet :: (OnboardingFlow m r, Forkable m) => DTC.TransporterConfig -> Id DP.Person -> m ()
 resetOnboardingAsIfNoFleet transporterConfig driverId = do
   associations <- QFDA.findAllByDriverIdWithStatus driverId
-  when (null associations && transporterConfig.lookingForFleetSupported /= Just True) $ do
-    mbDriver <- QPerson.findById driverId
-    whenJust mbDriver $ \driver ->
-      setOnboardingAs transporterConfig SGuard.None driver DI.INDIVIDUAL
+  when (null associations) $ do
+    mbFleetSeeker <- ((.fleetSeeker) =<<) <$> QDIExtra.findById (cast driverId)
+    unless (transporterConfig.lookingForFleetSupported == Just True && fromMaybe True mbFleetSeeker) $ do
+      mbDriver <- QPerson.findById driverId
+      whenJust mbDriver $ \driver ->
+        setOnboardingAs transporterConfig SGuard.None driver DI.INDIVIDUAL
 
 notifyOnOnboardingAsChange :: OnboardingFlow m r => DP.Person -> DI.OnboardingAs -> m ()
 notifyOnOnboardingAsChange driver onboardingAs = do

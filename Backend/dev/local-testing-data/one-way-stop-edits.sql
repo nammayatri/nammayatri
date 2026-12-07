@@ -11,6 +11,13 @@ WHERE rc.merchant_operating_city_id = moc.id
   AND m.short_id = 'NAMMA_YATRI'
   AND moc.city = 'Bangalore';
 
+-- 07-CabStopChangeFlow and 08-CabStopChangeEdgeCases each confirm 8 changes on one booking; every confirmed
+-- stop change or destination edit uses one of the merchant's edit attempts. Master data now has 3 (it had 10),
+-- which rejects the 4th change with EDIT_LOCATION_ATTEMPTS_EXHAUSTED, so keep 10 locally.
+UPDATE atlas_app.merchant
+SET num_of_allowed_edit_location_attempts_threshold = 10
+WHERE short_id = 'NAMMA_YATRI';
+
 -- Ride edit charge (#17992) for the same city's driver side: any mid-ride change in distance is charged,
 -- 10% of the accepted ride fare when shorter and 5% when longer, so 07-CabStopChangeFlow's mid-ride
 -- stop changes and 08-CabStopChangeEdgeCases' mid-ride destination edit get a RIDE_EDIT_CHARGE line. It covers

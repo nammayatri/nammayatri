@@ -231,3 +231,12 @@ ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD COLUMN ai_im
 
 
 ------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD COLUMN onboarding_type text NOT NULL default 'Individual_Commercial_DriverOwned_NoCompany';
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config DROP CONSTRAINT document_verification_config_pkey;
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD PRIMARY KEY ( document_type, merchant_operating_city_id, onboarding_type, vehicle_category);
+
+
+
+------- SQL updates -------
+
