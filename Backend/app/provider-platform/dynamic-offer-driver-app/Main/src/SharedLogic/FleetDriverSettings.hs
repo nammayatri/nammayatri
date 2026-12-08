@@ -109,7 +109,7 @@ applyFleetSettingsAndPolicy ::
   DV.Vehicle ->
   m ()
 applyFleetSettingsAndPolicy onJoin forceAutoAssign cityTiers driver vehicle = do
-  fleetPolicy <- DPP.getFleetPolicyForDriver driver.id driver.merchantOperatingCityId
+  fleetPolicy <- DPP.getFleetPolicyForDriver driver driver.merchantOperatingCityId
   let givesAutoAssign r = r.preference == DDPP.ServiceTier && r.value == Just DDPP.AutoAssignTiers
       policyOwnsAutoAssign = any (\r -> givesAutoAssign r && (r.mode == DDPP.Locked || onJoin)) fleetPolicy.policy.rules
   mgSource <- MgCampaign.resolveMgPerkSource driver.merchantOperatingCityId fleetPolicy.driverInfo
@@ -159,7 +159,7 @@ applyFleetSettingsAndPolicyToDriver onJoin driverId merchantOpCityId = do
       cityTiers <- CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
       applyFleetSettingsAndPolicy onJoin False cityTiers driver vehicle
     Nothing -> do
-      fleetPolicy <- DPP.getFleetPolicyForDriver driverId merchantOpCityId
+      fleetPolicy <- DPP.getFleetPolicyForDriver driver merchantOpCityId
       DPP.withDriverTierLock driverId $ void $ DPP.applyFleetPolicy onJoin fleetPolicy driver
 
 -- | Strip AutoAssign tag + selectedAutoAcceptTiers so leftover fleet/MG tiers cannot silent-assign.
@@ -192,7 +192,12 @@ reconcileAutoAssignAfterMgSync personId mbSnap = do
   case mbSnap of
     Just snap
       | snap.optedIn -> rewriteAutoAssignFromCurrentConfig driverId
-      | otherwise -> pure () -- invite only: keep driver-owned selections
+      -- Invite only: keep driver-owned selections, but apply the campaign's locks now (an AllDay one never reruns).
+      | otherwise ->
+        DPP.withDriverTierLock driverId $
+          QPerson.findById driverId >>= mapM_ \driver -> do
+            fleetPolicy <- DPP.getFleetPolicyForDriver driver driver.merchantOperatingCityId
+            void $ DPP.applyFleetPolicy False fleetPolicy driver
     Nothing -> restoreFleetAutoAssignOrKeep driverId
 
 -- | After one CJM membership is removed from tags: strip leftover AA, then re-apply
@@ -228,7 +233,7 @@ restoreFleetAutoAssignOrKeep driverId =
     mbFleetAA <-
       QFDA.findByDriverId driverId True
         >>= maybe (pure Nothing) (\assoc -> QFDA.getFleetAutoAssignConfig assoc.fleetOwnerId driver.merchantOperatingCityId)
-    fleetPolicy <- DPP.getFleetPolicyForDriver driverId driver.merchantOperatingCityId
+    fleetPolicy <- DPP.getFleetPolicyForDriver driver driver.merchantOperatingCityId
     let givesAutoAssign r =
           r.preference == DDPP.ServiceTier && r.mode == DDPP.Locked && r.value == Just DDPP.AutoAssignTiers
         policyGivesAutoAssign = any givesAutoAssign fleetPolicy.policy.rules
