@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# LANGUAGE PackageImports #-}
 
 -- | Redis state of the emailed one-time reset links (forgot password, force reset), shared by the
 -- code that issues and uses links (ForgotPassword) and the code that must cancel them when a
@@ -29,7 +30,9 @@ module Domain.Action.Dashboard.ResetLink
   )
 where
 
-import Crypto.Hash (SHA256 (..), hashWith)
+-- Package-qualified: the passkey feature adds a crypton dependency, which also exposes
+-- Crypto.Hash. This binding is cryptonite's (unchanged behaviour).
+import "cryptonite" Crypto.Hash (SHA256 (..), hashWith)
 import qualified Data.Text.Encoding as TE
 import qualified Domain.Types.Person as DP
 import Kernel.Prelude

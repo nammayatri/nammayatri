@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# LANGUAGE PackageImports #-}
 
 -- | Self-service "forgot password" for Control Centre users, by email link.
 --
@@ -31,7 +32,9 @@ module Domain.Action.Dashboard.ForgotPassword
   )
 where
 
-import Crypto.Random (getRandomBytes)
+-- Package-qualified: the passkey feature adds a crypton dependency, which also exposes
+-- Crypto.Random. This binding is cryptonite's (unchanged behaviour).
+import "cryptonite" Crypto.Random (getRandomBytes)
 import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertToBase)
 import qualified Data.ByteString as BS
 import qualified Data.HashMap.Strict as HM

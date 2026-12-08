@@ -43,7 +43,10 @@ allowsMultiSession accessType = accessType `elem` [FLEET_OWNER, RENTAL_FLEET_OWN
 --   * AUTHENTICATOR_APP (default): TOTP via an authenticator app, enrolled through the email-OTP
 --     setup flow and recorded by Person.secretKey.
 --   * MOBILE_OTP: a one-time code texted to the person's registered mobile number at login.
-data TwoFaMode = AUTHENTICATOR_APP | MOBILE_OTP
+--   * PASSKEY: a WebAuthn/FIDO2 credential (platform biometric such as Face ID / fingerprint, or a
+--     security key). Enrolled credentials are recorded in the passkey_credential table (one person
+--     may enrol several — e.g. phone and desktop); the per-ceremony challenge lives in Redis.
+data TwoFaMode = AUTHENTICATOR_APP | MOBILE_OTP | PASSKEY
   deriving (Show, Read, Eq, Ord, Generic, FromJSON, ToJSON, ToSchema)
 
 $(mkBeamInstancesForEnum ''TwoFaMode)
