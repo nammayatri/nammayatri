@@ -16,6 +16,7 @@ types:
     enum: "PENDING, DONE, CANCELLED"
 
   RideRunStopPassenger:
+    bookingId: "!Text" # the passenger's booking: what the rider app passes to call them
     name: "Maybe !Text" # the passenger's first name; the app shows its own "Passenger" when absent
     action: RideRunStopAction
     status: RideRunStopStatus
@@ -33,6 +34,11 @@ types:
   RideRunOverviewRes:
     stops: "[RideRunStop]"
 
+  # A call from one passenger of a run to another, bridged through the masked-call provider: neither sees the other's
+  # number.
+  RideRunPassengerCallRes:
+    callId: "!Text"
+
 apis:
   - GET:
       endpoint: /rideRun/{bookingId}/overview
@@ -41,3 +47,11 @@ apis:
         bookingId: Id Booking
       response:
         type: API.Types.UI.RideRunOverview.RideRunOverviewRes
+  - POST:
+      endpoint: /rideRun/{bookingId}/passenger/{otherBookingId}/call
+      auth: TokenAuth
+      params:
+        bookingId: Id Booking
+        otherBookingId: Id Booking
+      response:
+        type: API.Types.UI.RideRunOverview.RideRunPassengerCallRes

@@ -3,6 +3,7 @@
 -- normal ride, or the run's anchor) gets no stops, so the rider app keeps its normal screen for it.
 module Domain.Action.UI.RideRunOverview
   ( getRideRunOverview,
+    postRideRunPassengerCall,
     buildRunStops,
   )
 where
@@ -10,8 +11,10 @@ where
 import qualified API.Types.UI.RideRunOverview as API
 import qualified Data.List as List
 import qualified Data.Text as T
+import qualified Domain.Action.UI.Call as DCall
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingStatus as DRB
+import qualified Domain.Types.CallStatus as DCS
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationAddress as DLA
 import qualified Domain.Types.Merchant as DM
@@ -20,6 +23,9 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Environment
 import EulerHS.Prelude hiding (id)
+import qualified Kernel.External.Call.Interface.Types as Call
+import qualified Kernel.External.Call.Types as CallTypes
+import Kernel.External.Encryption (decrypt)
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -28,7 +34,9 @@ import Kernel.Utils.Common
 import SharedLogic.RideRun
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.Queries.Booking as QRB
+import qualified Storage.Queries.CallStatus as QCallStatus
 import qualified Storage.Queries.Person as QP
+import qualified Tools.Call as Call
 
 getRideRunOverview :: (Maybe (Id DP.Person), Id DM.Merchant) -> Id DRB.Booking -> Environment.Flow API.RideRunOverviewRes
 getRideRunOverview (mbPersonId, _) bookingId = do
@@ -99,7 +107,8 @@ buildRunStops personId names run =
             | done = API.DONE
             | otherwise = API.PENDING
        in API.RideRunStopPassenger
-            { name = join (List.lookup m.booking.id names),
+            { bookingId = m.booking.id.getId,
+              name = join (List.lookup m.booking.id names),
               action,
               status,
               doneAt = if status == API.DONE then (if action == API.PICKUP then m.ride.rideStartTime else m.ride.rideEndTime) else Nothing,
@@ -132,3 +141,59 @@ fullAddress loc =
    in case catMaybes [a.door, a.building, a.street, a.area, a.city] of
         [] -> Nothing
         parts -> Just (T.intercalate ", " parts)
+
+-- | One passenger of a run calls another, bridged through the masked-call provider as a call to the driver is: the
+-- caller's phone rings first, then the other passenger's, and neither sees the other's number. Both must be riding the
+-- same run and still on it (waiting or on board).
+postRideRunPassengerCall :: (Maybe (Id DP.Person), Id DM.Merchant) -> Id DRB.Booking -> Id DRB.Booking -> Environment.Flow API.RideRunPassengerCallRes
+postRideRunPassengerCall (mbPersonId, _) bookingId otherBookingId = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+  unless (booking.riderId == personId) $ throwError AccessDenied
+  when (bookingId == otherBookingId) $ throwError (InvalidRequest "A passenger cannot call themselves")
+  run <- (if isJust booking.bppBookingId then pure Nothing else loadRunForBooking booking) >>= fromMaybeM (InvalidRequest "This booking is not a shared ride run")
+  caller <- runPassenger run bookingId
+  callee <- runPassenger run otherBookingId
+  callerPhone <- passengerPhoneNumber caller
+  calleePhone <- passengerPhoneNumber callee
+  callStatusId <- generateGUID
+  let callReq =
+        Call.InitiateCallReq
+          { fromPhoneNum = callerPhone,
+            toPhoneNum = Just calleePhone,
+            attachments = Call.Attachments $ DCall.CallAttachments {callStatusId, rideId = Just caller.ride.id},
+            appletId = Nothing
+          }
+  exotelResponse <- Call.initiateCall booking.merchantId booking.merchantOperatingCityId callReq
+  logTagInfo ("RideId: " <> caller.ride.id.getId) ("Call initiated from run passenger to run passenger " <> otherBookingId.getId)
+  now <- getCurrentTime
+  QCallStatus.create
+    DCS.CallStatus
+      { id = callStatusId,
+        callId = exotelResponse.callId,
+        rideId = Just caller.ride.id,
+        dtmfNumberUsed = Nothing,
+        status = exotelResponse.callStatus,
+        conversationDuration = 0,
+        recordingUrl = Nothing,
+        merchantId = Just booking.merchantId.getId,
+        merchantOperatingCityId = Just booking.merchantOperatingCityId,
+        callService = Just CallTypes.Exotel,
+        callError = Nothing,
+        callAttempt = Just $ DCall.handleCallStatus exotelResponse.callStatus,
+        createdAt = now,
+        updatedAt = now,
+        customerIvrResponse = Nothing
+      }
+  pure API.RideRunPassengerCallRes {callId = callStatusId.getId}
+  where
+    runPassenger run memberBookingId = do
+      member <- find (\m -> m.booking.id == memberBookingId) run.passengers & fromMaybeM (InvalidRequest $ "Booking " <> memberBookingId.getId <> " is not a passenger of this run")
+      let left = member.booking.status `elem` [DRB.CANCELLED, DRB.REALLOCATED] || member.ride.status == DRide.CANCELLED
+      when (left || member.ride.status `notElem` [DRide.NEW, DRide.INPROGRESS]) $
+        throwError (RideInvalidStatus "Only a passenger still on the run can call or be called")
+      pure member
+    passengerPhoneNumber member = do
+      person <- QP.findById member.booking.riderId >>= fromMaybeM (PersonNotFound member.booking.riderId.getId)
+      mobileNumber <- mapM decrypt person.mobileNumber >>= fromMaybeM (PersonFieldNotPresent "mobileNumber")
+      pure $ fromMaybe "+91" person.mobileCountryCode <> mobileNumber

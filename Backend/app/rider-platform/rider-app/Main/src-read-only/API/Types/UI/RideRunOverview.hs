@@ -12,6 +12,10 @@ data RideRunOverviewRes = RideRunOverviewRes {stops :: [RideRunStop]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data RideRunPassengerCallRes = RideRunPassengerCallRes {callId :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data RideRunStop = RideRunStop
   { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     lat :: Kernel.Prelude.Double,
@@ -31,6 +35,7 @@ data RideRunStopAction
 
 data RideRunStopPassenger = RideRunStopPassenger
   { action :: RideRunStopAction,
+    bookingId :: Kernel.Prelude.Text,
     doneAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     isYou :: Kernel.Prelude.Bool,
     name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
