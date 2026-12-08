@@ -179,9 +179,11 @@ getDriverPoolConfigFromDB ::
   SearchRepeatType ->
   Int ->
   Maybe CacKey ->
+  -- | The search try's estimated fare, exposed to the dynamic logic as extraDimensions.estimatedFare.
+  HighPrecMoney ->
   DSR.SearchRequest ->
   m (Maybe DriverPoolConfig)
-getDriverPoolConfigFromDB merchantOpCityId serviceTier tripCategory area mbDist searchRepeatType searchRepeatCounter stickeyKey sreq = do
+getDriverPoolConfigFromDB merchantOpCityId serviceTier tripCategory area mbDist searchRepeatType searchRepeatCounter stickeyKey estimatedFare sreq = do
   configs <- getConfig (DriverPoolConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, tripDistance = Nothing, area = Nothing, vehicleVariant = Nothing, tripCategory = Nothing}) (Just (CDP.findAllByMerchantOpCityIdInRideFlow merchantOpCityId sreq.configInExperimentVersions Nothing))
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc -- bounds, all these params, timeDiffFromUTC
@@ -193,7 +195,7 @@ getDriverPoolConfigFromDB merchantOpCityId serviceTier tripCategory area mbDist 
   let customerTags = convertTags <$> sreq.customerNammaTags
   now <- getCurrentTime
   let timeToPickupSeconds = round (diffUTCTime sreq.startTime now) :: Int
-  let otherDimensions = A.Object $ KM.fromList [("serviceTier", toJSON serviceTier), ("tripCategory", toJSON tripCategory), ("area", toJSON area), ("tripDistance", toJSON mbDist), ("searchRepeatType", toJSON searchRepeatType), ("searchRepeatCounter", toJSON searchRepeatCounter), ("customerTags", toJSON customerTags), ("timeToPickupSeconds", toJSON timeToPickupSeconds)]
+  let otherDimensions = A.Object $ KM.fromList [("serviceTier", toJSON serviceTier), ("tripCategory", toJSON tripCategory), ("area", toJSON area), ("tripDistance", toJSON mbDist), ("searchRepeatType", toJSON searchRepeatType), ("searchRepeatCounter", toJSON searchRepeatCounter), ("customerTags", toJSON customerTags), ("timeToPickupSeconds", toJSON timeToPickupSeconds), ("estimatedFare", toJSON estimatedFare)]
   case dpc' of
     Just dpc -> do
       let config = Config dpc (Just otherDimensions)

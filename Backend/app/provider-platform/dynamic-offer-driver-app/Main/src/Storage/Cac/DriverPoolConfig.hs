@@ -68,8 +68,8 @@ getSearchDriverPoolConfig merchantOpCityId mbDist area sreq = do
       (_, _, currentDayOfWeek) = toWeekDate currentDay
       serviceTier = Nothing
       tripCategory = "All"
-  getDriverPoolConfigCond merchantOpCityId serviceTier tripCategory mbDist area DST.INITIAL 0 Nothing (Just currTimeOfDay) (Just currentDayOfWeek) sreq
-    |<|>| getDriverPoolConfigCond merchantOpCityId serviceTier tripCategory mbDist area DST.INITIAL 0 Nothing Nothing Nothing sreq
+  getDriverPoolConfigCond merchantOpCityId serviceTier tripCategory mbDist area DST.INITIAL 0 Nothing 0 (Just currTimeOfDay) (Just currentDayOfWeek) sreq
+    |<|>| getDriverPoolConfigCond merchantOpCityId serviceTier tripCategory mbDist area DST.INITIAL 0 Nothing 0 Nothing Nothing sreq
 
 getDriverPoolConfigFromCAC ::
   (CacheFlow m r, EsqDBFlow m r) =>
@@ -116,11 +116,12 @@ getDriverPoolConfigCond ::
   DST.SearchRepeatType ->
   Int ->
   Maybe CacKey ->
+  HighPrecMoney ->
   Maybe Int ->
   Maybe Int ->
   DSR.SearchRequest ->
   m (Maybe DriverPoolConfig)
-getDriverPoolConfigCond merchantOpCityId serviceTier tripCategory dist' area searchRepeatType searchRepeatCounter stickeyKey currTimeOfDay currentDayOfWeek sreq = do
+getDriverPoolConfigCond merchantOpCityId serviceTier tripCategory dist' area searchRepeatType searchRepeatCounter stickeyKey estimatedFare currTimeOfDay currentDayOfWeek sreq = do
   let dist = fromMaybe 0 dist'
       baseArea = SL.stripGateId area
       gateFallback f =
@@ -135,7 +136,7 @@ getDriverPoolConfigCond merchantOpCityId serviceTier tripCategory dist' area sea
     |<|>| getDriverPoolConfigFromCAC merchantOpCityId Nothing "All" dist SL.Default stickeyKey currTimeOfDay currentDayOfWeek
     |<|>| ( do
               logDebug $ "DriverPoolConfig not found in memory, fetching from DB for context: " <> show (merchantOpCityId, serviceTier, tripCategory, dist, area)
-              DPC.getDriverPoolConfigFromDB merchantOpCityId serviceTier tripCategory area dist' searchRepeatType searchRepeatCounter stickeyKey sreq
+              DPC.getDriverPoolConfigFromDB merchantOpCityId serviceTier tripCategory area dist' searchRepeatType searchRepeatCounter stickeyKey estimatedFare sreq
           )
 
 -- TODO :: Need To Handle `area` Properly In CAC
@@ -174,17 +175,19 @@ getDriverPoolConfig ::
   DST.SearchRepeatType ->
   Int ->
   Maybe CacKey ->
+  -- | The search try's estimated fare, exposed to the dynamic logic as extraDimensions.estimatedFare.
+  HighPrecMoney ->
   DSR.SearchRequest ->
   m DriverPoolConfig
-getDriverPoolConfig merchantOpCityId serviceTier tripCategory area tripDistance searchRepeatType searchRepeatCounter srId sreq = do
+getDriverPoolConfig merchantOpCityId serviceTier tripCategory area tripDistance searchRepeatType searchRepeatCounter srId estimatedFare sreq = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
   let currTimeOfDay = round (realToFrac (utcTimeToDiffTime localTime) :: Double)
       currentDay = utctDay localTime
       (_, _, currentDayOfWeek) = toWeekDate currentDay
   config <-
-    getDriverPoolConfigCond merchantOpCityId (Just serviceTier) (show tripCategory) tripDistance area searchRepeatType searchRepeatCounter srId (Just currTimeOfDay) (Just currentDayOfWeek) sreq
-      |<|>| getDriverPoolConfigCond merchantOpCityId (Just serviceTier) "All" tripDistance area searchRepeatType searchRepeatCounter srId Nothing Nothing sreq
+    getDriverPoolConfigCond merchantOpCityId (Just serviceTier) (show tripCategory) tripDistance area searchRepeatType searchRepeatCounter srId estimatedFare (Just currTimeOfDay) (Just currentDayOfWeek) sreq
+      |<|>| getDriverPoolConfigCond merchantOpCityId (Just serviceTier) "All" tripDistance area searchRepeatType searchRepeatCounter srId estimatedFare Nothing Nothing sreq
   when (isNothing config) do
     logError $ "Could not find the config for merchantOpCityId:" <> getId merchantOpCityId <> " and serviceTier:" <> show serviceTier <> " and tripCategory:" <> show tripCategory <> " and tripDistance:" <> show tripDistance
     throwError $ InvalidRequest $ "DriverPool Configs not found for MerchantOperatingCity: " <> merchantOpCityId.getId
