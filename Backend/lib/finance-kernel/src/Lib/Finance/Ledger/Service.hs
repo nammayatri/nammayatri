@@ -28,6 +28,7 @@ module Lib.Finance.Ledger.Service
     voidEntry,
     markEntriesAsPaidOut,
     markEntriesAsClaimed,
+    markEntriesAsUnclaimed,
 
     -- * Query by ID/reference
     getEntry,
@@ -234,6 +235,7 @@ createEntry input = do
             isOnline = input.isOnline,
             settlementId = Nothing,
             settlementTimestamp = Nothing,
+            expiresAt = input.expiresAt,
             timestamp = now,
             merchantId = input.merchantId,
             merchantOperatingCityId = input.merchantOperatingCityId,
@@ -389,6 +391,7 @@ createEntryWithBalances actorInfo input entryId now fromStartBal fromEndBal toSt
             isOnline = input.isOnline,
             settlementId = Nothing,
             settlementTimestamp = Nothing,
+            expiresAt = input.expiresAt,
             timestamp = now,
             merchantId = input.merchantId,
             merchantOperatingCityId = input.merchantOperatingCityId,
@@ -551,6 +554,7 @@ createReversal originalId reason = do
                 settlementStatus = Nothing,
                 settlementId = Nothing,
                 settlementTimestamp = Nothing,
+                expiresAt = Nothing,
                 timestamp = now,
                 merchantId = original.merchantId,
                 merchantOperatingCityId = original.merchantOperatingCityId,
@@ -1335,6 +1339,29 @@ markEntriesAsClaimed entryIds = do
       Se.Set BeamLE.updatedAt now
     ]
     [Se.Is BeamLE.id $ Se.In (map (.getId) entryIds)]
+  auditBatchSettlementUpdates actorInfo StatusChanged beforeEntries
+
+-- | Undo 'markEntriesAsClaimed': PAID_OUT entries with no settlementId go back to UNSETTLED.
+markEntriesAsUnclaimed ::
+  (BeamFlow.BeamFlow m r, HasActorInfo m r) =>
+  [Id LedgerEntry] ->
+  m ()
+markEntriesAsUnclaimed [] = pure ()
+markEntriesAsUnclaimed entryIds = do
+  actorInfo <- asks (.actorInfo)
+  beforeEntries <- QLedgerExtra.findByIds entryIds
+  now <- getCurrentTime
+  updateWithKV
+    [ Se.Set BeamLE.settlementStatus (Just UNSETTLED),
+      Se.Set BeamLE.settlementTimestamp Nothing,
+      Se.Set BeamLE.updatedAt now
+    ]
+    [ Se.And
+        [ Se.Is BeamLE.id $ Se.In (map (.getId) entryIds),
+          Se.Is BeamLE.settlementStatus $ Se.Eq (Just PAID_OUT),
+          Se.Is BeamLE.settlementId $ Se.Eq Nothing
+        ]
+    ]
   auditBatchSettlementUpdates actorInfo StatusChanged beforeEntries
 
 -- | Reserve a batch of ledger entries for an in-flight payout.
