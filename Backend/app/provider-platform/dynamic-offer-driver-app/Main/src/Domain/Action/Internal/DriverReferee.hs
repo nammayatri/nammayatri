@@ -26,7 +26,6 @@ import qualified Domain.Types.DriverStats as DS
 import Domain.Types.Merchant (Merchant)
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPushNotification as Fields
-import qualified Domain.Types.PayoutConfig as Fields
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RefereeLink as DRL
 import qualified Domain.Types.Ride as DR
@@ -48,6 +47,7 @@ import qualified Kernel.Utils.Text as TU
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.Merchant as SMerchant
+import qualified SharedLogic.ReferralProgram as SRP
 import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
@@ -100,6 +100,8 @@ linkReferee merchantId apiKey RefereeLinkInfoReq {..} = do
   let merchOpCityId = Id merchantOperatingCityId
       isMultipleDeviceIdExist_ = fromMaybe False isMultipleDeviceIdExist
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchOpCityId.getId)
+  unless (SRP.isCustomerReferralEnabled transporterConfig) $
+    throwError . InvalidRequest $ "Customer referral not enabled for city: " <> merchOpCityId.getId
   (driverReferralLinkage, checkLastActiveRideValidity) <-
     case (length referralCode.getId, refereeLocation) of
       (4, Just refereeLocation') -> do
@@ -295,7 +297,9 @@ updatePayoutRelatedFieldsIfRideValie transporterConfig merchOpCityId driverId ri
       let localTimeOfThatDay = addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) ride.updatedAt
       vehicle <- QVeh.findById driverId >>= fromMaybeM (VehicleNotFound $ "driverId:-" <> driverId.getId)
       payoutConfig <- getOneConfig (PayoutConfigDimensions {merchantOperatingCityId = merchOpCityId.getId, vehicleCategory = Just (fromMaybe VC.AUTO_CATEGORY vehicle.category), isPayoutEnabled = Nothing}) Nothing >>= fromMaybeM (PayoutConfigNotFound (show vehicle.category) merchOpCityId.getId)
-      QDriverStats.updateTotalValidRidesAndPayoutEarnings (driverStats.totalValidActivatedRides + 1) (driverStats.totalPayoutEarnings + payoutConfig.referralRewardAmountPerRide) (cast driverId)
-      QDailyStats.updateReferralStatsByDriverId (dailyStats.activatedValidRides + 1) (dailyStats.referralEarnings + payoutConfig.referralRewardAmountPerRide) DDS.Initialized driverId (utctDay localTimeOfThatDay)
+      -- 0 when D2C payouts are off, so the ride still counts but earns nothing
+      let rewardAmount = SRP.d2cRewardAmount payoutConfig
+      QDriverStats.updateTotalValidRidesAndPayoutEarnings (driverStats.totalValidActivatedRides + 1) (driverStats.totalPayoutEarnings + rewardAmount) (cast driverId)
+      QDailyStats.updateReferralStatsByDriverId (dailyStats.activatedValidRides + 1) (dailyStats.referralEarnings + rewardAmount) DDS.Initialized driverId (utctDay localTimeOfThatDay)
     else do
       logError $ "Meter Referral not on a validRide: " <> ride.id.getId <> " not adding payout counts for driver: " <> driverId.getId

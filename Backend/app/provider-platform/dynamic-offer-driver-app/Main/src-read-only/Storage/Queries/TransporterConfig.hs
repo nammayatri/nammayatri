@@ -268,6 +268,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.currency (Just currency),
       Se.Set Beam.customerPayableFareBreakupSubItemsConfig (Kernel.Prelude.toJSON <$> customerPayableFareBreakupSubItemsConfig),
       Se.Set Beam.customerPayableFareBreakupSubItemsDashboardConfig (Kernel.Prelude.toJSON <$> customerPayableFareBreakupSubItemsDashboardConfig),
+      Se.Set Beam.customerReferralEnabled customerReferralEnabled,
       Se.Set Beam.dailyConditionCooldownTimeHours dailyConditionCooldownTimeHours,
       Se.Set Beam.dailyMinRidesForBlocking dailyMinRidesForBlocking,
       Se.Set Beam.dailyMinRidesForNudging dailyMinRidesForNudging,

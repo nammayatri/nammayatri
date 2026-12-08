@@ -123,6 +123,7 @@ data TransporterConfigT f = TransporterConfigT
     currency :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Currency),
     customerPayableFareBreakupSubItemsConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     customerPayableFareBreakupSubItemsDashboardConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    customerReferralEnabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     dailyConditionCooldownTimeHours :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     dailyMinRidesForBlocking :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     dailyMinRidesForNudging :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),

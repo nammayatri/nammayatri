@@ -1563,6 +1563,7 @@ TransporterConfig:
     preProcessDocumentIdentifiers: Bool
     reminderSystemEnabled: Maybe Bool
     allowedReferralEntities: "[Role]"
+    customerReferralEnabled: Maybe Bool # Can a customer apply a driver's referral code. NULL ⇒ True.
     enableOverchargingBlocker: Bool
     normalRideBulkLocUpdateBatchSize: Integer
     meterRideBulkLocUpdateBatchSize: Integer
