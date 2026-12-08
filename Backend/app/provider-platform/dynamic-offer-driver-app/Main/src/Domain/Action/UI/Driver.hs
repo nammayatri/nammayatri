@@ -1743,7 +1743,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
       then
         Just
           <$> DPP.enforceFleetPolicy
-            personId
+            person
             merchantOpCityId
             DPP.noPreferenceUpdate
               { DPP.toggles = (DDPP.CashRide, req.enableCashRide) : if rebuildsTiers then tripTypeToggles else [],

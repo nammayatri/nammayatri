@@ -53,7 +53,7 @@ getDriverAreaPreferenceGetInfo (mbPersonId, _, merchantOpCityId) = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   minCells <- getMinCells merchantOpCityId
   fleetDisablesPreference <- isAreaPreferenceDisabledByFleet merchantOpCityId personId
-  fleetPolicy <- DPP.getFleetPolicyForDriver personId merchantOpCityId
+  fleetPolicy <- DPP.getFleetPolicyForDriver person merchantOpCityId
   let lockedByPolicy = DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy
   pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells person.driverTag
 
@@ -71,9 +71,9 @@ postDriverAreaPreferenceUpdateInfo (mbPersonId, _, merchantOpCityId) req = do
   when (fleetDisablesPreference && req.enabled == Just True) $
     throwError AreaPreferenceDisabledByFleet
   let sentEnabled = req.enabled <|> (True <$ req.selection)
-  fleetPolicy <-
-    DPP.enforceFleetPolicy personId merchantOpCityId DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AreaPreference, sentEnabled)]}
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  fleetPolicy <-
+    DPP.enforceFleetPolicy person merchantOpCityId DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AreaPreference, sentEnabled)]}
   minCells <- getMinCells merchantOpCityId
   mbPref <- mapM (validateSelection merchantOpCityId minCells) req.selection
   let existingTags = fromMaybe [] person.driverTag
