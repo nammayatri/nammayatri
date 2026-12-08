@@ -454,7 +454,6 @@ getActiveDriverIdsByFleetOwnerId fleetOwnerId = do
       ]
   pure $ map (.driverId) associations
 
--- | One page of the fleet's active driver ids in driver-id order, after the given id (keyset paging for batch jobs).
 findActiveDriverIdsByFleetOwnerIdAfter ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Text ->

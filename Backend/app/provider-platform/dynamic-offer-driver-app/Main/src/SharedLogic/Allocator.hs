@@ -1121,8 +1121,6 @@ instance JobInfoProcessor 'CompleteStaleNudgeRide
 
 type instance JobContent 'CompleteStaleNudgeRide = CompleteStaleNudgeRideJobData
 
--- | One page of a fleet's preference-policy apply; each page queues the next. 'generation': the fleet's policy
--- generation this run was queued for, a newer save stops it.
 data ApplyPreferencePolicyJobData = ApplyPreferencePolicyJobData
   { fleetOwnerId :: Text,
     merchantId :: Id DM.Merchant,

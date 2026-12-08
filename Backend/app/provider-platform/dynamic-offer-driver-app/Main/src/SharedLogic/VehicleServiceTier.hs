@@ -331,8 +331,6 @@ backfillSelectedServiceTiers inputTiers vehicle driverInfo transporterConfig mer
         LTSSync.syncDriverPoolDataToLTS driverId $
           LTSSync.emptyUpdate {LTSSync.selectedServiceTiers = LTSSync.Set inputTiers}
 
--- | The (rental, intercity, intracity) switches a service-tier update writes. At least one intercity/rental non usage
--- restricted service tier should be selected for getting respective rides; intracity is forced on unless a car has one.
 resultingTripTypeSwitches :: DI.DriverInformation -> [(DVST.VehicleServiceTier, Bool)] -> Maybe Bool -> Maybe Bool -> Maybe Bool -> (Bool, Bool, Bool)
 resultingTripTypeSwitches driverInfo driverVehicleServiceTierTypes mbRental mbInterCity mbIntraCity =
   (rental, interCity, intraCity)

@@ -17,6 +17,8 @@ where
 import qualified API.Types.UI.DriverAreaPreference as APIT
 import qualified Data.HashMap.Strict as HashMap
 import qualified Data.Text as T
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
+import qualified Domain.Types.FleetConfig as Fields
 import qualified Domain.Types.GeohashArea as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -31,6 +33,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
 import qualified SharedLogic.DriverPreferencePolicy as DPP
+import qualified SharedLogic.FleetDriverSettings as FleetDriverSettings
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.GeohashArea as CQGA
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -49,8 +52,9 @@ getDriverAreaPreferenceGetInfo (mbPersonId, _, merchantOpCityId) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   minCells <- getMinCells merchantOpCityId
-  locks <- DPP.readScreenLocks personId merchantOpCityId [] []
-  pure $ buildInfoRes locks minCells person.driverTag
+  fleetDisablesPreference <- isAreaPreferenceDisabledByFleet merchantOpCityId personId
+  fleetPolicy <- DPP.getFleetPolicyForDriver personId merchantOpCityId
+  pure $ buildInfoRes fleetDisablesPreference (DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy) minCells person.driverTag
 
 postDriverAreaPreferenceUpdateInfo ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -62,10 +66,10 @@ postDriverAreaPreferenceUpdateInfo ::
   )
 postDriverAreaPreferenceUpdateInfo (mbPersonId, _, merchantOpCityId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-  void $ DPP.enforcePreferenceChange personId merchantOpCityId (DPP.AreaPreferenceUpdate (req.enabled <|> (True <$ req.selection)))
-  locks <- DPP.readScreenLocks personId merchantOpCityId [] []
-  when (locks.areaIgnored && req.enabled == Just True) $
+  fleetDisablesPreference <- isAreaPreferenceDisabledByFleet merchantOpCityId personId
+  when (fleetDisablesPreference && req.enabled == Just True) $
     throwError AreaPreferenceDisabledByFleet
+  fleetPolicy <- DPP.enforceFleetPolicy personId merchantOpCityId DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AreaPreference, req.enabled <|> (True <$ req.selection))]}
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   minCells <- getMinCells merchantOpCityId
   mbPref <- mapM (validateSelection merchantOpCityId minCells) req.selection
@@ -79,7 +83,7 @@ postDriverAreaPreferenceUpdateInfo (mbPersonId, _, merchantOpCityId) req = do
            in retained <> newTags
       updatedTags = maybe tagsAfterSelection (`setEnabledTag` tagsAfterSelection) req.enabled
   QPerson.updateDriverTag (if null updatedTags then Nothing else Just updatedTags) personId
-  pure $ buildInfoRes locks minCells (Just updatedTags)
+  pure $ buildInfoRes fleetDisablesPreference (DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy) minCells (Just updatedTags)
   where
     tagNameOf (LYT.TagNameValueExpiry txt) = case T.splitOn "#" txt of
       (name : _) -> Just name
@@ -98,6 +102,10 @@ getDriverAreaPreferenceList ::
 getDriverAreaPreferenceList (_, _, merchantOpCityId) = do
   areas <- CQGA.findAllByMerchantOperatingCity merchantOpCityId
   pure [APIT.GeohashAreaItem {geohash = a.geohash, areaName = a.areaName} | a <- areas]
+
+isAreaPreferenceDisabledByFleet :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Environment.Flow Bool
+isAreaPreferenceDisabledByFleet merchantOpCityId personId =
+  maybe False (.disableDriverAreaAndDistancePreference) <$> FleetDriverSettings.getDriverFleetAutoAssignConfig personId merchantOpCityId
 
 getMinCells ::
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
@@ -133,17 +141,17 @@ validateSelection merchantOpCityId minCells = \case
 -- needed at read time, since cell tags already carry their area name as the
 -- tag value. minCells is threaded in rather than refetched here, since both
 -- callers already have it (from getMinCells).
-buildInfoRes :: DPP.ScreenLocks -> Int -> Maybe [LYT.TagNameValueExpiry] -> APIT.AreaPreferenceInfoRes
-buildInfoRes locks minCells mbTags =
+buildInfoRes :: Bool -> Bool -> Int -> Maybe [LYT.TagNameValueExpiry] -> APIT.AreaPreferenceInfoRes
+buildInfoRes fleetDisablesPreference lockedByPolicy minCells mbTags =
   case AreaPref.driverAreaPreferenceFromTags (fromMaybe [] mbTags) of
-    Nothing -> APIT.AreaPreferenceInfoRes {selectedGeohashAreas = [], radiusArea = Nothing, minCells = minCells, enabled = enabled, lockedByFleet = Just lockedByFleet}
+    Nothing -> APIT.AreaPreferenceInfoRes {selectedGeohashAreas = [], radiusArea = Nothing, minCells = minCells, enabled = enabled, lockedByFleet = Just (fleetDisablesPreference || lockedByPolicy)}
     Just (AreaPref.PreferredRadius center radiusMeters) ->
       APIT.AreaPreferenceInfoRes
         { selectedGeohashAreas = [],
           radiusArea = Just APIT.RadiusAreaSelection {center = center, radiusMeters = radiusMeters},
           minCells = minCells,
           enabled = enabled,
-          lockedByFleet = Just lockedByFleet
+          lockedByFleet = Just (fleetDisablesPreference || lockedByPolicy)
         }
     Just (AreaPref.PreferredGeohashCells cells) ->
       APIT.AreaPreferenceInfoRes
@@ -151,8 +159,7 @@ buildInfoRes locks minCells mbTags =
           radiusArea = Nothing,
           minCells = minCells,
           enabled = enabled,
-          lockedByFleet = Just lockedByFleet
+          lockedByFleet = Just (fleetDisablesPreference || lockedByPolicy)
         }
   where
-    enabled = not locks.areaIgnored && AreaPref.isAreaPreferenceEnabled (fromMaybe [] mbTags)
-    lockedByFleet = locks.areaLocked
+    enabled = not fleetDisablesPreference && AreaPref.isAreaPreferenceEnabled (fromMaybe [] mbTags)
