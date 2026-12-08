@@ -55,8 +55,8 @@ data EventsSupport = EventsSupport
     -- the TIME template). Their templates live under the "default" city, like the pack's other
     -- overlays.
     eventsOverlayKeys :: [Text],
-    -- | when the behaviour writes its '0' (an eligible ride); used by the ride-feedback behaviours'
-    -- hooks, never by cancellation (its '0' stays in Lib.DriverScore)
+    -- | when the behaviour writes its '0' (an eligible ride); used by the judge's behaviours, never by
+    -- cancellation (its '0' stays in Lib.DriverScore)
     zeroMoment :: ZeroMoment,
     -- | whether a ride counts for the behaviour, for its '0' and for a complaint's '1'. It must read
     -- only what is fixed at assignment (trip category, service tier, the AC fields, vehicle variant)
@@ -84,10 +84,27 @@ behaviourPacks :: [BehaviourPack]
 behaviourPacks =
   [ BehaviourPack
       { packDomain = LYT.RATING_BEHAVIOR,
-        requiredOverlayKeys = ["LOW_RATING_NUDGE", "LOW_RATING_WARN"],
+        -- None: daily/weekly versions can't go live (eventsOnly below).
+        requiredOverlayKeys = [],
         configPrereqs = [],
         blockReasonSeeds = [BlockReasonSeed "LOW_RATING" (Just "Blocked for sustained low customer rating") (Just 72)],
-        eventsSupport = Nothing
+        -- '0' = a first rating of a ride above the city's threshold (TransporterConfig.lowRatingThreshold),
+        -- '1' = a first rating at or below it (SharedLogic.BehaviourManagement.RecordOffence.recordRating;
+        -- edits are not counted). Judged by the judge only. Overlay templates: migrations-after-release 0026.
+        eventsSupport =
+          Just
+            EventsSupport
+              { windowEntity = BTT.DRIVER,
+                -- the old time counters' action type; the window key is apart from them
+                windowKeyName = "LOW_RATING",
+                -- each rated ride is one event, '0' or '1'
+                windowMark = BTT.AppendAction,
+                eventsOverlayKeys = ["LOW_RATING_NUDGE_EVENTS", "LOW_RATING_WARN_EVENTS"],
+                zeroMoment = OnRideRated,
+                -- every ride; SharedRoute rides are excluded centrally
+                isEligibleRide = const True,
+                eventsOnly = True
+              }
       },
     BehaviourPack
       { packDomain = LYT.CANCELLATION_RATE_BEHAVIOR,

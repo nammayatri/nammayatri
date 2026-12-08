@@ -46,8 +46,11 @@ import qualified Lib.DriverCoins.Coins as DC
 import qualified Lib.DriverCoins.Types as DCT
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.BehaviourManagement.LowRating as LowRating
+import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
+import SharedLogic.BehaviourManagement.RideFacts (mkRideFacts)
 import SharedLogic.VehicleServiceTier (recomputeSelectedServiceTiers)
 import Storage.Beam.IssueManagement ()
+import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -146,7 +149,7 @@ handler merchantId req ride = do
   -- Serialize create/update for one ride so two overlapping ratings do not both
   -- read the same old value and publish wrong deltas. Primary read under the lock;
   -- driver_stats is re-read so a waiter sees the score the previous holder wrote.
-  (newRating, shouldIncrementCount, ratingCountForBehaviour) <-
+  newRating <-
     Redis.withWaitAndLockRedis (ratingRideLockKey ride.id) 10 5000 $ do
       rating <- QRating.findRatingForRide ride.id
       (netRatingValue, shouldIncrementCount) <- case rating of
@@ -163,12 +166,12 @@ handler merchantId req ride = do
               newRatingValue = ratingValue
           QRating.updateRating newRatingValue feedbackDetails isSafe issueId wasOfferedAssistance req.shouldFavDriver mediaId rideRating.id driverId
           pure (newRatingValue - oldRatingValue, False)
-      freshDriverStats <- QDriverStats.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
-      -- Prefer the locked re-read. Fall back to the values computed before the lock when
-      -- this request just backfilled an empty driver_stats row and the re-read is still empty.
-      let freshRatingCount = freshDriverStats.totalRatings <|> ratingCount
-          freshRatingsSum = freshDriverStats.totalRatingScore <|> ratingsSum
-      avgRating <-
+      statsResult <- withTryCatch "rating driver_stats update" $ do
+        freshDriverStats <- QDriverStats.findById ride.driverId >>= fromMaybeM DriverInfoNotFound
+        -- Prefer the locked re-read. Fall back to the values computed before the lock when
+        -- this request just backfilled an empty driver_stats row and the re-read is still empty.
+        let freshRatingCount = freshDriverStats.totalRatings <|> ratingCount
+            freshRatingsSum = freshDriverStats.totalRatingScore <|> ratingsSum
         calculateAverageRating
           driverId
           merchant.minimumDriverRatesCount
@@ -178,11 +181,17 @@ handler merchantId req ride = do
           freshRatingsSum
           transporterConfig
           ride.id.getId
-      pure (avgRating, shouldIncrementCount, fromMaybe 0 freshRatingCount)
+      -- Low-rating window, first rating of a ride only (edits are not counted). After the
+      -- driver_stats update, so a judge run never sees a window holding this rating with stats
+      -- that don't; and also when that update throws (its error is re-raised below), because a
+      -- retry would be an edit and the ride's first rating would never be counted. Called
+      -- directly: it never throws and does a few Redis calls; the rider already has the reply.
+      -- No booking (logged above) = not counted.
+      when shouldIncrementCount $
+        whenJust mbBooking $ \booking ->
+          RecordOffence.recordRating (mkRideFacts ride booking.vehicleServiceTier) (ratingValue <= LowRating.lowRatingThresholdOf transporterConfig)
+      either throwM pure statsResult
   syncServiceTiersOnRatingChange driverStats newRating driverId ride.merchantOperatingCityId
-  fork "driver rating behaviour" $ do
-    let newRatingCount = ratingCountForBehaviour + (if shouldIncrementCount then 1 else 0)
-    LowRating.recordDriverRating transporterConfig driverId ride.merchantOperatingCityId ride.id ratingValue shouldIncrementCount newRating newRatingCount
 
 syncServiceTiersOnRatingChange ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>

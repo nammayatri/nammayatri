@@ -1528,6 +1528,10 @@ TransporterConfig:
     # this city (Z), 1 to 400 (default 100; a config patch outside that is refused). A rulebook
     # judging the last X events needs X <= Z.
     eventsWindowSize: Int
+    # Low-rating behaviour: a first rating at or below this many stars is an offence in the
+    # driver's events window (default 3; a config patch outside 1-4 is refused). Nullable only because
+    # new columns must be; null reads as LowRating.defaultLowRatingThreshold (also 3).
+    lowRatingThreshold: Maybe Int
     cancellationRateCalculationThreshold: Maybe Int
     arrivalTimeBufferOfVehicle: Maybe ArrivalTimeBufferOfVehicle
     demandHotspotsConfig: Maybe DemandHotspotsConfig
@@ -2183,6 +2187,7 @@ TransporterConfig:
   default:
     enableLegalComplianceDocuments: "false"
     eventsWindowSize: "100"
+    lowRatingThreshold: "3"
     enableGoOnlinePolicyBlocker: "false"
     mediaFileUrlPattern: |-
       'http://localhost:8016/ui/<DOMAIN>/media?filePath=<FILE_PATH>'

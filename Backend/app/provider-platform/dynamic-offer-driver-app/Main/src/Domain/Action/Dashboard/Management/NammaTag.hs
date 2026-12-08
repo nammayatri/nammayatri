@@ -151,6 +151,7 @@ import qualified Lib.Yudhishthira.Types.TagActionNotificationConfig as DTANC
 import qualified Lib.Yudhishthira.TypesTH as YTH
 import SharedLogic.Allocator (AllocatorJobType (..))
 import qualified SharedLogic.BehaviourManagement.EventsWindow as BEWindow
+import qualified SharedLogic.BehaviourManagement.LowRating as BLowRating
 import qualified SharedLogic.BehaviourManagement.Packs as BPacks
 import qualified SharedLogic.BehaviourManagement.Visibility as BehaviorVisibility
 import SharedLogic.CancellationFault (FaultVerdict, FaultVerdictData)
@@ -1460,7 +1461,10 @@ transporterConfigPatchErrors merchantOpCityId rules = do
                   <$> Wallet.walletClassConfig patched.merchantId.getId merchantOpCityId.getId FAccount.DRIVER
                   <*> CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
               else pure []
-          pure $ walletErrors <> BEWindow.eventsWindowSizeErrors current.eventsWindowSize patched.eventsWindowSize
+          pure $
+            walletErrors
+              <> BEWindow.eventsWindowSizeErrors current.eventsWindowSize patched.eventsWindowSize
+              <> BLowRating.lowRatingThresholdErrors current.lowRatingThreshold patched.lowRatingThreshold
         _ -> pure []
 
 -- { os :: DeviceType,
