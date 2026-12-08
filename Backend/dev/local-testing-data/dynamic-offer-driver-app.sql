@@ -804,3 +804,19 @@ WHERE tc.merchant_operating_city_id = c.id
   AND c.merchant_short_id = 'NAMMA_YATRI_PARTNER'
   AND c.city = 'Bangalore'
   AND tc.driver_wallet_config::jsonb ? 'minWalletAmountForCashRides';
+
+-- ────────────────────────────────────────────────────────────────────────
+-- 17. A fleet may take a self-employed driver who is not live yet (BRIDGE_CABS_PARTNER Amsterdam)
+-- Since #18141 a fleet (rental fleets included) may move a self-employed driver into the fleet only
+-- when transporter_config.allow_fleet_to_link_individual_driver is true; otherwise it is refused with
+-- OA-ADMIN (OnboardingFlags/Checks.hs driverOnboardingSettableByFleet). master_to_local leaves it NULL
+-- for Amsterdam, so the rental fleet invite in 04-RentalFleetJoinRequests (JC-12) is refused.
+-- ────────────────────────────────────────────────────────────────────────
+UPDATE atlas_driver_offer_bpp.transporter_config tc
+SET allow_fleet_to_link_individual_driver = true
+  , updated_at = now()
+FROM atlas_driver_offer_bpp.merchant_operating_city c
+WHERE tc.merchant_operating_city_id = c.id
+  AND c.merchant_short_id = 'BRIDGE_CABS_PARTNER'
+  AND c.city = 'Amsterdam'
+  AND tc.allow_fleet_to_link_individual_driver IS DISTINCT FROM true;
