@@ -102,7 +102,9 @@ import Tools.Error
 -- | What the materialiser asks of its environment: what creating a ride asks (the assignment), plus the fare policy's
 -- ClickHouse read and the timetable's and own-address lookups. The driver app's Flow and the allocator's both have it.
 type MaterialiseFlow m r c =
-  ( SRide.InitializeRideFlow m r c,
+  ( HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool,
+    SRide.InitializeRideFlow m r c,
     CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m,
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["nwAddress" ::: BaseUrl]

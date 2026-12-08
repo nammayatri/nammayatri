@@ -179,7 +179,9 @@ sendSearchRequestToDrivers ::
     EventStreamFlow m r,
     HasPrettyLogger m r,
     ServiceFlow m r,
-    C.MonadCatch m
+    C.MonadCatch m,
+    HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool
   ) =>
   SDP.DispatchMode ->
   Bool ->
@@ -482,7 +484,9 @@ buildSearchRequestForDriver ::
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
-    ClickhouseFlow m r
+    ClickhouseFlow m r,
+    HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool
   ) =>
   DST.SearchTry ->
   DSR.SearchRequest ->

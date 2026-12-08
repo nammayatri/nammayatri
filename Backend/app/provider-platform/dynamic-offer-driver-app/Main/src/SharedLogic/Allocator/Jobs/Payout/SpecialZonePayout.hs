@@ -59,7 +59,9 @@ import qualified Tools.Fields as Fields
 import qualified Tools.Payout as TP
 
 type SpecialZonePayoutFlow m r c =
-  ( EncFlow m r,
+  ( HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool,
+    EncFlow m r,
     FinanceBeamFlow.BeamFlow m r,
     PaymentBeamFlow.BeamFlow m r,
     Redis.HedisFlow m r,

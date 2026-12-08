@@ -348,7 +348,9 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
         HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
         HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
         HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
-        ClickhouseFlow m r
+        ClickhouseFlow m r,
+        HasField "enableAPILatencyLogging" r Bool,
+        HasField "enableAPIPrometheusMetricLogging" r Bool
       ) =>
       DSR.SearchRequest ->
       DST.SearchTry ->
@@ -381,7 +383,9 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
         HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
         HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
         HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
-        ClickhouseFlow m r
+        ClickhouseFlow m r,
+        HasField "enableAPILatencyLogging" r Bool,
+        HasField "enableAPIPrometheusMetricLogging" r Bool
       ) =>
       DSR.SearchRequest ->
       DST.SearchTry ->
