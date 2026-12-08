@@ -75,8 +75,8 @@ runPerEventCommit flowRt appEnv kafkaConsumer handler =
       ( \(value, key, cr) -> do
           runFlowWithFreshLocalOptions flowRt appEnv $ withTaggedFlow key $ handler value key
           mbRebalanceErr <- commitRecord kafkaConsumer cr
-          whenJust mbRebalanceErr $ \err ->
-            runFlowWithFreshLocalOptions flowRt appEnv . withTaggedFlow key . logError $ "kafka.commit-skipped-on-rebalance err=" <> show err
+          whenJust mbRebalanceErr $ \commitErr ->
+            runFlowWithFreshLocalOptions flowRt appEnv . withTaggedFlow key . logError $ "kafka.commit-skipped-on-rebalance err=" <> show commitErr
       )
     & S.drain
 
@@ -184,8 +184,8 @@ commitRecord kafkaConsumer cr = do
 
 isRebalanceError :: Consumer.KafkaError -> Bool
 isRebalanceError = \case
-  Consumer.KafkaResponseError err ->
-    err
+  Consumer.KafkaResponseError respErr ->
+    respErr
       `elem` [ Consumer.RdKafkaRespErrIllegalGeneration,
                Consumer.RdKafkaRespErrUnknownMemberId,
                Consumer.RdKafkaRespErrRebalanceInProgress
