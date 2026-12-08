@@ -488,8 +488,12 @@ buildAnchorBooking merchant cityId anchorPersonId req = do
         riderId = anchorPersonId,
         merchantId = merchant.id,
         merchantOperatingCityId = cityId,
-        providerId = merchant.driverOfferMerchantId,
-        providerUrl = merchant.driverOfferBaseUrl,
+        -- the driver platform's subscriber id, as on every other booking (bpp_details is keyed by it); a driver platform
+        -- that does not send it yet leaves the merchant id
+        providerId = fromMaybe merchant.driverOfferMerchantId req.bppSubscriberId,
+        -- the driver platform's Beckn URL (its base URL + /beckn/<merchant id>), as on every other booking: Beckn calls
+        -- for the run (track) go to it
+        providerUrl = merchant.driverOfferBaseUrl {baseUrlPath = baseUrlPath merchant.driverOfferBaseUrl <> "/beckn/" <> T.unpack merchant.driverOfferMerchantId},
         primaryExophone = "",
         status = DRB.TRIP_ASSIGNED,
         startTime = req.startTime,

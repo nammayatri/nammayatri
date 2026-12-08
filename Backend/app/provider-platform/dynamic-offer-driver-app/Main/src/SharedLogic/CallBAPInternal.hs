@@ -261,7 +261,9 @@ data CorporateRunAssignedReq = CorporateRunAssignedReq
     -- where the run's driver is tracked (the ride's tracking URL): every employee's ride tracks this one driver
     trackingUrl :: Maybe Text,
     -- the ride waits for the driver to activate it at the run's pickup (UPCOMING); the ACTIVATED run event follows
-    awaitingActivation :: Maybe Bool
+    awaitingActivation :: Maybe Bool,
+    -- this platform's subscriber id (the run's merchant's): the rider app keys the run's bookings to it (bpp_details)
+    bppSubscriberId :: Maybe Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

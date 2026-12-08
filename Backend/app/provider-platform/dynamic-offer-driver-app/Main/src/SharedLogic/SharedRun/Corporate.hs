@@ -75,12 +75,14 @@ sendRunAssigned ::
     HasRequestId r
   ) =>
   Seconds ->
+  -- the run's merchant's subscriber id
+  Text ->
   DRB.Booking ->
   DRide.Ride ->
   DP.Person ->
   DVeh.Vehicle ->
   m ()
-sendRunAssigned timeDiffFromUtc booking ride driver vehicle = do
+sendRunAssigned timeDiffFromUtc bppSubscriberId booking ride driver vehicle = do
   bap <- asks (.appBackendBapInternal)
   mobile <- maybe (pure "") decrypt driver.mobileNumber
   case booking.tripId of
@@ -105,7 +107,8 @@ sendRunAssigned timeDiffFromUtc booking ride driver vehicle = do
                 vehicleVariant = show vehicle.variant,
                 vehicleServiceTierType = show booking.vehicleServiceTier,
                 trackingUrl = Just (showBaseUrl ride.trackingUrl),
-                awaitingActivation = Just (ride.status == DRide.UPCOMING)
+                awaitingActivation = Just (ride.status == DRide.UPCOMING),
+                bppSubscriberId = Just bppSubscriberId
               }
       linked <- CallBAPInternal.corporateRunAssigned bap.apiKey bap.url req
       logInfo $ "corporate run " <> booking.id.getId <> " (ride " <> ride.id.getId <> "): " <> show (length linked.bookingIds) <> " employees on it"

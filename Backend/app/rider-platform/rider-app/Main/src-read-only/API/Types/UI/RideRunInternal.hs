@@ -31,6 +31,7 @@ data CorporateRunAssignedReq = CorporateRunAssignedReq
   { awaitingActivation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     bppBookingId :: Kernel.Prelude.Text,
     bppRideId :: Kernel.Prelude.Text,
+    bppSubscriberId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverMobileNumber :: Kernel.Prelude.Text,
     driverName :: Kernel.Prelude.Text,

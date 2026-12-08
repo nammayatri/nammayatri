@@ -21,6 +21,8 @@ module SharedLogic.Allocator.Jobs.SharedRun.CorporateRunAssigned
   )
 where
 
+import qualified Domain.Types.Booking as DRB
+import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.TransporterConfig as DTC
 import Kernel.Prelude
@@ -32,6 +34,7 @@ import Lib.Scheduler
 import SharedLogic.Allocator
 import qualified SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideAssignedOnUpdate as ScheduledRide
 import qualified SharedLogic.SharedRun.Corporate as CorporateRun
+import qualified Storage.CachedQueries.Merchant as CQM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Person as QP
@@ -58,5 +61,6 @@ deliverCorporateRunAssigned Job {id, jobInfo, createdAt} = withLogTag ("JobId-" 
           driver <- QP.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
           vehicle <- QVeh.findById ride.driverId >>= fromMaybeM (VehicleNotFound ride.driverId.getId)
           transporterConfig :: DTC.TransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound ride.merchantOperatingCityId.getId)
-          CorporateRun.sendRunAssigned transporterConfig.timeDiffFromUtc booking ride driver vehicle
+          merchant :: DM.Merchant <- CQM.findById (booking :: DRB.Booking).providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+          CorporateRun.sendRunAssigned transporterConfig.timeDiffFromUtc merchant.subscriberId.getShortId booking ride driver vehicle
         either (CorporateRun.retryOrGiveUp what createdAt) (const $ pure Complete) res

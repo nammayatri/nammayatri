@@ -1748,19 +1748,25 @@ riderTripView person date session = do
   finalisedPlan cityId date session >>= \case
     -- not confirmed yet: the trip can be cancelled (or the cancellation taken back) while the window is open, and there is no
     -- ride to show
-    Nothing ->
+    -- A manual session (control centre) has no fixed plan, but its run already has the driver ops chose: the rider sees
+    -- that driver and tracks the run as on any confirmed trip.
+    Nothing -> do
+      let manual = status == Just DShuttleTrip.CONFIRMED && (mbTrip >>= (.chosenPlan)) == Just manualPlan
+          times = mbTrip >>= rowTimes timeDiff
+      cfg <- SShuttleConfig.getShuttleConfig cityId
+      driverRide <- if manual then maybe (pure Nothing) (runRideOf person.id) mbTrip else pure Nothing
       pure
         RiderTripView
           { viewTrip = mbTrip,
-            viewFinalised = closed,
+            viewFinalised = closed || manual,
             viewLeg = Nothing,
-            viewTimes = mbTrip >>= rowTimes timeDiff,
-            viewShowRide = False,
+            viewTimes = times,
+            viewShowRide = manual && maybe False (\(board, arrive) -> TripRules.rideVisible cfg now board arrive) times,
             viewChangeClosesAt = cutoff,
             viewCanCancel = notPast && not closed && status /= Just DShuttleTrip.CANCELLED,
             viewCanUndoCancel = notPast && not closed && status == Just DShuttleTrip.CANCELLED,
             viewCanReschedule = False,
-            viewDriverRide = Nothing
+            viewDriverRide = driverRide
           }
     Just plan -> do
       cfg <- SShuttleConfig.getShuttleConfig cityId

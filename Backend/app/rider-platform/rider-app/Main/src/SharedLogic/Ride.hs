@@ -87,8 +87,16 @@ getDriverLoc rideId = do
     if isValueAddNP && isJust ride.trackingUrl
       then CallBPP.callGetDriverLocation ride.trackingUrl `catch` (handleStaleRideOnTrackUrlError ride booking)
       else do
-        withLongRetry $ CallBPP.callTrack booking ride
-        trackingLoc :: OnTrack.TrackingLocation <- (Redis.runInMultiCloudRedisMaybeResult $ Redis.get (Common.mkRideTrackingRedisKey ride.id.getId)) >>= fromMaybeM (InvalidRequest "Driver location not updated")
+        -- a shared run's passenger holds no BPP booking id: the run is tracked through its anchor booking and ride
+        (trackBooking, trackRide) <-
+          if isJust booking.bppBookingId
+            then pure (booking, ride)
+            else do
+              anchorRide <- B.runInReplica $ QRide.findAnchorByBPPRideId ride.bppRideId >>= fromMaybeM (RideDoesNotExist ride.bppRideId.getId)
+              anchorBooking <- B.runInReplica $ QRB.findById anchorRide.bookingId >>= fromMaybeM (BookingDoesNotExist anchorRide.bookingId.getId)
+              pure (anchorBooking, anchorRide)
+        withLongRetry $ CallBPP.callTrack trackBooking trackRide
+        trackingLoc :: OnTrack.TrackingLocation <- (Redis.runInMultiCloudRedisMaybeResult $ Redis.get (Common.mkRideTrackingRedisKey trackRide.id.getId)) >>= fromMaybeM (InvalidRequest "Driver location not updated")
         return $
           CallBPP.GetLocationRes
             { currPoint = MapSearch.LatLong {lat = trackingLoc.gps.lat, lon = trackingLoc.gps.lon},
