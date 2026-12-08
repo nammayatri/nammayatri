@@ -79,8 +79,7 @@ sendPasswordResetEmail apiKey merchantShortIdText city req = do
       Just moc -> pure moc
       Nothing -> do
         logInfo $ "City " <> show city <> " not found for merchant " <> merchantShortIdText <> "; using its default city for the " <> show kind <> " password email"
-        CQMOC.findByMerchantIdAndCity merchant.id merchant.defaultCity
-          >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show merchant.defaultCity)
+        CQMOC.getMerchantOpCity merchant Nothing
   mbTemplate <- CQMM.findByMerchantOperatingCityIdAndMessageKey merchantOpCity.id (messageKey kind) Nothing
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOpCity.id.getId}) Nothing
   case (.fromEmail) <$> (mbRiderConfig >>= (.emailOtpConfig)) of

@@ -20,6 +20,7 @@ module Storage.CachedQueries.Merchant.MerchantOperatingCity
     findByMerchantIdAndCity,
     findByMerchantShortIdAndCity,
     findAllByMerchantIdAndState,
+    getMerchantOpCity,
     getMerchantOpCityId,
     clearCache,
     clearAllCrossCloudProxyCache,
