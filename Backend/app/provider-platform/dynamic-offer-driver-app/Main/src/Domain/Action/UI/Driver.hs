@@ -2383,6 +2383,7 @@ respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion m
             searchReq.estimatedDistance
             searchTry.searchRepeatType
             searchTry.searchRepeatCounter
+            searchTry.baseFare
             searchReq
         if DP.isContinuousBatchingEnabled driverPoolConfig
           then do

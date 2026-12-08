@@ -193,7 +193,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
   withTryCatch
     "initiateDriverSearchBatch"
     ( do
-        driverPoolConfigFetched <- getDriverPoolConfig searchReq.merchantOperatingCityId searchTry.vehicleServiceTier searchTry.tripCategory (fromMaybe SL.Default searchReq.area) searchReq.estimatedDistance searchTry.searchRepeatType searchTry.searchRepeatCounter searchReq
+        driverPoolConfigFetched <- getDriverPoolConfig searchReq.merchantOperatingCityId searchTry.vehicleServiceTier searchTry.tripCategory (fromMaybe SL.Default searchReq.area) searchReq.estimatedDistance searchTry.searchRepeatType searchTry.searchRepeatCounter searchTry.baseFare searchReq
         mbSearchRadiusOverride <- computeBetterDriverSearchRadiusOverride searchTry
         let driverPoolConfig = maybe driverPoolConfigFetched (\radius -> driverPoolConfigFetched {maxRadiusOfSearch = min radius driverPoolConfigFetched.maxRadiusOfSearch}) mbSearchRadiusOverride
         goHomeCfg <- getConfig (GoHomeConfigDimensions {merchantOperatingCityId = searchReq.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (InvalidRequest $ "GoHome Config not found for MerchantOperatingCity: " <> searchReq.merchantOperatingCityId.getId)
@@ -295,7 +295,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
         then JC.createJobIn @_ @'SendScheduledSearchRequestToDriver (Just searchReq.providerId) (Just searchReq.merchantOperatingCityId) inTime jobData
         else JC.createJobIn @_ @'SendSearchRequestToDriver (Just searchReq.providerId) (Just searchReq.merchantOperatingCityId) inTime jobData
 
-    resolveBatchingMode serviceTier tripCategory searchRepeatType searchRepeatCounter = do
+    resolveBatchingMode serviceTier tripCategory searchRepeatType searchRepeatCounter estimatedFare = do
       driverPoolConfig <-
         getDriverPoolConfig
           searchReq.merchantOperatingCityId
@@ -305,6 +305,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
           searchReq.estimatedDistance
           searchRepeatType
           searchRepeatCounter
+          estimatedFare
           searchReq
       pure $ Just (getBatchingMode driverPoolConfig)
 
@@ -329,7 +330,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
           searchTry <- case mbLastSearchTry of
             Nothing -> do
               let searchRepeatType = if isJust standInForBookingId then DST.BETTER_DRIVER_SEARCH else DST.INITIAL
-              mbBatchingMode <- resolveBatchingMode serviceTier tripCategory searchRepeatType 0
+              mbBatchingMode <- resolveBatchingMode serviceTier tripCategory searchRepeatType 0 estimatedFare
               searchTry <- buildSearchTry merchant.id searchReq estimateOrQuoteIds estOrQuoteId estimatedFare 0 searchRepeatType tripCategory billingCategory customerExtraFee negativeFareAdjustment firstQuoteDetail.petCharges messageId estimateOrQuoteServiceTierNames serviceTier emailDomain searchBatchInput.businessEmailDomain driverPreference ((.paymentInstrument) <$> paymentMethodInfo) transporterConfig mbBatchingMode searchBatchInput.addOnData searchBatchInput.paymentChargeDetails searchBatchInput.estimateOfferDiscounts standInForBookingId
               _ <- QST.create searchTry
               return searchTry
@@ -342,7 +343,7 @@ initiateDriverSearchBatch searchBatchInput@DriverSearchBatchInput {..} = do
               -- TODO : Fix this
               -- unless (pureEstimatedFare == oldSearchTry.baseFare - fromMaybe 0 oldSearchTry.customerExtraFee) $
               --   throwError SearchTryEstimatedFareChanged
-              mbBatchingMode <- resolveBatchingMode serviceTier tripCategory searchRepeatType (oldSearchTry.searchRepeatCounter + 1)
+              mbBatchingMode <- resolveBatchingMode serviceTier tripCategory searchRepeatType (oldSearchTry.searchRepeatCounter + 1) estimatedFare
               searchTry <- buildSearchTry merchant.id searchReq estimateOrQuoteIds estOrQuoteId estimatedFare (oldSearchTry.searchRepeatCounter + 1) searchRepeatType tripCategory billingCategory customerExtraFee negativeFareAdjustment firstQuoteDetail.petCharges messageId estimateOrQuoteServiceTierNames serviceTier emailDomain searchBatchInput.businessEmailDomain driverPreference ((.paymentInstrument) <$> paymentMethodInfo) transporterConfig mbBatchingMode searchBatchInput.addOnData searchBatchInput.paymentChargeDetails searchBatchInput.estimateOfferDiscounts standInForBookingId
               -- A better-driver-search must never cancel the real, currently-assigned try -
               -- in practice this never fires for that case anyway, since the real try is
