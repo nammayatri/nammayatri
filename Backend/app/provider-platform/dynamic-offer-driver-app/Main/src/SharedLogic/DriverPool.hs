@@ -43,6 +43,7 @@ module SharedLogic.DriverPool
     getPopupDelay,
     getTotalRidesCount,
     getValidSearchRequestCount,
+    getValidSearchRequestCounts,
     removeSearchReqIdFromMap,
     updateDriverSpeedInRedis,
     getDriverAverageSpeed,
@@ -460,8 +461,31 @@ getValidSearchRequestCount ::
   m Int
 getValidSearchRequestCount merchantId driverId now = Redis.withMasterRedis $
   Redis.withCrossAppRedis $ do
-    validCount <- Redis.zCount (mkParallelSearchRequestKey merchantId driverId) ((realToFrac . utcTimeToPOSIXSeconds) $ now) ((realToFrac . utcTimeToPOSIXSeconds) (addUTCTime 5000 now))
+    let (minScore, maxScore) = validSearchRequestWindow now
+    validCount <- Redis.zCount (mkParallelSearchRequestKey merchantId driverId) minScore maxScore
     pure $ fromIntegral validCount
+
+-- | 'getValidSearchRequestCount' for many drivers in one Redis pipeline.
+-- A driver whose reply is missing gets 'Nothing'.
+getValidSearchRequestCounts ::
+  Redis.HedisFlow m r =>
+  Id DM.Merchant ->
+  [Id DP.Driver] ->
+  UTCTime ->
+  m [(Id DP.Driver, Maybe Int)]
+getValidSearchRequestCounts _ [] _ = pure []
+getValidSearchRequestCounts merchantId driverIds now = do
+  let (minScore, maxScore) = validSearchRequestWindow now
+  counts <-
+    Redis.withMasterRedis . Redis.withCrossAppRedis $
+      Redis.runPipelinedByKey "zCountPipelined" (\key -> Hedis.zcount key minScore maxScore) (mkParallelSearchRequestKey merchantId <$> driverIds)
+  pure $ zip driverIds (fmap fromIntegral <$> counts)
+
+-- | Score range of the search requests a driver still has open: now to now + 5000 s.
+validSearchRequestWindow :: UTCTime -> (Double, Double)
+validSearchRequestWindow now = (toScore now, toScore (addUTCTime 5000 now))
+  where
+    toScore = realToFrac . utcTimeToPOSIXSeconds
 
 removeSearchReqIdFromMap ::
   ( Redis.HedisFlow m r,
