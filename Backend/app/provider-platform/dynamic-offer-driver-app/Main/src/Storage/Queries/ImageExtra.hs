@@ -16,6 +16,7 @@ module Storage.Queries.ImageExtra
     updateVerificationStatusOnlyById,
     updateVerificationStatusByIdAndType,
     updateVerificationStatusAndFailureReason,
+    replaceSelfieContent,
     filterRecentByEntityIdAndImageType,
     filterImagesByEntityAndType,
     filterImageByEntityIdAndImageTypeAndVerificationStatus,
@@ -212,6 +213,21 @@ updateVerificationStatusAndFailureReason ::
 updateVerificationStatusAndFailureReason verificationStatus failureReason (Kernel.Types.Id.Id id) = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set BeamI.verificationStatus (Just verificationStatus), Se.Set BeamI.failureReason (Just failureReason), Se.Set BeamI.updatedAt _now] [Se.Is BeamI.id $ Se.Eq id]
+
+-- | Write a replaced selfie's content over its row, createdAt included: the generated updateByPrimaryKey never
+--   writes createdAt, and the face match of a document only looks at selfies created recently.
+replaceSelfieContent :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => DImage.Image -> m ()
+replaceSelfieContent image =
+  updateOneWithKV
+    [ Se.Set BeamI.s3Path image.s3Path,
+      Se.Set BeamI.workflowTransactionId image.workflowTransactionId,
+      Se.Set BeamI.encryptedDataKey image.encryptedDataKey,
+      Se.Set BeamI.verificationStatus image.verificationStatus,
+      Se.Set BeamI.failureReason image.failureReason,
+      Se.Set BeamI.createdAt image.createdAt,
+      Se.Set BeamI.updatedAt image.updatedAt
+    ]
+    [Se.Is BeamI.id $ Se.Eq image.id.getId]
 
 findByPersonIdAndImageTypes ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>

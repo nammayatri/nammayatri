@@ -284,6 +284,8 @@ data DriverError
   | NoPlanSelected Text
   | NoActivePrepaidPlan Text
   | DriverAccountBlocked BlockErrorPayload
+  | -- | A blocked driver changing their driving license: the same code and payload, with its own message.
+    DriverBlockedForLicenseChange BlockErrorPayload
   | DriverAccountAlreadyBlocked
   | DriverUnsubscribed
   | DriverNotFound Text
@@ -313,6 +315,7 @@ instance IsBaseError DriverError where
   toMessage (NoPlanSelected personId) = Just $ "Driver with id = " <> personId <> " has not selected any plan"
   toMessage (NoActivePrepaidPlan personId) = Just $ "Driver with id = " <> personId <> " has no active prepaid subscription with sufficient balance. Please recharge to go online."
   toMessage (DriverAccountBlocked _) = Just "Driver account has been blocked."
+  toMessage (DriverBlockedForLicenseChange _) = Just "Your Account Is Blocked. Contact Support To Change Your License."
   toMessage DriverAccountAlreadyBlocked = Just "Driver account has been already blocked."
   toMessage DriverUnsubscribed = Just "Driver has been unsubscibed from platform. Pay pending amount to subscribe back."
   toMessage (DriverNotFound phoneNo) = Just $ "No Driver is found Registered  with this phone number = " <> phoneNo
@@ -340,6 +343,7 @@ instance IsHTTPError DriverError where
     NoPlanSelected _ -> "NO_PLAN_SELECTED"
     NoActivePrepaidPlan _ -> "NO_ACTIVE_PREPAID_PLAN"
     DriverAccountBlocked _ -> "DRIVER_ACCOUNT_BLOCKED"
+    DriverBlockedForLicenseChange _ -> "DRIVER_ACCOUNT_BLOCKED"
     DriverAccountAlreadyBlocked -> "DRIVER_ACCOUNT_ALREADY_BLOCKED"
     DriverUnsubscribed -> "DRIVER_UNSUBSCRIBED"
     DriverNotFound _ -> "DRIVER_NOT_FOUND"
@@ -365,6 +369,7 @@ instance IsHTTPError DriverError where
     NoPlanSelected _ -> E400
     NoActivePrepaidPlan _ -> E403
     DriverAccountBlocked _ -> E403
+    DriverBlockedForLicenseChange _ -> E403
     DriverAccountAlreadyBlocked -> E403
     DriverUnsubscribed -> E403
     DriverNotFound _ -> E403
@@ -387,6 +392,7 @@ instance IsHTTPError DriverError where
 
 instance IsAPIError DriverError where
   toPayload (DriverAccountBlocked errorPayload) = toJSON errorPayload
+  toPayload (DriverBlockedForLicenseChange errorPayload) = toJSON errorPayload
   toPayload (WalletBalanceBelowMinimum errorPayload) = toJSON errorPayload
   toPayload _ = Null
 
@@ -1484,6 +1490,8 @@ data DriverOnboardingError
   | FaceMatchFailed
   | DriverAlreadyLinked
   | DLAlreadyLinked
+  | DLHolderOnRide
+  | DLHolderBlocked
   | DLAlreadyUpdated
   | RCAlreadyLinked
   | RCAlreadyUpdated
@@ -1598,6 +1606,8 @@ instance IsBaseError DriverOnboardingError where
     FaceMatchFailed -> Just "Face match failed. The photo on this document does not match your selfie. Please re-upload."
     DriverAlreadyLinked -> Just "Document is already linked with driver."
     DLAlreadyLinked -> Just "Driver License Is Already Linked With Another Driver."
+    DLHolderOnRide -> Just "Driver License Is In Use On An Active Ride. Please Try Again Later."
+    DLHolderBlocked -> Just "This License Is Blocked. Contact Support."
     DLAlreadyUpdated -> Just "No action required. Driver license is already linked to driver."
     RCAlreadyLinked -> Just "Vehicle RC not available."
     RCAlreadyUpdated -> Just "No action required. Vehicle RC is already linked to driver."
@@ -1713,6 +1723,8 @@ instance IsHTTPError DriverOnboardingError where
     FaceMatchFailed -> "FACE_MATCH_FAILED"
     DriverAlreadyLinked -> "DRIVER_ALREADY_LINKED"
     DLAlreadyLinked -> "DL_ALREADY_LINKED"
+    DLHolderOnRide -> "DL_HOLDER_ON_RIDE"
+    DLHolderBlocked -> "DL_HOLDER_BLOCKED"
     DLAlreadyUpdated -> "DL_ALREADY_UPDATED"
     RCAlreadyLinked -> "RC_ALREADY_LINKED"
     RCAlreadyUpdated -> "RC_ALREADY_UPDATED"
@@ -1823,6 +1835,8 @@ instance IsHTTPError DriverOnboardingError where
     FaceMatchFailed -> E400
     DriverAlreadyLinked -> E400
     DLAlreadyLinked -> E400
+    DLHolderOnRide -> E400
+    DLHolderBlocked -> E400
     DLAlreadyUpdated -> E400
     RCAlreadyLinked -> E400
     RCAlreadyUpdated -> E400
@@ -1941,6 +1955,41 @@ rcActivationReasonCode = \case
 instanceExceptionWithParent 'HTTPException ''DriverOnboardingError
 
 $(mkBeamInstancesForEnum ''DriverOnboardingError)
+
+-- | DL takeover answers. A type of its own, not part of DriverOnboardingError, so it is never stored as an
+--   image's failure reason: a stored value an older pod can't read would break reading that image.
+data DLTakeoverError
+  = -- | The takeover's HyperVerge selfie was not approved.
+    DLTakeoverSelfieRejected
+  | -- | DL_ALREADY_LINKED with whether this city lets the driver take the license over.
+    DLAlreadyLinkedWithTakeover Bool
+  | -- | No other driver holds the license: it is uploaded the usual way, with all of that upload's checks.
+    DLTakeoverNoClash
+  deriving (Eq, Show, IsBecknAPIError)
+
+instance IsBaseError DLTakeoverError where
+  toMessage = \case
+    DLTakeoverSelfieRejected -> Just "Selfie Could Not Be Verified. Please Retake Your Selfie."
+    DLAlreadyLinkedWithTakeover _ -> Just "Driver License Is Already Linked With Another Driver."
+    DLTakeoverNoClash -> Just "This Driver License Is Not Linked With Another Driver. Please Upload It Again."
+
+instance IsHTTPError DLTakeoverError where
+  toErrorCode = \case
+    DLTakeoverSelfieRejected -> "SELFIE_REJECTED"
+    DLAlreadyLinkedWithTakeover _ -> "DL_ALREADY_LINKED"
+    DLTakeoverNoClash -> "DL_TAKEOVER_NO_CLASH"
+  toHttpCode = \case
+    DLTakeoverSelfieRejected -> E400
+    DLAlreadyLinkedWithTakeover _ -> E400
+    DLTakeoverNoClash -> E400
+
+instance IsAPIError DLTakeoverError where
+  toPayload = \case
+    DLAlreadyLinkedWithTakeover takeoverAllowed -> object ["takeoverAllowed" .= takeoverAllowed]
+    DLTakeoverSelfieRejected -> Null
+    DLTakeoverNoClash -> Null
+
+instanceExceptionWithParent 'HTTPException ''DLTakeoverError
 
 data TokenizationResponseError
   = ServiceConfigError Text

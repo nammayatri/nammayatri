@@ -22,6 +22,19 @@ module Domain.Action.UI.DriverOnboarding.DriverLicense
     cacheExtractedDlName,
     onVerifyDLHandler,
     convertUTCTimetoDate,
+    findDLConfig,
+    dlTakeoverAllowed,
+    findDriverWithInfo,
+    nameOnCardOrCached,
+    getValidOwnDlImage,
+    assertDlFailedAttemptsWithinLimit,
+    recordDlFailedAttempt,
+    replaceLicenseWithOtherNumber,
+    assertExtractedDlMatches,
+    ProviderDL (..),
+    verifyDLNow,
+    saveProviderDL,
+    licenseStatus,
   )
 where
 
@@ -34,6 +47,7 @@ import qualified Domain.Types.DocStatus as DocStatus
 import Domain.Types.DocumentVerificationConfig (DocumentVerificationConfig)
 import qualified Domain.Types.DocumentVerificationConfig as DTO
 import qualified Domain.Types.DocumentVerificationConfig as DVC
+import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverLicense as Domain
 import qualified Domain.Types.DriverPanCard as DPan
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
@@ -79,7 +93,6 @@ import qualified Storage.Queries.MorthVerification as MorthQuery
 import qualified Storage.Queries.Person as Person
 import qualified Tools.DriverBackgroundVerification as DriverBackgroundVerification
 import Tools.Error
-import qualified Tools.Fields as Fields
 import qualified Tools.Ticket as TT
 import qualified Tools.Utils as Utils
 import qualified Tools.Verification as Verification
@@ -143,17 +156,7 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
   externalServiceRateLimitOptions <- asks (.externalServiceRateLimitOptions)
   checkSlidingWindowLimitWithOptions (makeVerifyDLHitsCountKey req.driverLicenseNumber) externalServiceRateLimitOptions
   now <- getCurrentTime
-  documentVerificationConfig <-
-    listToMaybe
-      <$> DocConfigs.findDocConfigs
-        DocConfigs.DocConfigContext
-          { merchantOperatingCityId = merchantOpCityId,
-            requestorId = personId,
-            docsRequired = DocConfigs.Driver,
-            documentType = Just DTO.DriverLicense,
-            vehicleCategory = Just (fromMaybe CAR req.vehicleCategory)
-          }
-      >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show DTO.DriverLicense))
+  documentVerificationConfig <- findDLConfig personId merchantOpCityId (fromMaybe CAR req.vehicleCategory)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   unless isDashboard $ assertDlFailedAttemptsWithinLimit documentVerificationConfig personId
   let regexRules = getRegexRulesFromDocumentConfig documentVerificationConfig
@@ -161,9 +164,7 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
   if hasRegexRules
     then runRequestValidation (validateDriverDLReqRegexFlow now) req
     else runRequestValidation (validateDriverDLReq now) req
-  person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  driverInfo <- DriverInfo.findById (cast personId) >>= fromMaybeM (PersonNotFound personId.getId)
-  when driverInfo.blocked $ throwError $ DriverAccountBlocked (mkBlockErrorPayload driverInfo.blockExpiryTime driverInfo.blockReasonFlag driverInfo.blockedReason)
+  (person, driverInfo) <- findDriverWithInfo (if isDashboard then DriverAccountBlocked else DriverBlockedForLicenseChange) personId
   whenJust mbMerchant $ \merchant -> do
     unless (merchant.id == person.merchantId) $ throwError (PersonNotFound personId.getId)
   let forceImageCheck = documentVerificationConfig.forceImageVerification == Just True && not isDashboard
@@ -184,8 +185,8 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
                 let dateOfBirth = Just $ convertUTCTimetoDate req.driverDateOfBirth
                 return (nameOnTheCard, dateOfBirth)
               else do
-                image1 <- getImage imageId1
-                image2 <- getImage `mapM` imageId2
+                image1 <- getValidOwnDlImage personId imageId1
+                image2 <- getValidOwnDlImage personId `mapM` imageId2
                 resp <-
                   Verification.extractDLImage person.merchantId
                     merchantOpCityId
@@ -196,22 +197,14 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
                   else case resp.extractedDL of
                     Just extractedDL -> do
                       let extractDLNumber = preProcessDocumentIdentifier transporterConfig <$> extractedDL.dlNumber
-                      let dlNumber = preProcessDocumentIdentifier transporterConfig <$> Just driverLicenseNumber
                       let _nameOnCard = extractedDL.nameOnCard
                       -- disable this check for debugging with mock-idfy
                       cacheExtractedDl person.id extractDLNumber operatingCity
-                      unless (extractDLNumber == dlNumber) $
-                        throwImageError imageId1 $ ImageDocumentNumberMismatch (maybe "null" maskText extractDLNumber) (maybe "null" maskText dlNumber)
-                      let extractedDob = VC.parseDateTime =<< extractedDL.dateOfBirth
-                      void $ compareDateOfBirth extractedDob (Just driverDateOfBirth)
+                      assertExtractedDlMatches transporterConfig imageId1 driverLicenseNumber driverDateOfBirth extractedDL
                       return (_nameOnCard, extractedDL.dateOfBirth)
                     Nothing -> throwImageError imageId1 ImageExtractionFailed
           else return (Nothing, Nothing)
-  cachedNameOnCard <- getCachedExtractedDlName person.id
-  let nameOnTheCard =
-        case extractedNameOnCard of
-          Just n | not (T.null n) -> Just n
-          _ -> cachedNameOnCard
+  nameOnTheCard <- nameOnCardOrCached person.id extractedNameOnCard
   decryptedPanNumber <- mapM decrypt driverInfo.panNumber
   decryptedAadhaarNumber <- mapM decrypt driverInfo.aadhaarNumber
   decryptedDlNumber <- mapM decrypt driverInfo.dlNumber
@@ -245,12 +238,9 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
           when (licenseWithOtherNumber.verificationStatus == Documents.VALID) $ do
             Utils.cleanupUploadedImages ([imageId1] <> maybe [] (\img -> [img]) imageId2) personId
             throwImageError imageId1 DriverAlreadyLinked
-        -- Like an unlink, but the photos of this upload stay.
-        let replaceLicenseWithOtherNumber =
-              when (isJust mbLicenseWithOtherNumber) $ do
-                licenseImages <- ImageQuery.findImagesByPersonAndType Nothing Nothing merchantId personId DTO.DriverLicense
-                Utils.cleanupUploadedImages (filter (`notElem` (imageId1 : maybeToList imageId2)) (map (.id) licenseImages)) personId
-                Query.deleteByDriverId personId
+        let replaceOwnLicenseWithOtherNumber =
+              when (isJust mbLicenseWithOtherNumber) $
+                replaceLicenseWithOtherNumber personId merchantId driverLicenseNumber (imageId1 : maybeToList imageId2)
         -- let mdriverLicense =
         --       mbExistingLicense >>= \dl ->
         --         if dl.verificationStatus == Documents.INVALID
@@ -261,7 +251,9 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
             logTagInfo "verifyDL" $ "found existing DL record | dlNumber=" <> maskText driverLicenseNumber <> " | id=" <> driverLicense.id.getId <> " | verificationStatus=" <> show driverLicense.verificationStatus
             when (driverLicense.driverId /= personId && driverLicense.verificationStatus == Documents.VALID) $ do
               Utils.cleanupUploadedImages ([imageId1] <> maybe [] (\img -> [img]) imageId2) personId
-              throwImageError imageId1 DLAlreadyLinked
+              -- The image keeps DLAlreadyLinked as its failure reason; the answer adds whether a takeover is possible.
+              ImageQuery.addFailureReason (Just DLAlreadyLinked) imageId1
+              throwError $ DLAlreadyLinkedWithTakeover (dlTakeoverAllowed documentVerificationConfig)
             when (driverLicense.driverId /= personId && driverLicense.verificationStatus /= Documents.VALID) $ do
               otherDriver <- Person.findById driverLicense.driverId >>= fromMaybeM (PersonNotFound driverLicense.driverId.getId)
               void $ unlinkDriverDocument otherDriver.merchantOperatingCityId DTO.DriverLicense otherDriver
@@ -285,14 +277,14 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
                         if transporterConfig.enableBotFlow == Just True || transporterConfig.unifiedOnboardingFlagsRecompute == Just True
                           then Query.updateVerificationStatus Documents.PENDING driverLicense.documentImageId1
                           else throwError DLInvalid
-                      replaceLicenseWithOtherNumber
+                      replaceOwnLicenseWithOtherNumber
                       verifyDLFlow person merchantOpCityId documentVerificationConfig driverLicenseNumber driverDateOfBirth imageId1 imageId2 dateOfIssue nameOnTheCard req.vehicleCategory req.requestId sdkTransactionId
                     else do
-                      replaceLicenseWithOtherNumber
+                      replaceOwnLicenseWithOtherNumber
                       onVerifyDLHandler person (Just driverLicenseNumber) (Just "2099-12-12") Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
           Nothing -> do
             runDlFaceMatch
-            replaceLicenseWithOtherNumber
+            replaceOwnLicenseWithOtherNumber
             Nothing
               <$ if documentVerificationConfig.doStrictVerifcation
                 then verifyDLFlow person merchantOpCityId documentVerificationConfig driverLicenseNumber driverDateOfBirth imageId1 imageId2 dateOfIssue nameOnTheCard req.vehicleCategory req.requestId sdkTransactionId
@@ -312,14 +304,6 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
         throwError (ImageInvalidType (show DTO.DriverLicense) "")
       fileContent <- readDocument imageMetadata
       when (T.null fileContent) $ throwError (ImageNotFound imageId.getId)
-
-    getImage imageId = do
-      imageMetadata <- ImageQuery.findById imageId >>= fromMaybeM (ImageNotFound imageId.getId)
-      unless (imageMetadata.verificationStatus == Just Documents.VALID) $ throwError (ImageNotValid imageId.getId)
-      unless (imageMetadata.personId == personId) $ throwError (ImageNotFound imageId.getId)
-      unless (imageMetadata.imageType == DTO.DriverLicense) $
-        throwError (ImageInvalidType (show DTO.DriverLicense) "")
-      readDocument imageMetadata
 
     -- unlinkDLFromDriver :: Id Person.Person -> Flow ()
     -- unlinkDLFromDriver pId = do
@@ -353,6 +337,42 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
 
     makeVerifyDLHitsCountKey :: Text -> Text
     makeVerifyDLHitsCountKey dlNumber = "VerifyDL:dlNumberHits:" <> dlNumber <> ":hitsCount"
+
+-- | Whether this city's DL config lets a driver take over a license held by another driver: takeovers on, and
+--   strict verification (without it a license is saved for manual review, never VALID).
+dlTakeoverAllowed :: DocumentVerificationConfig -> Bool
+dlTakeoverAllowed config = config.allowLicenseTransfer == Just True && config.doStrictVerifcation
+
+-- | The DL config for a driver and vehicle category.
+findDLConfig :: OnboardingFlow m r => Id Person.Person -> Id DMOC.MerchantOperatingCity -> VehicleCategory -> m DocumentVerificationConfig
+findDLConfig personId merchantOpCityId vehicleCategory =
+  DocConfigs.findDocConfigs
+    DocConfigs.DocConfigContext
+      { merchantOperatingCityId = merchantOpCityId,
+        requestorId = personId,
+        docsRequired = DocConfigs.Driver,
+        documentType = Just DTO.DriverLicense,
+        vehicleCategory = Just vehicleCategory
+      }
+    >>= fromMaybeM (DocumentVerificationConfigNotFound merchantOpCityId.getId (show DTO.DriverLicense)) . listToMaybe
+
+-- | The driver and their driver information; refused while the driver is blocked.
+findDriverWithInfo :: OnboardingFlow m r => (BlockErrorPayload -> DriverError) -> Id Person.Person -> m (Person.Person, DI.DriverInformation)
+findDriverWithInfo blockedError personId = do
+  person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  driverInfo <- DriverInfo.findById (cast personId) >>= fromMaybeM (PersonNotFound personId.getId)
+  when driverInfo.blocked $ throwError $ blockedError (mkBlockErrorPayload driverInfo.blockExpiryTime driverInfo.blockReasonFlag driverInfo.blockedReason)
+  pure (person, driverInfo)
+
+-- | The content of one of the driver's own VALID DL images.
+getValidOwnDlImage :: OnboardingFlow m r => Id Person.Person -> Id Image.Image -> m Text
+getValidOwnDlImage personId imageId = do
+  imageMetadata <- ImageQuery.findById imageId >>= fromMaybeM (ImageNotFound imageId.getId)
+  unless (imageMetadata.verificationStatus == Just Documents.VALID) $ throwError (ImageNotValid imageId.getId)
+  unless (imageMetadata.personId == personId) $ throwError (ImageNotFound imageId.getId)
+  unless (imageMetadata.imageType == DTO.DriverLicense) $
+    throwError (ImageInvalidType (show DTO.DriverLicense) "")
+  readDocument imageMetadata
 
 makeFailedDlAttemptsKey :: Id Person.Person -> Text
 makeFailedDlAttemptsKey personId = "VerifyDL:failedAttempts:" <> personId.getId
@@ -390,12 +410,109 @@ verifyDLFlow person merchantOpCityId documentVerificationConfig dlNumber driverD
           VT.HyperVergeRCDL -> HVQuery.create =<< mkHyperVergeVerificationEntity person imageId1 imageId2 mbVehicleCategory driverDateOfBirth dateOfIssue nameOnTheCard res.requestId now imageExtractionValidation encryptedDL res.transactionId
           _ -> throwError $ InternalError ("Service provider not configured to return DL verification async responses. Provider Name : " <> (show res.requestor))
         VerificationIntTypes.SyncDLResp resp -> do
-          when (resp.requestor == VT.Morth || resp.requestor == VT.MorthV2) $ do
-            let mbStatus = DocStatus.docStatusEnumToText $ if isJust resp.response.status then DocStatus.DOC_SUCCESS else DocStatus.DOC_FAILED
-            morthEntity <- VC.mkMorthVerificationEntity person Nothing DTO.DriverLicense encryptedDL mbStatus dateOfIssue (Just driverDateOfBirth) mbVehicleCategory Nothing Nothing (Just $ show resp.response) now
-            MorthQuery.create morthEntity
-            when (isNothing resp.response.status) $ recordDlFailedAttempt documentVerificationConfig person.id
+          recordMorthDLResult person documentVerificationConfig encryptedDL dateOfIssue driverDateOfBirth mbVehicleCategory now resp
           onVerifyDLHandler person resp.response.licenseNumber (resp.response.t_validity_to <|> resp.response.nt_validity_to <|> Just "2099-12-12") resp.response.covs resp.response.driverName resp.response.dob documentVerificationConfig imageId1 imageId2 nameOnTheCard dateOfIssue mbVehicleCategory
+
+-- | Remove the driver's license when it has another number than the given one, keeping the given upload's
+--   images. Like an unlink, but the photos of this upload stay.
+replaceLicenseWithOtherNumber :: OnboardingFlow m r => Id Person.Person -> Id DM.Merchant -> Text -> [Id Image.Image] -> m ()
+replaceLicenseWithOtherNumber personId merchantId dlNumber keepImageIds = do
+  numberHash <- getDbHash dlNumber
+  mbOther <- mfilter (\license -> (license.licenseNumber & hash) /= numberHash) <$> Query.findByDriverId personId
+  whenJust mbOther $ \_ -> do
+    licenseImages <- ImageQuery.findImagesByPersonAndType Nothing Nothing merchantId personId DTO.DriverLicense
+    Utils.cleanupUploadedImages (filter (`notElem` keepImageIds) (map (.id) licenseImages)) personId
+    Query.deleteByDriverId personId
+
+-- | The license number read from the photo is the typed one, and the dates of birth match.
+assertExtractedDlMatches :: OnboardingFlow m r => DTC.TransporterConfig -> Id Image.Image -> Text -> UTCTime -> VerificationIntTypes.ExtractedDL -> m ()
+assertExtractedDlMatches transporterConfig imageId typedNumber dob extractedDL = do
+  let onCard = preProcessDocumentIdentifier transporterConfig <$> extractedDL.dlNumber
+      typed = Just (preProcessDocumentIdentifier transporterConfig typedNumber)
+  unless (onCard == typed) $
+    throwImageError imageId $ ImageDocumentNumberMismatch (maybe "null" maskText onCard) (maybe "null" maskText typed)
+  void $ compareDateOfBirth (VC.parseDateTime =<< extractedDL.dateOfBirth) (Just dob)
+
+-- | Store a Morth answer, and count a license Morth didn't find as a failed attempt. Other providers: nothing.
+recordMorthDLResult ::
+  OnboardingFlow m r =>
+  Person.Person ->
+  DocumentVerificationConfig ->
+  EncryptedHashedField 'AsEncrypted Text ->
+  Maybe UTCTime ->
+  UTCTime ->
+  Maybe VehicleCategory ->
+  UTCTime ->
+  VerificationIntTypes.VerifyDLSyncResp ->
+  m ()
+recordMorthDLResult person config encryptedDL dateOfIssue dob mbVehicleCategory now resp =
+  when (resp.requestor == VT.Morth || resp.requestor == VT.MorthV2) $ do
+    let mbStatus = DocStatus.docStatusEnumToText $ if isJust resp.response.status then DocStatus.DOC_SUCCESS else DocStatus.DOC_FAILED
+    morthEntity <- VC.mkMorthVerificationEntity person Nothing DTO.DriverLicense encryptedDL mbStatus dateOfIssue (Just dob) mbVehicleCategory Nothing Nothing (Just $ show resp.response) now
+    MorthQuery.create morthEntity
+    when (isNothing resp.response.status) $ recordDlFailedAttempt config person.id
+
+-- | What a DL provider that answers at once says about a license it found.
+data ProviderDL = ProviderDL
+  { licenseNumber :: Text,
+    expiry :: Maybe Text,
+    covs :: Maybe [Idfy.CovDetail],
+    driverName :: Maybe Text,
+    dob :: Maybe Text
+  }
+
+-- | Check the license with the city's DL provider and wait for the answer. Nothing unless the provider says
+--   VALID and gives a license number: MoRTH answers INVALID for a license it has no validity for, still echoing
+--   the typed number, so any other answer counts as a failed attempt (a Morth miss is counted when recorded). A
+--   provider that only answers later through its webhook is refused: the caller can't wait for it.
+verifyDLNow ::
+  OnboardingFlow m r =>
+  Person.Person ->
+  Id DMOC.MerchantOperatingCity ->
+  DocumentVerificationConfig ->
+  Text ->
+  UTCTime ->
+  Maybe UTCTime ->
+  Maybe VehicleCategory ->
+  m (Maybe ProviderDL)
+verifyDLNow person merchantOpCityId config dlNumber dob dateOfIssue mbVehicleCategory = do
+  result <-
+    Verification.verifyDL person.merchantId merchantOpCityId $
+      Verification.VerifyDLReq {dlNumber, dateOfBirth = dob, driverId = person.id.getId, returnState = Just True, applicantMobile = Nothing}
+  case result.verifyDLResp of
+    VerificationIntTypes.AsyncDLResp _ -> throwError $ DocumentVerificationInProgress "DL"
+    VerificationIntTypes.SyncDLResp resp -> do
+      now <- getCurrentTime
+      encryptedDL <- encrypt dlNumber
+      recordMorthDLResult person config encryptedDL dateOfIssue dob mbVehicleCategory now resp
+      let found = resp.response.status == Just "VALID"
+      when (isJust resp.response.status && not found) $ recordDlFailedAttempt config person.id
+      pure $
+        (guard found *> resp.response.licenseNumber) <&> \licenseNumber ->
+          ProviderDL
+            { licenseNumber,
+              expiry = resp.response.t_validity_to <|> resp.response.nt_validity_to <|> Just "2099-12-12",
+              covs = resp.response.covs,
+              driverName = resp.response.driverName,
+              dob = resp.response.dob
+            }
+
+-- | Save a license the provider confirmed, as verifyDLFlow does with a provider's answer.
+saveProviderDL :: OnboardingFlow m r => Person.Person -> DocumentVerificationConfig -> ProviderDL -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe Text -> Maybe UTCTime -> Maybe VehicleCategory -> m ()
+saveProviderDL person config providerDL imageId1 imageId2 nameOnTheCard dateOfIssue vehicleCategory =
+  onVerifyDLHandler person (Just providerDL.licenseNumber) providerDL.expiry providerDL.covs providerDL.driverName providerDL.dob config imageId1 imageId2 nameOnTheCard dateOfIssue vehicleCategory
+
+-- | From expiry and vehicle classes when the city verifies strictly, else manual review.
+dlStatusFor :: DocumentVerificationConfig -> UTCTime -> [Text] -> UTCTime -> Documents.VerificationStatus
+dlStatusFor config expiry classOfVehicles now =
+  if config.doStrictVerifcation
+    then validateDLStatus config expiry classOfVehicles now
+    else Documents.MANUAL_VERIFICATION_REQUIRED
+
+-- | The status a provider's answer will be saved with; Nothing when its expiry can't be read (nothing is saved then).
+licenseStatus :: DocumentVerificationConfig -> Maybe Text -> Maybe [Idfy.CovDetail] -> UTCTime -> Maybe Documents.VerificationStatus
+licenseStatus config dlExpiry covDetails now =
+  convertTextToUTC dlExpiry <&> \expiry -> dlStatusFor config expiry (maybe [] (map (.cov)) covDetails) now
 
 mkIdfyVerificationEntity :: OnboardingFlow m r => Person.Person -> Id Image.Image -> Maybe (Id Image.Image) -> Maybe VehicleCategory -> UTCTime -> Maybe UTCTime -> Maybe Text -> Text -> UTCTime -> Domain.ImageExtractionValidation -> EncryptedHashedField 'AsEncrypted Text -> m Domain.IdfyVerification
 mkIdfyVerificationEntity person imageId1 imageId2 mbVehicleCategory driverDateOfBirth dateOfIssue nameOnTheCard requestId now imageExtractionValidation encryptedDL = do
@@ -562,10 +679,7 @@ createDL ::
   Domain.DriverLicense
 createDL merchantId configs driverId covDetails name dob id imageId1 imageId2 nameOnTheCard dateOfIssue vehicleCategory now edl expiry = do
   let classOfVehicles = maybe [] (map (.cov)) covDetails
-  let verificationStatus =
-        if configs.doStrictVerifcation
-          then validateDLStatus configs expiry classOfVehicles now
-          else Documents.MANUAL_VERIFICATION_REQUIRED
+  let verificationStatus = dlStatusFor configs expiry classOfVehicles now
   let verifiedName = (\n -> if '*' `T.elem` n then Nothing else Just n) =<< name
   let driverName = verifiedName <|> nameOnTheCard
   Domain.DriverLicense
@@ -626,6 +740,12 @@ cacheExtractedDlName _ _ = return ()
 
 getCachedExtractedDlName :: OnboardingFlow m r => Id Person.Person -> m (Maybe Text)
 getCachedExtractedDlName personId = Redis.safeGet (dlNameCacheKey personId)
+
+-- | The name read from the DL photo, else the one cached from the driver's earlier DL photo read.
+nameOnCardOrCached :: OnboardingFlow m r => Id Person.Person -> Maybe Text -> m (Maybe Text)
+nameOnCardOrCached personId = \case
+  Just name | not (T.null name) -> pure (Just name)
+  _ -> getCachedExtractedDlName personId
 
 dlNotFoundFallback :: OnboardingFlow m r => UTCTime -> (Text, Text) -> UTCTime -> VerificationReqRecord -> Person.Person -> m AckResponse
 dlNotFoundFallback issueDate (extractedDL, operatingCity) dob verificationReq person = do

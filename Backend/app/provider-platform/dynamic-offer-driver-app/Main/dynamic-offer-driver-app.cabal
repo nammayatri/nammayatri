@@ -411,6 +411,7 @@ library
       Domain.Action.UI.DriverOnboarding.BankAccountVerification
       Domain.Action.UI.DriverOnboarding.CourtRecordCheck
       Domain.Action.UI.DriverOnboarding.DigiLockerCallback
+      Domain.Action.UI.DriverOnboarding.DLTakeover
       Domain.Action.UI.DriverOnboarding.DocumentRegistration
       Domain.Action.UI.DriverOnboarding.DriverLicense
       Domain.Action.UI.DriverOnboarding.GstVerification
@@ -708,6 +709,7 @@ library
       SharedLogic.ClientFeatures
       SharedLogic.DashboardAlert
       SharedLogic.DeleteDriver
+      SharedLogic.DLTransferNotice
       SharedLogic.DriverCancellationPenalty
       SharedLogic.DriverFee
       SharedLogic.DriverFleetOperatorAssociation

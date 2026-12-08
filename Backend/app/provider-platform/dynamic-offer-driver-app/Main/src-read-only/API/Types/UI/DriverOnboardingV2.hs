@@ -97,6 +97,20 @@ data CommonDocumentReq = CommonDocumentReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DLTakeoverReq = DLTakeoverReq
+  { dateOfIssue :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    dlImageId1 :: Kernel.Types.Id.Id Domain.Types.Image.Image,
+    dlImageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image),
+    driverDateOfBirth :: Kernel.Prelude.UTCTime,
+    driverLicenseNumber :: Kernel.Prelude.Text,
+    selfieFileExtension :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    selfieImage :: Kernel.Prelude.Text,
+    selfieTransactionId :: Kernel.Prelude.Text,
+    vehicleCategory :: Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data DigiLockerInitiateReq = DigiLockerInitiateReq {vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
