@@ -74,7 +74,9 @@ runPerEventCommit flowRt appEnv kafkaConsumer handler =
     & S.mapM
       ( \(value, key, cr) -> do
           runFlowWithFreshLocalOptions flowRt appEnv $ withTaggedFlow key $ handler value key
-          commitRecord kafkaConsumer cr
+          mbRebalanceErr <- commitRecord kafkaConsumer cr
+          whenJust mbRebalanceErr $ \err ->
+            runFlowWithFreshLocalOptions flowRt appEnv . withTaggedFlow key . logError $ "kafka.commit-skipped-on-rebalance err=" <> show err
       )
     & S.drain
 
@@ -171,12 +173,24 @@ newKafkaConsumerWith extraSub appEnv =
       (appEnv.kafkaConsumerCfg.consumerProperties)
       (Consumer.topics appEnv.kafkaConsumerCfg.topicNames <> extraSub)
 
-commitRecord :: Consumer.KafkaConsumer -> ConsumerRecordD -> IO ()
+commitRecord :: Consumer.KafkaConsumer -> ConsumerRecordD -> IO (Maybe Consumer.KafkaError)
 commitRecord kafkaConsumer cr = do
   mbErr <- Consumer.commitOffsetMessage Consumer.OffsetCommit kafkaConsumer cr
   case mbErr of
-    Nothing -> pure ()
-    Just commitErr -> ioError $ userError $ T.unpack $ "fleet analytics offset commit failed: " <> show commitErr
+    Nothing -> pure Nothing
+    Just commitErr
+      | isRebalanceError commitErr -> pure (Just commitErr)
+      | otherwise -> ioError $ userError $ T.unpack $ "kafka offset commit failed: " <> show commitErr
+
+isRebalanceError :: Consumer.KafkaError -> Bool
+isRebalanceError = \case
+  Consumer.KafkaResponseError err ->
+    err
+      `elem` [ Consumer.RdKafkaRespErrIllegalGeneration,
+               Consumer.RdKafkaRespErrUnknownMemberId,
+               Consumer.RdKafkaRespErrRebalanceInProgress
+             ]
+  _ -> False
 
 ------------------------------------------------------------
 -- Consumer-type → Dhall config name
