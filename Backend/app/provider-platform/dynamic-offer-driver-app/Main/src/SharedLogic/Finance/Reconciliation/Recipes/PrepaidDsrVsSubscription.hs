@@ -124,6 +124,7 @@ fetchSources scope range = do
                   A.object
                     [ "bookingStatus" .= booking.status,
                       "rideId" .= ((.id.getId) <$> mbRide),
+                      "fleetOwnerId" .= ((.getId) <$> (mbRide >>= (.fleetOwnerId))),
                       "rideCompletedAt" .= (mbRide >>= (.tripEndTime)),
                       "rideFare" .= rideFare,
                       "parkingCharge" .= parkingCharge,

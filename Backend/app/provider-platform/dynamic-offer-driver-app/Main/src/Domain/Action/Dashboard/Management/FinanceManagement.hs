@@ -163,13 +163,14 @@ mkPageOffset = max 0 . fromMaybe 0
 subscriptionPurchaseIdFromReconEntry :: ReconciliationEntry.ReconciliationEntry -> Maybe Text
 subscriptionPurchaseIdFromReconEntry entry = entry.entityId <|> entry.sourceRecordId
 
+-- | Source is the PG settlement (external), target the subscription purchase (system).
 pgPaymentVsSubscriptionMismatchCategory :: ReconciliationEntry.ReconciliationEntry -> Maybe Text
 pgPaymentVsSubscriptionMismatchCategory entry = case entry.reconStatus of
   ReconT.MATCHED -> Just "Matched"
-  ReconT.MISSING_IN_TARGET -> Just "Missing in Pg Payment Settlement Report"
-  ReconT.MISSING_IN_SOURCE -> Just "Missing in Subscription Purchase"
-  ReconT.HIGHER_IN_TARGET -> Just "Overpaid"
-  ReconT.LOWER_IN_TARGET -> Just "Underpaid"
+  ReconT.MISSING_IN_TARGET -> Just "Missing in Subscription Purchase"
+  ReconT.MISSING_IN_SOURCE -> Just "Missing in Pg Payment Settlement Report"
+  ReconT.HIGHER_IN_TARGET -> Just "Underpaid"
+  ReconT.LOWER_IN_TARGET -> Just "Overpaid"
   ReconT.AWAITING_SETTLEMENT -> Just "Awaiting Settlement"
 
 purchaseVsTxnMismatchCategory :: ReconciliationEntry.ReconciliationEntry -> Maybe Text
@@ -900,7 +901,8 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 -- ── Timestamps ────────────────────────────────────
                 timestamp = Just entry.timestamp,
                 transactionDate = entry.transactionDate,
-                settlementDate = entry.settlementDate,
+                -- PG settlement recipes carry the settlement file's date in the source meta.
+                settlementDate = entry.settlementDate <|> metaField meta "settlementDate",
                 -- ── Settlement context ────────────────────────────
                 settlementId = entry.settlementId,
                 settlementMode = entry.settlementMode,
@@ -969,6 +971,15 @@ getFinanceManagementFinanceReconciliation merchantShortId opCity mbFromDate mbLi
                 { API.subscriptionPurchaseId = entry.entityId,
                   API.purchaseTimestamp = metaField meta "purchaseTimestamp",
                   API.purchaseStatus = metaField meta "purchaseStatus"
+                }
+            -- The transaction date is the PG report's; the subscription amounts come with the target.
+            (ReconT.PG_PAYMENT_SETTLEMENT, ReconT.SUBSCRIPTION_PURCHASE) ->
+              baseEntry
+                { API.subscriptionPurchaseId = entry.entityId,
+                  API.transactionDate = metaField meta "txnDate",
+                  API.subscriptionAmountExclGst = metaField targetSide "subscriptionAmountExclGst",
+                  API.gstOnSubscription = metaField targetSide "gstOnSubscription",
+                  API.totalTransactionAmount = metaField targetSide "totalTransactionAmount"
                 }
             _ -> baseEntry
 

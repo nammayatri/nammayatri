@@ -2,10 +2,12 @@
   Prepaid Subscription :: PG_PAYMENT_SETTLEMENT ↔ SUBSCRIPTION_PURCHASE.
 
   For every PG payment settlement report in the chunk:
-    * expected = subscription.planFee (target)
-    * actual   = report.txnAmount     (source)
+    * expected = report.txnAmount     (source)
+    * actual   = subscription.planFee (target)
 
-  The join key is the subscription id. Subscription status is mapped to
+  The join key is the subscription id ingestion resolved from the PG order
+  (subscriptionPurchaseId; referenceId is never set by the settlement
+  ingestion). Subscription status is mapped to
   'Lifecycle' on the source: ACTIVE/EXPIRED/EXHAUSTED → Settled, PENDING
   → InFlight, FAILED → Cancelled. In-flight rows classify to
   AWAITING_SETTLEMENT and are revisited by the B2 sweep instead of being
@@ -30,6 +32,7 @@ import qualified Domain.Types.SubscriptionPurchase as DSP
 import Kernel.Prelude
 import Kernel.Utils.Common
 import Lib.Finance.Domain.Types.PgPaymentSettlementReport (PgPaymentSettlementReport (..))
+import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as PgReport
 import Lib.Finance.Reconciliation.Recipe (Recipe (..), defaultClassify)
 import qualified Lib.Finance.Reconciliation.Types as ReconT
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
@@ -102,23 +105,26 @@ buildSourceRecords ::
   ) =>
   [PgPaymentSettlementReport] ->
   m [ReconT.SourceRecord]
-buildSourceRecords reports = do
+buildSourceRecords allReports = do
+  -- Only payments are subscription purchases; a refund or chargeback carries its order's subscription too.
+  let reports = filter ((== PgReport.ORDER) . (.txnType)) allReports
   -- Bulk-fetch every referenced subscription in one indexed query.
   -- Subscription status → source Lifecycle (no separate gate below).
-  let subIds = mapMaybe (.referenceId) reports & nub
+  let subIds = mapMaybe subscriptionRef reports & nub
   subs <- QSubPurchaseExtra.findByIds subIds
   let subsById :: HM.HashMap Text DSP.SubscriptionPurchase
       subsById = HM.fromList [(s.id.getId, s) | s <- subs]
   pure $
     flip map reports $ \report ->
       let rid = report.id.getId
-          mbSub = report.referenceId >>= (`HM.lookup` subsById)
-          srcMatchKeyVal = (.id.getId) <$> mbSub
+          mbSub = subscriptionRef report >>= (`HM.lookup` subsById)
+          -- A FAILED purchase was never paid for, so a payment against it has no subscription to match.
+          srcMatchKeyVal = mbSub >>= \s -> if s.status == DSP.FAILED then Nothing else Just s.id.getId
           lifecycle = maybe ReconT.Settled (statusToLifecycle . (.status)) mbSub
        in ReconT.SourceRecord
             { srcId = rid,
-              srcEntityId = report.referenceId,
-              srcPartyId = Nothing,
+              srcEntityId = subscriptionRef report,
+              srcPartyId = (.ownerId) <$> mbSub,
               srcAmount = report.txnAmount,
               srcMatchKey = srcMatchKeyVal,
               srcComponent = Just "PG_PAYMENT_SETTLEMENT",
@@ -126,6 +132,7 @@ buildSourceRecords reports = do
                 Just $
                   A.object
                     [ "settlementId" .= report.settlementId,
+                      "settlementDate" .= report.settlementDate,
                       "txnDate" .= report.txnDate,
                       "pgTransactionDate" .= report.txnDate,
                       "rrn" .= report.rrn,
@@ -138,6 +145,10 @@ buildSourceRecords reports = do
               srcTimestamp = fromMaybe report.createdAt (report.txnDate <|> report.settlementDate),
               srcLifecycle = lifecycle
             }
+
+-- | Ingestion writes the resolved subscription to subscriptionPurchaseId; referenceId is kept as a fallback.
+subscriptionRef :: PgPaymentSettlementReport -> Maybe Text
+subscriptionRef report = report.subscriptionPurchaseId <|> report.referenceId
 
 -- | Sweep re-fetch: bulk-lookup PG payment reports by primary key and
 --   rebuild source records via the shared builder. Subscription status
