@@ -85,8 +85,10 @@ module Tools.Notifications
     vehicleUnsafeWarningNotify,
     driverStopDetectionAlert,
     mkOverlayReq,
+    findSearchRequestPushTemplate,
     buildSendSearchRequestNotificationData,
     sendSearchRequestToDriverNotification,
+    sendSearchRequestToDriverNotificationWithPerson,
     notifyStopModification,
     notifyOnRideStarted,
     notifyWmbOnRide,
@@ -1608,37 +1610,38 @@ mkOverlayReq _overlay@DTMO.Overlay {..} =
 
 -- new function
 
-buildSendSearchRequestNotificationData ::
-  ( ServiceFlow m r,
-    ToJSON SearchRequestForDriverAPIEntity,
-    ToJSON EmptyDynamicParam
-  ) =>
+findSearchRequestPushTemplate ::
+  (CacheFlow m r, EsqDBFlow m r) =>
   Id DMOC.MerchantOperatingCity ->
+  Maybe TripCategory ->
+  Maybe Language ->
+  m DMPN.MerchantPushNotification
+findSearchRequestPushTemplate merchantOpCityId tripCategory mbLanguage =
+  CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Ride_NewAvailable tripCategory Nothing mbLanguage Nothing >>= fromMaybeM (InternalError "MerchantPushNotification not found for NEW_RIDE_AVAILABLE")
+
+buildSendSearchRequestNotificationData ::
+  DMPN.MerchantPushNotification ->
   Seconds ->
   Id Person ->
   Maybe FCM.FCMRecipientToken ->
-  Maybe Language ->
   SearchRequestForDriverAPIEntity ->
   EmptyDynamicParam ->
-  Maybe TripCategory ->
-  m (Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam)
-buildSendSearchRequestNotificationData merchantOpCityId timeDiffFromUtc driverId mbDeviceToken mbLanguage entityData dynamicParam tripCategory = do
-  mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Ride_NewAvailable tripCategory Nothing mbLanguage Nothing >>= fromMaybeM (InternalError "MerchantPushNotification not found for NEW_RIDE_AVAILABLE")
-  return $
-    Notification.NotificationReq
-      { category = Notification.NEW_RIDE_AVAILABLE,
-        subCategory = Nothing,
-        showNotification = Notification.SHOW,
-        messagePriority = Just Notification.HIGH,
-        entity = Notification.Entity Notification.SearchRequest entityData.searchRequestId.getId entityData,
-        dynamicParams = dynamicParam,
-        body = buildTemplate params mbMerchantPN.body,
-        title = buildTemplate params mbMerchantPN.title,
-        auth = Notification.Auth driverId.getId ((.getFCMRecipientToken) <$> mbDeviceToken) Nothing,
-        ttl = Just entityData.searchRequestValidTill,
-        sound = Nothing,
-        overlayNotificationData = Nothing
-      }
+  Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam
+buildSendSearchRequestNotificationData merchantPN timeDiffFromUtc driverId mbDeviceToken entityData dynamicParam =
+  Notification.NotificationReq
+    { category = Notification.NEW_RIDE_AVAILABLE,
+      subCategory = Nothing,
+      showNotification = Notification.SHOW,
+      messagePriority = Just Notification.HIGH,
+      entity = Notification.Entity Notification.SearchRequest entityData.searchRequestId.getId entityData,
+      dynamicParams = dynamicParam,
+      body = buildTemplate params merchantPN.body,
+      title = buildTemplate params merchantPN.title,
+      auth = Notification.Auth driverId.getId ((.getFCMRecipientToken) <$> mbDeviceToken) Nothing,
+      ttl = Just entityData.searchRequestValidTill,
+      sound = Nothing,
+      overlayNotificationData = Nothing
+    }
   where
     params =
       [ ("startTime", showLocalTime timeDiffFromUtc entityData.startTime),
@@ -1673,9 +1676,27 @@ sendSearchRequestToDriverNotification ::
   Id Person ->
   Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam ->
   m ()
-sendSearchRequestToDriverNotification _merchantId merchantOpCityId driverId req = do
-  --logDebug $ "DFCM - NEW_RIDE_AVAILABLE  Title -> " <> show req.title <> " body - " <> show req.body
+sendSearchRequestToDriverNotification merchantId merchantOpCityId driverId req = do
   driver <- QPerson.findById driverId
+  sendSearchRequestToDriverNotificationWithPerson merchantId merchantOpCityId driverId driver req
+
+-- | Same as 'sendSearchRequestToDriverNotification' for a caller that already loaded the person
+-- (the batch fan-out loads all of a batch's drivers in one query).
+sendSearchRequestToDriverNotificationWithPerson ::
+  ( ServiceFlow m r,
+    ToJSON SearchRequestForDriverAPIEntity,
+    ToJSON EmptyDynamicParam,
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    Hedis.HedisFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  Id Person ->
+  Maybe Person ->
+  Notification.NotificationReq SearchRequestForDriverAPIEntity EmptyDynamicParam ->
+  m ()
+sendSearchRequestToDriverNotificationWithPerson _merchantId merchantOpCityId driverId driver req =
   runWithServiceConfigForProviders merchantOpCityId (driver >>= (.clientId)) (driver >>= (.clientDevice)) req iosModifier (clearDeviceToken driverId)
   where
     iosModifier iosFCMdata = case fromJSON @SearchRequestForDriverAPIEntity iosFCMdata.fcmEntityData of
