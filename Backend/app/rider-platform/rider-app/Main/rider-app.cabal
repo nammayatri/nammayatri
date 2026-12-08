@@ -2247,6 +2247,7 @@ test-suite rider-app-test
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
+      StopDistanceTests
       TimeWindowBookingTests
       Paths_rider_app
   hs-source-dirs:

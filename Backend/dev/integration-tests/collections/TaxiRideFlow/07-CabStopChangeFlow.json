@@ -1274,6 +1274,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('oldStops has 0 stop(s)', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array').with.lengthOf(0); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -1614,6 +1621,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('Push has oldStops', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array'); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -2288,6 +2302,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('Push has oldStops', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array'); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -2671,6 +2692,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('Push has oldStops', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array'); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -3011,6 +3039,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('Push has oldStops', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array'); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -3351,6 +3386,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('Push has oldStops', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array'); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }

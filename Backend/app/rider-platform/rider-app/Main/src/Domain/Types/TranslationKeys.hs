@@ -74,6 +74,10 @@ data RiderTranslationKey
   | Offer_Tnc Text
   | -- The title a fare line has on the rider's invoice
     FareBreakup_Title_RideEditCharge
+  | -- The error a rider sees when a stop can't be changed
+    StopChange_Error_StopAlreadyReached
+  | StopChange_Error_StopTooClose
+  | StopChange_Error_StopNotPending
   deriving stock (Eq, Generic)
 
 instance Show RiderTranslationKey where
@@ -116,7 +120,10 @@ instance IsTranslationKey RiderTranslationKey where
           FareUpdate_Unit_Kilometres,
           FareUpdate_Unit_Metres,
           FareUpdate_Unit_Hours,
-          FareUpdate_Unit_Minutes
+          FareUpdate_Unit_Minutes,
+          StopChange_Error_StopAlreadyReached,
+          StopChange_Error_StopTooClose,
+          StopChange_Error_StopNotPending
         ]
       ]
     where
@@ -152,6 +159,9 @@ instance IsTranslationKey RiderTranslationKey where
     FareUpdate_Unit_Metres -> Nothing
     FareUpdate_Unit_Hours -> Nothing
     FareUpdate_Unit_Minutes -> Nothing
+    StopChange_Error_StopAlreadyReached -> Nothing
+    StopChange_Error_StopTooClose -> Nothing
+    StopChange_Error_StopNotPending -> Nothing
     -- The offer rows are stored under the name the offer lookup builds from the offer id
     Offer_Title offerId -> Just ("OFFER_" <> offerId <> "_title")
     Offer_Description offerId -> Just ("OFFER_" <> offerId <> "_description")

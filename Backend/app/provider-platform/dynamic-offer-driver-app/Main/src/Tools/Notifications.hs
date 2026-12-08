@@ -74,6 +74,7 @@ module Tools.Notifications
     notifyPaymentModeManualOnSuspend,
     sendOverlay,
     sendUpdateLocOverlay,
+    trimStopChangeLocations,
     notifyStopsChangeAccepted,
     sendPickupLocationChangedOverlay,
     editDestinationPayloadKey,
@@ -240,6 +241,9 @@ data UpdateLocationNotificationReq = UpdateLocationNotificationReq
     origin :: Maybe Location,
     destination :: Maybe Location,
     stops :: Maybe [Location],
+    -- | The ride's stops before a stop change, reached ones included, so the driver app can say what changed.
+    -- The push has only their coordinates and area (spoken for a removed stop). Nothing for a destination edit.
+    oldStops :: Maybe [Location],
     -- | STOPS for a stop change (stops holds the new list); Nothing for a destination edit. Older driver apps ignore it.
     changeType :: Maybe DBUR.BookingUpdateRequestChangeType,
     bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
@@ -1343,22 +1347,29 @@ sendUpdateLocOverlay ::
 sendUpdateLocOverlay merchantOpCityId person req@FCM.FCMOverlayReq {..} entityData = do
   let newCityId = cityFallback person.clientBundleVersion merchantOpCityId
   -- TODO: Remove this fallback once YATRI_PARTNER_APP is updated To Newer Version
-  let notifReq =
+  let overlay = buildOverlayNotificationData req
+      -- FCM refuses a push over 4 KB, and a stop change went over it: the kernel sends the overlay twice (inside
+      -- entity_data and as the push's own driver_notification_payload) next to every stop's full location. So a stop
+      -- change sends the overlay only inside entity_data, where the app looks first, and trims the locations.
+      (pushEntityData, pushOverlay) = case (entityData.changeType, toJSON entityData) of
+        (Just DBUR.STOPS, Object o) -> (Object . AKM.insert "driver_notification_payload" (toJSON overlay) $ trimStopChangeLocations o, Nothing)
+        (_, entityJson) -> (entityJson, Just overlay)
+      notifReq =
         Notification.NotificationReq
           { category = Notification.DRIVER_NOTIFY_LOCATION_UPDATE,
             subCategory = Nothing,
             showNotification = if isJust title then Notification.SHOW else Notification.DO_NOT_SHOW,
             messagePriority = Just Notification.HIGH,
-            entity = Notification.Entity Notification.Person person.id.getId entityData,
+            entity = Notification.Entity Notification.Person person.id.getId pushEntityData,
             dynamicParams = EmptyDynamicParam,
             body = fromMaybe "Description" description,
             title = fromMaybe "Title" title,
             auth = Notification.Auth person.id.getId ((.getFCMRecipientToken) <$> person.deviceToken) Nothing,
             ttl = Nothing,
             sound = Just "driver_trip_update_pop_up.mp3",
-            overlayNotificationData = Just $ buildOverlayNotificationData req
+            overlayNotificationData = pushOverlay
           }
-  cachePayloadForIOS person.clientDevice (editDestinationPayloadKey person.id entityData.bookingUpdateRequestId) (EditDestinationPayload entityData (buildOverlayNotificationData req)) entityData.validTill
+  cachePayloadForIOS person.clientDevice (editDestinationPayloadKey person.id entityData.bookingUpdateRequestId) (EditDestinationPayload entityData overlay) entityData.validTill
   runWithServiceConfigForProviders newCityId person.clientId person.clientDevice notifReq trimEditDestinationForIOS (clearDeviceToken person.id)
 
 sendPickupLocationChangedOverlay ::
@@ -1391,6 +1402,19 @@ sendPickupLocationChangedOverlay person req entityData = do
             overlayNotificationData = Just $ buildOverlayNotificationData req
           }
   runWithServiceConfigForProviders newCityId person.clientId person.clientDevice notifReq EulerHS.Prelude.id (clearDeviceToken person.id)
+
+trimStopChangeLocations :: Object -> Object
+trimStopChangeLocations = AKM.mapWithKey $ \key value -> case value of
+  Array locations | key == "stops" -> Array (trimLocation ["fullAddress", "area", "areaCode"] <$> locations)
+  Array locations | key == "oldStops" -> Array (trimLocation ["area"] <$> locations)
+  _ | key == "destination" -> trimLocation ["fullAddress", "area", "areaCode"] value
+  _ -> value
+  where
+    trimLocation addressKeys = keepKeys ["lat", "lon", "address"] (keepKeys addressKeys EulerHS.Prelude.id)
+    keepKeys :: [Key] -> (Value -> Value) -> Value -> Value
+    keepKeys keys onValue = \case
+      Object o -> Object . fmap onValue $ AKM.filterWithKey (\key value -> key `elem` keys && value /= Null) o
+      other -> other
 
 data EditDestinationPayload = EditDestinationPayload
   { details :: UpdateLocationNotificationReq,

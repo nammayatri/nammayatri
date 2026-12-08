@@ -173,6 +173,7 @@ data RiderConfig = RiderConfig
     metroBookingAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     metroFareCachingAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     metroTicketAllowed :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    minDistanceBetweenStops :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
     minRideDistanceSavingForBetterPoint :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
     minRidesToBlock :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidesToShowCancellationRate :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

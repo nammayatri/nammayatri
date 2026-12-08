@@ -1066,3 +1066,8 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_card_enabled boolean
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_tick_interval_secs integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN min_distance_between_stops integer ;

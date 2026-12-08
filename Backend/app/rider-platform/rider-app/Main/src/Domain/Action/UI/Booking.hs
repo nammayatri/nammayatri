@@ -53,6 +53,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.Ride as DTR
 import qualified Domain.Types.RideStatus as SRide
 import qualified Domain.Types.StopInformation as DSI
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as DTC
 import Environment
 import qualified EulerHS.Language as L
@@ -86,6 +87,7 @@ import SharedLogic.Type as SLT
 import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.Merchant as CQMerchant
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -105,6 +107,15 @@ import qualified Tools.Fields as Fields
 
 data StopReq = StopReq
   { gps :: LatLong,
+    address :: LocationAddress
+  }
+  deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
+
+-- | 'locationId' is the stop being edited, as the booking's stops list it. Apps that don't send it edit the
+-- next stop still to reach. Rentals ignore it.
+data EditStopReq = EditStopReq
+  { locationId :: Maybe (Id Location),
+    gps :: LatLong,
     address :: LocationAddress
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
@@ -139,7 +150,7 @@ stopChangeSuccess = StopChangeResp {result = "Success", bookingUpdateRequestId =
 -- | What the rider asked for, before it becomes the list of stops still to be reached.
 data OneWayStopChange
   = AddOneWayStop StopReq
-  | EditOneWayStop StopReq
+  | EditOneWayStop (Maybe (Id Location)) StopReq
   | ReplaceOneWayStops [UpdateStopsReqStop]
 
 newtype DriverNo = DriverNo
@@ -630,12 +641,13 @@ addStop (personId, merchantId) bookingId req =
     processStop bookingId req merchantId False
     pure stopChangeSuccess
 
--- | On a one-way ride this replaces the next stop still to reach: 'StopReq' has no index, so another stop is
--- changed through 'updateStops' with the whole list.
-editStop :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> StopReq -> Flow StopChangeResp
-editStop (personId, merchantId) bookingId req =
-  withOneWayStopChange personId merchantId bookingId (EditOneWayStop req) $ do
-    processStop bookingId req merchantId True
+-- | On a one-way ride this replaces the stop with the request's locationId, or the next stop still to reach when
+-- the app sends none. A stop the driver already reached can't be edited.
+editStop :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> EditStopReq -> Flow StopChangeResp
+editStop (personId, merchantId) bookingId EditStopReq {..} = do
+  let stopReq = StopReq {gps, address}
+  withOneWayStopChange personId merchantId bookingId (EditOneWayStop locationId stopReq) $ do
+    processStop bookingId stopReq merchantId True
     pure stopChangeSuccess
 
 updateStops :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> UpdateStopsReq -> Flow StopChangeResp
@@ -654,15 +666,15 @@ withOneWayStopChange personId merchantId bookingId change currentFlow = do
         getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
           >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
       if fromMaybe False riderConfig.enableOneWayStopEdits
-        then requestOneWayStopChange personId merchantId booking details (fromMaybe 2 riderConfig.maxStopsOnOneWayRide) change
+        then requestOneWayStopChange personId merchantId booking details (fromMaybe 2 riderConfig.maxStopsOnOneWayRide) (fromMaybe 10 riderConfig.minDistanceBetweenStops) change
         else currentFlow
     _ -> currentFlow
 
 -- | Prices a stop change on a one-way ride through the edit-destination flow: the BPP answers with the new fare
 -- (SOFT_UPDATE), the rider confirms it, then the driver accepts or rejects. The request carries only the stops
 -- still to be reached; stops the driver already reached stay as they are.
-requestOneWayStopChange :: Id Person.Person -> Id Merchant -> SRB.Booking -> SRB.OneWayBookingDetails -> Int -> OneWayStopChange -> Flow StopChangeResp
-requestOneWayStopChange personId merchantId booking details maxStops change = do
+requestOneWayStopChange :: Id Person.Person -> Id Merchant -> SRB.Booking -> SRB.OneWayBookingDetails -> Int -> Meters -> OneWayStopChange -> Flow StopChangeResp
+requestOneWayStopChange personId merchantId booking details maxStops minDistanceBetweenStops change = do
   unless (booking.riderId == personId) $ throwError (InvalidRequest "Booking does not belong to this rider")
   merchant <- CQMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
@@ -677,15 +689,22 @@ requestOneWayStopChange personId merchantId booking details maxStops change = do
     AddOneWayStop stopReq -> do
       location <- buildCheckedStop merchant stopReq
       pure (pendingStops <> [location], [location])
-    EditOneWayStop stopReq -> case pendingStops of
-      [] -> throwError (InvalidRequest "There is no stop left to change")
-      _ : laterStops -> do
-        location <- buildCheckedStop merchant stopReq
-        pure (location : laterStops, [location])
+    EditOneWayStop mbLocationId stopReq -> do
+      whenJust mbLocationId $ \locationId ->
+        when (any (\reached -> reached.id == locationId) reachedStops) $
+          throwStopChangeError StopAlreadyReached StopChange_Error_StopAlreadyReached "The driver has already reached this stop, so it can't be changed."
+      (earlierStops, laterStops) <- case (mbLocationId, pendingStops) of
+        (Nothing, []) -> throwError (InvalidRequest "There is no stop left to change")
+        (Nothing, _ : laterStops) -> pure ([], laterStops)
+        (Just locationId, _) -> case break (\pending -> pending.id == locationId) pendingStops of
+          (earlierStops, _ : laterStops) -> pure (earlierStops, laterStops)
+          (_, []) -> throwStopNotPending
+      location <- buildCheckedStop merchant stopReq
+      pure (earlierStops <> [location] <> laterStops, [location])
     ReplaceOneWayStops stops -> do
       resolved <- forM stops $ \stop -> case (stop.locationId, stop.gps, stop.address) of
         (Just locationId, _, _) -> do
-          kept <- find (\pending -> pending.id == locationId) pendingStops & fromMaybeM (InvalidRequest $ "Stop " <> locationId.getId <> " is not a stop left to reach")
+          kept <- maybe throwStopNotPending pure $ find (\pending -> pending.id == locationId) pendingStops
           pure (kept, Nothing)
         (Nothing, Just gps, Just address) -> do
           location <- buildCheckedStop merchant StopReq {gps, address}
@@ -697,6 +716,15 @@ requestOneWayStopChange personId merchantId booking details maxStops change = do
   let finalStops = reachedStops <> requestedStops
   when (length finalStops > maxStops) $
     throwError (InvalidRequest $ "A ride can have at most " <> show maxStops <> " stops")
+  -- The last reached stop counts even after the driver leaves it: the BPP drops a first stop at that same spot, taking
+  -- it for a stop this app hasn't heard was reached.
+  let lastPoint
+        | ride.status == SRide.NEW = [booking.fromLocation]
+        | otherwise = take 1 (reverse reachedStops)
+      tripPoints = lastPoint <> requestedStops <> [details.toLocation]
+      newIds = map (.id) newLocations
+  when (isNewPointTooClose minDistanceBetweenStops [(point.id `elem` newIds, LatLong point.lat point.lon) | point <- tripPoints]) $
+    throwStopChangeError StopTooClose StopChange_Error_StopTooClose "This stop is too close to another point on your trip."
   now <- getCurrentTime
   bookingUpdateRequests <- QBUR.findAllByBookingId booking.id
   let isWaitingForDriver bur = bur.status == Fields.CONFIRM && isNothing bur.bppStatus && maybe False (> now) bur.validTill
@@ -739,9 +767,24 @@ requestOneWayStopChange personId merchantId booking details maxStops change = do
   void . withShortRetry $ CallBPP.updateV2 booking.merchantId booking.providerUrl becknUpdateReq
   pure StopChangeResp {result = "Success", bookingUpdateRequestId = Just bookingUpdateReq.id}
   where
+    throwStopNotPending :: Flow a
+    throwStopNotPending = throwStopChangeError StopNotPending StopChange_Error_StopNotPending "This stop can no longer be changed. Please check your trip and try again."
+
+    throwStopChangeError :: (Text -> StopChangeError) -> RiderTranslationKey -> Text -> Flow a
+    throwStopChangeError mkError key english = do
+      person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+      CQTranslations.findTextByKeyWithFallback booking.merchantOperatingCityId person.language key english >>= throwError . mkError
+
     buildCheckedStop merchant stopReq = do
       validateStopCity booking stopReq merchant
       buildLocation merchantId booking.merchantOperatingCityId stopReq
+
+-- | Whether a new point (True) is closer than the minimum, in a straight line, to the point right before or
+-- after it. Two points that were already on the trip are never compared, so a reorder or removal always passes.
+isNewPointTooClose :: Meters -> [(Bool, LatLong)] -> Bool
+isNewPointTooClose minDistance points = or $ zipWith tooClose points (drop 1 points)
+  where
+    tooClose (isNewA, a) (isNewB, b) = (isNewA || isNewB) && CD.distanceBetweenInMeters a b < metersToHighPrecMeters minDistance
 
 updateRentalStopsList :: (Id Person.Person, Id Merchant) -> Id SRB.Booking -> UpdateStopsReq -> Flow APISuccess
 updateRentalStopsList (personId, merchantId) bookingId req = do

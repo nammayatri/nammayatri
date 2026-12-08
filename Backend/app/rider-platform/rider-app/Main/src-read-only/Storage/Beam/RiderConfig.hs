@@ -170,6 +170,7 @@ data RiderConfigT f = RiderConfigT
     metroBookingAllowed :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     metroFareCachingAllowed :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     metroTicketAllowed :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    minDistanceBetweenStops :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),
     minRideDistanceSavingForBetterPoint :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),
     minRidesToBlock :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     minRidesToShowCancellationRate :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
