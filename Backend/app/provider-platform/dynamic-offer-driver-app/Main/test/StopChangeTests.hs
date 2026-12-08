@@ -3,18 +3,23 @@
 -- | Which requested stops the BPP treats as stops the driver already reached: only the last reached stops, in
 -- the order reached, at the start of the BAP's list (sent because it hadn't heard yet that they were reached).
 -- And the stops a ride gets when the driver accepts: those reached by then, then the request's stops to reach.
+-- And what the driver's push keeps of the locations.
 module StopChangeTests (tests) where
 
+import Data.Aeson (Key, Result (..), Value, fromJSON, object, toJSON, (.=))
+import qualified Data.Aeson.KeyMap as AKM
+import qualified Data.Text as T
 import "dynamic-offer-driver-app" SharedLogic.LocationMapping (dropStaleReachedStops, stopsOnAccept)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
+import "dynamic-offer-driver-app" Tools.Notifications (trimStopChangeLocations)
 import Prelude
 
 tests :: TestTree
 tests =
   testGroup
     "stop change"
-    [staleReachedStops, onAccept]
+    [staleReachedStops, onAccept, pushLocations]
 
 staleReachedStops :: TestTree
 staleReachedStops =
@@ -67,3 +72,26 @@ onAccept =
   where
     accept :: [(Char, Char)] -> [(Char, Char)] -> [(Char, Char)]
     accept = stopsOnAccept (\a b -> fst a == fst b) (\a b -> snd a == snd b)
+
+pushLocations :: TestTree
+pushLocations =
+  testGroup
+    "push locations"
+    [ testCase "stops and the drop keep coordinates, fullAddress, area and areaCode" $
+        trimmed [("stops", [full (Just "Richmond Town")])] @?= [("stops", [kept ["fullAddress" .= text "Rhenius Street", "area" .= text "Richmond Town", "areaCode" .= text "560025"]])],
+      testCase "old stops keep coordinates and area" $
+        trimmed [("oldStops", [full (Just "Richmond Town")])] @?= [("oldStops", [kept ["area" .= text "Richmond Town"]])],
+      testCase "an empty area is left out" $
+        trimmed [("oldStops", [full Nothing])] @?= [("oldStops", [kept []])],
+      testCase "other fields are kept" $
+        trimStopChangeLocations (AKM.fromList [("changeType", "STOPS"), ("destination", full Nothing)])
+          @?= AKM.fromList [("changeType", "STOPS"), ("destination", kept ["fullAddress" .= text "Rhenius Street", "areaCode" .= text "560025"])]
+    ]
+  where
+    trimmed :: [(Key, [Value])] -> [(Key, [Value])]
+    trimmed lists = [(key, values) | (key, list) <- AKM.toList (trimStopChangeLocations (AKM.fromList [(key, toJSON values) | (key, values) <- lists])), Success values <- [fromJSON list]]
+    full :: Maybe T.Text -> Value
+    full area = object ["id" .= text "loc", "lat" .= (12.9 :: Double), "lon" .= (77.6 :: Double), "address" .= object ["fullAddress" .= text "Rhenius Street", "area" .= area, "areaCode" .= text "560025", "street" .= text "Street"]]
+    kept address = object ["lat" .= (12.9 :: Double), "lon" .= (77.6 :: Double), "address" .= object address]
+    text :: T.Text -> T.Text
+    text = id

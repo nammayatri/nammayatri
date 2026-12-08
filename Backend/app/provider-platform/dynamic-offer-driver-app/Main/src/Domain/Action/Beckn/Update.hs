@@ -675,6 +675,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                               origin = Nothing,
                               destination = Just dropLocation,
                               stops = if isStopChange then Just requestStops else Nothing,
+                              oldStops = if isStopChange then Just ride.stops else Nothing,
                               changeType = bookingUpdateReq.changeType,
                               bookingUpdateRequestId = bookingUpdateReq.id,
                               newEstimatedDistance,

@@ -89,6 +89,33 @@ instance IsHTTPError RideFeedbackError where
 
 instance IsAPIError RideFeedbackError
 
+-- | Carries the text the rider sees, already in their language.
+data StopChangeError
+  = StopAlreadyReached Text
+  | StopTooClose Text
+  | StopNotPending Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''StopChangeError
+
+instance IsBaseError StopChangeError where
+  toMessage = \case
+    StopAlreadyReached message -> Just message
+    StopTooClose message -> Just message
+    StopNotPending message -> Just message
+
+instance IsHTTPError StopChangeError where
+  toErrorCode = \case
+    StopAlreadyReached _ -> "STOP_ALREADY_REACHED"
+    StopTooClose _ -> "STOP_TOO_CLOSE"
+    StopNotPending _ -> "STOP_NOT_PENDING"
+  toHttpCode = \case
+    StopAlreadyReached _ -> E400
+    StopTooClose _ -> E400
+    StopNotPending _ -> E400
+
+instance IsAPIError StopChangeError
+
 data EstimateError = EstimateDoesNotExist Text | EstimateStatusDoesNotExist Text | EstimateCancelled Text | EstimateNotFound
   deriving (Eq, Show, IsBecknAPIError)
 

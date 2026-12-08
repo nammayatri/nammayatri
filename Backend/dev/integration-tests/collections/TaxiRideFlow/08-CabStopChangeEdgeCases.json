@@ -1214,6 +1214,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('Push has oldStops', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array'); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -1883,6 +1890,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('oldStops has 0 stop(s)', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array').with.lengthOf(0); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -2063,6 +2077,51 @@
       }
     },
     {
+      "name": "Add Stop On Top Of Stop 1 (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Add Stop On Top Of Stop 1 (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Error code is STOP_TOO_CLOSE', function () { pm.expect(d.errorCode).to.eql('STOP_TOO_CLOSE'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/addStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "addStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"gps\": {\n    \"lat\": {{_stop1_lat}},\n    \"lon\": {{_stop1_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 2\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
       "name": "Add Stop 2",
       "event": [
         {
@@ -2223,6 +2282,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('oldStops has 1 stop(s)', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array').with.lengthOf(1); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -2658,6 +2724,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('oldStops has 2 stop(s)', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array').with.lengthOf(2); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -2898,7 +2971,7 @@
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
               "console.log('Update Stops With An Unknown Stop (Rejected):', pm.response.code, JSON.stringify(d));",
               "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
-              "pm.test('Message mentions: is not a stop left to reach', function () { pm.expect(String(d.errorMessage || '')).to.include(\"is not a stop left to reach\"); });"
+              "pm.test('Error code is STOP_NOT_PENDING', function () { pm.expect(d.errorCode).to.eql('STOP_NOT_PENDING'); });"
             ]
           }
         }
@@ -2974,6 +3047,104 @@
         "body": {
           "mode": "raw",
           "raw": "{\n  \"stopsVersion\": null,\n  \"stops\": [\n    {\n      \"locationId\": \"{{_rider_stop_id_Test_Stop_2}}\"\n    },\n    {\n      \"locationId\": \"{{_rider_stop_id_Test_Stop_2}}\"\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "Edit Second Stop By Id (Preview Only)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.test('Response keeps result Success', function () { pm.expect(d.result).to.eql('Success'); });",
+              "pm.test('One-way stop change returns a booking update request', function () { pm.expect(d.bookingUpdateRequestId).to.be.a('string'); });",
+              "pm.environment.set('bur_by_id', d.bookingUpdateRequestId);",
+              "console.log('Edit Second Stop By Id (Preview Only): bookingUpdateRequestId', d.bookingUpdateRequestId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/editStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "editStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"locationId\": \"{{_rider_stop_id_Test_Stop_1}}\",\n  \"gps\": {\n    \"lat\": {{_stop3_lat}},\n    \"lon\": {{_stop3_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 3\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Preview (Second Stop Edited By Id)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function busyWait(ms) { var s = Date.now(); while (Date.now() - s < ms) {} }",
+              "var n = Number(pm.collectionVariables.get('_pById') || 0);",
+              "var d = pm.response.code === 200 ? pm.response.json() : {};",
+              "if (!(d.bookingUpdateRequestDetails && (d.bookingUpdateRequestDetails.estimatedFare != null || d.bookingUpdateRequestDetails.errorObj)) && n < 15) {",
+              "  pm.collectionVariables.set('_pById', n + 1);",
+              "  busyWait(2000);",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "  return;",
+              "}",
+              "pm.collectionVariables.set('_pById', 0);",
+              "var bur = d.bookingUpdateRequestDetails || {};",
+              "console.log('Preview:', JSON.stringify({fare: bur.estimatedFare, old: bur.oldEstimatedFare, dist: bur.estimatedDistance, validTill: bur.validTill, err: bur.errorObj, stops: (d.stops || []).length}));",
+              "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('BPP priced the change (no error)', function () { pm.expect(bur.errorObj, JSON.stringify(bur.errorObj)).to.not.be.ok; pm.expect(bur.estimatedFare).to.be.a('number'); });",
+              "pm.test('Request is a stop change', function () { pm.expect(bur.changeType).to.eql('STOPS'); });",
+              "pm.test('validTill came from quote.ttl', function () { pm.expect(bur.validTill).to.be.a('string'); });",
+              "var areas = (d.stops || []).map(function (s) { return s.area || (s.address && s.address.area) || ''; });",
+              "pm.test('Only the second stop changed [2, 3]', function () { pm.expect(areas).to.eql(['Test Stop 2', 'Test Stop 3']); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/edit/{{bur_by_id}}/result",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "edit",
+            "{{bur_by_id}}",
+            "result"
+          ]
         }
       }
     },
@@ -3331,6 +3502,51 @@
       }
     },
     {
+      "name": "Edit Next Stop To Stop 2 While Driver Waits There (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Edit Next Stop To Stop 2 While Driver Waits There (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Error code is STOP_TOO_CLOSE', function () { pm.expect(d.errorCode).to.eql('STOP_TOO_CLOSE'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/editStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "editStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"locationId\": \"{{_rider_stop_id_Test_Stop_1}}\",\n  \"gps\": {\n    \"lat\": {{_stop2_lat}},\n    \"lon\": {{_stop2_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 2\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
       "name": "Driver Departs Stop 2",
       "event": [
         {
@@ -3436,6 +3652,141 @@
             "driver",
             "location"
           ]
+        }
+      }
+    },
+    {
+      "name": "Edit Reached Stop 2 By Id (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Edit Reached Stop 2 By Id (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Error code is STOP_ALREADY_REACHED', function () { pm.expect(d.errorCode).to.eql('STOP_ALREADY_REACHED'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/editStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "editStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"locationId\": \"{{_rider_stop_id_Test_Stop_2}}\",\n  \"gps\": {\n    \"lat\": {{_stop3_lat}},\n    \"lon\": {{_stop3_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 3\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Edit Next Stop Back To Stop 2 After Leaving It (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Edit Next Stop Back To Stop 2 After Leaving It (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Error code is STOP_TOO_CLOSE', function () { pm.expect(d.errorCode).to.eql('STOP_TOO_CLOSE'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/editStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "editStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"locationId\": \"{{_rider_stop_id_Test_Stop_1}}\",\n  \"gps\": {\n    \"lat\": {{_stop2_lat}},\n    \"lon\": {{_stop2_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 2\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "Edit Unknown Stop By Id (Rejected)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "console.log('Edit Unknown Stop By Id (Rejected):', pm.response.code, JSON.stringify(d));",
+              "pm.test('Rejected with 400', function () { pm.expect(pm.response.code).to.eql(400); });",
+              "pm.test('Error code is STOP_NOT_PENDING', function () { pm.expect(d.errorCode).to.eql('STOP_NOT_PENDING'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{rider_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl_app}}/rideBooking/{{customer_bookingId}}/editStop",
+          "host": [
+            "{{baseUrl_app}}"
+          ],
+          "path": [
+            "rideBooking",
+            "{{customer_bookingId}}",
+            "editStop"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"locationId\": \"00000000-0000-0000-0000-000000000000\",\n  \"gps\": {\n    \"lat\": {{_stop3_lat}},\n    \"lon\": {{_stop3_lon}}\n  },\n  \"address\": {\n    \"area\": \"Test Stop 3\",\n    \"areaCode\": \"000000\",\n    \"city\": \"{{city}}\",\n    \"country\": \"India\",\n    \"state\": \"{{state}}\"\n  }\n}"
         }
       }
     },
@@ -3600,6 +3951,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('Push has oldStops', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array'); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }
@@ -3940,6 +4298,13 @@
               "var seenIds = JSON.parse(pm.environment.get('_seen_driver_bur_ids') || '[]'); seenIds.push(found); pm.environment.set('_seen_driver_bur_ids', JSON.stringify(seenIds));",
               "var raw = pm.environment.get('_overlay_raw') || '';",
               "pm.test('Overlay carries changeType STOPS', function () { pm.expect(raw).to.include('STOPS'); });",
+              "var plain = raw.replace(/\\\\/g, '');",
+              "var old = (plain.match(/\"oldStops\":(\\[[^\\]]*\\])/) || [])[1];",
+              "pm.test('Stops and drop carry their area, for the driver app to speak', function () { pm.expect(plain).to.match(/\"destination\":\\{\"address\":\\{\"area\":\"/); pm.expect(plain).to.match(/\"stops\":\\[(\\]|\\{\"address\":\\{\"area\":\")/); });",
+              "pm.test('Old stops carry their coordinates and area', function () { JSON.parse(old || 'null').forEach(function (s) { pm.expect(s.lat).to.be.a('number'); pm.expect(s.lon).to.be.a('number'); pm.expect(s.address.area).to.be.a('string'); }); });",
+              "pm.test('Overlay is sent once, inside entity_data', function () { pm.expect(plain).to.include('\"driver_notification_payload\":{'); pm.expect(plain).to.not.include('\"driver_notification_payload\":\"{'); });",
+              "pm.test('Push data is within the 4096 bytes FCM allows', function () { var all = pm.response.json(); var hit = null; (function walk(o) { if (o && typeof o === 'object') { if (typeof o.entity_data === 'string' && o.entity_data.indexOf(found) !== -1 && o.entity_data.indexOf('oldStops') !== -1) hit = o; Object.keys(o).forEach(function (k) { walk(o[k]); }); } })(all); pm.expect(hit, 'push data').to.be.an('object'); var size = Object.keys(hit).reduce(function (n, k) { return hit[k] == null ? n : n + Buffer.byteLength(k) + Buffer.byteLength(String(hit[k])); }, 0); console.log('Push data bytes:', size); pm.expect(size).to.be.at.most(4096); });",
+              "pm.test('Push has oldStops', function () { pm.expect(JSON.parse(old || 'null')).to.be.an('array'); });",
               "console.log('Driver bookingUpdateRequestId:', found);"
             ]
           }

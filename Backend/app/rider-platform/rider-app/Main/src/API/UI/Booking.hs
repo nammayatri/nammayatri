@@ -87,9 +87,10 @@ type API =
            -- Stops. Rentals: as before. Dynamic one-way rides with enableOneWayStopEdits: each call prices a stop
            -- change and answers with a bookingUpdateRequestId for the edit-result screens.
            --   addStop     adds a stop after the stops still to reach, just before the drop.
-           --   editStop    replaces the NEXT stop still to reach (StopReq has no index); to change any
-           --               other stop, send the whole list to updateStops.
+           --   editStop    replaces the stop with the given locationId, or the NEXT stop still to reach when
+           --               none is sent. A stop already reached fails with STOP_ALREADY_REACHED.
            --   updateStops the full list of stops still to reach: reorder, remove, add, replace.
+           -- A new stop closer than minDistanceBetweenStops (10 m when not set) to the point before or after it fails with STOP_TOO_CLOSE.
            :<|> Capture "rideBookingId" (Id SRB.Booking)
              :> TokenAuth
              :> "addStop"
@@ -98,7 +99,7 @@ type API =
            :<|> Capture "rideBookingId" (Id SRB.Booking)
              :> TokenAuth
              :> "editStop"
-             :> ReqBody '[JSON] DBooking.StopReq
+             :> ReqBody '[JSON] DBooking.EditStopReq
              :> Post '[JSON] DBooking.StopChangeResp
            :<|> Capture "rideBookingId" (Id SRB.Booking)
              :> TokenAuth
@@ -151,7 +152,7 @@ bookingStatusPolling bookingId (personId, merchantId) = withFlowHandlerAPIPerson
 addStop :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.StopReq -> FlowHandler DBooking.StopChangeResp
 addStop bookingId (personId, merchantId) addStopReq = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DBooking.addStop (personId, merchantId) bookingId addStopReq
 
-editStop :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.StopReq -> FlowHandler DBooking.StopChangeResp
+editStop :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.EditStopReq -> FlowHandler DBooking.StopChangeResp
 editStop bookingId (personId, merchantId) editStopReq = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DBooking.editStop (personId, merchantId) bookingId editStopReq
 
 updateStops :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> DBooking.UpdateStopsReq -> FlowHandler DBooking.StopChangeResp
