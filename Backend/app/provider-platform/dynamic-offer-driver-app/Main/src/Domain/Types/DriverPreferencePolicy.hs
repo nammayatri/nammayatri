@@ -6,7 +6,15 @@ import qualified Data.Aeson.Types as A
 import Domain.Types.Common (ServiceTierType)
 import Kernel.Prelude
 
-data DriverPreference = ServiceTier | AirConditioned | IntraCity | InterCity | Rental | TripDistance | AreaPreference | CashRide
+data DriverPreference
+  = ServiceTier
+  | AirConditioned
+  | IntraCity
+  | InterCity
+  | Rental
+  | TripDistance
+  | AreaPreference
+  | CashRide
   deriving (Eq, Ord, Show, Read, Enum, Bounded, Generic, ToJSON, FromJSON, ToSchema)
 
 data PreferenceValue = ToggleValue Bool | AutoAssignTiers

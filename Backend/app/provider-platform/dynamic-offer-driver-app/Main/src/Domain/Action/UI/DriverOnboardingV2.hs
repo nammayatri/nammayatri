@@ -495,7 +495,8 @@ postDriverUpdateAirCondition ::
   )
 postDriverUpdateAirCondition (mbPersonId, _, merchantOperatingCityId) API.Types.UI.DriverOnboardingV2.UpdateAirConditionUpdateRequest {..} = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-  void $ DPP.enforceFleetPolicy personId merchantOperatingCityId DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AirConditioned, Just isAirConditioned)]}
+  let acUpdate = DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AirConditioned, Just isAirConditioned)]}
+  void $ DPP.enforceFleetPolicy personId merchantOperatingCityId acUpdate
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
   SDO.checkAndUpdateAirConditioned False isAirConditioned personId merchantOperatingCityId cityVehicleServiceTiers Nothing True
   now <- getCurrentTime
@@ -595,6 +596,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
   airportNow <- getCurrentTime
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
   fleetPolicy <- DPP.getFleetPolicyForDriver personId merchantOpCityId
+  let liveTags = Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
       { tiers = tierOptions,
@@ -604,7 +606,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
         enableForAirport = effectiveAirport,
         airConditioned = mbAirConditioned,
         autoAcceptLockedByFleet = Just autoAcceptLockedByFleet,
-        preferenceControls = Just (DPP.preferenceControls fleetPolicy (Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)) driverVehicleServiceTierTypes)
+        preferenceControls = Just (DPP.preferenceControls fleetPolicy liveTags driverVehicleServiceTierTypes)
       }
   where
     getDriverCurrentSpecialLocationId personId' =
@@ -673,9 +675,15 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
   void $
     DPP.enforceFleetPolicy personId merchantOperatingCityId $
       DPP.noPreferenceUpdate
-        { DPP.toggles = [(DDPP.AirConditioned, (.isWorking) <$> airConditioned), (DDPP.Rental, canSwitchToRental), (DDPP.InterCity, canSwitchToInterCity), (DDPP.IntraCity, canSwitchToIntraCity)],
+        { DPP.toggles =
+            [ (DDPP.AirConditioned, (.isWorking) <$> airConditioned),
+              (DDPP.Rental, canSwitchToRental),
+              (DDPP.InterCity, canSwitchToInterCity),
+              (DDPP.IntraCity, canSwitchToIntraCity)
+            ],
           DPP.resolvesTripTypes = True,
-          DPP.tierUpdates = [DPP.TierUpdate {tier = t.serviceTierType, isSelected = t.isSelected, autoAccept = t.autoAcceptance >>= (.isSelected)} | t <- tiers]
+          DPP.tierUpdates =
+            [DPP.TierUpdate t.serviceTierType t.isSelected (t.autoAcceptance >>= (.isSelected)) | t <- tiers]
         }
 
   whenJust airConditioned $ \ac -> SDO.checkAndUpdateAirConditioned False ac.isWorking personId merchantOperatingCityId cityVehicleServiceTiers Nothing False

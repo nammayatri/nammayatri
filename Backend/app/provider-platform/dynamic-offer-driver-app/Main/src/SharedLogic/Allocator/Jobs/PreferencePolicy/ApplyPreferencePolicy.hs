@@ -1,7 +1,6 @@
 module SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy (applyPreferencePolicyJob) where
 
 import Data.Either (lefts)
-import Data.IORef (newIORef, readIORef, writeIORef)
 import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.FleetConfig as Fields
 import qualified Domain.Types.FleetDriverAssociation as Fields
@@ -15,7 +14,6 @@ import Lib.Scheduler
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as JC
 import SharedLogic.Allocator (AllocatorJobType (..), ApplyPreferencePolicyJobData (..))
 import qualified SharedLogic.DriverPreferencePolicy as DPP
-import qualified SharedLogic.VehicleServiceTier as SVST
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.Queries.FleetConfig as QFC
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
@@ -28,34 +26,33 @@ applyPreferencePolicyJob ::
   m ExecutionResult
 applyPreferencePolicyJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
   let jobData = jobInfo.jobData
+      fleetOwnerId = jobData.fleetOwnerId
       pageSize = 50
-      requeue delay next = JC.createJobIn @_ @'ApplyPreferencePolicy (Just jobData.merchantId) (Just jobData.merchantOperatingCityId) delay next
-      superseded = DPP.isNewerPolicySaved jobData.fleetOwnerId jobData.generation
-      applyToDriver driverId = do
-        applied <- liftIO (newIORef False)
-        Redis.withWaitAndLockRedisWithTimeout (SVST.selectedServiceTiersLockKey driverId) 5 10 50000 $ do
-          unlessM superseded $ do
-            driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-            fleetPolicy <- DPP.getFleetPolicyForDriver driverId driver.merchantOperatingCityId
-            when (fmap (.fleetOwnerId) fleetPolicy.fleetAssociation == Just jobData.fleetOwnerId) $
-              void $ DPP.applyFleetPolicy False fleetPolicy driver
-          liftIO (writeIORef applied True)
-        unlessM (liftIO (readIORef applied)) $ throwError (InternalError $ "Driver lock busy: " <> driverId.getId)
+      logPrefix = "ApplyPreferencePolicy fleet " <> fleetOwnerId
+      requeue =
+        JC.createJobIn @_ @'ApplyPreferencePolicy (Just jobData.merchantId) (Just jobData.merchantOperatingCityId)
+      applyToDriver driverId = DPP.withDriverTierLock driverId $ do
+        driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+        fleetPolicy <- DPP.getFleetPolicyForDriver driverId driver.merchantOperatingCityId
+        when (fmap (.fleetOwnerId) fleetPolicy.fleetAssociation == Just fleetOwnerId) $
+          void $ DPP.applyFleetPolicy False fleetPolicy driver
       runPage = do
-        storedRules <- maybe [] (.rules) . (>>= (.preferencePolicy)) <$> QFC.findByPrimaryKey (Id jobData.fleetOwnerId)
-        stale <- superseded
-        if stale || not (any (\rule -> rule.mode == DDPP.Locked && isJust rule.value) storedRules)
+        -- A save from now on starts its own chain from the first page.
+        when (isNothing jobData.afterDriverId && jobData.attempt == 1) $
+          Redis.unlockRedis (DPP.freshChainKey fleetOwnerId)
+        storedRules <- maybe [] (.rules) . (>>= (.preferencePolicy)) <$> QFC.findByPrimaryKey (Id fleetOwnerId)
+        if not (any (\rule -> rule.mode == DDPP.Locked && isJust rule.value) storedRules)
           then pure (0, [])
           else do
-            driverIds <- QFDA.findActiveDriverIdsByFleetOwnerIdAfter jobData.fleetOwnerId jobData.afterDriverId pageSize
+            driverIds <- QFDA.findActiveDriverIdsByFleetOwnerIdAfter fleetOwnerId jobData.afterDriverId pageSize
             results <- forM driverIds $ withTryCatch "ApplyPreferencePolicy:driver" . applyToDriver
             pure (length (lefts results), driverIds)
   withTryCatch "ApplyPreferencePolicy" runPage >>= \case
     Left err -> do
-      logError $ "ApplyPreferencePolicy fleet " <> jobData.fleetOwnerId <> " attempt " <> show jobData.attempt <> " failed: " <> show err
+      logError $ logPrefix <> " attempt " <> show jobData.attempt <> " failed: " <> show err
       when (jobData.attempt < 3) $ requeue 5 jobData {attempt = jobData.attempt + 1}
     Right (failed, driverIds) -> do
-      logInfo $ "ApplyPreferencePolicy fleet " <> jobData.fleetOwnerId <> ": " <> show (length driverIds) <> " drivers, " <> show failed <> " failed"
+      logInfo $ logPrefix <> ": " <> show (length driverIds) <> " drivers, " <> show failed <> " failed"
       if failed > 0 && jobData.attempt < 3
         then requeue 5 jobData {attempt = jobData.attempt + 1}
         else whenJust (lastMay driverIds) $ \lastDriverId ->
