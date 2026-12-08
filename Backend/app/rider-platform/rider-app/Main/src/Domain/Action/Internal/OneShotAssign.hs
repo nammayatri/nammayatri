@@ -39,6 +39,7 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
 import qualified SharedLogic.Confirm as SConfirm
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.Type (BillingCategory)
@@ -122,7 +123,7 @@ data OneShotFareBreakupItem = OneShotFareBreakupItem
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
 oneShotAssign :: Maybe Text -> OneShotAssignReq -> Flow APISuccess
-oneShotAssign apiKey req = do
+oneShotAssign apiKey req = withTimeAPI "oneShotAssign" "total" $ do
   internalAPIKey <- asks (.internalAPIKey)
   unless (Just internalAPIKey == apiKey) $
     throwError $ AuthBlocked "Invalid BPP internal api key"
@@ -134,7 +135,7 @@ oneShotAssign apiKey req = do
   -- be successfully creating (its retry wrapper only retries connection errors).
   -- args: lock TTL 60s (must outlive processing), wait budget 30s (a duplicate
   -- waits this long before giving up; the final check below then answers an error).
-  Redis.withWaitAndLockRedisWithTimeout (oneShotAssignLockKey req.transactionId) 60 30 50000 $ do
+  Redis.withWaitAndLockRedisWithTimeout (oneShotAssignLockKey req.transactionId) 60 30 50000 . withTimeAPI "oneShotAssign" "locked" $ do
     -- Master reads throughout: these are read-your-own-write checks on a row this
     -- same flow just created; a stale replica answer here would fail a successful
     -- assignment and trigger the BPP's cancel path.
@@ -200,8 +201,8 @@ processAssignment req = do
                   logWarning $ "One-shot assign: init-trigger lock held for searchRequestId " <> searchRequest.id.getId <> ", retrying acquisition"
                   threadDelay 2000000
                   acquireInitLock (attemptsLeft - 1)
-      acquireInitLock 6
-      creationResult <- withTryCatch "oneShotBookingCreation" $ do
+      withTimeAPI "oneShotAssign" "acquireInitLock" $ acquireInitLock 6
+      creationResult <- withTimeAPI "oneShotAssign" "createBooking" . withTryCatch "oneShotBookingCreation" $ do
         quote <- DOnSelect.buildSelectedQuote estimate (mkProviderInfo estimate) now searchRequest (mkQuoteInfo estimate)
         -- @hemant: The BPP priced this ride without any BAP-side offer, so applying one here would
         -- make the customer's fare diverge from the driver's. Offers stay off for one-shot
@@ -252,8 +253,8 @@ processAssignment req = do
   -- Fare breakup rows are on_init's job in the legacy relay. Runs on the resume path
   -- too; the underlying FareBreakupInfo upsert replaces rather than appends, so this
   -- is idempotent.
-  DOnInit.createFareBreakup booking dFareBreakups
-  DCommon.rideAssignedReqHandler (mkValidatedRideAssignedReq booking)
+  withTimeAPI "oneShotAssign" "createFareBreakup" $ DOnInit.createFareBreakup booking dFareBreakups
+  withTimeAPI "oneShotAssign" "rideAssigned" $ DCommon.rideAssignedReqHandler (mkValidatedRideAssignedReq booking)
   logInfo $ "One-shot assign completed for booking " <> booking.id.getId <> ", bppRideId " <> req.bppRideId
   where
     dFareBreakups =

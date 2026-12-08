@@ -16,7 +16,7 @@ module Storage.Queries.DriverInformation.Internal where
 import qualified Domain.Types.DriverInformation as DriverInfo
 import qualified Domain.Types.Person as DP
 import Domain.Types.VehicleCategory as DV
-import Kernel.Beam.Functions (findAllWithKV, findOneWithKV, updateOneWithKV)
+import Kernel.Beam.Functions (findAllWithKV, findAllWithKVInBatch, updateOneWithKV)
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
@@ -38,13 +38,14 @@ getDriverInfos ::
 getDriverInfos personKeys = do
   findAllWithKV [Se.Is BeamDI.driverId $ Se.In personKeys]
 
-getSpecialLocWarriorDriverInfo :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> m (Maybe DriverInfo.DriverInformation)
-getSpecialLocWarriorDriverInfo driverId =
-  findOneWithKV
-    [ Se.And
-        ( [ Se.Is BeamDI.driverId $ Se.Eq driverId,
-            Se.Is BeamDI.blocked $ Se.Eq False
+getSpecialLocWarriorDriverInfos :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Text] -> m [DriverInfo.DriverInformation]
+getSpecialLocWarriorDriverInfos [] = pure []
+getSpecialLocWarriorDriverInfos driverIds = findAllWithKVInBatch (clauseFor driverIds) BeamDI.driverId driverIds clauseFor
+  where
+    clauseFor ids =
+      [ Se.And
+          [ Se.Is BeamDI.driverId $ Se.In ids,
+            Se.Is BeamDI.blocked $ Se.Eq False,
+            Se.Is BeamDI.isSpecialLocWarrior $ Se.Eq (Just True)
           ]
-            <> [Se.Is BeamDI.isSpecialLocWarrior $ Se.Eq (Just True)]
-        )
-    ]
+      ]
