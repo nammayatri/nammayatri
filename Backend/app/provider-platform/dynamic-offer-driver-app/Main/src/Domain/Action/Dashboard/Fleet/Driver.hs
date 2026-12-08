@@ -5428,7 +5428,7 @@ postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId re
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId
   whenJust req.fleetPoolingPriority $ validatePoolingPrioritySpecialLocations merchantOpCityId
   mbExisting <- QFC.findByPrimaryKey fleetOwner.id
-  DPP.saveFleetPolicy merchant.id merchantOpCityId fleetOwner.id (mbExisting >>= (.preferencePolicy)) req.preferencePolicy $ do
+  DPP.saveFleetPolicy merchant.id merchantOpCityId fleetOwner.id req.preferencePolicy $ do
     let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
         autoAssign =
           DFC.AutoAssignConfig

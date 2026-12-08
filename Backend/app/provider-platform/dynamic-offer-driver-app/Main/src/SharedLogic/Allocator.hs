@@ -1126,8 +1126,7 @@ data ApplyPreferencePolicyJobData = ApplyPreferencePolicyJobData
     merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
     afterDriverId :: Maybe (Id DP.Person),
-    attempt :: Int,
-    generation :: Integer
+    attempt :: Int
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 

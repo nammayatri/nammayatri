@@ -1729,19 +1729,23 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
   whenJust req.preferredMapProvider $ \mp ->
     whenJust transporterConfig'.supportedMapProviders $ \supported ->
       unless (mp `elem` supported) $ throwError $ InvalidRequest "Map provider not supported by merchant"
-  let rebuildsTiers = isJust mVehicle && (isJust req.canDowngradeToSedan || isJust req.canDowngradeToHatchback || isJust req.canDowngradeToTaxi || isJust req.canSwitchToRental || isJust req.canSwitchToInterCity)
-      tripDistanceSent = isJust req.tripDistanceMaxThreshold || isJust req.tripDistanceMinThreshold
+  let downgrades = [req.canDowngradeToSedan, req.canDowngradeToHatchback, req.canDowngradeToTaxi]
+      rebuildsTiers = isJust mVehicle && any isJust (downgrades <> [req.canSwitchToRental, req.canSwitchToInterCity])
+      tripTypeToggles =
+        [ (DDPP.Rental, req.canSwitchToRental),
+          (DDPP.InterCity, req.canSwitchToInterCity),
+          (DDPP.IntraCity, req.canSwitchToIntraCity)
+        ]
+  -- Checked before any write so a rejected request does not leave a partial update.
   mbFleetPolicy <-
-    if rebuildsTiers || tripDistanceSent || isJust req.enableCashRide
+    if rebuildsTiers || isJust req.enableCashRide
       then
         Just
           <$> DPP.enforceFleetPolicy
             personId
             merchantOpCityId
             DPP.noPreferenceUpdate
-              { DPP.toggles =
-                  [(DDPP.CashRide, req.enableCashRide), (DDPP.TripDistance, True <$ guard tripDistanceSent)]
-                    <> if rebuildsTiers then [(DDPP.Rental, req.canSwitchToRental), (DDPP.InterCity, req.canSwitchToInterCity), (DDPP.IntraCity, req.canSwitchToIntraCity)] else [],
+              { DPP.toggles = (DDPP.CashRide, req.enableCashRide) : if rebuildsTiers then tripTypeToggles else [],
                 DPP.rebuildsTiers
               }
       else pure Nothing
@@ -1824,7 +1828,9 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
 
   -- driver_information.enableCashRide (unset means cash rides allowed); synced so the driver pool sees it immediately.
   whenJust req.enableCashRide $ \enableCashRide -> case mbFleetPolicy >>= (.fleetAssociation) of
-    Just association -> unless (maybe False (DPP.isLockedOrHidden DDPP.CashRide) mbFleetPolicy) $ QFDA.updateEnableCashRideForAssociations (Just enableCashRide) 1 [association]
+    Just association ->
+      unless (maybe False (DPP.isLockedOrHidden DDPP.CashRide) mbFleetPolicy) $
+        QFDA.updateEnableCashRideForAssociations (Just enableCashRide) 1 [association]
     Nothing -> QFDA.updateEnableCashRideForDriversWithSync (Just enableCashRide) 1 [personId]
 
   whenJust req.onboardingAs $ \reqOnboardingAs ->
@@ -1846,6 +1852,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
         let reqDriverTagWithExpiry = Yudhishthira.addTagExpiry petTag (mbNammTag >>= (.validity)) now
         return $ Yudhishthira.replaceTagNameValue person.driverTag reqDriverTagWithExpiry
       else return $ Yudhishthira.removeTagName person.driverTag petTag
+  -- Saving a trip distance brings the driver's limit back after a fleet that ignored it, unless they are still in one.
   let distanceTag = LYT.TagNameValue AreaPref.distancePreferenceEnabledTagName
   clearDistanceTag <-
     if (isJust req.tripDistanceMaxThreshold || isJust req.tripDistanceMinThreshold) && Yudhishthira.elemTagName distanceTag tag

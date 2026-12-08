@@ -331,13 +331,21 @@ backfillSelectedServiceTiers inputTiers vehicle driverInfo transporterConfig mer
         LTSSync.syncDriverPoolDataToLTS driverId $
           LTSSync.emptyUpdate {LTSSync.selectedServiceTiers = LTSSync.Set inputTiers}
 
-resultingTripTypeSwitches :: DI.DriverInformation -> [(DVST.VehicleServiceTier, Bool)] -> Maybe Bool -> Maybe Bool -> Maybe Bool -> (Bool, Bool, Bool)
+resultingTripTypeSwitches ::
+  DI.DriverInformation ->
+  [(DVST.VehicleServiceTier, Bool)] ->
+  Maybe Bool ->
+  Maybe Bool ->
+  Maybe Bool ->
+  (Bool, Bool, Bool)
 resultingTripTypeSwitches driverInfo driverVehicleServiceTierTypes mbRental mbInterCity mbIntraCity =
   (rental, interCity, intraCity)
   where
     eligible = [serviceTier | (serviceTier, isUsageRestricted) <- driverVehicleServiceTierTypes, not isUsageRestricted]
-    interCity = any (\st -> fromMaybe driverInfo.canSwitchToInterCity mbInterCity && fromMaybe True st.isIntercityEnabled) eligible
-    rental = any (\st -> fromMaybe driverInfo.canSwitchToRental mbRental && fromMaybe True st.isRentalsEnabled) eligible
+    wantsInterCity = fromMaybe driverInfo.canSwitchToInterCity mbInterCity
+    wantsRental = fromMaybe driverInfo.canSwitchToRental mbRental
+    interCity = wantsInterCity && any (fromMaybe True . (.isIntercityEnabled)) eligible
+    rental = wantsRental && any (fromMaybe True . (.isRentalsEnabled)) eligible
     isCar = any (\(st, _) -> st.vehicleCategory == Just VC.CAR) driverVehicleServiceTierTypes
     intraCity = not (isCar && (interCity || rental)) || fromMaybe driverInfo.canSwitchToIntraCity mbIntraCity
 

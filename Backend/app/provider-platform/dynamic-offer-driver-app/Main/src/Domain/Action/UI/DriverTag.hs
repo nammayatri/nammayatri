@@ -33,8 +33,9 @@ postDriverTagUpdate (mbPersonId, _, _) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   tagName <- validateTagPart "tagName" req.tagName
   mbTagValue <- traverse (validateTagPart "tagValue") req.tagValue
-  void $ DPP.enforceFleetPolicy personId merchantOpCityId DPP.noPreferenceUpdate {DPP.tagName = Just tagName}
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  void $
+    DPP.enforceFleetPolicy personId person.merchantOperatingCityId DPP.noPreferenceUpdate {DPP.tagName = Just tagName}
   updatedTags <- case req.action of
     APIT.ADD_TAG -> pure (Yudhishthira.replaceTagNameValue person.driverTag (addedTag tagName mbTagValue))
     APIT.REMOVE_TAG ->
