@@ -455,6 +455,7 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
                 preferSafetyPlus = Nothing,
                 driverPreference = Nothing,
                 selectedOfferId = Nothing,
+                selectedOffers = Nothing,
                 numberOfPassengers = Nothing,
                 numberOfCheckInBags = Nothing,
                 numberOfCabinBags = Nothing,

@@ -583,7 +583,7 @@ refreshOfferDiscountWithTerms ::
   DFP.FareParameters ->
   m OfferDiscountResp
 refreshOfferDiscountWithTerms mbTripEndLocation booking currentDiscount mbNewServiceTier currentFareParams newFareParams
-  | isNothing currentDiscount = pure (discountOnly Nothing)
+  | isNothing currentDiscount && isNothing booking.fixedPriceIncludedCharges = pure (discountOnly Nothing)
   -- A fixed price is always re-priced: the rider side prices it on the final fare, so the two must agree even when the lines did not change.
   | not serviceTierChanged && isNothing booking.fixedPriceIncludedCharges && breakupLines currentFareParams == breakupLines newFareParams = pure (discountOnly currentDiscount)
   | otherwise = do
