@@ -1225,6 +1225,7 @@ TransporterConfig:
       commissionAggregationEnabled: Maybe Bool
       commissionAggregationFrequency: Maybe CommissionAggregationFrequency
       commissionAggregationBatchSize: Maybe Int
+      commissionAggregationFromLedger: Maybe Bool # True = build the AggregatedCommission rows from the finance ledger (all deductions); Nothing/False = copy per-ride Commission invoices (old behaviour)
       invoiceSellerName: Maybe Text
       invoiceSellerAddress: Maybe Text
       invoiceSellerTradeName: Maybe Text

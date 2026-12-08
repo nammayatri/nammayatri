@@ -711,6 +711,7 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
             addressDocumentType = Nothing,
             nomineeName = Nothing,
             nomineeRelationship = Nothing,
+            latestScheduledCommissionAggregationPeriodEnd = Nothing,
             driverBankAccountDetails = Nothing,
             isBlockedForScheduledPayout = Nothing,
             disabledReasonFlag = Nothing,

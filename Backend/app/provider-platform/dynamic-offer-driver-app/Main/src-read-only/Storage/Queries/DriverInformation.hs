@@ -165,6 +165,18 @@ updateLastACStatusCheckedAt lastACStatusCheckedAt driverId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.lastACStatusCheckedAt lastACStatusCheckedAt, Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
+updateLatestScheduledCommissionAggregationPeriodEnd ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+updateLatestScheduledCommissionAggregationPeriodEnd latestScheduledCommissionAggregationPeriodEnd driverId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.latestScheduledCommissionAggregationPeriodEnd latestScheduledCommissionAggregationPeriodEnd,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
+
 updatePayoutRegAmountRefunded :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updatePayoutRegAmountRefunded payoutRegAmountRefunded driverId = do
   _now <- getCurrentTime
@@ -321,6 +333,7 @@ updateByPrimaryKey (Domain.Types.DriverInformation.DriverInformation {..}) = do
       Se.Set Beam.lastEnabledOn lastEnabledOn,
       Se.Set Beam.lastOfflineTime lastOfflineTime,
       Se.Set Beam.latestScheduledBooking latestScheduledBooking,
+      Se.Set Beam.latestScheduledCommissionAggregationPeriodEnd latestScheduledCommissionAggregationPeriodEnd,
       Se.Set Beam.latestScheduledPickupLat (Kernel.Prelude.fmap Kernel.External.Maps.Types.lat latestScheduledPickup),
       Se.Set Beam.latestScheduledPickupLon (Kernel.Prelude.fmap Kernel.External.Maps.Types.lon latestScheduledPickup),
       Se.Set Beam.maxPickupRadius maxPickupRadius,

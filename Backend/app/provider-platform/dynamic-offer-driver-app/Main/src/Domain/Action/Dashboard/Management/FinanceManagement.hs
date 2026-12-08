@@ -2008,6 +2008,7 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
     Just storedPdf -> pure storedPdf
     Nothing -> do
       mbQrDataUri <- InvoiceDocument.mkInvoiceQrDataUri chosenInv
+      renderLineItems <- RIFT.lineItemsForRender (Id chosenInv.merchantOperatingCityId) pdfLang chosenInv.invoiceType chosenPdfData.parsedLineItems
       let ctx =
             FRT.buildInvoiceContext
               FRT.BuildInvoiceContextInput
@@ -2016,7 +2017,7 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
                   sellerTradeName = tmplSellerTradeName,
                   appName = tmplAppName,
                   invoice = chosenInv,
-                  lineItems = chosenPdfData.parsedLineItems,
+                  lineItems = renderLineItems,
                   mbTaxTxn = chosenPdfData.mbTaxTxn,
                   mbPaymentMode = chosenPdfData.mbPaymentMethodType,
                   mbCardBrand = chosenPdfData.mbCardBrand,

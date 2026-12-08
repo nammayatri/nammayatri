@@ -768,6 +768,7 @@ library
       SharedLogic.FarePolicy
       SharedLogic.FareProduct
       SharedLogic.Finance.B2CQRCode
+      SharedLogic.Finance.DeductionInvoice
       SharedLogic.Finance.EInvoice
       SharedLogic.Finance.GstBreakdown
       SharedLogic.Finance.InvoiceDocument
@@ -799,6 +800,7 @@ library
       SharedLogic.Finance.WalletAutopay
       SharedLogic.Finance.WalletBalanceCache
       SharedLogic.Finance.WalletFloor
+      SharedLogic.Finance.WalletItemName
       SharedLogic.Finance.WalletPayout
       SharedLogic.Finance.WalletSubscription
       SharedLogic.FindAnotherDriver

@@ -578,6 +578,7 @@ data InvoiceConfig = InvoiceConfig
     commissionAggregationBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     commissionAggregationEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     commissionAggregationFrequency :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.CommissionAggregationFrequency,
+    commissionAggregationFromLedger :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     ecoAddress :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     ecoGstin :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     ecoName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

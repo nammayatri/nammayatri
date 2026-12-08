@@ -31,21 +31,26 @@ import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Lib.Finance.Account.Service as FAccountSvc
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Domain.Types.Account as FAccount
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Invoice.Interface as InvoiceI
 import qualified Lib.Finance.Invoice.Service as InvoiceSvc
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QFinanceInvoiceExtra
+import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerEntryExtra
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as JC
 import SharedLogic.Allocator (AggregatedCommissionInvoiceCreationJobData (..), AllocatorJobType (..))
+import SharedLogic.Finance.DeductionInvoice (DeductionAccounts (..), buildDeductionLineItems)
 import qualified SharedLogic.Finance.Wallet as Wallet
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QPerson
 import Tools.Encryption (decryptWithDefault)
@@ -218,12 +223,16 @@ emitInvoice ::
   m ()
 emitInvoice merchant moc sellerName sellerAddress info recipientId recipientType pStart pEnd mbInvoiceConfig = do
   let batchSize = fromMaybe defaultCommissionAggregationBatchSize (mbInvoiceConfig >>= (.commissionAggregationBatchSize))
-  commissions <- fetchAllCommissionsInRange moc.id.getId pStart pEnd (Just recipientId) batchSize
-  if null commissions
+      fromLedger = fromMaybe False (mbInvoiceConfig >>= (.commissionAggregationFromLedger))
+      isVat = isJust info.riVatNumber || isJust merchant.vatNumber
+  lineItems <-
+    if fromLedger
+      then fetchLedgerDeductionLineItems isVat merchant.id recipientId recipientType pStart pEnd batchSize
+      else concatMap flattenInvoice <$> fetchAllCommissionsInRange moc.id.getId pStart pEnd (Just recipientId) batchSize
+  if null lineItems
     then logInfo $ "AggCom: empty period for " <> show recipientType <> " " <> recipientId <> " [" <> show pStart <> ", " <> show pEnd <> "]; skipping emit"
     else do
-      let isVat = isJust info.riVatNumber || isJust merchant.vatNumber
-          input =
+      let input =
             InvoiceI.InvoiceInput
               { invoiceType = BeckInvoice.AggregatedCommission,
                 entityReferenceId = Nothing,
@@ -249,7 +258,7 @@ emitInvoice merchant moc sellerName sellerAddress info recipientId recipientType
                 counterpartyId = recipientId,
                 tdsRateReason = Nothing,
                 tanOfDeductee = Nothing,
-                lineItems = concatMap flattenInvoice commissions,
+                lineItems = lineItems,
                 gstBreakdown = Nothing, -- per-line VAT already booked on underlying Commission rows
                 currency = moc.currency,
                 dueAt = Nothing,
@@ -311,13 +320,51 @@ fetchAllCommissionsInRange ::
   Maybe Text -> -- recipientId
   Int -> -- batchSize
   m [FInvoice.Invoice]
-fetchAllCommissionsInRange mocId from to mbRecipientId batchSize = go 0 []
+fetchAllCommissionsInRange mocId from to mbRecipientId batchSize =
+  fetchAllInBatches batchSize $ \offset -> QFinanceInvoiceExtra.findCommissionInvoicesInRange mocId from to mbRecipientId (Just batchSize) (Just offset)
+
+-- | Read every page of a query, @batchSize@ rows at a time, until a page comes back empty.
+fetchAllInBatches :: (Monad m) => Int -> (Int -> m [a]) -> m [a]
+fetchAllInBatches batchSize fetchPage = go 0 []
   where
     go offset acc = do
-      batch <- QFinanceInvoiceExtra.findCommissionInvoicesInRange mocId from to mbRecipientId (Just batchSize) (Just offset)
+      batch <- fetchPage offset
       if null batch
         then pure acc
         else go (offset + batchSize) (acc <> batch)
+
+-- | Ledger mode: one row per deduction kind the owner paid in [from, to] (see
+-- "SharedLogic.Finance.DeductionInvoice"). No wallet account yet ⇒ no rows.
+fetchLedgerDeductionLineItems ::
+  (BeamFlow m r) =>
+  Bool -> -- isVat
+  Id DM.Merchant ->
+  Text -> -- recipientId
+  BeckInvoice.IssuedToType ->
+  UTCTime -> -- from
+  UTCTime -> -- to
+  Int -> -- batchSize
+  m [InvoiceI.InvoiceLineItem]
+fetchLedgerDeductionLineItems isVat merchantId recipientId recipientType from to batchSize = do
+  let ownerType = if recipientType == BeckInvoice.FLEET_OWNER then FAccount.FLEET_OWNER else FAccount.DRIVER
+      ownerAccount = FAccountSvc.findAccountByCounterpartyAndType (Just ownerType) (Just recipientId)
+      platformAccount accountType = FAccountSvc.findAccountByCounterpartyAndType (Just FAccount.SELLER) (Just merchantId.getId) accountType Nothing
+  mbWallet <- ownerAccount FAccount.Liability Nothing
+  case mbWallet of
+    Nothing -> pure []
+    Just wallet -> do
+      mbExpense <- ownerAccount FAccount.Expense Nothing
+      platformAccounts <- catMaybes <$> mapM platformAccount [FAccount.Revenue, FAccount.Liability]
+      let accounts =
+            DeductionAccounts
+              { ownerWallet = wallet.id,
+                ownerExpense = (.id) <$> mbExpense,
+                platformAccounts = (.id) <$> platformAccounts
+              }
+      entries <-
+        fetchAllInBatches batchSize $ \offset ->
+          QLedgerEntryExtra.findByAccountsWithOptions (wallet.id : maybeToList accounts.ownerExpense) [] (Just from) (Just to) (Just batchSize) (Just offset)
+      pure $ buildDeductionLineItems isVat accounts entries
 
 -- | Queue the next-period job under the CURRENT config frequency (mode-switches
 -- take effect here). Past-due 'scheduleAfter' clamped to 0 so the Allocator
@@ -420,7 +467,17 @@ enqueueJob mId mocId issuedToId issuedToType periodStart periodEnd fireAt freq v
               logInfo $ "AggCom: " <> recipient <> " already scheduled through " <> show periodEnd <> "; skipping " <> verb
               pure False
           Just _ -> pure True
-      -- DRIVER chains carry no durable marker (no DRIVER bootstrap exists today).
+      BeckInvoice.DRIVER -> do
+        mbDriverInfo <- QDI.findById (Id issuedToId)
+        case mbDriverInfo of
+          Nothing -> do
+            logWarning $ "AggCom: " <> recipient <> " has no DriverInformation; not " <> verb
+            pure False
+          Just driverInfo
+            | maybe False (>= periodEnd) driverInfo.latestScheduledCommissionAggregationPeriodEnd -> do
+              logInfo $ "AggCom: " <> recipient <> " already scheduled through " <> show periodEnd <> "; skipping " <> verb
+              pure False
+          Just _ -> pure True
       _ -> pure True
     when shouldEnqueue $ do
       now <- getCurrentTime
@@ -435,8 +492,10 @@ enqueueJob mId mocId issuedToId issuedToType periodStart periodEnd fireAt freq v
                 periodEnd = periodEnd
               }
       JC.createJobIn @_ @'AggregatedCommissionInvoiceCreation (Just mId) (Just mocId) scheduleAfter jobData
-      when (issuedToType == BeckInvoice.FLEET_OWNER) $
-        QFOI.updateLatestScheduledCommissionAggregationPeriodEnd (Just periodEnd) (Id issuedToId)
+      case issuedToType of
+        BeckInvoice.FLEET_OWNER -> QFOI.updateLatestScheduledCommissionAggregationPeriodEnd (Just periodEnd) (Id issuedToId)
+        BeckInvoice.DRIVER -> QDI.updateLatestScheduledCommissionAggregationPeriodEnd (Just periodEnd) (Id issuedToId)
+        _ -> pure ()
       logInfo $ "AggCom " <> verb <> " for " <> recipient <> ": fireAt=" <> show fireAt <> " period=[" <> show periodStart <> ", " <> show periodEnd <> "] freq=" <> show freq
 
 -- | Smallest period-end timestamp strictly greater than @t@. Computed in merchant-local
