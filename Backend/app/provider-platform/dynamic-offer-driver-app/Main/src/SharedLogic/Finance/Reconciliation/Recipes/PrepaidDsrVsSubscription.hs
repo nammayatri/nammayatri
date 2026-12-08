@@ -92,7 +92,7 @@ fetchSources scope range = do
   -- Query 2: bulk-fetch every driver-ride for these bookings, in one query.
   allRides <- QRide.findRidesByBookingId (map (.id) bookings)
   let ridesByBookingId :: HM.HashMap Text DR.Ride
-      ridesByBookingId = HM.fromList [(r.bookingId.getId, r) | r <- allRides]
+      ridesByBookingId = HM.fromListWith preferRide [(r.bookingId.getId, r) | r <- allRides]
 
   -- Query 3: bulk-fetch every fare_params row referenced by those rides.
   let fareParamIds = mapMaybe (.fareParametersId) allRides
@@ -124,6 +124,7 @@ fetchSources scope range = do
                   A.object
                     [ "bookingStatus" .= booking.status,
                       "rideId" .= ((.id.getId) <$> mbRide),
+                      "fleetOwnerId" .= ((.getId) <$> (mbRide >>= (.fleetOwnerId))),
                       "rideCompletedAt" .= (mbRide >>= (.tripEndTime)),
                       "rideFare" .= rideFare,
                       "parkingCharge" .= parkingCharge,
@@ -177,6 +178,14 @@ debitTarget e =
       tgtRrn = Nothing,
       tgtTransactionDate = Just e.createdAt
     }
+
+-- | A reallocated booking has a ride per driver; the completed one is the booking's ride.
+preferRide :: DR.Ride -> DR.Ride -> DR.Ride
+preferRide a b
+  | isCompleted a /= isCompleted b = if isCompleted a then a else b
+  | otherwise = if a.createdAt >= b.createdAt then a else b
+  where
+    isCompleted r = r.status == DR.COMPLETED
 
 allocatedPurchaseIds :: LedgerEntry.LedgerEntry -> [Text]
 allocatedPurchaseIds e =
