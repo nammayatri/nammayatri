@@ -19,20 +19,22 @@ import qualified Kernel.Utils.JSON
 import qualified Sequelize as Se
 import qualified Storage.Beam.RideFeedbackConfig as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.RideFeedbackConfig.RideFeedbackConfig -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.RideFeedbackConfig.RideFeedbackConfig -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.RideFeedbackConfig.RideFeedbackConfig] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.RideFeedbackConfig.RideFeedbackConfig] -> m ()
 createMany = traverse_ create
 
 findAllByMerchantOperatingCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.RideFeedbackConfig.RideFeedbackConfig])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.RideFeedbackConfig.RideFeedbackConfig]
 findAllByMerchantOperatingCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
 
 findAllByMerchantOperatingCityIdAndEnabled ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Kernel.Prelude.Bool -> m [Domain.Types.RideFeedbackConfig.RideFeedbackConfig])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  (Kernel.Prelude.Bool -> m [Domain.Types.RideFeedbackConfig.RideFeedbackConfig])
 findAllByMerchantOperatingCityIdAndEnabled merchantOperatingCityId enabled = do
   findAllWithKV
     [ Se.And
@@ -41,15 +43,13 @@ findAllByMerchantOperatingCityIdAndEnabled merchantOperatingCityId enabled = do
         ]
     ]
 
-findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.RideFeedbackConfig.RideFeedbackConfig -> m (Maybe Domain.Types.RideFeedbackConfig.RideFeedbackConfig))
+findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.RideFeedbackConfig.RideFeedbackConfig -> m (Maybe Domain.Types.RideFeedbackConfig.RideFeedbackConfig)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.RideFeedbackConfig.RideFeedbackConfig -> m (Maybe Domain.Types.RideFeedbackConfig.RideFeedbackConfig))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.RideFeedbackConfig.RideFeedbackConfig -> m (Maybe Domain.Types.RideFeedbackConfig.RideFeedbackConfig)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.RideFeedbackConfig.RideFeedbackConfig -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.RideFeedbackConfig.RideFeedbackConfig -> m ()
 updateByPrimaryKey (Domain.Types.RideFeedbackConfig.RideFeedbackConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV

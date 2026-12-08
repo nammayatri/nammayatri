@@ -1,5 +1,5 @@
 -- | Ride feedback, served to rider-app (BAP) over the internal API, from booking confirmation to
--- drop-off. The rider app talks to rider-app only; rider-app forwards here with this platform's booking
+-- after the ride is completed. The rider app talks to rider-app only; rider-app forwards here with this platform's booking
 -- id, and the journey (current booking, live ride, stage) is resolved here. Answers are stored here,
 -- next to the driver when they are about a ride. Their action rules are evaluated here too, but the actions themselves (tickets, rider
 -- notifications, issue reports, …) are returned to rider-app, which runs them.
