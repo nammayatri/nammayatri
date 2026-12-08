@@ -10,6 +10,7 @@ import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
 import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
 import qualified Domain.Types as DVST
+import qualified Domain.Types.Booking as DRB
 import Domain.Types.Common
 import Domain.Types.DriverGoHomeRequest as DDGR
 import Domain.Types.DriverPoolConfig
@@ -685,5 +686,6 @@ driversPinnedToOtherRoutes searchTry
     if null pins
       then pure []
       else do
-        mbRouteCode <- (>>= (.routeCode)) <$> QRB.findByQuoteId searchTry.estimateId
+        mbBooking :: Maybe DRB.Booking <- QRB.findByQuoteId searchTry.estimateId
+        let mbRouteCode = mbBooking >>= (.routeCode)
         pure [Id driverId | (driverId, routeCode) <- pins, Just (T.toUpper routeCode) /= (T.toUpper <$> mbRouteCode)]
