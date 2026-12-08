@@ -146,6 +146,7 @@ types:
     entityReferenceType: Maybe EntityReferenceType
     entityReferenceId: Maybe Text
     reversalOf: Maybe (Id LedgerEntry)
+    reason: Maybe Text
   WalletLedgerRideInfo:
     rideId: Id Ride
     rideShortId: Text

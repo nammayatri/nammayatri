@@ -970,7 +970,8 @@ mkLedgerEntryItem isVat walletAccId e =
       settlementStatus = e.settlementStatus,
       entityReferenceType = e.entityReferenceType,
       entityReferenceId = e.entityReferenceId,
-      reversalOf = e.reversalOf
+      reversalOf = e.reversalOf,
+      reason = e.metadataV2 >>= (.reason)
     }
 
 --------------------------------------------------------------------------------

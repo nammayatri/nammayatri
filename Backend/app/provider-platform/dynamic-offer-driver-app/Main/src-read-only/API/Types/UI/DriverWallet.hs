@@ -151,6 +151,7 @@ data WalletLedgerEntryItem = WalletLedgerEntryItem
     itemName :: Kernel.Prelude.Text,
     itemReference :: Kernel.Prelude.Text,
     itemValue :: Kernel.Types.Common.HighPrecMoney,
+    reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     reversalOf :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry),
     settlementStatus :: Kernel.Prelude.Maybe Lib.Finance.Domain.Types.LedgerEntry.SettlementStatus,
     status :: Kernel.Prelude.Maybe Lib.Finance.Domain.Types.LedgerEntry.EntryStatus
