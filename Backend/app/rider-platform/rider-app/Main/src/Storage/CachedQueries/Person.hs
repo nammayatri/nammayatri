@@ -17,7 +17,8 @@ module Storage.CachedQueries.Person
     updateCityInfoById,
     updateCustomerTags,
     newUserTag,
-    removeNewUserTag,
+    notNewUserTag,
+    markNotNewUser,
     findPersonStatsById,
     clearPSCache,
     clearCityInfoCache,
@@ -73,22 +74,25 @@ updateCustomerTags tags personId = do
   Queries.updateCustomerTags tagsNubbed personId
   clearCityInfoCache personId
 
--- | Added on account creation, removed once the person takes their first ride or ticket.
+-- | Added on account creation; switched to 'notNewUserTag' once the person takes their first ride or ticket.
 newUserTag :: YTypes.TagNameValueExpiry
 newUserTag = YTypes.TagNameValueExpiry "NewUser#Yes"
 
+notNewUserTag :: YTypes.TagNameValueExpiry
+notNewUserTag = YTypes.TagNameValueExpiry "NewUser#No"
+
 -- | Takes the person as already loaded by the caller to skip the DB read for the common
 --   (non-new) case; re-reads before writing so concurrent tag updates aren't clobbered.
-removeNewUserTag :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => Person -> m ()
-removeNewUserTag person =
-  when (hasNewUserTag person.customerNammaTags) $ do
+markNotNewUser :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => Person -> m ()
+markNotNewUser person =
+  when (isNewUser person.customerNammaTags) $ do
     mbLatest <- Queries.findById person.id
     whenJust mbLatest $ \latest ->
-      when (hasNewUserTag latest.customerNammaTags) $ do
-        updateCustomerTags (Just $ YUtils.removeTagName latest.customerNammaTags newUserTag) person.id
-        logInfo $ "Removed NewUser tag for personId: " <> person.id.getId
+      when (isNewUser latest.customerNammaTags) $ do
+        updateCustomerTags (Just $ YUtils.replaceTagNameValue latest.customerNammaTags notNewUserTag) person.id
+        logInfo $ "Set NewUser tag to No for personId: " <> person.id.getId
   where
-    hasNewUserTag = maybe False (YUtils.elemTagName newUserTag)
+    isNewUser = maybe False (YUtils.elemTagNameValue newUserTag)
 
 cachePersonCityInfo :: (CacheFlow m r, MonadFlow m) => PersonCityInformation -> m ()
 cachePersonCityInfo personCityInfo = do
