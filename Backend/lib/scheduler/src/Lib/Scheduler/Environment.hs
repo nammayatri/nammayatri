@@ -42,6 +42,7 @@ import Kernel.Utils.IOLogging (LoggerEnv, releaseLoggerEnv)
 import Lib.Scheduler.JobStorageType.DB.Table
 import Lib.Scheduler.Metrics
 import Lib.Scheduler.Types
+import qualified UnliftIO
 
 type JobInfoMap = M.Map Text Bool
 
@@ -173,8 +174,15 @@ type JobExecutor r m = (JobExecutorEnv r, JobMonad r m)
 -- thread the constraint through itself.
 type JobMonad r m = (HasSchemaName SchedulerJobT, HasField "schedulerType" r SchedulerType, MonadReader r m, HedisFlow m r, MonadFlow m, EsqDBFlow m r, HasField "blackListedJobs" r [Text], Metrics.CoreMetrics m)
 
-runSchedulerM :: HasSchemaName SystemConfigsT => SchedulerConfig -> SchedulerEnv -> SchedulerM a -> IO a
-runSchedulerM schedulerConfig env action = do
+-- | Builds the scheduler's FlowRuntime, starts the kv_configs refresher, and runs the
+-- body with that runtime. The refresher is bound to this scope: it is cancelled when the
+-- body returns or throws, so it can never outlive its runtime.
+--
+-- Build this once per process and run every action (job loop, HTTP requests, shutdown
+-- cleanup) on the runtime it hands out. Building it per request leaks: each call parses
+-- the CA bundle and keeps a runtime alive until the call ends.
+withSchedulerRuntime :: HasSchemaName SystemConfigsT => SchedulerConfig -> SchedulerEnv -> (R.FlowRuntime -> IO a) -> IO a
+withSchedulerRuntime schedulerConfig env body = do
   let loggerRt = L.getEulerLoggerRuntime Nothing env.loggerConfig
   R.withFlowRuntime (Just loggerRt) $ \flowRt -> do
     runFlow
@@ -189,16 +197,18 @@ runSchedulerM schedulerConfig env action = do
         )
           >> L.setOption KafkaConn env.kafkaProducerTools
       )
-    flowRt' <- runFlowR flowRt env $ do
-      fork
-        "Fetching Kv configs"
-        ( forever $ do
-            handleExceptions $ do
-              kvConfigs <- QSC.findById "kv_configs" >>= pure . decodeFromText' @Tables
-              L.setOption KBT.Tables (fromMaybe KUC.defaultTableData kvConfigs)
-            threadDelay (env.kvConfigUpdateFrequency * 1000000)
-        )
-      pure flowRt
-    runFlowR flowRt' env action
+    UnliftIO.withAsync (runFlowR flowRt env kvConfigRefresher) $ \_ -> body flowRt
   where
+    kvConfigRefresher :: SchedulerM ()
+    kvConfigRefresher = forever $ do
+      handleExceptions $ do
+        kvConfigs <- QSC.findById "kv_configs" >>= pure . decodeFromText' @Tables
+        L.setOption KBT.Tables (fromMaybe KUC.defaultTableData kvConfigs)
+      threadDelay (env.kvConfigUpdateFrequency * 1000000)
     handleExceptions = handle (\(e :: SomeException) -> L.logError ("KV_FETCH_FAILED_ALLOCATOR" :: Text) $ "Error fetching kv configs: " <> show e)
+
+-- | Runs one action on a runtime of its own. For a one-off action only: never use it as a
+-- per-request runner (see 'withSchedulerRuntime').
+runSchedulerM :: HasSchemaName SystemConfigsT => SchedulerConfig -> SchedulerEnv -> SchedulerM a -> IO a
+runSchedulerM schedulerConfig env action =
+  withSchedulerRuntime schedulerConfig env $ \flowRt -> runFlowR flowRt env action
