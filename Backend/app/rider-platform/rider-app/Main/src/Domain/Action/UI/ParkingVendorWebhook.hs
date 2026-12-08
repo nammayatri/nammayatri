@@ -10,11 +10,10 @@
 -- | Booking webhook of an external parking vendor. The rider opens the vendor's site in a webview (signed in with NY's
 -- @makeSignature@ envelope), books and pays there, and the vendor's server reports each successful payment here.
 --
--- Request: @X-Webhook-Timestamp@ (unix seconds) and @X-Webhook-Signature@, base64 RSA-SHA256 (PKCS#1 v1.5) over
--- @timestamp <> "." <> raw body@, made with the vendor's private key. The vendor's public key (PEM) is read from the file
--- named by the environment variable @PARKING_VENDOR_PUBLIC_KEY_FILE_<VENDOR ID in upper case>@.
+-- The webhook is not signed: the vendor's server is recognised by its IP ('checkVendorIp'). NY's own signature is used only
+-- when the webview opens the vendor's site (the @makeSignature@ envelope, which the vendor verifies).
 --
--- A verified event becomes a Booked parking booking with its ticket (the same rows an in-app booking has), so the ticket
+-- An accepted event becomes a Booked parking booking with its ticket (the same rows an in-app booking has), so the ticket
 -- shows in the rider's app and the marshal verifies it at the desk as usual. The vendor's ids, transaction and payment
 -- method are kept on the booking (@ticket_booking.vendor_*@). The vendor's amount and times are kept as sent: NY's own
 -- price, duration and capacity rules are not applied, since the vendor has already taken the money. An event that can't be
@@ -33,21 +32,10 @@ where
 
 import qualified API.Types.UI.ParkingBooking as PB
 import Control.Monad.Trans.Except (runExceptT, throwE)
-import qualified Crypto.Hash as Hash
-import qualified Crypto.PubKey.RSA as RSAKey
-import qualified Crypto.PubKey.RSA.PKCS15 as RSA
-import qualified Crypto.Store.X509 as CryptoStore
 import qualified Data.Aeson as A
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Base64 as B64
-import qualified Data.ByteString.Lazy as LBS
-import Data.Char (isAlphaNum, toUpper)
 import qualified Data.List as DL
 import qualified Data.Text as T
-import qualified Data.Text.Encoding as TE
 import Data.Time (utctDay)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import Data.X509 (PubKey (PubKeyRSA))
 import qualified Domain.Action.UI.TicketService as DTicketService
 import qualified Domain.Types.BusinessHour as DBH
 import qualified Domain.Types.Extra.TicketBooking as DTTBE
@@ -63,7 +51,6 @@ import qualified Domain.Types.TicketBookingServiceCategory as DTBSC
 import qualified Domain.Types.TicketPlace as DTP
 import qualified Domain.Types.TicketService as DTS
 import Environment
-import qualified EulerHS.Language as L
 import Kernel.External.Meta.Webhook (RawByteString (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -81,7 +68,6 @@ import qualified Storage.Queries.TicketBookingService as QTBS
 import qualified Storage.Queries.TicketBookingServiceCategory as QTBSC
 import qualified Storage.Queries.TicketPlace as QTP
 import qualified Storage.Queries.TicketService as QTS
-import System.Environment (lookupEnv)
 
 -- * The event, as in the vendor contract
 
@@ -126,16 +112,13 @@ data WebhookResp = WebhookResp
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-maxClockSkew :: NominalDiffTime
-maxClockSkew = 300
-
 -- | Only online payments are taken through a vendor.
 onlineMethods :: [Text]
 onlineMethods = ["UPI", "CARD"]
 
-postWebhook :: Text -> Maybe Text -> Maybe Text -> RawByteString -> Flow WebhookResp
-postWebhook vendorId mbTimestamp mbSignature (RawByteString rawBody) = withLogTag ("ParkingVendorWebhook:" <> vendorId) $ do
-  verifySignature vendorId mbTimestamp mbSignature (LBS.toStrict rawBody)
+postWebhook :: Text -> Maybe Text -> RawByteString -> Flow WebhookResp
+postWebhook vendorId mbForwardedFor (RawByteString rawBody) = withLogTag ("ParkingVendorWebhook:" <> vendorId) $ do
+  checkVendorIp vendorId mbForwardedFor
   event :: VendorEvent <- A.eitherDecode rawBody & fromEitherM (\err -> InvalidRequest $ "Webhook body is not a booking event: " <> T.pack err)
   -- One event of a vendor booking at a time, so a retry racing the first delivery is still seen as a duplicate.
   Redis.withWaitAndLockRedis ("ParkingVendorWebhook:Lock:" <> vendorId <> ":" <> event.booking.bookingId) 10 5000 $ do
@@ -146,33 +129,16 @@ postWebhook vendorId mbTimestamp mbSignature (RawByteString rawBody) = withLogTa
         pure $ WebhookResp "duplicate" Nothing
       else record vendorId event
 
--- | Checks the vendor's signature over @timestamp.body@ and that the timestamp is within 5 minutes of our clock.
-verifySignature :: Text -> Maybe Text -> Maybe Text -> BS.ByteString -> Flow ()
-verifySignature vendorId mbTimestamp mbSignature body = do
-  timestampText <- mbTimestamp & fromMaybeM Unauthorized
-  signatureText <- mbSignature & fromMaybeM Unauthorized
-  timestamp :: Integer <- readMaybe (T.unpack timestampText) & fromMaybeM Unauthorized
-  now <- getCurrentTime
-  let sentAt = posixSecondsToUTCTime (fromInteger timestamp)
-  when (abs (diffUTCTime now sentAt) > maxClockSkew) $ do
-    logWarning "Webhook timestamp is more than 5 minutes off"
-    throwError Unauthorized
-  publicKey <- vendorPublicKey vendorId
-  let signed = TE.encodeUtf8 timestampText <> "." <> body
-      signature = B64.decodeLenient (TE.encodeUtf8 signatureText)
-  unless (RSA.verify (Just Hash.SHA256) publicKey signed signature) $ do
-    logWarning "Webhook signature does not match the vendor's public key"
-    throwError Unauthorized
-
-vendorPublicKey :: Text -> Flow RSAKey.PublicKey
-vendorPublicKey vendorId = do
-  let envName = "PARKING_VENDOR_PUBLIC_KEY_FILE_" <> map (\c -> if isAlphaNum c then toUpper c else '_') (T.unpack vendorId)
-  mbPath <- L.runIO $ lookupEnv envName
-  path <- mbPath & fromMaybeM (InvalidRequest "Unknown parking vendor")
-  pem <- L.runIO $ BS.readFile path
-  case CryptoStore.readPubKeyFileFromMemory pem of
-    [PubKeyRSA key] -> pure key
-    _ -> throwError $ InternalError $ "No RSA public key in " <> T.pack envName
+-- | Lets only the vendor's servers call the webhook.
+--
+-- TEMPORARY: every IP is allowed until the vendor shares its server IPs; NOT safe for production, since anyone who knows the
+-- URL could then report a paid booking. Before production: list the vendor's IPs in the environment variable
+-- @PARKING_VENDOR_ALLOWED_IPS_<VENDOR ID in upper case>@ (comma separated), take the caller's IP from @x-forwarded-for@ with
+-- 'Utils.Common.RateLimit.clientIpFromXff' (at the same position from the right as the gateway's rate limiter), and answer
+-- 401 to any other IP. Meanwhile the forwarded addresses are logged on every call, so the vendor's real IPs can be read there.
+checkVendorIp :: Text -> Maybe Text -> Flow ()
+checkVendorIp _vendorId mbForwardedFor =
+  logInfo $ "Webhook call, x-forwarded-for: " <> fromMaybe "(none)" mbForwardedFor
 
 -- * The rider app asking for its vendor booking
 

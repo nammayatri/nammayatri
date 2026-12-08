@@ -71,6 +71,7 @@ import Storage.Beam.Payment ()
 import Storage.Beam.VehicleRecovery ()
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.TicketPlace as QTP
 import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import Tools.Error
 import qualified Tools.Payment as Payment
@@ -172,9 +173,11 @@ getOfPlace place recoveryId = do
   unless (recovery.recoveryType == DVR.Towing && recovery.ticketPlaceId == Just place.id.getId) $ throwError $ InvalidRequest "Towing not found"
   pure recovery
 
--- | An agency lists only the towings given to it and an agent only its own, whatever is asked; any other caller may filter by agent.
-list :: DTP.TicketPlace -> TA.TowingCaller -> Text -> Maybe DVR.RecoveryStatus -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Int -> Flow API.TowingListResp
-list place caller requestorId mbStatus mbVehicleNumber mbAgentId mbLimit mbOffset = do
+-- | Towings of one place, or of every place of the city when no place is given (the tow agent's and the agency's "all my jobs").
+-- An agency lists only the towings given to it and an agent only its own, whatever is asked; any other caller may filter by agent.
+-- Each row carries its place's name, since a towing role may not read places.
+list :: Id DMOC.MerchantOperatingCity -> Maybe DTP.TicketPlace -> TA.TowingCaller -> Text -> Maybe DVR.RecoveryStatus -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Int -> Flow API.TowingListResp
+list cityId mbPlace caller requestorId mbStatus mbVehicleNumber mbAgentId mbLimit mbOffset = do
   let limit = max 1 . min 100 $ fromMaybe 50 mbLimit
       offset = max 0 $ fromMaybe 0 mbOffset
       plate = mfilter (not . T.null) $ TicketService.normalizePlate <$> mbVehicleNumber
@@ -182,9 +185,14 @@ list place caller requestorId mbStatus mbVehicleNumber mbAgentId mbLimit mbOffse
         TA.CallerAgency -> (mbAgentId, Just requestorId)
         TA.CallerAgent -> (Just requestorId, Nothing)
         TA.CallerStaff -> (mbAgentId, Nothing)
-  rows <- QVRE.findTowingsOfPlace place.id.getId mbStatus plate mbAgentFilter mbAgencyFilter Nothing Nothing
+  rows <- QVRE.findTowings cityId.getId ((.id.getId) <$> mbPlace) mbStatus plate mbAgentFilter mbAgencyFilter Nothing Nothing
   let page = take limit . drop offset $ rows
-  pure API.TowingListResp {requests = map toSummary page, summary = Common.Summary {totalCount = length rows, count = length page}}
+  names <- case mbPlace of
+    Just place -> pure [(place.id.getId, place.name)]
+    Nothing -> fmap catMaybes . forM (L.nub $ mapMaybe (.ticketPlaceId) page) $ \placeId ->
+      fmap (\place -> (placeId, place.name)) <$> QTP.findById (Id placeId)
+  let withName recovery = (toSummary recovery) {API.placeName = recovery.ticketPlaceId >>= (`L.lookup` names)}
+  pure API.TowingListResp {requests = map withName page, summary = Common.Summary {totalCount = length rows, count = length page}, agents = Nothing}
 
 toSummary :: DVR.VehicleRecovery -> API.TowingSummary
 toSummary recovery =
@@ -200,7 +208,9 @@ toSummary recovery =
       totalFee = recovery.totalFee,
       paymentStatus = recovery.paymentStatus,
       createdAt = recovery.createdAt,
-      deliveredAt = recovery.deliveredAt
+      deliveredAt = recovery.deliveredAt,
+      ticketPlaceId = recovery.ticketPlaceId,
+      placeName = Nothing
     }
 
 detail :: DVR.VehicleRecovery -> Flow API.TowingDetail
@@ -588,8 +598,8 @@ fieldSteps =
   ]
 
 -- | A field step: moves the status one step, adds photos (uploaded through the violations media route of the place), or both. Only the
--- assigned agent, or the person who assigned the towing, may do it. At least 4 Pickup photos are needed before InTransit and at least
--- 2 Yard photos before Delivered.
+-- assigned agent, or the person who assigned the towing, may do it. At least 1 Pickup photo is needed before InTransit and at least
+-- 1 Yard photo before Delivered.
 field :: DTP.TicketPlace -> TA.TowingCaller -> DVR.VehicleRecovery -> Text -> API.TowingFieldReq -> Flow (DVR.VehicleRecovery, Int)
 field place caller recovery requestorId req = do
   -- Other staff (the city manager) may add photos, as ParkWise lets anyone upload evidence, but cannot move the towing on.
@@ -617,8 +627,8 @@ field place caller recovery requestorId req = do
       photosOf stage = length (filter ((== stage) . (.stage)) photos)
   forM_ req.status $ \next -> do
     unless ((recovery.status, next) `elem` fieldSteps) $ throwError $ InvalidRequest ("A towing that is " <> show recovery.status <> " cannot move to " <> show next)
-    when (next == DVR.InTransit && photosOf "Pickup" < 4) $ throwError $ InvalidRequest "At least 4 Pickup photos are required before InTransit"
-    when (next == DVR.Delivered && photosOf "Yard" < 2) $ throwError $ InvalidRequest "At least 2 Yard photos are required before Delivered"
+    when (next == DVR.InTransit && photosOf "Pickup" < 1) $ throwError $ InvalidRequest "At least 1 Pickup photo is required before InTransit"
+    when (next == DVR.Delivered && photosOf "Yard" < 1) $ throwError $ InvalidRequest "At least 1 Yard photo is required before Delivered"
   updated <-
     save
       recovery

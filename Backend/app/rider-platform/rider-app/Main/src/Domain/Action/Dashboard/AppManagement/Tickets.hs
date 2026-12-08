@@ -636,14 +636,24 @@ getTicketPlaceTowings ::
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.Flow API.TowingListResp
-getTicketPlaceTowings merchantShortId opCity placeId status vehicleNumber agentId limit offset mbRequestorId = do
+getTicketPlaceTowings merchantShortId opCity placeId status vehicleNumber agentId limit offset withAgents mbRequestorId = do
   requestorId <- mbRequestorId & fromMaybeM (InvalidRequest "requestorId is required")
   city <- operatingCity merchantShortId opCity
-  place <- placeInCity city placeId
+  -- "*" lists the towings of every place of the city, so a tow agent or agency sees all its jobs without knowing the places.
+  mbPlace <- if placeId.getId == allPlaces then pure Nothing else Just <$> placeInCity city placeId
   caller <- TA.callerKind requestorId
-  Towing.list place caller requestorId status vehicleNumber agentId limit offset
+  resp <- Towing.list city.id mbPlace caller requestorId status vehicleNumber agentId limit offset
+  -- Only an agency gets agents, and only its own (the TOWING_AGENT logins of its entity); any other caller gets none.
+  if withAgents == Just True && caller == TA.CallerAgency
+    then do
+      agents <- TA.agentsOfAgency requestorId
+      pure resp {API.agents = Just [API.TowingAgentView {id = agent.agentId, name = agent.agentName, phone = agent.agentPhone} | agent <- agents]}
+    else pure resp
+  where
+    allPlaces = "*"
 
 getTicketPlaceTowing ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->

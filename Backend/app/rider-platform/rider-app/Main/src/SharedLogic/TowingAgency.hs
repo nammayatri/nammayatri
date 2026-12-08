@@ -8,6 +8,8 @@ module SharedLogic.TowingAgency
     agenciesOfPlace,
     agencyForPlace,
     checkAgentOfAgency,
+    AgentChoice (..),
+    agentsOfAgency,
   )
 where
 
@@ -23,6 +25,7 @@ import qualified "lib-dashboard" Domain.Types.Role as DDashRole
 import qualified Domain.Types.TicketPlace as DTP
 import Environment
 import Kernel.Beam.Functions (runInDashboardDb)
+import Kernel.External.Encryption (decrypt)
 import Kernel.Prelude
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -105,3 +108,29 @@ checkAgentOfAgency agencyLoginId agentLoginId = do
     agencyEntities <- map (\(access :: DEA.EntityAccess) -> access.entityId) <$> QEntityAccess.findAllByPersonId (Id agencyLoginId)
     pure (any (`elem` agencyEntities) agentEntities)
   unless shared $ throwError $ InvalidRequest "The agent does not belong to your agency"
+
+-- | A tow agent an agency can give a towing to.
+data AgentChoice = AgentChoice
+  { agentId :: Text,
+    agentName :: Text,
+    agentPhone :: Text
+  }
+
+-- | The tow agents of an agency: the logins with the TOWING_AGENT role that share an entity with the agency's login (the same rule
+-- 'checkAgentOfAgency' applies when it assigns), by name. None when the agency's login belongs to no entity.
+agentsOfAgency :: Text -> Flow [AgentChoice]
+agentsOfAgency agencyLoginId = do
+  people <- runInDashboardDb $ do
+    agencyEntities <- map (\(access :: DEA.EntityAccess) -> access.entityId) <$> QEntityAccess.findAllByPersonId (Id agencyLoginId)
+    mbRole <- QDashboardRole.findByName towingAgentRole
+    case mbRole of
+      Just role | not (null agencyEntities) -> do
+        agents <- QDashboardPerson.findAllByRole role.id
+        flip filterM agents $ \(agent :: DDashPerson.Person) ->
+          any ((`elem` agencyEntities) . (\(access :: DEA.EntityAccess) -> access.entityId)) <$> QEntityAccess.findAllByPersonId agent.id
+      _ -> pure []
+  forM (L.sortOn (T.toLower . fullName) people) $ \person -> do
+    phone <- decrypt person.mobileNumber
+    pure AgentChoice {agentId = person.id.getId, agentName = fullName person, agentPhone = T.strip (person.mobileCountryCode <> " " <> phone)}
+  where
+    fullName (person :: DDashPerson.Person) = T.strip (person.firstName <> " " <> person.lastName)

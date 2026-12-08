@@ -7,8 +7,8 @@
   General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | @POST /parking/vendor/{vendorId}/webhook@: an external parking vendor's booking events. No rider login: the vendor's
--- server signs each request, and the body is kept as raw bytes so the signature is checked over exactly what was sent.
+-- | @POST /parking/vendor/{vendorId}/webhook@: an external parking vendor's booking events. No rider login and no signature:
+-- the caller is checked by its IP (see 'Domain.checkVendorIp', which for now allows every IP).
 --
 -- @GET /v2/parking/vendor/{vendorId}/booking/{vendorBookingId}@ (rider login): the rider app, back from the vendor's site,
 -- asks whether that booking has reached us yet.
@@ -28,14 +28,13 @@ type API =
     :> "vendor"
     :> Capture "vendorId" Text
     :> "webhook"
-    :> Header "X-Webhook-Timestamp" Text
-    :> Header "X-Webhook-Signature" Text
+    :> Header "x-forwarded-for" Text
     :> ReqBody '[RawJson, OctetStream] RawByteString
     :> Post '[JSON] Domain.WebhookResp
 
 handler :: FlowServer API
-handler vendorId mbTimestamp mbSignature rawBody =
-  withFlowHandlerAPI $ Domain.postWebhook vendorId mbTimestamp mbSignature rawBody
+handler vendorId mbForwardedFor rawBody =
+  withFlowHandlerAPI $ Domain.postWebhook vendorId mbForwardedFor rawBody
 
 type RiderAPI =
   "v2"
