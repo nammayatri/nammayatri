@@ -820,3 +820,36 @@ WHERE tc.merchant_operating_city_id = c.id
   AND c.merchant_short_id = 'BRIDGE_CABS_PARTNER'
   AND c.city = 'Amsterdam'
   AND tc.allow_fleet_to_link_individual_driver IS DISTINCT FROM true;
+
+-- ────────────────────────────────────────────────────────────────────────
+-- 18. Driver extra fee bounds for NY Bangalore auto dynamic-offer fare policies
+-- 04-AutoRideWithCustomerTipAndDriverAddition expects the driver to be offered an extra fee
+-- step. Its "Allow Driver Extra Fee (BPP)" step creates these bounds through the dashboard
+-- right before the ride search, and the search sometimes still reads the fare policy without
+-- them (driverMaxExtraFee 0, no step fee), so the test failed at random. Seeding them here,
+-- before the apps restart after config-sync, makes them present from the start; the test's
+-- own step then finds them and only updates. Policies that already have bounds are left alone.
+-- id is given explicitly (config-sync loads rows with fixed ids, so the serial may be behind),
+-- then the serial is moved past the highest id so later dashboard inserts don't collide.
+-- ────────────────────────────────────────────────────────────────────────
+INSERT INTO atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds
+  (id, fare_policy_id, start_distance, min_fee, max_fee, step_fee, default_step_fee,
+   min_fee_amount, max_fee_amount, step_fee_amount, default_step_fee_amount)
+SELECT (SELECT COALESCE(max(id), 0) FROM atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds)
+         + row_number() OVER (ORDER BY p.fare_policy_id),
+       p.fare_policy_id, 0, 0, 30, 10, 10, 0, 30, 10, 10
+FROM (
+  SELECT DISTINCT fp.fare_policy_id
+  FROM atlas_driver_offer_bpp.fare_product fp
+  JOIN atlas_driver_offer_bpp.merchant_operating_city c ON c.id = fp.merchant_operating_city_id
+  WHERE c.merchant_short_id = 'NAMMA_YATRI_PARTNER'
+    AND c.city = 'Bangalore'
+    AND fp.vehicle_variant = 'AUTO_RICKSHAW'
+    AND fp.trip_category = 'OneWay_OneWayOnDemandDynamicOffer'
+    AND NOT EXISTS (
+      SELECT 1 FROM atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds b
+      WHERE b.fare_policy_id = fp.fare_policy_id
+    )
+) p;
+SELECT setval(pg_get_serial_sequence('atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds', 'id'),
+              (SELECT max(id) FROM atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds));
