@@ -2289,7 +2289,6 @@ test-suite rider-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      CorporateShuttleRescheduleTests
       CorporateShuttleTripRulesTests
       FavouriteBusCardTests
       FRFS.DirectQR

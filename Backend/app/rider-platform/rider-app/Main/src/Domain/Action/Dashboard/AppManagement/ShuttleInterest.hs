@@ -19,7 +19,6 @@ module Domain.Action.Dashboard.AppManagement.ShuttleInterest
     RiderLeg (..),
     RiderTripView (..),
     TripOption (..),
-    baseTripOptions,
     riderTripView,
     upcomingRides,
     rescheduleOptions,
