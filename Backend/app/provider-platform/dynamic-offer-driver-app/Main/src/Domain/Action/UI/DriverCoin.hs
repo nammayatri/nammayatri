@@ -97,7 +97,8 @@ data CoinTransactionRes = CoinTransactionRes
     expiringCoins :: Int,
     expiringDays :: Int,
     coinsExpiredOnThatDay :: Int,
-    coinTransactionHistory :: [CoinTransactionHistoryItem]
+    coinTransactionHistory :: [CoinTransactionHistoryItem],
+    hasMore :: Maybe Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -149,8 +150,11 @@ data CoinInfo = CoinInfo
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
-getCoinEventSummary :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> UTCTime -> Flow CoinTransactionRes
-getCoinEventSummary (driverId, merchantId_, merchantOpCityId) dateInUTC = do
+getCoinEventSummary :: (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe UTCTime -> Maybe Integer -> Maybe Integer -> Flow CoinTransactionRes
+getCoinEventSummary (driverId, merchantId_, merchantOpCityId) mbDate mbLimit mbOffset = do
+  when (isNothing mbDate && isNothing mbLimit) $
+    throwError $ InvalidRequest "Either date or limit is required"
+  dateInUTC <- maybe getCurrentTime pure mbDate
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   unless (transporterConfig.coinFeature) $
     throwError $ CoinServiceUnavailable merchantId_.getId
@@ -172,9 +176,16 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) dateInUTC = do
               Just cfgDisplayName <- [cfg.displayName]
           ]
       coinsEarnedPreviousDay_ = sum $ map (.coins) lastDayHistory
-      coinTransactionHistory = map (toTransactionHistoryItem displayNameByEvent) coinSummary
       todayStart = UTCTime (utctDay dateInIst) 0
       coinsExpiredOnThatDay = sumExpiredCoinsOnThatDate coinSummary dateInIst todayStart
+  (historyRows, hasMore_) <- case mbLimit of
+    Just limit -> do
+      let pageSize = max 1 (min maxTransactionPageSize limit)
+          offset = max 0 (fromMaybe 0 mbOffset)
+      rows <- B.runInReplica $ CHistory.totalCoinEarnHistory driverId (Just (pageSize + 1)) (Just offset)
+      pure (take (fromInteger pageSize) rows, Just (length rows > fromInteger pageSize))
+    Nothing -> pure (coinSummary, Nothing)
+  let coinTransactionHistory = map (toTransactionHistoryItem displayNameByEvent) historyRows
   coinsExpiring <- B.runInReplica $ CHistory.getExpiringCoinsInXDay driverId transporterConfig.coinExpireTime timeDiffFromUtc
   let totalExpiringCoins = sum $ map (\coinHistory -> coinHistory.coins - coinHistory.coinsUsed) coinsExpiring
       expiringDays_ = fromIntegral (nominalDiffTimeToSeconds transporterConfig.coinExpireTime) `div` 86400
@@ -189,9 +200,13 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) dateInUTC = do
         coinTransactionHistory = coinTransactionHistory,
         expiringCoins = totalExpiringCoins,
         expiringDays = expiringDays_,
-        coinsExpiredOnThatDay = coinsExpiredOnThatDay
+        coinsExpiredOnThatDay = coinsExpiredOnThatDay,
+        hasMore = hasMore_
       }
   where
+    maxTransactionPageSize :: Integer
+    maxTransactionPageSize = 50
+
     toTransactionHistoryItem :: Map.Map DriverCoinsFunctionType Text -> CoinHistory -> CoinTransactionHistoryItem
     toTransactionHistoryItem displayNameByEvent historyItem =
       CoinTransactionHistoryItem
