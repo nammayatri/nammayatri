@@ -297,6 +297,7 @@ library
       Domain.Action.Dashboard.Management.VehicleDetails
       Domain.Action.Dashboard.Management.VehicleInfo
       Domain.Action.Dashboard.Management.Volunteer
+      Domain.Action.Dashboard.Management.ZoneLiveBookings
       Domain.Action.Dashboard.Operator.Driver
       Domain.Action.Dashboard.Operator.FleetManagement
       Domain.Action.Dashboard.Operator.Registration
@@ -332,6 +333,7 @@ library
       Domain.Action.DashboardAuth.Management.Person
       Domain.Action.DashboardAuth.Management.RadarTickets
       Domain.Action.DashboardAuth.Management.Ride
+      Domain.Action.DashboardAuth.Management.ZoneLiveBookings
       Domain.Action.DashboardAuth.Operator.FleetManagement
       Domain.Action.DashboardAuth.Operator.Registration
       Domain.Action.DashboardAuth.RideBooking.Driver
@@ -1028,10 +1030,17 @@ library
       Storage.Clickhouse.Person
       Storage.Clickhouse.Ride
       Storage.Clickhouse.RideDetails
+      Storage.Clickhouse.SearchRequest
       Storage.Clickhouse.SearchRequestForDriver
       Storage.Clickhouse.SubscriptionPurchase
       Storage.Clickhouse.Vehicle
       Storage.Clickhouse.VehicleRegistrationCertificate
+      Storage.Clickhouse.ZoneLiveBooking
+      Storage.Clickhouse.ZoneLiveCancellationReason
+      Storage.Clickhouse.ZoneLiveLocation
+      Storage.Clickhouse.ZoneLivePerson
+      Storage.Clickhouse.ZoneLiveRide
+      Storage.Clickhouse.ZoneLiveSearchTry
       Storage.ConfigPilot.Config.CoinsConfig
       Storage.ConfigPilot.Config.DocumentVerificationConfig
       Storage.ConfigPilot.Config.DocumentVerificationStagesConfig
@@ -1366,6 +1375,7 @@ library
       API.Action.DashboardAuth.Management.VehicleDetails
       API.Action.DashboardAuth.Management.VehicleInfo
       API.Action.DashboardAuth.Management.Volunteer
+      API.Action.DashboardAuth.Management.ZoneLiveBookings
       API.Action.DashboardAuth.Operator
       API.Action.DashboardAuth.Operator.Driver
       API.Action.DashboardAuth.Operator.FleetManagement
@@ -1546,6 +1556,7 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.VehicleDetails
       API.Types.ProviderPlatform.Management.Endpoints.VehicleInfo
       API.Types.ProviderPlatform.Management.Endpoints.Volunteer
+      API.Types.ProviderPlatform.Management.Endpoints.ZoneLiveBookings
       API.Types.ProviderPlatform.Management.EntityInfo
       API.Types.ProviderPlatform.Management.FarePolicyV2
       API.Types.ProviderPlatform.Management.FeedbackForm
@@ -1579,6 +1590,7 @@ library
       API.Types.ProviderPlatform.Management.VehicleDetails
       API.Types.ProviderPlatform.Management.VehicleInfo
       API.Types.ProviderPlatform.Management.Volunteer
+      API.Types.ProviderPlatform.Management.ZoneLiveBookings
       API.Types.ProviderPlatform.Operator
       API.Types.ProviderPlatform.Operator.Driver
       API.Types.ProviderPlatform.Operator.Endpoints.Driver
