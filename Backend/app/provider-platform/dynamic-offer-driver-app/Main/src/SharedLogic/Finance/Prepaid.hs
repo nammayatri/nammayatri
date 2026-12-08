@@ -87,11 +87,13 @@ import qualified Lib.Finance.FinanceM as FinanceM
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.InvoiceLedgerLink as QInvoiceLedgerLink
 import SharedLogic.AnalyticsExtra as AnalyticsExtra
+import qualified SharedLogic.Finance.B2CQRCode as B2CQRCode
 import qualified SharedLogic.Finance.EInvoice
 import qualified SharedLogic.Finance.SubscriptionPurchase as SubscriptionPurchaseSvc
 import SharedLogic.Finance.WalletAccount (buildDriverChargeCtx, computeTdsRateReason)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
+import qualified Storage.Queries.DriverGstin as QDriverGstin
 import qualified Storage.Queries.Plan as QPlan
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SubscriptionPurchase as QSP
@@ -853,6 +855,16 @@ creditPrepaidBalance counterpartyType ownerId creditAmount paidAmount mbTdsRate 
               -- Only reached once the purchase payment is CHARGED; a failure here must not fail the purchase.
               updateInvoiceStatus inv.id FInvoice.Paid
                 `catch` (\(e :: SomeException) -> logError $ "Failed to mark subscription invoice Paid: " <> show e)
+              -- B2C self-generated unsigned QR (no IRN), as on ride and cancellation invoices.
+              -- A buyer with a GSTIN is B2B and gets the IRP-signed QR from the e-invoice below.
+              -- Stamped before the invoice can be rendered (a stored PDF is final).
+              ( do
+                  mbBuyerGstin <- QDriverGstin.findByDriverId (Id inv.issuedToId)
+                  when (isNothing mbBuyerGstin) $ do
+                    mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId}) Nothing
+                    whenJust mbTransporterConfig $ \tc -> B2CQRCode.generateB2CQRForInvoice tc inv.id
+                )
+                `catch` (\(e :: SomeException) -> logError $ "Failed to generate B2C QR for subscription invoice " <> inv.id.getId <> ": " <> show e)
               -- Fire-and-forget B2B e-invoice generation. Runs in a background
               -- thread so Redis/HTTP calls never block invoice creation.
               -- Any uncaught exception from the forked action is logged and

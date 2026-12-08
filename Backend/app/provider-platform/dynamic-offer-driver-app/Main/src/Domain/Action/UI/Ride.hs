@@ -215,7 +215,8 @@ data ArrivedAtPickupReq = ArrivedAtPickupReq
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
 data DriverRideListRes = DriverRideListRes
-  { list :: [RideCommon.DriverRideRes]
+  { list :: [RideCommon.DriverRideRes],
+    arrivedPickupThreshold :: Maybe HighPrecMeters
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -254,7 +255,7 @@ listDriverRides driverId mocId mbLimit mbOffset mbOnlyActive rideStatuses mbDay 
       unless (isJust isFleetDriver) $ throwError (InvalidRequest "Driver is not the  part of this fleet")
       return $ filter (\ride -> ride.fleetOwnerId == (Just fleetOwnerId)) driverRideLis
     Nothing -> return driverRideLis
-  pure DriverRideListRes {list = sortOn (Down . (.bookingType)) filteredRides}
+  pure DriverRideListRes {list = sortOn (Down . (.bookingType)) filteredRides, arrivedPickupThreshold = cityTransporterConfig <&> (.arrivedPickupThreshold)}
 
 getDriverRideById ::
   Id DP.Person ->
