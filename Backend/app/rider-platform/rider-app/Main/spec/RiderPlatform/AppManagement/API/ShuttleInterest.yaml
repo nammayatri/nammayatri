@@ -338,6 +338,49 @@ types:
     allowAnyLocation: Maybe Bool
     derive: "'HideSecrets"
 
+  # Manual mode: one date and session's routes typed in by ops instead of planned. Each route's stops in any order (they
+  # are driven in time order), each with the mobile numbers of the riders it picks up (morning) or drops (evening), and
+  # the driver whose phone number is given drives it: their run is handed to them, never searched for.
+  ShuttleManualRunsReq:
+    serviceDate: Day
+    session: ShuttleSession
+    officeName: "!Text"
+    officeLat: Double
+    officeLon: Double
+    routes: "[ShuttleManualRoute]"
+    derive: "'HideSecrets"
+
+  ShuttleManualRoute:
+    routeCode: "!Text"
+    driverName: "!Text"
+    driverMobileNumber: "!Text"
+    officeTime: "!Text" # HH:MM at the office: arrival (morning) or departure (evening)
+    stops: "[ShuttleManualStop]"
+
+  ShuttleManualStop:
+    name: "!Text"
+    lat: Double
+    lon: Double
+    time: "!Text" # HH:MM the shuttle is at the stop
+    riders: "[ShuttleManualRider]"
+
+  ShuttleManualRider:
+    name: "!Text"
+    mobileNumber: "!Text" # a number with no rider app account gets one, under this name
+
+  ShuttleManualRunsResp:
+    trips: "[ShuttleManualTrip]"
+    created: Int
+    existing: Int
+    newRiders: "[!Text]" # riders who had no app account and were given one
+    failures: "[!Text]" # a run not made, or not handed to its driver (unknown number, too few seats, busy then)
+
+  ShuttleManualTrip:
+    routeCode: "!Text"
+    tripId: "!Text"
+    driverName: "!Text"
+    riders: Int
+
 apis:
   - GET:
       endpoint: /list
@@ -515,3 +558,12 @@ apis:
         type: ShuttleCompanyStopModeReq
       response:
         type: APISuccess
+  - POST:
+      endpoint: /manual/runs
+      auth: ApiAuthV2
+      migrate:
+        capability: corporate-shuttle.routes.write
+      request:
+        type: ShuttleManualRunsReq
+      response:
+        type: ShuttleManualRunsResp

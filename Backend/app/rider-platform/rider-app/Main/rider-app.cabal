@@ -604,6 +604,7 @@ library
       SharedLogic.CorporateShuttle.Config
       SharedLogic.CorporateShuttle.MainRoads
       SharedLogic.CorporateShuttle.PlannerConfig
+      SharedLogic.CorporateShuttle.PlanTrip
       SharedLogic.CorporateShuttle.ReplanConfig
       SharedLogic.CorporateShuttle.RoutePlanner
       SharedLogic.CorporateShuttle.RunLink
@@ -1509,7 +1510,6 @@ library
       Domain.Types.ServicePeopleCategory
       Domain.Types.SharedCabSlotCapacity
       Domain.Types.ShuttleInterest
-      Domain.Types.ShuttlePublishedTrip
       Domain.Types.ShuttleTrip
       Domain.Types.SpecialOccasion
       Domain.Types.SpecialZoneQuote
@@ -1693,7 +1693,6 @@ library
       Storage.Beam.ServicePeopleCategory
       Storage.Beam.SharedCabSlotCapacity
       Storage.Beam.ShuttleInterest
-      Storage.Beam.ShuttlePublishedTrip
       Storage.Beam.ShuttleTrip
       Storage.Beam.SpecialOccasion
       Storage.Beam.SpecialZoneQuote
@@ -1962,7 +1961,6 @@ library
       Storage.Queries.ServicePeopleCategory
       Storage.Queries.SharedCabSlotCapacity
       Storage.Queries.ShuttleInterest
-      Storage.Queries.ShuttlePublishedTrip
       Storage.Queries.ShuttleTrip
       Storage.Queries.SpecialOccasion
       Storage.Queries.SpecialZoneQuote
