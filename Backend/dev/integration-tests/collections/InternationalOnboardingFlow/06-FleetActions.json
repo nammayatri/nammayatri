@@ -1556,7 +1556,7 @@
               "",
               "var d = pm.response.code === 200 ? pm.response.json() : null;",
               "var ready = false;",
-              "try { ready = d !== null && (['_test_driver_mobile', '_test_driver2_mobile', '_test_driver3_mobile'].every(function (k) { return !!rowFor(d, cv(k)); })); } catch (e) { ready = false; }",
+              "try { ready = d !== null && (['_test_driver_mobile', '_test_driver2_mobile', '_test_driver3_mobile'].every(function (k) { var r = rowFor(d, cv(k)); return !!(r && r.recentFleetInfo); })); } catch (e) { ready = false; }",
               "var tries = Number(cv('_test_tries') || '0');",
               "if (!ready && tries < 60) {",
               "  pm.collectionVariables.set('_test_tries', String(tries + 1));",
