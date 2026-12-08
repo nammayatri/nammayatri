@@ -54,6 +54,7 @@ import qualified Storage.Queries.Entity as QEntity
 import qualified Storage.Queries.EntityAccess as QEntityAccess
 import qualified Storage.Queries.Merchant as QMerchant
 import qualified Storage.Queries.MerchantAccess as QAccess
+import qualified Storage.Queries.PasskeyCredential as QPK
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.RegistrationToken as QR
 import qualified Storage.Queries.Role as QRole
@@ -225,23 +226,7 @@ login rawReq = do
       _ ->
         throwError $
           InvalidRequest "Provide email+password, or mobileNumber+mobileCountryCode+tokenNo"
-  merchantAccessList <- B.runInReplica $ QAccess.findAllMerchantAccessByPersonId person.id
-  (merchant', city') <- case merchantAccessList of
-    [] -> throwError (InvalidRequest "No access to any merchant")
-    merchantAccessList' -> do
-      let sortedMerchantAccessList = sortOn DAccess.merchantShortId merchantAccessList'
-      let groupedByMerchant = groupBy ((==) `on` DAccess.merchantShortId) sortedMerchantAccessList
-      let merchantIds = map DAccess.merchantShortId $ map head groupedByMerchant
-      merchants <- QMerchant.findAllByShortIds merchantIds
-      let enabledMerchants = filter (\merchant -> merchant.enabled == Just True) merchants
-      case enabledMerchants of
-        [] -> throwError (InvalidRequest "Account deactivated. Please check with Admin")
-        _ -> do
-          let merchant = head enabledMerchants
-              merchantWithCityList = map (.operatingCity) $ filter (\ma -> ma.merchantId == merchant.id) merchantAccessList'
-              defaultCityPresent = elem merchant.defaultOperatingCity merchantWithCityList
-              city' = if defaultCityPresent then merchant.defaultOperatingCity else head merchantWithCityList
-          pure (merchant, city')
+  (merchant', city') <- resolvePrimaryMerchantCity person
   loginRes <- generateLoginRes person merchant' otp city'
   when (not $ T.null loginRes.authToken) $ do
     buildAndCreateAuthTransaction DT.DashboardUserLogin person merchant'
@@ -300,6 +285,29 @@ switchMerchantAndCity authToken req = do
   merchantServerAccessCheck merchant
   person <- QP.findById authToken.personId >>= fromMaybeM (PersonDoesNotExist authToken.personId.getId)
   generateLoginResWithoutOtp person merchant req.city
+
+-- | A person's primary merchant + operating city for a fresh session: their first enabled
+-- merchant (by shortId order) and that merchant's default city if granted, else the first granted
+-- city. Shared by password login and passkey login so both resolve scope identically.
+resolvePrimaryMerchantCity :: BeamFlow m r => DP.Person -> m (DMerchant.Merchant, City.City)
+resolvePrimaryMerchantCity person = do
+  merchantAccessList <- B.runInReplica $ QAccess.findAllMerchantAccessByPersonId person.id
+  case merchantAccessList of
+    [] -> throwError (InvalidRequest "No access to any merchant")
+    merchantAccessList' -> do
+      let sortedMerchantAccessList = sortOn DAccess.merchantShortId merchantAccessList'
+          groupedByMerchant = groupBy ((==) `on` DAccess.merchantShortId) sortedMerchantAccessList
+          merchantIds = map DAccess.merchantShortId $ map head groupedByMerchant
+      merchants <- QMerchant.findAllByShortIds merchantIds
+      let enabledMerchants = filter (\merchant -> merchant.enabled == Just True) merchants
+      case enabledMerchants of
+        [] -> throwError (InvalidRequest "Account deactivated. Please check with Admin")
+        _ -> do
+          let merchant = head enabledMerchants
+              merchantWithCityList = map (.operatingCity) $ filter (\ma -> ma.merchantId == merchant.id) merchantAccessList'
+              defaultCityPresent = elem merchant.defaultOperatingCity merchantWithCityList
+              city' = if defaultCityPresent then merchant.defaultOperatingCity else head merchantWithCityList
+          pure (merchant, city')
 
 generateLoginRes ::
   ( BeamFlow m r,
@@ -425,6 +433,9 @@ data TwoFaOutcome
     SetupRequired
   | -- | The supplied second factor was wrong or expired.
     TwoFaRejected
+  | -- | PASSKEY: the client must complete the WebAuthn assertion via the dedicated passkey login
+    -- endpoints. No token is minted here; reported to the client via an empty authToken + twoFaMode.
+    PasskeyChallengeRequired
   deriving (Eq)
 
 check2FA ::
@@ -463,6 +474,11 @@ check2FA person mode otp merchant city =
         Just userOtp -> do
           (ok, msg) <- verifyMobileLoginOtp person userOtp
           pure (if ok then Authorized else TwoFaRejected, msg)
+    DRole.PASSKEY ->
+      -- Password step satisfied; the client must complete the WebAuthn assertion through the
+      -- dedicated passkey login endpoints (an assertion can't ride the single `otp` string). No
+      -- token is minted here; see Domain.Action.Dashboard.Passkey.
+      pure (PasskeyChallengeRequired, "Complete sign-in with your passkey.")
 
 -- Redis keys for the MOBILE_OTP login challenge.
 make2FALoginOtpKey :: Id DP.Person -> Text
@@ -1195,6 +1211,10 @@ adminResetTwoFa tokenInfo TwoFaAdminResetReq {..} = do
   DP.assertMayManagePerson tokenInfo target
   -- Clear TOTP secret and disable 2FA on the Person row
   QP.clearPerson2Fa target.id
+  -- Drop any enrolled passkeys and fall back to the default second factor, so a PASSKEY-mode
+  -- user isn't left with no usable factor after the reset.
+  QPK.deleteAllByPersonId target.id
+  QP.updatePersonTwoFaMode target.id DRole.AUTHENTICATOR_APP
   -- Force logout across all sessions
   Auth.cleanCachedTokens target.id
   QR.deleteAllByPersonId target.id

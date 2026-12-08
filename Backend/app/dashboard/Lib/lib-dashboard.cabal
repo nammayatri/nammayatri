@@ -64,6 +64,7 @@ library
       Domain.Action.Dashboard.Entity
       Domain.Action.Dashboard.ForgotPassword
       Domain.Action.Dashboard.Merchant
+      Domain.Action.Dashboard.Passkey
       Domain.Action.Dashboard.PasswordEmail
       Domain.Action.Dashboard.Person
       Domain.Action.Dashboard.Registration
@@ -80,6 +81,7 @@ library
       Domain.Types.MerchantAccess
       Domain.Types.MerchantCityList
       Domain.Types.MerchantPair
+      Domain.Types.PasskeyCredential
       Domain.Types.Person
       Domain.Types.Person.API
       Domain.Types.Person.Type
@@ -102,6 +104,7 @@ library
       Storage.Beam.Merchant
       Storage.Beam.MerchantAccess
       Storage.Beam.MerchantPair
+      Storage.Beam.PasskeyCredential
       Storage.Beam.Person
       Storage.Beam.PersonCapability
       Storage.Beam.PersonResourceAccess
@@ -122,6 +125,7 @@ library
       Storage.Queries.Merchant
       Storage.Queries.MerchantAccess
       Storage.Queries.MerchantPair
+      Storage.Queries.PasskeyCredential
       Storage.Queries.Person
       Storage.Queries.PersonCapability
       Storage.Queries.PersonResourceAccess
@@ -204,11 +208,13 @@ library
     , cassava
     , cereal
     , containers
+    , crypton
     , cryptonite
     , esqueleto
     , euler-hs
     , extra
     , hashable
+    , hourglass
     , http-types
     , lens
     , memory
@@ -232,8 +238,10 @@ library
     , text
     , time
     , unordered-containers
+    , validation
     , vector
     , wai
+    , webauthn
   default-language: Haskell2010
   if flag(Local)
     ghc-options: -Wno-incomplete-uni-patterns -O0 -funfolding-use-threshold20 -fno-cse -fmax-simplifier-iterations1 -fno-specialise-aggressively -j4
