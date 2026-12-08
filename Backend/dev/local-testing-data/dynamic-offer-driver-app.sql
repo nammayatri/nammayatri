@@ -784,3 +784,23 @@ SET logic = regexp_replace(logic, '"minWalletAmountForCashRides":\s*[0-9.]+', '"
   , updated_at = now()
 WHERE domain = 'DRIVER-CONFIG_TransporterConfig'
   AND logic ~ '"minWalletAmountForCashRides":\s*[0-9]';
+
+-- ────────────────────────────────────────────────────────────────────────
+-- 16. Cash rides with an empty wallet (master_to_local config)
+-- Since master_to_local v21, transporter_config.driver_wallet_config for
+-- NAMMA_YATRI_PARTNER Bangalore has minWalletAmountForCashRides = 1 (v20: null).
+-- That turns on the cash wallet check (WalletAccount.cashWalletCheckEnabled), so
+-- every fresh test driver (wallet 0) is dropped from the nearby pool
+-- (GetNearestDrivers filterByWalletBalance) and no ride request reaches a driver.
+-- Section 15 only lowers the value in the dynamic logic rules; this clears it
+-- in transporter_config itself. InternationalRideBookingFlow still covers the
+-- cash wallet minimum flow with its own city config.
+-- ────────────────────────────────────────────────────────────────────────
+UPDATE atlas_driver_offer_bpp.transporter_config tc
+SET driver_wallet_config = (tc.driver_wallet_config::jsonb - 'minWalletAmountForCashRides')::json
+  , updated_at = now()
+FROM atlas_driver_offer_bpp.merchant_operating_city c
+WHERE tc.merchant_operating_city_id = c.id
+  AND c.merchant_short_id = 'NAMMA_YATRI_PARTNER'
+  AND c.city = 'Bangalore'
+  AND tc.driver_wallet_config::jsonb ? 'minWalletAmountForCashRides';
