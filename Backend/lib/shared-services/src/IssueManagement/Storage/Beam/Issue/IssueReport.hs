@@ -41,6 +41,7 @@ data IssueReportT f = IssueReportT
     -- | Ticket id from the (at most one) secondary provider; NULL when the
     -- merchant only writes to a single ticket provider.
     additionalTicketIds :: B.C f (Maybe Text),
+    ticketDisplayId :: B.C f (Maybe Text),
     createdAt :: B.C f Time.LocalTime,
     updatedAt :: B.C f Time.LocalTime,
     chats :: B.C f [Domain.Chat],
