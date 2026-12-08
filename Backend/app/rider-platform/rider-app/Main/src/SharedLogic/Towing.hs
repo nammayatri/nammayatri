@@ -216,7 +216,8 @@ toSummary recovery =
 detail :: DVR.VehicleRecovery -> Flow API.TowingDetail
 detail recovery = do
   now <- getCurrentTime
-  photoViews <- forM recovery.photos $ \photo -> do
+  -- ID documents are no longer photographed (only the encrypted ID number is kept); older ReleaseId photos are not served.
+  photoViews <- forM (filter ((/= "ReleaseId") . (.stage)) recovery.photos) $ \photo -> do
     mbMedia <- mediaFileOf photo.mediaFileId
     let mbPath = do
           path <- mbMedia >>= (.s3FilePath)
@@ -551,10 +552,9 @@ release :: DVR.VehicleRecovery -> API.TowingManageReq -> Flow DVR.VehicleRecover
 release recovery req = do
   unless (recovery.status == DVR.Delivered) $ throwError $ InvalidRequest "A vehicle can be released only after it is delivered"
   unless (recovery.paymentStatus `elem` [DVR.Paid, DVR.Waived]) $ throwError $ InvalidRequest "The fee must be paid or waived before the vehicle is released"
-  -- As ParkWise requires: a photo of the vehicle before it is released and one of the receiver's ID document, each with where it was taken.
+  -- A photo of the vehicle before it is released, with where it was taken. The receiver's ID is not photographed: only its number is kept, encrypted.
   let located stage = any (\photo -> photo.stage == stage && isJust photo.lat && isJust photo.lon) recovery.photos
   unless (located "ReleaseVehicle") $ throwError $ InvalidRequest "A photo of the vehicle before release, with its location, is required"
-  unless (located "ReleaseId") $ throwError $ InvalidRequest "A photo of the receiver's ID document, with its location, is required"
   name <- required "receiverName" req.receiverName
   phone <- required "receiverPhone" req.receiverPhone
   idType <- required "receiverIdType" req.receiverIdType
@@ -608,7 +608,7 @@ field place caller recovery requestorId req = do
   unless (isJust req.status || not (null req.newPhotos)) $ throwError $ InvalidRequest "Send a status, photos, or both"
   now <- getCurrentTime
   forM_ req.newPhotos $ \photo -> do
-    unless (photo.stage `elem` ["Pickup", "Yard", "ReleaseVehicle", "ReleaseId", "Other"]) $ throwError $ InvalidRequest "stage must be Pickup, Yard, ReleaseVehicle, ReleaseId or Other"
+    unless (photo.stage `elem` ["Pickup", "Yard", "ReleaseVehicle", "Other"]) $ throwError $ InvalidRequest "stage must be Pickup, Yard, ReleaseVehicle or Other"
     mbMedia <- mediaFileOf photo.mediaFileId
     unless (maybe False (PV.mediaOfPlace place.id) (mbMedia >>= (.s3FilePath))) $ throwError $ InvalidRequest "Photo not found"
   let added =
