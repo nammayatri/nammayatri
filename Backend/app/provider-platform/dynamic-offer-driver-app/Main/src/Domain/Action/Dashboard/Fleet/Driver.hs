@@ -5384,8 +5384,6 @@ getDriverVehicleInfo merchantShortId opCity mbDashboardLanguage mbVehicleNo mbRc
                   }
       }
 
----------------------------------------------------------------------
-
 defaultAutoAssignConfig :: DFC.AutoAssignConfig
 defaultAutoAssignConfig = DFC.AutoAssignConfig {defaultOn = False, allowDriverToToggle = True, disableDriverAreaAndDistancePreference = False}
 
@@ -5416,7 +5414,7 @@ getDriverFleetConfig merchantShortId opCity requestorId mbFleetOwnerId = do
         allowCancellationByDriver = maybe True (.allowCancellationByDriver) mbFleetConfig,
         ignoreDriverAreaAndDistancePreference = autoAssign.disableDriverAreaAndDistancePreference,
         fleetPoolingPriority = mbFleetConfig >>= (.fleetPoolingPriority),
-        preferencePolicy = Just $ DPP.withImplicitRules (mbFleetConfig >>= (.preferencePolicy))
+        preferencePolicy = Just $ DPP.addDefaultCashRideLock (mbFleetConfig >>= (.preferencePolicy))
       }
 
 postDriverFleetConfigUpdate ::
@@ -5430,7 +5428,7 @@ postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId re
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId
   whenJust req.fleetPoolingPriority $ validatePoolingPrioritySpecialLocations merchantOpCityId
   mbExisting <- QFC.findByPrimaryKey fleetOwner.id
-  DPP.withFleetPolicySave merchant.id merchantOpCityId fleetOwner.id (mbExisting >>= (.preferencePolicy)) req.preferencePolicy $ do
+  DPP.saveFleetPolicy merchant.id merchantOpCityId fleetOwner.id (mbExisting >>= (.preferencePolicy)) req.preferencePolicy $ do
     let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
         autoAssign =
           DFC.AutoAssignConfig
@@ -5471,7 +5469,6 @@ postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId re
               createdAt = now,
               updatedAt = now
             }
-  -- ConfigPilot caches each city's fleet configs (in-memory and Redis); a direct write must clear them.
   invalidateConfigInMem LYT.FleetConfig
   pure Success
 
@@ -5488,7 +5485,6 @@ validatePoolingPrioritySpecialLocations merchantOpCityId priority = do
     areaSpecialLocationId area = SL.pickupSpecialZoneIdFromArea area <|> SL.dropSpecialZoneIdFromArea area
     inCity = maybe False (\loc -> ((.getId) <$> loc.merchantOperatingCityId) == Just merchantOpCityId.getId)
 
--- | The fleet's driver and their vehicle; per-driver auto-assign needs the vehicle, since it applies to that vehicle's tiers.
 getFleetAutoAssignDriver :: ShortId DM.Merchant -> Context.City -> Text -> Id Common.Driver -> Maybe Text -> Flow (Id DMOC.MerchantOperatingCity, DP.Person, DP.Person, [DVST.VehicleServiceTier])
 getFleetAutoAssignDriver merchantShortId opCity requestorId driverId mbFleetOwnerId = do
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId
@@ -5536,17 +5532,13 @@ postDriverFleetDriverAutoAssign ::
 postDriverFleetDriverAutoAssign merchantShortId opCity requestorId driverId mbFleetOwnerId req = do
   (_, _, validatedDriver, cityTiers) <- getFleetAutoAssignDriver merchantShortId opCity requestorId driverId mbFleetOwnerId
   let personId = validatedDriver.id
-  let readDriverAndTiers = do
-        driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
-        vehicle <- QVehicle.findById personId >>= fromMaybeM (VehicleNotFound personId.getId)
-        pure (driver, vehicle, FDS.vehicleAutoAcceptTiers cityTiers vehicle)
-  if req.enable
-    then do
-      -- applyFleetSettings takes the selectedServiceTiers lock itself.
-      (driver, vehicle, tiers) <- readDriverAndTiers
-      when (null tiers) $ throwError NoAutoAcceptTierForVehicle
-      FDS.applyFleetSettings True cityTiers driver vehicle
-    else Redis.withWaitAndLockRedisWithTimeout (SVST.selectedServiceTiersLockKey personId) 5 10 50000 $ do
-      (driver, vehicle, tiers) <- readDriverAndTiers
-      FDS.removeAutoAssign tiers driver vehicle
+  Redis.withWaitAndLockRedisWithTimeout (SVST.selectedServiceTiersLockKey personId) 5 10 50000 $ do
+    driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+    vehicle <- QVehicle.findById personId >>= fromMaybeM (VehicleNotFound personId.getId)
+    let tiers = FDS.vehicleAutoAcceptTiers cityTiers vehicle
+    if req.enable
+      then do
+        when (null tiers) $ throwError NoAutoAcceptTierForVehicle
+        FDS.applyFleetSettings True cityTiers driver vehicle
+      else FDS.removeAutoAssign tiers driver vehicle
   pure Success

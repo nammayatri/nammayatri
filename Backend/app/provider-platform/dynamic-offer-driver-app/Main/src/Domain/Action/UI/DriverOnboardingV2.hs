@@ -39,6 +39,7 @@ import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverLicense as Fields
 import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.DriverPanCard as DPC
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.DriverRCAssociation as Fields
 import Domain.Types.DriverSSN
 import Domain.Types.Extra.IdfyVerification (docTypeToText)
@@ -114,6 +115,7 @@ import SharedLogic.FareCalculator
 import SharedLogic.FarePolicy
 import qualified SharedLogic.Finance.Prepaid as SFPrepaid
 import qualified SharedLogic.Finance.Wallet as SFWallet
+import qualified SharedLogic.FleetDriverSettings as FleetDriverSettings
 import qualified SharedLogic.Merchant as SMerchant
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.PersonBankAccount as SPBA
@@ -605,7 +607,7 @@ postDriverUpdateAirCondition ::
   )
 postDriverUpdateAirCondition (mbPersonId, _, merchantOperatingCityId) API.Types.UI.DriverOnboardingV2.UpdateAirConditionUpdateRequest {..} = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-  void $ DPP.enforcePreferenceChange personId merchantOperatingCityId (DPP.AirConditionedUpdate isAirConditioned)
+  void $ DPP.enforceFleetPolicy personId merchantOperatingCityId DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AirConditioned, Just isAirConditioned)]}
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
   SDO.checkAndUpdateAirConditioned False isAirConditioned personId merchantOperatingCityId cityVehicleServiceTiers Nothing True
   now <- getCurrentTime
@@ -639,6 +641,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
   let isACAllowedForDriver = SDO.checkIfACAllowedForDriver driverInfo (catMaybes serviceTierACThresholds)
   let isACWorkingForVehicle = vehicle.airConditioned /= Just False
   let isACWorking = isACAllowedForDriver && isACWorkingForVehicle
+  autoAcceptLockedByFleet <- maybe False (not . (.allowDriverToToggle)) <$> FleetDriverSettings.getDriverFleetAutoAssignConfig personId merchantOpCityId
   tierOptions <-
     forM driverVehicleServiceTierTypes $ \(tier@VehicleServiceTier {..}, usageRestricted) -> do
       let isNonACDefault = isACCheckEnabledForCity && not isACWorking && isNothing airConditionedThreshold
@@ -714,8 +717,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
 
   airportNow <- getCurrentTime
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
-  let liveTags = Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)
-  locks <- DPP.readScreenLocks personId merchantOpCityId liveTags driverVehicleServiceTierTypes
+  fleetPolicy <- DPP.getFleetPolicyForDriver personId merchantOpCityId
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
       { tiers = tierOptions,
@@ -724,8 +726,8 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
         canSwitchToIntraCity = if canSwitchToIntraCity' then Just driverInfo.canSwitchToIntraCity else Nothing,
         enableForAirport = effectiveAirport,
         airConditioned = mbAirConditioned,
-        autoAcceptLockedByFleet = Just locks.autoAcceptLocked,
-        preferenceControls = Just locks.controls
+        autoAcceptLockedByFleet = Just autoAcceptLockedByFleet,
+        preferenceControls = Just (DPP.preferenceControls fleetPolicy (Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)) driverVehicleServiceTierTypes)
       }
   where
     getDriverCurrentSpecialLocationId personId' =
@@ -791,13 +793,12 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
   -- Todo: Handle oxygen,ventilator here also. For now, frontend can handle
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
-  -- Judged before any write, on the values before the AC write: a switch the AC change moves is not the driver's change.
-  fleetContext <-
-    DPP.enforcePreferenceChange personId merchantOperatingCityId $
-      DPP.ServiceTiersUpdate
-        { airConditioned = (.isWorking) <$> airConditioned,
-          switches = (canSwitchToRental, canSwitchToInterCity, canSwitchToIntraCity),
-          tiers = [DPP.TierChange {tier = t.serviceTierType, isSelected = t.isSelected, autoAccept = t.autoAcceptance >>= (.isSelected)} | t <- tiers]
+  void $
+    DPP.enforceFleetPolicy personId merchantOperatingCityId $
+      DPP.noPreferenceUpdate
+        { DPP.toggles = [(DDPP.AirConditioned, (.isWorking) <$> airConditioned), (DDPP.Rental, canSwitchToRental), (DDPP.InterCity, canSwitchToInterCity), (DDPP.IntraCity, canSwitchToIntraCity)],
+          DPP.resolvesTripTypes = True,
+          DPP.tierUpdates = [DPP.TierUpdate {tier = t.serviceTierType, isSelected = t.isSelected, autoAccept = t.autoAcceptance >>= (.isSelected)} | t <- tiers]
         }
 
   whenJust airConditioned $ \ac -> SDO.checkAndUpdateAirConditioned False ac.isWorking personId merchantOperatingCityId cityVehicleServiceTiers Nothing False
@@ -816,7 +817,7 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
           Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") (show tier) (Yudhishthira.filterExpiredTags' now (fromMaybe [] person.driverTag))
 
     -- A fleet that doesn't let its drivers toggle auto-assign keeps its auto-accept tiers as they are.
-    let fleetLocksAutoAssign = maybe False (not . (.allowDriverToToggle)) fleetContext.autoAssignConfig
+    fleetLocksAutoAssign <- maybe False (not . (.allowDriverToToggle)) <$> FleetDriverSettings.getDriverFleetAutoAssignConfig personId merchantOperatingCityId
     -- Single pass over the driver's own filtered tier list, not cityVehicleServiceTiers -- force-select must never bypass isUsageRestricted.
     driverVehicleServiceTierTypes <- fetchVehicleTierForDriverWithUsageRestriction AllowedVariants (Just driverInfo) (Just vehicle) Nothing (Just cityVehicleServiceTiers) personId merchantOperatingCityId
     tierResults <-
@@ -860,8 +861,30 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
     QVehicle.updateSelectedServiceTiers selectedServiceTierTypes personId
     QVehicle.updateSelectedAutoAcceptTiers selectedAutoAcceptTierTypes personId
 
-    let (canSwitchToRental', canSwitchToInterCity', canSwitchToIntraCity') =
-          resultingTripTypeSwitches driverInfo driverVehicleServiceTierTypes canSwitchToRental canSwitchToInterCity canSwitchToIntraCity
+    {- Atleast one intercity/rental/airport non usage restricted service tier should be selected for getting respective rides -}
+    let canSwitchToInterCity' =
+          foldl
+            ( \canSwitchToInterCityForAnyServiceTierSoFar (selectedServiceTier, isUsageRestricted) ->
+                if isUsageRestricted
+                  then canSwitchToInterCityForAnyServiceTierSoFar
+                  else canSwitchToInterCityForAnyServiceTierSoFar || (fromMaybe driverInfo.canSwitchToInterCity canSwitchToInterCity && fromMaybe True selectedServiceTier.isIntercityEnabled)
+            )
+            False
+            driverVehicleServiceTierTypes
+        canSwitchToRental' =
+          foldl
+            ( \canSwitchToRentalsForAnyServiceTierSoFar (selectedServiceTier, isUsageRestricted) ->
+                if isUsageRestricted
+                  then canSwitchToRentalsForAnyServiceTierSoFar
+                  else canSwitchToRentalsForAnyServiceTierSoFar || (fromMaybe driverInfo.canSwitchToRental canSwitchToRental && fromMaybe True selectedServiceTier.isRentalsEnabled)
+            )
+            False
+            driverVehicleServiceTierTypes
+
+        canSwitchToIntraCity' =
+          if any (\(st, _) -> st.vehicleCategory == Just DVC.CAR) driverVehicleServiceTierTypes && (canSwitchToInterCity' || canSwitchToRental')
+            then fromMaybe driverInfo.canSwitchToIntraCity canSwitchToIntraCity
+            else True
 
     QDI.updateRentalInterCityAndIntraCitySwitch canSwitchToRental' canSwitchToInterCity' canSwitchToIntraCity' personId
     unless (enableForAirport == DI.BLOCKED || enableForAirport == driverInfo.enableForAirport) $

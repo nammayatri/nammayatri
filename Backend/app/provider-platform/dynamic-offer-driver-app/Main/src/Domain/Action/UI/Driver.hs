@@ -164,6 +164,7 @@ import qualified Domain.Types.DriverOperatorAssociation as Fields
 import qualified Domain.Types.DriverPanCard as DPanCard
 import qualified Domain.Types.DriverPlan as DPlan
 import qualified Domain.Types.DriverPoolConfig as Fields
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.DriverQuote as DDrQuote
 import qualified Domain.Types.DriverReferral as DR
 import Domain.Types.DriverStats
@@ -320,6 +321,7 @@ import qualified SharedLogic.Finance.PostpaidFeeInvoice as PostpaidFeeInvoice
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidAvailableBalanceByOwner, hasPrepaidCreditsValidAt)
 import qualified SharedLogic.Finance.Wallet as FWallet
 import qualified SharedLogic.Finance.WalletFloor as WalletFloor
+import qualified SharedLogic.FleetDriverSettings as FleetDriverSettings
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.IncentiveJourney as SLJourney
 import qualified SharedLogic.Merchant as SMerchant
@@ -1722,12 +1724,22 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
   whenJust req.preferredMapProvider $ \mp ->
     whenJust transporterConfig'.supportedMapProviders $ \supported ->
       unless (mp `elem` supported) $ throwError $ InvalidRequest "Map provider not supported by merchant"
-  -- Fleet preference locks, checked before any write so a rejected request does not leave a partial update.
-  let legacyTierRebuild = isJust mVehicle && (isJust req.canDowngradeToSedan || isJust req.canDowngradeToHatchback || isJust req.canDowngradeToTaxi || isJust req.canSwitchToRental || isJust req.canSwitchToInterCity)
-      tierRebuild = (req.canSwitchToRental, req.canSwitchToInterCity, req.canSwitchToIntraCity) <$ guard legacyTierRebuild
+  let rebuildsTiers = isJust mVehicle && (isJust req.canDowngradeToSedan || isJust req.canDowngradeToHatchback || isJust req.canDowngradeToTaxi || isJust req.canSwitchToRental || isJust req.canSwitchToInterCity)
       tripDistanceSent = isJust req.tripDistanceMaxThreshold || isJust req.tripDistanceMinThreshold
-  fleetContext <-
-    DPP.enforcePreferenceChange personId merchantOpCityId DPP.ProfileUpdate {enableCashRide = req.enableCashRide, tripDistanceSent, tierRebuild}
+  mbFleetPolicy <-
+    if rebuildsTiers || tripDistanceSent || isJust req.enableCashRide
+      then
+        Just
+          <$> DPP.enforceFleetPolicy
+            personId
+            merchantOpCityId
+            DPP.noPreferenceUpdate
+              { DPP.toggles =
+                  [(DDPP.CashRide, req.enableCashRide), (DDPP.TripDistance, True <$ guard tripDistanceSent)]
+                    <> if rebuildsTiers then [(DDPP.Rental, req.canSwitchToRental), (DDPP.InterCity, req.canSwitchToInterCity), (DDPP.IntraCity, req.canSwitchToIntraCity)] else [],
+                DPP.rebuildsTiers
+              }
+      else pure Nothing
   -- Compute vehicle-related fields (use existing values if no vehicle or no request)
   (canDowngradeToSedan, canDowngradeToHatchback, canDowngradeToTaxi, canSwitchToRental, canSwitchToInterCity, canSwitchToIntraCity, availableUpiApps) <-
     case mVehicle of
@@ -1805,8 +1817,10 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
   when (isJust req.canDowngradeToSedan || isJust req.canDowngradeToHatchback || isJust req.canDowngradeToTaxi || isJust req.canSwitchToRental || isJust req.canSwitchToInterCity || isJust req.availableUpiApps || isJust req.isPetModeEnabled || isJust req.tripDistanceMaxThreshold || isJust req.tripDistanceMinThreshold || isJust req.maxPickupRadius || isJust req.isSilentModeEnabled || isJust req.rideRequestVolume || isJust req.isTTSEnabled || isJust req.isHighAccuracyLocationEnabled || isJust req.rideRequestVolumeEnabled || isJust req.address || isJust req.addressDocumentType || isJust req.nomineeName || isJust req.nomineeRelationship || isJust req.preferredMapProvider) $ do
     QDriverInformation.updateDriverInformation canDowngradeToSedan canDowngradeToHatchback canDowngradeToTaxi canSwitchToRental canSwitchToInterCity canSwitchToIntraCity availableUpiApps isPetModeEnabled tripDistanceMaxThreshold tripDistanceMinThreshold maxPickupRadius isSilentModeEnabled rideRequestVolume isTTSEnabled isHighAccuracyLocationEnabled rideRequestVolumeEnabled driverInfo.onboardingAs legacyAddress legacyAddressDocumentType legacyNomineeName legacyNomineeRelationship preferredMapProvider person.id
 
-  -- Synced so the driver pool sees it immediately. A fleet driver's is the association flag, the one dispatch reads.
-  whenJust req.enableCashRide $ DPP.writeCashRide fleetContext personId
+  -- driver_information.enableCashRide (unset means cash rides allowed); synced so the driver pool sees it immediately.
+  whenJust req.enableCashRide $ \enableCashRide -> case mbFleetPolicy >>= (.fleetAssociation) of
+    Just association -> unless (maybe False (DPP.isLockedOrHidden DDPP.CashRide) mbFleetPolicy) $ QFDA.updateEnableCashRideForAssociations (Just enableCashRide) 1 [association]
+    Nothing -> QFDA.updateEnableCashRideForDriversWithSync (Just enableCashRide) 1 [personId]
 
   whenJust req.onboardingAs $ \reqOnboardingAs ->
     SOnboardingComms.chooseOnboardingAs transporterConfig' SGuard.None person reqOnboardingAs
@@ -1827,11 +1841,10 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
         let reqDriverTagWithExpiry = Yudhishthira.addTagExpiry petTag (mbNammTag >>= (.validity)) now
         return $ Yudhishthira.replaceTagNameValue person.driverTag reqDriverTagWithExpiry
       else return $ Yudhishthira.removeTagName person.driverTag petTag
-  -- Saving a trip distance brings the driver's limit back after a fleet that ignored it, unless they are still in one.
   let distanceTag = LYT.TagNameValue AreaPref.distancePreferenceEnabledTagName
   clearDistanceTag <-
     if (isJust req.tripDistanceMaxThreshold || isJust req.tripDistanceMinThreshold) && Yudhishthira.elemTagName distanceTag tag
-      then pure $ not (maybe False (.disableDriverAreaAndDistancePreference) fleetContext.autoAssignConfig)
+      then not . maybe False (.disableDriverAreaAndDistancePreference) <$> FleetDriverSettings.getDriverFleetAutoAssignConfig personId merchantOpCityId
       else pure False
   let updatedTag = if clearDistanceTag then Yudhishthira.removeTagName (Just tag) distanceTag else tag
   unless (Just (Yudhishthira.showRawTags updatedTag) == (Yudhishthira.showRawTags <$> person.driverTag)) $
@@ -2127,7 +2140,9 @@ getNearbySearchRequests ::
     CacheFlow m r,
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
-    ClickhouseFlow m r
+    ClickhouseFlow m r,
+    HasField "enableAPILatencyLogging" r Bool,
+    HasField "enableAPIPrometheusMetricLogging" r Bool
   ) =>
   (Id SP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Maybe (Id DST.SearchTry) ->
