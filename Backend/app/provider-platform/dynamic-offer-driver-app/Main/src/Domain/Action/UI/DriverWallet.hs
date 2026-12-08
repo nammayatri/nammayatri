@@ -351,7 +351,8 @@ groupLedgerItems groupOf = mergeConfiguredLines lineKeyOf merge
                 { WalletLedgerEntryItem.itemReference = key,
                   WalletLedgerEntryItem.itemName = name,
                   WalletLedgerEntryItem.itemValue = sum (fmap (.itemValue) parts),
-                  WalletLedgerEntryItem.isDisplayOnly = if length parts > 1 then Just True else firstPart.isDisplayOnly
+                  WalletLedgerEntryItem.isDisplayOnly = if length parts > 1 then Just True else firstPart.isDisplayOnly,
+                  WalletLedgerEntryItem.reason = if length parts > 1 then Nothing else firstPart.reason
                 } ::
                 DriverWallet.WalletLedgerEntryItem
 
@@ -1305,7 +1306,8 @@ mkLedgerEntryItem nameOf isVat accountIds mbControlAccId e =
       entityReferenceType = e.entityReferenceType,
       entityReferenceId = e.entityReferenceId,
       reversalOf = e.reversalOf,
-      isDisplayOnly = Nothing
+      isDisplayOnly = Nothing,
+      reason = e.metadataV2 >>= (.reason)
     }
 
 ledgerAccountLabel :: Maybe (Id Account) -> FLedgerEntry.LedgerEntry -> Text
@@ -1372,7 +1374,8 @@ withOnlineTaxBreakup nameOf taxLegs items = case appliedLegs of
           entityReferenceType = leg.entityReferenceType,
           entityReferenceId = leg.entityReferenceId,
           reversalOf = Nothing,
-          isDisplayOnly = Just True
+          isDisplayOnly = Just True,
+          reason = Nothing
         }
 
 --------------------------------------------------------------------------------
