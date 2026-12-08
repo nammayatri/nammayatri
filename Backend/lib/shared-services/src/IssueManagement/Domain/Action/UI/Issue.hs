@@ -73,9 +73,9 @@ data ServiceHandle m = ServiceHandle
     -- | Create a ticket on the primary provider and (rider-app only) on the
     -- at-most-one secondary provider configured on the merchant. The returned
     -- tuple pairs the primary provider's response with the secondary's
-    -- ticketId, if that call succeeded. Driver-app returns 'Nothing' for the
+    -- response, if that call succeeded. Driver-app returns 'Nothing' for the
     -- secondary component.
-    createTicket :: Id Merchant -> Id MerchantOperatingCity -> TIT.CreateTicketReq -> m (TIT.CreateTicketResp, Maybe Text),
+    createTicket :: Id Merchant -> Id MerchantOperatingCity -> TIT.CreateTicketReq -> m (TIT.CreateTicketResp, Maybe TIT.CreateTicketResp),
     -- | Update the primary provider's ticket (using 'req.ticketId') and, when
     -- present, best-effort update the secondary provider's mirrored ticket
     -- using its own ticketId. Pass 'Nothing' to update only the primary —
@@ -1041,12 +1041,14 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
       Right _ -> pure ()
     ticketResponse <- withTryCatch "createTicket:issueReport" (issueHandle.createTicket merchantId mocId ticket)
     case ticketResponse of
-      Right (primaryResp, additionalId) -> do
-        QIR.updateTicketIds issueReport.id primaryResp.ticketId additionalId
+      Right (primaryResp, mbSecondaryResp) -> do
+        let additionalId = (.ticketId) <$> mbSecondaryResp
+            displayId = (mbSecondaryResp >>= (.ticketDisplayId)) <|> primaryResp.ticketDisplayId
+        QIR.updateTicketIds issueReport.id primaryResp.ticketId additionalId displayId
         -- issueReport (built before this API call) still has ticketId/additionalTicketIds
         -- as Nothing; use the updated value below so forwarding carries the real
         -- provider ticket id rather than falling back on the internal issueReportId.
-        let issueReportWithTicket = issueReport {D.ticketId = Just primaryResp.ticketId, D.additionalTicketIds = additionalId}
+        let issueReportWithTicket = issueReport {D.ticketId = Just primaryResp.ticketId, D.additionalTicketIds = additionalId, D.ticketDisplayId = displayId}
         -- Replay whatever pre-ticket history didn't already become the ticket
         -- body, in order.
         forwardResolvedHistory remainingHistory issueReportWithTicket identifier issueHandle
@@ -1093,6 +1095,7 @@ createIssueReportImpl creationContext (personId, merchantId) mbLanguage Common.I
             deleted = False,
             ticketId = Nothing,
             additionalTicketIds = Nothing,
+            ticketDisplayId = Nothing,
             ticketFormFields = Nothing,
             createdAt = now,
             updatedAt = now,

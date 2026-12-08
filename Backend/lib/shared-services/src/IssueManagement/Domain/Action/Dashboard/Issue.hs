@@ -292,6 +292,7 @@ createIssueReportV2 _merchantShortId _city Common.IssueReportReqV2 {..} issueHan
             issueFlowType = Nothing,
             submitLabel = Nothing,
             additionalTicketIds = Nothing,
+            ticketDisplayId = Nothing,
             ticketFormFields = Nothing,
             scheduledBookingTransactionId = Nothing,
             ..
