@@ -82,7 +82,7 @@ import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleServiceTier as DVST
 import qualified Domain.Types.VehicleVariant as DVST
 import qualified Domain.Types.Yudhishthira as Y
-import Domain.Utils (mapConcurrently)
+import Domain.Utils (mapConcurrently, mapConcurrentlyInChunks)
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude ((+||), (||+))
@@ -456,8 +456,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
         est <- transformReserveRideEsttoEst (fromJust reserveRideEstimate)
         return [est]
 
-  withTimeAPI "search" "createEstimates" $ QEst.createMany estimates
-  withTimeAPI "search" "createQuotes" $ for_ quotes QQuote.create
+  withTimeAPI "search" "createEstimates" . void $ mapConcurrentlyInChunks 5 "createEstimate" QEst.create estimates
+  withTimeAPI "search" "createQuotes" . void $ mapConcurrentlyInChunks 5 "createQuote" QQuote.create quotes
 
   unless sReq.isShadowSearch $ do
     forM_ estimates $ \est -> triggerEstimateEvent EstimateEventData {estimate = est, merchantId = merchantId'}

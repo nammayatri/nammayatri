@@ -504,7 +504,7 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
 
   Metrics.startSearchMetrics merchant.name searchRequest.id.getId
   -- triggerSearchEvent SearchEventData {searchRequest = searchRequest}
-  withTimeAPI "rideSearch" "createSearchRequest" $ QSearchRequest.createDSReq searchRequest
+  withTimeAPI "rideSearch" "createSearchRequest" $ QSearchRequest.createDSReqWithNewLocations searchRequest
   -- Cache person -> current txnId so subsequent rider UI requests resolve
   -- dynamic-logic rollout / config-pilot config stickily for this transaction.
   setTxnIdForPerson person.id searchRequest.id.getId

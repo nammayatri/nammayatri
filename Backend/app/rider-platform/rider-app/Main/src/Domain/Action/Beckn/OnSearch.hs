@@ -78,6 +78,7 @@ import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.SpecialZoneQuote as DSpecialZoneQuote
 import Domain.Types.VehicleVariant
 import qualified Domain.Types.VehicleVariant as DV
+import Domain.Utils (runConcurrentlyInChunks)
 import Environment
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -391,10 +392,10 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
         -- Estimate and quote ids were just made by generateGUID above, so no fare_breakup_info row can
         -- exist for them yet: create directly instead of upsert (no per-entity lock, no lookup that
         -- always misses KV and falls through to Postgres). This block already holds estimateBuildLock.
-        forM_ (zip estimates preferredEstimatesInfo) $ \(estimate, estimateInfo) ->
-          whenJust estimateInfo.fareBreakups $ \items -> SFareBreakupInfo.createFareBreakupInfoRow estimate.id.getId DFareBreakup.ESTIMATE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
-        forM_ (zip quotes preferredQuotesInfo) $ \(quote, quoteInfo) ->
-          whenJust quoteInfo.fareBreakups $ \items -> SFareBreakupInfo.createFareBreakupInfoRow quote.id.getId DFareBreakup.QUOTE items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+        let createFareBreakup entityId entityType items = SFareBreakupInfo.createFareBreakupInfoRow entityId entityType items (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+        runConcurrentlyInChunks 5 "createFareBreakupInfo" $
+          [createFareBreakup estimate.id.getId DFareBreakup.ESTIMATE items | (estimate, estimateInfo) <- zip estimates preferredEstimatesInfo, Just items <- [estimateInfo.fareBreakups]]
+            <> [createFareBreakup quote.id.getId DFareBreakup.QUOTE items | (quote, quoteInfo) <- zip quotes preferredQuotesInfo, Just items <- [quoteInfo.fareBreakups]]
         -- Same reason as the guard in Domain.Action.UI.Search: a pending booking fee is the
         -- rider's only route back to the pay-fee screen and nothing re-derives it. on_search
         -- fires for every search, including one made while a fee is owed, so clearing

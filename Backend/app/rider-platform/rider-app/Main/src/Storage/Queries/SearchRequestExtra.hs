@@ -1,6 +1,7 @@
 module Storage.Queries.SearchRequestExtra where
 
 import Control.Applicative ((<|>))
+import Data.List (nubBy)
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
@@ -8,6 +9,7 @@ import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import Domain.Types.SearchRequest
+import Domain.Utils (runConcurrentlyInChunks)
 import EulerHS.Prelude (whenNothingM_)
 import Kernel.Beam.Functions
 import qualified Kernel.External.Payment.Interface as Payment
@@ -38,13 +40,23 @@ createStopsLocation :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [DL.Locati
 createStopsLocation = QL.createMany
 
 createDSReq :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => SearchRequest -> m ()
-createDSReq searchRequest = do
-  createStopsLocation searchRequest.stops
+createDSReq = createDSReqWith (\location -> whenNothingM_ (QL.findById location.id) $ QL.create location)
+
+createDSReqWithNewLocations :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => SearchRequest -> m ()
+createDSReqWithNewLocations = createDSReqWith QL.create
+
+createDSReqWith :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => (DL.Location -> m ()) -> SearchRequest -> m ()
+createDSReqWith createEndpoint searchRequest = do
   mappings <-
     SLM.buildFreshLocationMappings searchRequest.id.getId DLM.SEARCH_REQUEST (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId) $
       [searchRequest.fromLocation.id] <> map (.id) searchRequest.stops <> maybeToList ((.id) <$> searchRequest.toLocation)
-  QLM.createMany mappings
-  create searchRequest
+  let stopIds = map (.id) searchRequest.stops
+      endpoints = nubBy (\a b -> a.id == b.id) $ filter (\location -> location.id `notElem` stopIds) (searchRequest.fromLocation : maybeToList searchRequest.toLocation)
+  runConcurrentlyInChunks 5 "createSearchRequestLocations" $
+    map QL.create searchRequest.stops
+      <> map QLM.create mappings
+      <> map createEndpoint endpoints
+  createDSReq' searchRequest
 
 findById :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id SearchRequest -> m (Maybe SearchRequest)
 findById (Id searchRequestId) = findOneWithKV [Se.Is BeamSR.id $ Se.Eq searchRequestId]
