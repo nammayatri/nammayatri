@@ -13,8 +13,8 @@
 -}
 
 -- | The judge job (SharedLogic.BehaviourManagement.Judge): runs the rulebook of every behaviour
--- with an offence pending for the driver, most severe first, never while the driver is on a
--- ride. No retries and no rescheduling: a driver on a ride is judged at that ride's end.
+-- with an offence (a rider complaint or a low rating) pending for the driver, most severe first,
+-- never while the driver is on a ride. No retries and no rescheduling: a driver on a ride is judged at that ride's end.
 module SharedLogic.Allocator.Jobs.JudgeBehaviour
   ( judgeBehaviour,
   )
@@ -24,6 +24,7 @@ import qualified Data.Aeson as A
 import Data.List (sortOn)
 import qualified Data.Text as T
 import qualified Domain.Types.DriverInformation as DI
+import qualified Domain.Types.DriverStats as DDS
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.TransporterConfig as DTC
@@ -45,6 +46,7 @@ import qualified SharedLogic.BehaviourManagement.RunRules as RunRules
 import SharedLogic.External.LocationTrackingService.Types
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.DriverStats as QDriverStats
 import Tools.Error
 import Tools.Metrics (CoreMetrics)
 
@@ -227,8 +229,9 @@ judgeDomain transporterConfig driverId merchantOpCityId domain = do
               }
           cooldownTags = Judge.judgeCooldownTags domain
       logInfo $ "Judge: running " <> show domain <> " for driver " <> driverId.getId <> " with cooldown tags " <> show cooldownTags
+      entityState <- entityStateFor domain driverId
       localTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
-      output <- RunRules.runBehaviourRules domain merchantOpCityId localTime counterConfig actionEvent (A.object []) cooldownTags
+      output <- RunRules.runBehaviourRules domain merchantOpCityId localTime counterConfig actionEvent entityState cooldownTags
       let dispatchCtx =
             BehaviorDispatch.DispatchContext
               { merchantId = transporterConfig.merchantId,
@@ -244,3 +247,26 @@ judgeDomain transporterConfig driverId merchantOpCityId domain = do
     Left err -> do
       logError $ "Judge: " <> show domain <> " failed for driver " <> driverId.getId <> " and is not retried: " <> show err
       pure DomainFailed
+
+-- | The driver data a behaviour's rules read as entityState. A behaviour that needs driver data adds
+-- its own case here; the others get {}. Keep in step with the control-center catalog's events.facts
+-- (src/modules/chitragupta/utils/catalogData.ts): a fact CC offers that is not sent here reads as
+-- missing, compares false, and its rung never fires.
+entityStateFor ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  LYT.LogicDomain ->
+  Id DP.Person ->
+  m A.Value
+entityStateFor domain driverId = case domain of
+  LYT.RATING_BEHAVIOR -> do
+    stats :: DDS.DriverStats <-
+      QDriverStats.findById driverId
+        >>= fromMaybeM (InternalError $ "driver_stats not found for driver " <> driverId.getId)
+    let entityState =
+          A.object
+            [ "lifetimeRating" A..= stats.rating,
+              "lifetimeRatingCount" A..= fromMaybe 0 stats.totalRatings
+            ]
+    logInfo $ "Judge: " <> show domain <> " entity state for driver " <> driverId.getId <> ": " <> decodeUtf8 (A.encode entityState)
+    pure entityState
+  _ -> pure (A.object [])
