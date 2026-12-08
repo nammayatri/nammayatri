@@ -1102,8 +1102,8 @@ rideCompletedReqHandler ValidatedRideCompletedReq {..} = do
     fork "event_tracking: first_ride_completed" $
       ET.trackEvent booking.merchantId booking.merchantOperatingCityId (ET.FirstRideCompleted (getId booking.riderId))
 
-  fork "remove new user namma tag" $
-    CQPerson.removeNewUserTag person
+  fork "mark not new user namma tag" $
+    CQPerson.markNotNewUser person
 
   when (riderConfig.enableRideEndOffers) $ do
     fork "computing offers namma tag" $

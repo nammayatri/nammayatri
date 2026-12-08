@@ -1325,7 +1325,7 @@ createPerson req identifierType notificationToken mbBundleVersion mbClientVersio
       m ()
     addNammaTags hasPreviousBookings person tagData = do
       newPersonTags <- withTryCatch "computeNammaTagsWithExpiry:Login" (LYDL.computeNammaTagsWithExpiryAndDebugLog LYDL.Rider (cast person.merchantOperatingCityId) Yudhishthira.Login Nothing tagData)
-      let tags = nub (fromMaybe [] person.customerNammaTags <> fromMaybe [] (eitherToMaybe newPersonTags) <> [CQP.newUserTag | not hasPreviousBookings])
+      let tags = nub (fromMaybe [] person.customerNammaTags <> fromMaybe [] (eitherToMaybe newPersonTags) <> [if hasPreviousBookings then CQP.notNewUserTag else CQP.newUserTag])
       CQP.updateCustomerTags (Just tags) tagData.id
 
     hasCompletedRidesOnDeletedAccounts :: (EsqDBFlow m r, CacheFlow m r) => Text -> m Bool
