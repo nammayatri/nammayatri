@@ -339,7 +339,11 @@ removeRun merchant booking = do
   whenJust mbQuote $ \quote -> do
     mbLastTry <- QST.findLastByRequestId quote.searchRequestId
     whenJust (mfilter ((== DST.ACTIVE) . (.status)) mbLastTry) $ \lastTry -> QST.updateStatus DST.CANCELLED lastTry.id
-  when (booking.status `notElem` [DRB.CANCELLED, DRB.COMPLETED]) $ SBooking.cancelBooking booking Nothing merchant
+  when (booking.status `notElem` [DRB.CANCELLED, DRB.COMPLETED]) $ do
+    -- an assigned run has a ride: the cancel needs its driver, else it throws PersonNotFound after cancelling and the
+    -- booking below is never deleted (the trip then reads as already there and is never made a run again)
+    mbDriver <- QRide.findActiveByRBId booking.id >>= maybe (pure Nothing) (QPerson.findById . (.driverId))
+    SBooking.cancelBooking booking mbDriver merchant
   whenJust mbQuote $ \quote -> QSR.deleteSharedRunSearchRequest quote.searchRequestId
   QRB.deleteSharedRunBooking booking.id
 
