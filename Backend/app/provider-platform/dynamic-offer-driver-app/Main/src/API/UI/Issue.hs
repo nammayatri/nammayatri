@@ -344,7 +344,7 @@ castRideInfo merchantId merchantOpCityId rideId = do
 -- Driver-app does not fan out ticket writes to a secondary provider, so
 -- create returns the primary response paired with 'Nothing' and update
 -- ignores the trailing secondary-ticketId argument.
-castCreateTicket :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.CreateTicketReq -> Flow (TIT.CreateTicketResp, Maybe Text)
+castCreateTicket :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.CreateTicketReq -> Flow (TIT.CreateTicketResp, Maybe TIT.CreateTicketResp)
 castCreateTicket merchantId merchantOpCityId req = do
   resp <- TT.createTicket (cast merchantId) (cast merchantOpCityId) req
   pure (resp, Nothing)
