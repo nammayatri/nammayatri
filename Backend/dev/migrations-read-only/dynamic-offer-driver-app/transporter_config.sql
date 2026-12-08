@@ -1404,3 +1404,8 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN max_stops_on_on
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN kapture_callback_config jsonb ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN customer_referral_enabled boolean ;

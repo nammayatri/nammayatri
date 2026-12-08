@@ -855,6 +855,7 @@ library
       SharedLogic.QuickRetry
       SharedLogic.RCTakeoverVerification
       SharedLogic.RCTransferNotice
+      SharedLogic.ReferralProgram
       SharedLogic.Reminder.Helper
       SharedLogic.RenderInvoiceFromTemplate
       SharedLogic.Ride

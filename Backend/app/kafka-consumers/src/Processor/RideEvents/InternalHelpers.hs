@@ -76,6 +76,7 @@ import "dynamic-offer-driver-app" SharedLogic.FareCalculator (timeZoneIST)
 import "dynamic-offer-driver-app" SharedLogic.Finance.PostActions (PostActionsEnv)
 import "dynamic-offer-driver-app" SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
 import "dynamic-offer-driver-app" SharedLogic.Finance.Wallet (createWalletEntryDelta, walletReferenceD2DReferral)
+import qualified "dynamic-offer-driver-app" SharedLogic.ReferralProgram as SRP
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.Merchant.LeaderBoardConfig as QLeaderConfig
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified "dynamic-offer-driver-app" Storage.CachedQueries.Merchant.PayoutConfig as CPC
@@ -149,22 +150,19 @@ sendReferralFCM validRide ride booking mbRiderDetails transporterConfig = do
       maybe False (\referredAt -> referredAt >= programStartDate) riderDetails.referredAt
 
     updateReferralStats referredCustomerId referredDriverId mbDailyStats localTime driver merchantOpCityId payoutConfig referredDriver = do
-      driverInfo <- QDI.findById (cast referredDriverId) >>= fromMaybeM (PersonNotFound referredDriverId.getId)
-      when (isNothing driverInfo.payoutVpa) do
-        mbMerchantPN_ <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Payout_VpaAlert Nothing Nothing driver.language Nothing
-        whenJust mbMerchantPN_ $ \merchantPN_ -> do
-          let entityData = mkNotifReq referredDriverId.getId (pushContentOfRow merchantPN_ [("rewardAmount", show payoutConfig.referralRewardAmountPerRide)])
-          notifyDriverOnEvents merchantOpCityId driver.id driver.deviceToken entityData merchantPN_.fcmNotificationType
-      mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Payout_ReferralReward Nothing Nothing driver.language Nothing
-      whenJust mbMerchantPN $ \merchantPN -> do
-        let entityData = mkNotifReq referredDriverId.getId (pushContentOfRow merchantPN [("rewardAmount", show payoutConfig.referralRewardAmountPerRide)])
-        notifyDriverOnEvents merchantOpCityId driver.id driver.deviceToken entityData merchantPN.fcmNotificationType
-      let baseReferralAmount = payoutConfig.referralRewardAmountPerRide
-          (deltaReferralEarnings, newPayoutStatus) =
-            case payoutConfig.d2dPayoutType of
-              DPC.NO_PAYOUT -> (0.0, DDS.Success)
-              DPC.DIRECT_PAYOUT -> (baseReferralAmount, DDS.Verifying)
-              DPC.WALLET -> (baseReferralAmount, DDS.Success)
+      let (deltaReferralEarnings, newPayoutStatus) = SRP.rewardAndPayoutStatus payoutConfig.d2dPayoutType payoutConfig.referralRewardAmountPerRide
+      -- tell the driver about a reward only when one is paid
+      when (deltaReferralEarnings > 0) $ do
+        driverInfo <- QDI.findById (cast referredDriverId) >>= fromMaybeM (PersonNotFound referredDriverId.getId)
+        when (isNothing driverInfo.payoutVpa) do
+          mbMerchantPN_ <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Payout_VpaAlert Nothing Nothing driver.language Nothing
+          whenJust mbMerchantPN_ $ \merchantPN_ -> do
+            let entityData = mkNotifReq referredDriverId.getId (pushContentOfRow merchantPN_ [("rewardAmount", show deltaReferralEarnings)])
+            notifyDriverOnEvents merchantOpCityId driver.id driver.deviceToken entityData merchantPN_.fcmNotificationType
+        mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Payout_ReferralReward Nothing Nothing driver.language Nothing
+        whenJust mbMerchantPN $ \merchantPN -> do
+          let entityData = mkNotifReq referredDriverId.getId (pushContentOfRow merchantPN [("rewardAmount", show deltaReferralEarnings)])
+          notifyDriverOnEvents merchantOpCityId driver.id driver.deviceToken entityData merchantPN.fcmNotificationType
 
       driverStats <- QDriverStats.findByPrimaryKey referredDriverId >>= fromMaybeM (PersonNotFound referredDriverId.getId)
       QDriverStats.updateTotalValidRidesAndPayoutEarnings (driverStats.totalValidActivatedRides + 1) (driverStats.totalPayoutEarnings + deltaReferralEarnings) referredDriverId
@@ -285,7 +283,9 @@ sendDriverToDriverReferralReward validRide ride _booking mbRiderDetails transpor
       mbVehicle <- QV.findById referringDriverId
       let vehicleCategory = fromMaybe DVC.AUTO_CATEGORY ((.category) =<< mbVehicle)
       payoutConfig <- CPC.findByPrimaryKey referringDriver.merchantOperatingCityId vehicleCategory Nothing >>= fromMaybeM (PayoutConfigNotFound (show vehicleCategory) referringDriver.merchantOperatingCityId.getId)
-      when (payoutConfig.isPayoutEnabled && driverInfo.isBlockedForReferralPayout /= Just True) $ do
+      -- the referring driver is the one paid, so it is their block that counts
+      referringDriverInfo <- QDI.findById (cast referringDriverId) >>= fromMaybeM (PersonNotFound referringDriverId.getId)
+      when (payoutConfig.isPayoutEnabled && referringDriverInfo.isBlockedForReferralPayout /= Just True) $ do
         let totalPayoutCount = maybe 0 (\s -> s.referralCounts + s.d2dReferralCounts) mbDailyStats
             isMaxReferralExceeded = totalPayoutCount <= transporterConfig.maxPayoutReferralForADay
         when isMaxReferralExceeded $
@@ -295,18 +295,13 @@ sendDriverToDriverReferralReward validRide ride _booking mbRiderDetails transpor
   where
     updateReferralStatsForDriverToDriver referringDriverId mbDailyStats localTime payoutConfig referringDriver = do
       d2dRewardAmount <-
-        case payoutConfig.d2dPayoutType of
-          DPC.WALLET -> getD2DRewardAmount payoutConfig
-          DPC.DIRECT_PAYOUT -> getD2DRewardAmount payoutConfig
-          DPC.NO_PAYOUT -> pure 0.0
+        if SRP.isPaidPayoutType payoutConfig.d2dPayoutType
+          then getD2DRewardAmount payoutConfig
+          else pure 0.0
 
       driverStats <- QDriverStats.findByPrimaryKey referringDriverId >>= fromMaybeM (PersonNotFound referringDriverId.getId)
 
-      let (deltaD2dEarnings, newPayoutStatus) =
-            case payoutConfig.d2dPayoutType of
-              DPC.NO_PAYOUT -> (0.0, DDS.Success)
-              DPC.DIRECT_PAYOUT -> (d2dRewardAmount, DDS.Verifying)
-              DPC.WALLET -> (d2dRewardAmount, DDS.Success)
+      let (deltaD2dEarnings, newPayoutStatus) = SRP.rewardAndPayoutStatus payoutConfig.d2dPayoutType d2dRewardAmount
 
       QDriverStats.updateTotalValidRidesAndPayoutEarnings (driverStats.totalValidActivatedRides + 1) (driverStats.totalPayoutEarnings + deltaD2dEarnings) referringDriverId
       QDriverStats.updateD2dReferralCount (driverStats.d2dReferralCount + 1) (driverStats.totalReferralCounts + 1) referringDriverId
