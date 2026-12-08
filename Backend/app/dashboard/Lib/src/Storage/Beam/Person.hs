@@ -66,6 +66,6 @@ instance B.Table PersonT where
 
 type Person = PersonT Identity
 
-$(enableKVPG ''PersonT ['id] [])
+$(enableKVPG ''PersonT ['id] [['emailHash], ['mobileNumberHash]])
 
 $(mkTableInstancesGenericSchema ''PersonT "person")
