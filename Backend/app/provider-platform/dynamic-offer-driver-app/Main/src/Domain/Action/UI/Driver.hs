@@ -2603,36 +2603,51 @@ acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOffe
     whenJust mbShortOf $ \minBalance ->
       throwError (InvalidRequest $ "Insufficient wallet balance to accept a scheduled ride. You need a minimum balance of " <> show minBalance <> ".")
   when booking.isScheduled $ SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
-  when booking.isScheduled $ removeBookingFromRedis booking
+  mFleetAssociation <- QFDA.findByDriverId driver.id True
+  let mFleetOwnerId = mFleetAssociation <&> (.fleetOwnerId) <&> Id
   isBookingCancelled' <- CS.isBookingCancelled booking.id
   when isBookingCancelled' $ throwError (InternalError "BOOKING_CANCELLED")
   assignmentClaimed <- CS.tryMarkBookingAssignmentInprogress booking.id
   unless assignmentClaimed $ throwError RideRequestAlreadyAccepted
-  unless (booking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
-  mFleetAssociation <- QFDA.findByDriverId driver.id True
-  whenJust mbSearchTry $ \searchTry -> do
-    QST.updateStatus DST.COMPLETED searchTry.id
-    QST.markReallocationOutcome searchTry
-  whenJust mbDriverSReqFD $ \sReqFD -> QBooking.updateDqDurationToPickup booking.id sReqFD.durationToPickup
-  (ride, rideDetails, vehicle) <-
+  -- Past the claim the booking is this driver's to assign, so every failure undoes the accept: it releases
+  -- the claim (else retries read RideRequestAlreadyAccepted for its 120s TTL) and, when no ride was created,
+  -- voids the booking's holds and puts a scheduled booking back on the board.
+  assignResult <- withTryCatch "acceptStaticOfferDriverRequest:assign" $ do
+    unless (booking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
+    -- This accept's only cash-ride wallet check, before the booking leaves the board:
+    -- initializeRide finds the hold it places and does not check again.
+    reserveCashRideWalletForBooking transporterConfig driver booking mFleetOwnerId
+    -- Closed before initializeRide so the allocator stops dispatching it; a short wallet above leaves it open.
+    whenJust mbSearchTry $ \searchTry -> do
+      QST.updateStatus DST.COMPLETED searchTry.id
+      QST.markReallocationOutcome searchTry
+    when booking.isScheduled $ removeBookingFromRedis booking
+    whenJust mbDriverSReqFD $ \sReqFD -> QBooking.updateDqDurationToPickup booking.id sReqFD.durationToPickup
     if booking.isScheduled
       then -- per-driver lock: two overlapping scheduled accepts hold different per-booking locks, so serialize
       -- here; 60s TTL covers the worst-case critical section (feasibility legs + initializeRide)
       CS.withDriverScheduledHoldLock driver.id $ do
-        -- authoritative re-check; a conflict here means we lost a race after the pre-flight passed,
-        -- so restore the side effects the prefix above already performed before rejecting
-        recheck <- withTryCatch "acceptScheduledOverlapLocked" $ SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
-        case recheck of
-          Right _ -> pure ()
-          Left exc -> do
-            CS.markBookingAssignmentCompleted booking.id
-            void $ addScheduledBookingInRedis booking
-            throwM exc
-        res <- initializeRide merchant driver booking Nothing Nothing clientId Nothing (mFleetAssociation <&> (.fleetOwnerId) <&> Id) False False mbForcedAcceptanceMode
+        -- authoritative re-check; a conflict here means we lost a race after the pre-flight passed
+        SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
+        res <- initializeRide merchant driver booking Nothing Nothing clientId Nothing mFleetOwnerId False False mbForcedAcceptanceMode
         -- gate write stays under the lock so concurrent accepts/releases cannot lose the min
         SBOC.updateLatestScheduledAsMin driver.id booking
         pure res
-      else initializeRide merchant driver booking Nothing Nothing clientId Nothing (mFleetAssociation <&> (.fleetOwnerId) <&> Id) False False mbForcedAcceptanceMode
+      else initializeRide merchant driver booking Nothing Nothing clientId Nothing mFleetOwnerId False False mbForcedAcceptanceMode
+  (ride, rideDetails, vehicle) <- case assignResult of
+    Right res -> pure res
+    Left exc -> do
+      let failureLogTag = "Failed to undo static-offer accept for booking " <> booking.id.getId
+      cleanup <- withTryCatch "acceptStaticOfferDriverRequest:undo" $ do
+        CS.markBookingAssignmentCompleted booking.id
+        mbRide <- Ride.findActiveByRBId booking.id
+        when (isNothing mbRide) $ do
+          releaseBookingHolds booking driver.id mFleetOwnerId "Static offer accept failed" failureLogTag
+          when (booking.isScheduled && booking.status == DRB.NEW) $ addScheduledBookingInRedis booking
+      case cleanup of
+        Left err -> logTagError failureLogTag (show err)
+        Right () -> pure ()
+      throwM exc
   driverFCMPulledList <-
     case mbSearchTry of
       Just searchTry -> deactivateExistingQuotes booking.merchantOperatingCityId merchant.id driver.id searchTry.id (mkPrice (Just quote.currency) quote.estimatedFare) (Just transporterConfig)
