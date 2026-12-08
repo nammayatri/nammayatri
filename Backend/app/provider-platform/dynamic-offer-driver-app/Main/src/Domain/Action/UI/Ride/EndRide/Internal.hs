@@ -587,7 +587,6 @@ createDriverWalletTransaction ::
   Maybe (Id DP.Person) ->
   m ()
 createDriverWalletTransaction ride booking fareParams driverInfo transporterConfig mbDriver mbFinanceFleetOwnerId = do
-  mbFarePolicy <- getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
   let isVat = fromMaybe False fareParams.isVatTaxType
       taxRegime = if isVat then Tax.VAT else Tax.GST
       totalFare = fromMaybe 0 ride.fare
@@ -601,7 +600,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       airportFeeTaxAmount = if edcParkingCollected then 0 else fromMaybe 0 fareParams.airportEntryFeeTax
       carriedDuesTaxAmount = fromMaybe 0 fareParams.cancellationDuesTax
       carriedDuesBaseAmount = max 0 (fromMaybe 0 fareParams.customerCancellationDues - carriedDuesTaxAmount)
-      commissionTaxPct = (.tax) <$> (mbFarePolicy >>= (.commissionTaxConfig))
+      commissionTaxPct = (.tax) <$> (booking.taxRates >>= (.driverDeductible.commission))
       commissionAmount = fromMaybe 0 ride.commission
       (commissionBaseAmount, commissionVatAmount) = splitGrossByTaxPct commissionTaxPct commissionAmount
       cancellationCommissionAmount = fromMaybe 0 ride.cancellationDuesCommission

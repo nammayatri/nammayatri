@@ -76,7 +76,7 @@ tfPayments res bppConfig mbFarePolicy = do
   let mPrice = Just $ mkPrice (Just res.booking.currency) res.booking.estimatedFare
   let mkParams :: (Maybe BknPaymentParams) = decodeFromText =<< bppConfig.paymentParamsJson
   let basePayment = Utils.withBapPaymentStatus res.booking.paymentStatus $ mkPayment (show res.transporter.city) (Utils.resolvePaymentCollectedBy res.paymentMethodInfo bppConfig) Enums.NOT_PAID mPrice (Just res.paymentId) mkParams bppConfig.settlementType bppConfig.settlementWindow bppConfig.staticTermsUrl bppConfig.buyerFinderFee False Nothing (show <$> res.booking.paymentInstrument)
-      commissionTagGroup = Utils.mkCommissionTagGroup (mbFarePolicy >>= (.commissionTaxConfig)) res.booking.commission res.booking.cancellationDuesCommission res.booking.cancellationDuesCommissionTaxBreakup res.booking.paymentCharge res.booking.paymentChargeDetails
+      commissionTagGroup = Utils.mkCommissionTagGroup (res.booking.taxRates >>= (.driverDeductible.commission)) res.booking.commission res.booking.cancellationDuesCommission res.booking.cancellationDuesCommissionTaxBreakup res.booking.paymentCharge res.booking.paymentChargeDetails
   Just . L.singleton $ basePayment {Spec.paymentTags = basePayment.paymentTags <> commissionTagGroup}
 
 tfVehicle :: DInit.InitRes -> Maybe Spec.Vehicle

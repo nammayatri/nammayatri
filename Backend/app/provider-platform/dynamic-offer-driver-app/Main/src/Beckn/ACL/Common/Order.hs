@@ -329,7 +329,7 @@ tfCompleteReqToOrder Common.DRideCompletedReq {..} mbFarePolicy becknConfig = do
   let farePolicy = FarePolicyD.fullFarePolicyToFarePolicy <$> mbFarePolicy
   let items = UtilsOU.tfItems ride booking merchant.shortId.getShortId Nothing farePolicy booking.paymentId
   let payment = UtilsOU.mkPaymentParams paymentMethodInfo paymentUrl merchant bppConfig booking
-      paymentWithCommission = payment {Spec.paymentTags = payment.paymentTags <> Utils.mkCommissionTagGroup (mbFarePolicy >>= (.commissionTaxConfig)) ride.commission ride.cancellationDuesCommission ride.cancellationDuesCommissionTaxBreakup ride.paymentCharge booking.paymentChargeDetails}
+      paymentWithCommission = payment {Spec.paymentTags = payment.paymentTags <> Utils.mkCommissionTagGroup (booking.taxRates >>= (.driverDeductible.commission)) ride.commission ride.cancellationDuesCommission ride.cancellationDuesCommissionTaxBreakup ride.paymentCharge booking.paymentChargeDetails}
   let orderSettlementTags = mkOrderSettlementTags bppConfig merchant
   pure $
     Spec.Order
