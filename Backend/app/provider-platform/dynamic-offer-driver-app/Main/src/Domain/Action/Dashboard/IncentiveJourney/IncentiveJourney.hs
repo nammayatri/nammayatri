@@ -31,6 +31,7 @@ where
 import qualified API.Types.ProviderPlatform.IncentiveJourney.IncentiveJourney as Common
 import qualified AWS.S3 as S3
 import qualified Dashboard.Common
+import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import Data.Time (Day)
@@ -52,6 +53,7 @@ import qualified Lib.IncentiveJourney.Domain.Action.Dashboard.Provider as LibPro
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Types.BulkAssignUserCohortFromS3 as DBulkAssign
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as Fields
+import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourney as CQJourney
@@ -62,7 +64,9 @@ import Lib.Scheduler.JobStorageType.SchedulerType (createJobByTime)
 import SharedLogic.Allocator
   ( AllocatorJobType (..),
     BulkUserCohortMappingUploadJobData (..),
+    PolicySource (..),
   )
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.FleetDriverSettings as FDS
 import qualified SharedLogic.IncentiveJourney as SLJourney
 import qualified SharedLogic.IncentiveJourney.CampaignControlsCache as CampaignControlsCache
@@ -323,16 +327,19 @@ postIncentiveJourneyCohortJourneyCreate ::
   Kernel.Types.Beckn.Context.City ->
   Common.CreateCohortJourneyMappingReq ->
   Environment.Flow Common.CreateCohortJourneyMappingRes
-postIncentiveJourneyCohortJourneyCreate merchantShortId =
-  LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId)
+postIncentiveJourneyCohortJourneyCreate merchantShortId opCity req =
+  saveCampaignPolicy merchantShortId opCity req.controlFeatures (.cohortJourneyMappingId) $
+    LibProvider.postIncentiveJourneyCohortJourneyCreate mkHandle (ShortId merchantShortId.getShortId) opCity req
 
 postIncentiveJourneyCohortJourneyRoll ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
   Common.RollCohortJourneyMappingReq ->
   Environment.Flow Common.RollCohortJourneyMappingRes
-postIncentiveJourneyCohortJourneyRoll merchantShortId =
-  LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId)
+postIncentiveJourneyCohortJourneyRoll merchantShortId opCity req = do
+  stored <- (>>= (.controlFeatures)) <$> CampaignControlsCache.getCampaignControls (cast req.cohortJourneyMappingId)
+  saveCampaignPolicy merchantShortId opCity stored (.cohortJourneyMappingId) $
+    LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId) opCity req
 
 putIncentiveJourneyCohortJourneyUpdate ::
   ShortId DM.Merchant ->
@@ -340,9 +347,25 @@ putIncentiveJourneyCohortJourneyUpdate ::
   Common.UpdateCohortJourneyMappingReq ->
   Environment.Flow APISuccess
 putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity req = do
-  res <- LibProvider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId) opCity req
+  res <-
+    saveCampaignPolicy merchantShortId opCity req.controlFeatures (const req.cohortJourneyMappingId) $
+      LibProvider.putIncentiveJourneyCohortJourneyUpdate mkHandle (ShortId merchantShortId.getShortId) opCity req
   CampaignControlsCache.refreshCampaignControls (cast req.cohortJourneyMappingId)
   pure res
+
+-- | A roll passes the rolled campaign's features, so the new campaign's locks get applied too.
+saveCampaignPolicy ::
+  ShortId DM.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Maybe A.Value ->
+  (a -> Id Dashboard.Common.CohortJourneyMapping) ->
+  Environment.Flow a ->
+  Environment.Flow a
+saveCampaignPolicy merchantShortId opCity controlFeatures cjmIdOf write = do
+  merchant <- SMerchant.findMerchantByShortId (ShortId merchantShortId.getShortId)
+  cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  mbPolicy <- DPP.validateCampaignPolicy (Mg.parseControlFeatures controlFeatures)
+  DPP.saveFleetPolicy merchant.id cityId (Campaign . (.getId) . cjmIdOf) mbPolicy write
 
 getIncentiveJourneyCohortJourneyList ::
   ShortId DM.Merchant ->

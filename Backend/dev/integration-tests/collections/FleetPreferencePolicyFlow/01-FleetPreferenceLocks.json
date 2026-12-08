@@ -708,14 +708,16 @@
       }
     },
     {
-      "name": "21 - Cash Ride: re-sending the current value is allowed",
+      "name": "21 - Cash Ride: re-sending the current value is blocked too",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+              "// As on main, a fleet driver's cash-ride write is rejected even when it changes nothing.",
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is INVALID_REQUEST', function () { pm.expect(pm.response.json().errorCode).to.eql('INVALID_REQUEST'); });"
             ]
           }
         }

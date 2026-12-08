@@ -611,7 +611,8 @@ postDriverUpdateAirCondition ::
 postDriverUpdateAirCondition (mbPersonId, _, merchantOperatingCityId) API.Types.UI.DriverOnboardingV2.UpdateAirConditionUpdateRequest {..} = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   let acUpdate = DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AirConditioned, Just isAirConditioned)]}
-  void $ DPP.enforceFleetPolicy personId merchantOperatingCityId acUpdate
+  person <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  void $ DPP.enforceFleetPolicy person merchantOperatingCityId acUpdate
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
   SDO.checkAndUpdateAirConditioned False isAirConditioned personId merchantOperatingCityId cityVehicleServiceTiers Nothing True
   now <- getCurrentTime
@@ -721,7 +722,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
 
   airportNow <- getCurrentTime
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
-  fleetPolicy <- DPP.getFleetPolicyForDriver personId merchantOpCityId
+  fleetPolicy <- DPP.getFleetPolicyForDriver person merchantOpCityId
   let liveTags = Yudhishthira.filterExpiredTags' airportNow (fromMaybe [] person.driverTag)
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
@@ -798,8 +799,9 @@ postDriverUpdateServiceTiers (mbPersonId, _, merchantOperatingCityId) API.Types.
   -- Todo: Handle oxygen,ventilator here also. For now, frontend can handle
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId merchantOperatingCityId Nothing
+  driver <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   void $
-    DPP.enforceFleetPolicy personId merchantOperatingCityId $
+    DPP.enforceFleetPolicy driver merchantOperatingCityId $
       DPP.noPreferenceUpdate
         { DPP.toggles =
             [ (DDPP.AirConditioned, (.isWorking) <$> airConditioned),

@@ -1121,14 +1121,25 @@ instance JobInfoProcessor 'CompleteStaleNudgeRide
 
 type instance JobContent 'CompleteStaleNudgeRide = CompleteStaleNudgeRideJobData
 
+data PolicySource = Fleet Text | Campaign Text
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
 data ApplyPreferencePolicyJobData = ApplyPreferencePolicyJobData
-  { fleetOwnerId :: Text,
+  { source :: PolicySource,
     merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
     afterDriverId :: Maybe (Id DP.Person),
     attempt :: Int
   }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+  deriving (Generic, Show, Eq, ToJSON)
+
+-- | Jobs queued before campaign sources carry fleetOwnerId instead of source.
+instance FromJSON ApplyPreferencePolicyJobData where
+  parseJSON = withObject "ApplyPreferencePolicyJobData" $ \o -> do
+    source <- o .:? "source" >>= maybe (Fleet <$> o .: "fleetOwnerId") pure
+    ApplyPreferencePolicyJobData source <$> o .: "merchantId" <*> o .: "merchantOperatingCityId"
+      <*> o .:? "afterDriverId"
+      <*> o .: "attempt"
 
 instance JobInfoProcessor 'ApplyPreferencePolicy
 

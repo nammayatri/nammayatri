@@ -234,6 +234,7 @@ import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.Allocator as Allocator
 import SharedLogic.Analytics as Analytics
 import SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.Booking as SBooking
@@ -5428,7 +5429,7 @@ postDriverFleetConfigUpdate merchantShortId opCity requestorId mbFleetOwnerId re
   (merchant, merchantOpCityId, fleetOwner) <- getFleetConfigOwner merchantShortId opCity requestorId mbFleetOwnerId
   whenJust req.fleetPoolingPriority $ validatePoolingPrioritySpecialLocations merchantOpCityId
   mbExisting <- QFC.findByPrimaryKey fleetOwner.id
-  DPP.saveFleetPolicy merchant.id merchantOpCityId fleetOwner.id req.preferencePolicy $ do
+  DPP.saveFleetPolicy merchant.id merchantOpCityId (const (Allocator.Fleet fleetOwner.id.getId)) req.preferencePolicy $ do
     let current = fromMaybe defaultAutoAssignConfig (mbExisting >>= (.autoAssign))
         autoAssign =
           DFC.AutoAssignConfig
