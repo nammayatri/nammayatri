@@ -2276,6 +2276,7 @@ respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion m
             searchTry.searchRepeatType
             searchTry.searchRepeatCounter
             (Just (TransactionId (Id searchReq.transactionId)))
+            searchTry.baseFare
             searchReq
         if DP.isContinuousBatchingEnabled driverPoolConfig
           then do
