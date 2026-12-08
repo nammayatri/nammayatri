@@ -1069,3 +1069,13 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_card_enabled boolean
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN bus_card_tick_interval_secs integer ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN ride_run_passenger_call_mode text ;
+
+
+------- SQL updates -------
+

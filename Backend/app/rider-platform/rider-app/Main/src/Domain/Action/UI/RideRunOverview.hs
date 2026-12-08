@@ -21,6 +21,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
+import qualified Domain.Types.RiderConfig as DRC
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Call.Interface.Types as Call
@@ -31,8 +32,10 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getConfig)
 import SharedLogic.RideRun
 import Storage.Beam.SystemConfigs ()
+import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.CallStatus as QCallStatus
 import qualified Storage.Queries.Person as QP
@@ -142,9 +145,10 @@ fullAddress loc =
         [] -> Nothing
         parts -> Just (T.intercalate ", " parts)
 
--- | One passenger of a run calls another, bridged through the masked-call provider as a call to the driver is: the
--- caller's phone rings first, then the other passenger's, and neither sees the other's number. Both must be riding the
--- same run and still on it (waiting or on board).
+-- | One passenger of a run calls another, both still riding the same run (waiting or on board), in the city's
+-- 'rideRunPassengerCallMode' (DIRECT when unset). MASKED: the call is bridged through the masked-call provider as a call
+-- to the driver is: the caller's phone rings first, then the other passenger's, and neither sees the other's number.
+-- DIRECT: no call is placed; the other passenger's number goes back for the app to dial.
 postRideRunPassengerCall :: (Maybe (Id DP.Person), Id DM.Merchant) -> Id DRB.Booking -> Id DRB.Booking -> Environment.Flow API.RideRunPassengerCallRes
 postRideRunPassengerCall (mbPersonId, _) bookingId otherBookingId = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
@@ -154,38 +158,44 @@ postRideRunPassengerCall (mbPersonId, _) bookingId otherBookingId = do
   run <- (if isJust booking.bppBookingId then pure Nothing else loadRunForBooking booking) >>= fromMaybeM (InvalidRequest "This booking is not a shared ride run")
   caller <- runPassenger run bookingId
   callee <- runPassenger run otherBookingId
-  callerPhone <- passengerPhoneNumber caller
   calleePhone <- passengerPhoneNumber callee
-  callStatusId <- generateGUID
-  let callReq =
-        Call.InitiateCallReq
-          { fromPhoneNum = callerPhone,
-            toPhoneNum = Just calleePhone,
-            attachments = Call.Attachments $ DCall.CallAttachments {callStatusId, rideId = Just caller.ride.id},
-            appletId = Nothing
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+  case fromMaybe DRC.DIRECT (riderConfig >>= (.rideRunPassengerCallMode)) of
+    DRC.DIRECT -> do
+      logTagInfo ("RideId: " <> caller.ride.id.getId) ("Run passenger " <> bookingId.getId <> " given the number of run passenger " <> otherBookingId.getId <> " to dial")
+      pure API.RideRunPassengerCallRes {mode = DRC.DIRECT, callId = Nothing, phone = Just calleePhone}
+    DRC.MASKED -> do
+      callerPhone <- passengerPhoneNumber caller
+      callStatusId <- generateGUID
+      let callReq =
+            Call.InitiateCallReq
+              { fromPhoneNum = callerPhone,
+                toPhoneNum = Just calleePhone,
+                attachments = Call.Attachments $ DCall.CallAttachments {callStatusId, rideId = Just caller.ride.id},
+                appletId = Nothing
+              }
+      exotelResponse <- Call.initiateCall booking.merchantId booking.merchantOperatingCityId callReq
+      logTagInfo ("RideId: " <> caller.ride.id.getId) ("Call initiated from run passenger to run passenger " <> otherBookingId.getId)
+      now <- getCurrentTime
+      QCallStatus.create
+        DCS.CallStatus
+          { id = callStatusId,
+            callId = exotelResponse.callId,
+            rideId = Just caller.ride.id,
+            dtmfNumberUsed = Nothing,
+            status = exotelResponse.callStatus,
+            conversationDuration = 0,
+            recordingUrl = Nothing,
+            merchantId = Just booking.merchantId.getId,
+            merchantOperatingCityId = Just booking.merchantOperatingCityId,
+            callService = Just CallTypes.Exotel,
+            callError = Nothing,
+            callAttempt = Just $ DCall.handleCallStatus exotelResponse.callStatus,
+            createdAt = now,
+            updatedAt = now,
+            customerIvrResponse = Nothing
           }
-  exotelResponse <- Call.initiateCall booking.merchantId booking.merchantOperatingCityId callReq
-  logTagInfo ("RideId: " <> caller.ride.id.getId) ("Call initiated from run passenger to run passenger " <> otherBookingId.getId)
-  now <- getCurrentTime
-  QCallStatus.create
-    DCS.CallStatus
-      { id = callStatusId,
-        callId = exotelResponse.callId,
-        rideId = Just caller.ride.id,
-        dtmfNumberUsed = Nothing,
-        status = exotelResponse.callStatus,
-        conversationDuration = 0,
-        recordingUrl = Nothing,
-        merchantId = Just booking.merchantId.getId,
-        merchantOperatingCityId = Just booking.merchantOperatingCityId,
-        callService = Just CallTypes.Exotel,
-        callError = Nothing,
-        callAttempt = Just $ DCall.handleCallStatus exotelResponse.callStatus,
-        createdAt = now,
-        updatedAt = now,
-        customerIvrResponse = Nothing
-      }
-  pure API.RideRunPassengerCallRes {callId = callStatusId.getId}
+      pure API.RideRunPassengerCallRes {mode = DRC.MASKED, callId = Just callStatusId.getId, phone = Nothing}
   where
     runPassenger run memberBookingId = do
       member <- find (\m -> m.booking.id == memberBookingId) run.passengers & fromMaybeM (InvalidRequest $ "Booking " <> memberBookingId.getId <> " is not a passenger of this run")

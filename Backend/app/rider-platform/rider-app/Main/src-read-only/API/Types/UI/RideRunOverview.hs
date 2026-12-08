@@ -3,6 +3,7 @@
 module API.Types.UI.RideRunOverview where
 
 import Data.OpenApi (ToSchema)
+import qualified Domain.Types.RiderConfig
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
 import Servant
@@ -12,7 +13,7 @@ data RideRunOverviewRes = RideRunOverviewRes {stops :: [RideRunStop]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data RideRunPassengerCallRes = RideRunPassengerCallRes {callId :: Kernel.Prelude.Text}
+data RideRunPassengerCallRes = RideRunPassengerCallRes {callId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, mode :: Domain.Types.RiderConfig.SharedCabCallMode, phone :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

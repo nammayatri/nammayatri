@@ -431,6 +431,7 @@ RiderConfig:
     smsOtpAllowedCountryCodes: "Maybe [Text]" # Mobile country codes (e.g. "+91") that may receive an OTP over SMS. Nothing = no restriction
     enablePersonCallIdentity: Maybe Bool # When True, Twilio in-app calls use the per-person call identity (person.call_identity) and the TwiML endpoint checks the caller and whether calling is still allowed. Nothing = per-ride identities, no checks
     earlyRideEndSafetyCheckThreshold: Maybe Meters
+    rideRunPassengerCallMode: Maybe SharedCabCallMode # how one passenger of a shared ride run calls another: MASKED bridges the call through the masked-call provider, DIRECT gives the app the other passenger's number to dial. Nothing = DIRECT
 
   beamType:
     ivrTriggerDelay: Maybe Seconds

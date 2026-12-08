@@ -1,6 +1,7 @@
 imports:
   UTCTime: Kernel.Prelude
   Booking: Domain.Types.Booking
+  SharedCabCallMode: Domain.Types.RiderConfig
 
 module: RideRunOverview
 
@@ -34,10 +35,13 @@ types:
   RideRunOverviewRes:
     stops: "[RideRunStop]"
 
-  # A call from one passenger of a run to another, bridged through the masked-call provider: neither sees the other's
-  # number.
+  # A call from one passenger of a run to another, in the city's rideRunPassengerCallMode. MASKED: the call was placed
+  # through the masked-call provider (callId set; neither sees the other's number). DIRECT: no call was placed; the app
+  # dials phone itself.
   RideRunPassengerCallRes:
-    callId: "!Text"
+    mode: SharedCabCallMode
+    callId: "Maybe !Text"
+    phone: "Maybe !Text"
 
 apis:
   - GET:
