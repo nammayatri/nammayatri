@@ -688,8 +688,13 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                               notifiedAt = Just now
                             }
                     let findOverlay key = CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory booking.merchantOperatingCityId key (fromMaybe ENGLISH person.language) (Just udf1) Nothing Nothing
-                    -- Stop changes have their own wording; a city without those rows falls back to the edit-destination overlay.
-                    mbStopsOverlay <- if isStopChange then findOverlay "UPDATE_STOPS_FCM" else pure Nothing
+                        (reachedStops, oldUnreachedStops) = List.partition (\stop -> stop.id `elem` reachedStopIds) ride.stops
+                        -- A stop reached since the fare preview is still in the request as a stop to reach.
+                        newUnreachedStops = SLM.dropStaleReachedStops SLM.isSameSpot reachedStops unreachedStops
+                        stopChangeKey = SLM.stopChangeOverlayKey SLM.isSameSpot oldUnreachedStops newUnreachedStops
+                    -- Stop changes have their own wording, per kind of change; a city without those rows falls back to the
+                    -- general stop-change overlay, then to the edit-destination one.
+                    mbStopsOverlay <- if isStopChange then findOverlay (show stopChangeKey) >>= maybe (findOverlay (show SLM.UPDATE_STOPS_FCM)) (pure . Just) else pure Nothing
                     overlay <- maybe (findOverlay "UPDATE_LOC_FCM" >>= fromMaybeM (InternalError "Overlay not found for UPDATE_LOC_FCM")) pure mbStopsOverlay
                     let isRideInProgress = ride.status == DRide.INPROGRESS
                         overlayActions2 = if isRideInProgress then overlay.actions2 else map withoutNavigate overlay.actions2
