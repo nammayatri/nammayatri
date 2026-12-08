@@ -222,6 +222,9 @@ who received it, and the view that splits each worked day) and
 record, the ledger row and the same amount from the balance in one transaction.
 An account erasure does not do it — the ledger outlives a deletion by design —
 which is why `launch-gate.sh` warns while any gift exists before launch.
+The one test gift left at launch (a store-review driver's, 100 DA of it unspent) was
+kept on purpose (2026-12-08, `runbooks/launch.md` 3b): from launch day on, the
+gate's warning about given gifts is expected and is not a to-do.
 
 ### Routes
 
