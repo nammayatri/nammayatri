@@ -14,11 +14,12 @@
 
 -- | Corporate shuttle: puts a trip's employees on its run once the driver platform has a driver for it.
 --
--- A session's trips are planned here (FR or DR, from the GIMS base) and live only in shuttle_trip. When ops (or the default)
+-- A session's trips are planned here (FR or DR, from the GIMS base) and kept only as the employees' trips (search requests,
+-- Storage.Queries.ShuttleTrip). When ops (or the default)
 -- confirm the plan, 'sendConfirmedTrips' sends each trip with its stops and times to the driver platform, which makes it a
 -- run; nothing on this side stands behind the run until a driver is assigned. Then it becomes a ride run like a shared ride-hailing one: an anchor booking and ride, held by the city's
 -- ops account (corporateShuttleConfig.runAnchorPersonId) and carrying the driver platform's booking and ride ids, and one
--- booking and ride per employee riding that trip that date (their shuttle_trip row, CONFIRMED), on the same BPP ride. Their
+-- booking and ride per employee riding that trip that date (their trip, CONFIRMED), on the same BPP ride. Their
 -- pickup and drop are their stop and the office: stop to office in the morning, office to stop in the evening, and their
 -- booking's time is when the shuttle is at their pickup (stop_time in the morning, office_time in the evening). Fare is 0.
 --
@@ -100,7 +101,7 @@ linkAssignedRun req = withRunLock req.bppBookingId $ do
   case trips of
     -- every run is made from its trip's rows, so none read means they are not readable yet (or the trip id is wrong):
     -- fail, and the driver platform tries again
-    [] -> throwError (InvalidRequest $ "corporate run " <> req.bppRideId <> ": no shuttle_trip row for trip " <> req.tripId <> " on " <> show req.serviceDate)
+    [] -> throwError (InvalidRequest $ "corporate run " <> req.bppRideId <> ": no shuttle trip for trip " <> req.tripId <> " on " <> show req.serviceDate)
     trip : _ -> do
       anchorPersonId <- requireRunAnchor trip.merchantOperatingCityId
       merchant <- CQM.findById trip.merchantId >>= fromMaybeM (MerchantNotFound trip.merchantId.getId)
@@ -323,7 +324,7 @@ clockMinutes clock = case T.splitOn ":" clock of
 
 -- | Where a trip's first point is on its service day, in minutes: its earliest stop in the morning (the stop farthest
 -- before the office), the office in the evening. A service day's trips start within it (GTFS), so the start is in
--- [0, 1440) even when the office is reached after midnight. shuttle_trip keeps HH:MM only, so a trip that runs past
+-- [0, 1440) even when the office is reached after midnight. A trip keeps HH:MM only, so a trip that runs past
 -- midnight reads every time from here: one earlier on the clock than the start is the next day.
 tripStartMinutes :: [DShuttleTrip.ShuttleTrip] -> Maybe Int
 tripStartMinutes rows = do

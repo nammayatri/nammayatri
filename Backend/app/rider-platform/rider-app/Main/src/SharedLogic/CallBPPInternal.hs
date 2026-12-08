@@ -2043,7 +2043,7 @@ rideRunPushPassengers apiKey internalUrl bppRideId req = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunPushPassengersClient bppRideId (Just apiKey) req) "RideRunPushPassengers" rideRunPushPassengersApi
 
--- | The corporate shuttle: a confirmed session's trips, each with its stops and times (shuttle_trip), sent to the BPP,
+-- | The corporate shuttle: a confirmed session's trips, each with its stops and times (Storage.Queries.ShuttleTrip), sent to the BPP,
 -- which makes them its runs (dynamic-offer-driver-app's API.Internal.CorporateShuttle).
 data CorporatePlannedStop = CorporatePlannedStop
   { code :: Text,

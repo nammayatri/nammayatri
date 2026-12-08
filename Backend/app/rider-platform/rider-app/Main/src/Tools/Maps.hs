@@ -36,7 +36,6 @@ module Tools.Maps
     getMapsServiceOverrideFromTags,
     getRoutesForService,
     getNearestPoints,
-    getOsrmDistances,
   )
 where
 
@@ -289,28 +288,6 @@ getNearestPoints merchantId merchantOperatingCityId entityId req = do
   case merchantMapsServiceConfig.serviceConfig of
     DMSC.MapsServiceConfig (OSRMConfig osrmCfg) -> OSRM.getNearestPoints entityId (Just merchantOperatingCityId.getId) osrmCfg req
     _ -> throwError $ InternalError "OSRM maps service config expected for nearest API"
-
--- | Road distances from the city's OSRM itself, whatever maps provider the city otherwise uses: the road network's own
--- travel times (its speeds by road class), for reading the network rather than for directions.
-getOsrmDistances ::
-  ( ServiceFlow m r,
-    HasCoordinates a,
-    HasCoordinates b,
-    ToJSON a,
-    ToJSON b
-  ) =>
-  Id Merchant ->
-  Id MerchantOperatingCity ->
-  Maybe Text ->
-  GetDistancesReq a b ->
-  m (GetDistancesResp a b)
-getOsrmDistances merchantId merchantOperatingCityId entityId req = do
-  merchantMapsServiceConfig <-
-    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.MapsService Maps.OSRM)}) Nothing
-      >>= fromMaybeM (MerchantServiceConfigNotFound merchantId.getId "Maps" (show Maps.OSRM))
-  case merchantMapsServiceConfig.serviceConfig of
-    DMSC.MapsServiceConfig (OSRMConfig osrmCfg) -> OSRM.getDistances entityId (Just merchantOperatingCityId.getId) osrmCfg req
-    _ -> throwError $ InternalError "OSRM maps service config expected for the distances API"
 
 callGetRoutesWrapper :: (ServiceFlow m r) => Bool -> Maybe Text -> Maybe Text -> MapsServiceConfig -> GetRoutesReq -> m GetRoutesResp
 callGetRoutesWrapper isAvoidToll entityId merchantCityId = Maps.getRoutes entityId merchantCityId isAvoidToll

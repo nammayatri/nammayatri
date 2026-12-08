@@ -492,6 +492,7 @@ library
       Domain.Types.RouteDetailsAPI
       Domain.Types.RouteStopMapping
       Domain.Types.RouteStopTimeTable
+      Domain.Types.ShuttleTrip
       Domain.Types.Station
       Domain.Types.TicketDashboard
       Domain.Types.TicketKapture
@@ -950,6 +951,7 @@ library
       Storage.Queries.QueriesExtra.BookingLite
       Storage.Queries.QueriesExtra.RideLite
       Storage.Queries.QueriesExtra.SearchRequestLite
+      Storage.Queries.QueriesExtra.ShuttleTripSearch
       Storage.Queries.QuoteExtra
       Storage.Queries.RecentLocationExtra
       Storage.Queries.RefundRequestExtra
@@ -966,6 +968,7 @@ library
       Storage.Queries.SearchRequestExtra
       Storage.Queries.ServiceCategoryExtra
       Storage.Queries.ServicePeopleCategoryExtra
+      Storage.Queries.ShuttleTrip
       Storage.Queries.StationsExtraInformationExtra
       Storage.Queries.TicketBookingExtra
       Storage.Queries.TicketBookingPeopleCategoryExtra
@@ -1510,7 +1513,6 @@ library
       Domain.Types.ServicePeopleCategory
       Domain.Types.SharedCabSlotCapacity
       Domain.Types.ShuttleInterest
-      Domain.Types.ShuttleTrip
       Domain.Types.SpecialOccasion
       Domain.Types.SpecialZoneQuote
       Domain.Types.StationsExtraInformation
@@ -1693,7 +1695,6 @@ library
       Storage.Beam.ServicePeopleCategory
       Storage.Beam.SharedCabSlotCapacity
       Storage.Beam.ShuttleInterest
-      Storage.Beam.ShuttleTrip
       Storage.Beam.SpecialOccasion
       Storage.Beam.SpecialZoneQuote
       Storage.Beam.StationsExtraInformation
@@ -1961,7 +1962,6 @@ library
       Storage.Queries.ServicePeopleCategory
       Storage.Queries.SharedCabSlotCapacity
       Storage.Queries.ShuttleInterest
-      Storage.Queries.ShuttleTrip
       Storage.Queries.SpecialOccasion
       Storage.Queries.SpecialZoneQuote
       Storage.Queries.StationsExtraInformation

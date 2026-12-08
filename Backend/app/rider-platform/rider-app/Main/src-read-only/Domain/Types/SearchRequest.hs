@@ -6,6 +6,7 @@ module Domain.Types.SearchRequest where
 import qualified API.Types.UI.RiderLocation
 import qualified BecknV2.OnDemand.Enums
 import Data.Aeson
+import qualified Data.Time
 import qualified Domain.Types.Client
 import qualified Domain.Types.Extra.MerchantPaymentMethod
 import qualified Domain.Types.Location
@@ -16,6 +17,7 @@ import qualified Domain.Types.Person
 import qualified Domain.Types.RecentLocation
 import qualified Domain.Types.RefereeLink
 import qualified Domain.Types.RiderPreferredOption
+import qualified Domain.Types.ShuttleTrip
 import qualified Domain.Types.Trip
 import qualified Kernel.External.Maps
 import qualified Kernel.External.Payment.Interface.Types
@@ -97,6 +99,11 @@ data SearchRequest = SearchRequest
     searchMode :: Kernel.Prelude.Maybe Domain.Types.SearchRequest.SearchMode,
     selectedPaymentInstrument :: Kernel.Prelude.Maybe Domain.Types.Extra.MerchantPaymentMethod.PaymentInstrument,
     selectedPaymentMethodId :: Kernel.Prelude.Maybe Kernel.External.Payment.Interface.Types.PaymentMethodId,
+    shuttleDetails :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    shuttleServiceDate :: Kernel.Prelude.Maybe Data.Time.Day,
+    shuttleSession :: Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleSession,
+    shuttleStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleTripStatus,
+    shuttleTripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     silentReallocationWindowSeconds :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     startTime :: Kernel.Prelude.UTCTime,
     stops :: [Domain.Types.Location.Location],

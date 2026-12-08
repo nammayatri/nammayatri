@@ -1039,9 +1039,10 @@ roadsWithin metres merchantOperatingCity p = do
           pure found
         Left _ -> pure []
 
--- | Each road point's class from the road network itself, not its name: OSRM's travel time along the road for
--- classProbeMeters either way gives the speed the network holds for it (its road class: main roads are fast, lanes and
--- service roads slow). 3 a main road (mainRoadKmh and up), 2 an ordinary road (roadKmh and up), 1 a lane or side street.
+-- | Each road point's class from the road network itself, not its name: the travel time along the road for
+-- classProbeMeters either way (the city's distances provider, Tools.Maps.getDistances) gives the speed the network holds
+-- for it (its road class: main roads are fast, lanes and service roads slow). 3 a main road (mainRoadKmh and up), 2 an
+-- ordinary road (roadKmh and up), 1 a lane or side street.
 classifyRoads :: DMOC.MerchantOperatingCity -> [(Maps.LatLong, Maybe Text)] -> Environment.Flow [RP.Site]
 classifyRoads merchantOperatingCity points = do
   classed <- inParallel (\(p, name) -> (p,name,) . either (const Nothing) identity <$> withTryCatch "shuttleRoutes:roadClassCache" (Redis.safeGet (classKey p))) points
@@ -1049,7 +1050,7 @@ classifyRoads merchantOperatingCity points = do
       points' = [(p, name) | (p, name, _) <- classed]
       todo = [p | ((p, _), Nothing) <- zip points' cached]
       probes p = [offsetBy p classProbeMeters bearing | bearing <- [0, 90, 180, 270]]
-      -- a few road points at a time, each to its own probes (a plain many-to-many table: stock OSRM has no one-to-one)
+      -- a few road points at a time, each to its own probes (a plain many-to-many table: not every provider has one-to-one)
       batches = [(ps, concatMap probes ps) | ps <- chunksOf (pairChunk `div` 4) todo]
   answered <- concat <$> inParallel (uncurry table) batches
   let speeds =
@@ -1073,7 +1074,7 @@ classifyRoads merchantOperatingCity points = do
     -- only each road point's own probes count: a probe is within classProbeMeters (and a bit) of its road point
     table origins destinations = case (origins, destinations) of
       (o : os, d : ds) -> do
-        res <- withTryCatch "shuttleRoutes:roadClass" (Maps.getOsrmDistances merchantOperatingCity.merchantId merchantOperatingCity.id Nothing (Maps.GetDistancesReq (o :| os) (d :| ds) Meter Nothing (Just Maps.CAR)))
+        res <- withTryCatch "shuttleRoutes:roadClass" (Maps.getDistances merchantOperatingCity.merchantId merchantOperatingCity.id Nothing (Maps.GetDistancesReq (o :| os) (d :| ds) Meter Nothing (Just Maps.CAR)))
         pure $ either (const []) (\rs -> [((r.origin, r.destination), (fromIntegral r.duration.getSeconds :: Double, fromIntegral r.distance.getMeters)) | r <- NE.toList rs, RP.metersBetween r.origin r.destination <= classProbeMeters * 1.05]) res
       _ -> pure []
 
@@ -1259,11 +1260,11 @@ parseHHMM t = case T.splitOn ":" t of
 
 -- Sessions ------------------------------------------------------------------------------------------------------------
 -- Each service date has two sessions, planned apart: MORNING (the trips to the office) and EVENING (the trips home).
--- Everyone riding a session starts on their base route (shuttle_trip SCHEDULED, scheduleSession). When its cancellation
+-- Everyone riding a session starts on their base route (their trip SCHEDULED, scheduleSession). When its cancellation
 -- window closes (showRideBeforeSec before its first departure, the city's corporateShuttleConfig) the finalise job makes FR and DR for the riders still coming, from the base routes in GIMS; every
 -- rider gets their final route, trip and times (CONFIRMED) once ops confirm one of them, or on the config's default plan when nobody has
 -- by confirmBeforeSec before the first departure. Once confirmed it does not change. Neither is loaded into GIMS, which only
--- has the base: shuttle_trip is the session's routes.
+-- has the base: the trips (Storage.Queries.ShuttleTrip) are the session's routes.
 
 sessionDirection :: DShuttleTrip.ShuttleSession -> Text
 sessionDirection DShuttleTrip.MORNING = "TO_OFFICE"
@@ -1517,7 +1518,7 @@ changeableOnceFixed cfg now boarding = not routesFinalOnceFixed && TripRules.cha
 routesFinalOnceFixed :: Bool
 routesFinalOnceFixed = True
 
--- Trip rows (shuttle_trip) ---------------------------------------------------------------------------------------------
+-- Trips (search requests, Storage.Queries.ShuttleTrip) ----------------------------------------------------------------
 
 -- | Change the employee's row for the date and session, or make it: change is given their row, or a new one with no route,
 -- and gives the row to write (Nothing: leave it). One row per employee, date and session: it is looked up by employee just
@@ -1811,7 +1812,7 @@ rowTimes timeDiff t = do
       clockAt m = Rules.departureAt timeDiff t.serviceDate (m * 60)
   pure (clockAt board, clockAt (if alight < board then alight + 1440 else alight))
 
--- | The rider's ride on the run of their confirmed trip (shuttle_trip.bpp_ride_id, set when a driver took the run); none
+-- | The rider's ride on the run of their confirmed trip (the trip's bppRideId, set when a driver took the run); none
 -- before that, or once they left the run.
 runRideOf :: Id.Id DPerson.Person -> DShuttleTrip.ShuttleTrip -> Environment.Flow (Maybe DRide.Ride)
 runRideOf personId trip = case trip.bppRideId of
@@ -2622,7 +2623,7 @@ postShuttleInterestAnalysisCancel merchantShortId opCity personId serviceDate se
 --       stop or slot. Each dynamic route takes one of the base route codes its riders came from, so the vehicle bound to
 --       that route (vehicle_route_mapping) drives it.
 -- Both keep the base route codes; their trip ids carry the date and the plan (CORP-NY-1-0830-D20261202-FR), so they are never
--- taken for the base trips, which run again on every other date. They are in shuttle_trip, not in GIMS.
+-- taken for the base trips, which run again on every other date. They are in the trips (Storage.Queries.ShuttleTrip), not in GIMS.
 
 -- | One session's plans: the base routes as they run that session (everyone subscribed), FR and DR for the riders
 -- coming, per dynamic route the base routes its riders came from, and the riders DR could not seat within its limits
@@ -3169,7 +3170,7 @@ saveBasePlaces interests copy = allInParallel save interests
       unless ((i.morningRouteId, i.morningTripId, i.morningStopCode) == morning && (i.eveningRouteId, i.eveningTripId, i.eveningStopCode) == evening) $
         QShuttleInterest.updateBaseByPersonId mRoute mTrip mStop eRoute eTrip eStop i.personId
 
--- | The history of every date and session from one date to another (at most 62 days), newest first: what shuttle_trip
+-- | The history of every date and session from one date to another (at most 62 days), newest first: what the trips
 -- keeps of it, rider by rider (their status, the plan the session was confirmed on, their trip and whether its run has a
 -- driver). Dates and sessions without a trip are left out.
 getShuttleInterestHistory :: Id.ShortId DMerchant.Merchant -> Context.City -> Day -> Day -> Environment.Flow ShuttleInterestAPI.ShuttleHistoryResp
@@ -3336,7 +3337,7 @@ postShuttleInterestCompaniesStopMode merchantShortId opCity req = do
 
 -- Manual mode ---------------------------------------------------------------------------------------------------------
 -- Ops type one date and session's routes in (control centre): each route's stops, the riders each stop serves (by mobile
--- number) and the driver who drives it. The riders' shuttle_trip rows are written CONFIRMED on those routes (chosenPlan
+-- number) and the driver who drives it. The riders' trips are written CONFIRMED on those routes (chosenPlan
 -- MANUAL) and the trips go to the driver platform as runs handed to those drivers; from then on a run is tracked as any
 -- other. The session is manual from then on: the job no longer schedules, finalises, confirms or sends it, and everyone
 -- else in it rides no shuttle (CANCELLED).

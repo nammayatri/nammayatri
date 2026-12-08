@@ -1,6 +1,6 @@
 -- | Corporate shuttle: the job that fixes each session's plan. Each run, per city:
 --
--- * puts everyone riding a session whose cancellation window is still open on their base route (shuttle_trip, SCHEDULED);
+-- * puts everyone riding a session whose cancellation window is still open on their base route (their trip, SCHEDULED);
 -- * finalises every session whose window has closed: showRideBeforeSec (the city's rider_config.corporateShuttleConfig) before
 --   its first shuttle leaves. FR and DR are computed from the base in GIMS for the riders still coming, for ops to confirm one
 --   in the control centre. Nobody can cancel or move after it;

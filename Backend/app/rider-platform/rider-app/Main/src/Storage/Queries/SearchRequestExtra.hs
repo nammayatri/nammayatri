@@ -58,11 +58,14 @@ updateHasBetterPointSuggestion (Id searchRequestId) =
     [Se.Set BeamSR.hasBetterPointSuggestion (Just True)]
     [Se.Is BeamSR.id (Se.Eq searchRequestId)]
 
+-- | The rider's latest ride search. A corporate shuttle trip is a search request too (Storage.Queries.ShuttleTrip), made
+-- ahead by a job and never one the rider made, so it is left out.
 findLatestSearchRequest :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe SearchRequest)
-findLatestSearchRequest (Id riderId) = findAllWithOptionsKV [Se.Is BeamSR.riderId $ Se.Eq riderId] (Se.Desc BeamSR.createdAt) (Just 1) Nothing <&> listToMaybe
+findLatestSearchRequest (Id riderId) = findAllWithOptionsKV [Se.And [Se.Is BeamSR.riderId $ Se.Eq riderId, Se.Is BeamSR.shuttleSession $ Se.Eq Nothing]] (Se.Desc BeamSR.createdAt) (Just 1) Nothing <&> listToMaybe
 
+-- | The rider's last ride search in KV; a corporate shuttle trip is not one (see 'findLatestSearchRequest').
 findLastSearchRequestInKV :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe SearchRequest)
-findLastSearchRequestInKV (Id riderId) = findAllFromKvRedis [Se.Is BeamSR.riderId $ Se.Eq riderId] (Just $ Se.Desc BeamSR.createdAt) <&> listToMaybe
+findLastSearchRequestInKV (Id riderId) = findAllFromKvRedis [Se.And [Se.Is BeamSR.riderId $ Se.Eq riderId, Se.Is BeamSR.shuttleSession $ Se.Eq Nothing]] (Just $ Se.Desc BeamSR.createdAt) <&> listToMaybe
 
 updateCustomerExtraFeeAndPaymentMethod :: (MonadFlow m, EsqDBFlow m r) => Id SearchRequest -> Maybe Price -> Maybe Price -> Maybe Payment.PaymentMethodId -> Maybe DMPM.PaymentInstrument -> m ()
 updateCustomerExtraFeeAndPaymentMethod (Id searchReqId) customerExtraFee negativeFareAdjustment paymentMethodId paymentInstrument =
