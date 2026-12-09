@@ -144,6 +144,9 @@ data ShuttleInterestItem = ShuttleInterestItem
     pickupLat :: Kernel.Prelude.Double,
     pickupLon :: Kernel.Prelude.Double,
     pickupTime :: Kernel.Prelude.Maybe Data.Time.LocalTime.TimeOfDay,
+    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopRequestType :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopRequestType,
+    stopStatus :: Kernel.Prelude.Maybe Domain.Types.ShuttleInterest.ShuttleStopStatus,
     tripType :: Domain.Types.ShuttleInterest.ShuttleTripType,
     updatedAt :: Data.Time.UTCTime
   }

@@ -23,8 +23,9 @@ import qualified API.Types.UI.ShuttleInterest as API
 import qualified BecknV2.FRFS.Enums as FRFSEnums
 import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as KM
 import Data.Hashable (hash)
-import Data.List (nub, sortOn)
+import Data.List (nub, sort, sortOn)
 import qualified Data.Text as T
 import Data.Time (Day, addDays)
 import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
@@ -74,7 +75,7 @@ postShuttleInterest (mbPersonId, _) req = do
   shuttleCfg <- SShuttleConfig.getShuttleConfig person.merchantOperatingCityId
   stop <- formStop person company shuttleCfg mbExisting req
   let onBase = mfilter ((== company.id) . (.passOrganizationId)) mbExisting
-      interest =
+      draft =
         DShuttleInterest.ShuttleInterest
           { DShuttleInterest.personId = personId,
             DShuttleInterest.passOrganizationId = company.id,
@@ -118,17 +119,56 @@ postShuttleInterest (mbPersonId, _) req = do
             DShuttleInterest.createdAt = maybe now (.createdAt) mbExisting,
             DShuttleInterest.updatedAt = now
           }
+      -- any change to the form (place, office, commute or stop) waits for ops; until they approve it the rider rides on
+      -- the form they approved before (previousForm). Sending the same form again keeps ops' review.
+      interest
+        | maybe False ((== formKeyOf draft) . formKeyOf) onBase = draft
+        | otherwise = awaitingReview draft
   case mbExisting of
     Just _ -> QShuttleInterest.updateByPrimaryKey interest
     Nothing -> QShuttleInterest.create interest
   pure Success
 
--- | The form to show the rider's changes against: while their earlier request still waits for ops, the form from before
--- it (so several edits read as one change); else the form they are replacing.
+-- | The form ops last approved, kept while a change waits for them: the app shows the change against it, and the rider is
+-- planned on it until ops approve the change (SShuttleConfig.inEffect). Replacing an approved form (or one saved before
+-- reviews) keeps that form; replacing a request still waiting, or a rejected one, keeps the approved form from before it.
 previousFormOf :: DShuttleInterest.ShuttleInterest -> Maybe A.Value
-previousFormOf old
-  | old.stopStatus == Just DShuttleInterest.PENDING_APPROVAL, isJust old.previousForm = old.previousForm
-  | otherwise = Just (A.toJSON (mkInterestDetails old))
+previousFormOf old = case old.stopStatus of
+  Nothing -> Just (approvedSnapshot old)
+  Just DShuttleInterest.APPROVED -> Just (approvedSnapshot old)
+  Just _ -> old.previousForm
+
+-- | An approved form as previousForm keeps it: the app's ShuttleInterestDetails, with the stop the planner needs and the
+-- mark that ops approved it.
+approvedSnapshot :: DShuttleInterest.ShuttleInterest -> A.Value
+approvedSnapshot i = case A.toJSON (mkInterestDetails i) of
+  A.Object o ->
+    A.Object $
+      KM.union
+        ( KM.fromList
+            [ (SShuttleConfig.approvedFormKey, A.Bool True),
+              ("stopCode", A.toJSON i.stopCode),
+              ("stopName", A.toJSON i.stopName),
+              ("stopLat", A.toJSON i.stopLat),
+              ("stopLon", A.toJSON i.stopLon),
+              ("stopRequestType", A.toJSON i.stopRequestType)
+            ]
+        )
+        o
+  other -> other
+
+-- | What ops review on a form: the rider's place and office, their commute, and their stop.
+formKeyOf :: DShuttleInterest.ShuttleInterest -> ((Double, Double), (Double, Double), DShuttleInterest.ShuttleTripType, (Maybe TimeOfDay, Maybe TimeOfDay), [Int], (Maybe Text, Maybe DShuttleInterest.ShuttleStopRequestType))
+formKeyOf i = ((i.pickupLat, i.pickupLon), (i.dropLat, i.dropLon), i.tripType, (i.pickupTime, i.dropTime), sort (nub (map fromEnum i.daysOfWeek)), (i.stopCode, i.stopRequestType))
+
+-- | A changed form, sent to ops: it waits for their review, and the form they approved before stays the one ridden.
+awaitingReview :: DShuttleInterest.ShuttleInterest -> DShuttleInterest.ShuttleInterest
+awaitingReview i =
+  i
+    { DShuttleInterest.stopStatus = Just DShuttleInterest.PENDING_APPROVAL,
+      DShuttleInterest.stopReviewNote = Nothing,
+      DShuttleInterest.stopReviewedAt = Nothing
+    }
 
 -- | The caller's saved interest form, so the app can show it with an edit option (POST /shuttle/interest saves the
 -- edit, replacing it). None for a new user, who gets the empty form.
@@ -190,8 +230,8 @@ data FormStop = FormStop
 -- * GIMS stops: one of the company's stops in GIMS (from /shuttle/stops or /shuttle/stops/nearby);
 -- * any location: their pickup location itself (the planner plans a stop there once ops approve it), or a GIMS stop.
 --
--- Every request waits for ops to approve or reject it. Resubmitting the same request (e.g. only the days or times
--- changed) keeps ops' review, unless it was rejected: sending it again asks ops again.
+-- Every request waits for ops to approve or reject it. Keeping the same stop keeps ops' review of it here, unless it was
+-- rejected; postShuttleInterest then sends any other change of the form (days, times, place) to ops as well.
 formStop :: DP.Person -> DPassOrganization.PassOrganization -> DRC.CorporateShuttleConfig -> Maybe DShuttleInterest.ShuttleInterest -> API.ShuttleInterestReq -> Environment.Flow FormStop
 formStop person company shuttleCfg mbExisting req = case T.strip <$> req.stopCode of
   Just code | not (T.null code) -> do
@@ -470,7 +510,7 @@ getShuttleCommute (mbPersonId, _) = do
   interest <- QShuttleInterest.findByPrimaryKey personId >>= fromMaybeM (InvalidRequest "Fill the shuttle interest form first")
   pure API.ShuttleCommute {daysOfWeek = interest.daysOfWeek, tripType = interest.tripType}
 
--- | Change the days and direction on the subscription page: each session's riders follow them (a morning rider rides
+-- | Change the days and direction on the subscription page (a change waits for ops, as on the form): each session's riders follow them (a morning rider rides
 -- TO_OFFICE or ROUND_TRIP on those days, an evening rider TO_HOME or ROUND_TRIP). A direction needs its time from the form.
 postShuttleCommute :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.ShuttleCommute -> Environment.Flow APISuccess
 postShuttleCommute (mbPersonId, _) req = do
@@ -480,7 +520,12 @@ postShuttleCommute (mbPersonId, _) req = do
   when (needsPickupTime req.tripType && isNothing interest.pickupTime) $ throwError $ InvalidRequest "Add your office arrival time on the interest form first"
   when (needsDropTime req.tripType && isNothing interest.dropTime) $ throwError $ InvalidRequest "Add your leaving time on the interest form first"
   now <- getCurrentTime
-  QShuttleInterest.updateByPrimaryKey interest {DShuttleInterest.daysOfWeek = nub req.daysOfWeek, DShuttleInterest.tripType = req.tripType, DShuttleInterest.updatedAt = now}
+  let edited = interest {DShuttleInterest.daysOfWeek = nub req.daysOfWeek, DShuttleInterest.tripType = req.tripType, DShuttleInterest.updatedAt = now}
+  -- new days or a new direction wait for ops, like any change of the form: until then the approved ones are ridden
+  QShuttleInterest.updateByPrimaryKey $
+    if formKeyOf edited == formKeyOf interest
+      then edited
+      else (awaitingReview edited) {DShuttleInterest.previousForm = previousFormOf interest}
   pure Success
 
 -- | Subscribe for a month from today (mock payment, for the local demo): the commute is saved on the interest form and
@@ -511,6 +556,7 @@ postShuttleSubscribe (mbPersonId, merchantId) req = do
           DShuttleInterest.stopRequestType = Just DShuttleInterest.GIMS_STOP,
           DShuttleInterest.stopReviewNote = if unchanged then interest.stopReviewNote else Nothing,
           DShuttleInterest.stopReviewedAt = if unchanged then interest.stopReviewedAt else Nothing,
+          DShuttleInterest.previousForm = if unchanged then interest.previousForm else previousFormOf interest,
           DShuttleInterest.updatedAt = stampedAt
         }
   timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
