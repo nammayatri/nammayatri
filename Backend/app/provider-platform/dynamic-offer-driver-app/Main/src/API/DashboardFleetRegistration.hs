@@ -107,7 +107,7 @@ fleetOwnerVerify req = withFlowHandlerAPI' $ do
   runInDashboardDb $ DashboardRegistration.assertFleetLoginRole person
   merchant <- resolveDashboardMerchant req.merchantId req.city
   void $ DP.fleetOwnerVerify req
-  allowMultiSession <- runInDashboardDb $ DashboardRegistration.personAllowsMultiSession person
+  let allowMultiSession = fromMaybe False person.allowMultiSession
   token <- runInDashboardDb $ DashboardReg.generateToken allowMultiSession person.id
   when (person.verified /= Just True && (merchant.verifyFleetWhileLogin == Just True) && not (fromMaybe False merchant.requireAdminApprovalForFleetOnboarding)) $
     runInDashboardDb $
@@ -123,9 +123,11 @@ fleetOwnerRegister req = withFlowHandlerAPI' $ do
   -- database, a rejection there would leave it behind with no dashboard login.
   (dashboardMerchant, fleetOwnerRole) <- runInDashboardDb $ DashboardReg.validateFleetOwnerRegistration req'
   res <- DP.fleetOwnerRegister req (Just enabled)
-  runInDashboardDb $ DashboardReg.createFleetOwnerDashboardOnly fleetOwnerRole dashboardMerchant req' (Id res.personId)
-  -- Freshly-registered fleet owner: allow concurrent sessions, matching the login flow.
-  token <- runInDashboardDb $ DashboardReg.generateToken True (Id res.personId)
+  -- Mint the session token honouring the created fleet owner's allowMultiSession flag, same as
+  -- login. Using the row returned by the create avoids a read-after-write round-trip.
+  token <- runInDashboardDb $ do
+    fleetOwner <- DashboardReg.createFleetOwnerDashboardOnly fleetOwnerRole dashboardMerchant req' (Id res.personId)
+    DashboardReg.generateToken (fromMaybe False fleetOwner.allowMultiSession) fleetOwner.id
   pure $ FleetOwnerRegisterResp "Success" (Just token)
 
 buildFleetOwnerRegisterReq :: DP.FleetOwnerRegisterReq -> DashboardReg.FleetRegisterReq

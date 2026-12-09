@@ -248,6 +248,7 @@ buildPersonCreateReq req role merchantId = do
         language = Nothing,
         secretKey = Nothing,
         twoFaMode = DRole.AUTHENTICATOR_APP,
+        allowMultiSession = Nothing,
         tokenNo = Nothing,
         vpa = Nothing
       }

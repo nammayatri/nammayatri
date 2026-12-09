@@ -340,7 +340,7 @@ generateLoginRes person merchant otp city = do
       else pure (Authorized, "Logged in successfully")
   token <-
     if outcome == Authorized
-      then generateToken False person.id
+      then generateToken (fromMaybe False person.allowMultiSession) person.id
       else pure ""
   (mbRoleName, personEntities) <- lookupRoleAndEntities person merchant.id
   pure
@@ -371,7 +371,7 @@ generateLoginResWithoutOtp ::
   m LoginRes
 generateLoginResWithoutOtp person merchant city = do
   _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM AccessDenied
-  token <- generateToken False person.id
+  token <- generateToken (fromMaybe False person.allowMultiSession) person.id
   mode <- resolve2FAMode person
   (mbRoleName, personEntities) <- lookupRoleAndEntities person merchant.id
   pure
@@ -827,12 +827,12 @@ logout ::
 logout tokenInfo = do
   let personId = tokenInfo.personId
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  -- Fleet owners may hold several concurrent sessions, so logout ends only the
-  -- token this request authenticated with. Every other role is single-session,
-  -- so wipe all of their tokens (matching the login-time wipe). Use
-  -- 'logoutAllMerchants' to end every session regardless of role.
+  -- A person flagged allowMultiSession may hold several concurrent sessions, so logout ends
+  -- only the token this request authenticated with. Everyone else is single-session, so wipe
+  -- all of their tokens (matching the login-time wipe). Use 'logoutAllMerchants' to end every
+  -- session regardless of the flag.
   -- this function uses tokens from db, so should be called before transaction
-  let allowMultiSession = maybe False DRole.allowsMultiSession person.dashboardAccessType
+  let allowMultiSession = fromMaybe False person.allowMultiSession
   case allowMultiSession of
     True -> do
       Auth.cleanCachedToken tokenInfo.token
@@ -912,7 +912,7 @@ registerFleetOwner ::
   m APISuccess
 registerFleetOwner req personId = do
   (merchant, fleetOwnerRole) <- validateFleetOwnerRegistration req
-  createFleetOwnerDashboardOnly fleetOwnerRole merchant req personId
+  void $ createFleetOwnerDashboardOnly fleetOwnerRole merchant req personId
   return Success
 
 -- | Every check 'registerFleetOwner' makes, with nothing written.
@@ -978,6 +978,8 @@ buildFleetOwner req pid roleId dashboardAccessType merchantId = do
         language = Nothing,
         secretKey = Nothing,
         twoFaMode = DRole.AUTHENTICATOR_APP,
+        -- Fleet owners get concurrent sessions by default (matching the old role-based policy).
+        allowMultiSession = Just True,
         tokenNo = Nothing,
         vpa = Nothing
       }
@@ -1008,14 +1010,18 @@ createFleetOwnerDashboardOnly ::
   DMerchant.Merchant ->
   FleetRegisterReq ->
   Id DP.Person ->
-  m ()
+  m PT.Person
 createFleetOwnerDashboardOnly fleetOwnerRole merchant req personId = do
   fleetOwner <- buildFleetOwner req personId fleetOwnerRole.id fleetOwnerRole.dashboardAccessType merchant.id
   let city' = fromMaybe merchant.defaultOperatingCity req.city
   merchantAccess <- DP.buildMerchantAccess fleetOwner.id merchant.id merchant.shortId city'
   let mbBoolVerified = Just (not (fromMaybe False merchant.requireAdminApprovalForFleetOnboarding) && (merchant.verifyFleetWhileLogin == Just True))
-  QP.create fleetOwner{PT.verified = mbBoolVerified}
+      createdFleetOwner = fleetOwner {PT.verified = mbBoolVerified}
+  QP.create createdFleetOwner
   QAccess.create merchantAccess
+  -- Return the created row so callers can mint the session token from its
+  -- allowMultiSession flag without a read-after-write round-trip.
+  pure createdFleetOwner
 
 -- | Create the dashboard-side operator.
 
@@ -1092,6 +1098,7 @@ buildOperator emailUnencrypted mobileNumberUnencrypted mobileCountryCode firstNa
         language = Nothing,
         secretKey = Nothing,
         twoFaMode = DRole.AUTHENTICATOR_APP,
+        allowMultiSession = Nothing,
         tokenNo = Nothing,
         vpa = Nothing
       }
