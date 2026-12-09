@@ -205,7 +205,9 @@ data BookingAPIEntity = BookingAPIEntity
     -- and a new one is being found, but the app should keep showing the trip as assigned.
     isSilentReallocation :: Maybe Bool,
     parentSearchRequestLocationInfo :: Maybe ParentSearchRequestLocationInfo,
-    fleetEngineEnabled :: Maybe Bool
+    fleetEngineEnabled :: Maybe Bool,
+    -- | The booked offer while the booking has no active ride; once a ride is assigned the ride carries it.
+    selectedOffers :: Maybe SOffer.OffersRespAPIEntity
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -440,6 +442,17 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
   mbJourneyLeg <- QJL.findByLegSearchId (Just booking.transactionId)
   fleetEngineEnabled <- lookupFleetEngineEnabled booking.merchantId booking.merchantOperatingCityId
   mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
+  bookingSelectedOffers <-
+    if isNothing activeRide && isJust booking.selectedOfferId && booking.status `notElem` [CANCELLED, COMPLETED]
+      then do
+        mbBookingOfferEntity <- QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
+        mbShownOfferEntity <- case mbBookingOfferEntity >>= (.fixedPriceIncludedCharges) of
+          Just includedCharges -> do
+            dropInBookedZone <- SOffer.bookingDropInBookedZone booking includedCharges
+            pure $ if dropInBookedZone then mbBookingOfferEntity else Nothing
+          Nothing -> pure mbBookingOfferEntity
+        pure $ mkBookingOffersResp booking <$> mbShownOfferEntity
+      else pure Nothing
   return $
     BookingAPIEntity
       { id = booking.id,
@@ -528,7 +541,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
         cardInfo = cardInfo,
         isSilentReallocation = Nothing,
         parentSearchRequestLocationInfo = booking.parentSearchRequestLocationInfo,
-        fleetEngineEnabled = fleetEngineEnabled
+        fleetEngineEnabled = fleetEngineEnabled,
+        selectedOffers = bookingSelectedOffers
       }
   where
     getRideDuration :: Maybe DRide.Ride -> Maybe Seconds
@@ -785,6 +799,41 @@ buildBookingStatusAPIEntity booking = do
       pure mbPending
     _ -> pure Nothing
   return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated booking.status rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters
+
+mkBookingOffersResp :: Booking -> DOfferEntity.OfferEntity -> SOffer.OffersRespAPIEntity
+mkBookingOffersResp booking offerEntity =
+  SOffer.OffersRespAPIEntity
+    { offers =
+        [ SOffer.OfferRespAPIEntity
+            { offerId = offerEntity.offerId,
+              offerTitle = offerEntity.offerTitle,
+              offerDescription = offerEntity.offerDescription,
+              offerTnc = offerEntity.offerTnc,
+              offerSponsoredBy = offerEntity.offerSponsoredBy,
+              offerCode = offerEntity.offerCode,
+              autoApply = offerEntity.autoApply,
+              isHidden = offerEntity.isHidden,
+              amountSaved = offerEntity.amountSaved,
+              postOfferAmount = offerEntity.postOfferAmount,
+              estimatedAmountSaved = offerEntity.amountSaved,
+              estimatedPostOfferAmount = offerEntity.postOfferAmount,
+              offerType = Just (if offerEntity.payoutAmount > 0 then DOffer.CASHBACK else DOffer.DISCOUNT),
+              minimumAmount = Nothing,
+              frequencyType = offerEntity.frequencyType,
+              appliedCount = offerEntity.appliedCount,
+              maxApplyCount = offerEntity.maxApplyCount,
+              showMilestoneCard = offerEntity.showMilestoneCard
+            }
+        ],
+      totalAmountSaved = offerEntity.amountSaved,
+      totalPostOfferAmount = offerEntity.postOfferAmount,
+      totalAmountSavedV2 = mkPriceEntity offerEntity.amountSaved,
+      totalPostOfferAmountV2 = mkPriceEntity offerEntity.postOfferAmount,
+      estimatedTotalAmountSaved = mkPriceEntity offerEntity.amountSaved,
+      estimatedPostOfferAmount = mkPriceEntity offerEntity.postOfferAmount
+    }
+  where
+    mkPriceEntity = mkRoundedPriceAPIEntity . mkPrice (Just booking.estimatedFare.currency)
 
 -- | The discount of the booking's latest edit the driver accepted, if any (0 when that edit kept none).
 acceptedEditDiscount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id Booking -> m (Maybe HighPrecMoney)
