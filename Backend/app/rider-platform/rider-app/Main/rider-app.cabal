@@ -457,6 +457,7 @@ library
       Domain.Types.Extra.AssetRelease
       Domain.Types.Extra.Booking
       Domain.Types.Extra.CancellationReason
+      Domain.Types.Extra.DisplayTag
       Domain.Types.Extra.FeedbackForm
       Domain.Types.Extra.FRFSCachedQuote
       Domain.Types.Extra.IntegratedBPPConfig
@@ -779,6 +780,7 @@ library
       Storage.CachedQueries.BecknConfig
       Storage.CachedQueries.BlackListOrg
       Storage.CachedQueries.BppDetails
+      Storage.CachedQueries.DisplayTag
       Storage.CachedQueries.EtaRoute
       Storage.CachedQueries.Exophone
       Storage.CachedQueries.FollowRide
@@ -1360,6 +1362,7 @@ library
       Domain.Types.DeviceVehicleMapping
       Domain.Types.Disability
       Domain.Types.DisabilityTranslation
+      Domain.Types.DisplayTag
       Domain.Types.DraftTicketChange
       Domain.Types.DraftTicketChangeHistory
       Domain.Types.DriverOffer
@@ -1543,6 +1546,7 @@ library
       Storage.Beam.DeviceVehicleMapping
       Storage.Beam.Disability
       Storage.Beam.DisabilityTranslation
+      Storage.Beam.DisplayTag
       Storage.Beam.DraftTicketChange
       Storage.Beam.DraftTicketChangeHistory
       Storage.Beam.DriverOffer
@@ -1731,6 +1735,7 @@ library
       Storage.Queries.DeviceVehicleMapping
       Storage.Queries.Disability
       Storage.Queries.DisabilityTranslation
+      Storage.Queries.DisplayTag
       Storage.Queries.DraftTicketChange
       Storage.Queries.DraftTicketChangeHistory
       Storage.Queries.DriverOffer

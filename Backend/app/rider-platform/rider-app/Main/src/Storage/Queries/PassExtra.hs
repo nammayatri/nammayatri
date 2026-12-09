@@ -87,6 +87,9 @@ updateCatalogFields DPass.Pass {..} = do
       Se.Set Beam.purchaseEligibilityJsonLogic purchaseEligibilityJsonLogic,
       Se.Set Beam.redeemEligibilityJsonLogic redeemEligibilityJsonLogic,
       Se.Set Beam.timeOverlappingFrfsBookingsLimit timeOverlappingFrfsBookingsLimit,
+      Se.Set Beam.tags tags,
+      Se.Set Beam.rules (toJSON <$> rules),
+      Se.Set Beam.termsUrl termsUrl,
       Se.Set Beam.vehicleType (Just vehicleType),
       Se.Set Beam.verificationValidity (Just verificationValidity),
       Se.Set Beam.updatedAt now

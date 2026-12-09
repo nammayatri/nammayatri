@@ -14,6 +14,7 @@ import qualified Domain.Types.PassDetails
 import qualified Domain.Types.PassType
 import qualified Domain.Types.PurchasedPass
 import qualified Domain.Types.PurchasedPassPayment
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id)
 import qualified IssueManagement.Domain.Types.MediaFile
 import qualified Kernel.External.Payment.Interface
@@ -45,6 +46,7 @@ data FRFSPassTicketStatisticsResp = FRFSPassTicketStatisticsResp
 data FrfsOverrideConfigAPIEntity = FrfsOverrideConfigAPIEntity
   { allowCheaperStopPairs :: Data.Maybe.Maybe Kernel.Prelude.Bool,
     allowRoundTrip :: Data.Maybe.Maybe Kernel.Prelude.Bool,
+    breakoffTripCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
     enforceStopPair :: Data.Maybe.Maybe Kernel.Prelude.Bool,
     fixedApplicable :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
     maxTicketQuantityPerOverride :: Data.Maybe.Maybe Kernel.Prelude.Int,
@@ -59,10 +61,10 @@ data PassAPIEntity = PassAPIEntity
   { amount :: Kernel.Types.Common.HighPrecMoney,
     autoApply :: Kernel.Prelude.Bool,
     benefit :: Data.Maybe.Maybe Domain.Types.Pass.Benefit,
-    benefitDescription :: Data.Text.Text,
+    benefitDescription :: Domain.Types.TranslationKey.TranslatedText,
     code :: Data.Text.Text,
     dayCountRecommendations :: Data.Maybe.Maybe [Kernel.Prelude.Int],
-    description :: Data.Maybe.Maybe Data.Text.Text,
+    description :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     documentsRequired :: [Domain.Types.Pass.PassDocumentType],
     dynamicDayCount :: Data.Maybe.Maybe Kernel.Prelude.Bool,
     eligibility :: Kernel.Prelude.Bool,
@@ -72,16 +74,21 @@ data PassAPIEntity = PassAPIEntity
     id :: Kernel.Types.Id.Id Domain.Types.Pass.Pass,
     maxDays :: Data.Maybe.Maybe Kernel.Prelude.Int,
     maxFare :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
+    maxSwitchCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
     maxTrips :: Data.Maybe.Maybe Kernel.Prelude.Int,
     minDaysToSuggestRenewal :: Data.Maybe.Maybe Kernel.Prelude.Int,
     minFare :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
     minTripsAllowingOverlap :: Data.Maybe.Maybe Kernel.Prelude.Int,
-    name :: Data.Maybe.Maybe Data.Text.Text,
+    name :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     offer :: Data.Maybe.Maybe SharedLogic.Offer.CumulativeOfferResp,
     originalAmount :: Kernel.Types.Common.HighPrecMoney,
+    passTypeId :: Data.Maybe.Maybe (Kernel.Types.Id.Id Domain.Types.PassType.PassType),
     referenceNumber :: Data.Maybe.Maybe Kernel.Prelude.Int,
     routePassConfig :: Data.Maybe.Maybe RoutePassConfigAPIEntity,
+    rules :: Data.Maybe.Maybe [PassRuleAPIEntity],
     savings :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
+    tags :: Data.Maybe.Maybe [PassTagAPIEntity],
+    termsUrl :: Data.Maybe.Maybe Data.Text.Text,
     timeOverlappingFrfsBookingsLimit :: Data.Maybe.Maybe Kernel.Prelude.Int,
     vehicleServiceTierType :: [BecknV2.FRFS.Enums.ServiceTierType],
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
@@ -112,7 +119,7 @@ data PassCalculateFareResp = PassCalculateFareResp
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data PassCategoryAPIEntity = PassCategoryAPIEntity {description :: Data.Text.Text, id :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory, name :: Data.Text.Text}
+data PassCategoryAPIEntity = PassCategoryAPIEntity {description :: Domain.Types.TranslationKey.TranslatedText, id :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory, name :: Domain.Types.TranslationKey.TranslatedText}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -121,6 +128,10 @@ data PassDetailsAPIEntity = PassDetailsAPIEntity {category :: PassCategoryAPIEnt
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data PassInfoAPIEntity = PassInfoAPIEntity {dynamicPasses :: [PassAPIEntity], passCategory :: PassCategoryAPIEntity, passTypes :: [PassTypeAPIEntity], passes :: [PassAPIEntity]}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data PassRuleAPIEntity = PassRuleAPIEntity {description :: Domain.Types.TranslationKey.TranslatedText, title :: Domain.Types.TranslationKey.TranslatedText}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -149,13 +160,17 @@ data PassSwitchDeviceIdReq = PassSwitchDeviceIdReq {deviceId :: Data.Maybe.Maybe
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PassTagAPIEntity = PassTagAPIEntity {backgroundColor :: Data.Maybe.Maybe Data.Text.Text, label :: Domain.Types.TranslationKey.TranslatedText, tag :: Data.Text.Text, textColor :: Data.Maybe.Maybe Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data PassTypeAPIEntity = PassTypeAPIEntity
-  { catchline :: Data.Maybe.Maybe Data.Text.Text,
-    description :: Data.Maybe.Maybe Data.Text.Text,
+  { catchline :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
+    description :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     id :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
-    name :: Data.Maybe.Maybe Data.Text.Text,
+    name :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     passEnum :: Data.Maybe.Maybe Domain.Types.PassType.PassEnum,
-    title :: Data.Text.Text
+    title :: Domain.Types.TranslationKey.TranslatedText
   }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -214,7 +229,7 @@ data PurchasedPassTransactionAPIEntity = PurchasedPassTransactionAPIEntity
     id :: Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment,
     passCode :: Data.Text.Text,
     passId :: Data.Maybe.Maybe (Kernel.Types.Id.Id Domain.Types.Pass.Pass),
-    passName :: Data.Maybe.Maybe Data.Text.Text,
+    passName :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     passType :: Data.Maybe.Maybe Domain.Types.PassType.PassEnum,
     purchasedPassPaymentId :: Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment,
     refunds :: [RefundAPIEntity],

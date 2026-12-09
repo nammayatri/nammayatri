@@ -54,3 +54,15 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"GetPassHistory","migration":"capability","param":"city-operations.pass.read","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.pass.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PASS/GET_PASS_HISTORY' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"ListPassTag","migration":"capability","param":"city-operations.pass.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.pass.read', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PASS/LIST_PASS_TAG' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"UpsertPassTag","migration":"capability","param":"city-operations.pass.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.pass.write', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PASS/UPSERT_PASS_TAG' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"DeletePassTag","migration":"capability","param":"city-operations.pass.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.pass.write', 'DASHBOARD', 'RIDER_APP_MANAGEMENT/PASS/DELETE_PASS_TAG' ) ON CONFLICT DO NOTHING;

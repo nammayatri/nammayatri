@@ -25,6 +25,11 @@ Pass:
       enum: "FullSaving,FixedSaving HighPrecMoney,PercentageSaving HighPrecMoney"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
 
+    PassRule:
+      title: Text
+      description: Text
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <PassDocumentType>
     - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <PassDocumentType>
@@ -66,6 +71,9 @@ Pass:
     timeOverlappingFrfsBookingsLimit: Maybe Int
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: Maybe [Int]
+    tags: Maybe [Text]
+    rules: Maybe [PassRule]
+    termsUrl: Maybe Text
 
   beamFields:
     passConfig:
@@ -76,18 +84,21 @@ Pass:
     verificationValidity: Maybe Seconds
     maxSwitchCount: Maybe Int
     overrideBenefitConfigJson: Maybe Value
+    rules: Maybe Value
 
   fromTType:
     vehicleType: Kernel.Prelude.fromMaybe BecknV2.FRFS.Enums.BUS|I
     verificationValidity: Kernel.Prelude.fromMaybe 9000|I
     passConfig: (Domain.Types.Pass.PassConfig <$> maxSwitchCount)|E
     overrideBenefitConfigJson: (overrideBenefitConfigJson >>= Kernel.Utils.JSON.valueToMaybe)|E
+    rules: (rules >>= Kernel.Utils.JSON.valueToMaybe)|E
 
   toTType:
     vehicleType: Kernel.Prelude.Just|I
     verificationValidity: Kernel.Prelude.Just|I
     maxSwitchCount: (Domain.Types.Pass.maxSwitchCount <$> passConfig)|E
     overrideBenefitConfigJson: (Data.Aeson.toJSON <$> overrideBenefitConfigJson)|E
+    rules: (Data.Aeson.toJSON <$> rules)|E
 
   constraints:
     id: PrimaryKey
@@ -102,6 +113,8 @@ Pass:
     formVerificationConfig: jsonb
     overrideBenefitConfigJson: jsonb
     dayCountRecommendations: integer[]
+    tags: text[]
+    rules: jsonb
 
   extraOperations:
     - EXTRA_QUERY_FILE

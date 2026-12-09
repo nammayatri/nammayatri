@@ -48,6 +48,9 @@ data Pass = Pass
     pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
     purchaseEligibilityJsonLogic :: [Data.Aeson.Value],
     redeemEligibilityJsonLogic :: [Data.Aeson.Value],
+    rules :: Kernel.Prelude.Maybe [Domain.Types.Pass.PassRule],
+    tags :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    termsUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
     verificationValidity :: Kernel.Types.Common.Seconds,
@@ -60,19 +63,21 @@ data Benefit
   = FullSaving
   | FixedSaving Kernel.Types.Common.HighPrecMoney
   | PercentageSaving Kernel.Types.Common.HighPrecMoney
-  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema))
 
-data PassConfig = PassConfig {maxSwitchCount :: Kernel.Prelude.Int} deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PassConfig = PassConfig {maxSwitchCount :: Kernel.Prelude.Int} deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema))
 
 data PassDocumentType
   = ProfilePicture
   | Aadhaar
-  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''PassDocumentType)
+data PassRule = PassRule {description :: Kernel.Prelude.Text, title :: Kernel.Prelude.Text} deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema))
 
-$(Kernel.Utils.TH.mkFromHttpInstanceForEnum ''PassDocumentType)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''PassDocumentType))
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''Benefit)
+$(Kernel.Utils.TH.mkFromHttpInstanceForEnum (''PassDocumentType))
 
-$(Kernel.Utils.TH.mkFromHttpInstanceForEnum ''Benefit)
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList (''Benefit))
+
+$(Kernel.Utils.TH.mkFromHttpInstanceForEnum (''Benefit))

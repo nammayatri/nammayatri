@@ -1,0 +1,12 @@
+CREATE TABLE atlas_app.display_tag ();
+
+ALTER TABLE atlas_app.display_tag ADD COLUMN entity_type text NOT NULL;
+ALTER TABLE atlas_app.display_tag ADD COLUMN id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.display_tag ADD COLUMN labels jsonb ;
+ALTER TABLE atlas_app.display_tag ADD COLUMN merchant_id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.display_tag ADD COLUMN merchant_operating_city_id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.display_tag ADD COLUMN properties jsonb ;
+ALTER TABLE atlas_app.display_tag ADD COLUMN tag text NOT NULL;
+ALTER TABLE atlas_app.display_tag ADD COLUMN created_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
+ALTER TABLE atlas_app.display_tag ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
+ALTER TABLE atlas_app.display_tag ADD PRIMARY KEY ( id);
