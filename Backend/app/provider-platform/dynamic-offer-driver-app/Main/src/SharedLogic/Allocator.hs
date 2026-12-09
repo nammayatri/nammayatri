@@ -84,6 +84,7 @@ data AllocatorJobType
   | ScheduledRideNotificationsToDriver
   | ScheduleTagActionNotification
   | DriverReferralPayout
+  | CoinAutoWithdraw
   | ScheduledRideAssignedOnUpdate
   | CheckDriverPickupProgress
   | CheckBetterDriverSearchProximity
@@ -177,6 +178,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SScheduledRideNotificationsToDriver jobData = AnyJobInfo <$> restoreJobInfo SScheduledRideNotificationsToDriver jobData
   restoreAnyJobInfo SScheduleTagActionNotification jobData = AnyJobInfo <$> restoreJobInfo SScheduleTagActionNotification jobData
   restoreAnyJobInfo SDriverReferralPayout jobData = AnyJobInfo <$> restoreJobInfo SDriverReferralPayout jobData
+  restoreAnyJobInfo SCoinAutoWithdraw jobData = AnyJobInfo <$> restoreJobInfo SCoinAutoWithdraw jobData
   restoreAnyJobInfo SScheduledRideAssignedOnUpdate jobData = AnyJobInfo <$> restoreJobInfo SScheduledRideAssignedOnUpdate jobData
   restoreAnyJobInfo SCheckDriverPickupProgress jobData = AnyJobInfo <$> restoreJobInfo SCheckDriverPickupProgress jobData
   restoreAnyJobInfo SCheckBetterDriverSearchProximity jobData = AnyJobInfo <$> restoreJobInfo SCheckBetterDriverSearchProximity jobData
@@ -539,6 +541,18 @@ data ScheduleTagActionNotificationJobData = ScheduleTagActionNotificationJobData
 instance JobInfoProcessor 'ScheduleTagActionNotification
 
 type instance JobContent 'ScheduleTagActionNotification = ScheduleTagActionNotificationJobData
+
+data CoinAutoWithdrawJobData = CoinAutoWithdrawJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    toScheduleNext :: Bool,
+    lastDriverId :: Maybe Text
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CoinAutoWithdraw
+
+type instance JobContent 'CoinAutoWithdraw = CoinAutoWithdrawJobData
 
 data DriverReferralPayoutJobData = DriverReferralPayoutJobData
   { merchantId :: Id DM.Merchant,

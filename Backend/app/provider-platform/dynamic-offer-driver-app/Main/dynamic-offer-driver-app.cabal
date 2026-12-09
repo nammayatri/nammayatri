@@ -631,6 +631,7 @@ library
       SharedLogic.Allocator.Jobs.NudgeRide.CompleteStaleNudgeRide
       SharedLogic.Allocator.Jobs.Overlay.SendOverlay
       SharedLogic.Allocator.Jobs.Payout.BulkPayoutStatusCheck
+      SharedLogic.Allocator.Jobs.Payout.CoinAutoWithdraw
       SharedLogic.Allocator.Jobs.Payout.ConnectAccountCharge
       SharedLogic.Allocator.Jobs.Payout.DriverReferralPayout
       SharedLogic.Allocator.Jobs.Payout.PayoutStatusCheck

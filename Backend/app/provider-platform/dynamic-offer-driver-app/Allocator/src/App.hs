@@ -73,6 +73,7 @@ import SharedLogic.Allocator.Jobs.Mandate.RetryAutopayCollection (retryAutopayCo
 import SharedLogic.Allocator.Jobs.NudgeRide.CompleteStaleNudgeRide (completeStaleNudgeRideJob)
 import SharedLogic.Allocator.Jobs.Overlay.SendOverlay (sendOverlayToDriver)
 import SharedLogic.Allocator.Jobs.Payout.BulkPayoutStatusCheck (runBulkPayoutStatusCheck)
+import SharedLogic.Allocator.Jobs.Payout.CoinAutoWithdraw (coinAutoWithdrawJobHandler)
 import SharedLogic.Allocator.Jobs.Payout.ConnectAccountCharge (sendConnectAccountCharge)
 import SharedLogic.Allocator.Jobs.Payout.DriverReferralPayout (sendDriverReferralPayoutJobData)
 import SharedLogic.Allocator.Jobs.Payout.PayoutStatusCheck (payoutStatusCheckJob)
@@ -162,6 +163,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env sendManualPaymentLink
           & putJobHandlerInListWrapper flowRt env retryDocumentVerificationJob
           & putJobHandlerInListWrapper flowRt env sendDriverReferralPayoutJobData
+          & putJobHandlerInListWrapper flowRt env coinAutoWithdrawJobHandler
           & putJobHandlerInListWrapper flowRt env sendScheduledRideNotificationsToDriver
           & putJobHandlerInListWrapper flowRt env sendTagActionNotification
           & putJobHandlerInListWrapper flowRt env sendScheduledRideAssignedOnUpdate
