@@ -59,6 +59,7 @@ mkPersist
       boothSpecificFleet Text Maybe
       skipQueue Bool Maybe
       poolingMode Domain.PoolingMode Maybe
+      isDriverSelectionEnabled Bool Maybe
       createdAt UTCTime
       updatedAt UTCTime
       Primary uuid
