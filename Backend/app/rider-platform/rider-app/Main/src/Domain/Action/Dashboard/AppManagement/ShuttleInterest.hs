@@ -150,13 +150,33 @@ getShuttleInterestList merchantShortId opCity mbPassOrganizationId mbCompanyDoma
   companies <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
   interests <- findInterests merchantOperatingCity.id companies mbPassOrganizationId mbCompanyDomain limit offset
   employeeNames <- getEmployeeNames interests
+  stopNames <- getStopNames merchantOperatingCity companies interests
   let companyNames = Map.fromList [(company.id, company.name) | company <- companies]
   pure $
     ShuttleInterestAPI.ShuttleInterestListResp
-      { ShuttleInterestAPI.interests = map (mkItem employeeNames companyNames) interests,
+      { ShuttleInterestAPI.interests = map (mkItem employeeNames companyNames stopNames) interests,
         ShuttleInterestAPI.limit = limit,
         ShuttleInterestAPI.offset = offset
       }
+
+-- | A GIMS stopCode -> stopName map for the base stops the given interests sit on, built once per company that appears in
+-- them (a page shows one city's riders, so this is a handful of companies at most). Degrades to no name per company when
+-- GIMS is unreachable, so the list still loads.
+getStopNames ::
+  DMOC.MerchantOperatingCity ->
+  [DPassOrganization.PassOrganization] ->
+  [DShuttleInterest.ShuttleInterest] ->
+  Environment.Flow (Map.Map Text Text)
+getStopNames merchantOperatingCity companies interests
+  | null wanted = pure Map.empty
+  | otherwise = do
+    let presentCompanyIds = Set.fromList (map (.passOrganizationId) interests)
+        presentCompanies = filter ((`Set.member` presentCompanyIds) . (.id)) companies
+    perCompany <- forM presentCompanies $ \company ->
+      either (const []) (map (\m -> (m.stopCode, m.stopName))) <$> withTryCatch "shuttleList:gimsStops" (companyGimsMappings merchantOperatingCity company)
+    pure $ Map.restrictKeys (Map.fromList (concat perCompany)) wanted
+  where
+    wanted = Set.fromList (mapMaybe (.morningStopCode) interests <> mapMaybe (.eveningStopCode) interests)
 
 -- | Pickup and drop coordinates of the city's interests (optionally one company's), for the control-centre map.
 getShuttleInterestMapPoints ::
@@ -210,9 +230,10 @@ getEmployeeNames interests = do
 mkItem ::
   Map.Map (Id.Id DPerson.Person) Text ->
   Map.Map (Id.Id DPassOrganization.PassOrganization) Text ->
+  Map.Map Text Text ->
   DShuttleInterest.ShuttleInterest ->
   ShuttleInterestAPI.ShuttleInterestItem
-mkItem employeeNames companyNames interest =
+mkItem employeeNames companyNames stopNames interest =
   ShuttleInterestAPI.ShuttleInterestItem
     { ShuttleInterestAPI.personId = interest.personId,
       ShuttleInterestAPI.employeeName = Map.lookup interest.personId employeeNames,
@@ -232,6 +253,10 @@ mkItem employeeNames companyNames interest =
       ShuttleInterestAPI.stopStatus = interest.stopStatus,
       ShuttleInterestAPI.stopRequestType = interest.stopRequestType,
       ShuttleInterestAPI.stopName = interest.stopName,
+      ShuttleInterestAPI.morningStopCode = interest.morningStopCode,
+      ShuttleInterestAPI.eveningStopCode = interest.eveningStopCode,
+      ShuttleInterestAPI.morningStopName = interest.morningStopCode >>= (`Map.lookup` stopNames),
+      ShuttleInterestAPI.eveningStopName = interest.eveningStopCode >>= (`Map.lookup` stopNames),
       ShuttleInterestAPI.createdAt = interest.createdAt,
       ShuttleInterestAPI.updatedAt = interest.updatedAt
     }
