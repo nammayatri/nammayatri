@@ -1,4 +1,4 @@
-module Storage.Queries.VehicleRecoveryExtra (findBySource, findBySources, findByPaymentOrderId, findTowingsOfPlace) where
+module Storage.Queries.VehicleRecoveryExtra (findBySource, findBySources, findByPaymentOrderId, findTowings) where
 
 import Kernel.Beam.Functions (findAllWithKV, findAllWithOptionsKV, findOneWithKV)
 import Kernel.Prelude
@@ -43,10 +43,12 @@ findByPaymentOrderId ::
   m (Maybe DVR.VehicleRecovery)
 findByPaymentOrderId orderId = findOneWithKV [Se.Is Beam.paymentOrderId $ Se.Eq (Just orderId)]
 
--- | Towings of one parking place, newest first; optionally of one status, normalized plate, assigned agent and agency.
-findTowingsOfPlace ::
+-- | Towings of one city, newest first: of one parking place, or of every place when none is given; optionally of one status,
+-- normalized plate, assigned agent and agency.
+findTowings ::
   BeamFlow m r =>
   Text ->
+  Maybe Text ->
   Maybe DVR.RecoveryStatus ->
   Maybe Text ->
   Maybe Text ->
@@ -54,17 +56,16 @@ findTowingsOfPlace ::
   Maybe Int ->
   Maybe Int ->
   m [DVR.VehicleRecovery]
-findTowingsOfPlace placeId mbStatus mbPlate mbAgentId mbAgencyId limit offset =
+findTowings merchantOperatingCityId mbPlaceId mbStatus mbPlate mbAgentId mbAgencyId =
   findAllWithOptionsKV
     [ Se.And $
         [ Se.Is Beam.recoveryType $ Se.Eq DVR.Towing,
-          Se.Is Beam.ticketPlaceId $ Se.Eq (Just placeId)
+          Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOperatingCityId
         ]
+          <> [Se.Is Beam.ticketPlaceId $ Se.Eq (Just placeId) | Just placeId <- [mbPlaceId]]
           <> [Se.Is Beam.status $ Se.Eq status | Just status <- [mbStatus]]
           <> [Se.Is Beam.vehicleNumber $ Se.Eq plate | Just plate <- [mbPlate]]
           <> [Se.Is Beam.agentId $ Se.Eq (Just agentId) | Just agentId <- [mbAgentId]]
           <> [Se.Is Beam.agencyId $ Se.Eq (Just agencyId) | Just agencyId <- [mbAgencyId]]
     ]
     (Se.Desc Beam.createdAt)
-    limit
-    offset
