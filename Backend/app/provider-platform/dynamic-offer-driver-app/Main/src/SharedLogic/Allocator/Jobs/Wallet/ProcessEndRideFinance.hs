@@ -40,6 +40,7 @@ import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import SharedLogic.Allocator
+import qualified SharedLogic.CallBAP as CallBAP
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.Finance.PostActions (PostActionsEnv)
 import Storage.Beam.IncentiveJourney ()
@@ -73,7 +74,8 @@ processEndRideFinanceJob ::
     Redis.HedisLTSFlowEnv r,
     BeamFlow m r,
     IJBeamFlow.BeamFlow m r,
-    CoreMetrics m
+    CoreMetrics m,
+    CallBAP.RideCompletedUpdateFlow m r c
   ) =>
   Job 'ProcessEndRideFinance ->
   m ExecutionResult
@@ -97,7 +99,8 @@ processEndRideFinanceJob Job {id, jobInfo, createdAt} = withLogTag ("JobId-" <> 
       transporterConfig <-
         getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
           >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
-      processEndRideFinance merchant ride booking fareParams (cast ride.driverId) driverInfo transporterConfig
+      -- Snapshot fallback is not on the job. A missing vehicle fails only the on_update, which processEndRideFinance catches.
+      processEndRideFinance merchant ride booking fareParams (cast ride.driverId) driverInfo transporterConfig False
       pure Complete
     -- The job is created as the ride is completed, so a ride not seen as COMPLETED yet is a read that is
     -- behind: try again shortly, for at most an hour, rather than drop the ride's postings.

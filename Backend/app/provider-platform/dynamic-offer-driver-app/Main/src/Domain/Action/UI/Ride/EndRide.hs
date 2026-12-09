@@ -101,8 +101,12 @@ import Kernel.Utils.Common hiding (Days)
 import Kernel.Utils.DatastoreLatencyCalculator
 import qualified Kernel.Utils.SlidingWindowCounters as SWC
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified AWS.S3 as S3
 import qualified Lib.DriverCoins.Coins as DC
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
+import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
+import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as YudhishthiraBeamFlow
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import qualified Lib.LocationUpdates as LocUpd
 import qualified Lib.LocationUpdates.Internal as LocUpdInternal
@@ -221,6 +225,10 @@ buildEndRideHandle ::
     HasField "enableDriverFeeShardedFanOut" r Bool,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     IJBeamFlow.BeamFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    PaymentBeamFlow.BeamFlow m r,
+    YudhishthiraBeamFlow.BeamFlow m r,
+    HasField "s3Env" r (S3.S3Env m),
     HasField "enableAPILatencyLogging" r Bool,
     HasField "enableAPIPrometheusMetricLogging" r Bool
   ) =>
@@ -238,7 +246,8 @@ buildEndRideHandle merchantId merchantOpCityId rideId allowSnapshotVehicleFallba
         findRideById = QRide.findById,
         getMerchant = MerchantS.findById,
         notifyCompleteToBAP = \b r fp pm pu loc -> CallBAP.sendRideCompletedUpdateToBAP b r fp pm pu loc allowSnapshotVehicleFallback,
-        endRideTransaction = RideEndInt.endRideTransaction,
+        endRideTransaction = \driverId booking ride mbFareParams mbRiderDetailsId newFareParams thresholdConfig fareBeforePaymentCharge ->
+          RideEndInt.endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFareParams thresholdConfig fareBeforePaymentCharge allowSnapshotVehicleFallback,
         getFarePolicyByEstOrQuoteId = FarePolicy.getFarePolicyByEstOrQuoteId,
         getFarePolicyOnEndRide = FarePolicy.getFarePolicyOnEndRide,
         calculateFareParameters = Fare.calculateFareParameters,
@@ -597,8 +606,19 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
       findPaymentMethodByIdAndMerchantId paymentMethodId booking.merchantOperatingCityId
         >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
     let mbPaymentMethodInfo = DMPM.mkPaymentMethodInfo <$> mbPaymentMethod
-    notifyCompleteToBAPFork <- awaitableFork "endRide->notifyCompleteToBAP" $ withTimeAPI "endRide" "notifyCompleteToBAP" $ notifyCompleteToBAP booking updRide rideFareParams mbPaymentMethodInfo Nothing (Just tripEndPoint)
-    awaitAll [clearEditDestinationWayAndSnappedPointsFork, endRideTransactionFork, clearInterpolatedPointsFork, notifyCompleteToBAPFork, clearReachedStopLocationsFork]
+        attachInvoiceUrlOnUpdate = fromMaybe False (thresholdConfig.invoiceConfig >>= (.enableOnUpdateInvoiceUrl))
+    -- The invoice URL is sent from processEndRideFinance, after financeInvoiceId is written.
+    -- Ride end itself keeps the previous parallel callback only when that flag is off.
+    notifyForks <-
+      if attachInvoiceUrlOnUpdate
+        then pure []
+        else do
+          notifyCompleteToBAPFork <- awaitableFork "endRide->notifyCompleteToBAP" $ withTimeAPI "endRide" "notifyCompleteToBAP" $ notifyCompleteToBAP booking updRide rideFareParams mbPaymentMethodInfo Nothing (Just tripEndPoint)
+          pure [notifyCompleteToBAPFork]
+    awaitAll $
+      [clearEditDestinationWayAndSnappedPointsFork, endRideTransactionFork, clearInterpolatedPointsFork]
+        <> notifyForks
+        <> [clearReachedStopLocationsFork]
 
     whenJust (booking.area >>= SL.dropSpecialZoneIdFromArea) $ \slIdText ->
       fork "endRide -> airport drop queue priority" $ do

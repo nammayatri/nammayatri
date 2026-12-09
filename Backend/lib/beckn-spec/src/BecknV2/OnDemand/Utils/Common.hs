@@ -274,8 +274,8 @@ fulfillmentTypeToTripCategory fulfillmentType =
         _ -> OneWay OneWayOnDemandDynamicOffer
 
 -- | ONDC @order.documents@ entry for an invoice PDF (pre-signed URL), with
---   @descriptor.code = "INVOICE"@. The single document shape shared by on_cancel
---   and on_status.
+--   @descriptor.code = "INVOICE"@. The single document shape shared by on_update,
+--   on_cancel and on_status.
 mkInvoiceDocuments :: Text -> [Spec.Document]
 mkInvoiceDocuments docUrl =
   [ Spec.Document
