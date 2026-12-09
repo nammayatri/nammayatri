@@ -31,6 +31,7 @@ module Domain.Action.UI.DriverWallet
     getWalletPayoutHistory,
     counterpartyFromRole,
     mkDriverWalletFinanceCtx,
+    referenceTypeToItemName,
   )
 where
 
@@ -126,7 +127,6 @@ import qualified SharedLogic.Finance.Rails as Rails
 import SharedLogic.Finance.Wallet
 import qualified SharedLogic.Finance.WalletAccount as WA
 import qualified SharedLogic.Finance.WalletAutopay as WalletAutopay
-import SharedLogic.Finance.WalletItemName (legacyReferenceTypes, referenceTypeToItemName)
 import SharedLogic.Finance.WalletPayout (WalletPayoutParams (..), computePayoutFee, ensureInstantPayoutAllowed, ensurePayoutsEnabled, instantPayoutAllowedFor, loadPayoutContext)
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
 import SharedLogic.Payout.Bulk.Driver (runInstantPayout)
@@ -775,6 +775,72 @@ allWalletReferences =
         WalletSubscription.walletReferenceSubscriptionTax,
         WalletSubscription.walletReferenceMigratedDuesTax
       ]
+
+referenceTypeToItemName :: Bool -> Text -> Text
+referenceTypeToItemName isVat storedRef
+  | ref == walletReferenceBaseRide = "Ride Earnings"
+  | ref == walletReferenceTollCharges = "Toll Charges"
+  | ref == walletReferenceParkingCharges = "Parking Charges"
+  | ref == walletReferenceAirportEntryFeeCharges = "Airport Entry Fee"
+  | ref `elem` [walletReferenceTollChargesTax Tax.VAT, walletReferenceTollChargesTax Tax.GST] = "Toll Charges " <> taxLabel
+  | ref `elem` [walletReferenceParkingChargesTax Tax.VAT, walletReferenceParkingChargesTax Tax.GST] = "Parking Charges " <> taxLabel
+  | ref `elem` [walletReferenceAirportEntryFeeChargesTax Tax.VAT, walletReferenceAirportEntryFeeChargesTax Tax.GST] = "Airport Entry Fee " <> taxLabel
+  | ref == walletReferenceTopup = "Wallet Top-up"
+  | ref == walletReferenceRideTax Tax.GST = "GST"
+  | ref == walletReferenceRideTax Tax.VAT = "VAT"
+  | ref == walletReferenceTDSDeduction = "TDS"
+  | ref == walletReferenceTDSDeductionCancellation = "TDS (Cancellation)"
+  | ref == tdsReimbursementReferenceType = "TDS Reimbursement"
+  | ref == walletReferencePayout = "Withdrawal"
+  | ref == walletReferenceGateDriverFee = "Gate Fee"
+  | ref == walletReferenceAirportCashRecharge = "Airport cash recharge (booth)"
+  | ref == walletReferenceAirportCashWithdrawal = "Airport cash withdrawal (booth)"
+  | ref == walletReferenceDiscounts = "Discounts Incl. " <> taxLabel
+  | ref == walletReferenceMinimumGuaranteeBonus = "Minimum Guarantee Bonus"
+  | ref == walletReferenceIncentiveBonus = "Incentive Bonus"
+  | ref == walletReferenceCustomerCancellationCharges = "Cancellation Fee"
+  | ref `elem` [walletReferenceCustomerCancellationTax Tax.GST, walletReferenceCustomerCancellationTax Tax.VAT] = "Cancellation Fee " <> taxLabel
+  | ref == walletReferenceCommission = "Commission"
+  | ref `elem` [walletReferenceCommissionTax Tax.VAT, walletReferenceCommissionTax Tax.GST] = "Commission " <> taxLabel
+  | ref == walletReferenceCancellationCommission = "Cancellation Commission"
+  | ref `elem` [walletReferenceCancellationCommissionTax Tax.VAT, walletReferenceCancellationCommissionTax Tax.GST] = "Cancellation Commission " <> taxLabel
+  | ref == walletReferenceDeductedAtPaymentByPlatform = "Deducted at Payment by Platform"
+  | ref == walletReferencePaymentChargePaidByCustomer = "Payment Charge Paid by Customer"
+  | ref `elem` [walletReferencePaymentChargeTaxPaidByCustomer Tax.VAT, walletReferencePaymentChargeTaxPaidByCustomer Tax.GST] = "Payment Charge " <> taxLabel <> " Paid by Customer"
+  | ref == walletReferencePGPaymentCharges = "Payment Charge"
+  | ref `elem` [walletReferencePGPaymentChargesTax Tax.VAT, walletReferencePGPaymentChargesTax Tax.GST] = "Payment Charge " <> taxLabel
+  | ref == walletReferencePGPayoutCharges = "Payout Charge"
+  | ref == walletReferenceConnectAccountCharges = "Connect Account Charge"
+  | ref == WalletSubscription.walletReferenceSubscriptionFee = "Subscription Fee"
+  | ref `elem` [WalletSubscription.walletReferenceSubscriptionTax Tax.VAT, WalletSubscription.walletReferenceSubscriptionTax Tax.GST] = "Subscription Fee " <> taxLabel
+  | ref == WalletSubscription.walletReferenceSubscriptionPenalty = "Cancellation Penalty"
+  | ref == WalletSubscription.walletReferenceMigratedDues = "Pending Dues"
+  | ref `elem` [WalletSubscription.walletReferenceMigratedDuesTax Tax.VAT, WalletSubscription.walletReferenceMigratedDuesTax Tax.GST] = "Pending Dues " <> taxLabel
+  | ref == WalletSubscription.walletReferenceMigratedDuesPenalty = "Pending Cancellation Penalty"
+  | ref == WalletSubscription.walletReferenceAutopayRecharge = "Wallet Recharge (Autopay)"
+  | ref == WalletSubscription.walletReferenceLatePaymentCredit = "Late Payment Credited"
+  | ref == WalletSubscription.walletReferenceBehaviourPenalty = "Penalty"
+  | otherwise = ref
+  where
+    ref = Map.findWithDefault storedRef storedRef legacyReferenceTypes
+    taxLabel = if isVat then "VAT" else "GST"
+
+legacyReferenceTypes :: Map.Map Text Text
+legacyReferenceTypes =
+  Map.fromList
+    [ ("GSTOnline", walletReferenceRideTax Tax.GST),
+      ("GSTCash", walletReferenceRideTax Tax.GST),
+      ("VATOnline", walletReferenceRideTax Tax.VAT),
+      ("VATCash", walletReferenceRideTax Tax.VAT),
+      ("TDSDeductionOnline", walletReferenceTDSDeduction),
+      ("TDSDeductionCash", walletReferenceTDSDeduction),
+      ("CommissionOnline", walletReferenceCommission),
+      ("CommissionCash", walletReferenceCommission),
+      ("CommissionVATOnline", walletReferenceCommissionTax Tax.VAT),
+      ("CommissionVATCash", walletReferenceCommissionTax Tax.VAT),
+      ("DiscountsOnline", walletReferenceDiscounts),
+      ("DiscountsCash", walletReferenceDiscounts)
+    ]
 
 isVatMerchant :: DTConf.TransporterConfig -> Bool
 isVatMerchant transporterConfig = transporterConfig.taxConfig.taxRegime == Just Tax.VAT

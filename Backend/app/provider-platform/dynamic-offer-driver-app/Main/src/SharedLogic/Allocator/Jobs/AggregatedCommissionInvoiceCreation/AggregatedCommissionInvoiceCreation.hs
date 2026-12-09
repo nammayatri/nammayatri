@@ -47,6 +47,7 @@ import qualified Lib.Scheduler.JobStorageType.SchedulerType as JC
 import SharedLogic.Allocator (AggregatedCommissionInvoiceCreationJobData (..), AllocatorJobType (..))
 import SharedLogic.Finance.DeductionInvoice (DeductionAccounts (..), buildDeductionInvoices)
 import qualified SharedLogic.Finance.Wallet as Wallet
+import SharedLogic.Finance.WalletAccount (getWalletAccountByOwner)
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -62,8 +63,7 @@ import qualified Tools.Fields as Fields
 schedulerSafetyOffsetSeconds :: NominalDiffTime
 schedulerSafetyOffsetSeconds = 300
 
--- | The city builds its monthly invoices from the finance ledger, one per deduction type
--- ('invoiceConfig.commissionAggregationFromLedger'); off/unset = the old per-ride Commission copy.
+-- | The city builds its monthly invoices from the finance ledger, one per deduction type.
 ledgerDeductionInvoicesEnabled :: Maybe DTC.InvoiceConfig -> Bool
 ledgerDeductionInvoicesEnabled mbInvoiceConfig = fromMaybe False (mbInvoiceConfig >>= (.commissionAggregationFromLedger))
 
@@ -117,27 +117,23 @@ runAggregatedCommissionInvoiceCreationJob Job {id, jobInfo} = withLogTag ("JobId
         then pure $ Terminate $ "AggCom: commissionAggregationEnabled=false for mocId " <> mocId.getId <> " for " <> recipient <> "; chain ends"
         else do
           lastPeriodEnd <- QFinanceInvoiceExtra.findLatestAggregatedCommissionPeriodEnd mocId.getId issuedToId
-          let fromLedger = ledgerDeductionInvoicesEnabled mbInvoiceConfig
-              emitAndScheduleNext = do
-                mbRecipient <- resolveRecipientInfo issuedToType issuedToId
-                case mbRecipient of
-                  Nothing -> pure $ Terminate $ "AggCom: " <> recipient <> " no longer exists; chain ends"
-                  Just rinfo -> do
-                    tryEmitInvoice mId mocId issuedToId issuedToType rinfo periodStart periodEnd mbInvoiceConfig
-                    scheduleNextRun mId mocId issuedToId issuedToType periodEnd transporterConfig
-                    pure Complete
-          case lastPeriodEnd of
-            -- the ledger gives a period several invoices, one per deduction type: a re-run of the period
-            -- creates only the ones it is missing (see 'emitInvoice')
-            Just lastEnd
-              | fromLedger && lastEnd == periodEnd -> emitAndScheduleNext
+          -- from the ledger a period has one invoice per type: a re-run creates only the missing ones
+          let coveredThrough = if ledgerDeductionInvoicesEnabled mbInvoiceConfig then mfilter (/= periodEnd) lastPeriodEnd else lastPeriodEnd
+          case coveredThrough of
             Just lastEnd
               | periodEnd <= lastEnd ->
                 pure $ Terminate $ "AggCom: jobData.periodEnd " <> show periodEnd <> " <= lastAggThrough " <> show lastEnd <> " for " <> recipient <> "; period already covered"
             Just lastEnd
               | periodStart <= lastEnd ->
                 pure $ Terminate $ "AggCom: jobData.periodStart " <> show periodStart <> " <= lastAggThrough " <> show lastEnd <> " for " <> recipient <> "; periodStart overlaps already-covered range"
-            _ -> emitAndScheduleNext
+            _ -> do
+              mbRecipient <- resolveRecipientInfo issuedToType issuedToId
+              case mbRecipient of
+                Nothing -> pure $ Terminate $ "AggCom: " <> recipient <> " no longer exists; chain ends"
+                Just rinfo -> do
+                  tryEmitInvoice mId mocId issuedToId issuedToType rinfo periodStart periodEnd mbInvoiceConfig
+                  scheduleNextRun mId mocId issuedToId issuedToType periodEnd transporterConfig
+                  pure Complete
 
   case result of
     Right r -> pure r
@@ -213,11 +209,10 @@ resolveRecipientInfo other _ =
   -- Bootstrap only enqueues DRIVER/FLEET_OWNER chains; reaching RIDER/CUSTOMER is an invariant violation.
   throwError $ InternalError $ "AggCom: unexpected issuedToType " <> show other
 
--- | Build + persist the period's AggregatedCommission invoices. Old way: one invoice copying the
--- per-ride Commissions. Ledger way: one invoice per deduction type, its type kept in referenceId;
--- types already invoiced for the period are skipped, so a re-run after a partial failure finishes the
--- rest without duplicates. Nothing to invoice → silent no-op (no marker invoices).
--- Rows streamed in batches (config or default) to bound per-query DB load.
+-- | Build + persist an AggregatedCommission row when the period has any underlying
+-- per-ride Commissions. Empty period → silent no-op (no marker invoices).
+-- From the ledger: one invoice per deduction type (kept in referenceId), skipping types already made.
+-- Commissions streamed in batches (config or default) to bound per-query DB load.
 emitInvoice ::
   ( BeamFlow m r,
     CacheFlow m r,
@@ -237,64 +232,65 @@ emitInvoice ::
   m ()
 emitInvoice merchant moc sellerName sellerAddress info recipientId recipientType pStart pEnd mbInvoiceConfig = do
   let batchSize = fromMaybe defaultCommissionAggregationBatchSize (mbInvoiceConfig >>= (.commissionAggregationBatchSize))
-      fromLedger = ledgerDeductionInvoicesEnabled mbInvoiceConfig
       isVat = isJust info.riVatNumber || isJust merchant.vatNumber
-      period = show recipientType <> " " <> recipientId <> " [" <> show pStart <> ", " <> show pEnd <> "]"
   invoices <-
-    if fromLedger
+    if ledgerDeductionInvoicesEnabled mbInvoiceConfig
       then do
-        alreadyInvoiced <- mapMaybe (.referenceId) <$> QFinanceInvoiceExtra.findAggregatedCommissionsForPeriod moc.id.getId recipientId pEnd
-        filter (maybe True (`notElem` alreadyInvoiced) . fst) <$> fetchLedgerDeductionInvoices isVat merchant.id recipientId recipientType pStart pEnd batchSize
+        periodInvoices <- filter (\inv -> inv.periodEnd == Just pEnd && inv.merchantOperatingCityId == moc.id.getId) <$> QFinanceInvoiceExtra.findByIssuedToAndType recipientId (Just BeckInvoice.AggregatedCommission) Nothing Nothing Nothing Nothing
+        -- a period already invoiced the old way (no deduction type) is not invoiced again
+        if any (isNothing . (.referenceId)) periodInvoices
+          then pure []
+          else filter (maybe True (`notElem` mapMaybe (.referenceId) periodInvoices) . fst) <$> fetchLedgerDeductionInvoices isVat merchant.id recipientId recipientType pStart pEnd batchSize
       else do
-        lineItems <- concatMap flattenInvoice <$> fetchAllCommissionsInRange moc.id.getId pStart pEnd (Just recipientId) batchSize
-        pure [(Nothing, lineItems) | not (null lineItems)]
-  when (null invoices) $
-    logInfo $ "AggCom: nothing to invoice for " <> period <> "; skipping emit"
-  forM_ invoices $ \(mbDeductionType, lineItems) -> do
-    let input =
-          InvoiceI.InvoiceInput
-            { invoiceType = BeckInvoice.AggregatedCommission,
-              entityReferenceId = Nothing,
-              referenceInvoiceNumber = Nothing,
-              issuedToType = recipientType,
-              issuedToId = recipientId,
-              issuedToName = info.riName,
-              issuedToAddress = info.riAddress,
-              issuedByType = "MERCHANT",
-              issuedById = merchant.id.getId,
-              issuedByName = sellerName,
-              issuedByAddress = sellerAddress,
-              supplierName = info.riName,
-              supplierAddress = info.riAddress,
-              supplierGSTIN = info.riGstin,
-              supplierTaxNo = info.riVatNumber,
-              supplierId = Just recipientId,
-              merchantGstin = moc.gstin <|> merchant.gstin,
-              referenceId = mbDeductionType,
-              gstinOfParty = info.riGstin,
-              panOfParty = info.riPanNumberDec,
-              panType = Nothing,
-              counterpartyId = recipientId,
-              tdsRateReason = Nothing,
-              tanOfDeductee = Nothing,
-              lineItems = lineItems,
-              gstBreakdown = Nothing, -- per-line VAT already booked on underlying Commission rows
-              currency = moc.currency,
-              dueAt = Nothing,
-              periodStart = Just pStart,
-              periodEnd = Just pEnd,
-              merchantId = merchant.id.getId,
-              merchantOperatingCityId = moc.id.getId,
-              merchantShortId = merchant.shortId.getShortId,
-              isVat = isVat,
-              issuedToTaxNo = info.riVatNumber,
-              issuedByTaxNo = merchant.vatNumber,
-              paymentMode = Nothing
-            }
-    result <- InvoiceSvc.createInvoice input []
-    case result of
-      Left err -> throwError $ InternalError $ "AggCom: createInvoice failed for " <> period <> ": " <> show err
-      Right inv -> logInfo $ "AggCom: " <> inv.invoiceNumber <> maybe "" (" " <>) mbDeductionType <> " for " <> period
+        commissions <- fetchAllCommissionsInRange moc.id.getId pStart pEnd (Just recipientId) batchSize
+        pure [(Nothing, concatMap flattenInvoice commissions) | not (null commissions)]
+  if null invoices
+    then logInfo $ "AggCom: empty period for " <> show recipientType <> " " <> recipientId <> " [" <> show pStart <> ", " <> show pEnd <> "]; skipping emit"
+    else forM_ invoices $ \(mbDeductionType, lineItems) -> do
+      let input =
+            InvoiceI.InvoiceInput
+              { invoiceType = BeckInvoice.AggregatedCommission,
+                entityReferenceId = Nothing,
+                referenceInvoiceNumber = Nothing,
+                issuedToType = recipientType,
+                issuedToId = recipientId,
+                issuedToName = info.riName,
+                issuedToAddress = info.riAddress,
+                issuedByType = "MERCHANT",
+                issuedById = merchant.id.getId,
+                issuedByName = sellerName,
+                issuedByAddress = sellerAddress,
+                supplierName = info.riName,
+                supplierAddress = info.riAddress,
+                supplierGSTIN = info.riGstin,
+                supplierTaxNo = info.riVatNumber,
+                supplierId = Just recipientId,
+                merchantGstin = moc.gstin <|> merchant.gstin,
+                referenceId = mbDeductionType,
+                gstinOfParty = info.riGstin,
+                panOfParty = info.riPanNumberDec,
+                panType = Nothing,
+                counterpartyId = recipientId,
+                tdsRateReason = Nothing,
+                tanOfDeductee = Nothing,
+                lineItems = lineItems,
+                gstBreakdown = Nothing, -- per-line VAT already booked on underlying Commission rows
+                currency = moc.currency,
+                dueAt = Nothing,
+                periodStart = Just pStart,
+                periodEnd = Just pEnd,
+                merchantId = merchant.id.getId,
+                merchantOperatingCityId = moc.id.getId,
+                merchantShortId = merchant.shortId.getShortId,
+                isVat = isVat,
+                issuedToTaxNo = info.riVatNumber,
+                issuedByTaxNo = merchant.vatNumber,
+                paymentMode = Nothing
+              }
+      result <- InvoiceSvc.createInvoice input []
+      case result of
+        Left err -> throwError $ InternalError $ "AggCom: createInvoice failed for " <> show recipientType <> " " <> recipientId <> " [" <> show pStart <> ", " <> show pEnd <> "]: " <> show err
+        Right inv -> logInfo $ "AggCom: " <> inv.invoiceNumber <> maybe "" (" " <>) mbDeductionType <> " for " <> show recipientType <> " " <> recipientId <> " [" <> show pStart <> ", " <> show pEnd <> "]"
 
 -- | Re-emit every line item of an underlying Commission invoice as-is — the agg_comm JL sums
 -- per descriptionType tag, and a summary-line-per-invoice would collapse base+VAT and
@@ -352,8 +348,7 @@ fetchAllInBatches batchSize fetchPage = go 0 []
         then pure acc
         else go (offset + batchSize) (acc <> batch)
 
--- | Ledger mode: the deductions the owner paid in [from, to], one invoice's rows per deduction type
--- (see "SharedLogic.Finance.DeductionInvoice"). No wallet account yet ⇒ nothing.
+-- | Ledger mode: the owner's deduction invoices for [from, to] (see "SharedLogic.Finance.DeductionInvoice").
 fetchLedgerDeductionInvoices ::
   (BeamFlow m r) =>
   Bool -> -- isVat
@@ -366,23 +361,15 @@ fetchLedgerDeductionInvoices ::
   m [(Maybe Text, [InvoiceI.InvoiceLineItem])]
 fetchLedgerDeductionInvoices isVat merchantId recipientId recipientType from to batchSize = do
   let ownerType = if recipientType == BeckInvoice.FLEET_OWNER then FAccount.FLEET_OWNER else FAccount.DRIVER
-      ownerAccount = FAccountSvc.findAccountByCounterpartyAndType (Just ownerType) (Just recipientId)
-      platformAccount accountType = FAccountSvc.findAccountByCounterpartyAndType (Just FAccount.SELLER) (Just merchantId.getId) accountType Nothing
-  mbWallet <- ownerAccount FAccount.Liability Nothing
-  case mbWallet of
+  getWalletAccountByOwner ownerType recipientId >>= \case
     Nothing -> pure []
     Just wallet -> do
-      mbExpense <- ownerAccount FAccount.Expense Nothing
-      platformAccounts <- catMaybes <$> mapM platformAccount [FAccount.Revenue, FAccount.Liability]
-      let accounts =
-            DeductionAccounts
-              { ownerWallet = wallet.id,
-                ownerExpense = (.id) <$> mbExpense,
-                platformAccounts = (.id) <$> platformAccounts
-              }
+      platformAccounts <- catMaybes <$> mapM (FAccountSvc.findAccountsByCounterparty (Just FAccount.SELLER) (Just merchantId.getId)) [FAccount.Revenue, FAccount.Liability]
+      let accounts = DeductionAccounts {ownerWallet = wallet.id, platformAccounts = (.id) <$> platformAccounts}
       entries <-
         fetchAllInBatches batchSize $ \offset ->
-          QLedgerEntryExtra.findByAccountsWithOptions (wallet.id : maybeToList accounts.ownerExpense) [] (Just from) (Just to) (Just batchSize) (Just offset)
+          -- up to the end of the period's last second, so an entry at 23:59:59.4 is not lost between periods
+          QLedgerEntryExtra.findByAccountsWithOptions [wallet.id] [] (Just from) (Just (addUTCTime 0.999999 to)) (Just batchSize) (Just offset)
       pure [(Just deductionType, lineItems) | (deductionType, lineItems) <- buildDeductionInvoices isVat accounts entries]
 
 -- | Queue the next-period job under the CURRENT config frequency (mode-switches
@@ -474,30 +461,20 @@ enqueueJob mId mocId issuedToId issuedToType periodStart periodEnd fireAt freq v
   -- enforced. The lock serialises concurrent callers (bootstrap vs. admin trigger vs.
   -- duplicate firings); the FleetOwnerInformation marker makes the decision durable.
   Hedis.whenWithLockRedis enqueueLockKey 10 $ do
-    shouldEnqueue <- case issuedToType of
-      BeckInvoice.FLEET_OWNER -> do
-        mbFoi <- QFOI.findByPrimaryKey (Id issuedToId)
-        case mbFoi of
-          Nothing -> do
-            logWarning $ "AggCom: " <> recipient <> " has no FleetOwnerInformation; not " <> verb
-            pure False
-          Just foi
-            | maybe False (>= periodEnd) foi.latestScheduledCommissionAggregationPeriodEnd -> do
-              logInfo $ "AggCom: " <> recipient <> " already scheduled through " <> show periodEnd <> "; skipping " <> verb
-              pure False
-          Just _ -> pure True
-      BeckInvoice.DRIVER -> do
-        mbDriverInfo <- QDI.findById (Id issuedToId)
-        case mbDriverInfo of
-          Nothing -> do
-            logWarning $ "AggCom: " <> recipient <> " has no DriverInformation; not " <> verb
-            pure False
-          Just driverInfo
-            | maybe False (>= periodEnd) driverInfo.latestScheduledCommissionAggregationPeriodEnd -> do
-              logInfo $ "AggCom: " <> recipient <> " already scheduled through " <> show periodEnd <> "; skipping " <> verb
-              pure False
-          Just _ -> pure True
-      _ -> pure True
+    -- the recipient's "scheduled through" marker; Nothing when its information row is missing
+    mbScheduledThrough <- case issuedToType of
+      BeckInvoice.FLEET_OWNER -> fmap (.latestScheduledCommissionAggregationPeriodEnd) <$> QFOI.findByPrimaryKey (Id issuedToId)
+      BeckInvoice.DRIVER -> fmap (.latestScheduledCommissionAggregationPeriodEnd) <$> QDI.findById (Id issuedToId)
+      _ -> pure (Just Nothing)
+    shouldEnqueue <- case mbScheduledThrough of
+      Nothing -> do
+        logWarning $ "AggCom: " <> recipient <> " has no recipient information; not " <> verb
+        pure False
+      Just scheduledThrough
+        | maybe False (>= periodEnd) scheduledThrough -> do
+          logInfo $ "AggCom: " <> recipient <> " already scheduled through " <> show periodEnd <> "; skipping " <> verb
+          pure False
+      Just _ -> pure True
     when shouldEnqueue $ do
       now <- getCurrentTime
       let scheduleAfter = max 0 (diffUTCTime fireAt now)

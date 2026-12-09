@@ -308,10 +308,8 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
       now <- getCurrentTime
       createJobIn @_ @'WalletIntegrityCheck (Just booking.providerId) (Just booking.merchantOperatingCityId) 3600 $
         WalletIntegrityCheckJobData {merchantId = booking.providerId, merchantOperatingCityId = booking.merchantOperatingCityId, startTime = addUTCTime (-24 * 3600) now, endTime = now}
-  -- A driver whose deductions go to their own wallet (no fleet, or a fleet that leaves the money with
-  -- the driver) gets their own monthly deduction invoices once the city builds them from the ledger.
-  -- Starting the chain here also covers drivers who joined before it existed; a driver whose current
-  -- period is already scheduled is skipped from the driver info already loaded, with no lookup.
+  -- A driver whose deductions go to their own wallet gets their own monthly deduction invoices; starting
+  -- the chain at ride end also covers drivers who joined before it existed.
   rideEndTime <- getCurrentTime
   let ledgerInvoicesOn = AggCommSched.ledgerDeductionInvoicesEnabled thresholdConfig.invoiceConfig
       alreadyScheduled = maybe False (>= rideEndTime) driverInfo.latestScheduledCommissionAggregationPeriodEnd

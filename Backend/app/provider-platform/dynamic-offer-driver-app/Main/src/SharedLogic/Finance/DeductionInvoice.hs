@@ -12,17 +12,10 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | Monthly invoices for the deductions a driver / fleet owner paid, read from the finance ledger.
---
---   A ledger entry is a deduction when it went FROM the owner's wallet TO a Bridge (seller)
---   account (wallet subscription fees included), so a new kind of charge shows up with no change
---   here. Two fixed exceptions the accounts can't tell apart:
---     * penalties go to the owner's own expense account, yet are charges;
---     * credits that undo a deduction (refunds, a waived penalty) come back through the same
---       accounts as bonuses, so they are matched by type and netted into the charge they undo.
---   Deductions are split into one invoice per type ('deductionInvoiceOf'); in each, a kind is one
---   Fare row plus one Tax row sharing a groupId, which the renderer pairs into one row with inline
---   VAT ('Lib.Finance.Invoice.RenderTemplate.attachTaxToFares').
+-- | Monthly deduction invoices of a driver / fleet owner, read from the finance ledger.
+--   A deduction is an entry from the owner's wallet to a Bridge account, so a new kind of charge needs
+--   no change here. Credits that undo a deduction (refunds) are matched by type, as the accounts can't
+--   tell them from other entries.
 module SharedLogic.Finance.DeductionInvoice
   ( DeductionAccounts (..),
     buildDeductionInvoices,
@@ -35,8 +28,8 @@ import Control.Applicative ((<|>))
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
-import qualified Data.Set as Set
 import qualified Data.Text as T
+import Domain.Action.UI.DriverWallet (referenceTypeToItemName)
 import Kernel.Prelude
 import Kernel.Types.Common (HighPrecMoney)
 import Kernel.Types.Id (Id)
@@ -44,151 +37,90 @@ import Lib.Finance.Domain.Types.Account (Account)
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import qualified Lib.Finance.Invoice.Interface as InvoiceI
 import SharedLogic.Finance.Wallet
-import SharedLogic.Finance.WalletItemName (referenceTypeToItemName)
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
 
 -- | The accounts that decide whether an entry is a deduction.
 data DeductionAccounts = DeductionAccounts
-  { ownerWallet :: Id Account, -- the owner's OwnerLiability account
-    ownerExpense :: Maybe (Id Account), -- the owner's OwnerExpense account (penalties)
-    platformAccounts :: [Id Account] -- Bridge's (SELLER) revenue and liability accounts
+  { ownerWallet :: Id Account,
+    platformAccounts :: [Id Account] -- Bridge's revenue and liability accounts
   }
 
-taxRegimes :: [Tax.Regime]
-taxRegimes = [Tax.VAT, Tax.GST]
+-- | Bridge charges already invoiced when they are debited (the postpaid fee invoice).
+invoicedElsewhere :: [Text]
+invoicedElsewhere = [WalletSubscription.walletReferenceSubscriptionFee, WalletSubscription.walletReferenceMigratedDues]
 
--- | Penalties charged by Bridge but posted to the owner's own expense account.
-penaltyReferenceTypes :: [Text]
-penaltyReferenceTypes =
-  [ walletReferenceDriverCancellationCharges,
-    WalletSubscription.walletReferenceSubscriptionPenalty,
-    WalletSubscription.walletReferenceMigratedDuesPenalty,
-    WalletSubscription.walletReferenceBehaviourPenalty
-  ]
-
--- | Credits into the wallet that undo a deduction (refunds, a waived penalty, a payment charge the
---   customer paid, a subscription fee paid again another way), with the charge each one undoes; the
---   credit is netted into that charge. Matched by type, because bonuses reach the wallet through
---   the same accounts. A credit's tax nets into the charge's tax ("RideFareRefundCommissionVAT"
---   pairs with "RideFareRefundCommission", see 'taxBaseReferenceType').
+-- | Credits that undo a deduction, with the charge each one is netted into (its tax into the charge's tax).
 creditCharges :: [(Text, Text)]
 creditCharges =
   [ (walletReferenceRideFareRefundCommission, walletReferenceCommission),
     (walletReferenceCancellationRefundCommission, walletReferenceCancellationCommission),
     (walletReferencePaymentChargeRefund, walletReferencePGPaymentCharges),
-    (walletReferencePaymentChargePaidByCustomer, walletReferencePGPaymentCharges),
-    (walletReferenceDriverCancellationCharges, walletReferenceDriverCancellationCharges),
-    (WalletSubscription.walletReferenceLatePaymentCredit, WalletSubscription.walletReferenceSubscriptionFee)
+    (walletReferencePaymentChargePaidByCustomer, walletReferencePGPaymentCharges)
   ]
 
-creditReferenceTypes :: [Text]
-creditReferenceTypes =
-  map fst creditCharges
-    <> [walletReferencePaymentChargeRefundVAT]
-    <> concatMap
-      ( \r ->
-          [ walletReferenceRideFareRefundCommissionTax r,
-            walletReferenceCancellationRefundCommissionTax r,
-            walletReferencePaymentChargeTaxPaidByCustomer r
-          ]
-      )
-      taxRegimes
+-- | The charge a credit is netted into; a credit's tax ("RideFareRefundCommissionVAT") counts as the credit.
+creditCharge :: Text -> Maybe Text
+creditCharge ref = lookup (fromMaybe ref (taxBaseReferenceType ref)) creditCharges
 
--- | The invoice a deduction kind is billed on: kinds of one family share an invoice, any other kind
---   (payment charge, payout charge, connect account charge, a new charge) gets its own.
---   A shared invoice is keyed by its main kind's reference type; penalties have none, hence their own key.
+-- | The invoice a deduction kind is billed on: cancellation commission shares the commission one, any other kind gets its own.
 deductionInvoiceOf :: Text -> Text
-deductionInvoiceOf kind
-  | kind `elem` [walletReferenceCommission, walletReferenceCancellationCommission] = walletReferenceCommission
-  | kind `elem` [WalletSubscription.walletReferenceSubscriptionFee, WalletSubscription.walletReferenceMigratedDues] = WalletSubscription.walletReferenceSubscriptionFee
-  | kind `elem` penaltyReferenceTypes = penaltiesInvoiceKey
-  | otherwise = kind
+deductionInvoiceOf kind = if kind == walletReferenceCancellationCommission then walletReferenceCommission else kind
 
-penaltiesInvoiceKey :: Text
-penaltiesInvoiceKey = "Penalties"
-
--- | The charge a tax entry belongs to. Tax types are named @<Charge>VAT@ / @<Charge>GST@
---   ("CommissionVAT" -> "Commission"); the customer-paid payment charge tax and the subscription fee
---   tax ("WalletSubscriptionVAT" for "WalletSubscriptionFee") are the exceptions.
+-- | The charge a tax entry belongs to: @<Charge>VAT@ / @<Charge>GST@, apart from one named differently.
 taxBaseReferenceType :: Text -> Maybe Text
 taxBaseReferenceType ref
-  | ref `elem` map walletReferencePaymentChargeTaxPaidByCustomer taxRegimes = Just walletReferencePaymentChargePaidByCustomer
-  | ref `elem` map WalletSubscription.walletReferenceSubscriptionTax taxRegimes = Just WalletSubscription.walletReferenceSubscriptionFee
+  | ref `elem` map walletReferencePaymentChargeTaxPaidByCustomer [Tax.VAT, Tax.GST] = Just walletReferencePaymentChargePaidByCustomer
   | otherwise = T.stripSuffix "VAT" ref <|> T.stripSuffix "GST" ref
 
+-- | Prefix of a ledger row's groupId (+ its kind); tells the renderer the row came from the ledger.
 ledgerGroupPrefix :: Text
 ledgerGroupPrefix = "ledger:"
-
--- | groupId of the rows of one deduction kind; also tells the renderer the row came from the ledger.
-ledgerGroupId :: Text -> Text
-ledgerGroupId baseRef = ledgerGroupPrefix <> baseRef
 
 -- | The ledger reference type behind a row's groupId; Nothing for rows copied from per-ride invoices.
 ledgerGroupReferenceType :: Maybe Text -> Maybe Text
 ledgerGroupReferenceType mbGroupId = mbGroupId >>= T.stripPrefix ledgerGroupPrefix
 
--- | Whether an entry always counts, or only when the charge it is the tax of is on the invoice.
-data Counts = Always | WithItsCharge deriving (Eq)
-
 -- | Signed amount of an entry on the invoice: + for a deduction, - for a credit that undoes one.
-deductionAmount :: DeductionAccounts -> LE.LedgerEntry -> Maybe (Counts, HighPrecMoney)
+deductionAmount :: DeductionAccounts -> LE.LedgerEntry -> Maybe HighPrecMoney
 deductionAmount accounts entry
   | entry.status == LE.VOIDED || isJust entry.reversalOf || isJust entry.reversedBy = Nothing
-  | fromWallet && entry.toAccountId `elem` accounts.platformAccounts = Just (Always, entry.amount)
-  | fromWallet && Just entry.toAccountId == accounts.ownerExpense && ref `elem` penaltyReferenceTypes = Just (Always, entry.amount)
-  | entry.toAccountId == accounts.ownerWallet && ref `elem` creditReferenceTypes = Just (Always, negate entry.amount)
-  -- tax paid from the wallet elsewhere (the government): only with a charge shown here, so a cash
-  -- ride's GST or the airport fee's VAT stay out
-  | fromWallet && isJust (taxBaseReferenceType ref) = Just (WithItsCharge, entry.amount)
+  | fromWallet && entry.toAccountId `elem` accounts.platformAccounts && ref `notElem` invoicedElsewhere = Just entry.amount
+  | entry.toAccountId == accounts.ownerWallet && isJust (creditCharge ref) = Just (negate entry.amount)
   | otherwise = Nothing
   where
     ref = entry.referenceType
     fromWallet = entry.fromAccountId == accounts.ownerWallet
 
--- | One invoice per deduction type, keyed by 'deductionInvoiceOf', each with one Fare row per kind
---   (+ a Tax row when it carried VAT/GST), credits already netted in. Kinds that net to nothing give
---   no row and an invoice that nets to zero or less (refunds of an earlier month) is left out; the
---   largest kind comes first.
+-- | One invoice per deduction type, with a Fare row (+ Tax row) per kind and credits netted in. An
+--   invoice that nets to zero or less (refunds of an earlier month) is left out.
 buildDeductionInvoices :: Bool -> DeductionAccounts -> [LE.LedgerEntry] -> [(Text, [InvoiceI.InvoiceLineItem])]
 buildDeductionInvoices isVat accounts entries =
   filter ((> 0) . sum . map (.lineTotal) . snd) . Map.toList $
-    Map.fromListWith (flip (<>)) [(deductionInvoiceOf kind, kindRows row) | row@(kind, _) <- sortOn (\(_, (base, _, _)) -> Down base) (Map.toList totals)]
+    Map.fromListWith (flip (<>)) [(deductionInvoiceOf kind, kindRows row) | row@(kind, _) <- sortOn (\(_, (base, _)) -> Down base) (Map.toList totals)]
   where
-    -- the charge an entry counts towards: a tax goes to its charge, a credit to the charge it undoes
-    kindOf ref = let base = fromMaybe ref (taxBaseReferenceType ref) in fromMaybe base (lookup base creditCharges)
-    isTax = isJust . taxBaseReferenceType
-    counted = [(entry, counts, amount) | entry <- entries, Just (counts, amount) <- [deductionAmount accounts entry]]
-    shownKinds = Set.fromList [kindOf entry.referenceType | (entry, Always, _) <- counted]
-    kept = [(entry, amount) | (entry, counts, amount) <- counted, counts == Always || Set.member (kindOf entry.referenceType) shownKinds]
-    -- per kind: base total, tax total, and the tax type naming the Tax row (the charge's own tax
-    -- type when present, else a credit's)
-    totals :: Map.Map Text (HighPrecMoney, HighPrecMoney, Maybe Text)
+    kindOf ref = fromMaybe (fromMaybe ref (taxBaseReferenceType ref)) (creditCharge ref)
+    totals :: Map.Map Text (HighPrecMoney, HighPrecMoney)
     totals =
       Map.fromListWith
-        (\(b1, t1, r1) (b2, t2, r2) -> (b1 + b2, t1 + t2, preferChargeTax r1 r2))
-        [ if isTax ref
-            then (kindOf ref, (0, amount, Just ref))
-            else (kindOf ref, (amount, 0, Nothing))
-          | (entry, amount) <- kept,
-            let ref = entry.referenceType
+        (\(b1, t1) (b2, t2) -> (b1 + b2, t1 + t2))
+        [ (kindOf ref, if isJust (taxBaseReferenceType ref) then (0, amount) else (amount, 0))
+          | entry <- entries,
+            let ref = entry.referenceType,
+            Just amount <- [deductionAmount accounts entry]
         ]
-    preferChargeTax r1 r2 = case filter (not . isCreditTax) (catMaybes [r1, r2]) of
-      chargeTax : _ -> Just chargeTax
-      [] -> r1 <|> r2
-    isCreditTax ref = maybe False (`elem` map fst creditCharges) (taxBaseReferenceType ref)
-    kindRows (kind, (base, tax, mbTaxRef))
+    kindRows (kind, (base, tax))
       | base == 0 && tax == 0 = []
       | otherwise =
-        mkRow kind kind base InvoiceI.Fare :
-          [mkRow kind taxRef tax InvoiceI.Tax | tax /= 0, Just taxRef <- [mbTaxRef]]
-    mkRow kind ref amount itemType =
+        let name = referenceTypeToItemName isVat kind
+         in mkRow kind name base InvoiceI.Fare : [mkRow kind (name <> " " <> if isVat then "VAT" else "GST") tax InvoiceI.Tax | tax /= 0]
+    mkRow kind name amount itemType =
       InvoiceI.InvoiceLineItem
-        { description = referenceTypeToItemName isVat ref,
+        { description = name,
           descriptionType = Nothing,
           quantity = 1,
           unitPrice = amount,
           lineTotal = amount,
           isExternalCharge = False,
-          groupId = Just (ledgerGroupId kind),
+          groupId = Just (ledgerGroupPrefix <> kind),
           itemType = Just itemType
         }
