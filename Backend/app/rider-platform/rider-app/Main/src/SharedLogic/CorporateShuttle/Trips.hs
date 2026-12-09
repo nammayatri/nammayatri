@@ -109,6 +109,7 @@ import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified Storage.Beam.SearchRequest as BeamSR
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.Location as QL
@@ -435,12 +436,13 @@ newSeat :: Ctx -> DShuttleTrip.ShuttleTrip -> DSR.SearchRequest -> Maybe DRB.Boo
 newSeat Ctx {..} trip sr mbReplaced = do
   now <- getCurrentTime
   deploymentVersion <- asks (.version)
+  bppSubscriberId <- ownDriverPlatformSubscriberId merchant
   let key = runKeyOf trip
       fare = mkPrice Nothing 0
       validTill = snd (sessionWindow timeDiff trip.serviceDate trip.session)
       provider =
         OnSearch.ProviderInfo
-          { providerId = merchant.driverOfferMerchantId,
+          { providerId = bppSubscriberId,
             name = "",
             url = merchant.driverOfferBaseUrl {baseUrlPath = baseUrlPath merchant.driverOfferBaseUrl <> "/beckn/" <> T.unpack merchant.driverOfferMerchantId},
             mobileNumber = "",
@@ -498,6 +500,15 @@ newSeat Ctx {..} trip sr mbReplaced = do
   QRB.createBooking booking
   QBPL.createMany parties
   whenJust mbReplaced $ \replaced -> Seats.supersedeSeat replaced booking.id
+
+-- | The merchant's own driver platform as Beckn knows it: "<host>/beckn/<driverOfferMerchantId>", the bpp_id its
+-- on_search gives a normal quote and the id value_add_np lists. A seat is made without an on_search, so the id is read
+-- from value_add_np; the bare merchant id would make the seat look like another network's (no tracking, no BPP details).
+ownDriverPlatformSubscriberId :: DM.Merchant -> Flow Text
+ownDriverPlatformSubscriberId merchant =
+  CQVAN.getValueAddNPList
+    >>= fromMaybeM (InternalError $ "corporate shuttle: no value_add_np subscriber for driver platform " <> merchant.driverOfferMerchantId)
+      . find (("/" <> merchant.driverOfferMerchantId) `T.isSuffixOf`)
 
 -- | The trip's search, built as the rider's own search is (Domain.Action.UI.Search.buildSearchRequest): the trip's id,
 -- its route and stop codes, its slot as the start, no client. It lives for its session, not a search's minutes.
