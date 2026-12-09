@@ -32,6 +32,7 @@ module Lib.Finance.FinanceM
 
     -- * Account Roles
     AccountRole (..),
+    supportRefundSubLedger,
 
     -- * The Monad
     FinanceM,
@@ -231,7 +232,16 @@ data AccountRole
   | PGPayoutExpense
   | PGPayoutLiability
   | PGGstAsset
+  | -- | What the company owes the ctx party for a support refund approved by ops. Kept in its own
+    --   sub-ledger ('supportRefundSubLedger'), apart from the party's wallet: every payout path
+    --   looks wallets up with no sub-ledger, so nothing pays this balance out automatically.
+    SupportRefundPayable
   deriving (Eq, Show, Generic)
+
+-- | Sub-ledger of 'SupportRefundPayable' accounts. Its finance_account_config rows keep
+--   transferOutEnabled off: the refund is paid by hand and only recorded here.
+supportRefundSubLedger :: Text
+supportRefundSubLedger = "SUPPORT_REFUND"
 
 -- | The FinanceM monad transformer.
 --   ReaderT for context threading, StateT for entry ID collection,
@@ -541,6 +551,15 @@ roleToInput ctx = \case
         counterpartyType = Just GOVERNMENT_INDIRECT,
         counterpartyId = Just ctx.merchantId,
         subLedger = Nothing,
+        currency = ctx.currency,
+        merchantId = ctx.merchantId
+      }
+  SupportRefundPayable ->
+    AccountInput
+      { accountType = Liability,
+        counterpartyType = Just ctx.counterpartyType,
+        counterpartyId = Just ctx.counterpartyId,
+        subLedger = Just supportRefundSubLedger,
         currency = ctx.currency,
         merchantId = ctx.merchantId
       }

@@ -197,6 +197,7 @@ library
       Dashboard.RiderPlatform.Management.Merchant
       Dashboard.RiderPlatform.Management.Rewards
       Dashboard.RiderPlatform.Management.Ride
+      Dashboard.RiderPlatform.Management.SupportRefund
       Domain.Action.Beckn.Common
       Domain.Action.Beckn.FRFS.Common
       Domain.Action.Beckn.FRFS.GWLink
@@ -288,6 +289,7 @@ library
       Domain.Action.Dashboard.SearchTry
       Domain.Action.Dashboard.Sos
       Domain.Action.Dashboard.SosMedia
+      Domain.Action.Dashboard.SupportRefund
       Domain.Action.Dashboard.Translation
       Domain.Action.DashboardAuth.AppManagement.MerchantOnboarding
       Domain.Action.DashboardAuth.AppManagement.Payment
@@ -297,6 +299,7 @@ library
       Domain.Action.DashboardAuth.Management.NammaTag
       Domain.Action.DashboardAuth.Management.Notification
       Domain.Action.DashboardAuth.Management.Ride
+      Domain.Action.DashboardAuth.Management.SupportRefund
       Domain.Action.Internal.Auth
       Domain.Action.Internal.Cac
       Domain.Action.Internal.DriverArrivalNotf
@@ -742,6 +745,7 @@ library
       SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
       SharedLogic.Scheduler.Jobs.SettlementReportIngestion
       SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
+      SharedLogic.Scheduler.Jobs.SupportRefund
       SharedLogic.Scheduler.Jobs.UnblockCustomer
       SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
       SharedLogic.Scheduler.Jobs.UpdateCrisUtsData
@@ -752,6 +756,9 @@ library
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
       SharedLogic.SosLocationTracking
+      SharedLogic.SupportRefund.Core
+      SharedLogic.SupportRefund.Ledger
+      SharedLogic.SupportRefund.Policy
       SharedLogic.SyncSearchDispatch
       SharedLogic.TicketRule.Apply
       SharedLogic.TicketRule.Core
@@ -950,6 +957,7 @@ library
       Storage.Queries.ServiceCategoryExtra
       Storage.Queries.ServicePeopleCategoryExtra
       Storage.Queries.StationsExtraInformationExtra
+      Storage.Queries.SupportRefundRequestExtra
       Storage.Queries.TicketBookingExtra
       Storage.Queries.TicketBookingPeopleCategoryExtra
       Storage.Queries.TicketBookingServiceCategoryExtra
@@ -1083,6 +1091,7 @@ library
       API.Action.DashboardAuth.Management.SearchTry
       API.Action.DashboardAuth.Management.Sos
       API.Action.DashboardAuth.Management.SosMedia
+      API.Action.DashboardAuth.Management.SupportRefund
       API.Action.DashboardAuth.Management.Translation
       API.Action.DashboardAuth.RideBooking
       API.Action.DashboardAuth.RideBooking.AddBaggage
@@ -1251,6 +1260,7 @@ library
       API.Types.RiderPlatform.Management.Endpoints.SearchTry
       API.Types.RiderPlatform.Management.Endpoints.Sos
       API.Types.RiderPlatform.Management.Endpoints.SosMedia
+      API.Types.RiderPlatform.Management.Endpoints.SupportRefund
       API.Types.RiderPlatform.Management.Endpoints.Translation
       API.Types.RiderPlatform.Management.FeedbackForm
       API.Types.RiderPlatform.Management.FRFSAlerts
@@ -1270,6 +1280,7 @@ library
       API.Types.RiderPlatform.Management.SearchTry
       API.Types.RiderPlatform.Management.Sos
       API.Types.RiderPlatform.Management.SosMedia
+      API.Types.RiderPlatform.Management.SupportRefund
       API.Types.RiderPlatform.Management.Translation
       API.Types.UI.AlertWebhook
       API.Types.UI.AssetManifest
@@ -1494,6 +1505,8 @@ library
       Domain.Types.StationsExtraInformation
       Domain.Types.StopFare
       Domain.Types.StopInformation
+      Domain.Types.SupportRefundEvent
+      Domain.Types.SupportRefundRequest
       Domain.Types.SvpJourney
       Domain.Types.TicketBooking
       Domain.Types.TicketBookingPeopleCategory
@@ -1676,6 +1689,8 @@ library
       Storage.Beam.StationsExtraInformation
       Storage.Beam.StopFare
       Storage.Beam.StopInformation
+      Storage.Beam.SupportRefundEvent
+      Storage.Beam.SupportRefundRequest
       Storage.Beam.SvpJourney
       Storage.Beam.TicketBooking
       Storage.Beam.TicketBookingPeopleCategory
@@ -1871,6 +1886,7 @@ library
       Storage.Queries.OrphanInstances.ServiceCategory
       Storage.Queries.OrphanInstances.ServicePeopleCategory
       Storage.Queries.OrphanInstances.StationsExtraInformation
+      Storage.Queries.OrphanInstances.SupportRefundRequest
       Storage.Queries.OrphanInstances.TicketBooking
       Storage.Queries.OrphanInstances.TicketBookingPeopleCategory
       Storage.Queries.OrphanInstances.TicketBookingService
@@ -1943,6 +1959,8 @@ library
       Storage.Queries.StationsExtraInformation
       Storage.Queries.StopFare
       Storage.Queries.StopInformation
+      Storage.Queries.SupportRefundEvent
+      Storage.Queries.SupportRefundRequest
       Storage.Queries.SvpJourney
       Storage.Queries.TicketBooking
       Storage.Queries.TicketBookingPeopleCategory
@@ -2272,6 +2290,7 @@ test-suite rider-app-test
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
       StopDistanceTests
+      SupportRefundPolicyTests
       TimeWindowBookingTests
       Paths_rider_app
   hs-source-dirs:

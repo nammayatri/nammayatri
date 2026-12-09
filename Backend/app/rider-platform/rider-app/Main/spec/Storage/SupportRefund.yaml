@@ -1,0 +1,190 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  LedgerEntry: Lib.Finance.Domain.Types.LedgerEntry
+  MediaFile: IssueManagement.Domain.Types.MediaFile
+  SupportRefundPool: Domain.Types.SupportRefundRequest
+  Currency: Kernel.Utils.Common
+  EncryptedHashedField: Kernel.External.Encryption
+  DbHash: Kernel.External.Encryption
+
+# Support refunds raised by ops in Control Center (phase 1: customer payees, paid by hand).
+# None of these tables may be put on KV (system_configs kv_configs): the open-request,
+# idempotency-key and UTR rules rely on Postgres unique indexes failing at write time.
+
+SupportRefundRequest:
+  tableName: support_refund_request
+  derives: "Generic"
+
+  types:
+    SupportRefundMode:
+      enum: "RIDE_REFUND, TICKET_REFUND"
+      derive: "HttpInstance"
+    SupportRefundReason:
+      enum: "TOLL, WAITING_CHARGE, NIGHT_CHARGE, DUPLICATE_PAYMENT, DRIVER_CHARGED_EXTRA, TECH_ISSUE, TICKET_ISSUE, OTHER"
+      derive: "HttpInstance"
+    SupportRefundCostBearer:
+      enum: "COMPANY, DRIVER"
+      derive: "HttpInstance"
+    # How the complaint reached support.
+    SupportRefundSource:
+      enum: "EMAIL, APP, SOCIAL_MEDIA, CALL, SOS, OTHER_SOURCE"
+      derive: "HttpInstance"
+    SupportRefundBand:
+      enum: "B1, B2, B3, B4"
+      derive: "HttpInstance"
+    # Open (one per subject and reason): PENDING_APPROVAL, HELD, PAYOUT_PENDING.
+    SupportRefundStatus:
+      enum: "DRAFT, PENDING_APPROVAL, HELD, PAYOUT_PENDING, PAID, PAYOUT_FAILED, REJECTED, CANCELLED"
+      derive: "HttpInstance"
+    # TL: B1-B3 step 1. OPS_OR_FINANCE: B3 step 2. FINANCE_MANAGER: B4.
+    # CITY_OPS and OPS_MANAGER only receive escalated steps.
+    SupportRefundPool:
+      enum: "TL, CITY_OPS, OPS_OR_FINANCE, FINANCE_MANAGER, OPS_MANAGER"
+      derive: "HttpInstance"
+
+  fields:
+    id: Id SupportRefundRequest
+    mode: SupportRefundMode
+    # The ride id (RIDE_REFUND) or ticket booking id (TICKET_REFUND): the unit the band
+    # and the one-open-request rule are counted on.
+    subjectId: Text
+    customerId: Id Person
+    reason: SupportRefundReason
+    # How the complaint reached support, and the customer's issue in the agent's words. Both are
+    # required on submit; requests raised before they existed have neither.
+    source: Maybe SupportRefundSource
+    issueType: Maybe Text
+    amount: HighPrecMoney
+    currency: Currency
+    payeeVpa: Maybe (EncryptedHashedField e Text)
+    payeeEmail: Maybe (EncryptedHashedField e Text)
+    # Who caused it, as the agent picked it: required on submit for a ride, always COMPANY for a
+    # ticket. There is no default by reason; a draft may leave it empty.
+    costBearer: Maybe SupportRefundCostBearer
+    status: SupportRefundStatus
+    # Worked out once on submit and kept (policy snapshot).
+    band: Maybe SupportRefundBand
+    policyVersion: Maybe Text
+    cumulativeAtSubmit: Maybe HighPrecMoney
+    # The approval step waiting now; all three are null when no approval is pending. Who decided
+    # each step, escalations and reasons are on the request's events.
+    currentStepNo: Maybe Int
+    currentPool: Maybe SupportRefundPool
+    currentDeadline: Maybe UTCTime
+    proofRequired: Bool
+    holdApplies: Bool
+    # Held over 30 days shows as an Ops/Finance task.
+    heldAt: Maybe UTCTime
+    xyneTicketId: Maybe Text
+    noTicketReason: Maybe Text
+    notes: Maybe Text
+    customerMessage: Maybe Text
+    # The note the raiser must add when a refund in the same reason was already paid.
+    paidSameReasonNote: Maybe Text
+    raisedById: Text
+    raisedByName: Text
+    idempotencyKey: Maybe Text
+    # Posted on approval; reversed on mark failed.
+    payableEntryId: Maybe (Id LedgerEntry)
+    # Who recorded the payment is on the PAID event.
+    paidUtr: Maybe Text
+    paidOn: Maybe UTCTime
+    reraisedFromId: Maybe (Id SupportRefundRequest)
+    # Proof files (PNG, JPEG or PDF in S3), in the shared media_file table, in upload order.
+    proofFileIds: "[Id MediaFile]"
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+
+  default:
+    proofFileIds: "'{}'"
+
+  beamFields:
+    payeeVpa:
+      payeeVpaEncrypted: Maybe Text
+      payeeVpaHash: Maybe DbHash
+    payeeEmail:
+      payeeEmailEncrypted: Maybe Text
+      payeeEmailHash: Maybe DbHash
+
+  fromTType:
+    payeeVpa: EncryptedHashed <$> (Encrypted <$> payeeVpaEncrypted) <*> payeeVpaHash|E
+    payeeEmail: EncryptedHashed <$> (Encrypted <$> payeeEmailEncrypted) <*> payeeEmailHash|E
+  toTType:
+    payeeVpaEncrypted: (payeeVpa <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
+    payeeVpaHash: (payeeVpa <&> Kernel.External.Encryption.hash)|E
+    payeeEmailEncrypted: (payeeEmail <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
+    payeeEmailHash: (payeeEmail <&> Kernel.External.Encryption.hash)|E
+
+  constraints:
+    id: PrimaryKey
+    subjectId: SecondaryKey
+    customerId: SecondaryKey
+    idempotencyKey: SecondaryKey
+
+  queries:
+    findById:
+      kvFunction: findOneWithKV
+      where: id
+    findBySubjectId:
+      kvFunction: findAllWithKV
+      where: subjectId
+    findByCustomerId:
+      kvFunction: findAllWithKV
+      where: customerId
+    findByIdempotencyKey:
+      kvFunction: findOneWithKV
+      where: idempotencyKey
+
+  excludedDefaultQueries:
+    - createMany
+    - findByPrimaryKey
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+
+SupportRefundEvent:
+  tableName: support_refund_event
+  derives: "Generic"
+
+  types:
+    SupportRefundEventType:
+      enum: "DRAFT_SAVED, SUBMITTED, EDITED, CANCELLED, STEP_APPROVED, REJECTED, ESCALATED, HELD, HOLD_OVERRIDDEN, HOLD_RELEASED, PAYOUT_PENDING, PAID, PAYOUT_FAILED, RERAISED, PII_REVEALED"
+      derive: "HttpInstance"
+
+  fields:
+    id: Id SupportRefundEvent
+    requestId: Id SupportRefundRequest
+    eventType: SupportRefundEventType
+    actorId: Maybe Text
+    actorName: Maybe Text
+    # The approval step the event is about (STEP_APPROVED, REJECTED, ESCALATED): its number, its
+    # pool (on ESCALATED the pool it moved to), the pool it moved away from, and the deadline it had.
+    stepNo: Maybe Int
+    pool: Maybe SupportRefundPool
+    escalatedFromPool: Maybe SupportRefundPool
+    deadline: Maybe UTCTime
+    # Reject, hold override, hold release, payout failure.
+    decisionReason: Maybe Text
+    details: Maybe Text
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+
+  constraints:
+    id: PrimaryKey
+    requestId: SecondaryKey
+
+  queries:
+    findAllByRequestId:
+      kvFunction: findAllWithKV
+      where: requestId
+    # Everything one person did, e.g. the refunds they already decided (the approval queue).
+    findAllByActorId:
+      kvFunction: findAllWithKV
+      where: actorId
+
+  excludedDefaultQueries:
+    - createMany
+    - findByPrimaryKey
+    - updateByPrimaryKey

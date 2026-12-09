@@ -34,6 +34,7 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.SavedReqLocation as DSRL
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
+import qualified Domain.Types.SupportRefundRequest as DSR
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Price
@@ -89,6 +90,7 @@ data RiderJobType
   | FavouriteBusCardStart
   | FavouriteBusCardTick
   | FRFSTripCancel
+  | SupportRefundStepEscalation
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 genSingletons [''RiderJobType]
@@ -138,6 +140,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SPassExpiryReminderMaster jobData = AnyJobInfo <$> restoreJobInfo SPassExpiryReminderMaster jobData
   restoreAnyJobInfo SSettlementReportIngestion jobData = AnyJobInfo <$> restoreJobInfo SSettlementReportIngestion jobData
   restoreAnyJobInfo SReconcileRewardInflight jobData = AnyJobInfo <$> restoreJobInfo SReconcileRewardInflight jobData
+  restoreAnyJobInfo SSupportRefundStepEscalation jobData = AnyJobInfo <$> restoreJobInfo SSupportRefundStepEscalation jobData
   restoreAnyJobInfo SSilentReallocationExpiry jobData = AnyJobInfo <$> restoreJobInfo SSilentReallocationExpiry jobData
   restoreAnyJobInfo SSendLegalPolicyNotification jobData = AnyJobInfo <$> restoreJobInfo SSendLegalPolicyNotification jobData
   restoreAnyJobInfo SFinaliseShuttleSessions jobData = AnyJobInfo <$> restoreJobInfo SFinaliseShuttleSessions jobData
@@ -606,3 +609,16 @@ data FavouriteBusCardTickJobData = FavouriteBusCardTickJobData
 instance JobInfoProcessor 'FavouriteBusCardTick
 
 type instance JobContent 'FavouriteBusCardTick = FavouriteBusCardTickJobData
+
+-- | Runs at an approval step's deadline: if the request is still waiting on that step and pool,
+--   the step moves to the next pool.
+data SupportRefundStepEscalationJobData = SupportRefundStepEscalationJobData
+  { requestId :: Id DSR.SupportRefundRequest,
+    stepNo :: Int,
+    pool :: DSR.SupportRefundPool
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'SupportRefundStepEscalation
+
+type instance JobContent 'SupportRefundStepEscalation = SupportRefundStepEscalationJobData
