@@ -8,8 +8,6 @@ imports:
   PassDocumentType: Domain.Types.Pass
   PurchasedPass: Domain.Types.PurchasedPass
   PurchasedPassPayment: Domain.Types.PurchasedPassPayment
-  SkipDay: Domain.Types.PurchasedPassPayment
-  SlotChange: Domain.Types.PurchasedPassPayment
   StatusType: Domain.Types.PurchasedPass
   HighPrecMoney: Kernel.Types.Common
   ServiceTierType: BecknV2.FRFS.Enums
@@ -32,16 +30,16 @@ module: Pass
 types:
   PassCategoryAPIEntity:
     id: Id PassCategory
-    name: TranslatedText
-    description: TranslatedText
+    name: Text
+    description: Text
     derive: "Show"
 
   PassTypeAPIEntity:
     id: Id PassType
-    name: Maybe TranslatedText
-    catchline: Maybe TranslatedText
-    title: TranslatedText
-    description: Maybe TranslatedText
+    name: Maybe Text
+    catchline: Maybe Text
+    title: Text
+    description: Maybe Text
     passEnum: Maybe PassEnum
     derive: "Show"
 
@@ -54,13 +52,10 @@ types:
     derive: "Show"
 
   RoutePassAPIEntity:
-    sourceStopCode: "Maybe !Text"
-    destinationStopCode: "Maybe !Text"
-    sourceStopName: "Maybe !Text"
-    destinationStopName: "Maybe !Text"
-    routeId: "Maybe !Text"
-    skipDays: "[SkipDay]"
-    slotChanges: "[SlotChange]"
+    sourceStopCode: Maybe Text
+    destinationStopCode: Maybe Text
+    sourceStopName: Maybe Text
+    destinationStopName: Maybe Text
     derive: "Show"
 
   PassCalculateFareReq:
@@ -69,7 +64,6 @@ types:
     tripCount: Maybe Int
     validityDays: Maybe Int
     roundTrip: Maybe Bool
-    routeId: Maybe Text
     derive: "Show"
 
   PassCalculateFareResp:
@@ -99,7 +93,7 @@ types:
     originalAmount: HighPrecMoney
     savings: Maybe HighPrecMoney
     benefit: Maybe Benefit
-    benefitDescription: TranslatedText
+    benefitDescription: Text
     vehicleServiceTierType: "[ServiceTierType]"
     vehicleType: VehicleCategory
     maxTrips: Maybe Int
@@ -108,9 +102,9 @@ types:
     frfsCancelLimit: Maybe Int
     documentsRequired: "[PassDocumentType]"
     eligibility: Bool
-    name: Maybe TranslatedText
-    description: Maybe TranslatedText
-    code: "!Text"
+    name: Maybe Text
+    description: Maybe Text
+    code: Text
     offer: Maybe CumulativeOfferResp
     autoApply: Bool
     minFare: Maybe HighPrecMoney
@@ -155,7 +149,6 @@ types:
     tripCount: Maybe Int
     validityDays: Maybe Int
     roundTrip: Maybe Bool
-    routeId: Maybe Text
 
   PassSwitchDeviceIdReq:
     deviceId: Maybe Text
@@ -163,13 +156,13 @@ types:
 
   PurchasedPassAPIEntity:
     id: Id PurchasedPass
-    passNumber: "!Text"
+    passNumber: Text
     passEntity: PassDetailsAPIEntity
     tripsLeft: Maybe Int
     availableTripCount: Maybe Int
     unlimitedTripCount: Bool
     purchasedPassPaymentId: Maybe (Id PurchasedPassPayment)
-    lastVerifiedVehicleNumber: "Maybe !Text"
+    lastVerifiedVehicleNumber: Maybe Text
     isAutoVerified: Bool
     status: StatusType
     purchaseDate: Day
@@ -181,7 +174,7 @@ types:
     expiryDate: Day
     deviceMismatch: Bool
     deviceSwitchAllowed: Bool
-    profilePicture: "Maybe !Text"
+    profilePicture: Maybe Text
     passPhotoMediaId: Maybe (Id MediaFile)
     futureRenewals: [PurchasedPassTransactionAPIEntity]
     overlappingPasses: [PurchasedPassTransactionAPIEntity]
@@ -199,7 +192,7 @@ types:
     id: Id Refunds
     amount: HighPrecMoney
     status: RefundStatus
-    arn: "Maybe !Text"
+    arn: Maybe Text
     completedAt: Maybe UTCTime
     updatedAt: UTCTime
     createdAt: UTCTime
@@ -208,8 +201,8 @@ types:
   PurchasedPassTransactionAPIEntity:
     id: Id PurchasedPassPayment
     purchasedPassPaymentId: Id PurchasedPassPayment
-    passName: Maybe TranslatedText
-    passCode: "!Text"
+    passName: Maybe Text
+    passCode: Text
     createdAt: UTCTime
     startDate: Day
     endDate: Day
@@ -246,32 +239,6 @@ types:
   SetPassPrefSrcAndDestReq:
     prefSrc: Text
     prefDest: Text
-    derive: "Show"
-
-  # Shuttle subscription: days of the term the rider will not travel. The daily issue job skips them.
-  PassSkipDaysReq:
-    days: "[Day]"
-    reason: Maybe Text
-    derive: "Show"
-
-  PassUnskipDaysReq:
-    days: "[Day]"
-    derive: "Show"
-
-  # Shuttle subscription: ride another slot (e.g. 9:30 instead of 7:30) on one day of the term, if it has a free seat.
-  PassRescheduleReq:
-    day: Day
-    routeId: Text
-    derive: "Show"
-
-  PassSlotAvailabilityResp:
-    routeId: "!Text"
-    day: Day
-    departureTime: Maybe UTCTime
-    capacity: Maybe Int
-    booked: Int
-    availableSeats: Maybe Int
-    canReschedule: Bool
     derive: "Show"
 
   PassUploadProfilePictureReq:
@@ -415,47 +382,6 @@ apis:
         mediaId: Id MediaFile
       response:
         type: Text
-
-  - POST:
-      endpoint: /multimodal/pass/{purchasedPassId}/skipDays
-      auth: TokenAuth
-      params:
-        purchasedPassId: Id PurchasedPass
-      request:
-        type: PassSkipDaysReq
-      response:
-        type: APISuccess
-
-  - POST:
-      endpoint: /multimodal/pass/{purchasedPassId}/unskipDays
-      auth: TokenAuth
-      params:
-        purchasedPassId: Id PurchasedPass
-      request:
-        type: PassUnskipDaysReq
-      response:
-        type: APISuccess
-
-  - POST:
-      endpoint: /multimodal/pass/{purchasedPassId}/reschedule
-      auth: TokenAuth
-      params:
-        purchasedPassId: Id PurchasedPass
-      request:
-        type: PassRescheduleReq
-      response:
-        type: APISuccess
-
-  - GET:
-      endpoint: /multimodal/pass/{purchasedPassId}/slotAvailability
-      auth: TokenAuth
-      params:
-        purchasedPassId: Id PurchasedPass
-      mandatoryQuery:
-        day: Day
-        routeId: Text
-      response:
-        type: PassSlotAvailabilityResp
 
   - POST:
       endpoint: /multimodal/pass/set/prefSrcAndDest/{purchasedPassId}
