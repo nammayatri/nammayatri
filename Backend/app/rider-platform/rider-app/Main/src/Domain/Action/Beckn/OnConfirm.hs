@@ -14,6 +14,7 @@
 
 module Domain.Action.Beckn.OnConfirm
   ( onConfirm,
+    onConfirmLockScope,
     validateRequest,
     OnConfirmReq (..),
     RideAssignedInfo (..),
@@ -30,6 +31,7 @@ import qualified Domain.Action.Beckn.Common as DCommon
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.Ride as DRide
+import Domain.Types.SharedRoute (perSeatKey)
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DVeh
 import Environment
@@ -59,6 +61,7 @@ import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsa
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingExtra as QRBE
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import Tools.Error
 import qualified Tools.Fields as Fields
 import Tools.Metrics (HasBAPMetrics)
@@ -213,6 +216,13 @@ onConfirmBooking (ValidatedRideAssigned req) = DCommon.rideAssignedReqHandler re
 
 -- TODO: Make sure booking status is new here.
 validateRequest :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, EsqDBReplicaFlow m r, HasHttpClientOptions r c, HasLongDurationRetryCfg r c, HasField "minTripDistanceForReferralCfg" r (Maybe Distance)) => OnConfirmReq -> Text -> Bool -> m ValidatedOnConfirmReq
+
+-- | What an on_confirm's locks are scoped to: the BPP booking; on a shared-route run, one BPP booking confirmed once per
+-- seat, each with its own transaction, so a seat's locks are its own.
+onConfirmLockScope :: (CacheFlow m r, EsqDBFlow m r) => Id DRB.BPPBooking -> Text -> m Text
+onConfirmLockScope bppBookingId transactionId = do
+  isSharedRun <- maybe False (Trip.hasSharedRouteTrip . (.tripCategory)) <$> QBookingLite.findByBPPBookingIdLite bppBookingId
+  pure (perSeatKey isSharedRun bppBookingId.getId transactionId)
 
 -- | The booking a message about a BPP booking is for: the one with that BPP booking id, as ever. A shared-route run is
 -- one BPP booking with a booking per seat here, so when that lookup lands on a seat, the message's transaction (the

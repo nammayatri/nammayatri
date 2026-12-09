@@ -598,6 +598,10 @@ bookedStopAction rideId pt stopLocId action noShowBookingIds = do
     DEPART -> do
       stopInfo <- find (\stop -> stop.stopLocId == stopLocId) stopsInfo & fromMaybeM (InvalidRequest ("Invalid Stop depart request with stopLocId" <> stopLocId.getId <> "for ride " <> ride.id.getId))
       QSI.updateByStopLocIdAndRideId (Just now) (Just pt) stopLocId rideId
+      -- the no-shows leave the run's occupancy: its fare at the end is settled on the seats that rode
+      whenJust (mfilter (not . null) noShowBookingIds) $ \noShows -> do
+        runBooking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+        QBooking.updateNumberOfPassengers (Just (max 0 (fromMaybe 0 runBooking.numberOfPassengers - length noShows))) runBooking.id
       -- a shared-route run's seats board and alight on the rider platform as the run leaves the stop (the no-shows do not)
       let request = CallBAPInternal.StopEventsReq CallBAPInternal.Depart rideId stopLM.order stopInfo.waitingTimeStart (Just now) noShowBookingIds
       void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request

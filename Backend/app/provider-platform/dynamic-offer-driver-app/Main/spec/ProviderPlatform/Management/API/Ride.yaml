@@ -796,7 +796,7 @@ types:
     - freeWaitingTimeInMinutes: Maybe Int
     - updatedAt: UTCTime
   FareParametersDetails:
-    - enum: "ProgressiveDetails FParamsProgressiveDetails, SlabDetails FParamsSlabDetails, RentalDetails FParamsRentalDetails, InterCityDetails FParamsInterCityDetails, AmbulanceDetails FParamsAmbulanceDetails"
+    - enum: "ProgressiveDetails FParamsProgressiveDetails, SlabDetails FParamsSlabDetails, RentalDetails FParamsRentalDetails, InterCityDetails FParamsInterCityDetails, AmbulanceDetails FParamsAmbulanceDetails, SharedRouteDetails FParamsSharedRouteDetails"
   FParamsProgressiveDetails:
     - deadKmFare: Money
     - extraKmFare: Maybe Money
@@ -822,6 +822,13 @@ types:
     - extraDistance: Meters
     - extraDistanceWithUnit: Distance
     - extraDuration: Seconds
+  FParamsSharedRouteDetails:
+    - distanceFare: PriceAPIEntity
+    - timeFare: PriceAPIEntity
+    - seatsFare: PriceAPIEntity
+    - seatsCharged: Int
+    - occupancyDiscount: PriceAPIEntity
+    - pricedForSeat: Bool
   FParamsInterCityDetails:
     - timeFare: PriceAPIEntity
     - distanceFare: PriceAPIEntity

@@ -1045,6 +1045,7 @@ getWaitingChargeInfo mbEstimatedDistance mbVehicleAge fp = case fp.farePolicyDet
   FarePolicyD.ProgressiveDetails d -> d.waitingChargeInfo
   FarePolicyD.RentalDetails d -> d.waitingChargeInfo
   FarePolicyD.InterCityDetails d -> d.waitingChargeInfo
+  FarePolicyD.SharedRouteDetails d -> d.waitingChargeInfo
   FarePolicyD.SlabsDetails d -> (.waitingChargeInfo) $ pickSlabBy (.startDistance) (fromMaybe 0 mbEstimatedDistance) d.slabs
   FarePolicyD.AmbulanceDetails d -> (.waitingChargeInfo) $ pickSlabBy (.vehicleAge) (fromMaybe 0 mbVehicleAge) d.slabs
 

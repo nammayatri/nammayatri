@@ -284,6 +284,7 @@ updateDailyStats driverId merchantOpCityId ride fareParameter = do
             RentalDetails det -> Just det.deadKmFare
             InterCityDetails det -> Just (pickupCharge det)
             AmbulanceDetails _ -> Nothing
+            SharedRouteDetails _ -> Nothing
         )
           =<< fareParameter
       rideDuration = maybe 0 (round . uncurry diffUTCTime) $ liftA2 (,) ride.tripEndTime ride.tripStartTime

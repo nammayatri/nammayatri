@@ -58,9 +58,8 @@ violationDetection ViolationDetectionReq {..} = do
                 Just (DTC.IntercityRental _ _) -> logDebug $ "Skipping safety alert for rental ride with id" <> rideId.getId
                 Just (DTC.InterCity _ _) -> logDebug $ "Skipping safety alert for intercity ride with id" <> rideId.getId
                 _ -> do
-                  -- a shared-route run: every seat on board is told
-                  alerted <- if Seats.isSeat booking then Seats.onBoard rideId else pure [booking]
-                  forM_ alerted $ \b -> Notify.notifySafetyAlert b (show $ Enums.RIDE_STOPPAGE)
+                  -- on a shared-route run every seat on board is told
+                  Seats.deliver "safety alert" Seats.OnBoard booking (Just ride) (Just rideId) $ \b _ -> Notify.notifySafetyAlert b (show $ Enums.RIDE_STOPPAGE)
             else do
               logDebug $ "Anti-Violation detected for ride with id" <> rideId.getId
         _ -> logDebug $ "Skipping safety alert for ride with id" <> rideId.getId

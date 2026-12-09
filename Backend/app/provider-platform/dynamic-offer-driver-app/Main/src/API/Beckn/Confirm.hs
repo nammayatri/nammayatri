@@ -30,7 +30,6 @@ import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.Common as DTC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Ride as Fields
-import Domain.Types.SharedRoute (perSeatKey)
 import Environment
 import qualified EulerHS.Language as L
 import Kernel.Beam.Types (TxnIdKey (..))
@@ -58,7 +57,6 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.Booking as QRB
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
 import qualified Tools.Fields as Fields
@@ -101,9 +99,7 @@ confirm transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandler
           if fromMaybe False transporterConfig.enableOndcScheduledRideSupport
             then OSRConfirm.buildOndcScheduledRideConfirmReq reqV2 dConfirmReq'
             else dConfirmReq'
-    -- a shared-route run is one booking that every seat confirms with its own transaction (perSeatKey)
-    isSharedRun <- maybe False (DTC.isSharedRouteTrip . (.tripCategory)) <$> QRB.findById dConfirmReq.bookingId
-    let seatKey key = perSeatKey isSharedRun key transactionId
+    seatKey <- DConfirm.confirmLockScope dConfirmReq transactionId
     Redis.whenWithLockRedis (seatKey (SRide.confirmLockKey dConfirmReq.bookingId)) 60 $ do
       now <- getCurrentTime
       (transporter, eitherQuote) <- DConfirm.validateRequest subscriber transporterId dConfirmReq now transporterConfig

@@ -522,6 +522,7 @@ getDriverRateCard (mbPersonId, _, merchantOperatingCityId) reqDistance reqDurati
             calculateFareParameters
               CalculateFareParametersParams
                 { farePolicy = fullFarePolicy,
+                  sharing = Nothing,
                   computationPhase = FCEstimate,
                   mbCapConfig = Nothing,
                   mbEstimateFareParams = Nothing,

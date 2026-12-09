@@ -1750,15 +1750,20 @@ validateRideAssignedReq ::
   RideAssignedReq ->
   m ValidatedRideAssignedReq
 validateRideAssignedReq RideAssignedReq {..} = do
-  bookingRaw <- QRB.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
+  bookingRaw <-
+    QRB.findByTransactionId transactionId
+      >>= maybe (assignableRunSeat bookingDetails.bppBookingId) (pure . Just)
+      >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
   mbMerchant <- CQM.findById bookingRaw.merchantId
   isValueAddNP <- CQVAN.isValueAddNP bookingRaw.providerId
   -- Dynamic ad-hoc reallocation re-prices per driver, so the payment intent / ledger below bill the new
   -- driver's fare. Scheduled keeps the fare the rider already agreed to, and a non-value-add BPP reaches
-  -- AWAITING_REASSIGNMENT through generic ONDC reallocation, which must not re-price either.
+  -- AWAITING_REASSIGNMENT through generic ONDC reallocation, which must not re-price either. A shared-route seat keeps
+  -- its own fare too: the fare on the run's assignment is the run's, the driver's, not any seat's.
+  let repricedOnReassignment = isValueAddNP && not bookingRaw.isScheduled && not (Trip.hasSharedRouteTrip bookingRaw.tripCategory) && bookingRaw.status == DRB.AWAITING_REASSIGNMENT
   booking <- case mbUpdatedFare of
     Just updatedFare
-      | isValueAddNP && not bookingRaw.isScheduled && bookingRaw.status == DRB.AWAITING_REASSIGNMENT && updatedFare.amount /= bookingRaw.estimatedFare.amount -> do
+      | repricedOnReassignment && updatedFare.amount /= bookingRaw.estimatedFare.amount -> do
         QRB.updateEstimatedFare bookingRaw.id updatedFare.amount
         pure bookingRaw {DRB.estimatedFare = updatedFare, DRB.estimatedTotalFare = updatedFare}
     _ -> pure bookingRaw
@@ -1789,6 +1794,10 @@ validateRideAssignedReq RideAssignedReq {..} = do
   return $ ValidatedRideAssignedReq {bookingPrePersisted = False, ..}
   where
     isAssignable booking = booking.status `elem` (if booking.isScheduled then [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW, DRB.TRIP_ASSIGNED] else [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW])
+    -- A shared-route run's assignment names the run: its BPP booking id, and the run's own transaction, which no seat
+    -- has (each seat's is its own search). Any seat of the run still to be assigned stands for it here, and the run's
+    -- update then assigns every seat it concerns (Domain.Action.Beckn.OnUpdate, SharedLogic.SharedRoute.Seats).
+    assignableRunSeat bppBookingId = find (\seat -> Trip.hasSharedRouteTrip seat.tripCategory && isAssignable seat) <$> QRB.findAllByBPPBookingId bppBookingId
 
 validateRideStartedReq ::
   ( CacheFlow m r,

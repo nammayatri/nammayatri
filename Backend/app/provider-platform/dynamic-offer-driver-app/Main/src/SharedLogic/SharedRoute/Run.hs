@@ -27,9 +27,8 @@ module SharedLogic.SharedRoute.Run
   ( RunFlow,
     RunOrigin (..),
     ensureRunFromInit,
-    runFareProduct,
-    priceSeat,
     boundVehicleDrivers,
+    runFareProduct,
   )
 where
 
@@ -41,8 +40,6 @@ import qualified Domain.Action.Beckn.Init as DInit
 import qualified Domain.Action.Beckn.Search as DSearch
 import qualified Domain.Types as DTrip
 import qualified Domain.Types.Booking as DRB
-import qualified Domain.Types.FareParameters as DFareParams
-import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.FareProduct as DFareProduct
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant as DM
@@ -51,9 +48,8 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.SearchRequest as DSR
-import qualified Domain.Types.ServiceTierType as DVST
 import Domain.Types.SharedRoute (SharedRunSpec (..), SharedRunStop (..), sharedRunKey)
-import qualified Domain.Types.Vehicle as DVeh
+import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleRouteMapping as DVRM
 import Kernel.External.Encryption (decrypt, getDbHash)
 import qualified Kernel.External.Maps as Maps
@@ -66,11 +62,9 @@ import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import qualified Lib.Types.SpecialLocation as SL
-import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.Ride as SRide
 import qualified SharedLogic.Type as SLT
-import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.FareProduct as QFareProduct
@@ -102,12 +96,21 @@ data RunOrigin = RunOrigin
   }
 
 -- | The city's run fare product: the one enabled SharedRoute row, which names the service tier of a run and the fare
--- policy it is priced and settled with.
+-- policy that prices it and its seats (Domain.Types.FarePolicy.FPSharedRouteDetails).
 runFareProduct :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> m DFareProduct.FareProduct
 runFareProduct cityId = do
   products <- QFareProduct.findAllFareProductByMerchantOpCityId cityId True
   find (DTrip.isSharedRouteTrip . (.tripCategory)) products
     & fromMaybeM (InvalidRequest $ "No enabled SharedRoute fare_product in city " <> cityId.getId <> "; it names the service tier and fare policy of a run")
+
+-- | A leg's road distance from the maps, as any ride's; the crow's flight when the maps cannot say, so a run is still made.
+legDistance :: RunFlow m r c => Id DM.Merchant -> DMOC.MerchantOperatingCity -> Text -> LatLong -> LatLong -> m Meters
+legDistance merchantId moc entityId from to =
+  withTryCatch "sharedRun:legDistance" (TMaps.getDistance merchantId moc.id (Just entityId) Maps.GetDistanceReq {origin = from, destination = to, travelMode = Just Maps.CAR, distanceUnit = moc.distanceUnit, sourceDestinationMapping = Nothing}) >>= \case
+    Right resp -> pure resp.distance
+    Left err -> do
+      logWarning $ "shared run " <> entityId <> ": maps distance failed, using the straight line: " <> show err
+      pure (Meters . roundToIntegral $ distanceBetweenInMeters from to)
 
 -- | The run a seat's init names: made now from the init's spec when the city has none yet, else the one it has. The
 -- rider platform's confirm of the seat puts it on the scheduled board (Domain.Action.Beckn.Confirm); an init alone
@@ -244,36 +247,8 @@ createRun merchant moc fareProduct origin spec mbDedicatedDriver key = do
           riderName = Nothing
         }
 
--- | A leg's road distance from the maps, as any ride's; the crow's flight when the maps cannot say, so a run is still made.
-legDistance :: RunFlow m r c => Id DM.Merchant -> DMOC.MerchantOperatingCity -> Text -> LatLong -> LatLong -> m Meters
-legDistance merchantId moc entityId from to =
-  withTryCatch "sharedRun:legDistance" (TMaps.getDistance merchantId moc.id (Just entityId) Maps.GetDistanceReq {origin = from, destination = to, travelMode = Just Maps.CAR, distanceUnit = moc.distanceUnit, sourceDestinationMapping = Nothing}) >>= \case
-    Right resp -> pure resp.distance
-    Left err -> do
-      logWarning $ "shared run " <> entityId <> ": maps distance failed, using the straight line: " <> show err
-      pure (Meters . roundToIntegral $ distanceBetweenInMeters from to)
-
 -- | A stop of the run as a Location row. The address carries the stop's name and, in @extras@, its code: the rider
 -- platform matches its seats' stops by that code.
--- | A seat's own fare: the rider's stop to their drop, priced like a quote off the city's seat fare product, the
--- SharedRoute product on the SHARED_CAB tier (a seat on a shared vehicle); a city without one prices seats off the run's
--- product. The run keeps the run's fare: the two are not meant to tally. Told to the rider platform in the seat's on_init.
-priceSeat :: RunFlow m r c => DRB.Booking -> LatLong -> LatLong -> m (DFP.FullFarePolicy, DFareParams.FareParameters, HighPrecMoney)
-priceSeat run fromPoint toPoint = do
-  moc <- CQMOC.findById run.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound run.merchantOperatingCityId.getId)
-  fareProduct <- seatFareProduct moc.id
-  distance <- legDistance run.providerId moc run.id.getId fromPoint toPoint
-  fullFarePolicy <- SFP.getFarePolicy Nothing (Just fromPoint) (Just toPoint) Nothing Nothing (Just distance) Nothing moc.id False fareProduct.tripCategory fareProduct.vehicleServiceTier Nothing (Just run.startTime) Nothing Nothing [] Nothing
-  fareParams <- SFP.calculateFareParametersForFarePolicy fullFarePolicy (Just distance) Nothing moc.id
-  pure (fullFarePolicy, fareParams, FC.fareSum fareParams Nothing)
-
-seatFareProduct :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> m DFareProduct.FareProduct
-seatFareProduct cityId = do
-  products <- filter (DTrip.isSharedRouteTrip . (.tripCategory)) <$> QFareProduct.findAllFareProductByMerchantOpCityId cityId True
-  case find ((== DVST.SHARED_CAB) . (.vehicleServiceTier)) products of
-    Just seatProduct -> pure seatProduct
-    Nothing -> runFareProduct cityId
-
 stopLocation :: MonadFlow m => DM.Merchant -> DMOC.MerchantOperatingCity -> UTCTime -> SharedRunStop -> m DLoc.Location
 stopLocation merchant moc now stop = do
   locationId <- generateGUID

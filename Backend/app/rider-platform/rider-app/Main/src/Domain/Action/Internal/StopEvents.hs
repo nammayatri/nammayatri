@@ -14,7 +14,6 @@
 
 module Domain.Action.Internal.StopEvents where
 
-import Data.Maybe (listToMaybe)
 import Data.OpenApi (ToSchema)
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as DBCR
@@ -82,12 +81,12 @@ stopEvents apiKey StopEventsReq {..} = do
     then runStopEvent fullBooking ride
     else rideStopEvent ride
   where
-    -- a shared-route run: the stop is one of the run's (kept once under the run's key, in the BPP ride's stop order),
-    -- its progress is kept once under the BPP ride, and the seats boarding or alighting there move with it: told on
-    -- arrival, on board or dropped on departure
+    -- a shared-route run: the stop is one of the run's (kept once under the run's key; the event's order names it,
+    -- Seats.runStopOfOrder), its progress is kept once under the BPP ride, and the seats boarding or alighting there
+    -- move with it: told on arrival, on board or dropped on departure
     runStopEvent seat ride = do
       stops <- Seats.runStops seat
-      stop <- (listToMaybe . drop (stopOrder - 1)) stops & fromMaybeM (InvalidRequest $ "Stop " <> show stopOrder <> " is not a stop of run " <> Seats.runKey seat)
+      stop <- Seats.runStopOfOrder stopOrder stops & fromMaybeM (InvalidRequest $ "Stop " <> show stopOrder <> " is not a stop of run " <> Seats.runKey seat)
       let runRideId = cast rideId
       seats <- Seats.fellowSeats seat
       case action of
@@ -101,7 +100,7 @@ stopEvents apiKey StopEventsReq {..} = do
                 when (seatRide.status == DRide.NEW && Seats.seatBoardsAt stop s) $
                   if getId (DRB.id s) `elem` noShows then Seats.cancelSeat s (Just seatRide) DBCR.ByDriver else Seats.boardSeat s seatRide
           -- the run is on its way to the next stop: its riders see the driver coming, as on any ride
-          whenJust (listToMaybe (drop stopOrder stops)) $ \nextStop ->
+          whenJust (Seats.runStopOfOrder (stopOrder + 1) stops) $ \nextStop ->
             Seats.forSeatsOn "next stop on the way" rideId (filter (Seats.seatBoardsAt nextStop) seats) $ \s seatRide ->
               when (seatRide.status == DRide.NEW) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_ON_THE_WAY
           pure (stopEventsDone Nothing Nothing)

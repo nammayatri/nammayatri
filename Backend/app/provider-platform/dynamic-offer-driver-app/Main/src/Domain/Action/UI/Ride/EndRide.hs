@@ -1264,6 +1264,8 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
         calculateFareParameters
           Fare.CalculateFareParametersParams
             { farePolicy = farePolicy',
+              -- a shared-route run is settled at the seats it sold (its confirms, less the no-shows); every other policy ignores it
+              sharing = Just Fare.SharingParams {pricedFor = Fare.RunFare, seatsSold = fromMaybe 0 booking.numberOfPassengers, seatCapacity = booking.vehicleServiceTierSeatingCapacity, seatLegDistance = Nothing, seatStopsPassed = Nothing},
               computationPhase = Fare.FCRecompute notAllowedComponents,
               mbCapConfig = farePolicy.fareRecomputeCapConfig,
               mbEstimateFareParams = Just booking.fareParams,

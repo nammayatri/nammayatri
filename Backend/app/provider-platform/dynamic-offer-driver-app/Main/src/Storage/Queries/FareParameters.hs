@@ -32,6 +32,7 @@ import Storage.Queries.FareParameters.FareParametersProgressiveDetails as QFPPD
 import qualified Storage.Queries.FareParameters.FareParametersProgressiveDetails as BeamFPPD
 import Storage.Queries.FareParameters.FareParametersRentalDetails as QFPRD
 import qualified Storage.Queries.FareParameters.FareParametersRentalDetails as BeamFPRD
+import qualified Storage.Queries.FareParameters.FareParametersSharedRouteDetails as QFPSRD
 import Storage.Queries.FareParameters.FareParametersSlabDetails as QFPSD
 import qualified Storage.Queries.FareParameters.FareParametersSlabDetails as BeamFPSD
 
@@ -44,6 +45,7 @@ create fareParameters = do
     RentalDetails fprdt -> QFPRD.create (fareParameters.id, fprdt)
     InterCityDetails fpicdt -> QFPICD.create (fareParameters.id, fpicdt)
     AmbulanceDetails fpadt -> BeamFPAD.create (fareParameters.id, fpadt)
+    SharedRouteDetails fpsrdt -> QFPSRD.create (fareParameters.id, fpsrdt)
 
 findById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id FareParameters -> m (Maybe FareParameters)
 findById (Id fareParametersId) = findOneWithKV [Se.Is BeamFP.id $ Se.Eq fareParametersId]
@@ -173,6 +175,11 @@ instance FromTType' BeamFP.FareParameters FareParameters where
           mFullFPAD <- BeamFPAD.findById' (Id id)
           case mFullFPAD of
             Just (_, fPAD) -> return (Just $ AmbulanceDetails fPAD)
+            Nothing -> return Nothing
+        SharedRoute -> do
+          mFullFPSRD <- QFPSRD.findById' (Id id)
+          case mFullFPSRD of
+            Just (_, fPSRD) -> return (Just $ SharedRouteDetails fPSRD)
             Nothing -> return Nothing
     now <- getCurrentTime
     let conditionalCharges' = fromMaybe [] $ (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< conditionalCharges

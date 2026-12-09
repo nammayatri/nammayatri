@@ -865,6 +865,7 @@ buildQuote merchantOpCityId searchRequest transporterId pickupTime isScheduled r
     FC.calculateFareParameters
       CalculateFareParametersParams
         { farePolicy = fullFarePolicy,
+          sharing = Nothing,
           computationPhase = FCEstimate,
           mbCapConfig = Nothing,
           mbEstimateFareParams = Nothing,
@@ -986,6 +987,7 @@ buildEstimate merchantId merchantOperatingCityId currency distanceUnit mbSearchR
     let params =
           CalculateFareParametersParams
             { farePolicy = fullFarePolicy,
+              sharing = Nothing,
               computationPhase = FCEstimate,
               mbCapConfig = Nothing,
               mbEstimateFareParams = Nothing,

@@ -588,11 +588,21 @@ onUpdate ::
   ) =>
   ValidatedOnUpdateReq ->
   m ()
-onUpdate validated
-  -- a shared-route run (one BPP booking and ride, a booking and ride per seat here): the callback was validated against
-  -- one seat and is applied to every seat it concerns
-  | Seats.isSeat (validatedBooking validated) = onRunUpdate validated
-  | otherwise = onUpdate' validated
+onUpdate validated = case runConcern validated of
+  -- the callback reaches whoever it concerns: the one booking of a plain ride, or every seat of a shared-route run it is
+  -- about (one BPP booking and ride, a booking and ride per seat here), each seat's request being the run's retargeted
+  Just concern -> do
+    let (mbRide, mbBppRideId) = validatedRide validated
+    Seats.deliver "on_update" concern booking mbRide mbBppRideId $ \b r -> retarget b r validated >>= mapM_ onUpdate'
+    -- the run ended: the seats still waiting for it did not show up
+    case validated of
+      OUValidatedRideCompletedReq req | Seats.isSeat booking -> Seats.cancelWaitingSeats booking req.bookingDetails.bppRideId
+      _ -> pure ()
+  Nothing
+    | Seats.isSeat booking -> logInfo $ "shared-route run " <> Seats.runKey booking <> ": callback not applied to seats (the run's stops are followed through its stop events)"
+    | otherwise -> onUpdate' validated
+  where
+    booking = validatedBooking validated
 
 onUpdate' ::
   ( HasFlowEnv m r '["nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig],
@@ -948,70 +958,57 @@ bookingReallocated booking ride reallocationSource = do
   void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
   Notify.notifyOnBookingReallocated booking
 
--- | A shared-route run's callback, applied to its seats. The run is one booking and ride on the BPP; here each rider
--- holds a seat (a booking and a ride of their own on the run's BPP ride, SharedLogic.SharedRoute.Seats). The driver was
--- assigned: every seat gets its ride. The run left its first stop: the seats boarding there are on board. The run
--- ended: the seats on board are dropped, those never boarded did not show up. The run was cancelled or lost its driver:
--- every seat is. The driver arrived at the first stop: the seats boarding there are told. A chat message goes to
--- every seat, a safety alert to those on board. The run's stops are followed through the stop events
--- (Domain.Action.Internal.StopEvents), so stop callbacks and everything about a single ride's destination are ignored.
-onRunUpdate :: ValidatedOnUpdateReq -> Flow ()
-onRunUpdate = \case
-  OUValidatedScheduledRideAssignedReq req -> assignSeats req
-  OUValidatedRideAssignedReq req -> assignSeats req
-  OUValidatedRideStartedReq req -> do
-    seats <- Seats.seatsAtFirstStop req.booking
-    Seats.forSeatsOn "run started" req.bookingDetails.bppRideId seats $ \seat seatRide ->
-      when (seatRide.status `elem` [DRide.NEW, DRide.UPCOMING]) $ Common.rideStartedReqHandler (startedFor req seat seatRide)
-  OUValidatedRideCompletedReq req -> do
-    seats <- Seats.activeSeats req.bookingDetails.bppBookingId
-    Seats.forSeatsOn "run completed" req.bookingDetails.bppRideId seats $ \seat seatRide ->
-      if seatRide.status == DRide.INPROGRESS
-        then do
-          seatPerson <- QPerson.findById seat.riderId >>= fromMaybeM (PersonNotFound seat.riderId.getId)
-          Common.rideCompletedReqHandler (completedFor req seat seatRide seatPerson)
-        else when (seatRide.status `elem` [DRide.NEW, DRide.UPCOMING]) $ Seats.cancelSeat seat (Just seatRide) DBCR.ByDriver
-  OUValidatedFarePaidReq req -> Common.farePaidReqHandler req
-  OUValidatedBookingCancelledReq req -> do
-    Common.bookingCancelledReqHandler req
-    Seats.cancelFellowSeats req.booking $ \seat mbRide -> Common.bookingCancelledReqHandler (cancelledFor req seat mbRide)
-  OUValidatedBookingReallocationReq req -> do
-    seats <- Seats.activeSeats req.bppBookingId
-    Seats.forSeatsOn "run reallocated" req.bppRideId seats $ \seat seatRide -> bookingReallocated seat seatRide req.reallocationSource
-  OUValidatedDriverArrivedReq req -> do
-    seats <- Seats.seatsAtFirstStop req.booking
-    Seats.forSeatsOn "run driver arrived" req.bookingDetails.bppRideId seats $ \seat seatRide ->
-      when (seatRide.status == DRide.NEW) $ Common.driverArrivedReqHandler (arrivedFor req seat seatRide)
-  OUValidatedDriverNearPickupReq req -> do
-    seats <- Seats.seatsAtFirstStop req.booking
-    Seats.forSeatsOn "run near pickup" req.ride.bppRideId seats $ \seat seatRide ->
-      when (seatRide.status == DRide.NEW) $ Seats.notifySeatArrival seat seatRide DRide.DRIVER_REACHING
-  OUValidatedNewMessageReq req -> do
-    seats <- Seats.fellowSeats req.booking
-    forM_ seats $ \seat -> Seats.safely "run message" $ Notify.notifyOnNewMessage seat req.message
-  OUValidatedSafetyAlertReq req -> do
-    seats <- Seats.fellowSeats req.booking
-    Seats.forSeatsOn "run safety alert" req.ride.bppRideId seats $ \seat seatRide ->
-      when (seatRide.status == DRide.INPROGRESS) $ Notify.notifySafetyAlert seat req.code
-  other -> logInfo $ "shared-route run " <> Seats.runKey (validatedBooking other) <> ": callback not applied to seats (the run's stops are followed through its stop events)"
-  where
-    -- every seat without a ride on this BPP ride gets one (the run's driver); a seat with it already is told again only
-    -- when the run is activated at its pickup (its ride UPCOMING -> NEW)
-    assignSeats req = do
-      seats <- Seats.activeSeats req.bookingDetails.bppBookingId
-      forM_ seats $ \seat -> Seats.safely "run assigned" $ do
-        mbRide <- Seats.seatRide seat req.bookingDetails.bppRideId
-        case mbRide of
-          Nothing -> Common.rideAssignedReqHandler (assignedFor req seat)
-          Just seatRide | req.isScheduledRideActivated && seatRide.status == DRide.UPCOMING -> Common.rideAssignedReqHandler (assignedFor req seat)
-          Just _ -> pure ()
-    assignedFor Common.ValidatedRideAssignedReq {..} seat = Common.ValidatedRideAssignedReq {booking = seat, ..}
-    startedFor Common.ValidatedRideStartedReq {..} seat seatRide = Common.ValidatedRideStartedReq {booking = seat, ride = seatRide, ..}
-    -- the seat ends at the fare it was booked at: the BPP's fare is the run's
-    completedFor Common.ValidatedRideCompletedReq {..} seat seatRide seatPerson =
-      Common.ValidatedRideCompletedReq {booking = seat, ride = seatRide, person = seatPerson, fare = seat.estimatedFare, totalFare = seat.estimatedTotalFare, fareBreakups = [], paymentUrl = Nothing, ..}
-    cancelledFor Common.ValidatedBookingCancelledReq {..} seat seatRide = Common.ValidatedBookingCancelledReq {booking = seat, mbRide = seatRide, ..}
-    arrivedFor Common.ValidatedDriverArrivedReq {..} seat seatRide = Common.ValidatedDriverArrivedReq {booking = seat, ride = seatRide, ..}
+-- | Who a callback concerns on a shared-route run (Nothing: nobody, the run's stops and everything about a single ride's
+-- destination are followed through the run's stop events instead).
+runConcern :: ValidatedOnUpdateReq -> Maybe Seats.Concern
+runConcern = \case
+  OUValidatedScheduledRideAssignedReq req -> Just (Seats.Unassigned req.isScheduledRideActivated)
+  OUValidatedRideAssignedReq req -> Just (Seats.Unassigned req.isScheduledRideActivated)
+  OUValidatedRideStartedReq _ -> Just Seats.Boarding
+  OUValidatedRideCompletedReq _ -> Just Seats.OnBoard
+  OUValidatedFarePaidReq _ -> Just Seats.Everyone
+  OUValidatedBookingCancelledReq _ -> Just Seats.Everyone
+  OUValidatedBookingReallocationReq _ -> Just Seats.Everyone
+  OUValidatedDriverArrivedReq _ -> Just Seats.Boarding
+  OUValidatedDriverNearPickupReq _ -> Just Seats.Boarding
+  OUValidatedNewMessageReq _ -> Just Seats.Everyone
+  OUValidatedSafetyAlertReq _ -> Just Seats.OnBoard
+  _ -> Nothing
+
+-- | The ride a callback was validated with, and the BPP ride it names.
+validatedRide :: ValidatedOnUpdateReq -> (Maybe DRide.Ride, Maybe (Id DRide.BPPRide))
+validatedRide = \case
+  OUValidatedScheduledRideAssignedReq req -> (Nothing, Just req.bookingDetails.bppRideId)
+  OUValidatedRideAssignedReq req -> (Nothing, Just req.bookingDetails.bppRideId)
+  OUValidatedRideStartedReq req -> (Just req.ride, Just req.bookingDetails.bppRideId)
+  OUValidatedRideCompletedReq req -> (Just req.ride, Just req.bookingDetails.bppRideId)
+  OUValidatedBookingCancelledReq req -> (req.mbRide, (.bppRideId) <$> req.bookingDetails)
+  OUValidatedBookingReallocationReq req -> (Just req.ride, Just req.bppRideId)
+  OUValidatedDriverArrivedReq req -> (Just req.ride, Just req.bookingDetails.bppRideId)
+  OUValidatedDriverNearPickupReq req -> (Just req.ride, Just req.ride.bppRideId)
+  OUValidatedNewMessageReq req -> (Just req.ride, Just req.bppRideId)
+  OUValidatedSafetyAlertReq req -> (Just req.ride, Just req.bppRideId)
+  _ -> (Nothing, Nothing)
+
+-- | The callback as it reads for another booking and its ride (a seat of the run it was validated against): the same
+-- event, this booking's. Nothing when the event needs a ride this booking has not got. A seat completes at the fare it
+-- was booked at: the BPP's fare is the run's.
+retarget :: DRB.Booking -> Maybe DRide.Ride -> ValidatedOnUpdateReq -> Flow (Maybe ValidatedOnUpdateReq)
+retarget seat mbSeatRide = \case
+  OUValidatedScheduledRideAssignedReq Common.ValidatedRideAssignedReq {..} -> pure . Just $ OUValidatedScheduledRideAssignedReq Common.ValidatedRideAssignedReq {booking = seat, ..}
+  OUValidatedRideAssignedReq Common.ValidatedRideAssignedReq {..} -> pure . Just $ OUValidatedRideAssignedReq Common.ValidatedRideAssignedReq {booking = seat, ..}
+  OUValidatedRideStartedReq Common.ValidatedRideStartedReq {..} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedRideStartedReq Common.ValidatedRideStartedReq {booking = seat, ride = seatRide, ..}
+  OUValidatedRideCompletedReq Common.ValidatedRideCompletedReq {..} -> forM mbSeatRide $ \seatRide -> do
+    seatPerson <- QPerson.findById seat.riderId >>= fromMaybeM (PersonNotFound seat.riderId.getId)
+    pure $ OUValidatedRideCompletedReq Common.ValidatedRideCompletedReq {booking = seat, ride = seatRide, person = seatPerson, fare = seat.estimatedFare, totalFare = seat.estimatedTotalFare, fareBreakups = [], paymentUrl = Nothing, ..}
+  OUValidatedFarePaidReq Common.ValidatedFarePaidReq {..} -> pure . Just $ OUValidatedFarePaidReq Common.ValidatedFarePaidReq {booking = seat, ..}
+  OUValidatedBookingCancelledReq Common.ValidatedBookingCancelledReq {..} -> pure . Just $ OUValidatedBookingCancelledReq Common.ValidatedBookingCancelledReq {booking = seat, mbRide = mbSeatRide, ..}
+  OUValidatedBookingReallocationReq ValidatedBookingReallocationReq {..} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedBookingReallocationReq ValidatedBookingReallocationReq {booking = seat, ride = seatRide, ..}
+  OUValidatedDriverArrivedReq Common.ValidatedDriverArrivedReq {..} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedDriverArrivedReq Common.ValidatedDriverArrivedReq {booking = seat, ride = seatRide, ..}
+  OUValidatedDriverNearPickupReq ValidatedDriverNearPickupReq {} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedDriverNearPickupReq ValidatedDriverNearPickupReq {booking = seat, ride = seatRide}
+  OUValidatedNewMessageReq ValidatedNewMessageReq {..} -> pure . Just $ OUValidatedNewMessageReq ValidatedNewMessageReq {booking = seat, ride = fromMaybe ride mbSeatRide, ..}
+  OUValidatedSafetyAlertReq ValidatedSafetyAlertReq {..} -> pure $ mbSeatRide <&> \seatRide -> OUValidatedSafetyAlertReq ValidatedSafetyAlertReq {booking = seat, ride = seatRide, ..}
+  other -> pure (Just other)
 
 validateRequest ::
   ( CacheFlow m r,

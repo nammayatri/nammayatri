@@ -42,7 +42,12 @@ driverArrivalNotfHandler (DANTypeValidationReq bppRideId driverIdValue status) =
   when (ride.status == COMPLETED || ride.status == CANCELLED) $
     throwError $ RideInvalidStatus ("Cannot track this ride: " <> pack (show ride.status))
   booking <- B.runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-  if Seats.isSeat booking then runArrival booking else rideArrival ride booking
+  -- the location service reports the ride's way to its pickup and its destination: on a shared-route run, the way to the
+  -- first stop concerns the seats boarding there (the others are told at their own stop, through the run's stop events),
+  -- the way to the last stop those on board; a pickup instruction is a single rider's
+  case arrivalConcern of
+    Just concern -> Seats.deliver "driver arrival" concern booking (Just ride) (Just ride.bppRideId) $ \b mbR -> whenJust mbR (`rideArrival` b)
+    Nothing -> unless (Seats.isSeat booking) $ rideArrival ride booking
   pure Kernel.Types.APISuccess.Success
   where
     rideArrival ride booking = case status of
@@ -55,22 +60,10 @@ driverArrivalNotfHandler (DANTypeValidationReq bppRideId driverIdValue status) =
           isFirst <- Redis.tryLockRedis (driverReachingDestinationKey ride.id.getId) 21600
           when isFirst $ Notify.notifyDriverReachingDestination booking.riderId booking.tripCategory
       _ -> throwError $ InvalidRequest "Unexpected ride notification status"
-    -- a shared-route run: the location service reports the run's way to its first stop, which concerns the seats
-    -- boarding there (the others are told at their own stop, through the run's stop events); the way to the last stop
-    -- concerns the seats on board
-    runArrival seat = do
-      seats <- Seats.fellowSeats seat
-      atFirstStop <- Seats.seatsAtFirstStop seat
-      let tell arrival = Seats.forSeatsOn "run arrival" (Id bppRideId) atFirstStop $ \s seatRide ->
-            when (seatRide.status == NEW) $ Seats.notifySeatArrival s seatRide arrival
-      case status of
-        DRIVER_ON_THE_WAY -> tell DRide.DRIVER_ON_THE_WAY
-        DRIVER_REACHING -> tell DRide.DRIVER_REACHING
-        DRIVER_REACHED -> tell DRide.DRIVER_REACHED
-        DRIVER_PICKUP_INSTRUCTION -> pure ()
-        DRIVER_REACHING_DESTINATION -> Seats.forSeatsOn "run reaching destination" (Id bppRideId) seats $ \s seatRide ->
-          when (seatRide.status == INPROGRESS) $ Notify.notifyDriverReachingDestination s.riderId s.tripCategory
-        _ -> throwError $ InvalidRequest "Unexpected ride notification status"
+    arrivalConcern = case status of
+      DRIVER_REACHING_DESTINATION -> Just Seats.OnBoard
+      DRIVER_PICKUP_INSTRUCTION -> Nothing
+      _ -> Just Seats.Boarding
 
 driverReachingDestinationKey :: Text -> Text
 driverReachingDestinationKey rideId = "Ride:DriverReachingDestination:Notified:" <> rideId

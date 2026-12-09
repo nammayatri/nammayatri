@@ -1748,6 +1748,7 @@ getAllBaseFaresFromFarePolicy fp = case fp.farePolicyDetails of
   FarePolicy.RentalDetails d -> [d.baseFare]
   FarePolicy.InterCityDetails d -> [d.baseFare]
   FarePolicy.AmbulanceDetails d -> (.baseFare) <$> NE.toList d.slabs
+  FarePolicy.SharedRouteDetails d -> [d.baseFare, d.seatBaseFare]
 
 postMerchantConfigFarePolicyUpdate :: ShortId DM.Merchant -> Context.City -> Id Common.FarePolicy -> Common.UpdateFarePolicyReq -> Flow APISuccess
 postMerchantConfigFarePolicyUpdate _ _ reqFarePolicyId req = do
@@ -1802,6 +1803,7 @@ postMerchantConfigFarePolicyUpdate _ _ reqFarePolicyId req = do
         FarePolicy.RentalDetails _ -> pure fPDetails
         FarePolicy.InterCityDetails _ -> pure fPDetails
         FarePolicy.AmbulanceDetails _ -> pure fPDetails
+        FarePolicy.SharedRouteDetails _ -> pure fPDetails
 
     mkUpdatedFPProgressiveDetails FarePolicy.FPProgressiveDetails {..} = do
       FarePolicy.FPProgressiveDetails
@@ -2325,6 +2327,7 @@ getMerchantConfigFarePolicyDetails _ _ reqFarePolicyId = do
         FarePolicy.RentalDetails _ -> ("Rental", Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
         FarePolicy.InterCityDetails _ -> ("InterCity", Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
         FarePolicy.AmbulanceDetails _ -> ("Ambulance", Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
+        FarePolicy.SharedRouteDetails _ -> ("SharedRoute", Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
   pure
     Common.FarePolicyDetailsResp
       { id = cast farePolicy.id,
@@ -2524,6 +2527,7 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
             FarePolicy.RentalDetails _ -> "Rental"
             FarePolicy.InterCityDetails _ -> "InterCity"
             FarePolicy.AmbulanceDetails _ -> "Ambulance"
+            FarePolicy.SharedRouteDetails _ -> "SharedRoute"
 
           -- Extract congestion charge multiplier info
           (congestionMultiplierVal, includeBaseFare) = case farePolicy.congestionChargeMultiplier of
@@ -2741,6 +2745,8 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
                   length driverExtraFeeBoundsList,
                   length perMinSections
                 ]
+            -- the shared-route detail is one row; the CSV carries none of its fields (it is set through the fare policy API)
+            FarePolicy.SharedRouteDetails _ -> maximum [1, length driverExtraFeeBoundsList]
             FarePolicy.RentalDetails _ ->
               maximum
                 [ 1,
@@ -3513,6 +3519,7 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
 
       farePolicyDetails <-
         case farePolicyType of
+          FarePolicy.SharedRoute -> throwError $ InvalidRequest ("Shared route fare policies are set through the fare policy API, not the CSV, at row: " <> show idx)
           FarePolicy.Progressive -> do
             baseDistance :: Meters <- readCSVField idx row.baseDistance "Base Distance"
             baseFare :: HighPrecMoney <- readCSVField idx row.baseFare "Base Fare"

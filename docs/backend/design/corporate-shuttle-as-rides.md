@@ -27,13 +27,16 @@ drop alike, so a seat is matched to a stop by code (`SharedLogic/SharedRoute/Sea
 2. When the plan is confirmed, `Trips.sendConfirmedTrips` saves the run's stops under the key and sends a
    Beckn init per seat, as `API/UI/Confirm.confirm'` does for a ride. The init item carries tag group
    `SHARED_RUN_INFO` (route, trip, date, stops, driver mobile for manual runs).
-3. BPP `Init`: the first seat's init creates the run (`Run.ensureRunFromInit`); every seat's init is
+3. BPP `Init`: the first seat's init creates the run (`Run.ensureRunFromInit`); every seat's init validates
+   to `ValidatedSharedRun` (the run's quote and booking), as a static quote validates to `ValidatedQuote`, and
+   the handler prices the seat off the seat fare product (`SharedLogic/SharedRoute/Fare.hs`). Every seat's init is
    bound to the run booking. The run's rows are built by the ordinary search, quote and init builders
    (`Search.buildSearchRequest`, `Search.buildQuote`, `Init.buildBooking`) from a search the spec describes,
    only their ids being the run key; its legs and each seat are priced on the maps distance as any ride is.
    On the BAP, a trip's search, quote and init payload come from the same builders a rider's own search,
    on_search and confirm use (`Search.buildSearchRequest`, `OnSearch.buildQuote`, `Confirm.mkDConfirmRes`).
-   BPP `Confirm`: the first seat hands the run to its driver through the accept a
+   BPP `Confirm`: a seat's confirm validates to `SharedRunQuote`, beside the static and dynamic quote kinds, and
+   the first seat hands the run to its driver through the accept a
    dashboard assignment of a scheduled booking uses (`Driver.acceptScheduledBookingWithPreFetched`, mode
    `AssignedByOps` for the driver ops named in manual mode (the run's search carries them as its dedicated
    driver, `driverIdForSearch`, as a referred ride does), `AssignedByFleetOwner` for the drivers of the
@@ -42,7 +45,9 @@ drop alike, so a seat is matched to a stop by code (`SharedLogic/SharedRoute/Sea
    there is no GTFS materialiser, no daily job and no supply config on the BPP.
 4. Every run callback (on_update, on_cancel, on_track, stop events, arrival notifications) reaches the BAP
    as for any ride and is applied to each seat it concerns (`Domain/Action/Beckn/OnUpdate.hs`,
-   `onRunUpdate`): assignment gives each seat its ride, the first stop's departure boards the seats
+   through `Seats.deliver`): a callback has an audience, the one booking of a plain ride or the seats of a run
+   it concerns (`Seats.Concern`: boarding at the first stop, on board, everyone, unassigned), and each seat gets
+   the same request retargeted at it. Assignment gives each seat its ride, the first stop's departure boards the seats
    waiting there, the run's end drops the seats on board and marks the rest no-show, a cancel cancels all.
 5. A rider's ride follows the run's stops, through the stop events every ride with stops already has. The
    arrive-stop event answers how many seats board and alight there, so the driver platform leaves a stop
@@ -70,10 +75,19 @@ status API reads for a seat.
 
 ## Fares
 
-Two fares, both from fare policies on the BPP, as for any ride. The run is priced when it is created, off
-the city's `SharedRoute` fare product on the vehicle's tier, and settled at ride end on the ordinary
-static-offer path with that policy's commission: this is the driver's fare. Each seat is priced in its
-`on_init`, its own stop to its drop, off the `SharedRoute` fare product on the `SHARED_CAB` tier (the run's
-product when a city has none), and written on the seat booking by `OnInit` as for any booking: this is the
-rider's fare, and the seat completes at it. The two are not expected to tally. How a seat's fare is
-collected (subscription, cash, online) is the booking's payment mode and status, as in ride hailing.
+One fare policy, the `SharedRoute` fare product's, with a `SharedRouteDetails` detail beside the progressive,
+slab, rental, intercity and ambulance details. The one row describes both sides of the money: the run side is
+the driver's fare (a base, per km, per minute, and a charge per seat sold, never below `minSeats`), the seat
+side is each rider's fare (a base plus their own leg by km or by stops passed, less the occupancy discount the
+seats sold have reached, capped at `maxSeatFare`). The one calculator prices both: `CalculateFareParametersParams`
+carries an optional `SharingParams` naming the side and the occupancy, and `processFPSharedRouteDetails` is one
+more arm of it. Without the params a shared-route policy prices the run with no seats sold, which is how the
+run's quote is made at creation.
+
+The BPP knows the occupancy: every seat's confirm adds one to the run booking's `numberOfPassengers`, the no-shows
+on a depart-stop call take theirs off, and the capacity is the service tier's. A seat is priced in its `on_init`
+by the run's policy with `SeatFare` and the seats sold so far, on the maps distance of the rider's leg, and
+written on the seat booking by the BAP's `OnInit` as for any booking. The seat's fare is fixed then. The run's
+fare is recomputed at ride end through the ordinary path with `RunFare` and the final count. Breakups show the
+distance, time, seat charge and occupancy discount lines; the dashboard reads and writes the detail through the
+fare policy API (`FPV2SharedRoute`), not the CSV.

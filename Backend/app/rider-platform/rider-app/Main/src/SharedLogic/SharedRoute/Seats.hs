@@ -36,6 +36,7 @@ module SharedLogic.SharedRoute.Seats
     ridesOnRun,
     onBoard,
     runStops,
+    runStopOfOrder,
     stopCodeOf,
     seatPickup,
     seatDrop,
@@ -46,6 +47,10 @@ module SharedLogic.SharedRoute.Seats
     cancelSeat,
     supersedeSeat,
     forSeatsOn,
+    Concern (..),
+    audience,
+    deliver,
+    cancelWaitingSeats,
     cancelFellowSeats,
     notifySeatArrival,
     safely,
@@ -133,6 +138,12 @@ runStops :: DRB.Booking -> Flow [DL.Location]
 runStops seat = do
   mappings <- QLM.getLatestStopsByEntityId' (runKey seat)
   catMaybes <$> forM mappings (QL.findById . DLM.locationId)
+
+-- | The run's stop a driver-platform stop event names. The driver platform numbers the run's middle stops from 1 (its
+-- ride's pickup and drop are the run's first and last stops and reach no stop event), and 'runStops' lists the run's
+-- stops from the first, so the stop of order k is at index k, and the next stop after it at k + 1.
+runStopOfOrder :: Int -> [DL.Location] -> Maybe DL.Location
+runStopOfOrder order = listToMaybe . drop order
 
 -- | A stop's code: the rider platform and the driver platform both keep it in the Location's address extras.
 stopCodeOf :: DL.Location -> Maybe Text
@@ -257,6 +268,53 @@ supersedeSeat seat replacementId = do
   QRB.updateSupersededByBookingId seat.id (Just replacementId)
   mbRide <- QRide.findActiveByRBId seat.id
   cancelSeat seat {DRB.supersededByBookingId = Just replacementId.getId} mbRide DBCR.ByApplication
+
+-- | Who an event about a BPP booking or ride concerns. A plain booking concerns itself. On a shared-route run the event
+-- reaches the seats it is about: the way to, and the arrival and start at, the run's first stop concern the riders
+-- boarding there; the run's end and a safety alert concern the riders on board; a cancel, a message, a driver assignment
+-- concern everyone. The run's other stops are followed through its stop events (Domain.Action.Internal.StopEvents).
+data Concern
+  = -- | the seats boarding at the run's first stop, not yet on board
+    Boarding
+  | -- | the seats whose ride is in progress
+    OnBoard
+  | -- | every active seat, with its ride on the run's ride when it has one
+    Everyone
+  | -- | the seats without a ride on the run's ride; with the activation flag, those whose ride is still UPCOMING too
+    Unassigned Bool
+
+-- | The bookings an event concerns, each with its ride on the BPP ride the event names (its active ride when the event
+-- names none).
+audience :: Concern -> DRB.Booking -> Maybe DRide.Ride -> Maybe (Id DRide.BPPRide) -> Flow [(DRB.Booking, Maybe DRide.Ride)]
+audience concern booking mbRide mbBppRideId
+  | not (isSeat booking) = pure [(booking, mbRide)]
+  | otherwise = do
+    seats <- case concern of
+      Boarding -> seatsAtFirstStop booking
+      _ -> fellowSeats booking
+    pairs <- forM seats $ \seat -> (seat,) <$> maybe (QRide.findActiveByRBId seat.id) (seatRide seat) mbBppRideId
+    pure (filter (concerned . snd) pairs)
+  where
+    concerned mbSeatRide = case concern of
+      Boarding -> maybe False ((`elem` [DRide.NEW, DRide.UPCOMING]) . (.status)) mbSeatRide
+      OnBoard -> maybe False ((== DRide.INPROGRESS) . (.status)) mbSeatRide
+      Everyone -> True
+      Unassigned activated -> maybe True (\ride -> activated && ride.status == DRide.UPCOMING) mbSeatRide
+
+-- | An event delivered to its audience: straight to a plain booking (its failure is the caller's), and to each seat of
+-- a run on its own, one seat's failure never stopping the others.
+deliver :: Text -> Concern -> DRB.Booking -> Maybe DRide.Ride -> Maybe (Id DRide.BPPRide) -> (DRB.Booking -> Maybe DRide.Ride -> Flow ()) -> Flow ()
+deliver tag concern booking mbRide mbBppRideId act
+  | not (isSeat booking) = act booking mbRide
+  | otherwise = audience concern booking mbRide mbBppRideId >>= mapM_ (\(seat, ride) -> safely tag (act seat ride))
+
+-- | The run ended: the seats still waiting for it (a ride on it not yet in progress) did not show up and are cancelled
+-- by the driver, as a rider who was not at the pickup is.
+cancelWaitingSeats :: DRB.Booking -> Id DRide.BPPRide -> Flow ()
+cancelWaitingSeats seat bppRideId = do
+  seats <- fellowSeats seat
+  forSeatsOn "run ended" bppRideId seats $ \s ride ->
+    when (ride.status `elem` [DRide.NEW, DRide.UPCOMING]) $ cancelSeat s (Just ride) DBCR.ByDriver
 
 -- | An action on every seat of these with a ride on the run's ride, one seat's failure never stopping the others (or the
 -- callback or call that triggered it).

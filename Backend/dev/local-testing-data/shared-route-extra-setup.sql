@@ -71,12 +71,31 @@ SELECT 40,'INR','CORP_ACME_S'||j,md5('e2e-corp-fp-CORP-ACME-1')::uuid::text,md5(
 FROM generate_series(1,5) AS i, generate_series(1,5) AS j WHERE i <> j;
 
 -- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
--- 4. Run fare product (driver side): the SharedRoute row the materialiser prices a run from, cloned from the city's on-demand
---    row so it points at an existing fare policy. The run's fare is the sum of its ticket fares at run end; this policy's
---    commission_charge_config is what PER_TICKET applies to it (set it on the policy when the fee is decided).
+-- 4. Run fare policy and product (driver side): one SharedRoute fare policy prices the run (the driver's fare: a base, per km,
+--    and 25 INR per seat sold with 4 seats paid for at least) and every seat (20 INR plus 4 INR per km of the rider's own
+--    leg, 10% off once the run sold 4 seats and 20% once 8, never above 60 INR). Everything else on the policy (commission,
+--    taxes, waiting) is cloned from the city's on-demand policy. The SharedRoute fare product names it.
 -- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+DO $$
+DECLARE src_policy text;
+BEGIN
+  SELECT fare_policy_id INTO src_policy FROM atlas_driver_offer_bpp.fare_product
+   WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da' AND trip_category = 'OneWay_OneWayOnDemandDynamicOffer' AND enabled
+   ORDER BY id LIMIT 1;
+  IF src_policy IS NOT NULL THEN
+    CREATE TEMP TABLE tmp_corp_run_fp AS SELECT * FROM atlas_driver_offer_bpp.fare_policy WHERE id = src_policy;
+    UPDATE tmp_corp_run_fp SET id = md5('e2e-corp-run-fare-policy')::uuid::text, fare_policy_type = 'SharedRoute', description = 'corporate shuttle: run and seat fares';
+    INSERT INTO atlas_driver_offer_bpp.fare_policy SELECT * FROM tmp_corp_run_fp ON CONFLICT DO NOTHING;
+    DROP TABLE tmp_corp_run_fp;
+  END IF;
+END $$;
+INSERT INTO atlas_driver_offer_bpp.fare_policy_shared_route_details
+  (fare_policy_id, base_fare, per_km_rate, per_min_rate, per_seat_charge, min_seats, seat_base_fare, per_km_seat_rate, per_stop_seat_rate, max_seat_fare, seat_occupancy_discounts, currency)
+VALUES
+  (md5('e2e-corp-run-fare-policy')::uuid::text, 300, 18, NULL, 25, 4, 20, 4, NULL, 60, '[{"minSeatsSold":4,"discountPercentage":10},{"minSeatsSold":8,"discountPercentage":20}]', 'INR')
+ON CONFLICT DO NOTHING;
 INSERT INTO atlas_driver_offer_bpp.fare_product (id, area, enabled, fare_policy_id, merchant_id, merchant_operating_city_id, time_bounds, trip_category, vehicle_variant, search_source)
-SELECT md5('e2e-corp-run-fare-product')::uuid::text, area, true, fare_policy_id, merchant_id, merchant_operating_city_id, 'Unbounded', 'SharedRoute_OnDemandStaticOffer', 'BUS_NON_AC', search_source
+SELECT md5('e2e-corp-run-fare-product')::uuid::text, area, true, md5('e2e-corp-run-fare-policy')::uuid::text, merchant_id, merchant_operating_city_id, 'Unbounded', 'SharedRoute_OnDemandStaticOffer', 'BUS_NON_AC', search_source
 FROM atlas_driver_offer_bpp.fare_product
 WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da' AND trip_category = 'OneWay_OneWayOnDemandDynamicOffer' AND enabled
 ORDER BY id LIMIT 1

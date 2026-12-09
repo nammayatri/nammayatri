@@ -30,7 +30,6 @@ import qualified Domain.Action.Beckn.Init as DInit
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.SearchRequest as Fields
-import Domain.Types.SharedRoute (perSeatKey)
 import Environment
 import qualified EulerHS.Language as L
 import Kernel.Beam.Types (TxnIdKey (..))
@@ -106,40 +105,23 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
         then OSRInit.buildOndcScheduledRideInitReq transactionId reqV2 dInitReq
         else pure dInitReq
 
-    -- a seat on a shared-route run names the run it is on: the run (its search request, quote and booking, all keyed
-    -- by the run) is made from the first seat's init, so every seat's quote exists when it is validated below
+    -- a seat on a shared-route run names the run it is on; the run (its search request, quote and booking, all keyed by
+    -- the run) is made on the first seat's init, so the quote every seat's init is validated against exists
     whenJust dInitReq'.sharedRun $ \runSpec -> do
       transporter <- QM.findById transporterId >>= fromMaybeM (MerchantNotFound transporterId.getId)
       runMoc <- CQMOC.findByMerchantIdAndCity transporterId dInitReq'.bapCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantId: " <> transporterId.getId <> " city: " <> show dInitReq'.bapCity)
       void $ Run.ensureRunFromInit transporter runMoc (Run.RunOrigin {bapId = dInitReq'.bapId, bapUri = dInitReq'.bapUri}) runSpec
     let txnId = Just transactionId
-        -- a quote serves one search, so the fulfillment is the key; a shared-route run's quote is inited by every seat
-        -- on the run (one booking on the run per rider), each with its own transaction
-        initFulfillmentId =
-          perSeatKey
-            (isJust dInitReq'.sharedRun)
-            ( case dInitReq'.fulfillmentId of
-                DInit.DriverQuoteId (Id fId) -> fId
-                DInit.QuoteId (Id fId) -> fId
-            )
-            transactionId
+        initFulfillmentId = DInit.initLockScope dInitReq' transactionId
     Redis.whenWithLockRedis (initLockKey initFulfillmentId) 60 $ do
       mbProcessed :: Maybe Text <- Redis.withMasterRedis $ Redis.get (initProcessedKey initFulfillmentId)
       unless (isJust mbProcessed) $ do
         validatedRes <- DInit.validateRequest transporterId dInitReq' isOndcScheduledRideSupportEnabled
         fork "init request processing" $ do
           Redis.whenWithLockRedis (initProcessingLockKey initFulfillmentId) 60 $ do
-            dInitRes0 <-
+            dInitRes <-
               callWithErrorHandling validatedRes.searchRequest.transactionId $ do
                 DInit.handler transporterId dInitReq' validatedRes
-            -- a seat on a shared-route run: the run's booking stands for it, but the fare the rider platform is told is
-            -- the seat's own, its stop to its drop off the city's seat fare product (the run keeps the run's fare)
-            mbSeatPricing <- case (dInitReq'.sharedRun, dInitReq'.pickupPoint, dInitReq'.dropPoint) of
-              (Just _, Just pickupPoint, Just dropPoint) -> Just <$> Run.priceSeat dInitRes0.booking pickupPoint dropPoint
-              _ -> pure Nothing
-            let dInitRes = case mbSeatPricing of
-                  Just (_, seatFareParams, seatFare) -> dInitRes0 {DInit.booking = dInitRes0.booking {Fields.estimatedFare = seatFare, Fields.fareParams = seatFareParams}}
-                  Nothing -> dInitRes0
             internalEndPointHashMap <- asks (.internalEndPointHashMap)
             let vehicleCategory = Utils.mapServiceTierToCategory dInitRes.booking.vehicleServiceTier
             bppConfig <- QBC.findByMerchantIdDomainAndVehicle dInitRes.transporter.id (show Context.MOBILITY) vehicleCategory >>= fromMaybeM (InternalError "Beckn Config not found")
@@ -151,7 +133,7 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
             context <- ContextV2.buildContextV2 Context.ON_INIT Context.MOBILITY msgId txnId bapId bapUri bppId bppUri city country (Just ttl)
             void . handle (errHandler dInitRes.booking dInitRes.transporter) $
               Callback.withCallback dInitRes.transporter "on_init" OnInit.onInitAPIV2 bapUri internalEndPointHashMap (errHandlerV2 context) $ do
-                mbFarePolicy <- maybe (SFP.getFarePolicyByEstOrQuoteIdWithoutFallback dInitRes.booking.quoteId) (\(seatPolicy, _, _) -> pure (Just seatPolicy)) mbSeatPricing
+                mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback dInitRes.booking.quoteId
                 let onInitMessage' = ACL.mkOnInitMessageV2 isValueAddNP dInitRes bppConfig mbFarePolicy
                 -- Pilot merchants get BPP_TERMS and ROUTE_INFO added to the on_init order.
                 onInitMessage <-
