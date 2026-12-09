@@ -46,6 +46,12 @@ types:
     stopRequestType: Maybe ShuttleStopRequestType
     # the rider's home-side stop once set (a GIMS stop they picked, or the one the planner gave their location on approval)
     stopName: "Maybe !Text"
+    # the rider's base route stops each way, as GIMS serves them (shuttle_interest); none when not on the base that way
+    morningStopCode: "Maybe !Text"
+    eveningStopCode: "Maybe !Text"
+    # the base stops' human names, resolved from GIMS; none when GIMS has no name for the code (or GIMS was unreachable)
+    morningStopName: "Maybe !Text"
+    eveningStopName: "Maybe !Text"
     createdAt: UTCTime
     updatedAt: UTCTime
 
