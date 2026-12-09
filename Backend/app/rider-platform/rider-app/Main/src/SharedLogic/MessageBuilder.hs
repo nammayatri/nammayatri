@@ -28,6 +28,7 @@ module SharedLogic.MessageBuilder
     BuildSendBookingOTPIntercityMessageReq (..),
     buildSendBookingOTPIntercityMessage,
     buildBookingOtpSmsForCategory,
+    buildBookingOtpWhatsappForCategory,
     BuildGenericMessageReq (..),
     buildGenericMessage,
     buildSOSAlertMessage,
@@ -252,15 +253,7 @@ buildBookingOtpSmsForCategory merchantOperatingCityId mbLanguage booking otp = d
     Just (DTC.IntercityRental _ _) -> rentalOtpSms serviceTier
     Just (DTC.InterCity _ mbCity) -> do
       appUrl <- getAppUrl merchantOperatingCityId
-      let (destination, distanceKms) = case booking.bookingDetails of
-            DRB.InterCityDetails det ->
-              ( shortDestination det.toLocation.address `orWhenEmpty` fromMaybe "" mbCity,
-                show ((.getMeters) (distanceToMeters det.distance) `div` 1000)
-              )
-            _ ->
-              ( fromMaybe "" mbCity,
-                show (fromMaybe 0 ((.getMeters) . distanceToMeters <$> booking.estimatedDistance) `div` 1000)
-              )
+      let (destination, distanceKms) = intercityDestinationAndKms mbCity booking
       buildSendBookingOTPIntercityMessage merchantOperatingCityId mbLanguage $
         BuildSendBookingOTPIntercityMessageReq
           { otp = otpTxt,
@@ -280,8 +273,7 @@ buildBookingOtpSmsForCategory merchantOperatingCityId mbLanguage booking otp = d
   where
     rentalOtpSms serviceTier = do
       appUrl <- getAppUrl merchantOperatingCityId
-      let durationHours = show (fromMaybe 0 ((.getSeconds) <$> booking.estimatedDuration) `div` 3600)
-          distanceKms = show (fromMaybe 0 ((.getMeters) . distanceToMeters <$> booking.estimatedDistance) `div` 1000)
+      let (durationHours, distanceKms) = rentalHoursAndKms booking
       buildSendBookingOTPRentalMessage merchantOperatingCityId mbLanguage $
         BuildSendBookingOTPRentalMessageReq
           { otp = otp,
@@ -291,9 +283,47 @@ buildBookingOtpSmsForCategory merchantOperatingCityId mbLanguage booking otp = d
             appUrl = appUrl,
             serviceTier
           }
-    getAppUrl mocId = do
-      riderCfg <- getConfig (RiderConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist mocId.getId)
-      pure riderCfg.appUrl
+
+buildBookingOtpWhatsappForCategory :: BuildMessageFlow m r => DRB.Booking -> Text -> m (Maybe (DMM.MessageKey, [Maybe Text]))
+buildBookingOtpWhatsappForCategory booking otp =
+  forM mbTemplate $ \(messageKey, values) -> do
+    appUrl <- getAppUrl booking.merchantOperatingCityId
+    pure (messageKey, Just <$> values <> [appUrl])
+  where
+    amount = show booking.estimatedTotalFare.amountInt
+    rentalTemplate =
+      let (durationHours, distanceKms) = rentalHoursAndKms booking
+       in (DMM.WHATSAPP_BOOKING_OTP_RENTAL, [otp, amount, durationHours, distanceKms])
+    mbTemplate = case booking.tripCategory of
+      Just (DTC.Rental _) -> Just rentalTemplate
+      Just (DTC.IntercityRental _ _) -> Just rentalTemplate
+      Just (DTC.InterCity _ mbCity) ->
+        let (destination, distanceKms) = intercityDestinationAndKms mbCity booking
+         in Just (DMM.WHATSAPP_BOOKING_OTP_INTERCITY, [destination, otp, amount, distanceKms])
+      _ -> Nothing
+
+getAppUrl :: BuildMessageFlow m r => Id DMOC.MerchantOperatingCity -> m Text
+getAppUrl mocId = do
+  riderCfg <- getConfig (RiderConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist mocId.getId)
+  pure riderCfg.appUrl
+
+rentalHoursAndKms :: DRB.Booking -> (Text, Text)
+rentalHoursAndKms booking =
+  ( show (fromMaybe 0 ((.getSeconds) <$> booking.estimatedDuration) `div` 3600),
+    show (fromMaybe 0 ((.getMeters) . distanceToMeters <$> booking.estimatedDistance) `div` 1000)
+  )
+
+intercityDestinationAndKms :: Maybe Text -> DRB.Booking -> (Text, Text)
+intercityDestinationAndKms mbCity booking = case booking.bookingDetails of
+  DRB.InterCityDetails det ->
+    ( shortDestination det.toLocation.address `orWhenEmpty` fromMaybe "" mbCity,
+      show ((.getMeters) (distanceToMeters det.distance) `div` 1000)
+    )
+  _ ->
+    ( fromMaybe "" mbCity,
+      show (fromMaybe 0 ((.getMeters) . distanceToMeters <$> booking.estimatedDistance) `div` 1000)
+    )
+  where
     -- "Area, City" or whichever of the two is present. Empty if neither is set.
     shortDestination addr =
       T.intercalate ", " $
