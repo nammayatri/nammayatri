@@ -15,6 +15,7 @@ import qualified Tools.Beam.UtilsTH
 
 data PayoutConfig = PayoutConfig
   { batchLimit :: Kernel.Prelude.Int,
+    coinAutoWithdrawEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     coinRedemptionMinimumLimit :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     d2dPayoutType :: Domain.Types.PayoutConfig.D2DPayoutTypeEnum,
     expand :: Kernel.Prelude.Maybe Kernel.External.Payout.Interface.Types.Expand,

@@ -2668,6 +2668,7 @@ PayoutConfig:
     isAutoRefundEnabled: Bool
     payoutStatusCheckInterval: Int
     payoutStatusCheckMaxAttempts: Int
+    coinAutoWithdrawEnabled: Maybe Bool
 
   beamType:
     timeDiff: Seconds

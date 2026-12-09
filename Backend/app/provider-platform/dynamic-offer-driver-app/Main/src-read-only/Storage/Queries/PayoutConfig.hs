@@ -57,6 +57,7 @@ updateByPrimaryKey (Domain.Types.PayoutConfig.PayoutConfig {..}) = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.batchLimit batchLimit,
+      Se.Set Beam.coinAutoWithdrawEnabled coinAutoWithdrawEnabled,
       Se.Set Beam.coinRedemptionMinimumLimit coinRedemptionMinimumLimit,
       Se.Set Beam.d2dPayoutType (Just d2dPayoutType),
       Se.Set Beam.expand expand,

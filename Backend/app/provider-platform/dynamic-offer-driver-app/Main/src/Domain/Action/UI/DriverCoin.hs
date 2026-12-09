@@ -98,7 +98,8 @@ data CoinTransactionRes = CoinTransactionRes
     expiringDays :: Int,
     coinsExpiredOnThatDay :: Int,
     coinTransactionHistory :: [CoinTransactionHistoryItem],
-    hasMore :: Maybe Bool
+    hasMore :: Maybe Bool,
+    manualWithdrawDisabled :: Maybe Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -189,6 +190,8 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) mbDate mbLimit mbO
   coinsExpiring <- B.runInReplica $ CHistory.getExpiringCoinsInXDay driverId transporterConfig.coinExpireTime timeDiffFromUtc
   let totalExpiringCoins = sum $ map (\coinHistory -> coinHistory.coins - coinHistory.coinsUsed) coinsExpiring
       expiringDays_ = fromIntegral (nominalDiffTimeToSeconds transporterConfig.coinExpireTime) `div` 86400
+  payoutCfgsForCity <- getConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, isPayoutEnabled = Nothing}) Nothing
+  let manualWithdrawDisabled_ = Just (any (\pc -> pc.coinAutoWithdrawEnabled == Just True) payoutCfgsForCity)
   pure
     CoinTransactionRes
       { coinBalance = coinBalance_,
@@ -201,7 +204,8 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) mbDate mbLimit mbO
         expiringCoins = totalExpiringCoins,
         expiringDays = expiringDays_,
         coinsExpiredOnThatDay = coinsExpiredOnThatDay,
-        hasMore = hasMore_
+        hasMore = hasMore_,
+        manualWithdrawDisabled = manualWithdrawDisabled_
       }
   where
     maxTransactionPageSize :: Integer
@@ -318,6 +322,9 @@ useCoinsHandler ::
   ConvertCoinToCashReq ->
   m APISuccess
 useCoinsHandler (driverId, merchantId, merchantOpCityId) ConvertCoinToCashReq {..} = do
+  payoutCfgsForCity <- getConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, isPayoutEnabled = Nothing}) Nothing
+  when (any (\pc -> pc.coinAutoWithdrawEnabled == Just True) payoutCfgsForCity) $
+    throwError $ InvalidRequest "Manual coin withdraw is disabled; auto-withdraw is enabled for this city"
   isLocked <- withLockDriverId
   if isLocked
     then do
