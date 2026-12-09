@@ -4,6 +4,8 @@ imports:
   Int: Kernel.Prelude
   Text: Kernel.Prelude
   Bool: Kernel.Prelude
+  Double: Kernel.Prelude
+  APISuccess: Kernel.Types.APISuccess
 
 module: DemandHotspots
 types:
@@ -21,7 +23,10 @@ types:
     tripOption: Text
     isScheduled: Bool
     frequency: Int
-
+  DemandNudgeReq:
+    lat: Double
+    lon: Double
+    timestamp: UTCTime
 apis:
   - GET:
       endpoint: /driver/demandHotspots
@@ -33,3 +38,10 @@ apis:
         routeCodes: Text
       response:
         type: GetDemandHotspotsResp
+  - POST:
+      endpoint: /driver/demandHotspot
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: DemandNudgeReq
+      response:
+        type: APISuccess
