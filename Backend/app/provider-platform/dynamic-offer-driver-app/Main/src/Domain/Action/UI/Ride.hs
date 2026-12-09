@@ -105,7 +105,6 @@ import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
 import SharedLogic.Ride
 import SharedLogic.Subscription.BillingModel (isExemptFromPostpaidDuesFlag)
-import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.BapMetadata as CQSM
 import qualified Storage.CachedQueries.Exophone as CQExophone
 import Storage.CachedQueries.Merchant as QM
@@ -628,21 +627,14 @@ bookedStopAction rideId pt stopLocId action noShowBookingIds = do
       let nowTs = floor $ utcTimeToPOSIXSeconds now
       VID.addReachedStop rideId stopLM.order pt nowTs
       let request = CallBAPInternal.StopEventsReq CallBAPInternal.Arrive rideId stopLM.order now Nothing Nothing
-      void $ CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
+      stopEventsResp <- CallBAPInternal.stopEvents appBackendBapInternal.apiKey appBackendBapInternal.url request
       fork "FleetEngine:notifyStopArrived" $
         FleetEngine.notifyStopArrived ride.merchantOperatingCityId ride.id currentStopFEIndex
-      -- a shared-route run departs at once from a stop where none of its seats boards or alights (the stop's code rides
-      -- in its Location's address extras, the seats' stop codes come from the rider platform); the first and last stops
-      -- are the run's pickup and drop and never come through here. With no seats listed (or the rider platform not
-      -- answering) the driver handles the stop.
-      when (DTrip.isSharedRouteTrip ride.tripCategory) $ do
-        mbStopCode <- (>>= (.address.extras)) <$> QLoc.findById stopLocId
-        passengers <- RideCommon.fetchSharedRunPassengers ride.id
-        whenJust mbStopCode $ \stopCode -> do
-          let boardsHere p = not p.boarded && not p.dropped && p.boardStopCode == stopCode
-              alightsHere p = p.boarded && p.dropStopCode == stopCode
-          unless (null passengers || any (\p -> boardsHere p || alightsHere p) passengers) $
-            void $ stopAction rideId pt stopLocId DEPART Nothing
+      -- a shared-route run departs at once from a stop where, the rider platform says, none of its seats boards or
+      -- alights; the first and last stops are the run's pickup and drop and never come through here. When the rider
+      -- platform does not say, the driver handles the stop.
+      when (DTrip.isSharedRouteTrip ride.tripCategory && stopEventsResp.boardsHere == Just 0 && stopEventsResp.alightsHere == Just 0) $
+        void $ stopAction rideId pt stopLocId DEPART Nothing
       pure Success
   where
     isValidStopArrivedAction stopLM =

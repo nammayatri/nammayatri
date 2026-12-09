@@ -33,14 +33,12 @@ import Data.Aeson as DA
 import Data.Text as Text
 import qualified Data.Text as T
 import Data.Time (Day)
-import qualified Domain.Action.UI.Call as DCall
 import qualified Domain.Action.UI.Ride as DRide
 import qualified Domain.Action.UI.Ride.CancelRide as RideCancel
 import qualified Domain.Action.UI.Ride.CollectPayment as RideCollectPayment
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.Ride.EndRide as RideEnd
 import qualified Domain.Action.UI.Ride.EndRideRequirements as RideEndRequirements
-import qualified Domain.Action.UI.Ride.SharedRun as SharedRun
 import qualified Domain.Action.UI.Ride.StartRide as RideStart
 import qualified Domain.Types.Booking as Fields
 import Domain.Types.CancellationReason (CancellationReasonCode (..))
@@ -195,13 +193,6 @@ type API =
                     :> Post '[JSON] APISuccess
                     :<|> TokenAuth
                     :> Capture "rideId" (Id Ride.Ride)
-                    :> "rideRun"
-                    :> "passenger"
-                    :> Capture "bookingId" Text
-                    :> "call"
-                    :> Post '[JSON] DCall.CallRes
-                    :<|> TokenAuth
-                    :> Capture "rideId" (Id Ride.Ride)
                     :> "driverGpsTurnedOff"
                     :> Post '[JSON] APISuccess
                 )
@@ -257,7 +248,6 @@ handler =
              :<|> startReturnTrip
              :<|> arrivedStop
              :<|> departedStop
-             :<|> callRideRunPassenger
              :<|> markDriverGpsTurnedOff
          )
 
@@ -394,10 +384,6 @@ departedStop (_, _, _) rideId stopId mbNoShowBookingIds req = withFlowHandlerAPI
   where
     -- the header's comma-separated booking ids, trimmed, blanks dropped
     noShowIds ids = [trimmed | raw <- T.splitOn "," ids, let trimmed = T.strip raw, not (T.null trimmed)]
-
--- | Shared-route run: the driver calls one seat's rider, bridged through the masked-call provider (the number stays hidden).
-callRideRunPassenger :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Text -> FlowHandler DCall.CallRes
-callRideRunPassenger (requestorId, _, _) rideId bookingId = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ SharedRun.callRideRunPassenger (cast requestorId) rideId bookingId
 
 -- One stop update per ride at a time: concurrent taps would otherwise both see a stop as unreached and record it twice.
 withStopLock :: Id Ride.Ride -> Flow APISuccess -> Flow APISuccess

@@ -35,6 +35,7 @@ module Domain.Action.Beckn.OnSearch
     onSearch,
     validateRequest,
     buildQuoteBreakUp,
+    buildQuote,
     BusinessDiscountInfo (..),
     PersonalDiscountInfo (..),
     ValidatedOnSearchReq (..),

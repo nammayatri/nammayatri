@@ -46,7 +46,8 @@ createBooking booking = do
   processSingleLocation booking.fromLocation SLM.buildPickUpLocationMapping
   (mbToLocation, stops) <-
     case booking.bookingDetails of
-      DRB.OneWayDetails detail -> return (Just detail.toLocation, detail.stops)
+      -- a shared-route seat maps its own pickup and drop only: its stops are the run's, mapped once under the run's key
+      DRB.OneWayDetails detail -> return (Just detail.toLocation, if hasSharedRouteTrip booking.tripCategory then [] else detail.stops)
       DRB.RentalDetails detail -> return (detail.stopLocation, detail.stops)
       DRB.DriverOfferDetails detail -> return (Just detail.toLocation, detail.stops)
       DRB.OneWaySpecialZoneDetails detail -> return (Just detail.toLocation, detail.stops)
@@ -57,8 +58,6 @@ createBooking booking = do
       -- Same shape as RentalDetails (reused RentalBookingDetails type) — a stop
       -- location if the rider added one, no other stops, no fixed destination.
       DRB.EasyBookingDetails detail -> return (detail.stopLocation, [])
-      -- a shared-route seat maps its own pickup and drop only: the run's stops are mapped once under the run's key
-      DRB.SharedRouteDetails detail -> return (Just detail.toLocation, [])
   when (notNull stops) $ processMultipleLocations stops
   whenJust mbToLocation $ \toLocation -> processSingleLocation toLocation SLM.buildDropLocationMapping
   createBooking' booking

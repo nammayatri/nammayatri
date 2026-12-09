@@ -1078,7 +1078,6 @@ notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParti
           SRB.RentalDetails _ -> Nothing
           -- Destination-less like Rental — no toLocation to show in the notification.
           SRB.EasyBookingDetails _ -> Nothing
-          SRB.SharedRouteDetails details -> Just details.toLocation
           SRB.OneWayDetails details -> Just details.toLocation
           SRB.DriverOfferDetails details -> Just details.toLocation
           SRB.OneWaySpecialZoneDetails details -> Just details.toLocation
@@ -1265,7 +1264,6 @@ notifyOnEstOrQuoteReallocated cancellationSource booking estOrQuoteId = do
           SRB.RentalDetails _ -> Nothing
           -- Destination-less like Rental — no toLocation to show in the notification.
           SRB.EasyBookingDetails _ -> Nothing
-          SRB.SharedRouteDetails details -> Just details.toLocation
           SRB.OneWayDetails details -> Just details.toLocation
           SRB.DriverOfferDetails details -> Just details.toLocation
           SRB.OneWaySpecialZoneDetails details -> Just details.toLocation

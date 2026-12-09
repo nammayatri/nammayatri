@@ -43,15 +43,16 @@ module SharedLogic.SharedRoute.Seats
     seatAlightsAt,
     boardSeat,
     dropSeat,
-    noShowSeat,
-    leaveRun,
+    cancelSeat,
+    supersedeSeat,
+    forSeatsOn,
+    cancelFellowSeats,
     notifySeatArrival,
     safely,
   )
 where
 
 import qualified BecknV2.OnDemand.Settlement as Settlement
-import Control.Applicative ((<|>))
 import qualified Domain.Action.Beckn.Common as Common
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as DBCR
@@ -72,8 +73,9 @@ import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
-import qualified Tools.Notifications as Notify
+import Tools.Error
 
 -- | A booking that is a seat on a shared-route run.
 isSeat :: DRB.Booking -> Bool
@@ -141,7 +143,7 @@ seatPickup seat = seat.fromLocation
 
 seatDrop :: DRB.Booking -> Maybe DL.Location
 seatDrop seat = case seat.bookingDetails of
-  DRB.SharedRouteDetails details -> Just details.toLocation
+  DRB.OneWayDetails details -> Just details.toLocation
   _ -> Nothing
 
 -- | The seat gets in at this stop of the run.
@@ -167,40 +169,106 @@ matchesStop code point location = case (code, stopCodeOf location) of
 seatsBoardingAt :: DRB.Booking -> Maybe Text -> LatLong -> Flow [DRB.Booking]
 seatsBoardingAt seat code point = filter (matchesStop code point . seatPickup) <$> fellowSeats seat
 
--- | The rider got in: their ride is in progress from now, as a ride is from its start.
+-- | The seat's ride as a driver assignment describes one, from the seat's own ride: the run's driver and vehicle. What
+-- the ride-hailing start and end handlers read.
+seatDetails :: DRB.Booking -> DRide.Ride -> Common.BookingDetails
+seatDetails seat ride =
+  Common.BookingDetails
+    { bppBookingId = runBookingId seat,
+      bppRideId = ride.bppRideId,
+      driverName = ride.driverName,
+      driverImage = ride.driverImage,
+      driverMobileNumber = fromMaybe "" ride.driverMobileNumber,
+      driverAlternatePhoneNumber = Nothing,
+      driverMobileCountryCode = ride.driverMobileCountryCode,
+      driverRating = ride.driverRating,
+      driverRegisteredAt = ride.driverRegisteredAt,
+      vehicleNumber = ride.vehicleNumber,
+      vehicleColor = ride.vehicleColor,
+      vehicleModel = ride.vehicleModel,
+      assignedVehicleVariant = Just ride.vehicleVariant,
+      otp = ride.otp,
+      isInitiatedByCronJob = False,
+      isBetterDriverSwap = False,
+      isTierUpgrade = False,
+      assignedServiceTierName = Nothing,
+      betterDriverAbortRadiusMeters = Nothing,
+      driverCallIdentity = ride.driverCallIdentity
+    }
+
+-- | The rider got in at their stop: their ride starts as any ride does (Common.rideStartedReqHandler), the stop as the
+-- start point.
 boardSeat :: DRB.Booking -> DRide.Ride -> Flow ()
 boardSeat seat ride = do
   now <- getCurrentTime
-  let boarded = ride {DRide.status = DRide.INPROGRESS, DRide.rideStartTime = Just now}
-  QRide.updateMultiple ride.id boarded
-  QPFS.clearCache seat.riderId
-  safely "notify boarded" $ Notify.notifyOnRideStarted seat boarded
+  let pickup = seatPickup seat
+  Common.rideStartedReqHandler
+    Common.ValidatedRideStartedReq
+      { bookingDetails = seatDetails seat ride,
+        tripStartLocation = Just (LatLong pickup.lat pickup.lon),
+        endOtp_ = Nothing,
+        startOdometerReading = Nothing,
+        rideStartTime = Just now,
+        driverArrivalTime = ride.driverArrivalTime,
+        ride,
+        booking = seat,
+        estimatedEndTimeRange = Nothing
+      }
 
--- | The rider got off: their ride and booking are complete, at the fare the seat was booked at.
+-- | The rider got off at their stop: their ride and booking end as any ride does (Common.rideCompletedReqHandler), at
+-- the seat's quoted fare, the stop as the end point.
 dropSeat :: DRB.Booking -> DRide.Ride -> Flow ()
 dropSeat seat ride = do
   now <- getCurrentTime
-  let dropped = ride {DRide.status = DRide.COMPLETED, DRide.rideStartTime = ride.rideStartTime <|> Just now, DRide.rideEndTime = Just now, DRide.fare = Just seat.estimatedFare, DRide.totalFare = Just seat.estimatedTotalFare}
-  QRide.updateMultiple ride.id dropped
-  QRB.updateStatus seat.riderId seat.id DRB.COMPLETED
-  QPFS.clearCache seat.riderId
-  safely "notify dropped" $ Notify.notifyOnRideCompleted seat dropped [] 0
+  person <- QPerson.findById seat.riderId >>= fromMaybeM (PersonNotFound seat.riderId.getId)
+  Common.rideCompletedReqHandler
+    Common.ValidatedRideCompletedReq
+      { bookingDetails = seatDetails seat ride,
+        fare = seat.estimatedFare,
+        totalFare = seat.estimatedTotalFare,
+        fareBreakups = [],
+        chargeableDistance = Nothing,
+        traveledDistance = Nothing,
+        tollConfidence = Nothing,
+        paymentUrl = Nothing,
+        tripEndLocation = (\stop -> LatLong stop.lat stop.lon) <$> seatDrop seat,
+        endOdometerReading = Nothing,
+        rideEndTime = Just now,
+        booking = seat,
+        ride,
+        person,
+        paymentStatus = Nothing,
+        isValidRide = Just True,
+        commission = Nothing,
+        paymentCharge = Nothing,
+        paymentChargeBearer = Nothing
+      }
 
--- | The rider did not get in (the driver gave up on them at the stop, or the run ended without them): the seat is
--- cancelled, by whoever gave up, as any booking is.
-noShowSeat :: DRB.Booking -> Maybe DRide.Ride -> DBCR.CancellationSource -> Flow ()
-noShowSeat seat mbRide source =
+-- | The seat is cancelled as any booking is (Common.cancellationTransaction): by the rider who gave up their trip, by the
+-- driver who gave up on them at the stop, or by the run ending without them.
+cancelSeat :: DRB.Booking -> Maybe DRide.Ride -> DBCR.CancellationSource -> Flow ()
+cancelSeat seat mbRide source =
   Common.cancellationTransaction seat mbRide source Nothing Nothing Nothing Nothing Nothing False False (Settlement.settlementFromTags Nothing)
 
--- | The seat leaves its run without a word to the rider (the caller tells them in its own terms: the plan moved them,
--- or they cancelled): its rides on the run are cancelled and the booking with them, as a booking that never got its
--- driver is closed. Nothing goes to the BPP: the run goes on without this seat, which it no longer lists.
-leaveRun :: DRB.Booking -> Flow ()
-leaveRun seat = do
-  rides <- QRide.findAllByRBId seat.id
-  forM_ (filter ((`notElem` [DRide.CANCELLED, DRide.COMPLETED]) . (.status)) rides) $ \ride -> QRide.updateStatus ride.id DRide.CANCELLED
-  unless (seat.status `elem` [DRB.CANCELLED, DRB.COMPLETED]) $ QRB.updateStatus seat.riderId seat.id DRB.CANCELLED
-  QPFS.clearCache seat.riderId
+-- | The seat is replaced by another (the plan moved the rider to another run): cancelled as a booking swapped out for
+-- another is, naming its replacement, which keeps the rider's cancel push away (the replacement is what they hear of).
+supersedeSeat :: DRB.Booking -> Id DRB.Booking -> Flow ()
+supersedeSeat seat replacementId = do
+  QRB.updateSupersededByBookingId seat.id (Just replacementId)
+  mbRide <- QRide.findActiveByRBId seat.id
+  cancelSeat seat {DRB.supersededByBookingId = Just replacementId.getId} mbRide DBCR.ByApplication
+
+-- | An action on every seat of these with a ride on the run's ride, one seat's failure never stopping the others (or the
+-- callback or call that triggered it).
+forSeatsOn :: Text -> Id DRide.BPPRide -> [DRB.Booking] -> (DRB.Booking -> DRide.Ride -> Flow ()) -> Flow ()
+forSeatsOn tag bppRideId seats act = forM_ seats $ \seat -> safely tag $ seatRide seat bppRideId >>= maybe (pure ()) (act seat)
+
+-- | The run's cancel is every seat's: applied to each other active seat of this seat's run, with its active ride, one
+-- seat's failure never stopping the others.
+cancelFellowSeats :: DRB.Booking -> (DRB.Booking -> Maybe DRide.Ride -> Flow ()) -> Flow ()
+cancelFellowSeats seat cancelOne = do
+  others <- filter ((/= seat.id) . (.id)) <$> fellowSeats seat
+  forM_ others $ \other -> safely "run cancelled" $ QRide.findActiveByRBId other.id >>= cancelOne other
 
 -- | The run is reaching, or has reached, the seat's pickup: the rider is told as on any ride.
 notifySeatArrival :: DRB.Booking -> DRide.Ride -> DRide.DriverArrivalStatus -> Flow ()

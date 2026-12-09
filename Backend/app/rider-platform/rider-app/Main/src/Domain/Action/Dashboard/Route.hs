@@ -47,7 +47,6 @@ mkGetLocation _ rideId pickupLocationLat pickupLocationLon isPickUpRoute = do
         DRB.RentalDetails _ -> Nothing
         -- No destination to route to for EasyBooking either — same as Rental.
         DRB.EasyBookingDetails _ -> Nothing
-        DRB.SharedRouteDetails details -> Just details.toLocation
         DRB.OneWayDetails details -> Just details.toLocation
         DRB.DriverOfferDetails details -> Just details.toLocation
         DRB.OneWaySpecialZoneDetails details -> Just details.toLocation

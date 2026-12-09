@@ -525,6 +525,8 @@ data DriverInformationRes = DriverInformationRes
     behaviourWarnings :: Maybe [BTT.ProfileWarningInfo],
     -- | Set while the driver runs a session with no driver-side Ride row, so the app can reopen it on launch.
     activeRideType :: Maybe ActiveRideType,
+    -- | The feed version the app checks its cached public-transport routes against (Domain.Action.UI.PublicTransport).
+    publicTransportVersion :: Maybe Text,
     -- | The feed version the app checks its cached shared-cab routes against.
     onboardingVehicleCategory :: Maybe VehicleCategory,
     subscriptionDown :: Maybe Bool,
@@ -2112,6 +2114,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           behaviourWarnings = if null activeProfileWarnings then Nothing else Just activeProfileWarnings,
           -- module-qualified: VehicleVariant's SHARED_CAB is also in scope
           activeRideType = if maybe False ((DVST.SHARED_CAB `elem`) . (.selectedServiceTiers)) mbVehicle then Just Domain.Action.UI.Driver.SHARED_CAB else Nothing,
+          publicTransportVersion = Nothing,
           onNudgeRide = nudgeRideActive,
           ..
         }

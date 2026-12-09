@@ -1,6 +1,8 @@
 module Beckn.OnDemand.Transformer.Init where
 
+import qualified Beckn.OnDemand.Utils.Common
 import qualified Beckn.OnDemand.Utils.Init
+import qualified BecknV2.OnDemand.Enums
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import qualified BecknV2.OnDemand.Tags as Tag
 import qualified BecknV2.OnDemand.Types
@@ -71,6 +73,12 @@ buildDInitReq subscriber req isValueAddNP = do
       sharedRun = getSharedRunSpec orderItem.itemTags
       numberOfCheckInBags = readCountTag Tag.NUMBER_OF_CHECKIN_BAGS orderItem.itemTags
       numberOfCabinBags = readCountTag Tag.NUMBER_OF_CABIN_BAGS orderItem.itemTags
+  -- the fulfillment's start and end: a seat on a shared-route run names its own stop and the office here, and is priced
+  -- between them; any other init repeats the quote's pickup and drop
+  let fulfillmentStops = req.initReqMessage.confirmReqMessageOrder.orderFulfillments >>= Kernel.Prelude.listToMaybe >>= (.fulfillmentStops)
+      stopGps stopType = fulfillmentStops >>= Kernel.Prelude.find ((== Just (show stopType)) . (.stopType)) >>= (.stopLocation) >>= (.locationGps)
+  pickupPoint <- Kernel.Prelude.mapM Beckn.OnDemand.Utils.Common.parseLatLong (stopGps BecknV2.OnDemand.Enums.START)
+  dropPoint <- Kernel.Prelude.mapM Beckn.OnDemand.Utils.Common.parseLatLong (stopGps BecknV2.OnDemand.Enums.END)
   pure $ Domain.Action.Beckn.Init.InitReq {bapCity = bapCity_, bapCountry = bapCountry_, bapId = bapId_, bapUri = bapUri_, fulfillmentId = fulfillmentId_, maxEstimatedDistance = maxEstimatedDistance_, paymentMethodInfo = paymentMethodInfo_, vehicleVariant = vehicleVariant_, bppSubscriberId = bppSubscriberId_, estimateId = estimateId, riderGender = riderGender, addOns = [], ..}
 
 getDeliveryDetails :: Maybe [Spec.TagGroup] -> Maybe Domain.Action.Beckn.Init.InitReqDetails

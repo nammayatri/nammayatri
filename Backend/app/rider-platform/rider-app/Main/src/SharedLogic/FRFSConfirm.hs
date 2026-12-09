@@ -569,7 +569,6 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
                 vehicleNumber = quote'.vehicleNumber <|> mbVehicleNumber,
                 vehicleTripId = Nothing,
                 rideId = Nothing,
-                sharedCabNoShows = 0,
                 cancellationReason = Nothing,
                 cancellationOperationId = Nothing,
                 waybillNo = firstTripId <&> (fst . JourneyUtils.getWaybillNoAndTripNoFromTripId),

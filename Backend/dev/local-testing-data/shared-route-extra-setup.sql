@@ -10,7 +10,7 @@
 -- then clear the apps' Redis config caches and restart the processes. Idempotent.
 --
 -- Schema is not here: the columns come from the storage YAML (migrations-read-only): ride.trip_id / route_code /
--- integrated_bpp_config_id, frfs_ticket_booking.ride_id, transporter_config.shared_run_config.
+-- integrated_bpp_config_id, frfs_ticket_booking.ride_id.
 --
 -- The fixture is in three pieces; this file is the config piece, pure SQL so the dev stack's context API can apply it with the
 -- other local-testing-data files. The other two live in dev/scripts/shared-route-fixture/ (README there):
@@ -52,16 +52,6 @@ INSERT INTO atlas_driver_offer_bpp.integrated_bpp_config (id, agency_key, domain
 SELECT md5('e2e-corp-shuttle-ibc')::uuid::text, 'corp_chennai', 'FRFS', 'corp_chennai', '7f7896dd-787e-4a0b-8675-e9e6fe93bb8f', 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da', 'APPLICATION', config_json, 'BUS', 'Chennai', now(), now()
 FROM atlas_driver_offer_bpp.integrated_bpp_config WHERE agency_key = 'chennai_bus' LIMIT 1
 ON CONFLICT DO NOTHING;
-
--- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
--- 2. Supply knobs: the driver city's transporter_config.shared_run_config. The materialiser reads the timetable of every
---    feed in `feeds` (here the corporate feed only). PER_TICKET fee (commission from the SharedRoute fare policy on the sum
---    of ticket fares), 30 min between a driver's runs, driver asked to check in 90 min before departure, fallback job takes
---    an unacknowledged run at 45 min before, 2 min wait at a stop before a no-show.
--- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
-UPDATE atlas_driver_offer_bpp.transporter_config
-SET shared_run_config = '{"schedule":"TIMETABLED","feeds":["corp_chennai"],"driverFee":"PER_TICKET","clashWindowMinutes":30,"fallbackWindowMinutes":45,"checkInOffsetMinutes":90,"noShowWaitSeconds":120}'
-WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da';
 
 -- ════════════════════════════════════════════════════════════════════════════════════════════════════════════
 -- 3. Ticket fares (rider side): the SHUTTLE service tier on the corporate feed, one MatrixBased fare policy, the route fare
@@ -119,12 +109,6 @@ BEGIN
                  WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da'
                    AND trip_category LIKE 'SharedRoute%' AND enabled) THEN
     RAISE WARNING 'corporate runs: no enabled SharedRoute fare_product in driver city f8e9db0a-… (section 4 found no OneWay_OneWayOnDemandDynamicOffer row to clone)';
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM atlas_driver_offer_bpp.transporter_config
-                 WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da'
-                   AND shared_run_config IS NOT NULL
-                   AND json_array_length(shared_run_config -> 'feeds') > 0) THEN
-    RAISE WARNING 'corporate runs: transporter_config.shared_run_config.feeds is empty or missing in driver city f8e9db0a-… (section 2)';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM atlas_driver_offer_bpp.integrated_bpp_config
                  WHERE merchant_operating_city_id = 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da' AND feed_key = 'corp_chennai') THEN

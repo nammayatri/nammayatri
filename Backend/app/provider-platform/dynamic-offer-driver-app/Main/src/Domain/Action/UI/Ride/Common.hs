@@ -1059,7 +1059,7 @@ withSharedRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes ->
 withSharedRunPassengers fetch ride booking res
   | fetch && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
     passengers <- fetchSharedRunPassengers ride.id
-    -- the rider's number stays on this side, for the driver's masked call (Domain.Action.UI.Ride.SharedRun)
+    -- the rider's number stays on this side, for the driver's masked call (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id)
     pure res {sharedRunPassengers = Just (map withoutNumber passengers)}
   | otherwise = pure res
   where

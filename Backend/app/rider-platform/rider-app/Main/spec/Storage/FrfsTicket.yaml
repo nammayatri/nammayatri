@@ -485,13 +485,11 @@ FRFSTicketBooking:
     # bound to a run: at booking for a timetabled shuttle, at allocation for a shared cab. The run's manifest
     # is every CONFIRMED booking with this rideId. Replaces vehicleTripId once shared cab moves onto runs.
     rideId: Maybe Text
-    sharedCabNoShows: Int
     cancellationReason: Maybe Text
     cancellationOperationId: Maybe Text
 
   default:
     customerCancelled: "false"
-    sharedCabNoShows: "0"
 
   beamFields:
     fromStationCode:
@@ -513,7 +511,6 @@ FRFSTicketBooking:
     cloudType : Maybe CloudType
     clientSdkVersion: Maybe Text
     clientBundleVersion: Maybe Text
-    sharedCabNoShows: Maybe Int
 
   types:
     CashbackStatus:
@@ -529,7 +526,6 @@ FRFSTicketBooking:
     toStationPoint: Kernel.External.Maps.Types.LatLong <$> toStationLat <*> toStationLon|E
     clientSdkVersion: (mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientSdkVersion))|EM
     clientBundleVersion: (mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientBundleVersion))|EM
-    sharedCabNoShows: Kernel.Prelude.fromMaybe 0|I
 
   toTType:
     price: Kernel.Types.Price.getPriceAmount|I
@@ -541,7 +537,6 @@ FRFSTicketBooking:
     toStationLon: (Kernel.External.Maps.Types.lon <$> toStationPoint)|E
     clientSdkVersion: fmap Kernel.Utils.Version.versionToText clientSdkVersion|E
     clientBundleVersion: fmap Kernel.Utils.Version.versionToText clientBundleVersion|E
-    sharedCabNoShows: Kernel.Prelude.Just|I
 
   sqlType:
     busLocationData: "json"

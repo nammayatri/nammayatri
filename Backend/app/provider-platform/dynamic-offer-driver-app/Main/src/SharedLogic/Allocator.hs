@@ -132,7 +132,6 @@ data AllocatorJobType
   | ProcessEndRideFinance
   | WalletIntegrityCheck
   | ChargeWalletPenalty
-  | MaterialiseSharedRuns
   | JudgeBehaviour
   | CancelUnassignedScheduledBooking
   | CompleteStaleNudgeRide
@@ -226,7 +225,6 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SProcessEndRideFinance jobData = AnyJobInfo <$> restoreJobInfo SProcessEndRideFinance jobData
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
-  restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
   restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
@@ -1075,21 +1073,6 @@ data ChargeWalletPenaltyJobData = ChargeWalletPenaltyJobData
 instance JobInfoProcessor 'ChargeWalletPenalty
 
 type instance JobContent 'ChargeWalletPenalty = ChargeWalletPenaltyJobData
-
--- | The daily clock of the shared-run engine for one city: turns the city's GTFS timetables into scheduled runs for the
--- next 'lookaheadDays' days (default 1, tomorrow), hands each to the vehicle bound to its route
--- (SharedLogic.SharedRun.Materialise, run in the job itself) and re-arms itself 'intervalSeconds' later (default a day).
-data MaterialiseSharedRunsJobData = MaterialiseSharedRunsJobData
-  { merchantId :: Id DM.Merchant,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    lookaheadDays :: Maybe Int,
-    intervalSeconds :: Maybe Int
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'MaterialiseSharedRuns
-
-type instance JobContent 'MaterialiseSharedRuns = MaterialiseSharedRunsJobData
 
 -- | One judge run for a driver (SharedLogic.BehaviourManagement.Judge): runs the rulebook of every
 -- behaviour with an offence pending, never while the driver is on a ride.

@@ -24,6 +24,8 @@ module Domain.Action.Beckn.Search
     validateRequest,
     validateScheduledBookingWindowForSearch,
     buildEstimate,
+    buildSearchRequest,
+    buildQuote,
     getIsInterCity,
     getInterStateDestination,
     searchTxnDedupKey,

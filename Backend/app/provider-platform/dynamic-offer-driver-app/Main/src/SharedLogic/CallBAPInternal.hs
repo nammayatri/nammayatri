@@ -108,7 +108,7 @@ type StopEventsAPI =
     :> "stop"
     :> Header "token" Text
     :> ReqBody '[JSON] StopEventsReq
-    :> Post '[JSON] APISuccess
+    :> Post '[JSON] StopEventsResp
 
 data StopEventsReq = StopEventsReq
   { action :: StopAction,
@@ -124,7 +124,16 @@ data StopEventsReq = StopEventsReq
 data StopAction = Depart | Arrive
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
-stopEventsClient :: Maybe Text -> StopEventsReq -> EulerClient APISuccess
+-- | The rider platform's answer to a stop event: on a shared-route run's arrival, how many seats board and alight at the
+-- stop (nothing on a plain ride, or from a rider platform that does not say).
+data StopEventsResp = StopEventsResp
+  { result :: Text,
+    boardsHere :: Maybe Int,
+    alightsHere :: Maybe Int
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+stopEventsClient :: Maybe Text -> StopEventsReq -> EulerClient StopEventsResp
 stopEventsClient = client (Proxy @StopEventsAPI)
 
 stopEventsApi :: Proxy StopEventsAPI
@@ -139,7 +148,7 @@ stopEvents ::
   Text ->
   BaseUrl ->
   StopEventsReq ->
-  m APISuccess
+  m StopEventsResp
 stopEvents apiKey internalUrl request = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (stopEventsClient (Just apiKey) request) "StopEvents" stopEventsApi

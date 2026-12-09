@@ -40,6 +40,7 @@ import qualified Domain.Types.Trip as DTrip
 import qualified Domain.Types.VehicleServiceTier as Fields
 import qualified Domain.Types.VehicleVariant as Veh
 import Kernel.Beam.Functions
+import Kernel.External.Maps.Types (LatLong)
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import Kernel.Randomizer (getRandomElement)
@@ -123,8 +124,12 @@ data InitReq = InitReq
     numberOfCheckInBags :: Maybe Int,
     numberOfCabinBags :: Maybe Int,
     -- | A seat on a shared-route run: the run the seat is on (tag group SHARED_RUN_INFO). The run is made from the
-    -- first seat's init (API.Beckn.Init, SharedLogic.SharedRun.Materialise.ensureRunFromInit); its quote is the item.
-    sharedRun :: Maybe SharedRunSpec
+    -- first seat's init (API.Beckn.Init, SharedLogic.SharedRoute.Run.ensureRunFromInit); its quote is the item.
+    sharedRun :: Maybe SharedRunSpec,
+    -- | The fulfillment's start and end as the BAP sent them: a seat's own pickup and drop, which price the seat
+    -- (SharedLogic.SharedRoute.Run.priceSeat); the quote's pickup and drop otherwise
+    pickupPoint :: Maybe LatLong,
+    dropPoint :: Maybe LatLong
   }
 
 data InitReqDetails = InitReqDeliveryDetails DTDD.DeliveryDetails

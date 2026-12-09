@@ -60,8 +60,6 @@ getRideTypeFromBookingDetails = \case
   -- EasyBooking is structurally the same shape (destination-less, quote-based)
   -- as Rental, consistent with every other closed-enum site in this change.
   DBooking.EasyBookingDetails _ -> SLT.RENTAL
-  -- a seat on a shared-route run is a one-way leg for the rider
-  DBooking.SharedRouteDetails _ -> SLT.NORMAL
 
 -- | Check if booking matches any of the specified ride types
 matchesRideType :: [SLT.RideType] -> DBooking.Booking -> Bool

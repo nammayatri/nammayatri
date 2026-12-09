@@ -153,7 +153,6 @@ data BookingDetails
   | DeliveryDetails Domain.Types.Booking.DeliveryBookingDetails
   | MeterRideDetails Domain.Types.Booking.MeterRideBookingDetails
   | EasyBookingDetails Domain.Types.Booking.RentalBookingDetails
-  | SharedRouteDetails Domain.Types.Booking.SharedRouteBookingDetails
   deriving (Generic, Show, FromJSON, ToJSON)
 
 data DeliveryBookingDetails = DeliveryBookingDetails
@@ -193,7 +192,4 @@ data OneWaySpecialZoneBookingDetails = OneWaySpecialZoneBookingDetails
   deriving (Generic, Show, FromJSON, ToJSON)
 
 data RentalBookingDetails = RentalBookingDetails {otpCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text, stopLocation :: Kernel.Prelude.Maybe Domain.Types.Location.Location, stops :: [Domain.Types.Location.Location]}
-  deriving (Generic, Show, FromJSON, ToJSON)
-
-data SharedRouteBookingDetails = SharedRouteBookingDetails {distance :: Kernel.Types.Common.Distance, stops :: [Domain.Types.Location.Location], toLocation :: Domain.Types.Location.Location}
   deriving (Generic, Show, FromJSON, ToJSON)

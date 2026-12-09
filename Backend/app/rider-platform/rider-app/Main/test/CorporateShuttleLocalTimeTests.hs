@@ -1,14 +1,14 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PackageImports #-}
 
--- | The corporate shuttle's local-time rules (SharedLogic.SharedCabPassRules): local day, local midnight and GTFS
+-- | The corporate shuttle's local-time rules (SharedLogic.CorporateShuttle.TripRules): local day, local midnight and GTFS
 -- departure times.
-module SharedCabPassRulesTests (tests) where
+module CorporateShuttleLocalTimeTests (tests) where
 
 import qualified Data.Time as DT
 import "mobility-core" Kernel.Prelude
 import "mobility-core" Kernel.Types.Common (Seconds (..))
-import qualified "rider-app" SharedLogic.SharedCabPassRules as R
+import qualified "rider-app" SharedLogic.CorporateShuttle.TripRules as R
 import Test.Tasty
 import Test.Tasty.HUnit
 

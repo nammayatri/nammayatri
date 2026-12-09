@@ -70,8 +70,7 @@ violationDetection ViolationDetectionReq {..} = do
       -- driver's arrive-stop then says reached, and depart-stop starts their ride)
       when (Seats.isSeat booking && ride.status == DRide.INPROGRESS) $ do
         seats <- Seats.seatsBoardingAt booking (Just stopReached.stopCode) stopReached.location
-        forM_ seats $ \s -> Seats.safely "stop reaching" $ do
-          mbSeatRide <- Seats.seatRide s rideId
-          whenJust (mfilter ((== DRide.NEW) . (.status)) mbSeatRide) $ \seatRide -> Seats.notifySeatArrival s seatRide DRide.DRIVER_REACHING
+        Seats.forSeatsOn "stop reaching" rideId seats $ \s seatRide ->
+          when (seatRide.status == DRide.NEW) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_REACHING
 
   pure Success

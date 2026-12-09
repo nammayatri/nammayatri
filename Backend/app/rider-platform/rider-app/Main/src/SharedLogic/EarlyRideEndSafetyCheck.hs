@@ -11,6 +11,7 @@ import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderConfig as DRC
+import Domain.Types.Trip (hasSharedRouteTrip)
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
@@ -40,7 +41,8 @@ notifyIfRideEndedEarly riderConfig person booking ride mbTripEndLocation =
 
 getExpectedDropLocation :: DRB.Booking -> Maybe LatLong
 getExpectedDropLocation booking
-  | isRoundTrip || not isEligibleForEarlyRideEndCheck = Nothing
+  -- a shared-route seat ends where the run drops it, at its own stop
+  | isRoundTrip || not isEligibleForEarlyRideEndCheck || hasSharedRouteTrip booking.tripCategory = Nothing
   | otherwise = TBooking.getToLocation booking.bookingDetails <&> \dropLocation -> LatLong {lat = dropLocation.lat, lon = dropLocation.lon}
   where
     isRoundTrip = booking.roundTrip == Just True
@@ -53,7 +55,6 @@ getExpectedDropLocation booking
       DRB.MeterRideDetails _ -> True
       DRB.RentalDetails _ -> False
       DRB.EasyBookingDetails _ -> False
-      DRB.SharedRouteDetails _ -> False
       DRB.DeliveryDetails _ -> False
 
 isRideEndedEarly ::
