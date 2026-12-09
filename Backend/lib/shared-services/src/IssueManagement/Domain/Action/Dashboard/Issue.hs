@@ -362,7 +362,7 @@ issueList merchantShortId opCity mbLimit mbOffset mbStatus mbCategoryId mbCatego
     mkIssueReport issueReport = do
       mbCategory <- forM issueReport.categoryId $ \catId -> CQIC.findById catId identifier >>= fromMaybeM (IssueCategoryNotFound catId.getId)
       let categoryText = fromMaybe (maybe "" (.category) mbCategory) issueReport.categoryName
-      unread <- B.runInReplica $ QCM.countUnread issueReport.id DCM.SENDER_RIDER
+      unread <- B.runInReplica $ QCM.countUnread issueReport.id (UIR.chatSenderTypeFor identifier)
       pure $
         Common.IssueReportListItem
           { issueReportId = cast issueReport.id,
@@ -436,8 +436,9 @@ issueInfo merchantShortId opCity mbIssueReportId mbIssueReportShortId issueHandl
           >>= fromMaybeM (IssueConfigNotFound merchantOpCityId.getId)
       issueChats <- case identifier of
         CUSTOMER -> Just <$> UIR.recreateIssueChats issueReport issueConfig Nothing ENGLISH identifier
-        _ -> return Nothing
-      unread <- B.runInReplica $ QCM.countUnread issueReport.id DCM.SENDER_RIDER
+        DRIVER -> Just <$> UIR.recreateIssueChats issueReport issueConfig Nothing ENGLISH identifier
+        IGM -> return Nothing
+      unread <- B.runInReplica $ QCM.countUnread issueReport.id (UIR.chatSenderTypeFor identifier)
       pure $
         Common.IssueInfoDRes
           { issueReportId = cast issueReport.id,
@@ -2481,12 +2482,13 @@ markDashboardChatRead ::
   Context.City ->
   Id DIR.IssueReport ->
   ServiceHandle m ->
+  Identifier ->
   Common.MarkChatReadByUserReq ->
   m APISuccess
-markDashboardChatRead merchantShortId opCity issueReportId issueHandle req = do
+markDashboardChatRead merchantShortId opCity issueReportId issueHandle identifier req = do
   issueReport <- QIR.findById issueReportId >>= fromMaybeM (IssueReportDoesNotExist issueReportId.getId)
   _merchantOpCity <- checkMerchantCityAccess merchantShortId opCity issueReport Nothing issueHandle
-  QCM.markReadUpTo issueReportId DCM.SENDER_RIDER req.upTo
+  QCM.markReadUpTo issueReportId (UIR.chatSenderTypeFor identifier) req.upTo
   pure Success
 
 ---------------------------------------------------------

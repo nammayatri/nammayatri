@@ -420,6 +420,7 @@ postIssueChatRead (Kernel.Types.Id.ShortId merchantShortId) city issueReportId r
     city
     (Kernel.Types.Id.cast issueReportId)
     dashboardIssueHandle
+    Common.DRIVER
     req
 
 getIGMIssueTrail ::
