@@ -89,7 +89,9 @@ import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Payment.Domain.Action as Fields
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
+import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import Lib.SessionizerMetrics.Types.Event
+import qualified Lib.Types.SpecialLocation as DSpecialLocation
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.LocationAddressEnrichment as LAE
 import SharedLogic.MerchantPaymentMethod
@@ -389,7 +391,11 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
     QLoc.updateInstructionsAndExtrasById receiverLocationAddress.instructions receiverLocationAddress.extras receiverLocationId
     QSearchRequest.updateInitiatedBy (Just $ Trip.DeliveryParty validDeliveryDetails.initiatedAs) searchRequestId
   QP.updateLastUsedVehicleServiceTiersAndCategories lastUsedVehicleServiceTiers lastUsedVehicleCategories personId
-  QSearchRequest.updateMultipleByRequestId searchRequestId autoAssignEnabled (fromMaybe False autoAssignEnabledV2) isAdvancedBookingEnabled
+  mbPickupZone :: Maybe DSpecialLocation.SpecialLocation <- QSpecialLocation.findSpecialLocationByLatLong' (LatLong searchRequest.fromLocation.lat searchRequest.fromLocation.lon)
+  let isDriverSelectionEnabledInZone = fromMaybe True (mbPickupZone >>= (.isDriverSelectionEnabled))
+  let finalAutoAssignEnabled = autoAssignEnabled || not isDriverSelectionEnabledInZone
+      finalAutoAssignEnabledV2 = if isDriverSelectionEnabledInZone then autoAssignEnabledV2 else Just True
+  QSearchRequest.updateMultipleByRequestId searchRequestId finalAutoAssignEnabled (fromMaybe False finalAutoAssignEnabledV2) isAdvancedBookingEnabled
   QPFS.updateStatus searchRequest.riderId DPFS.WAITING_FOR_DRIVER_OFFERS {estimateId = estimateId, otherSelectedEstimates, validTill = searchRequest.validTill, providerId = Just estimate.providerId, tripCategory = estimate.tripCategory, searchRequestId = Just searchRequest.id}
   QEstimate.updateStatus DEstimate.DRIVER_QUOTE_REQUESTED estimateId
   -- Each estimate is priced with its own offer. It keeps that offer only when the offer is listed for its tier, so a tier
@@ -456,6 +462,7 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
         customerGender = person.gender,
         customerExtraFee = (.amountInt) <$> mbCustomerExtraFee,
         customerExtraFeeWithCurrency = mkPriceAPIEntity <$> mbCustomerExtraFee,
+        autoAssignEnabled = finalAutoAssignEnabled,
         ..
       }
   where
