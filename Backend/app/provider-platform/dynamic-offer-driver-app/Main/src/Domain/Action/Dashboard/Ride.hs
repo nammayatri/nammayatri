@@ -59,6 +59,7 @@ import qualified Domain.Types.BookingCancellationReason as DBCReason
 import qualified Domain.Types.BookingUpdateRequest as DBUR
 import qualified Domain.Types.CancellationDuesDetails as DCDD
 import qualified Domain.Types.CancellationReason as DCReason
+import qualified Domain.Types.ConditionalCharges as Fields
 import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.DriverQuote as Fields
 import qualified Domain.Types.DriverRCAssociation as Fields
@@ -1362,10 +1363,31 @@ buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
       customerCancellationDuesWithCurrency = flip PriceAPIEntity currency <$> customerCancellationDues,
       tollChargesWithCurrency = flip PriceAPIEntity currency <$> tollCharges,
       congestionChargeWithCurrency = flip PriceAPIEntity currency <$> congestionCharge,
-      parkingChargeWithCurrency = flip PriceAPIEntity currency <$> (if isNothing parkingCharge && isNothing airportEntryFee then Nothing else Just (fromMaybe 0 parkingCharge + fromMaybe 0 airportEntryFee + fromMaybe 0 airportEntryFeeTax)),
+      parkingChargeWithCurrency = flip PriceAPIEntity currency <$> (if edcCollectsParking || (isNothing parkingCharge && isNothing airportEntryFee) then Nothing else Just (fromMaybe 0 parkingCharge + fromMaybe 0 airportEntryFee + fromMaybe 0 airportEntryFeeTax)),
       tollFareTaxWithCurrency = flip PriceAPIEntity currency <$> tollFareTax,
       discountWithCurrency = flip PriceAPIEntity currency <$> mbDiscount,
       negotiatedFareDeltaWithCurrency = flip PriceAPIEntity currency <$> negotiatedFareDelta,
+      schedulingChargeWithCurrency = flip PriceAPIEntity currency <$> schedulingCharge,
+      petChargesWithCurrency = flip PriceAPIEntity currency <$> petCharges,
+      luggageChargeWithCurrency = flip PriceAPIEntity currency <$> luggageCharge,
+      stopChargesWithCurrency = flip PriceAPIEntity currency <$> stopCharges,
+      priorityChargesWithCurrency = flip PriceAPIEntity currency <$> priorityCharges,
+      addOnChargesWithCurrency = flip PriceAPIEntity currency <$> addOnCharges,
+      driverAllowanceWithCurrency = flip PriceAPIEntity currency <$> driverAllowance,
+      airportConvenienceFeeWithCurrency = flip PriceAPIEntity currency <$> airportConvenienceFee,
+      insuranceChargeWithCurrency = flip PriceAPIEntity currency <$> insuranceCharge,
+      returnFeeChargeWithCurrency = flip PriceAPIEntity currency <$> returnFeeCharge,
+      boothChargeWithCurrency = flip PriceAPIEntity currency <$> boothCharge,
+      rideEditChargeWithCurrency = flip PriceAPIEntity currency <$> rideEditCharge,
+      cardChargeWithCurrency = flip PriceAPIEntity currency <$> (cardCharge >>= \card -> if isNothing card.onFare && isNothing card.fixed then Nothing else Just (fromMaybe 0 card.onFare + fromMaybe 0 card.fixed)),
+      paymentProcessingFeeWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFee,
+      paymentProcessingFeeTaxWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFeeTax,
+      parkingChargeTaxWithCurrency = if edcCollectsParking then Nothing else flip PriceAPIEntity currency <$> parkingChargeTax,
+      conditionalChargesWithCurrency = if null conditionalCharges then Nothing else Just (PriceAPIEntity (sum (map (.charge) conditionalCharges)) currency),
+      customerGateFeesWithCurrency = (\items -> PriceAPIEntity (sum (map (.amount) items)) currency) <$> mfilter (not . null) customerGateFeeItems,
+      negativeFareAdjustmentWithCurrency = flip PriceAPIEntity currency <$> negativeFareAdjustment,
+      businessDiscountWithCurrency = if shouldApplyBusinessDiscount then flip PriceAPIEntity currency . negate <$> businessDiscount else Nothing,
+      personalDiscountWithCurrency = if shouldApplyPersonalDiscount then flip PriceAPIEntity currency . negate <$> personalDiscount else Nothing,
       -- How the waiting charge is priced. The rate is absent for a flat (constant) waiting
       -- charge, which has no per-minute rate.
       waitingChargePerMin =
@@ -1375,6 +1397,9 @@ buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
       freeWaitingTimeInMinutes = mbWaitingChargeInfo <&> (.freeWaitingTime.getMinutes),
       ..
     }
+  where
+    -- Parking the EDC collects is not part of the fare, as in 'fareSum'.
+    edcCollectsParking = SL.edcCollectsParking fareSettlementType
 
 buildFareParametersDetails :: DFP.FareParametersDetails -> Common.FareParametersDetails
 buildFareParametersDetails = makeFareParam
@@ -1421,7 +1446,8 @@ makeFareParam (DFP.InterCityDetails DFP.FParamsInterCityDetails {..}) =
         distanceFare = PriceAPIEntity distanceFare currency,
         pickupCharge = PriceAPIEntity pickupCharge currency,
         extraDistanceFare = PriceAPIEntity extraDistanceFare currency,
-        extraTimeFare = PriceAPIEntity extraTimeFare currency
+        extraTimeFare = PriceAPIEntity extraTimeFare currency,
+        stateEntryPermitCharges = flip PriceAPIEntity currency <$> stateEntryPermitCharges
       }
 
 ---------------------------------------------------------------------
