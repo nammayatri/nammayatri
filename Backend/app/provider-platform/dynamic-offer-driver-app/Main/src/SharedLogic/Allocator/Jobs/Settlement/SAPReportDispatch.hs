@@ -13,160 +13,286 @@
  -}
 
 module SharedLogic.Allocator.Jobs.Settlement.SAPReportDispatch
-  ( runSAPSubscriptionPurchaseDispatchJob,
-    runSAPPGSettlementDispatchJob,
+  ( runSAPJournalDispatchJob,
   )
 where
 
+import Data.List (nub)
 import qualified Data.Map.Strict as M
+import qualified Data.Text as T
+import Domain.Types.BapMetadata (BapMetadata (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.External.Encryption ()
 import qualified Kernel.External.SAP.Config as SAPConfig
-import Kernel.External.SAP.Types (SAPJournalItem, SAPJournalRequest)
 import Kernel.Prelude
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
-import Kernel.Types.Id
+import qualified Kernel.Types.Beckn.Context as Context
+import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.JournalEntryTransaction as JET
-import qualified Lib.Finance.Domain.Types.PgPaymentSettlementReport as PgDom
 import qualified Lib.Finance.Domain.Types.SapJournalEntry as SJE
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.Payment.Domain.Types.PayoutLifecycleEvent as DPLE
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as JC
-import SharedLogic.Allocator (AllocatorJobType (..), SAPPGSettlementDispatchJobData (..), SAPSubscriptionPurchaseDispatchJobData (..))
+import SharedLogic.Allocator (AllocatorJobType (..), DispatchCategory (..), SAPJournalDispatchJobData (..))
+import SharedLogic.Allocator.Jobs.Settlement.RideRevenueTotals
+import SharedLogic.Allocator.Jobs.Settlement.SAPDispatchBuilders
 import SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
-import SharedLogic.Allocator.Jobs.Settlement.SubscriptionTotals (PGSettlementTransactionRow (..), SubscriptionTotals (..), SubscriptionTransactionRow (..), fetchPGSettlementTotals, fetchSubscriptionTotals)
-import qualified SharedLogic.Allocator.Jobs.Settlement.SubscriptionTotals as Fields
+import SharedLogic.Allocator.Jobs.Settlement.SubscriptionTotals (PGSettlementTotals (..), PGSettlementTransactionRow (..), SubscriptionTotals (..), SubscriptionTransactionRow (..), fetchPGSettlementTotals, fetchSubscriptionTotals)
+import qualified SharedLogic.Finance.Prepaid as Prepaid
 import Storage.Beam.SchedulerJob ()
+import qualified Storage.CachedQueries.BapMetadata as CQBapMetadata
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Tools.Error
 
 -- ---------------------------------------------------------------------------
--- Subscription Purchase Dispatch Job
+-- Category-specific totals (bridges fetch → dispatch across heterogeneous types)
 -- ---------------------------------------------------------------------------
 
-runSAPSubscriptionPurchaseDispatchJob ::
+data CategoryTotals
+  = SubscriptionData (SubscriptionTotals, [SubscriptionTransactionRow])
+  | PGData (PGSettlementTotals, [PGSettlementTransactionRow], [PGSettlementTransactionRow], [PGSettlementTransactionRow])
+  | RideFareRevRecData (M.Map Text (RideFareRevRecTotals, [RideRevenueTransactionRow])) (RideFareRevRecTotals, [RideRevenueTransactionRow])
+  | BuyerAppSettlementData (M.Map Text (BuyerAppSettlementTotals, [RideRevenueTransactionRow]))
+  | DriverEarningAccrualData (M.Map Text (DriverEarningAccrualTotals, [RideRevenueTransactionRow]))
+  | PayoutData (PayoutEventTotals, [RideRevenueTransactionRow])
+  | TdsData (TdsTotals, [RideRevenueTransactionRow], [RideRevenueTransactionRow])
+  | LedgerAdjData [(LedgerAdjustmentJVConfig, (PayoutEventTotals, [RideRevenueTransactionRow]))]
+  | SubscriptionRevenueData (SubscriptionRevenueTotals, [RideRevenueTransactionRow])
+
+-- ---------------------------------------------------------------------------
+-- Generic SAP Journal Dispatch Job
+-- ---------------------------------------------------------------------------
+
+runSAPJournalDispatchJob ::
   (SAPJobConstraints m r c) =>
-  Job 'SAPSubscriptionPurchaseDispatch ->
+  Job 'SAPJournalDispatch ->
   m ExecutionResult
-runSAPSubscriptionPurchaseDispatchJob Job {id, jobInfo} = do
+runSAPJournalDispatchJob Job {id, jobInfo} = do
   let jobData = jobInfo.jobData
+      cats = jobData.dispatchCategories
+      catsLabel = T.intercalate "," (map show cats)
   runSAPDispatchShell
     id.getId
     SAPDispatchShellCfg
-      { lockKeyPrefix = "SAPSubscriptionPurchaseDispatch",
-        idempotencyJobType = "SubscriptionPurchase",
-        jobLabel = "subscription purchase"
+      { lockKeyPrefix = "SAPJournalDispatch:" <> catsLabel,
+        idempotencyJobType = "SAPJournalDispatch:" <> catsLabel,
+        jobLabel = "journal [" <> catsLabel <> "]"
       }
-    (mkSAPDispatchJobParamsFromSubscription jobData)
-    scheduleNextSubscriptionPurchaseJob
+    (mkParams jobData)
+    (scheduleNextSAPJournalDispatchJob cats)
     ( \sapCfg token params -> do
         merchantOperatingCity <- CQMOC.findById params.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound params.merchantOperatingCityId.getId)
         let currency = merchantOperatingCity.currency
-        (subTotals, subRows) <- fetchSubscriptionTotals params.merchantOperatingCityId params.startTime params.endTime
-        dispatchSubscriptionPurchase
-          sapCfg
-          token
-          params.merchantId
-          params.merchantOperatingCityId
-          SubscriptionPurchase
-          params.maxApiRetries
-          params.startTime
-          params.endTime
-          params.timeDiffFromUtc
-          currency
-          subRows
-          subTotals
+            mocIdText = params.merchantOperatingCityId.getId
+            dayStr = localDispatchDay params
+        totalsByKey <- prefetchTotalsForCategoryByKey cats params
+        results <- forM cats $ \cat -> do
+          totals <- M.lookup (canonicalFetchKey cat) totalsByKey & fromMaybeM (InternalError $ "SAPJournalDispatch: no cached totals for " <> show cat)
+          withCategoryClaim mocIdText dayStr (show cat) True $
+            dispatchByCategory cat sapCfg token params currency totals
+        pure $ and results
     )
+  where
+    prefetchTotalsForCategoryByKey dispatchCats params =
+      M.fromList
+        <$> forM
+          (nub (map canonicalFetchKey dispatchCats))
+          ( \key ->
+              (key,) <$> fetchTotalsForCategory key params.merchantId params.merchantOperatingCityId params.startTime params.endTime
+          )
 
 -- ---------------------------------------------------------------------------
--- PG Settlement Dispatch Job
+-- Step 1: Category-specific totals fetch
 -- ---------------------------------------------------------------------------
 
-runSAPPGSettlementDispatchJob ::
-  (SAPJobConstraints m r c) =>
-  Job 'SAPPGSettlementDispatch ->
-  m ExecutionResult
-runSAPPGSettlementDispatchJob Job {id, jobInfo} = do
-  let jobData = jobInfo.jobData
-  runSAPDispatchShell
-    id.getId
-    SAPDispatchShellCfg
-      { lockKeyPrefix = "SAPPGSettlementDispatch",
-        idempotencyJobType = "PGSettlement",
-        jobLabel = "PG settlement"
-      }
-    (mkSAPDispatchJobParamsFromPGSettlement jobData)
-    scheduleNextPGSettlementJob
-    ( \sapCfg token params -> do
-        let mId = params.merchantId
-            mocid = params.merchantOperatingCityId
-            retries = params.maxApiRetries
-            fromTime = params.startTime
-            toTime = params.endTime
-            utcOffset = params.timeDiffFromUtc
-        (pgTotals, orderRows, refundRows, chargebackRows) <- fetchPGSettlementTotals mId.getId mocid fromTime toTime
-        merchantOperatingCity <- CQMOC.findById mocid >>= fromMaybeM (MerchantOperatingCityNotFound mocid.getId)
-        let currency = merchantOperatingCity.currency
-        pgSettlementOrderOk <-
-          dispatchEntry sapCfg token mId mocid retries PGSettlementOrder pgTotals.totalOrderAmount pgTotals.orderCount fromTime toTime utcOffset currency orderRows
-        refundOk <-
-          dispatchEntry sapCfg token mId mocid retries RefundEntry pgTotals.totalRefundAmount pgTotals.refundCount fromTime toTime utcOffset currency refundRows
-        chargebackOk <-
-          dispatchEntry sapCfg token mId mocid retries ChargebackEntry pgTotals.totalChargebackAmount pgTotals.chargebackCount fromTime toTime utcOffset currency chargebackRows
-        pure $ pgSettlementOrderOk && refundOk && chargebackOk
-    )
+fetchTotalsForCategory ::
+  ( BeamFlow m r,
+    CacheFlow m r,
+    EsqDBFlow m r
+  ) =>
+  DispatchCategory ->
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  UTCTime ->
+  UTCTime ->
+  m CategoryTotals
+fetchTotalsForCategory cat mId mocId fromTime toTime = case cat of
+  SubscriptionPurchaseDispatch -> SubscriptionData <$> fetchSubscriptionTotals mocId fromTime toTime
+  PGOrderDispatch -> PGData <$> fetchPGSettlementTotals mId.getId mocId fromTime toTime
+  PGRefundDispatch -> PGData <$> fetchPGSettlementTotals mId.getId mocId fromTime toTime
+  PGChargebackDispatch -> PGData <$> fetchPGSettlementTotals mId.getId mocId fromTime toTime
+  OnlineRideRevRecDispatch -> uncurry RideFareRevRecData <$> fetchRideFareRevRecTotals mocId fromTime toTime
+  OfflineCashRideDispatch -> uncurry RideFareRevRecData <$> fetchRideFareRevRecTotals mocId fromTime toTime
+  BuyerAppSettlementDispatch -> BuyerAppSettlementData <$> fetchBuyerAppSettlementTotalsByBapId mocId fromTime toTime
+  DriverEarningAccrualDispatch -> DriverEarningAccrualData <$> fetchDriverEarningAccrualTotalsByBapId mocId fromTime toTime
+  PayoutInitiatedDispatch -> PayoutData <$> fetchPayoutEventTotals mocId DPLE.INITIATED fromTime toTime
+  PayoutSettledDispatch -> PayoutData <$> fetchPayoutEventTotals mocId DPLE.SETTLED_AT_BANK fromTime toTime
+  PayoutFailedDispatch -> PayoutData <$> fetchPayoutEventTotals mocId DPLE.FAILED fromTime toTime
+  PayoutReversedDispatch -> PayoutData <$> fetchPayoutEventTotals mocId DPLE.REVERSED fromTime toTime
+  TdsReimbursementDispatch -> TdsData <$> fetchTdsTotals mocId fromTime toTime
+  LedgerAdjustmentDispatch -> do
+    adjs <- forM ledgerAdjustmentJVConfigs $ \cfg -> do
+      t <- fetchLedgerAdjustmentTotals mocId cfg.category cfg.referenceType fromTime toTime
+      pure (cfg, t)
+    pure $ LedgerAdjData adjs
+  SubscriptionRideRevenueDispatch -> SubscriptionRevenueData <$> fetchSubscriptionRevenueTotals Prepaid.subscriptionRideReferenceType mocId fromTime toTime
+  SubscriptionExpiryRevenueDispatch -> SubscriptionRevenueData <$> fetchSubscriptionRevenueTotals Prepaid.expiryRevenueRecognitionReferenceType mocId fromTime toTime
+
+canonicalFetchKey :: DispatchCategory -> DispatchCategory
+canonicalFetchKey = \case
+  PGRefundDispatch -> PGOrderDispatch
+  PGChargebackDispatch -> PGOrderDispatch
+  OfflineCashRideDispatch -> OnlineRideRevRecDispatch
+  cat -> cat
 
 -- ---------------------------------------------------------------------------
--- Domain helpers (subscription / PG settlement)
+-- Step 2: Dispatch = resolve BAP names → mkJVSpecs → postJV
 -- ---------------------------------------------------------------------------
 
-dispatchEntry ::
+dispatchByCategory ::
   ( BeamFlow m r,
     EncFlow m r,
     CacheFlow m r,
+    EsqDBFlow m r,
     CoreMetrics m,
     Finance.HasActorInfo m r,
     HasRequestId r,
     MonadReader r m
   ) =>
+  DispatchCategory ->
   SAPConfig.SAPServiceConfig ->
   Text ->
+  SAPDispatchJobParams ->
+  Currency ->
+  CategoryTotals ->
+  m Bool
+dispatchByCategory cat sapCfg token params currency totals = do
+  bapNameMap <- resolveBapNamesFromTotals totals
+  let specs = mkJVSpecs cat params.merchantId params.merchantOperatingCityId currency totals bapNameMap
+  and <$> forM specs (postJV sapCfg token params currency)
+
+-- ---------------------------------------------------------------------------
+-- BAP name resolution (only for bap-grouped categories)
+-- ---------------------------------------------------------------------------
+
+resolveBapNamesFromTotals ::
+  (CacheFlow m r, EsqDBFlow m r, BeamFlow m r) =>
+  CategoryTotals ->
+  m (M.Map Text Text)
+resolveBapNamesFromTotals (RideFareRevRecData onlineMap _) = resolveBapNames (M.keys onlineMap)
+resolveBapNamesFromTotals (BuyerAppSettlementData settlementMap) = resolveBapNames (M.keys settlementMap)
+resolveBapNamesFromTotals (DriverEarningAccrualData accrualMap) = resolveBapNames (M.keys accrualMap)
+resolveBapNamesFromTotals _ = pure M.empty
+
+resolveBapNames ::
+  (CacheFlow m r, EsqDBFlow m r, BeamFlow m r) =>
+  [Text] ->
+  m (M.Map Text Text)
+resolveBapNames bapIds =
+  M.fromList . catMaybes
+    <$> forM
+      bapIds
+      ( \bapId -> do
+          mbMeta <- CQBapMetadata.findBySubscriberIdAndDomain (Id bapId) Context.MOBILITY
+          pure $ (\BapMetadata {name} -> (bapId, name)) <$> mbMeta
+      )
+
+-- ---------------------------------------------------------------------------
+-- mkJVSpecs: build specs from category totals (uses mkSpec for common pattern)
+-- ---------------------------------------------------------------------------
+
+mkJVSpecs ::
+  (BeamFlow m r, Finance.HasActorInfo m r) =>
+  DispatchCategory ->
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
-  Int ->
-  SAPEntryType ->
-  HighPrecMoney ->
-  Int ->
-  UTCTime ->
-  UTCTime ->
-  Seconds ->
   Currency ->
-  [PGSettlementTransactionRow] ->
-  m Bool
-dispatchEntry _ _ _ _ _ entryType amount _ _ _ _utcOffset _currency _
-  | amount == 0 = do
-    logInfo $ "No amount for " <> labelOf entryType <> ", skipping"
-    pure True
-dispatchEntry sapCfg token mId mocid maxRetries entryType amount txnCount fromTime toTime utcOffset currency pgRows = do
-  let label = labelOf entryType
-      txnType = toTransactionType entryType
-  alreadyPosted <- skipJvIfAlreadyPostedSuccess mocid fromTime toTime label txnType Nothing
-  if alreadyPosted
-    then pure True
-    else do
-      logInfo $ "Dispatching aggregated " <> label <> " entry to SAP, amount=" <> show amount <> " txnCount=" <> show txnCount
-      req <- buildJournalRequest sapCfg entryType amount fromTime utcOffset currency
-      logInfo $ "SAP journal entry request body = " <> show req
-      result <- callSAPWithRetry sapCfg token req label maxRetries
-      let saveTransactionAction sapEntryId sapBatchId = savePGSettlementTransactions mId mocid sapEntryId sapBatchId currency pgRows
-      handleSAPResponse label req result txnType txnCount mId mocid fromTime toTime currency Nothing Nothing saveTransactionAction
+  CategoryTotals ->
+  M.Map Text Text ->
+  [JVSpec m]
+mkJVSpecs cat mId mocId currency totals bapNameMap = case (cat, totals) of
+  (SubscriptionPurchaseDispatch, SubscriptionData subData) ->
+    mkSubscriptionPurchaseSpecs mId mocId currency subData
+  (PGOrderDispatch, PGData (pgTotals, orderRows, _, _)) ->
+    mkPGSpec pgOrderLabel SJE.Order pgTotals.totalOrderAmount pgTotals.orderCount orderRows
+  (PGRefundDispatch, PGData (pgTotals, _, refundRows, _)) ->
+    mkPGSpec pgRefundLabel SJE.Refund pgTotals.totalRefundAmount pgTotals.refundCount refundRows
+  (PGChargebackDispatch, PGData (pgTotals, _, _, chargebackRows)) ->
+    mkPGSpec pgChargebackLabel SJE.Chargeback pgTotals.totalChargebackAmount pgTotals.chargebackCount chargebackRows
+  (OnlineRideRevRecDispatch, RideFareRevRecData onlineMap _) ->
+    mkOnlineRideRevRecSpecsByBapId mId mocId currency onlineMap bapNameMap
+  (OfflineCashRideDispatch, RideFareRevRecData _ (offlineTotals, offlineRows)) ->
+    [mkSpec offlineCashRideLabel SJE.RideFareRevenue JET.Booking (rideFareRevRecLegs driverBalanceAcct offlineTotals) offlineTotals.txnCount offlineRows noHeaderAttrs]
+  (BuyerAppSettlementDispatch, BuyerAppSettlementData settlementMap) ->
+    mkBuyerAppSettlementSpecsByBapId mId mocId currency settlementMap bapNameMap
+  (DriverEarningAccrualDispatch, DriverEarningAccrualData accrualMap) ->
+    mkDriverEarningAccrualSpecsByBapId mId mocId currency accrualMap bapNameMap
+  (PayoutInitiatedDispatch, PayoutData (piTotals, piRows)) ->
+    [mkSpec payoutInitiatedLabel SJE.DriverPayout JET.Payout [JVLeg driverBalanceAcct Debit piTotals.totalAmount, JVLeg payoutClearingAcct Credit piTotals.totalAmount] piTotals.txnCount piRows noHeaderAttrs]
+  (PayoutSettledDispatch, PayoutData (psTotals, psRows)) ->
+    [mkSpec payoutSettledAtBankLabel SJE.DriverPayout JET.Payout [JVLeg payoutClearingAcct Debit psTotals.totalAmount, JVLeg bankAcctOutgoing Credit psTotals.totalAmount] psTotals.txnCount psRows noHeaderAttrs]
+  (PayoutFailedDispatch, PayoutData (pfTotals, pfRows)) ->
+    [mkSpec payoutFailedLabel SJE.DriverPayout JET.Payout [JVLeg payoutClearingAcct Debit pfTotals.totalAmount, JVLeg driverBalanceAcct Credit pfTotals.totalAmount] pfTotals.txnCount pfRows noHeaderAttrs]
+  (PayoutReversedDispatch, PayoutData (prTotals, prRows)) ->
+    [mkSpec payoutReversalLabel SJE.DriverPayout JET.Payout [JVLeg bankAcctIncoming Debit prTotals.totalAmount, JVLeg driverBalanceAcct Credit prTotals.totalAmount] prTotals.txnCount prRows noHeaderAttrs]
+  (TdsReimbursementDispatch, TdsData (tdsTotals, _deductionRows, reimbursementRows)) ->
+    [mkSpec tdsReimbursementLabel SJE.TDS JET.TdsReimbursementRequest [JVLeg tdsReceivableAcct Debit tdsTotals.reimbursementAmount, JVLeg driverBalanceAcct Credit tdsTotals.reimbursementAmount] tdsTotals.reimbursementCount reimbursementRows noHeaderAttrs]
+  (LedgerAdjustmentDispatch, LedgerAdjData ledgerAdjs) ->
+    mkLedgerAdjustmentSpecs mId mocId currency ledgerAdjs
+  (SubscriptionRideRevenueDispatch, SubscriptionRevenueData (rideSubTotals, rideSubRows)) ->
+    [mkSpec subscriptionRideRevenueLabel SJE.RevenueRecognition JET.SubscriptionPurchase (subscriptionRevenueLegs rideSubTotals) rideSubTotals.txnCount rideSubRows noHeaderAttrs]
+  (SubscriptionExpiryRevenueDispatch, SubscriptionRevenueData (expirySubTotals, expirySubRows)) ->
+    [mkSpec subscriptionExpiryRevenueLabel SJE.RevenueRecognition JET.SubscriptionPurchase (subscriptionRevenueLegs expirySubTotals) expirySubTotals.txnCount expirySubRows noHeaderAttrs]
+  _ -> []
+  where
+    mkSpec label txnType refType legs txnCount rows attrs =
+      JVSpec
+        { label,
+          legs,
+          transactionType = txnType,
+          txnCount,
+          headerAttrs = attrs,
+          bapId = Nothing,
+          bapName = Nothing,
+          saveRows = \sapEntryId sapBatchId -> saveRevenueRecognitionTransactions mId mocId sapEntryId sapBatchId label refType txnType currency rows
+        }
 
-scheduleNextSubscriptionPurchaseJob ::
+    mkSpecWithSave label txnType legs txnCount attrs saveRowsFn =
+      JVSpec
+        { label,
+          legs,
+          transactionType = txnType,
+          txnCount,
+          headerAttrs = attrs,
+          bapId = Nothing,
+          bapName = Nothing,
+          saveRows = saveRowsFn
+        }
+
+    mkPGSpec lbl txnType amount count pgRows =
+      let (debitAcct, creditAcct) = case txnType of
+            SJE.Order -> (bankAcctIncoming, pgClearingAcct)
+            _ -> (pgClearingAcct, bankAcctOutgoing)
+       in [ mkSpecWithSave
+              lbl
+              txnType
+              [JVLeg debitAcct Debit amount, JVLeg creditAcct Credit amount]
+              count
+              noHeaderAttrs
+              (\sapEntryId batchId -> savePGSettlementTransactions mId mocId sapEntryId batchId currency pgRows)
+          ]
+
+-- ---------------------------------------------------------------------------
+-- Schedule next / param conversion
+-- ---------------------------------------------------------------------------
+
+scheduleNextSAPJournalDispatchJob ::
   ( BeamFlow m r,
     CacheFlow m r,
     EsqDBFlow m r,
@@ -174,236 +300,14 @@ scheduleNextSubscriptionPurchaseJob ::
     HasSchemaName SchedulerJobT,
     HasField "schedulerType" r SchedulerType
   ) =>
+  [DispatchCategory] ->
   NextSAPDispatchSchedule ->
   m ()
-scheduleNextSubscriptionPurchaseJob NextSAPDispatchSchedule {scheduleAfter, minScheduleTime, maxScheduleTime, jobParams} =
-  JC.createJobInWithCheck @_ @'SAPSubscriptionPurchaseDispatch (Just jobParams.merchantId) (Just jobParams.merchantOperatingCityId) scheduleAfter minScheduleTime maxScheduleTime "SAPSubscriptionPurchaseDispatch" (Just 1) (mkSAPSubscriptionPurchaseDispatchJobData jobParams)
+scheduleNextSAPJournalDispatchJob cats NextSAPDispatchSchedule {scheduleAfter, minScheduleTime, maxScheduleTime, jobParams} =
+  JC.createJobInWithCheck @_ @'SAPJournalDispatch (Just jobParams.merchantId) (Just jobParams.merchantOperatingCityId) scheduleAfter minScheduleTime maxScheduleTime "SAPJournalDispatch" (Just 1) (mkJobData cats jobParams)
 
-scheduleNextPGSettlementJob ::
-  ( BeamFlow m r,
-    CacheFlow m r,
-    EsqDBFlow m r,
-    JobCreatorEnv r,
-    HasSchemaName SchedulerJobT,
-    HasField "schedulerType" r SchedulerType
-  ) =>
-  NextSAPDispatchSchedule ->
-  m ()
-scheduleNextPGSettlementJob NextSAPDispatchSchedule {scheduleAfter, minScheduleTime, maxScheduleTime, jobParams} =
-  JC.createJobInWithCheck @_ @'SAPPGSettlementDispatch (Just jobParams.merchantId) (Just jobParams.merchantOperatingCityId) scheduleAfter minScheduleTime maxScheduleTime "SAPPGSettlementDispatch" (Just 1) (mkSAPPGSettlementDispatchJobData jobParams)
+mkParams :: SAPJournalDispatchJobData -> SAPDispatchJobParams
+mkParams SAPJournalDispatchJobData {dispatchCategories = _, ..} = SAPDispatchJobParams {..}
 
--- ---------------------------------------------------------------------------
--- Entry types
--- ---------------------------------------------------------------------------
-
-data SAPEntryType
-  = SubscriptionPurchase
-  | PGSettlementOrder
-  | RefundEntry
-  | ChargebackEntry
-  deriving (Show)
-
-labelOf :: SAPEntryType -> Text
-labelOf SubscriptionPurchase = "Online Subscription Sale"
-labelOf PGSettlementOrder = "Online Subscription PG Settlement - Order"
-labelOf RefundEntry = "Online Subscription PG Settlement - Refund"
-labelOf ChargebackEntry = "Online Subscription PG Settlement - Chargeback"
-
--- ---------------------------------------------------------------------------
--- Journal request builder
--- ---------------------------------------------------------------------------
-
-buildJournalRequest ::
-  (BeamFlow m r, CacheFlow m r) =>
-  SAPConfig.SAPServiceConfig ->
-  SAPEntryType ->
-  HighPrecMoney ->
-  UTCTime ->
-  Seconds ->
-  Currency ->
-  m SAPJournalRequest
-buildJournalRequest sapCfg entryType amount fromTime utcOffset currency = do
-  let acctMap = sapCfg.accountMapping
-  bId <- getNextBatchId
-  items <- buildItems entryType acctMap bId currency amount
-  buildJournalRequestFromItems sapCfg (labelOf entryType) fromTime utcOffset items
-
--- ---------------------------------------------------------------------------
--- Item builders per entry type
--- ---------------------------------------------------------------------------
-
-buildItems ::
-  (MonadFlow m) =>
-  SAPEntryType ->
-  M.Map Text SAPConfig.SAPAccountConfig ->
-  Text ->
-  Currency ->
-  HighPrecMoney ->
-  m [SAPJournalItem]
-buildItems SubscriptionPurchase _ _ _ _ = pure []
-buildItems PGSettlementOrder acctMap bId currency amount =
-  sequence
-    [ mkItem bId "1" "BANK A/C" acctMap Debit amount currency,
-      mkItem bId "2" "PG_CLEARING A/C" acctMap Credit amount currency
-    ]
-buildItems RefundEntry acctMap bId currency amount =
-  sequence
-    [ mkItem bId "1" "PG_CLEARING A/C" acctMap Debit amount currency,
-      mkItem bId "2" "BANK A/C" acctMap Credit amount currency
-    ]
-buildItems ChargebackEntry acctMap bId currency amount =
-  sequence
-    [ mkItem bId "1" "PG_CLEARING A/C" acctMap Debit amount currency,
-      mkItem bId "2" "BANK A/C" acctMap Credit amount currency
-    ]
-
--- ---------------------------------------------------------------------------
--- Subscription purchase dispatch (aggregated)
--- ---------------------------------------------------------------------------
-
-dispatchSubscriptionPurchase ::
-  ( BeamFlow m r,
-    EncFlow m r,
-    CacheFlow m r,
-    CoreMetrics m,
-    Finance.HasActorInfo m r
-  ) =>
-  SAPConfig.SAPServiceConfig ->
-  Text ->
-  Id DM.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  SAPEntryType ->
-  Int ->
-  UTCTime ->
-  UTCTime ->
-  Seconds ->
-  Currency ->
-  [SubscriptionTransactionRow] ->
-  SubscriptionTotals ->
-  m Bool
-dispatchSubscriptionPurchase _ _ _ _ _ _ _ _ _utcOffset _currency _ totals
-  | totals.grossAmount == 0 && totals.netAmount == 0 = do
-    logInfo "No subscription purchase data found, skipping"
-    pure True
-dispatchSubscriptionPurchase sapCfg token mId mocid entryType maxRetries fromTime toTime utcOffset currency subRows totals = do
-  let label = labelOf entryType
-  alreadyPosted <- skipJvIfAlreadyPostedSuccess mocid fromTime toTime label SJE.SubscriptionPurchase Nothing
-  if alreadyPosted
-    then pure True
-    else do
-      logInfo $
-        "Dispatching aggregated subscription purchase to SAP:"
-          <> " grossAmount="
-          <> show totals.grossAmount
-          <> " cgst="
-          <> show totals.cgst
-          <> " sgst="
-          <> show totals.sgst
-          <> " igst="
-          <> show totals.igst
-          <> " netAmount="
-          <> show totals.netAmount
-      req <- buildSubscriptionJournalRequest sapCfg fromTime utcOffset totals entryType currency
-      result <- callSAPWithRetry sapCfg token req label maxRetries
-      let saveTransactionAction sapEntryId sapBatchId = saveSubscriptionTransactions mId mocid sapEntryId sapBatchId currency subRows
-      handleSAPResponse label req result SJE.SubscriptionPurchase totals.txnCount mId mocid fromTime toTime currency Nothing Nothing saveTransactionAction
-
-buildSubscriptionJournalRequest ::
-  (BeamFlow m r, CacheFlow m r) =>
-  SAPConfig.SAPServiceConfig ->
-  UTCTime ->
-  Seconds ->
-  SubscriptionTotals ->
-  SAPEntryType ->
-  Currency ->
-  m SAPJournalRequest
-buildSubscriptionJournalRequest sapCfg fromTime utcOffset totals entryType currency = do
-  let acctMap = sapCfg.accountMapping
-  bId <- getNextBatchId
-  items <-
-    sequence
-      [ mkItem bId "1" "PG_CLEARING A/C" acctMap Debit totals.grossAmount currency,
-        mkItem bId "2" "DEFERRED_REVENUE A/C" acctMap Credit totals.netAmount currency,
-        mkItem bId "3" "CGST_PAYABLE A/C" acctMap Credit totals.cgst currency,
-        mkItem bId "4" "SGST_PAYABLE A/C" acctMap Credit totals.sgst currency,
-        mkItem bId "5" "IGST_PAYABLE A/C" acctMap Credit totals.igst currency
-      ]
-  buildJournalRequestFromItems sapCfg (labelOf entryType) fromTime utcOffset items
-
--- ---------------------------------------------------------------------------
--- SAP Journal Entry persistence
--- ---------------------------------------------------------------------------
-
-toTransactionType :: SAPEntryType -> SJE.TransactionType
-toTransactionType SubscriptionPurchase = SJE.SubscriptionPurchase
-toTransactionType PGSettlementOrder = SJE.Order
-toTransactionType RefundEntry = SJE.Refund
-toTransactionType ChargebackEntry = SJE.Chargeback
-
--- ---------------------------------------------------------------------------
--- Helper functions
--- ---------------------------------------------------------------------------
-
-mkSAPDispatchJobParamsFromSubscription :: SAPSubscriptionPurchaseDispatchJobData -> SAPDispatchJobParams
-mkSAPDispatchJobParamsFromSubscription SAPSubscriptionPurchaseDispatchJobData {..} = SAPDispatchJobParams {..}
-
-mkSAPSubscriptionPurchaseDispatchJobData :: SAPDispatchJobParams -> SAPSubscriptionPurchaseDispatchJobData
-mkSAPSubscriptionPurchaseDispatchJobData SAPDispatchJobParams {..} = SAPSubscriptionPurchaseDispatchJobData {..}
-
-mkSAPDispatchJobParamsFromPGSettlement :: SAPPGSettlementDispatchJobData -> SAPDispatchJobParams
-mkSAPDispatchJobParamsFromPGSettlement SAPPGSettlementDispatchJobData {..} = SAPDispatchJobParams {..}
-
-mkSAPPGSettlementDispatchJobData :: SAPDispatchJobParams -> SAPPGSettlementDispatchJobData
-mkSAPPGSettlementDispatchJobData SAPDispatchJobParams {..} = SAPPGSettlementDispatchJobData {..}
-
--- ---------------------------------------------------------------------------
--- Journal Entry Transaction persistence (individual transaction records)
--- ---------------------------------------------------------------------------
-
-saveSubscriptionTransactions ::
-  (BeamFlow m r, Finance.HasActorInfo m r) =>
-  Id DM.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  (Id SJE.SapJournalEntry) ->
-  Text ->
-  Currency ->
-  [SubscriptionTransactionRow] ->
-  m ()
-saveSubscriptionTransactions mId mocId sapEntryId batchId currency =
-  saveJournalEntryTransactions mId mocId sapEntryId batchId currency $ \row ->
-    JournalTxnRowFields
-      { debitAmount = row.debitAmount,
-        creditAmount = row.creditAmount,
-        description = "Subscription Purchase",
-        referenceId = Just row.subscriptionId,
-        referenceType = Just JET.SubscriptionPurchase,
-        transactionType = SJE.SubscriptionPurchase,
-        status = row.status
-      }
-
-savePGSettlementTransactions ::
-  (BeamFlow m r, Finance.HasActorInfo m r) =>
-  Id DM.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  (Id SJE.SapJournalEntry) ->
-  Text ->
-  Currency ->
-  [PGSettlementTransactionRow] ->
-  m ()
-savePGSettlementTransactions mId mocId sapEntryId batchId currency =
-  saveJournalEntryTransactions mId mocId sapEntryId batchId currency $ \row ->
-    JournalTxnRowFields
-      { debitAmount = row.amount,
-        creditAmount = row.amount,
-        description = show row.txnType,
-        referenceId = row.subscriptionPurchaseId,
-        referenceType = JET.SubscriptionPurchase <$ row.subscriptionPurchaseId,
-        transactionType = pgTxnTypeToSJE row.txnType,
-        status = row.txnStatus
-      }
-
-pgTxnTypeToSJE :: PgDom.TxnType -> SJE.TransactionType
-pgTxnTypeToSJE t = case t of
-  PgDom.ORDER -> SJE.Order
-  PgDom.REFUND -> SJE.Refund
-  PgDom.CHARGEBACK -> SJE.Chargeback
+mkJobData :: [DispatchCategory] -> SAPDispatchJobParams -> SAPJournalDispatchJobData
+mkJobData cats SAPDispatchJobParams {..} = SAPJournalDispatchJobData {dispatchCategories = cats, ..}

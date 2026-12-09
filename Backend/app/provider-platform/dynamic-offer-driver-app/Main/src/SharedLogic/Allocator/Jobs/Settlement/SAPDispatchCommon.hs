@@ -5,6 +5,12 @@ module SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
     mkIdempotencyKey,
     isAlreadyDispatched,
     markAsDispatched,
+    categoryClaimTTLSeconds,
+    categoryClaimKey,
+    tryClaimCategoryDispatch,
+    releaseCategoryDispatch,
+    withCategoryClaim,
+    localDispatchDay,
 
     -- * Dispatch job shell (unused by callers yet — optional refactor target)
     SAPDispatchShellCfg (..),
@@ -44,13 +50,15 @@ module SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
     skipJvIfAlreadyPostedSuccess,
 
     -- * Account mapping keys (must match MerchantServiceConfig SAP_Journal seed)
+    pgClearingAcct,
     buyerAppReceivableAcct,
     rideFareRevenueAcct,
     driverBalanceAcct,
     payoutClearingAcct,
     tdsPayableAcct,
     tdsReceivableAcct,
-    bankAcct,
+    bankAcctIncoming,
+    bankAcctOutgoing,
     cgstPayableAcct,
     sgstPayableAcct,
     igstPayableAcct,
@@ -120,6 +128,41 @@ isAlreadyDispatched key = do
 
 markAsDispatched :: (CacheFlow m r) => Text -> m ()
 markAsDispatched key = Hedis.setExp key ("1" :: Text) idempotencyTTLSeconds
+
+categoryClaimTTLSeconds :: Int
+categoryClaimTTLSeconds = 900
+
+categoryClaimKey :: Text -> Text -> Text -> Text
+categoryClaimKey mocId dayStr cat =
+  "SAP:CategoryClaim:" <> mocId <> ":" <> dayStr <> ":" <> cat
+
+tryClaimCategoryDispatch :: (CacheFlow m r) => Text -> Text -> Text -> m Bool
+tryClaimCategoryDispatch mocId dayStr cat =
+  Hedis.setNxExpire (categoryClaimKey mocId dayStr cat) categoryClaimTTLSeconds ("1" :: Text)
+
+releaseCategoryDispatch :: (CacheFlow m r) => Text -> Text -> Text -> m ()
+releaseCategoryDispatch mocId dayStr cat =
+  Hedis.del (categoryClaimKey mocId dayStr cat)
+
+withCategoryClaim ::
+  (CacheFlow m r, MonadMask m) =>
+  Text ->
+  Text ->
+  Text ->
+  a ->
+  m a ->
+  m a
+withCategoryClaim mocId dayStr cat skipValue action = do
+  acquired <- tryClaimCategoryDispatch mocId dayStr cat
+  if not acquired
+    then do
+      logInfo $ "SAP dispatch: category " <> cat <> " already claimed for mocId=" <> mocId <> " day=" <> dayStr <> ", skipping"
+      pure skipValue
+    else action `finally` releaseCategoryDispatch mocId dayStr cat
+
+localDispatchDay :: SAPDispatchJobParams -> Text
+localDispatchDay params =
+  show $ utctDay (addUTCTime (secondsToNominalDiffTime params.timeDiffFromUtc) params.startTime)
 
 -- ---------------------------------------------------------------------------
 -- Common job constraints (allocator SAP dispatch jobs)
@@ -477,6 +520,9 @@ padTwo n
 -- AccountMapping keys (must match MerchantServiceConfig SAP_Journal seed)
 -- ---------------------------------------------------------------------------
 
+pgClearingAcct :: Text
+pgClearingAcct = "PG_CLEARING A/C"
+
 buyerAppReceivableAcct :: Text
 buyerAppReceivableAcct = "BUYER_APP_RECEIVABLE A/C"
 
@@ -495,8 +541,11 @@ tdsPayableAcct = "TDS_PAYABLE A/C"
 tdsReceivableAcct :: Text
 tdsReceivableAcct = "TDS_RECEIVABLE A/C"
 
-bankAcct :: Text
-bankAcct = "BANK A/C"
+bankAcctIncoming :: Text
+bankAcctIncoming = "BANK_INCOMING A/C"
+
+bankAcctOutgoing :: Text
+bankAcctOutgoing = "BANK_OUTGOING A/C"
 
 cgstPayableAcct :: Text
 cgstPayableAcct = "CGST_PAYABLE A/C"
