@@ -141,7 +141,7 @@ data DUpdatedRide = DUpdatedRide
 
 buildRideEntity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasFlowEnv m r '["cloudType" ::: Maybe CloudType]) => DB.Booking -> (DRide.Ride -> DRide.Ride) -> DCommon.BookingDetails -> m RideEntity
 buildRideEntity booking updRide newRideInfo = do
-  mbExistingRide <- B.runInReplica $ QRide.findAnchorByBPPRideId newRideInfo.bppRideId
+  mbExistingRide <- B.runInReplica $ QRide.findByBPPRideId newRideInfo.bppRideId
   case mbExistingRide of
     Nothing -> do
       mbMerchant <- CQM.findById booking.merchantId
@@ -294,6 +294,8 @@ buildNewRide mbMerchant booking DCommon.BookingDetails {..} = do
         DB.RentalDetails details -> (details.stopLocation, details.stops)
         -- EasyBooking is destination-less: no toLocation, no stops.
         DB.EasyBookingDetails _ -> (Nothing, [])
+        -- a shared-route seat: its own drop; the run's stops are not this ride's
+        DB.SharedRouteDetails details -> (Just details.toLocation, [])
         DB.DriverOfferDetails details -> (Just details.toLocation, details.stops)
         DB.OneWaySpecialZoneDetails details -> (Just details.toLocation, details.stops)
         DB.InterCityDetails details -> (Just details.toLocation, [])

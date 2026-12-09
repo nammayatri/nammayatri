@@ -1,7 +1,7 @@
 imports:
   ServiceTierType: BecknV2.FRFS.Enums
   SharedCabSession: Domain.Types.SharedCabSession
-  FRFSTicketBooking: Domain.Types.FRFSTicketBooking
+  Booking: Domain.Types.Booking
   HighPrecMoney: Kernel.Types.Common
 
 module: SharedCabInternal
@@ -14,6 +14,9 @@ types:
     lon: Double
     searching: Int
 
+  # One seat of a shared-route run, for the driver platform: the rider's booking here (ticketBookingId, a ride booking
+  # on the corporate shuttle), where they board and alight, where they stand (boarded: on the vehicle now; dropped: got
+  # off), their fare, and their number for the driver's masked call (the driver platform never passes it to the app).
   SharedRunPassenger:
     ticketBookingId: "!Text"
     firstName: "!Text"
@@ -21,7 +24,10 @@ types:
     boardStopCode: "!Text"
     dropStopCode: "!Text"
     boarded: Bool
+    dropped: Bool
     fare: HighPrecMoney
+    mobileNumber: "Maybe !Text"
+    mobileCountryCode: "Maybe !Text"
 
   # The driver's verbs on one passenger of their run, shared by every product on the shared-route spine.
   # BOARDED_WITH_OTP carries the rider's per-booking code in `otp` and is accepted only where the feed's
@@ -78,7 +84,7 @@ apis:
       headers:
         token: Text
       params:
-        bookingId: Id FRFSTicketBooking
+        bookingId: Id Booking
       request:
         type: SharedCabBookingOperationReq
       response:

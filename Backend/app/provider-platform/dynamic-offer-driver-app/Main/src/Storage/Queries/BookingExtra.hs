@@ -105,21 +105,6 @@ findAllByStatusAndDateRange merchantOpCityId statuses startTime endTime =
         ]
     ]
 
--- | One BAP's bookings in a city starting in a window, earliest first (the corporate-shuttle runs: bapId "shared-run").
-findAllByBapIdAndStartTimeWindow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Text -> UTCTime -> UTCTime -> m [Booking]
-findAllByBapIdAndStartTimeWindow merchantOpCityId bapId from to =
-  findAllWithOptionsDb
-    [ Se.And
-        [ Se.Is BeamB.merchantOperatingCityId $ Se.Eq (Just merchantOpCityId.getId),
-          Se.Is BeamB.bapId $ Se.Eq bapId,
-          Se.Is BeamB.startTime $ Se.GreaterThanOrEq from,
-          Se.Is BeamB.startTime $ Se.LessThanOrEq to
-        ]
-    ]
-    (Se.Asc BeamB.startTime)
-    Nothing
-    Nothing
-
 findByStatusTripCatSchedulingAndMerchant :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Integer -> Maybe Integer -> Maybe DT.Day -> Maybe DT.Day -> BookingStatus -> Maybe DTC.TripCategory -> [DVST.ServiceTierType] -> Bool -> Id DMOC.MerchantOperatingCity -> Seconds -> m [Booking]
 findByStatusTripCatSchedulingAndMerchant mbLimit mbOffset mbFromDay mbToDay status mbTripCategory serviceTiers isScheduled (Id cityId) timeDiffFromUtc = do
   let limitVal = maybe 5 fromInteger mbLimit
@@ -150,14 +135,6 @@ updateStatus rbId rbStatus = do
   now <- getCurrentTime
   updateOneWithKV
     [Se.Set BeamB.status rbStatus, Se.Set BeamB.updatedAt now]
-    [Se.Is BeamB.id (Se.Eq $ getId rbId)]
-
--- | The seats a corporate-shuttle run needs (its confirmed riders), when the rider app sends its trip again with a new count.
-updateNumberOfPassengers :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> Maybe Int -> m ()
-updateNumberOfPassengers rbId numberOfPassengers = do
-  now <- getCurrentTime
-  updateOneWithKV
-    [Se.Set BeamB.numberOfPassengers numberOfPassengers, Se.Set BeamB.updatedAt now]
     [Se.Is BeamB.id (Se.Eq $ getId rbId)]
 
 updateReallocationReset :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> UTCTime -> Bool -> Id Booking -> m ()
@@ -368,10 +345,6 @@ findBookingBySpecialZoneOTP :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Te
 findBookingBySpecialZoneOTP merchantId otpCode now specialZoneBookingOtpExpiry = do
   let otpExpiryCondition = addUTCTime (- (fromIntegral specialZoneBookingOtpExpiry * 60) :: NominalDiffTime) now
   findOneWithKVRedis [Se.And [Se.Is BeamB.specialZoneOtpCode $ Se.Eq (Just otpCode), Se.Is BeamB.providerId $ Se.Eq merchantId, Se.Is BeamB.createdAt $ Se.GreaterThanOrEq otpExpiryCondition, Se.Is BeamB.status $ Se.Eq NEW]]
-
--- | A corporate shuttle run dropped by a session reset (SharedLogic.SharedRun.Materialise.dropPlannedRuns).
-deleteSharedRunBooking :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Booking -> m ()
-deleteSharedRunBooking bookingId = deleteWithKV [Se.Is BeamB.id $ Se.Eq bookingId.getId]
 
 cancelBookings :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Booking] -> UTCTime -> m ()
 cancelBookings bookingIds now =

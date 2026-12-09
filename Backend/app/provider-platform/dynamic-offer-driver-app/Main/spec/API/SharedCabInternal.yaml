@@ -48,10 +48,6 @@ types:
     tunables: SharedCabNudgeTunables
     derive: "Show"
 
-  # The plate of the vehicle assigned to a materialised shared run, so rider-app can show the rider their bus before boarding.
-  SharedRunVehicle:
-    vehicleNumber: Text
-
 apis:
   - POST:
       endpoint: /sharedCab/{merchantId}/demandNudge

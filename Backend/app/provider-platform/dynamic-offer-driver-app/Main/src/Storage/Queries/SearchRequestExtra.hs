@@ -126,7 +126,3 @@ findRecentByRiderIds riderIds limit =
 --   findAllWithKVSelect
 --     [ Se.And [Se.Is BeamSR.id $ Se.In $ getId <$> srIds] ]
 --     (\row -> (BeamSR.fromLocationId row, BeamSR.toLocationId row))
-
--- | The search request of a corporate shuttle run dropped by a session reset (SharedLogic.SharedRun.Materialise.dropPlannedRuns).
-deleteSharedRunSearchRequest :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id SearchRequest -> m ()
-deleteSharedRunSearchRequest searchRequestId = deleteWithKV [Se.Is BeamSR.id $ Se.Eq searchRequestId.getId]

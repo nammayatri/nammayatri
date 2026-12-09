@@ -13,16 +13,11 @@ module SharedLogic.SharedCabPass
     ticketsForDay,
     recordIssued,
     termLockKey,
-    ensureBoardingOtp,
-    boardingOtpMatches,
-    plainOtp,
-    storedBoardingOtp,
   )
 where
 
 import BecknV2.FRFS.Utils (frfsVehicleCategoryToBecknVehicleCategory)
 import qualified Data.Time as DT
-import qualified Domain.Types.BoardingOtp as DBoardingOtp
 import qualified Domain.Types.FRFSTicketBooking as DBooking
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -34,7 +29,6 @@ import Environment (Flow)
 import qualified Environment
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
-import Kernel.Types.Error (GenericError (..))
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
@@ -48,7 +42,6 @@ import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 import qualified Storage.Queries.FRFSTicketBookingExtra as QBookingExtra
 import qualified Storage.Queries.PurchasedPassPaymentExtra as QPPPExtra
 import qualified Storage.Queries.SharedCabSlotCapacity as QSharedCabSlotCapacity
-import System.Random (randomRIO)
 
 cityTimeDiff :: Id DMOC.MerchantOperatingCity -> Flow Seconds
 cityTimeDiff cityId = do
@@ -168,41 +161,3 @@ issuedKey termId day = "SharedCabPass:issued:" <> termId.getId <> ":" <> show da
 -- ticketed at the same time.
 termLockKey :: Id DPPP.PurchasedPassPayment -> Text
 termLockKey termId = "SharedCabPass:term:" <> termId.getId
-
-plainOtp :: DBooking.FRFSTicketBooking -> Maybe Text
-plainOtp booking = DBoardingOtp.getBoardingOtp <$> booking.boardingOtp
-
--- | The booking's one boarding OTP. The first caller fixes it in Redis (set-if-absent), so two concurrent runs
--- agree on the same code; it is seeded from the row when the row already has one. The row is (re)written when it
--- differs, which also restores a code that a whole-record booking write replaced with an older read.
-ensureBoardingOtp :: DBooking.FRFSTicketBooking -> Flow Text
-ensureBoardingOtp booking = do
-  let key = otpKey booking.id
-  mbCanonical <- Hedis.safeGet key
-  otp <- case mbCanonical of
-    Just canonical -> pure canonical
-    Nothing -> do
-      candidate <- maybe (Rules.formatOtp <$> liftIO (randomRIO (0, 9999 :: Int))) pure (plainOtp booking)
-      won <- Hedis.setNxExpire key otpTtl candidate
-      if won then pure candidate else Hedis.safeGet key >>= fromMaybeM (InternalError "boarding OTP vanished")
-  unless (plainOtp booking == Just otp) $
-    QFRFSTicketBooking.updateBoardingOtp (Just (DBoardingOtp.BoardingOtp otp)) booking.id
-  pure otp
-
--- | The driver's code against the booking's OTP: the row's value, or the canonical one when the row was overwritten.
-boardingOtpMatches :: DBooking.FRFSTicketBooking -> Text -> Flow Bool
-boardingOtpMatches booking presented
-  | Rules.otpMatches (plainOtp booking) presented = pure True
-  | otherwise = (`Rules.otpMatches` presented) <$> storedBoardingOtp booking.id
-
--- | The canonical OTP the issue job fixed in Redis. Survives a whole-record booking write that reset the row's
--- copy to an older read, until the next job run writes it back.
-storedBoardingOtp :: (CacheFlow m r, MonadFlow m) => Id DBooking.FRFSTicketBooking -> m (Maybe Text)
-storedBoardingOtp bookingId = Hedis.safeGet (otpKey bookingId)
-
-otpKey :: Id DBooking.FRFSTicketBooking -> Text
-otpKey bookingId = "SharedCabPass:otp:" <> bookingId.getId
-
--- | Three days: longer than any ticket from issue to departure.
-otpTtl :: Int
-otpTtl = 3 * 86400

@@ -39,6 +39,7 @@ import qualified Domain.Action.UI.Ride.CollectPayment as RideCollectPayment
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.Ride.EndRide as RideEnd
 import qualified Domain.Action.UI.Ride.EndRideRequirements as RideEndRequirements
+import qualified Domain.Action.UI.Ride.SharedRun as SharedRun
 import qualified Domain.Action.UI.Ride.StartRide as RideStart
 import qualified Domain.Types.Booking as Fields
 import Domain.Types.CancellationReason (CancellationReasonCode (..))
@@ -62,7 +63,6 @@ import Kernel.Utils.DatastoreLatencyCalculator
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Servant hiding (throwError)
 import qualified SharedLogic.Booking as SBooking
-import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTF
 import SharedLogic.Person (findPerson)
 import SharedLogic.Ride (validateRideLocation)
@@ -193,7 +193,7 @@ type API =
                     :> Capture "rideId" (Id Ride.Ride)
                     :> "rideRun"
                     :> "confirmPickup"
-                    :> ReqBody '[JSON] CallBAPInternal.ConfirmRunPickupReq
+                    :> ReqBody '[JSON] SharedRun.ConfirmRunPickupReq
                     :> Post '[JSON] APISuccess
                     :<|> TokenAuth
                     :> Capture "rideId" (Id Ride.Ride)
@@ -395,13 +395,13 @@ arrivedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock ride
 departedStop :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Id DL.Location -> LatLong -> FlowHandler APISuccess
 departedStop (_, _, _) rideId stopId req = withFlowHandlerAPI . withStopLock rideId $ DRide.stopAction rideId req stopId DRide.DEPART
 
--- | Shared ride run: the driver confirms who got in at this pickup (sent before start / depart-stop).
-confirmRideRunPickup :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> CallBAPInternal.ConfirmRunPickupReq -> FlowHandler APISuccess
-confirmRideRunPickup (requestorId, _, _) rideId req = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ RideCommon.confirmRideRunPickup (cast requestorId) rideId req
+-- | Shared-route run: the driver confirms who got in at this pickup (sent before start / depart-stop).
+confirmRideRunPickup :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> SharedRun.ConfirmRunPickupReq -> FlowHandler APISuccess
+confirmRideRunPickup (requestorId, _, _) rideId req = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ SharedRun.confirmRideRunPickup (cast requestorId) rideId req
 
--- | Shared ride run: the driver calls one passenger, bridged through the masked-call provider (the number stays hidden).
+-- | Shared-route run: the driver calls one seat's rider, bridged through the masked-call provider (the number stays hidden).
 callRideRunPassenger :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> Text -> FlowHandler DCall.CallRes
-callRideRunPassenger (requestorId, _, _) rideId bookingId = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ RideCommon.callRideRunPassenger (cast requestorId) rideId bookingId
+callRideRunPassenger (requestorId, _, _) rideId bookingId = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ SharedRun.callRideRunPassenger (cast requestorId) rideId bookingId
 
 -- One stop update per ride at a time: concurrent taps would otherwise both see a stop as unreached and record it twice.
 withStopLock :: Id Ride.Ride -> Flow APISuccess -> Flow APISuccess

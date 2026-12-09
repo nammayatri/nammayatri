@@ -18,8 +18,6 @@ module SharedLogic.SharedCabPassRules
     isLiveStatus,
     addSkipDays,
     removeSkipDays,
-    formatOtp,
-    otpMatches,
     servesInOrder,
     slotOn,
     slotFor,
@@ -39,7 +37,6 @@ import qualified Domain.Types.FRFSTicketBookingStatus as DStatus
 import qualified Domain.Types.PurchasedPassPayment as DPPP
 import Kernel.Prelude
 import Kernel.Types.Common (Seconds (..))
-import Text.Printf (printf)
 
 -- | Reschedule, skip and cancel close this long before the slot departs; the day's ticket is issued then.
 changeCutoff :: NominalDiffTime
@@ -112,15 +109,6 @@ addSkipDays existing days reason =
 
 removeSkipDays :: [DPPP.SkipDay] -> [DT.Day] -> [DPPP.SkipDay]
 removeSkipDays existing days = filter ((`notElem` days) . (.day)) existing
-
-formatOtp :: Int -> Text
-formatOtp n = T.pack (printf "%04d" (n `mod` 10000) :: String)
-
--- | The stored code is character(4); trim both sides so padding or stray spaces never reject a right code.
-otpMatches :: Maybe Text -> Text -> Bool
-otpMatches mbStored presented = case T.strip <$> mbStored of
-  Just stored -> not (T.null stored) && stored == T.strip presented
-  Nothing -> False
 
 -- | Whether a slot route serves pickup then drop, given the stop positions at which each stop occurs. GTFS lets a stop
 -- occur more than once in a trip, so any drop occurrence after any pickup occurrence counts.

@@ -794,7 +794,6 @@ cretateBookingResIfBookingAlreadyCreated (personId, token) booking = do
             appliedPassId = mbAppliedPassPayment >>= (.passId),
             appliedPassName = mbAppliedPassPayment >>= (.passName),
             startTime = booking.startTime,
-            boardingOtp = Nothing,
             bookingId = booking.id,
             city = merchantOperatingCity.city,
             createdAt = booking.createdAt,

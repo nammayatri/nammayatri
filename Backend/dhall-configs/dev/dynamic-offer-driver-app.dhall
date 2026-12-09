@@ -362,8 +362,6 @@ let AllocatorJobType =
       | WalletIntegrityCheck
       | ChargeWalletPenalty
       | MaterialiseSharedRuns
-      | CorporateRunEvent
-      | CorporateRunAssigned
       | JudgeBehaviour
       | CancelUnassignedScheduledBooking
       >
@@ -484,8 +482,6 @@ let jobInfoMapx =
         , mapValue = True
         }
       , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
-      , { mapKey = AllocatorJobType.CorporateRunEvent, mapValue = True }
-      , { mapKey = AllocatorJobType.CorporateRunAssigned, mapValue = True }
       , { mapKey = AllocatorJobType.CancelUnassignedScheduledBooking
         , mapValue = True
         }

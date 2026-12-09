@@ -17,7 +17,6 @@ module Domain.Action.Beckn.Confirm where
 import BecknV2.OnDemand.Settlement (EstimateOfferDiscount (EstimateOfferDiscount))
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified Data.HashMap.Strict as HM
-import qualified Domain.Action.Internal.RideRun as RideRunInternal
 import qualified Domain.Action.UI.DriverReferral as DUR
 import qualified Domain.Action.UI.Ride.CancelRide.Internal as CancelRideInternal
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
@@ -56,6 +55,7 @@ import qualified SharedLogic.AddOn as SAddOn
 import qualified SharedLogic.Allocator as Alloc
 import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (sendSearchRequestToDrivers')
 import qualified SharedLogic.Booking as SBooking
+import qualified SharedLogic.CallBAP as BP
 import SharedLogic.DriverPool.Types
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.MerchantPaymentMethod
@@ -63,6 +63,7 @@ import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.Ride
 import qualified SharedLogic.RiderDetails as SRD
 import SharedLogic.SearchTry
+import qualified SharedLogic.SharedRun.Materialise as Materialise
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
@@ -76,9 +77,11 @@ import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 import qualified Storage.Queries.Quote as QQuote
+import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RiderDetails as QRD
 import Storage.Queries.RiderDriverCorrelation as SQR
 import qualified Storage.Queries.SearchRequest as QSR
+import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
 import TransactionLogs.Types
@@ -139,7 +142,8 @@ data RideInfo = RideInfo
 handler :: DM.Merchant -> DConfirmReq -> ValidatedQuote -> Flow DConfirmResp
 handler merchant req validatedQuote = do
   booking <- QRB.findById req.bookingId >>= fromMaybeM (BookingDoesNotExist req.bookingId.getId)
-  unless (booking.status == DRB.NEW) $ throwError (BookingInvalidStatus $ show booking.status)
+  -- a shared-route run is one booking that every seat confirms, the later seats after a driver may have taken it
+  unless (booking.status == DRB.NEW || (isSharedRouteTrip booking.tripCategory && booking.status == DRB.TRIP_ASSIGNED)) $ throwError (BookingInvalidStatus $ show booking.status)
   let mbMerchantOperatingCityId = Just booking.merchantOperatingCityId
 
   (storedRiderDetails, isNewRider) <- SRD.getRiderDetails booking.currency merchant.id mbMerchantOperatingCityId req.customerMobileCountryCode req.customerPhoneNumber booking.bapId req.nightSafetyCheck req.consentToShareMobileNumber
@@ -151,7 +155,9 @@ handler merchant req validatedQuote = do
 
   case validatedQuote of
     DriverQuote driver driverQuote -> handleDynamicOfferFlow isNewRider driver driverQuote booking riderDetails
-    StaticQuote quote -> handleStaticOfferFlow isNewRider quote booking riderDetails
+    StaticQuote quote
+      | isSharedRouteTrip booking.tripCategory -> handleSharedRunFlow isNewRider quote booking riderDetails
+      | otherwise -> handleStaticOfferFlow isNewRider quote booking riderDetails
     RideOtpQuote quote -> handleRideOtpFlow isNewRider quote booking riderDetails
     MeterRideQuote driver quote -> handleMeterRideFlow isNewRider driver quote booking riderDetails
   where
@@ -224,6 +230,46 @@ handler merchant req validatedQuote = do
           return True
         Just _ -> return False
 
+    -- A seat on a shared-route run confirms the run's booking (Domain.Action.Beckn.Init bound it to the run). The first
+    -- seat gives the run its driver: the driver ops named in manual mode, else the vehicle bound to its route, else the
+    -- scheduled board and the run's driver search, as any scheduled static offer. Every later seat is acknowledged on
+    -- the run as it stands; when the run already has a driver, that seat is told so at once, as the first seats were.
+    handleSharedRunFlow isNewRider quote booking riderDetails
+      | isJust booking.searchTryId || booking.status /= DRB.NEW = do
+        when isNewRider $ QRD.create riderDetails
+        resp <- mkDConfirmResp Nothing booking riderDetails Nothing
+        when (booking.status == DRB.TRIP_ASSIGNED) $ fork "shared run: tell the new seat its driver" $ tellSeatsTheDriver booking
+        pure resp
+      | otherwise = do
+        transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist booking.merchantOperatingCityId.getId)
+        mbManualDriver <- Materialise.manualDriverOf booking.id
+        handed <- case mbManualDriver of
+          Just (countryCode, mobileNumber) -> do
+            res <- withTryCatch "sharedRun:manualDriver" $ Materialise.assignManualDriver merchant transporterConfig booking countryCode mobileNumber
+            case res of
+              Right () -> pure True
+              Left err -> do
+                logError $ "shared run " <> booking.id.getId <> ": ops' driver " <> mobileNumber <> " could not take it, searching instead: " <> show err
+                pure False
+          Nothing ->
+            maybe (pure False) (\routeCode -> (\case Materialise.Assigned _ -> True; Materialise.Unassigned _ -> False) <$> Materialise.assignBoundVehicle merchant transporterConfig booking routeCode) booking.routeCode
+        if handed
+          then do
+            when isNewRider $ QRD.create riderDetails
+            uBooking <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
+            resp <- mkDConfirmResp Nothing uBooking riderDetails Nothing
+            fork "shared run: tell the seats their driver" $ tellSeatsTheDriver uBooking
+            pure resp
+          else handleStaticOfferFlow isNewRider quote booking riderDetails
+
+    -- the run's RIDE_ASSIGNED, sent again: the rider platform applies it to every seat that has not heard it yet
+    tellSeatsTheDriver booking = do
+      mbRide <- QRide.findActiveByRBId booking.id
+      whenJust mbRide $ \ride -> do
+        driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+        vehicle <- QVehicle.findById ride.driverId >>= fromMaybeM (VehicleNotFound ride.driverId.getId)
+        BP.sendRideAssignedUpdateToBAP booking ride driver vehicle
+
     handleStaticOfferFlow isNewRider quote booking riderDetails = do
       updateBookingDetails isNewRider booking riderDetails
       searchReq0 <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
@@ -262,8 +308,6 @@ handler merchant req validatedQuote = do
       uBooking <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
       -- Listed on the driver board only once the rider has confirmed, not at init.
       when uBooking.isScheduled $ SBooking.addScheduledBookingInRedis uBooking
-      -- the ride is created later without the rider's OTP-less choice; a ride run takes it back at activation
-      when uBooking.isScheduled $ RideRunInternal.rememberConfirmOtpLess uBooking req.enableOtpLessRide
       -- Static offer Confirm: customer is committed at this gate (demand fulfilled).
       -- Driver gets matched later via the new search batch; supply tracking happens
       -- through that flow's StartRide. SETNX-idempotent on bookingId.
@@ -405,8 +449,8 @@ validateRequest subscriber transporterId req now transporterConfig = do
     -- handling as Rental's static-offer branch above (EasyBooking is QuoteBased just like it).
     -- RideOtp mode deliberately not handled yet (never produced at dispatch, see Search.hs).
     EasyBooking OnDemandStaticOffer -> getStaticQuoteDetails booking transporter
-    -- runs are created by the shared-run materialiser, never confirmed over Beckn
-    SharedRoute _ -> throwError . InvalidRequest $ "SharedRoute bookings are not confirmed over Beckn: " <> show booking.tripCategory
+    -- a seat on a shared-route run confirms the run's booking, whose quote is the run's (a static offer)
+    SharedRoute _ -> getStaticQuoteDetails booking transporter
     _ -> throwError . InvalidRequest $ "UNSUPPORTED TYPE CATEGORY" <> show booking.tripCategory
   where
     getDriverQuoteDetails booking transporter = do

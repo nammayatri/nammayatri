@@ -35,6 +35,7 @@ import qualified Domain.Types.Quote as DQ
 import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchTry as DST
+import Domain.Types.SharedRoute (SharedRunSpec)
 import qualified Domain.Types.Trip as DTrip
 import qualified Domain.Types.VehicleServiceTier as Fields
 import qualified Domain.Types.VehicleVariant as Veh
@@ -119,7 +120,10 @@ data InitReq = InitReq
     -- | The group's counts, sent at confirm for quotes, which have no select step.
     numberOfPassengers :: Maybe Int,
     numberOfCheckInBags :: Maybe Int,
-    numberOfCabinBags :: Maybe Int
+    numberOfCabinBags :: Maybe Int,
+    -- | A seat on a shared-route run: the run the seat is on (tag group SHARED_RUN_INFO). The run is made from the
+    -- first seat's init (API.Beckn.Init, SharedLogic.SharedRun.Materialise.ensureRunFromInit); its quote is the item.
+    sharedRun :: Maybe SharedRunSpec
   }
 
 data InitReqDetails = InitReqDeliveryDetails DTDD.DeliveryDetails
@@ -197,6 +201,12 @@ handler merchantId req validatedReq = do
         QST.updateStatus DST.COMPLETED (searchTry.id)
         QST.markReallocationOutcome searchTry
         return (booking, Just driverQuote.driverName, Just driverQuote.driverId.getId)
+      ValidatedQuote validatedQuote
+        | DTrip.isSharedRouteTrip validatedQuote.tripCategory -> do
+          -- a seat on a shared-route run: the run's one booking stands for every seat (the rider platform keeps a
+          -- booking per rider), made with the run's quote from the first seat's init (API.Beckn.Init), its id the quote's
+          booking <- QRB.findById (Id validatedQuote.id.getId) >>= fromMaybeM (BookingDoesNotExist $ "shared run " <> validatedQuote.id.getId)
+          return (booking, Nothing, Nothing)
       ValidatedQuote validatedQuote -> do
         (searchRequestWithLuggage, quote) <- applyPassengerLuggageToQuote req searchRequest validatedQuote
         booking <- buildBooking (mkBuildBookingReq DRB.NEW (Just riderDetails.id) req.mbRiderName) searchRequestWithLuggage quote SLT.PERSONAL quote.id.getId quote.tripCategory now mbPaymentMethod paymentUrl Nothing req.initReqDetails searchRequest.configInExperimentVersions Nothing Nothing Nothing Nothing Nothing Nothing Nothing quote.addOnData

@@ -69,6 +69,30 @@ type SessionAPI res =
         :> Get '[JSON] res
     )
 
+-- | The driver's verbs on one seat of their run, as the rider platform's booking-operation endpoint takes them: the
+-- booking is the seat's (a ticket booking for the shared cab, a ride booking for the corporate shuttle).
+data SharedCabBookingOperation = BOARDED_WITHOUT_CODE | BOARDED_WITH_OTP | NO_SHOW | DROPPED
+  deriving stock (Generic, Show, Eq)
+  deriving anyclass (ToJSON, FromJSON)
+
+data SharedCabBookingOperationReq = SharedCabBookingOperationReq
+  { operation :: SharedCabBookingOperation,
+    vehicleNumber :: Text,
+    otp :: Maybe Text
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON)
+
+type BookingOperationAPI =
+  InternalAPI
+    ( "booking"
+        :> Capture "bookingId" Text
+        :> "operations"
+        :> TokenHeader
+        :> ReqBody '[JSON] SharedCabBookingOperationReq
+        :> Post '[JSON] SharedCabSession
+    )
+
 sessionClient :: Text -> Text -> Text -> Maybe Text -> Maybe Text -> EulerClient (Maybe SharedCabSession)
 sessionClient = client (Proxy @(SessionAPI (Maybe SharedCabSession)))
 
@@ -99,6 +123,11 @@ getSharedCabSession apiKey internalUrl driverId vehicleNumber agencyId mbRideId 
     `catch` \case
       BapProxyResponseError _ code _ _ | code == sessionNotFoundErrorCode -> pure Nothing
       err -> throwError err
+
+-- | One verb on one seat; the rider platform answers with the run's session as it stands after it.
+postSharedCabBookingOperation :: BAPFlow m r => Text -> BaseUrl -> Text -> SharedCabBookingOperationReq -> m SharedCabSession
+postSharedCabBookingOperation apiKey internalUrl bookingId req =
+  callRider internalUrl "PostSharedCabBookingOperation" (client (Proxy @BookingOperationAPI) bookingId (Just apiKey) req) (Proxy @BookingOperationAPI)
 
 sessionNotFoundErrorCode :: Text
 sessionNotFoundErrorCode = "SHARED_CAB_SESSION_NOT_FOUND"

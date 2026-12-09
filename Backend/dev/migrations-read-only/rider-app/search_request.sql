@@ -567,13 +567,3 @@ ALTER TABLE atlas_app.search_request ADD COLUMN silent_reallocation_window_secon
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.search_request ADD COLUMN rescheduled_from_booking_id text ;
-
-
-
-------- SQL updates -------
-
-ALTER TABLE atlas_app.search_request ADD COLUMN shuttle_trip_id text ;
-ALTER TABLE atlas_app.search_request ADD COLUMN shuttle_status text ;
-ALTER TABLE atlas_app.search_request ADD COLUMN shuttle_session text ;
-ALTER TABLE atlas_app.search_request ADD COLUMN shuttle_service_date date ;
-ALTER TABLE atlas_app.search_request ADD COLUMN shuttle_details json ;

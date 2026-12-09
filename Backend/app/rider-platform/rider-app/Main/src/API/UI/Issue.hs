@@ -482,6 +482,7 @@ castRideCardInfoByRideIds rideIds =
       MeterRideDetails d -> d.toLocation
       RentalDetails _ -> Nothing
       EasyBookingDetails _ -> Nothing
+      SharedRouteDetails d -> Just d.toLocation
     mkAddressText loc =
       let addr = loc.address
        in case catMaybes [addr.building, addr.area, addr.street] of

@@ -61,7 +61,9 @@ onTrack ValidatedOnTrackReq {..} = do
   if isValueAddNP
     then do
       whenJust trackUrl $ \trackUrl' -> do
-        void $ QRide.updateTrackingUrl ride.id trackUrl'
+        -- every ride on the BPP ride: a shared-route run's seats share it, each with a ride of its own
+        rides <- QRide.findAllByBPPRideId ride.bppRideId
+        forM_ (if null rides then [ride] else rides) $ \r -> void $ QRide.updateTrackingUrl r.id trackUrl'
     else do
       whenJust trackingLocation $ \trackingLocation' -> do
         logDebug $ "Updating tracking location for ride:" <> show ride.id <> " to " <> show trackingLocation'
@@ -69,7 +71,7 @@ onTrack ValidatedOnTrackReq {..} = do
 
 validateRequest :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r) => OnTrackReq -> m ValidatedOnTrackReq
 validateRequest OnTrackReq {..} = do
-  ride <- QRide.findAnchorByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId:" <> bppRideId.getId)
+  ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId:" <> bppRideId.getId)
   booking <- B.runInReplica $ QBookingLite.findByIdLite ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
   if isValueAddNP && isNothing trackUrl

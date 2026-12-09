@@ -679,6 +679,7 @@ getDistance = \case
   DBooking.RentalDetails _ -> 0
   -- No pre-computed distance stored for EasyBooking either, same as Rental.
   DBooking.EasyBookingDetails _ -> 0
+  DBooking.SharedRouteDetails details -> distanceToHighPrecMeters $ details.distance
 
 mkLegInfoFromBookingAndRide :: GetStateFlow m r c => DBooking.Booking -> Maybe DRide.Ride -> DJourneyLeg.JourneyLeg -> m LegInfo
 mkLegInfoFromBookingAndRide booking mRide journeyLeg = do
@@ -763,6 +764,7 @@ mkLegInfoFromBookingAndRide booking mRide journeyLeg = do
     getBookingDetailsConstructor (DBooking.MeterRideDetails _) = "MeterRideDetails"
     -- Debug label for the new EasyBooking booking-details constructor.
     getBookingDetailsConstructor (DBooking.EasyBookingDetails _) = "EasyBookingDetails"
+    getBookingDetailsConstructor (DBooking.SharedRouteDetails _) = "SharedRouteDetails"
 
 mkLegInfoFromSearchRequest :: (CacheFlow m r, EncFlow m r, EsqDBFlow m r, MonadFlow m) => DSR.SearchRequest -> DJourneyLeg.JourneyLeg -> m LegInfo
 mkLegInfoFromSearchRequest DSR.SearchRequest {..} journeyLeg = do

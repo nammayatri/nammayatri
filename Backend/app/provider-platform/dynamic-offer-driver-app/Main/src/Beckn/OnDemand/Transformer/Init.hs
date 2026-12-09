@@ -10,10 +10,12 @@ import qualified BecknV2.Utils as Utils
 import qualified Data.Aeson as A
 import qualified Data.Maybe
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import qualified Domain.Action.Beckn.Init
 import Domain.Types
 import qualified Domain.Types.DeliveryDetails as DTDD
 import qualified Domain.Types.Location as Location
+import Domain.Types.SharedRoute (SharedRunSpec (..))
 import qualified Domain.Types.Trip as Trip
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
@@ -66,6 +68,7 @@ buildDInitReq subscriber req isValueAddNP = do
       fixedPriceRedemptionMethod = readMaybe . T.unpack =<< Utils.getTag Tag.FIXED_PRICE_REDEMPTION_METHOD orderItem.itemTags
       paymentChargeDetails = PaymentCharge.paymentChargeDetailsFromTags orderItem.itemTags
   let numberOfPassengers = readCountTag Tag.NUMBER_OF_PASSENGERS orderItem.itemTags
+      sharedRun = getSharedRunSpec orderItem.itemTags
       numberOfCheckInBags = readCountTag Tag.NUMBER_OF_CHECKIN_BAGS orderItem.itemTags
       numberOfCabinBags = readCountTag Tag.NUMBER_OF_CABIN_BAGS orderItem.itemTags
   pure $ Domain.Action.Beckn.Init.InitReq {bapCity = bapCity_, bapCountry = bapCountry_, bapId = bapId_, bapUri = bapUri_, fulfillmentId = fulfillmentId_, maxEstimatedDistance = maxEstimatedDistance_, paymentMethodInfo = paymentMethodInfo_, vehicleVariant = vehicleVariant_, bppSubscriberId = bppSubscriberId_, estimateId = estimateId, riderGender = riderGender, addOns = [], ..}
@@ -148,6 +151,24 @@ getIsInsured tagGroups =
         Just "True" -> (Just True, insuredAmount)
         Just "False" -> (Just False, Nothing)
         _ -> (Nothing, Nothing)
+
+-- | The shared-route run a seat's init names (tag group SHARED_RUN_INFO), when the item carries one: the route, the
+-- trip, the service day and the run's stops (JSON), plus in manual mode the driver ops chose for it.
+getSharedRunSpec :: Maybe [Spec.TagGroup] -> Maybe SharedRunSpec
+getSharedRunSpec tagGroups = do
+  routeCode <- Utils.getTag Tag.SHARED_RUN_ROUTE_CODE tagGroups
+  tripId <- Utils.getTag Tag.SHARED_RUN_TRIP_ID tagGroups
+  serviceDate <- readMaybe . T.unpack =<< Utils.getTag Tag.SHARED_RUN_SERVICE_DATE tagGroups
+  stops <- A.decodeStrict . TE.encodeUtf8 =<< Utils.getTag Tag.SHARED_RUN_STOPS tagGroups
+  pure
+    SharedRunSpec
+      { routeCode,
+        tripId,
+        serviceDate,
+        stops,
+        driverMobileNumber = Utils.getTag Tag.SHARED_RUN_DRIVER_MOBILE tagGroups,
+        driverMobileCountryCode = Utils.getTag Tag.SHARED_RUN_DRIVER_COUNTRY_CODE tagGroups
+      }
 
 readCountTag :: Tag.BecknTag -> Maybe [Spec.TagGroup] -> Maybe Int
 readCountTag tag tagGroups = readMaybe . T.unpack =<< Utils.getTag tag tagGroups

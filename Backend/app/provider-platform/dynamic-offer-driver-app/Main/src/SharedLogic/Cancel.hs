@@ -66,11 +66,8 @@ import qualified SharedLogic.FleetEngine as FleetEngine
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import SharedLogic.MerchantPaymentMethod
 import SharedLogic.Ride (multipleRouteKey, searchRequestKey)
-import qualified SharedLogic.Ride as SRide
 import SharedLogic.SearchTry
 import qualified SharedLogic.SearchTryLocker as CS
-import qualified SharedLogic.SharedRun.Corporate as CorporateRun
-import qualified SharedLogic.SharedRun.Search as SharedRunSearch
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as QMPM
@@ -138,8 +135,7 @@ reAllocateBookingIfPossible ::
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m,
-    SRide.InitializeRideFlow m r c
+    Analytics.PublishesFleetAnalytics m
   ) =>
   Bool ->
   Bool ->
@@ -161,42 +157,16 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
     DTC.InterCity DTC.OneWayOnDemandStaticOffer _ -> reallocateStaticOffer
     DTC.Delivery DTC.OneWayOnDemandDynamicOffer -> reallocateDynamicOffer
     DTC.OneWay DTC.OneWayOnDemandStaticOffer -> reallocateStaticOffer
-    -- a corporate-shuttle run its driver dropped (or whose pre-ride activation failed) is searched again on the same
-    -- booking; a cancel by ops, or one after the run's start, ends it
+    -- a dropped run is not re-offered through the on-demand path; the shared-run fallback job
+    -- re-assigns it from the owned fleet or the curated board (module A)
+    -- a shared-route run its driver dropped before it left (or whose activation failed) is searched again on its one
+    -- booking (the single-booking static reallocation: the rider platform keeps every seat's booking and marks them
+    -- awaiting a driver); a cancel by ops or by the rider platform, or one after the run has left, ends the run
     DTC.SharedRoute _
-      | bookingCReason.source `elem` [SBCR.ByDriver, SBCR.ByApplication, SBCR.ByAllocator] -> researchSharedRun
+      | bookingCReason.source `elem` [SBCR.ByDriver, SBCR.ByApplication, SBCR.ByAllocator] -> reallocateSharedRun
       | otherwise -> cancelRideTransactionForNonReallocation Nothing Nothing
     _ -> cancelRideTransactionForNonReallocation Nothing Nothing
   where
-    -- The static reallocation without its rider-platform half (a run has no BAP) and without a replacement booking:
-    -- the run's own booking goes back to NEW and onto the scheduled board, the dropping driver is kept out of its
-    -- search, and the scheduled search is queued again (its rounds, NYOwned silent assign first, then popups).
-    researchSharedRun = do
-      now <- getCurrentTime
-      if booking.startTime <= now
-        then cancelRideTransactionForNonReallocation Nothing Nothing
-        else do
-          quote <- QQuote.findById (Id booking.quoteId) >>= fromMaybeM (QuoteNotFound booking.quoteId)
-          searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
-          transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
-          DP.addDriverToSearchCancelledList (fromMaybe 3600 transporterConfig.driverSearchBlacklistDurationSeconds) searchReq.id ride.driverId
-          QRB.updateStatus booking.id SRB.NEW
-          let reopened = booking{SRB.status = SRB.NEW}
-          -- the triggering cancel's marker would otherwise block the next driver's assignment for its TTL
-          CS.markBookingCancellationCompleted booking.id
-          void $ addScheduledBookingInRedis reopened
-          result <- withTryCatch "sharedRun:research" $ SharedRunSearch.startRunSearch merchant searchReq quote reopened True
-          case result of
-            Right _ -> do
-              logInfo $ "shared run " <> booking.id.getId <> " dropped by " <> show bookingCReason.source <> "; back to NEW and searched again"
-              -- a corporate run's employees wait for the next driver on the rider app
-              CorporateRun.queueRunEvent booking (Just ride.id) "DRIVER_DROPPED" Nothing Nothing
-              return True
-            Left err -> do
-              logError $ "UNASSIGNED_SHUTTLE_RUN: shared run " <> booking.id.getId <> " could not be searched again: " <> show err
-              removeBookingFromRedis reopened
-              cancelRideTransactionForNonReallocation (Just reopened) Nothing
-
     reallocateDynamicOffer = do
       now <- getCurrentTime
       driverQuote <- QDQ.findById (Id booking.quoteId) >>= fromMaybeM (QuoteNotFound booking.quoteId)
@@ -213,6 +183,17 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       if isRepeatSearch || (isForceReallocation && (not bppReallocationAllowed || underRepeatCap))
         then performDynamicOfferReallocation transporterConfig driverQuote searchReq searchTry
         else cancelRideTransactionForNonReallocation Nothing (Just searchTry.estimateId)
+
+    reallocateSharedRun = do
+      now <- getCurrentTime
+      quote <- QQuote.findById (Id booking.quoteId) >>= fromMaybeM (QuoteNotFound booking.quoteId)
+      searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+      mbSearchTry <- QST.findLastByRequestId quote.searchRequestId
+      transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
+      case mbSearchTry of
+        -- a run handed to its driver without a search (a vehicle bound to the route, ops' driver) has no try to repeat
+        Just searchTry | booking.startTime > now -> performStaticOfferReallocation' True quote searchReq searchTry transporterConfig now
+        _ -> cancelRideTransactionForNonReallocation Nothing Nothing
 
     reallocateStaticOffer = do
       now <- getCurrentTime
@@ -249,7 +230,7 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
     performDynamicOfferReallocation' transporterConfig driverQuote searchReq searchTry = do
       let searchBlacklistTtl = fromMaybe 3600 transporterConfig.driverSearchBlacklistDurationSeconds
       DP.addDriverToSearchCancelledList searchBlacklistTtl searchReq.id ride.driverId
-      let singleBooking = transporterConfig.enableBppReallocation == Just True
+      let singleBooking = forceSingleBooking || transporterConfig.enableBppReallocation == Just True
       -- Reuse the same booking (one order.id): flip it back from CANCELLED to NEW so the re-broadcast's
       -- accept can auto-assign onto it. Pricing is rewritten at accept (dynamic fare is per-driver).
       when singleBooking $ QRB.updateStatus booking.id SRB.NEW
@@ -289,9 +270,10 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
         Just betterDriverSearchTry -> do
           QST.promoteBetterDriverSearchToReallocation betterDriverSearchTry.id
           return True
-        Nothing -> performStaticOfferReallocation' quote searchReq searchTry transporterConfig now
+        Nothing -> performStaticOfferReallocation' False quote searchReq searchTry transporterConfig now
 
-    performStaticOfferReallocation' quote searchReq searchTry transporterConfig now = do
+    -- forceSingleBooking: the booking is kept whatever the city's reallocation setting (a shared-route run)
+    performStaticOfferReallocation' forceSingleBooking quote searchReq searchTry transporterConfig now = do
       let searchBlacklistTtl = fromMaybe 3600 transporterConfig.driverSearchBlacklistDurationSeconds
       DP.addDriverToSearchCancelledList searchBlacklistTtl searchReq.id ride.driverId
       (newBooking, newQuote) <- createNewBookingAndQuote quote transporterConfig now searchReq

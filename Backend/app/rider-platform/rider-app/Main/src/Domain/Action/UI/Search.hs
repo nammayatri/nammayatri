@@ -909,12 +909,6 @@ buildSearchRequest searchRequestId mbClientId person pickup merchantOperatingCit
         isSilentReallocationEnabled = mbIsSilentReallocationEnabled,
         silentReallocationWindowSeconds = mbSilentReallocationWindowSeconds,
         rescheduledFromBookingId = Nothing, -- set by 'search' for a reschedule search
-        -- only a corporate shuttle trip (Storage.Queries.ShuttleTrip) sets these; a ride search never does
-        shuttleSession = Nothing,
-        shuttleServiceDate = Nothing,
-        shuttleStatus = Nothing,
-        shuttleTripId = Nothing,
-        shuttleDetails = Nothing,
         ..
       }
   where

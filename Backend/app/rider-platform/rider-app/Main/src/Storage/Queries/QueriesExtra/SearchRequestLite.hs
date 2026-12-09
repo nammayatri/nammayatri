@@ -27,10 +27,10 @@ import qualified Storage.Queries.Transformers.SearchRequest
 findByIdLite :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.SearchRequest.SearchRequest -> m (Maybe SearchRequestLite)
 findByIdLite id = findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
--- | The rider's last ride search in KV, for the multiple-search guard of the search API. A corporate shuttle trip is a
--- search request too (Storage.Queries.ShuttleTrip), made ahead by a job: it is not the rider's search, so it is left out.
+-- | The rider's last ride search in KV, for the multiple-search guard of the search API. A corporate shuttle seat is a
+-- search request too (SharedLogic.CorporateShuttle.Trips), made ahead by a job: not the rider's search, so left out by its preferred option.
 findLastSearchRequestInKVLite :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m (Maybe SearchRequestLite)
-findLastSearchRequestInKVLite (Kernel.Types.Id.Id riderId) = findAllFromKvRedis [Se.And [Se.Is Beam.riderId $ Se.Eq riderId, Se.Is Beam.shuttleSession $ Se.Eq Nothing]] (Just $ Se.Desc Beam.createdAt) <&> listToMaybe
+findLastSearchRequestInKVLite (Kernel.Types.Id.Id riderId) = findAllFromKvRedis [Se.And [Se.Is Beam.riderId $ Se.Eq riderId, Se.Or [Se.Is Beam.riderPreferredOption $ Se.Eq Nothing, Se.Is Beam.riderPreferredOption $ Se.Not $ Se.Eq (Just Domain.Types.RiderPreferredOption.SharedRoute)]]] (Just $ Se.Desc Beam.createdAt) <&> listToMaybe
 
 data SearchRequestLite = SearchRequestLite
   { allJourneysLoaded :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

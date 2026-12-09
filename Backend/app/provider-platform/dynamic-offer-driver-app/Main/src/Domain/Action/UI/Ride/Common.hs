@@ -15,10 +15,7 @@ module Domain.Action.UI.Ride.Common
     mkDriverRideRes,
     translatedTierName,
     withSharedRunPassengers,
-    fetchRideRunPassengers,
-    callRideRunPassenger,
-    withRideRunPassengers,
-    applyRideRunOtpLessAtActivation,
+    fetchSharedRunPassengers,
     CallingNumberType (..),
     CallingNumberAPIEntity (..),
     ResolvedCalling (..),
@@ -31,7 +28,6 @@ module Domain.Action.UI.Ride.Common
     getRentalStops,
     getCurrentRentalStops,
     withRideStopsLock,
-    confirmRideRunPickup,
     waitForRideStopsLock,
     getRentalStopsVersion,
     setRentalStopsVersion,
@@ -44,7 +40,7 @@ import qualified BecknV2.OnDemand.FareBreakup.Core as Fields
 import BecknV2.OnDemand.FareBreakup.SubItems (FareUIComponent (..), FareUIComponentType (..), FareUISection (..), FareUISubItem (..), computeFareBreakupLines)
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
-import Control.Monad (forM, mfilter, unless, when)
+import Control.Monad (forM, mfilter, unless)
 import Data.Aeson (FromJSON, ToJSON)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Types as A
@@ -62,8 +58,6 @@ import Data.Text (Text, pack)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime, diffUTCTime)
-import qualified Domain.Action.Internal.RideRun as RideRunInternal
-import qualified Domain.Action.UI.Call as DCall
 import qualified Domain.Action.UI.Location as DLocUI
 import qualified Domain.Action.UI.RideEvidence as RideEvidence
 import qualified Domain.Types as DTC
@@ -89,7 +83,6 @@ import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import Domain.Types.OnUpdate (RentalStop (..))
 import qualified Domain.Types.ParcelType as DParcel
 import Domain.Types.PaymentChargeBearer (PaymentChargeBearer (..))
-import qualified Domain.Types.Person as DPerson
 import qualified Domain.Types.Rating as DRating
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as RD
@@ -105,11 +98,10 @@ import GHC.Generics (Generic)
 import Kernel.Beam.Functions (runInReplica)
 import qualified Kernel.External.Maps as Maps
 import qualified Kernel.External.Types as KET
-import Kernel.Prelude (MonadMask, asks, finally, readMaybe, roundToIntegral, safeInit, threadDelay, whenJust)
+import Kernel.Prelude (MonadMask, asks, finally, readMaybe, roundToIntegral, safeInit, threadDelay)
 import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Storage.InMem as IM
-import Kernel.Types.APISuccess (APISuccess (..))
 import Kernel.Types.CacheFlow (CacheFlow)
 import Kernel.Types.Common (BaseUrl, Centesimal, Distance, EncFlow, EsqDBFlow, HighPrecMeters, Meters, Minutes, MonadFlow, Months, Seconds, convertHighPrecMetersToDistance, convertMetersToDistance)
 import Kernel.Types.Confidence (Confidence)
@@ -117,7 +109,7 @@ import qualified Kernel.Types.Distance as Fields
 import Kernel.Types.Id
 import Kernel.Types.Price
 import qualified Kernel.Types.Time as Fields
-import Kernel.Utils.Common (fromMaybeM, generateGUID, logError, logInfo, logTagInfo, throwError, withTryCatch)
+import Kernel.Utils.Common (fromMaybeM, logError, throwError, withTryCatch)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
@@ -137,26 +129,20 @@ import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoice
 import SharedLogic.ManualTollCharge (isManualTollChargeEnabled)
 import qualified SharedLogic.RideFootnotes as RFN
 import SharedLogic.Settlement (driverTaxRates, netTaxExclusive, netTaxInclusive, netTotalTaxInclusive)
-import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import SharedLogic.Type (BillingCategory)
 import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.BookingCancellationReason as QBCR
-import qualified Storage.Queries.CallStatus as QCallStatus
 import qualified Storage.Queries.CancellationDuesDetails as QCDD
-import qualified Storage.Queries.DriverStopPickupCount as QDSPC
 import qualified Storage.Queries.FareParameters as SQFP
 import qualified Storage.Queries.Location as QLoc
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Ride as QRide
-import qualified Storage.Queries.RideExtra as QRideE
 import qualified Storage.Queries.RiderDetails as QRiderDetails
 import qualified Storage.Queries.StopInformation as QSI
-import qualified Tools.Call as TCall
 import Tools.DynamicLogic (getAppDynamicLogic)
-import Tools.Error (BookingError (BookingNotFound), GenericError (InvalidRequest), LocationMappingError (..))
+import Tools.Error (GenericError (InvalidRequest), LocationMappingError (..))
 import qualified Tools.Fields as Fields
 import qualified Tools.Utils as Tools
 import Prelude hiding (id)
@@ -329,12 +315,8 @@ data DriverRideRes = DriverRideRes
     enableManualArrival :: Maybe Bool,
     routeCode :: Maybe Text,
     sharedRunPassengers :: Maybe [CallBAPInternal.SharedRunPassenger],
-    -- a shared ride-hailing run: the passengers on this ride (filled for the active ride only, read live from the BAP)
-    rideRunPassengers :: Maybe [CallBAPInternal.RideRunPassenger],
-    isSharedRun :: Maybe Bool,
     invoiceId ::
-      Maybe Text, -- finance invoice id (booking.financeInvoiceId); the client fetches the PDF on demand via /finance/invoice/pdf (kept out of the hot list path — no per-row presign)
-    tripId :: Maybe Text
+      Maybe Text -- finance invoice id (booking.financeInvoiceId); the client fetches the PDF on demand via /finance/invoice/pdf (kept out of the hot list path — no per-row presign)
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -1053,11 +1035,8 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         customerRating = mbRiderDetails >>= (.customerRating),
         showRoutePerRequest,
         enableManualArrival,
-        routeCode = ride.routeCode <|> booking.routeCode,
-        tripId = ride.tripId <|> booking.tripId,
+        routeCode = ride.routeCode,
         sharedRunPassengers = Nothing,
-        rideRunPassengers = Nothing,
-        isSharedRun = Nothing,
         invoiceId = mbInvoiceId
       }
 
@@ -1078,9 +1057,10 @@ pickSlabBy threshold value slabs = do
 
 withSharedRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes -> Flow DriverRideRes
 withSharedRunPassengers fetch ride booking res
-  | fetch && DTC.isSharedRouteTrip booking.tripCategory && not (CorporateRun.isCorporateRun booking) && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
+  | fetch && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
     passengers <- fetchSharedRunPassengers ride.id
-    pure res {sharedRunPassengers = Just passengers}
+    -- the rider's number stays on this side, for the driver's masked call (Domain.Action.UI.Ride.SharedRun)
+    pure res {sharedRunPassengers = Just (map (\p -> p {CallBAPInternal.mobileNumber = Nothing, CallBAPInternal.mobileCountryCode = Nothing}) passengers)}
   | otherwise = pure res
 
 fetchSharedRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.SharedRunPassenger]
@@ -1091,102 +1071,6 @@ fetchSharedRunPassengers runRideId = do
     Left err -> do
       logError $ "Shared-run passengers failed for ride " <> runRideId.getId <> ": " <> T.pack (show err)
       pure []
-
--- | A shared ride-hailing run is an ordinary ride whose passengers live on the BAP; no column marks it, so only an
--- active ride that could be a run reads them: one with stops, or an OTP-less one (a run with a single pickup and drop
--- has no stops, but is always OTP-less). The BAP pushes the list on every change and it is read from Redis here
--- (see 'RideRunInternal.rideRunPassengers'). Normal rides read an empty list and stay unmarked.
-withRideRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes -> Flow DriverRideRes
-withRideRunPassengers fetch ride booking res
-  | fetch && couldBeRun && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
-    passengers <- fetchRideRunPassengers ride.id
-    pure $
-      if null passengers
-        then res
-        else res {rideRunPassengers = Just passengers, isSharedRun = Just True}
-  | otherwise = pure res
-  where
-    -- a corporate-shuttle run's employees are a ride run on the rider app (SharedRun.Corporate); other shared-route runs are not
-    couldBeRun
-      | DTC.isSharedRouteTrip booking.tripCategory = CorporateRun.isCorporateRun booking
-      | otherwise = not (null booking.stops) || ride.enableOtpLessRide == Just True
-
--- | A scheduled ride run's ride is created when the driver accepts, without the OTP-less choice the anchor sent at
--- confirm (see 'RideRunInternal.rememberConfirmOtpLess'). At activation the passengers are on the run, so if this ride
--- is a run and differs from that choice, it takes the choice. Not a run, nothing kept, or already matching: unchanged.
--- Asks the BAP only when the kept choice differs, so other scheduled rides do no extra work beyond one Redis read.
-applyRideRunOtpLessAtActivation :: DRide.Ride -> Flow DRide.Ride
-applyRideRunOtpLessAtActivation ride = do
-  mbAtConfirm <- Redis.safeGet (RideRunInternal.rideRunConfirmOtpLessKey ride.bookingId)
-  case mbAtConfirm of
-    Just atConfirm
-      | fromMaybe False ride.enableOtpLessRide /= atConfirm -> do
-        passengers <- fetchRideRunPassengers ride.id
-        if null passengers
-          then pure ride
-          else do
-            QRideE.updateEnableOtpLessRide ride.id (Just atConfirm)
-            logInfo $ "Ride run " <> ride.id.getId <> ": OTP-less set to " <> pack (show atConfirm) <> " at activation, as at confirm"
-            pure ride {DRide.enableOtpLessRide = Just atConfirm}
-    _ -> pure ride
-
--- | Kept on this side (the BAP pushes the list on every change), so the driver's polls make no call to the BAP.
-fetchRideRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.RideRunPassenger]
-fetchRideRunPassengers = RideRunInternal.rideRunPassengers
-
--- | The driver confirmed who got in at a pickup of a ride run: forwarded to the BAP, which boards the ticked passengers
--- and cancels the no-shows. The app sends it before the start / depart-stop call.
-confirmRideRunPickup :: Id DPerson.Person -> Id DRide.Ride -> CallBAPInternal.ConfirmRunPickupReq -> Flow APISuccess
-confirmRideRunPickup driverId rideId req = do
-  ride <- QRide.findById rideId >>= fromMaybeM (InvalidRequest $ "Ride not found: " <> rideId.getId)
-  when (ride.driverId /= driverId) $ throwError (InvalidRequest "This ride belongs to another driver")
-  when (ride.status `notElem` [DRide.NEW, DRide.INPROGRESS]) $
-    throwError $ InvalidRequest ("Pickups can only be confirmed on an active ride: " <> T.pack (show ride.status))
-  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  -- a corporate-shuttle run's employees are a ride run on the rider platform: confirmed there when the driver named
-  -- anyone (a run nobody rides has nothing to confirm); other shared-route runs have no ride run behind them
-  let confirmWithRiderPlatform
-        | CorporateRun.isCorporateRun booking = not (null req.boardedBookingIds && null req.noShowBookingIds)
-        | otherwise = not (DTC.isSharedRouteTrip booking.tripCategory)
-  when confirmWithRiderPlatform $ do
-    bap <- asks (.appBackendBapInternal)
-    _ <- CallBAPInternal.confirmRunPickup bap.apiKey bap.url rideId.getId req
-    pure ()
-  whenJust req.stopId $ \stopId -> recordRunStopPickups ride booking (Id stopId) (length req.boardedBookingIds)
-  pure Success
-
--- | The driver calls one passenger of their ride run. The rider platform gives the passenger's number to this backend
--- only, and the call is bridged through the masked-call provider as on a normal ride: it rings the driver, then the
--- passenger, and neither sees the other's number.
-callRideRunPassenger :: Id DPerson.Person -> Id DRide.Ride -> Text -> Flow DCall.CallRes
-callRideRunPassenger driverId rideId bookingId = do
-  ride <- QRide.findById rideId >>= fromMaybeM (InvalidRequest $ "Ride not found: " <> rideId.getId)
-  when (ride.driverId /= driverId) $ throwError (InvalidRequest "This ride belongs to another driver")
-  when (ride.status `notElem` [DRide.NEW, DRide.INPROGRESS]) $
-    throwError $ InvalidRequest ("Passengers can only be called on an active ride: " <> T.pack (show ride.status))
-  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  bap <- asks (.appBackendBapInternal)
-  passenger <- CallBAPInternal.getRideRunPassengerPhone bap.apiKey bap.url rideId.getId bookingId
-  driverPhone <- DCall.getDriverPhone ride
-  callStatusId <- generateGUID
-  callResp <- TCall.initiateCall booking.providerId booking.merchantOperatingCityId (DCall.driverCallReq driverPhone (passenger.mobileCountryCode <> passenger.mobileNumber) callStatusId rideId.getId)
-  logTagInfo ("RideId: " <> rideId.getId) ("Call initiated from driver to run passenger " <> bookingId)
-  callStatus <- DCall.buildDriverCallStatus callStatusId rideId.getId booking.providerId booking.merchantOperatingCityId callResp
-  QCallStatus.create callStatus
-  pure $ DCall.CallRes callStatusId
-
--- | Adds the riders boarded at a stop of a shared run to the driver's pickup count at that stop (keyed by the stop
--- code the materialiser keeps in the Location's address extras). A stop is counted once per ride: a resent or
--- corrected confirmation does not add again.
-recordRunStopPickups :: DRide.Ride -> DRB.Booking -> Id DLoc.Location -> Int -> Flow ()
-recordRunStopPickups ride booking stopId boarded =
-  when (DTC.isSharedRouteTrip booking.tripCategory && boarded > 0) $ do
-    let mbStopCode = find ((== stopId) . (.id)) (booking.fromLocation : booking.stops <> maybeToList booking.toLocation) >>= (.address.extras)
-    case mbStopCode of
-      Nothing -> logError $ "run pickup: stop " <> stopId.getId <> " is not a coded stop of ride " <> ride.id.getId
-      Just stopCode -> do
-        firstConfirmation <- Redis.setNxExpire ("runStopPickupCounted:" <> ride.id.getId <> ":" <> stopId.getId) (3 * 86400) True
-        when firstConfirmation $ QDSPC.addPickups ride.driverId booking.merchantOperatingCityId stopCode boarded
 
 -- calculateLocations moved from UI.Ride
 makeStop :: [DSI.StopInformation] -> DLoc.Location -> Stop

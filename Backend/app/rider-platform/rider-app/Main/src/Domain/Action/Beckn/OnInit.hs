@@ -120,7 +120,10 @@ createFareBreakup booking fareParams = do
 onInit :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, HedisFlow m r, Metrics.HasBAPMetrics m r) => OnInitReq -> m (OnInitRes, DRB.Booking)
 onInit req = do
   whenJust req.bppBookingId $ QRideB.updateBPPBookingId req.bookingId
-  void $ QRideB.updatePaymentInfo req.bookingId req.estimatedFare req.discount req.estimatedFare req.paymentUrl -- TODO : 4th parameter is discounted fare (not implemented)
+  booking0 <- QRideB.findById req.bookingId >>= fromMaybeM (BookingDoesNotExist req.bookingId.getId)
+  -- a seat on a shared-route run keeps its own fare: the BPP's price is the run's, not the seat's
+  unless (hasSharedRouteTrip booking0.tripCategory) $
+    void $ QRideB.updatePaymentInfo req.bookingId req.estimatedFare req.discount req.estimatedFare req.paymentUrl -- TODO : 4th parameter is discounted fare (not implemented)
   whenJust req.commission $ QRideB.updateCommission req.bookingId . Just
   when (isJust req.paymentCharge || isJust req.paymentChargeBearer) $ QRideB.updatePaymentCharge req.bookingId req.paymentCharge req.paymentChargeBearer
   booking <- QRideB.findById req.bookingId >>= fromMaybeM (BookingDoesNotExist req.bookingId.getId)
@@ -207,6 +210,7 @@ onInit req = do
       DRB.RentalDetails _ -> Nothing
       -- EasyBooking is destination-less like Rental — no toLocation to report on init.
       DRB.EasyBookingDetails _ -> Nothing
+      DRB.SharedRouteDetails details -> Just details.toLocation
       DRB.OneWayDetails details -> Just details.toLocation
       DRB.DriverOfferDetails details -> Just details.toLocation
       DRB.OneWaySpecialZoneDetails details -> Just details.toLocation
@@ -311,6 +315,7 @@ buildOnInitResFromBooking bookingId = do
       DRB.RentalDetails _ -> Nothing
       -- EasyBooking is destination-less like Rental — no toLocation to report on init.
       DRB.EasyBookingDetails _ -> Nothing
+      DRB.SharedRouteDetails details -> Just details.toLocation
       DRB.OneWayDetails details -> Just details.toLocation
       DRB.DriverOfferDetails details -> Just details.toLocation
       DRB.OneWaySpecialZoneDetails details -> Just details.toLocation

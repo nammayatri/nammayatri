@@ -145,7 +145,7 @@ Booking:
     BookingDetails:
       # EasyBookingDetails reuses RentalBookingDetails's shape (its stops are always empty) — both
       # are destination-less bookings, so no new booking-details type/table was needed.
-      enum: OneWayDetails OneWayBookingDetails,RentalDetails RentalBookingDetails,DriverOfferDetails OneWayBookingDetails,OneWaySpecialZoneDetails OneWaySpecialZoneBookingDetails,InterCityDetails InterCityBookingDetails, AmbulanceDetails AmbulanceBookingDetails, DeliveryDetails DeliveryBookingDetails, MeterRideDetails MeterRideBookingDetails, EasyBookingDetails RentalBookingDetails
+      enum: OneWayDetails OneWayBookingDetails,RentalDetails RentalBookingDetails,DriverOfferDetails OneWayBookingDetails,OneWaySpecialZoneDetails OneWaySpecialZoneBookingDetails,InterCityDetails InterCityBookingDetails, AmbulanceDetails AmbulanceBookingDetails, DeliveryDetails DeliveryBookingDetails, MeterRideDetails MeterRideBookingDetails, EasyBookingDetails RentalBookingDetails, SharedRouteDetails SharedRouteBookingDetails
       derive': Generic,Show,FromJSON,ToJSON
     OneWayBookingDetails:
       stops: "[Location]"
@@ -185,6 +185,14 @@ Booking:
       derive': Generic,Show,FromJSON,ToJSON
       distanceCovered: Maybe Distance
       toLocation: Maybe Location
+    # A seat on a shared-route run (corporate shuttle): the rider's own leg, pickup stop to drop stop. `stops` are the
+    # run's stops in driving order, one copy per run under the run's key (the booking's item id) in location_mapping,
+    # never this booking's own mapping rows (Storage.Queries.Transformers.Booking).
+    SharedRouteBookingDetails:
+      toLocation: Location
+      distance: Distance
+      stops: "[Location]"
+      derive': Generic,Show,FromJSON,ToJSON
 
   fields:
     id: Id Booking
@@ -466,7 +474,7 @@ Booking:
       - distance: getDistance bookingDetails|E
     fromTType:
       - mappings: Storage.Queries.LocationMapping.findByEntityId id|EM
-      - toBookingDetailsAndFromLocation': Storage.Queries.Transformers.Booking.toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings distance fareProductType tripCategory toLocationId fromLocationId stopLocationId otpCode isUpgradedToCab distanceUnit distanceValue hasStops parcelType parcelQuantity|EM
+      - toBookingDetailsAndFromLocation': Storage.Queries.Transformers.Booking.toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings distance fareProductType tripCategory toLocationId fromLocationId stopLocationId otpCode isUpgradedToCab distanceUnit distanceValue hasStops parcelType parcelQuantity fulfillmentId|EM
   fromTType:
     providerUrl: parseBaseUrl providerUrl|EM
     isBookingUpdated: (fromMaybe False isBookingUpdated)|E

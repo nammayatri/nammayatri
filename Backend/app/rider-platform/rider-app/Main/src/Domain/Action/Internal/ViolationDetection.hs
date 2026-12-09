@@ -13,6 +13,7 @@ import Kernel.Types.APISuccess
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common (fromMaybeM, logDebug)
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Ride as QRide
 import qualified Tools.Fields as Fields
@@ -29,7 +30,7 @@ data ViolationDetectionReq = ViolationDetectionReq
 violationDetection :: ViolationDetectionReq -> Flow APISuccess
 violationDetection ViolationDetectionReq {..} = do
   logDebug $ "Stop detected in BAP for driverId:" <> driverId.getId
-  ride <- QRide.findAnchorByBPPRideId rideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> rideId.getId)
+  ride <- QRide.findByBPPRideId rideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> rideId.getId)
   booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
   case detectionData of
     OverSpeedingDetection _ -> do
@@ -56,7 +57,10 @@ violationDetection ViolationDetectionReq {..} = do
                 Just (DTC.Rental _) -> logDebug $ "Skipping safety alert for rental ride with id" <> rideId.getId
                 Just (DTC.IntercityRental _ _) -> logDebug $ "Skipping safety alert for rental ride with id" <> rideId.getId
                 Just (DTC.InterCity _ _) -> logDebug $ "Skipping safety alert for intercity ride with id" <> rideId.getId
-                _ -> Notify.notifySafetyAlert booking (show $ Enums.RIDE_STOPPAGE)
+                _ -> do
+                  -- a shared-route run: every seat on board is told
+                  alerted <- if Seats.isSeat booking then Seats.onBoard rideId else pure [booking]
+                  forM_ alerted $ \b -> Notify.notifySafetyAlert b (show $ Enums.RIDE_STOPPAGE)
             else do
               logDebug $ "Anti-Violation detected for ride with id" <> rideId.getId
         _ -> logDebug $ "Skipping safety alert for ride with id" <> rideId.getId

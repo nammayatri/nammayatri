@@ -56,10 +56,8 @@ import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.GoogleTranslate (TranslateFlow)
-import qualified SharedLogic.Ride as SRide
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
-import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import qualified Storage.CachedQueries.ValueAddNP as CValueAddNP
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
@@ -122,8 +120,7 @@ type ScheduledRideAssignedOnUpdateFlow m r c =
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m,
-    SRide.InitializeRideFlow m r c
+    Analytics.PublishesFleetAnalytics m
   )
 
 sendScheduledRideAssignedOnUpdate ::
@@ -309,8 +306,6 @@ activateScheduledRide driverId bookingId booking ride driver vehicle transporter
     QDI.updateTripCategoryAndTripEndLocationByDriverId driverId (Just ride.tripCategory) (Just (Maps.LatLong toLoc.lat toLoc.lon))
   void $ QRide.updateStatus ride.id DRide.NEW
   void $ LF.rideDetails ride.id DRide.NEW booking.providerId ride.driverId booking.fromLocation.lat booking.fromLocation.lon (Just ride.isAdvanceBooking) (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = transporterConfig.enableManualArrival}))
-  -- a corporate-shuttle run gets no Beckn activation push (below): its employees' rides follow through a run event
-  CorporateRun.queueRunEvent booking (Just ride.id) "ACTIVATED" Nothing Nothing
   -- Forked: a BAP NACK throws, and the tail below still has the pickup monitor to schedule.
   fork "scheduled ride activation push to BAP" $ do
     notifyDriverOnScheduledRideAssigned booking ride driver
@@ -386,8 +381,7 @@ cancelOrReallocate ::
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m,
-    SRide.InitializeRideFlow m r c
+    Analytics.PublishesFleetAnalytics m
   ) =>
   DRide.Ride ->
   Text ->

@@ -4,7 +4,9 @@ import Control.Applicative ((<|>))
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
+import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
+import qualified Domain.Types.RiderPreferredOption as DRPO
 import Domain.Types.SearchRequest
 import EulerHS.Prelude (whenNothingM_)
 import Kernel.Beam.Functions
@@ -58,14 +60,14 @@ updateHasBetterPointSuggestion (Id searchRequestId) =
     [Se.Set BeamSR.hasBetterPointSuggestion (Just True)]
     [Se.Is BeamSR.id (Se.Eq searchRequestId)]
 
--- | The rider's latest ride search. A corporate shuttle trip is a search request too (Storage.Queries.ShuttleTrip), made
--- ahead by a job and never one the rider made, so it is left out.
+-- | The rider's latest ride search. A corporate shuttle seat is a search request too (SharedLogic.CorporateShuttle.Trips),
+-- made ahead by a job and never one the rider typed, so it is left out by its preferred option.
 findLatestSearchRequest :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe SearchRequest)
-findLatestSearchRequest (Id riderId) = findAllWithOptionsKV [Se.And [Se.Is BeamSR.riderId $ Se.Eq riderId, Se.Is BeamSR.shuttleSession $ Se.Eq Nothing]] (Se.Desc BeamSR.createdAt) (Just 1) Nothing <&> listToMaybe
+findLatestSearchRequest (Id riderId) = findAllWithOptionsKV [Se.And [Se.Is BeamSR.riderId $ Se.Eq riderId, Se.Or [Se.Is BeamSR.riderPreferredOption $ Se.Eq Nothing, Se.Is BeamSR.riderPreferredOption $ Se.Not $ Se.Eq (Just DRPO.SharedRoute)]]] (Se.Desc BeamSR.createdAt) (Just 1) Nothing <&> listToMaybe
 
 -- | The rider's last ride search in KV; a corporate shuttle trip is not one (see 'findLatestSearchRequest').
 findLastSearchRequestInKV :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe SearchRequest)
-findLastSearchRequestInKV (Id riderId) = findAllFromKvRedis [Se.And [Se.Is BeamSR.riderId $ Se.Eq riderId, Se.Is BeamSR.shuttleSession $ Se.Eq Nothing]] (Just $ Se.Desc BeamSR.createdAt) <&> listToMaybe
+findLastSearchRequestInKV (Id riderId) = findAllFromKvRedis [Se.And [Se.Is BeamSR.riderId $ Se.Eq riderId, Se.Or [Se.Is BeamSR.riderPreferredOption $ Se.Eq Nothing, Se.Is BeamSR.riderPreferredOption $ Se.Not $ Se.Eq (Just DRPO.SharedRoute)]]] (Just $ Se.Desc BeamSR.createdAt) <&> listToMaybe
 
 updateCustomerExtraFeeAndPaymentMethod :: (MonadFlow m, EsqDBFlow m r) => Id SearchRequest -> Maybe Price -> Maybe Price -> Maybe Payment.PaymentMethodId -> Maybe DMPM.PaymentInstrument -> m ()
 updateCustomerExtraFeeAndPaymentMethod (Id searchReqId) customerExtraFee negativeFareAdjustment paymentMethodId paymentInstrument =
@@ -102,6 +104,32 @@ updateDisability (Id searchRequestId) disability = do
   updateOneWithKV
     [Se.Set BeamSR.disabilityTag disability]
     [Se.Is BeamSR.id (Se.Eq searchRequestId)]
+
+-- | A rider's shared-route searches (a seat on a corporate shuttle run each) whose start time falls in the window.
+findAllSharedRouteByRiderIdInWindow :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> UTCTime -> UTCTime -> m [SearchRequest]
+findAllSharedRouteByRiderIdInWindow (Id personId) from to =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is BeamSR.riderId $ Se.Eq personId,
+          Se.Is BeamSR.riderPreferredOption $ Se.Eq (Just DRPO.SharedRoute),
+          Se.Is BeamSR.startTime $ Se.GreaterThanOrEq from,
+          Se.Is BeamSR.startTime $ Se.LessThan to
+        ]
+    ]
+
+-- | A city's shared-route searches whose start time falls in the window: the seats of one shuttle session. Read from
+-- the KV store and the database both, so a seat written a moment ago (its row not yet in Postgres) is listed too.
+findAllSharedRouteByCityInWindow :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> UTCTime -> UTCTime -> m [SearchRequest]
+findAllSharedRouteByCityInWindow (Id cityId) from to =
+  findAllWithKVAndConditionalDB
+    [ Se.And
+        [ Se.Is BeamSR.merchantOperatingCityId $ Se.Eq (Just cityId),
+          Se.Is BeamSR.riderPreferredOption $ Se.Eq (Just DRPO.SharedRoute),
+          Se.Is BeamSR.startTime $ Se.GreaterThanOrEq from,
+          Se.Is BeamSR.startTime $ Se.LessThan to
+        ]
+    ]
+    Nothing
 
 findAllById :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [Text] -> m [SearchRequest]
 findAllById srids = findAllWithKV [Se.Is BeamSR.id $ Se.In srids]

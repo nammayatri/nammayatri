@@ -47,9 +47,6 @@ data Handle m r = Handle
     getNextDriverPoolBatch :: GoHomeConfig -> m DriverPoolWithActualDistResultWithFlags,
     sendSearchRequestToDrivers :: [DriverPoolWithActualDistResult] -> [Id Driver] -> GoHomeConfig -> m (),
     logDriversExhausted :: m (),
-    -- | A corporate-shuttle run dispatches even when no driver is near: the city's NYOwned drivers take it wherever
-    -- they are (SendSearchRequestToDrivers' attemptNyOwnedRunAssign), so an empty batch is no reason to skip them.
-    dispatchOnEmptyBatch :: Bool,
     -- | Takes the batch-start time as anchor so slow pool computation doesn't
     -- push every subsequent batch back.
     getRescheduleTime :: UTCTime -> m UTCTime,
@@ -142,9 +139,5 @@ processBatchChainDispatch Handle {..} goHomeCfg transactionId = do
         else do
           if not $ null driverPoolWithFlags.driverPoolWithActualDistResult
             then sendSearchRequestToDrivers driverPoolWithFlags.driverPoolWithActualDistResult driverPoolWithFlags.prevBatchDrivers goHomeCfg
-            else do
-              when dispatchOnEmptyBatch $ sendSearchRequestToDrivers [] driverPoolWithFlags.prevBatchDrivers goHomeCfg
-              -- ran out of drivers mid-search (empty pool before batch limit); mark for analytics, unless the dispatch above assigned it
-              stillOpen <- if dispatchOnEmptyBatch then isSearchTryValid else pure True
-              when stillOpen logDriversExhausted
+            else logDriversExhausted -- ran out of drivers mid-search (empty pool before batch limit); mark for analytics
           ReSchedule <$> getRescheduleTime batchStartTime <&> (,driverPoolWithFlags.poolType,driverPoolWithFlags.nextScheduleTime)

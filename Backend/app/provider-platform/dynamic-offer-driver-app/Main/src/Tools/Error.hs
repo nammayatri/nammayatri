@@ -515,7 +515,6 @@ data DriverQuoteError
   | CustomerDestinationUpdated
   | CustomerCancelled
   | ScheduledRideOverlapConflict
-  | VehicleSeatsTooFew Int (Maybe Int)
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''DriverQuoteError
@@ -538,7 +537,6 @@ instance IsBaseError DriverQuoteError where
   toMessage CustomerDestinationUpdated = Just "Customer destination updated"
   toMessage CustomerCancelled = Just "Customer cancelled the ride request"
   toMessage ScheduledRideOverlapConflict = Just "Cannot accept this scheduled ride: it conflicts with an existing ride commitment"
-  toMessage (VehicleSeatsTooFew needed mbSeats) = Just $ "The vehicle cannot take this run: it needs " <> show needed <> " seats, the vehicle has " <> maybe "an unknown number of" show mbSeats
 
 instance IsHTTPError DriverQuoteError where
   toErrorCode = \case
@@ -559,7 +557,6 @@ instance IsHTTPError DriverQuoteError where
     CustomerDestinationUpdated -> "CUSTOMER_DESTINATION_UPDATED"
     CustomerCancelled -> "CUSTOMER_CANCELLED"
     ScheduledRideOverlapConflict -> "SCHEDULED_RIDE_OVERLAP_CONFLICT"
-    VehicleSeatsTooFew _ _ -> "VEHICLE_SEATS_TOO_FEW"
 
   toHttpCode = \case
     FoundActiveQuotes -> E400
@@ -579,7 +576,6 @@ instance IsHTTPError DriverQuoteError where
     CustomerDestinationUpdated -> E400
     CustomerCancelled -> E400
     ScheduledRideOverlapConflict -> E409
-    VehicleSeatsTooFew _ _ -> E400
 
 instance IsAPIError DriverQuoteError
 

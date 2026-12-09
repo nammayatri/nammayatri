@@ -36,6 +36,7 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.APISuccess
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (id)
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
@@ -88,44 +89,50 @@ requestTollChargeApproval :: Maybe Text -> Text -> RequestTollChargeApprovalReq 
 requestTollChargeApproval apiKey bppBookingId req = do
   validateInternalApiKey apiKey
   booking <- B.runInReplica $ QBooking.findByBPPBookingId (Id bppBookingId) >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId: " <> bppBookingId)
-  ride <- B.runInReplica $ QRide.findAnchorByBPPRideId (Id req.bppRideId) >>= fromMaybeM (RideDoesNotExist req.bppRideId)
-  unless (ride.bookingId == booking.id && ride.status == DRideStatus.INPROGRESS) $ throwError $ RideInvalidStatus "Toll charge approval needs the booking's ride in progress"
-  person <- B.runInReplica $ QPerson.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
-  Redis.setExp
-    (pendingTollChargeApprovalKey ride.id)
-    PendingTollChargeApproval
-      { tollNames = req.tollNames,
-        amount = req.amount,
-        currency = req.currency,
-        requestedAt = req.requestedAt,
-        approvalTimeoutSeconds = req.approvalTimeoutSeconds,
-        requestId = Just req.requestId,
-        deliveryAcked = Just False
-      }
-    pendingTollChargeApprovalRedisTtlSec
-  let approvalParam =
-        TollChargeApprovalParam
-          { rideId = ride.id.getId,
-            tollNames = req.tollNames,
+  -- a shared-route run has no one rider to approve a toll: its seats ride at their booked fare
+  if Seats.isSeat booking
+    then do
+      logInfo $ "toll charge approval on shared-route run " <> bppBookingId <> " not asked of a rider"
+      pure Success
+    else do
+      ride <- B.runInReplica $ QRide.findByBPPRideId (Id req.bppRideId) >>= fromMaybeM (RideDoesNotExist req.bppRideId)
+      unless (ride.bookingId == booking.id && ride.status == DRideStatus.INPROGRESS) $ throwError $ RideInvalidStatus "Toll charge approval needs the booking's ride in progress"
+      person <- B.runInReplica $ QPerson.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
+      Redis.setExp
+        (pendingTollChargeApprovalKey ride.id)
+        PendingTollChargeApproval
+          { tollNames = req.tollNames,
             amount = req.amount,
             currency = req.currency,
-            approvalTimeoutSeconds = req.approvalTimeoutSeconds
+            requestedAt = req.requestedAt,
+            approvalTimeoutSeconds = req.approvalTimeoutSeconds,
+            requestId = Just req.requestId,
+            deliveryAcked = Just False
           }
-  notifyResult <-
-    withTryCatch "dynamicNotifyPerson:tollChargeApproval" $
-      Notify.dynamicNotifyPerson
-        person
-        (Notify.createKeyedNotificationReq RiderPush_Ride_TollChargeApprovalRequired identity)
-        approvalParam
-        (Notification.Entity Notification.Product ride.id.getId approvalParam)
-        Nothing
-        [("amount", show req.amount), ("tollName", maybe "toll" (T.intercalate ", ") req.tollNames)]
-        Nothing
-        Nothing
-  -- The request is stored and the rider's own poll still surfaces it, so a failed push does not fail the request.
-  whenLeft notifyResult $ \_ ->
-    logError $ "Toll charge approval notification failed for ride " <> ride.id.getId <> ", amount " <> show req.amount
-  pure Success
+        pendingTollChargeApprovalRedisTtlSec
+      let approvalParam =
+            TollChargeApprovalParam
+              { rideId = ride.id.getId,
+                tollNames = req.tollNames,
+                amount = req.amount,
+                currency = req.currency,
+                approvalTimeoutSeconds = req.approvalTimeoutSeconds
+              }
+      notifyResult <-
+        withTryCatch "dynamicNotifyPerson:tollChargeApproval" $
+          Notify.dynamicNotifyPerson
+            person
+            (Notify.createKeyedNotificationReq RiderPush_Ride_TollChargeApprovalRequired identity)
+            approvalParam
+            (Notification.Entity Notification.Product ride.id.getId approvalParam)
+            Nothing
+            [("amount", show req.amount), ("tollName", maybe "toll" (T.intercalate ", ") req.tollNames)]
+            Nothing
+            Nothing
+      -- The request is stored and the rider's own poll still surfaces it, so a failed push does not fail the request.
+      whenLeft notifyResult $ \_ ->
+        logError $ "Toll charge approval notification failed for ride " <> ride.id.getId <> ", amount " <> show req.amount
+      pure Success
 
 validateInternalApiKey :: Maybe Text -> Flow ()
 validateInternalApiKey apiKey = do

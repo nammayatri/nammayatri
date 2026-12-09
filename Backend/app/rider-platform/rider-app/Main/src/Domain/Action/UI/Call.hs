@@ -30,7 +30,6 @@ module Domain.Action.UI.Call
     getCallTwillioAccessToken,
     getCallTwillioConnectedEntityTwiml,
     EntityType (..),
-    handleCallStatus,
   )
 where
 

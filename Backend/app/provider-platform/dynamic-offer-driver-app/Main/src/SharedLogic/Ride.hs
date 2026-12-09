@@ -15,7 +15,6 @@
 module SharedLogic.Ride where
 
 import Control.Applicative ((<|>))
-import qualified Data.HashMap.Strict as HM
 import Data.String.Conversions (cs)
 import qualified Data.Text as T
 import qualified Domain.Types as DTrip
@@ -90,7 +89,6 @@ import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.MetricsLabels as SML
 import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.ScheduledNotifications as SN
-import qualified SharedLogic.SharedRun.Corporate as CorporateRun
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
@@ -153,9 +151,7 @@ type InitializeRideFlow m r c =
     PostActionsEnv r,
     HasField "selfUIUrl" r BaseUrl,
     HasField "cloudType" r (Maybe CloudType),
-    HasField "version" r DeploymentVersion,
-    HasField "appBackendBapInternal" r CallBAPInternal.AppBackendBapInternal,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl]
+    HasField "version" r DeploymentVersion
   )
 
 initializeRide ::
@@ -339,10 +335,6 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
 
   notifyRideRelatedNotificationOnEvent ride now DRN.RIDE_ASSIGNED
   notifyRideRelatedNotificationOnEvent ride now DRN.PICKUP_TIME
-
-  -- a corporate-shuttle run's employees ride on this ride: the rider app links them now that it has a driver (a job,
-  -- retried until it is linked)
-  CorporateRun.queueRunAssigned booking ride
 
   return (ride, rideDetails, vehicle)
   where

@@ -68,7 +68,6 @@ import SharedLogic.DriverPool
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import SharedLogic.MerchantPaymentMethod (mkPaymentMethodInfo)
-import qualified SharedLogic.Ride as SRide
 import SharedLogic.ScheduledRideTopDrivers (topDriversRoundCutoff)
 import qualified SharedLogic.SearchTry as SST
 import qualified SharedLogic.SearchTryLocker as CS
@@ -238,9 +237,7 @@ type SendSearchRequestJobFlow m r c =
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m,
-    -- a corporate-shuttle run's batch hands the run to an NYOwned driver itself (SharedRun.Assign)
-    SRide.InitializeRideFlow m r c
+    Analytics.PublishesFleetAnalytics m
   )
 
 -- Immediate dispatch (Redis-backed). Scheduled dispatch uses the sibling handler below.
@@ -479,7 +476,6 @@ sendSearchRequestToDriversWithMode dispatchMode mbTopUpSize driverPoolConfig sea
           popTopUpDrivers = I.popTopUpDrivers driverPoolConfig searchTry.requestId searchTry.id,
           markDriversAttempted = I.markDriversAttempted searchTry.id,
           sendSearchRequestToDrivers = I.sendSearchRequestToDrivers dispatchMode driverSearchBatchInput.isAllocatorBatch (isJust mbTopUpSize) driverSearchBatchInput.tripQuoteDetails driverSearchBatchInput.searchReq searchTry driverPoolConfig driverSearchBatchInput.riderDetails,
-          dispatchOnEmptyBatch = isSharedRouteTrip searchTry.tripCategory,
           logDriversExhausted = do
             logInfo $ "Drivers exhausted mid-search for searchTry: " <> searchTry.id.getId <> "; inserting analytics marker row"
             batchNumber <- I.getPoolBatchNumFor dispatchMode searchTry.id -- read post-increment, matching real rows' numbering

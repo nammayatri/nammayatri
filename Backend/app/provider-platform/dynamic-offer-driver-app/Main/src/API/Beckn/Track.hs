@@ -24,7 +24,6 @@ import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Utils.Context as ContextV2
 import qualified Domain.Action.Beckn.Track as DTrack
-import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Merchant as DM
 import Environment
 import qualified EulerHS.Language as L
@@ -38,7 +37,6 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.Servant.SignatureAuth
 import Servant hiding (throwError)
-import qualified SharedLogic.SharedRun.Materialise as SharedRun
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBC
 import qualified Storage.Queries.Booking as QRB
@@ -71,13 +69,7 @@ track transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBe
     callbackUrl <-
       Utils.getRequestCallbackBapUri trackContext >>= \case
         Just requestBapUri -> pure requestBapUri
-        Nothing -> do
-          booking :: DRB.Booking <- QRB.findById dTrackReq.bookingId >>= fromMaybeM (BookingDoesNotExist dTrackReq.bookingId.getId)
-          -- a shared run's booking was made here, not by a BAP's search, so it holds no BAP URI: answer at the
-          -- requesting BAP's context.bap_uri, checked against its registered host
-          if booking.bapId == SharedRun.sharedRunBapId
-            then Utils.validateContextBapUri subscriber trackContext >> Utils.getContextBapUri trackContext
-            else Utils.getBookingBapUri Nothing booking
+        Nothing -> QRB.findById dTrackReq.bookingId >>= fromMaybeM (BookingDoesNotExist dTrackReq.bookingId.getId) >>= Utils.getBookingBapUri Nothing
     bppUri <- Utils.getContextBppUri trackContext
     msgId <- Utils.getMessageId trackContext
     bapId <- Utils.getContextBapId trackContext

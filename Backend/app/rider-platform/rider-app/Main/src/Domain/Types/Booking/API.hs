@@ -218,9 +218,6 @@ data BookingAPIEntity = BookingAPIEntity
     rentalStops :: Maybe [RentalStopAPIEntity],
     maxPendingRentalStops :: Maybe Int,
     stopsVersion :: Maybe Int,
-    -- | Just True only for a passenger of a shared ride run (SharedLogic.RideRun): the app then shows the whole run
-    -- (GET /rideRun/{bookingId}/overview). Absent for every other booking, so older apps and normal rides are unchanged.
-    isSharedRun :: Maybe Bool,
     fareUpdateInfo :: Maybe FareUpdate.FareUpdateInfo
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
@@ -359,6 +356,7 @@ data BookingAPIDetails
   | DeliveryAPIDetails DeliveryBookingAPIDetails
   | MeterRideAPIDetails MeterRideBookingAPIDetails
   | EasyBookingAPIDetails EasyBookingAPIDetails
+  | SharedRouteAPIDetails SharedRouteBookingAPIDetails
   deriving (Show, Generic)
 
 instance ToJSON BookingAPIDetails where
@@ -387,6 +385,16 @@ data OneWayBookingAPIDetails = OneWayBookingAPIDetails
     estimatedDistance :: HighPrecMeters,
     estimatedDistanceWithUnit :: Distance,
     isUpgradedToCab :: Maybe Bool
+  }
+  deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
+
+-- | A seat on a shared-route run: the rider's drop and the run's stops in driving order (their own pickup is the
+-- booking's fromLocation). Progress along the stops is the ride's stopsInfo, kept once per run.
+data SharedRouteBookingAPIDetails = SharedRouteBookingAPIDetails
+  { toLocation :: LocationAPIEntity,
+    stops :: [LocationAPIEntity],
+    estimatedDistance :: HighPrecMeters,
+    estimatedDistanceWithUnit :: Distance
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -461,7 +469,6 @@ makeBookingAPIEntity ::
   m BookingAPIEntity
 makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreakups fareBreakups collectedFareBreakups mbExophone paymentMethodId hasNightIssue mbSosStatus bppDetails isValueAddNP showPrevDropLocationLatLon mbCancellationReason refunds cardInfo = do
   bookingDetails <- mkBookingAPIDetails booking requesterId
-  isSharedRun <- sharedRunPassengerFlag booking (activeRide <|> listToMaybe allRides)
   merchant <- CQM.findById booking.merchantId
   let isOnlinePayment = maybe False (.onlinePayment) merchant
   rides <- mapM (buildRideAPIEntity (requesterId, booking, isOnlinePayment)) allRides
@@ -574,7 +581,6 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
           rentalStops = fst <$> mbRentalStops,
           maxPendingRentalStops = snd <$> mbRentalStops,
           stopsVersion = mbStopsVersion,
-          isSharedRun = isSharedRun,
           fareUpdateInfo = Nothing
         }
 
@@ -591,16 +597,6 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
       startTime <- ride.rideStartTime
       endTime <- ride.rideEndTime
       return $ nominalDiffTimeToSeconds $ diffUTCTime endTime startTime
-
--- | A passenger of a shared ride run holds no BPP booking id of its own but has a ride, which shares its BPP ride id
--- with the run's other rides (SharedLogic.RideRun). Every other booking either holds the BPP booking id or has no ride
--- yet, so it is answered without a query.
-sharedRunPassengerFlag :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Booking -> Maybe DRide.Ride -> m (Maybe Bool)
-sharedRunPassengerFlag booking mbRide = case (booking.bppBookingId, mbRide) of
-  (Nothing, Just ride) -> do
-    runRides <- QRide.findAllByBPPRideId ride.bppRideId
-    pure $ if length runRides >= 2 then Just True else Nothing
-  _ -> pure Nothing
 
 mkFareUpdateInput :: BookingAPIEntity -> DRide.Ride -> RideAPIEntity -> FareUpdate.FareUpdateInput
 mkFareUpdateInput entity domainRide ride =
@@ -651,7 +647,15 @@ mkBookingAPIDetails booking requesterId = case booking.bookingDetails of
   DeliveryDetails details -> DeliveryAPIDetails <$> mkDeliveryAPIDetails details
   MeterRideDetails details -> return $ MeterRideAPIDetails . mkMeterRideAPIDetails $ details
   EasyBookingDetails details -> return $ EasyBookingAPIDetails . mkRentalAPIDetails $ details
+  SharedRouteDetails details -> return $ SharedRouteAPIDetails . mkSharedRouteAPIDetails $ details
   where
+    mkSharedRouteAPIDetails SharedRouteBookingDetails {..} =
+      SharedRouteBookingAPIDetails
+        { toLocation = SLoc.makeLocationAPIEntity toLocation,
+          stops = map SLoc.makeLocationAPIEntity stops,
+          estimatedDistance = distanceToHighPrecMeters distance,
+          estimatedDistanceWithUnit = distance
+        }
     mkOneWayAPIDetails OneWayBookingDetails {..} =
       OneWayBookingAPIDetails
         { toLocation = SLoc.makeLocationAPIEntity toLocation,
@@ -902,7 +906,11 @@ buildBookingStatusAPIEntity booking = do
     if isNothing mbActiveRide || (booking.eligibleForBetterDriverSearch == Just True && booking.status == TRIP_ASSIGNED)
       then SharedRedisKeys.getBatchConfig booking.transactionId
       else pure Nothing
-  stopsInfo <- if (fromMaybe False booking.hasStops) then maybe (pure []) (\ride -> QSI.findAllByRideId ride.id) mbActiveRide else return []
+  -- a seat on a shared-route run reads the run's stop progress, kept once under the run's BPP ride
+  stopsInfo <-
+    if hasSharedRouteTrip booking.tripCategory
+      then maybe (pure []) (\ride -> QSI.findAllByRideId (cast ride.bppRideId)) mbActiveRide
+      else if (fromMaybe False booking.hasStops) then maybe (pure []) (\ride -> QSI.findAllByRideId ride.id) mbActiveRide else return []
   let showPrevDropLocationLatLon = maybe False (.showDriversPreviousRideDropLoc) mbActiveRide
       driversPreviousRideDropLocLat = if showPrevDropLocationLatLon then fmap (.lat) (mbActiveRide >>= (.driversPreviousRideDropLoc)) else Nothing
       driversPreviousRideDropLocLon = if showPrevDropLocationLatLon then fmap (.lon) (mbActiveRide >>= (.driversPreviousRideDropLoc)) else Nothing
@@ -953,7 +961,10 @@ buildRideAPIEntity ::
   m RideAPIEntity
 buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..} = do
   mbDriverNumber <- getDriverMobileNumber ride
-  stopsInfo <- if (fromMaybe False hasStops) then QSI.findAllByRideId id else return []
+  stopsInfo <-
+    if hasSharedRouteTrip booking.tripCategory
+      then QSI.findAllByRideId (cast bppRideId)
+      else if (fromMaybe False hasStops) then QSI.findAllByRideId id else return []
   let oneYearAgo = - (365 * 24 * 60 * 60)
       driverRegisteredAt' = fromMaybe (addUTCTime oneYearAgo createdAt) driverRegisteredAt
       driverRating' = driverRating <|> Just (toCentesimal 500) -- TODO::remove this default value

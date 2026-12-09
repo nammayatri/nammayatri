@@ -229,7 +229,6 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
             airConditionScore = di.airConditionScore,
             airConditioned = v.airConditioned,
             luggageCapacity = v.luggageCapacity,
-            vehicleCapacity = v.capacity,
             vehicleRating = v.vehicleRating,
             registrationNo = v.registrationNo,
             cloudType = p.cloudType,

@@ -107,8 +107,6 @@ data DriverPoolData = DriverPoolData
     airConditionScore :: Maybe Double,
     airConditioned :: Maybe Bool,
     luggageCapacity :: Maybe Int,
-    -- the vehicle's own seats (vehicle.capacity): a corporate-shuttle run goes only to a vehicle with as many seats as it has riders
-    vehicleCapacity :: Maybe Int,
     vehicleRating :: Maybe Double,
     registrationNo :: Text,
     cloudType :: Maybe CloudType,
@@ -259,7 +257,6 @@ defaultDriverPoolData dId =
       airConditionScore = Nothing,
       airConditioned = Nothing,
       luggageCapacity = Nothing,
-      vehicleCapacity = Nothing,
       vehicleRating = Nothing,
       registrationNo = "",
       cloudType = Nothing,

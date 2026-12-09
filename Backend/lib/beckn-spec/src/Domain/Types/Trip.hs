@@ -542,3 +542,8 @@ isDeliveryTrip _ = False
 isSharedRouteTrip :: TripCategory -> Bool
 isSharedRouteTrip (SharedRoute _) = True
 isSharedRouteTrip _ = False
+
+-- | 'isSharedRouteTrip' of a trip category that may be missing (a rider-side search, quote or booking): a seat on a
+-- shared-route run.
+hasSharedRouteTrip :: Maybe TripCategory -> Bool
+hasSharedRouteTrip = maybe False isSharedRouteTrip

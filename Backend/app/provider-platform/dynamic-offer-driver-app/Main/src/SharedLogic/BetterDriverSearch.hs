@@ -58,7 +58,6 @@ import qualified SharedLogic.DriverPool.Types as SDT
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import SharedLogic.MerchantPaymentMethod
-import qualified SharedLogic.Ride as SRide
 import SharedLogic.SearchTry (buildTripQuoteDetail, initiateDriverSearchBatch)
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.IncentiveJourney ()
@@ -129,8 +128,7 @@ startBetterDriverSearch ::
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m,
-    SRide.InitializeRideFlow m r c
+    Analytics.PublishesFleetAnalytics m
   ) =>
   DMerc.Merchant ->
   SRB.Booking ->

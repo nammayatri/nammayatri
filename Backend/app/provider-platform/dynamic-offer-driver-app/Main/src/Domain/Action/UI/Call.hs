@@ -23,7 +23,6 @@ module Domain.Action.UI.Call
     GetCallStatusRes,
     AddOzonetelCampaignDataReq (..),
     initiateCallToCustomer,
-    getDriverPhone,
     driverCallReq,
     buildDriverCallStatus,
     callStatusCallback,
@@ -35,6 +34,7 @@ module Domain.Action.UI.Call
     getCallTwillioConnectedEntityTwiml,
     addCampaignData,
     handleCallStatus,
+    getDriverPhone,
   )
 where
 

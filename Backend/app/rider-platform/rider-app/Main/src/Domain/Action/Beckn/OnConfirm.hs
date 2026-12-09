@@ -30,6 +30,7 @@ import qualified Domain.Action.Beckn.Common as DCommon
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DVeh
 import Environment
 import EulerHS.Prelude hiding (id, whenJust)
@@ -212,14 +213,25 @@ onConfirmBooking (ValidatedRideAssigned req) = DCommon.rideAssignedReqHandler re
 
 -- TODO: Make sure booking status is new here.
 validateRequest :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, EsqDBReplicaFlow m r, HasHttpClientOptions r c, HasLongDurationRetryCfg r c, HasField "minTripDistanceForReferralCfg" r (Maybe Distance)) => OnConfirmReq -> Text -> Bool -> m ValidatedOnConfirmReq
-validateRequest (BookingConfirmed BookingConfirmedInfo {..}) _txnId _isValueAddNP = do
-  booking <- runInReplica $ QRB.findByBPPBookingId bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId-" <> bppBookingId.getId)
+
+-- | The booking a message about a BPP booking is for: the one with that BPP booking id, as ever. A shared-route run is
+-- one BPP booking with a booking per seat here, so when that lookup lands on a seat, the message's transaction (the
+-- seat's own) names the seat it is for.
+bookingOf :: (CacheFlow m r, EsqDBFlow m r) => Text -> Id DRB.BPPBooking -> m (Maybe DRB.Booking)
+bookingOf transactionId bppBookingId = do
+  byBppBooking <- QRB.findByBPPBookingId bppBookingId
+  case byBppBooking of
+    Just booking | Trip.hasSharedRouteTrip booking.tripCategory -> (<|> byBppBooking) <$> QRB.findByTransactionId transactionId
+    _ -> pure byBppBooking
+
+validateRequest (BookingConfirmed BookingConfirmedInfo {..}) txnId _isValueAddNP = do
+  booking <- runInReplica (bookingOf txnId bppBookingId) >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId-" <> bppBookingId.getId)
   return $ ValidatedBookingConfirmed ValidatedBookingConfirmedReq {..}
 validateRequest (RideAssigned RideAssignedInfo {..}) transactionId isValueAddNP = do
   let bookingDetails = DCommon.BookingDetails {otp = rideOtp, isInitiatedByCronJob = False, isBetterDriverSwap = False, ..}
   booking <-
     if isValueAddNP
-      then QRB.findByBPPBookingId bppBookingId |<|>| QRB.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
+      then bookingOf transactionId bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
       else QRB.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
   mbMerchant <- CQM.findById booking.merchantId
   let onlinePayment = SPayment.isOnlinePayment mbMerchant booking

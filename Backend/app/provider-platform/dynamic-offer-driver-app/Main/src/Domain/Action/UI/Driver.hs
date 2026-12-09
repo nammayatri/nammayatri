@@ -335,7 +335,6 @@ import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import SharedLogic.ScheduledRideVisibility (BookingVisibilityFacts (..), DriverVisibilityFacts (..), VisibilityFactNeeds (..), factsNeededBy, isVisibleUnderRules, resolveVisibilityStage)
 import qualified SharedLogic.SearchTryLocker as CS
 import SharedLogic.Settlement (driverTaxRates, netTotalTaxInclusive)
-import qualified SharedLogic.SharedRun.Assign as SharedRunAssign
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import SharedLogic.Subscription.BillingModel (isPrepaidDriverWithCatalogueFallback)
 import qualified SharedLogic.Type as SLT
@@ -3900,8 +3899,6 @@ acceptScheduledBookingWithPreFetched ::
   Maybe DRide.ScheduledAcceptanceMode ->
   Flow APISuccess
 acceptScheduledBookingWithPreFetched merchant transporterConfig booking driver clientId mbBooking mbForcedAcceptanceMode = do
-  -- a corporate-shuttle run, taken from the list or assigned by ops, needs a vehicle with a seat for every rider
-  SharedRunAssign.ensureSeatsFit booking driver.id
   -- overlap enforced by the shared accept guard (SBOC.ensureNoScheduledOverlap) inside acceptStaticOfferDriverRequest
   -- Prepaid credits valid today can still be swept before pickup, so mirror the dispatch-side gate
   -- on the direct-accept path. Solvency is not relaxed inside the R4 open-to-all window.

@@ -62,7 +62,6 @@ import SharedLogic.CancellationConsequence (cityHasDriverCancelMoneyPenalty)
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.GoogleTranslate (TranslateFlow)
-import qualified SharedLogic.Ride as SRide
 import qualified Storage.CachedQueries.Merchant.Overlay as CMP
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
@@ -126,8 +125,7 @@ checkDriverPickupProgress ::
     HasField "quoteRespondCoolDown" r Int,
     HasField "driverUnlockDelay" r Seconds,
     C.MonadCatch m,
-    Analytics.PublishesFleetAnalytics m,
-    SRide.InitializeRideFlow m r c
+    Analytics.PublishesFleetAnalytics m
   ) =>
   Job 'CheckDriverPickupProgress ->
   m ExecutionResult

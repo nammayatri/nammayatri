@@ -36,9 +36,6 @@ imports:
   BusLocation: API.Types.UI.RiderLocation
   RiderPreferredOption: Domain.Types.RiderPreferredOption
   BecknProtocol: Domain.Types
-  ShuttleSession: Domain.Types.ShuttleTrip
-  ShuttleTripStatus: Domain.Types.ShuttleTrip
-  Day: Data.Time
 
 SearchRequest:
   tableName: search_request
@@ -144,21 +141,6 @@ SearchRequest:
     # cancel it once the new ride is placed. Untyped: a typed Booking id would make
     # Booking -> Quote -> SearchRequest -> Booking an import cycle.
     rescheduledFromBookingId: Maybe Text
-    # Corporate shuttle: one employee's trip on one service date and session is a search request of its own, never sent to
-    # a BPP (Storage.Queries.ShuttleTrip reads and writes it as a Domain.Types.ShuttleTrip). Its pickup and drop are the
-    # employee's stop and the office (stop to office in the morning, office to stop in the evening, as location rows), its
-    # stop codes are theirs (originStopCode / destinationStopCode), routeCode is the route. All of these are Nothing on every
-    # other search: shuttleSession set is what makes a search a shuttle trip.
-    shuttleSession: Maybe ShuttleSession
-    shuttleServiceDate: Maybe Day
-    # SCHEDULED (base route, window open), CANCELLED, CONFIRMED (the session's final plan)
-    shuttleStatus: Maybe ShuttleTripStatus
-    # e.g. CORP-NY-1-0830 (base), CORP-NY-1-0835-D20261204-DR (that date's DR), MANUAL-<code>-AM: a trip's riders on a date
-    # are the searches with its id and date
-    shuttleTripId: Maybe Text
-    # what the trip has besides the columns above (Storage.Queries.ShuttleTrip.ShuttleTripDetails): the HH:MM stop, office
-    # and slot times, the plan it was confirmed on (FR, DR or MANUAL) and the driver platform's ride carrying them
-    shuttleDetails: Maybe Value
 
 
   default:
@@ -195,11 +177,6 @@ SearchRequest:
     fromLocationId: character varying(36)
     configInExperimentVersions: "json"
     busLocationData: "json"
-    shuttleSession: text
-    shuttleServiceDate: date
-    shuttleStatus: text
-    shuttleTripId: text
-    shuttleDetails: json
 
   beamFields:
     distance:
@@ -343,10 +320,6 @@ SearchRequest:
     # Read back by findFirstByParentSearchRequestId in Storage.Queries.SearchRequestExtra, so the
     # forced form is required for the KV secondary-key list to include it.
     parentSearchRequestId: "!SecondaryKey"
-    # A run's riders are read by trip id (Storage.Queries.ShuttleTrip.findAllByTripIdAndServiceDate) through KV: a row just
-    # confirmed may not be in Postgres yet. Its partial index, with the one-trip-per-rider-date-session key, is in
-    # dev/ddl-migrations/rider-app/1597-search-request-shuttle-trip-indexes.sql (only shuttle rows have them).
-    shuttleTripId: "!SecondaryKey"
 
   extraIndexes:
     - columns: [parentSearchRequestId]

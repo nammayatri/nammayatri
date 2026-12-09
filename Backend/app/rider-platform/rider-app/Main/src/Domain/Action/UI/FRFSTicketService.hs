@@ -1272,8 +1272,7 @@ getFrfsBookingStatus (mbPersonId, merchantId_) bookingId = do
         latestBooking <- QFRFSTicketBooking.findById bookingId >>= fromMaybeM (InvalidRequest "Invalid booking id")
         quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId latestBooking.quoteId
         buildFRFSTicketBookingStatusAPIRes latestBooking quoteCategories Nothing
-  withOwnerBoardingOtp personId booking
-    =<< frfsBookingStatus (personId, merchantId_) (integratedBppConfig.platformType == DIBC.MULTIMODAL) (withPaymentStatusResponseHandler integratedBppConfig booking person noPaymentRes) booking person (\_ _ -> pure ())
+  frfsBookingStatus (personId, merchantId_) (integratedBppConfig.platformType == DIBC.MULTIMODAL) (withPaymentStatusResponseHandler integratedBppConfig booking person noPaymentRes) booking person (\_ _ -> pure ())
   where
     withPaymentStatusResponseHandler ::
       ( EncFlow m r,
@@ -2216,7 +2215,7 @@ buildManifestForBookings firstBooking bookings tripId routeId = do
                   bookingId = booking.id,
                   checkedIn = isCheckedIn,
                   quantity = bookingQuantity,
-                  hasOtp = manifestHasOtp && isJust booking.boardingOtp,
+                  hasOtp = manifestHasOtp,
                   state = SharedRoutePassenger.passengerStateOf booking frfsTickets <$ mbSharedKnobs
                 }
         pure $ Just (booking.fromStationCode, booking.toStationCode, pInfo)

@@ -353,9 +353,6 @@ Ride:
       params: [collectedFare, collectedFareAt, collectedFareTollPendingConfirmation]
       where:
         and: [id, status]
-    findByBPPRideId:
-      kvFunction: findOneWithKV
-      where: bppRideId
     findByRBId:
       kvFunction: findOneWithKV
       where: bookingId

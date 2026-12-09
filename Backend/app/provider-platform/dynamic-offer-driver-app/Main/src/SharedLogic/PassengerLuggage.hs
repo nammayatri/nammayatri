@@ -16,7 +16,6 @@ module SharedLogic.PassengerLuggage
   ( PassengerLuggage (..),
     storedPassengerLuggage,
     fitsLuggageCapacity,
-    seatsFit,
     fitsStoredPassengerLuggage,
     passengerLuggageSummary,
     excessLuggageHalfUnits,
@@ -73,12 +72,6 @@ fitsLuggageCapacity mbVehicleTrunk mbTierTrunk mbSeatingCapacity group = withinS
     withinSeats = maybe True (group.passengers <=) mbSeatingCapacity
     extraBagLimit = 2 * (tierTrunk + maxExtraLuggageBags)
     allowedHalfUnits = maybe extraBagLimit (\seats -> min extraBagLimit (2 * (vehicleTrunk + seats - group.passengers))) mbSeatingCapacity
-
--- Whether a vehicle with these seats takes a group needing these (a corporate-shuttle run's riders). A run with no
--- count fits any vehicle; a vehicle whose seats are unknown takes no counted run, since nobody can tell it fits.
-seatsFit :: Maybe Int -> Maybe Int -> Bool
-seatsFit Nothing _ = True
-seatsFit (Just needed) mbSeats = maybe False (>= needed) mbSeats
 
 -- Whether a vehicle takes the group stored as counts. A booking without counts always fits.
 fitsStoredPassengerLuggage :: Maybe Int -> Maybe VehicleServiceTier -> Maybe Int -> Maybe Int -> Maybe Int -> Bool

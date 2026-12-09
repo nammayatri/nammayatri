@@ -140,9 +140,7 @@ data NearestDriversReq = NearestDriversReq
     airportEntryFee :: Maybe HighPrecMoney,
     isAirportRequest :: Bool,
     -- | The counts stored at select, present only when the policy has the feature on.
-    passengerLuggage :: Maybe SPL.PassengerLuggage,
-    -- | the seats are the vehicle's own (vehicle.capacity, the tier's when the vehicle has none): a corporate-shuttle run
-    seatsOfVehicle :: Bool
+    passengerLuggage :: Maybe SPL.PassengerLuggage
   }
 
 -- | A driver location candidate sorted by straight-line distance, with the
@@ -346,14 +344,10 @@ buildDriverResult NearestDriversReq {..} isPrepaidEnabled poolDataMap cityServic
           if null serviceTiers
             then selectedDriverServiceTiers'
             else filter (`elem` selectedDriverServiceTiers') serviceTiers
-  -- A vehicle with no luggage capacity uses the trunk of the requested tier, and the seats are those of that tier
-  -- (a corporate-shuttle run counts the vehicle's own seats, the tier's when the vehicle has none).
+  -- A vehicle with no luggage capacity uses the trunk of the requested tier, and the seats are those of that tier.
   let fitsPassengerLuggageOnTier tier =
         let mbServiceTier = HashMap.lookup tier cityServiceTiersHashMap
-            tierSeats = mbServiceTier >>= (.seatingCapacity)
-            seats = if seatsOfVehicle then dpd.vehicleCapacity <|> tierSeats else tierSeats
-            seatsKnownToFit = not seatsOfVehicle || SPL.seatsFit ((.passengers) <$> passengerLuggage) seats
-         in seatsKnownToFit && maybe True (SPL.fitsLuggageCapacity dpd.luggageCapacity (mbServiceTier >>= (.luggageCapacity)) seats) passengerLuggage
+         in maybe True (SPL.fitsLuggageCapacity dpd.luggageCapacity (mbServiceTier >>= (.luggageCapacity)) (mbServiceTier >>= (.seatingCapacity))) passengerLuggage
       luggageFitTiers = filter fitsPassengerLuggageOnTier matchingTiers
   guard $ not $ null luggageFitTiers
   Just $ mapMaybe (mkResultHelper now dpd location dist mbDefaultServiceTierForDriver cityServiceTiersHashMap mbPrevDropLat mbPrevDropLon mbDistToDestination) luggageFitTiers

@@ -26,7 +26,6 @@ import qualified Data.HashMap.Strict as HM
 import qualified Data.Text
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TE
-import Data.Time.Calendar (Day)
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.FareParameters as DFP
 import qualified Domain.Types.MultimodalTicketVerify as TicketVerifyExtra
@@ -144,244 +143,10 @@ stopEvents apiKey internalUrl request = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (stopEventsClient (Just apiKey) request) "StopEvents" stopEventsApi
 
--- | A passenger of a shared ride-hailing run, as the rider platform knows them (see the rider app's RideRunInternal).
--- The driver platform keeps no copy: it reads them live for the driver's ride screen.
-data RideRunPassenger = RideRunPassenger
-  { bookingId :: Text,
-    rideId :: Text,
-    personId :: Text,
-    name :: Text,
-    bookingStatus :: Text,
-    rideStatus :: Text,
-    pickupLat :: Double,
-    pickupLon :: Double,
-    pickupAddress :: Text,
-    dropLat :: Double,
-    dropLon :: Double,
-    dropAddress :: Text,
-    -- | All but the last 4 digits hidden: the driver sees which passenger they are calling, never the number itself.
-    maskedMobileNumber :: Maybe Text
-  }
-  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
-
-type RideRunPassengersAPI =
-  "internal"
-    :> "rideRun"
-    :> Capture "bppRideId" Text
-    :> "passengers"
-    :> Header "token" Text
-    :> Get '[JSON] [RideRunPassenger]
-
-rideRunPassengersClient :: Text -> Maybe Text -> EulerClient [RideRunPassenger]
-rideRunPassengersClient = client (Proxy @RideRunPassengersAPI)
-
-rideRunPassengersApi :: Proxy RideRunPassengersAPI
-rideRunPassengersApi = Proxy
-
-getRideRunPassengers ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  Text ->
-  m [RideRunPassenger]
-getRideRunPassengers apiKey internalUrl bppRideId = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunPassengersClient bppRideId (Just apiKey)) "GetRideRunPassengers" rideRunPassengersApi
-
--- | A run passenger's number (the rider app's RideRunPassengerPhone), to bridge the driver's call to them. Never sent
--- on to the driver app.
-data RideRunPassengerPhone = RideRunPassengerPhone
-  { mobileNumber :: Text,
-    mobileCountryCode :: Text
-  }
-  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
-
-type RideRunPassengerPhoneAPI =
-  "internal"
-    :> "rideRun"
-    :> Capture "bppRideId" Text
-    :> "passenger"
-    :> Capture "bookingId" Text
-    :> "phone"
-    :> Header "token" Text
-    :> Get '[JSON] RideRunPassengerPhone
-
-rideRunPassengerPhoneClient :: Text -> Text -> Maybe Text -> EulerClient RideRunPassengerPhone
-rideRunPassengerPhoneClient = client (Proxy @RideRunPassengerPhoneAPI)
-
-rideRunPassengerPhoneApi :: Proxy RideRunPassengerPhoneAPI
-rideRunPassengerPhoneApi = Proxy
-
-getRideRunPassengerPhone ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  Text ->
-  Text ->
-  m RideRunPassengerPhone
-getRideRunPassengerPhone apiKey internalUrl bppRideId bookingId = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (rideRunPassengerPhoneClient bppRideId bookingId (Just apiKey)) "GetRideRunPassengerPhone" rideRunPassengerPhoneApi
-
--- | A point of a corporate-shuttle run, as the rider app's RideRunPoint.
-data CorporateRunPoint = CorporateRunPoint
-  { lat :: Double,
-    lon :: Double,
-    address :: Text
-  }
-  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
-
--- | A driver was assigned to a corporate-shuttle run (see the rider app's RideRunInternal corporateShuttle/runAssigned):
--- the rider app puts the trip's employees for that date on the run's ride.
-data CorporateRunAssignedReq = CorporateRunAssignedReq
-  { bppBookingId :: Text,
-    bppRideId :: Text,
-    tripId :: Text,
-    serviceDate :: Day,
-    startTime :: UTCTime,
-    routeCode :: Maybe Text,
-    runPickup :: CorporateRunPoint,
-    runDrop :: CorporateRunPoint,
-    driverName :: Text,
-    driverMobileNumber :: Text,
-    driverMobileCountryCode :: Maybe Text,
-    vehicleNumber :: Text,
-    vehicleModel :: Text,
-    vehicleColor :: Maybe Text,
-    vehicleVariant :: Text,
-    vehicleServiceTierType :: Text,
-    -- where the run's driver is tracked (the ride's tracking URL): every employee's ride tracks this one driver
-    trackingUrl :: Maybe Text,
-    -- the ride waits for the driver to activate it at the run's pickup (UPCOMING); the ACTIVATED run event follows
-    awaitingActivation :: Maybe Bool,
-    -- this platform's subscriber id (the run's merchant's): the rider app keys the run's bookings to it (bpp_details)
-    bppSubscriberId :: Maybe Text
-  }
-  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
-
-data CorporateRunAssignedRes = CorporateRunAssignedRes
-  { bookingIds :: [Text],
-    bppRideId :: Text
-  }
-  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
-
-type CorporateRunAssignedAPI =
-  "internal"
-    :> "corporateShuttle"
-    :> "runAssigned"
-    :> Header "token" Text
-    :> ReqBody '[JSON] CorporateRunAssignedReq
-    :> Post '[JSON] CorporateRunAssignedRes
-
-corporateRunAssignedClient :: Maybe Text -> CorporateRunAssignedReq -> EulerClient CorporateRunAssignedRes
-corporateRunAssignedClient = client (Proxy @CorporateRunAssignedAPI)
-
-corporateRunAssignedApi :: Proxy CorporateRunAssignedAPI
-corporateRunAssignedApi = Proxy
-
-corporateRunAssigned ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  CorporateRunAssignedReq ->
-  m CorporateRunAssignedRes
-corporateRunAssigned apiKey internalUrl req = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (corporateRunAssignedClient (Just apiKey) req) "CorporateRunAssigned" corporateRunAssignedApi
-
--- | Something happened to a corporate-shuttle run (see the rider app's RideRunInternal corporateShuttle/runEvent): its
--- employees' rides follow it. The event is the rider app's CorporateRunEvent constructor name.
-data CorporateRunEventReq = CorporateRunEventReq
-  { bppBookingId :: Text,
-    bppRideId :: Maybe Text,
-    event :: Text,
-    stopLat :: Maybe Double,
-    stopLon :: Maybe Double,
-    cancelledBy :: Maybe Text,
-    message :: Maybe Text
-  }
-  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
-
-type CorporateRunEventAPI =
-  "internal"
-    :> "corporateShuttle"
-    :> "runEvent"
-    :> Header "token" Text
-    :> ReqBody '[JSON] CorporateRunEventReq
-    :> Post '[JSON] APISuccess
-
-corporateRunEventClient :: Maybe Text -> CorporateRunEventReq -> EulerClient APISuccess
-corporateRunEventClient = client (Proxy @CorporateRunEventAPI)
-
-corporateRunEventApi :: Proxy CorporateRunEventAPI
-corporateRunEventApi = Proxy
-
-corporateRunEvent ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  CorporateRunEventReq ->
-  m APISuccess
-corporateRunEvent apiKey internalUrl req = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (corporateRunEventClient (Just apiKey) req) "CorporateRunEvent" corporateRunEventApi
-
--- | The driver confirmed who got in at a pickup of a ride run (see the rider app's RideRunInternal confirmPickup).
-data ConfirmRunPickupReq = ConfirmRunPickupReq
-  { boardedBookingIds :: [Text],
-    noShowBookingIds :: [Text],
-    -- | The stop's Location id on the ride (as in the arrived/departed stop calls). The BPP adds the boarded count
-    -- to the driver's per-stop pickup count, which ranks NYOwned drivers for later runs; the BAP ignores it.
-    stopId :: Maybe Text
-  }
-  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
-
-type ConfirmRunPickupAPI =
-  "internal"
-    :> "rideRun"
-    :> Capture "bppRideId" Text
-    :> "confirmPickup"
-    :> Header "token" Text
-    :> ReqBody '[JSON] ConfirmRunPickupReq
-    :> Post '[JSON] APISuccess
-
-confirmRunPickupClient :: Text -> Maybe Text -> ConfirmRunPickupReq -> EulerClient APISuccess
-confirmRunPickupClient = client (Proxy @ConfirmRunPickupAPI)
-
-confirmRunPickupApi :: Proxy ConfirmRunPickupAPI
-confirmRunPickupApi = Proxy
-
-confirmRunPickup ::
-  ( MonadFlow m,
-    CoreMetrics m,
-    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
-    HasRequestId r
-  ) =>
-  Text ->
-  BaseUrl ->
-  Text ->
-  ConfirmRunPickupReq ->
-  m APISuccess
-confirmRunPickup apiKey internalUrl bppRideId req = do
-  internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (confirmRunPickupClient bppRideId (Just apiKey) req) "ConfirmRunPickup" confirmRunPickupApi
-
+-- | One seat of a shared-route run as the rider platform lists it: the rider's booking there (ticketBookingId, a
+-- ticket booking for the shared cab, a ride booking for the corporate shuttle), where they board and alight, where they
+-- stand (boarded: on the vehicle now; dropped: got off), their fare, and their number for the driver's masked call
+-- (never passed on to the driver app, see Domain.Action.UI.Ride.Common.withSharedRunPassengers).
 data SharedRunPassenger = SharedRunPassenger
   { ticketBookingId :: Text,
     firstName :: Text,
@@ -389,7 +154,10 @@ data SharedRunPassenger = SharedRunPassenger
     boardStopCode :: Text,
     dropStopCode :: Text,
     boarded :: Bool,
-    fare :: HighPrecMoney
+    dropped :: Bool,
+    fare :: HighPrecMoney,
+    mobileNumber :: Maybe Text,
+    mobileCountryCode :: Maybe Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

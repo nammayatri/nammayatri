@@ -3,7 +3,6 @@
 module Storage.Queries.RideExtra where
 
 import qualified "this" API.Types.RiderPlatform.Management.Ride as Common
-import Control.Applicative ((<|>))
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.HashSet as HS
 import Data.List (sortBy)
@@ -143,7 +142,7 @@ updateMultiple rideId ride = do
 findActiveByRBId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Booking -> m (Maybe Ride)
 findActiveByRBId (Id rbId) = findOneWithKV [Se.And [Se.Is BeamR.bookingId $ Se.Eq rbId, Se.Is BeamR.status $ Se.Not $ Se.Eq Ride.CANCELLED]]
 
--- | Every ride of a booking, cancelled ones included (a corporate-shuttle run's anchor booking has one per driver).
+-- | Every ride of a booking, cancelled ones included (a shared-route seat has one per driver the run had).
 findAllByRBId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Booking -> m [Ride]
 findAllByRBId (Id rbId) = findAllWithKV [Se.Is BeamR.bookingId $ Se.Eq rbId]
 
@@ -708,21 +707,18 @@ clearPlaintextDriverNumber rideId =
     [Se.Set BeamR.driverMobileNumber Nothing]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
--- | Every BAP ride sharing one BPP ride: a shared ride-hailing run (one anchor + its passengers). 'findByBPPRideId'
--- returns one arbitrary row of these; anything that must reach a particular passenger, or the anchor, reads them all.
+-- | Every ride sharing one BPP ride: the seats of a shared-route run (one ride per rider). 'findByBPPRideId' returns one
+-- arbitrary row of these; anything that must reach a particular seat reads them all.
 findAllByBPPRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id BPPRide -> m [Ride]
 findAllByBPPRideId (Id bppRideId) = findAllWithKV [Se.Is BeamR.bppRideId $ Se.Eq bppRideId]
 
--- | The ride BPP events for a BPP ride belong to: the only one for a normal ride; for a shared run, the anchor's (the
--- ride whose booking holds the BPP booking id), never an arbitrary passenger's.
-findAnchorByBPPRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id BPPRide -> m (Maybe Ride)
-findAnchorByBPPRideId bppRideId =
-  findAllByBPPRideId bppRideId >>= \case
-    [] -> pure Nothing
-    [ride] -> pure (Just ride)
-    rides -> do
-      anchored <- filterM (\ride -> maybe False (isJust . (.bppBookingId)) <$> QB.findById ride.bookingId) rides
-      pure (listToMaybe anchored <|> listToMaybe rides)
+-- | The ride on this BPP ride. A shared-route run's seats all share the BPP ride, each with a ride of its own: the one
+-- still live is given (the newest when several are), so a message about the run resolves to a seat that is on it.
+findByBPPRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id BPPRide -> m (Maybe Ride)
+findByBPPRideId bppRideId = do
+  rides <- findAllByBPPRideId bppRideId
+  let live = filter ((/= Ride.CANCELLED) . (.status)) rides
+  pure (listToMaybe (sortBy (\a b -> compare b.createdAt a.createdAt) (if null live then rides else live)))
 
 -- | Stops are read only when hasStops is set, so a stop change on a ride booked without stops sets it.
 updateHasStops :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Ride -> Maybe Bool -> m ()

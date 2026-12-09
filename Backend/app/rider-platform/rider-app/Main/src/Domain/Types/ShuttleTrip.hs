@@ -3,7 +3,7 @@
 
 -- | Corporate shuttle: one employee's trip on one service date and session (morning to the office, evening home).
 --
--- Not a table of its own: each trip is a search request (Storage.Queries.ShuttleTrip reads and writes it, see the
+-- Not a table of its own: each trip is a search request (SharedLogic.CorporateShuttle.Trips reads and writes it, see the
 -- shuttle* fields of spec/Storage/SearchRequest.yaml). One per employee, date and session.
 --   SCHEDULED  made ahead for everyone subscribed and riding that session, with their base route, trip and stop
 --   CANCELLED  they cancelled before the window closed: no route, trip or stop
