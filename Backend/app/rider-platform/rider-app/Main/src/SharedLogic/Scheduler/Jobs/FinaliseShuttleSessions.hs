@@ -31,7 +31,6 @@ import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
 import SharedLogic.JobScheduler
 import qualified SharedLogic.SharedCabPass as SharedCabPass
-import qualified SharedLogic.SharedCabPassRules as Rules
 import Storage.Beam.SchedulerJob ()
 
 finaliseShuttleSessions :: Job 'FinaliseShuttleSessions -> Environment.Flow ExecutionResult
@@ -79,7 +78,7 @@ sessionWindows :: Id DMOC.MerchantOperatingCity -> UTCTime -> Environment.Flow [
 sessionWindows cityId now = do
   shuttleCfg :: DRC.CorporateShuttleConfig <- SShuttleConfig.getShuttleConfig cityId
   timeDiff <- SharedCabPass.cityTimeDiff cityId
-  let today = Rules.localDay timeDiff now
+  let today = SharedCabPass.localDay timeDiff now
       days = max 1 (ceiling (fromIntegral shuttleCfg.showRideBeforeSec / (24 * 3600 :: Double))) :: Integer
   firsts <- DShuttleSession.sessionFirstDepartures cityId [DT.addDays n today | n <- [0 .. days]]
   pure [(d, s, TripRules.planFixAt shuttleCfg departure, TripRules.confirmBy shuttleCfg departure) | (d, s, departure) <- firsts, now < departure]

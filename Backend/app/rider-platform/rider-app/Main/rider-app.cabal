@@ -747,7 +747,6 @@ library
       SharedLogic.Serviceability
       SharedLogic.Settlement
       SharedLogic.SharedCabPass
-      SharedLogic.SharedCabPassRules
       SharedLogic.SharedRoute.Seats
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
