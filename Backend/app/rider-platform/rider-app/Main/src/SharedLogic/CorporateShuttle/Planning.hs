@@ -468,7 +468,15 @@ anchorIndices line = snd . mapAccumL next 0
 -- | The road (or the area) a stop is on, as the maps service names it, never a house number or an employee's address.
 stopName :: DMOC.MerchantOperatingCity -> Maps.LatLong -> Environment.Flow Text
 stopName merchantOperatingCity p = do
-  res <- withTryCatch "shuttleRoutes:name" (Maps.getPlaceName merchantOperatingCity.merchantId merchantOperatingCity.id Nothing (Maps.GetPlaceNameReq (Maps.ByLatLong p) Nothing Nothing))
-  let components = either (const []) (concatMap (.addressComponents)) res
-      named kinds = listToMaybe [c.longName | c <- components, any (`elem` c.types) kinds]
-  pure $ fromMaybe "Pickup point" (named ["route"])
+  -- the nearest road with a name within nameMaxMeters, as the city's road network names it (a maps service without
+  -- nearest-road answers is skipped), else the road the place lookup names
+  nearest <- withTryCatch "shuttleRoutes:roadName" (Maps.getNearestPoints merchantOperatingCity.merchantId merchantOperatingCity.id Nothing (Maps.GetNearestPointsReq p (Just 10)))
+  case either (const Nothing) (\resp -> listToMaybe [name | w <- resp.waypoints, w.distance <= nameMaxMeters, Just name <- [mfilter (not . T.null) w.roadName]]) nearest of
+    Just name -> pure name
+    Nothing -> do
+      res <- withTryCatch "shuttleRoutes:name" (Maps.getPlaceName merchantOperatingCity.merchantId merchantOperatingCity.id Nothing (Maps.GetPlaceNameReq (Maps.ByLatLong p) Nothing Nothing))
+      let components = either (const []) (concatMap (.addressComponents)) res
+          named kinds = listToMaybe [c.longName | c <- components, any (`elem` c.types) kinds]
+      pure $ fromMaybe "Pickup point" (named ["route"])
+  where
+    nameMaxMeters = 500 :: Double
