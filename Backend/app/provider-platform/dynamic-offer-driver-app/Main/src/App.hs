@@ -183,7 +183,7 @@ runDynamicOfferDriverApp' appCfg = do
                 Just (Just 150000, prepareGridlineHttpManager 150000),
                 Just (Just 10000, prepareHyperVergeHttpManager 10000),
                 Just (Just 10000, prepareJourneyMonitoringHttpManager 10000),
-                Just (Just 40000, prepareIffcoTokioHttpManager 40000),
+                Just (Just 60000, prepareIffcoTokioHttpManager 60000),
                 Just (Just 15000, prepareMorthHttpManager 15000),
                 Just (Just 150000, prepareEkatraHttpManager 150000),
                 Just (Just 10000, prepareInternalOCRHttpManager 10000),
