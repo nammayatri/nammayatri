@@ -1,5 +1,6 @@
 module Domain.Action.UI.SharedCabInternal
   ( getSharedCabRidePassengers,
+    runPassengers,
   )
 where
 
@@ -32,7 +33,12 @@ checkToken mbToken = do
 getSharedCabRidePassengers :: Text -> Maybe Text -> Environment.Flow [API.SharedRunPassenger]
 getSharedCabRidePassengers rideId mbToken = do
   checkToken mbToken
-  seats <- runSeats (Id rideId)
+  runPassengers (Id rideId)
+
+-- | The passengers on this ride of the run: what the driver platform's list and the rider's fellow riders both show.
+runPassengers :: Id DRide.BPPRide -> Environment.Flow [API.SharedRunPassenger]
+runPassengers bppRideId = do
+  seats <- runSeats bppRideId
   persons <- QPersonExtra.findAllByIds (map ((.riderId) . snd) seats)
   forM seats $ \(ride, seat) -> do
     let mbPerson = find ((== seat.riderId) . (.id)) persons
