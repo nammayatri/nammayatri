@@ -344,9 +344,7 @@ let AllocatorJobType =
       | IffcoTokioInsurance
       | AggregatedCommissionInvoiceCreation
       | TriggerSpecialZoneNotify
-      | SAPPGSettlementDispatch
-      | SAPSubscriptionPurchaseDispatch
-      | SAPRideRevenueDispatch
+      | SAPJournalDispatch
       | ReconciliationScheduler
       | ReconciliationSweep
       | ConnectAccountChargeDeduction
@@ -464,11 +462,7 @@ let jobInfoMapx =
         , mapValue = True
         }
       , { mapKey = AllocatorJobType.TriggerSpecialZoneNotify, mapValue = True }
-      , { mapKey = AllocatorJobType.SAPSubscriptionPurchaseDispatch
-        , mapValue = True
-        }
-      , { mapKey = AllocatorJobType.SAPPGSettlementDispatch, mapValue = True }
-      , { mapKey = AllocatorJobType.SAPRideRevenueDispatch, mapValue = True }
+      , { mapKey = AllocatorJobType.SAPJournalDispatch, mapValue = True }
       , { mapKey = AllocatorJobType.ReconciliationScheduler, mapValue = True }
       , { mapKey = AllocatorJobType.ReconciliationSweep, mapValue = True }
       , { mapKey = AllocatorJobType.BulkUserCohortMappingUpload

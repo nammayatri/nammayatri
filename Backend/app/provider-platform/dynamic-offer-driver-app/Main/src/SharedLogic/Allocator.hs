@@ -119,9 +119,7 @@ data AllocatorJobType
   | ScheduledTDSDistribution
   | IffcoTokioInsurance
   | AggregatedCommissionInvoiceCreation
-  | SAPSubscriptionPurchaseDispatch
-  | SAPPGSettlementDispatch
-  | SAPRideRevenueDispatch
+  | SAPJournalDispatch
   | ConnectAccountChargeDeduction
   | BulkUserCohortMappingUpload
   | FleetAnalyticsRedisRecon
@@ -213,9 +211,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SScheduledTDSDistribution jobData = AnyJobInfo <$> restoreJobInfo SScheduledTDSDistribution jobData
   restoreAnyJobInfo SIffcoTokioInsurance jobData = AnyJobInfo <$> restoreJobInfo SIffcoTokioInsurance jobData
   restoreAnyJobInfo SAggregatedCommissionInvoiceCreation jobData = AnyJobInfo <$> restoreJobInfo SAggregatedCommissionInvoiceCreation jobData
-  restoreAnyJobInfo SSAPSubscriptionPurchaseDispatch jobData = AnyJobInfo <$> restoreJobInfo SSAPSubscriptionPurchaseDispatch jobData
-  restoreAnyJobInfo SSAPPGSettlementDispatch jobData = AnyJobInfo <$> restoreJobInfo SSAPPGSettlementDispatch jobData
-  restoreAnyJobInfo SSAPRideRevenueDispatch jobData = AnyJobInfo <$> restoreJobInfo SSAPRideRevenueDispatch jobData
+  restoreAnyJobInfo SSAPJournalDispatch jobData = AnyJobInfo <$> restoreJobInfo SSAPJournalDispatch jobData
   restoreAnyJobInfo SConnectAccountChargeDeduction jobData = AnyJobInfo <$> restoreJobInfo SConnectAccountChargeDeduction jobData
   restoreAnyJobInfo SBulkUserCohortMappingUpload jobData = AnyJobInfo <$> restoreJobInfo SBulkUserCohortMappingUpload jobData
   restoreAnyJobInfo SFleetAnalyticsRedisRecon jobData = AnyJobInfo <$> restoreJobInfo SFleetAnalyticsRedisRecon jobData
@@ -898,7 +894,26 @@ instance JobInfoProcessor 'AggregatedCommissionInvoiceCreation
 
 type instance JobContent 'AggregatedCommissionInvoiceCreation = AggregatedCommissionInvoiceCreationJobData
 
-data SAPSubscriptionPurchaseDispatchJobData = SAPSubscriptionPurchaseDispatchJobData
+data DispatchCategory
+  = SubscriptionPurchaseDispatch
+  | PGOrderDispatch
+  | PGRefundDispatch
+  | PGChargebackDispatch
+  | OnlineRideRevRecDispatch
+  | OfflineCashRideDispatch
+  | BuyerAppSettlementDispatch
+  | DriverEarningAccrualDispatch
+  | PayoutInitiatedDispatch
+  | PayoutSettledDispatch
+  | PayoutFailedDispatch
+  | PayoutReversedDispatch
+  | TdsReimbursementDispatch
+  | LedgerAdjustmentDispatch
+  | SubscriptionRideRevenueDispatch
+  | SubscriptionExpiryRevenueDispatch
+  deriving (Show, Read, Eq, Ord, Generic, FromJSON, ToJSON)
+
+data SAPJournalDispatchJobData = SAPJournalDispatchJobData
   { merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
     scheduledTime :: TimeOfDay,
@@ -906,45 +921,14 @@ data SAPSubscriptionPurchaseDispatchJobData = SAPSubscriptionPurchaseDispatchJob
     maxApiRetries :: Int,
     startTime :: UTCTime,
     endTime :: UTCTime,
-    scheduleNextJob :: Maybe Bool
+    scheduleNextJob :: Maybe Bool,
+    dispatchCategories :: [DispatchCategory]
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
-instance JobInfoProcessor 'SAPSubscriptionPurchaseDispatch
+instance JobInfoProcessor 'SAPJournalDispatch
 
-type instance JobContent 'SAPSubscriptionPurchaseDispatch = SAPSubscriptionPurchaseDispatchJobData
-
-data SAPPGSettlementDispatchJobData = SAPPGSettlementDispatchJobData
-  { merchantId :: Id DM.Merchant,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    scheduledTime :: TimeOfDay,
-    timeDiffFromUtc :: Seconds,
-    maxApiRetries :: Int,
-    startTime :: UTCTime,
-    endTime :: UTCTime,
-    scheduleNextJob :: Maybe Bool
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'SAPPGSettlementDispatch
-
-type instance JobContent 'SAPPGSettlementDispatch = SAPPGSettlementDispatchJobData
-
-data SAPRideRevenueDispatchJobData = SAPRideRevenueDispatchJobData
-  { merchantId :: Id DM.Merchant,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    scheduledTime :: TimeOfDay,
-    timeDiffFromUtc :: Seconds,
-    maxApiRetries :: Int,
-    startTime :: UTCTime,
-    endTime :: UTCTime,
-    scheduleNextJob :: Maybe Bool
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'SAPRideRevenueDispatch
-
-type instance JobContent 'SAPRideRevenueDispatch = SAPRideRevenueDispatchJobData
+type instance JobContent 'SAPJournalDispatch = SAPJournalDispatchJobData
 
 data BulkUserCohortMappingUploadJobData = BulkUserCohortMappingUploadJobData
   { merchantId :: Id DM.Merchant,
