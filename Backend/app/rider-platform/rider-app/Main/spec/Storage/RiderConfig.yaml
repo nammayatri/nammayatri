@@ -84,6 +84,11 @@ RiderConfig:
       citizenReportLimits: Maybe CitizenReportLimits
       towingFee: Maybe HighPrecMoney # null = 500
       storageFeePerDay: Maybe HighPrecMoney # per started day a towed vehicle stays in the yard; null = 100
+      vendors: "Maybe [ParkingVendor]" # external parking vendors whose webhook this city accepts
+    ParkingVendor:
+      derive: "Eq"
+      vendorId: Text
+      allowedIps: "[Text]" # IPs or CIDR ranges the vendor's webhook calls come from
     ParkingViolationFines:
       derive: "Eq"
       clamping: Maybe Kernel.Types.Common.HighPrecMoney # null = 0

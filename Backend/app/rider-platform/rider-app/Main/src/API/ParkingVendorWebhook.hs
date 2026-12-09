@@ -7,25 +7,21 @@
   General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | @POST /parking/vendor/{vendorId}/webhook@: an external parking vendor's booking events. No rider login and no signature:
--- the caller is checked by its IP (see 'Domain.checkVendorIp', which for now allows every IP).
---
--- @GET /v2/parking/vendor/{vendorId}/booking/{vendorBookingId}@ (rider login): the rider app, back from the vendor's site,
--- asks whether that booking has reached us yet.
-module API.ParkingVendorWebhook (API, handler, RiderAPI, riderHandler) where
+module API.ParkingVendorWebhook (API, handler) where
 
 import qualified Domain.Action.UI.ParkingVendorWebhook as Domain
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Environment
 import EulerHS.Prelude
 import Kernel.External.Meta.Webhook (RawByteString, RawJson)
+import Kernel.Types.Id
 import Kernel.Utils.Common
 import Servant
-import Tools.Auth (TokenAuth)
-import Tools.FlowHandling (withFlowHandlerAPIPersonId)
 
 type API =
   "parking"
     :> "vendor"
+    :> Capture "merchantOperatingCityId" (Id DMOC.MerchantOperatingCity)
     :> Capture "vendorId" Text
     :> "webhook"
     :> Header "x-forwarded-for" Text
@@ -33,19 +29,5 @@ type API =
     :> Post '[JSON] Domain.WebhookResp
 
 handler :: FlowServer API
-handler vendorId mbForwardedFor rawBody =
-  withFlowHandlerAPI $ Domain.postWebhook vendorId mbForwardedFor rawBody
-
-type RiderAPI =
-  "v2"
-    :> "parking"
-    :> "vendor"
-    :> Capture "vendorId" Text
-    :> "booking"
-    :> Capture "vendorBookingId" Text
-    :> TokenAuth
-    :> Get '[JSON] Domain.VendorBookingStatusResp
-
-riderHandler :: FlowServer RiderAPI
-riderHandler vendorId vendorBookingId auth@(personId, _) =
-  withFlowHandlerAPIPersonId personId $ Domain.getVendorBookingStatus vendorId vendorBookingId auth
+handler cityId vendorId mbForwardedFor rawBody =
+  withFlowHandlerAPI $ Domain.postWebhook cityId vendorId mbForwardedFor rawBody

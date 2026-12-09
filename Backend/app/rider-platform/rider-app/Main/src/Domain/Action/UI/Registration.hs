@@ -239,15 +239,9 @@ data TempCodeRes = TempCodeRes
   {tempCode :: Text}
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
--- | What the vendor signs for when a rider extends a parking booking made at the vendor: the booking as we hold it, so the vendor
--- needs no lookup and the rider's app cannot change it.
-data ExtendContext = ExtendContext
-  { bookingId :: Text, -- the vendor's id of the original booking
-    zone :: Text, -- the zone, as the vendor knows it (the webhook's slotID)
-    vehicleNumber :: Text,
-    vehicleType :: Maybe Text,
-    startTime :: UTCTime,
-    endTime :: UTCTime -- the stay's current end, which the extension continues from
+-- | Signed for the vendor's extension page: the rider's own booking at the vendor.
+newtype ExtendContext = ExtendContext
+  { bookingId :: Text
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 

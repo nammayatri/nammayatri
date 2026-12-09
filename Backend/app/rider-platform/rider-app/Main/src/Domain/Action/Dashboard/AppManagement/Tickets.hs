@@ -379,7 +379,7 @@ getAllTicketBookings ::
   Environment.Flow [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
 getAllTicketBookings merchantShortId _opCity mbLimit mbOffset mbStatus = do
   m <- findMerchantByShortId merchantShortId
-  Domain.Action.UI.TicketService.getTicketBookingsV2 (Nothing, m.id) mbLimit mbOffset mbStatus
+  Domain.Action.UI.TicketService.getTicketBookingsV2 (Nothing, m.id) mbLimit mbOffset mbStatus Nothing
 
 postTicketBookingCashCollect ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->

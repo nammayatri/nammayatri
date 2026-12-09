@@ -107,7 +107,6 @@ type MainAPI =
     :<|> FRFSMetrics.API
     :<|> MetaWhatsappWebhook.API
     :<|> ParkingVendorWebhook.API
-    :<|> ParkingVendorWebhook.RiderAPI
 
 riderAPI :: Proxy API
 riderAPI = Proxy
@@ -144,7 +143,6 @@ mainServer =
     :<|> FRFSMetrics.handler
     :<|> MetaWhatsappWebhook.handler
     :<|> ParkingVendorWebhook.handler
-    :<|> ParkingVendorWebhook.riderHandler
 
 type SwaggerAPI = "swagger" :> Get '[HTML] BS.ByteString
 
