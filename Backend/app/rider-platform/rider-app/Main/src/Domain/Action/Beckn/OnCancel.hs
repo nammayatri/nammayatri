@@ -103,10 +103,8 @@ onCancel ValidatedBookingCancelledReq {..} = do
     void . withTryCatch "onCancel:reconcileDeposit" $ DPaymentAction.reconcileDepositPayment True booking
   abandonedPayScreen <- BookingDeposit.isUnpaidDepositAbandon booking castedCancellationSource
   -- a shared-route run: the run's cancel is every seat's (the one validated here, then the others)
-  when (Seats.isSeat booking) $ do
-    otherSeats <- filter ((/= booking.id) . (.id)) <$> Seats.activeSeats bppBookingId
-    forM_ otherSeats $ \seat -> Seats.safely "run cancelled" $ do
-      mbSeatRide <- QRide.findActiveByRBId seat.id
+  when (Seats.isSeat booking) $
+    Seats.cancelFellowSeats booking $ \seat mbSeatRide ->
       Common.cancellationTransaction seat mbSeatRide castedCancellationSource mbFaultParty cancellationReasonCode Nothing Nothing Nothing False False (Settlement.settlementFromTags Nothing)
   Common.cancellationTransaction booking mbRide castedCancellationSource mbFaultParty cancellationReasonCode cancellationFee cancellationFeeTax cancellationFeeTotal immediateCharge (resolveBapCollectsFee riderConfig collectionMode) cancellationSettlement
   -- rider push for the cancellation consequence, keyed by the matrix row's notification key

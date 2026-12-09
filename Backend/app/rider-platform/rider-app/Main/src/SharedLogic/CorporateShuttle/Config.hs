@@ -5,6 +5,7 @@ module SharedLogic.CorporateShuttle.Config
     findShuttleConfig,
     allowsAnyLocation,
     isPlannable,
+    cityTimeDiff,
   )
 where
 
@@ -49,3 +50,10 @@ isPlannable i = case i.stopStatus of
   Just DShuttleInterest.APPROVED -> True
   Just DShuttleInterest.PENDING_APPROVAL -> False
   Just DShuttleInterest.REJECTED -> False
+
+-- | The city's offset from UTC (rider_config.timeDiffFromUtc), which the shuttle's local-time rules run on; IST when the
+-- city has no rider config.
+cityTimeDiff :: Id DMOC.MerchantOperatingCity -> Environment.Flow Seconds
+cityTimeDiff cityId = do
+  mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing
+  pure $ maybe (Seconds 19800) (\(config :: DRC.RiderConfig) -> config.timeDiffFromUtc) mbRiderConfig

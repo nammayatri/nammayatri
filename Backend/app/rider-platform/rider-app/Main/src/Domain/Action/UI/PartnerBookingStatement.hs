@@ -409,7 +409,6 @@ getToLocation' booking =
       DRB.MeterRideDetails details -> details.toLocation
       -- Reuses RentalBookingDetails's stopLocation field like Rental does above.
       DRB.EasyBookingDetails details -> details.stopLocation
-      DRB.SharedRouteDetails details -> Just details.toLocation
 
 -- | Format address from LocationAddress
 formatAddress :: LocationAPIEntity -> Text

@@ -26,6 +26,7 @@ import qualified Beckn.ACL.Cancel as ACL
 import qualified Beckn.OnDemand.Utils.Common as BecknUtils
 import qualified BecknV2.OnDemand.Types as Fields
 import qualified Domain.Action.Beckn.OnCancel as DOnCancel
+import qualified Domain.Action.Dashboard.AppManagement.ShuttleInterest as DShuttleSession
 import qualified Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Action.UI.CancellationReasons as DCancellationReasons
 import qualified Domain.Types.Booking as SRB
@@ -48,6 +49,7 @@ import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.Queries.Booking as QRB
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.Ride as QR
 import Tools.Auth
@@ -140,12 +142,15 @@ cancel bookingId (personId, merchantId) req =
         SilentRealloc.clearSilentReallocation personId
         void $ SharedCancel.cancelSearchUtil (personId, merchantId) silentCtx.estimateId
         return Success
+      -- a seat on a shared-route run: the rider cancels their trip under the session's rules (its cancellation window),
+      -- and the seat is cancelled here only; a Beckn cancel would carry the run's booking and cancel the run for every seat
+      _ | Seats.isSeat booking -> do
+        person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+        DShuttleSession.cancelSeat person booking
+        return Success
       _ -> do
         SReschedule.ensureNotBeingRescheduled booking
         mRide <- B.runInReplica $ QR.findActiveByRBId booking.id
         dCancelRes <- DCancel.cancel booking mRide req SBCR.ByUser
-        -- a seat on a shared-route run leaves the run here only: a Beckn cancel would carry the run's booking and
-        -- cancel the run for every seat
-        unless (Seats.isSeat booking) $
-          void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate
+        void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate
         return Success

@@ -36,8 +36,6 @@ getDistance = \case
   DRB.MeterRideDetails _ -> Nothing
   -- No pre-computed distance stored for EasyBooking (fare is recomputed from actual GPS distance).
   DRB.EasyBookingDetails _ -> Nothing
-  -- the rider's own leg, pickup stop to drop stop
-  DRB.SharedRouteDetails details -> Just details.distance
 
 -- TODO :: Deprecated, please do not maintain this in future. `fareProductType` is replaced with `tripCategory`.
 getFareProductType :: Domain.Types.Booking.BookingDetails -> FareProductType
@@ -64,8 +62,6 @@ getOtpCode = \case
   -- EasyBookingDetails reuses RentalBookingDetails's shape, so `.otpCode` is available
   -- here too even though isEndOtpRequired EasyBooking is currently False (see Trip.hs).
   DRB.EasyBookingDetails details -> details.otpCode
-  -- a shared-route seat is ended by the run, not by an OTP
-  DRB.SharedRouteDetails _ -> Nothing
 
 getParcelQuantity :: Domain.Types.Booking.BookingDetails -> Kernel.Prelude.Maybe Kernel.Prelude.Int
 getParcelQuantity = \case
@@ -89,7 +85,6 @@ getIsUpgradedToCab = \case
   DRB.MeterRideDetails _ -> Nothing
   -- No cab-upgrade concept for EasyBooking, same as Rental.
   DRB.EasyBookingDetails _ -> Nothing
-  DRB.SharedRouteDetails _ -> Nothing
 
 getStopLocationId :: Domain.Types.Booking.BookingDetails -> Kernel.Prelude.Maybe Kernel.Prelude.Text
 getStopLocationId = \case
@@ -103,8 +98,6 @@ getStopLocationId = \case
   DRB.MeterRideDetails _ -> Nothing
   -- Reuses RentalBookingDetails's stopLocation field, same as Rental would if it had one here.
   DRB.EasyBookingDetails easyBookingDetails -> getId . (.id) <$> easyBookingDetails.stopLocation
-  -- the run's stops are mapped under the run's key, never as this booking's own stop
-  DRB.SharedRouteDetails _ -> Nothing
 
 getToLocationId :: Domain.Types.Booking.BookingDetails -> Kernel.Prelude.Maybe Kernel.Prelude.Text
 getToLocationId bookingDetails = do
@@ -123,7 +116,6 @@ getToLocation = \case
   DRB.MeterRideDetails details -> details.toLocation
   -- Destination-less, same as Rental.
   DRB.EasyBookingDetails _ -> Nothing
-  DRB.SharedRouteDetails details -> Just details.toLocation
 
 getDeliveryBookingInfo :: Domain.Types.Booking.BookingDetails -> Maybe Domain.Types.Booking.DeliveryBookingDetails
 getDeliveryBookingInfo = \case
@@ -189,7 +181,7 @@ toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings d
             Ambulance _ -> DRB.AmbulanceDetails <$> buildAmbulanceDetails toLocationId
             Delivery _ -> DRB.DeliveryDetails <$> buildDeliveryDetails toLocationId
             OneWay OneWayOnDemandStaticOffer -> DRB.OneWayDetails <$> buildOneWayDetails toLocationId []
-            SharedRoute _ -> DRB.SharedRouteDetails <$> buildSharedRouteDetails toLocationId
+            SharedRoute _ -> DRB.OneWayDetails <$> (runStops >>= buildOneWayDetails toLocationId)
             _ -> DRB.DriverOfferDetails <$> buildOneWayDetails toLocationId []
         Nothing ->
           case fareProductType of
@@ -235,7 +227,7 @@ toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings d
             Ambulance _ -> DRB.AmbulanceDetails <$> buildAmbulanceDetails toLocId
             Delivery _ -> DRB.DeliveryDetails <$> buildDeliveryDetails toLocId
             OneWay OneWayOnDemandStaticOffer -> DRB.OneWayDetails <$> buildOneWayDetails toLocId stops
-            SharedRoute _ -> DRB.SharedRouteDetails <$> buildSharedRouteDetails toLocId
+            SharedRoute _ -> DRB.OneWayDetails <$> (runStops >>= buildOneWayDetails toLocId)
             _ -> DRB.DriverOfferDetails <$> buildOneWayDetails toLocId stops
         Nothing ->
           case fareProductType of
@@ -260,15 +252,12 @@ toBookingDetailsAndFromLocation id merchantId merchantOperatingCityId mappings d
             ..
           }
 
-    -- a seat on a shared-route run: its own drop, and the run's stops, kept once per run under the run's key
-    buildSharedRouteDetails mbToLocid = do
-      toLocid <- mbToLocid & fromMaybeM (InternalError $ "toLocationId is null for shared route bookingId:-" <> id)
-      toLocation <- QL.findById (Id toLocid) >>= fromMaybeM (InternalError "toLocation is null for shared route booking")
-      distance' <- (mkDistanceWithDefault distanceUnit distanceValue <$> distance) & fromMaybeM (InternalError "distance is null for shared route booking")
+    -- a seat on a shared-route run is a one-way leg whose stops are the run's, kept once per run under the run's key
+    -- (never mapped under the seat)
+    runStops = do
       runKey <- mbRunKey & fromMaybeM (InternalError $ "run key (fulfillmentId) is null for shared route bookingId:-" <> id)
       runStopMappings <- QLM.getLatestStopsByEntityId' runKey
-      runStops <- forM runStopMappings $ \mapping -> QL.findById mapping.locationId >>= fromMaybeM (StopsLocationNotFound mapping.locationId.getId)
-      pure DRB.SharedRouteBookingDetails {toLocation, distance = distance', stops = runStops}
+      forM runStopMappings $ \mapping -> QL.findById mapping.locationId >>= fromMaybeM (StopsLocationNotFound mapping.locationId.getId)
     buildOneWayMeterRideDetails mbToLocId = do
       mbToLocation <- maybe (pure Nothing) (QL.findById . Id) mbToLocId
       pure $ DRB.MeterRideBookingDetails {distanceCovered = Nothing, toLocation = mbToLocation}

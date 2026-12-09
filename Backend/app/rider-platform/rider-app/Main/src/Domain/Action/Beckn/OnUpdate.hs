@@ -961,50 +961,38 @@ onRunUpdate = \case
   OUValidatedRideAssignedReq req -> assignSeats req
   OUValidatedRideStartedReq req -> do
     seats <- Seats.seatsAtFirstStop req.booking
-    forM_ seats $ \seat -> Seats.safely "run started" $ do
-      mbRide <- Seats.seatRide seat req.bookingDetails.bppRideId
-      whenJust (mfilter ((`elem` [DRide.NEW, DRide.UPCOMING]) . (.status)) mbRide) $ \seatRide ->
-        Common.rideStartedReqHandler (startedFor req seat seatRide)
+    Seats.forSeatsOn "run started" req.bookingDetails.bppRideId seats $ \seat seatRide ->
+      when (seatRide.status `elem` [DRide.NEW, DRide.UPCOMING]) $ Common.rideStartedReqHandler (startedFor req seat seatRide)
   OUValidatedRideCompletedReq req -> do
     seats <- Seats.activeSeats req.bookingDetails.bppBookingId
-    forM_ seats $ \seat -> Seats.safely "run completed" $ do
-      mbRide <- Seats.seatRide seat req.bookingDetails.bppRideId
-      whenJust mbRide $ \seatRide ->
-        if seatRide.status == DRide.INPROGRESS
-          then do
-            seatPerson <- QPerson.findById seat.riderId >>= fromMaybeM (PersonNotFound seat.riderId.getId)
-            Common.rideCompletedReqHandler (completedFor req seat seatRide seatPerson)
-          else when (seatRide.status `elem` [DRide.NEW, DRide.UPCOMING]) $ Seats.noShowSeat seat (Just seatRide) DBCR.ByDriver
+    Seats.forSeatsOn "run completed" req.bookingDetails.bppRideId seats $ \seat seatRide ->
+      if seatRide.status == DRide.INPROGRESS
+        then do
+          seatPerson <- QPerson.findById seat.riderId >>= fromMaybeM (PersonNotFound seat.riderId.getId)
+          Common.rideCompletedReqHandler (completedFor req seat seatRide seatPerson)
+        else when (seatRide.status `elem` [DRide.NEW, DRide.UPCOMING]) $ Seats.cancelSeat seat (Just seatRide) DBCR.ByDriver
   OUValidatedFarePaidReq req -> Common.farePaidReqHandler req
   OUValidatedBookingCancelledReq req -> do
-    seats <- Seats.activeSeats req.bppBookingId
-    forM_ seats $ \seat -> Seats.safely "run cancelled" $ do
-      mbRide <- QRide.findActiveByRBId seat.id
-      Common.bookingCancelledReqHandler (cancelledFor req seat mbRide)
+    Common.bookingCancelledReqHandler req
+    Seats.cancelFellowSeats req.booking $ \seat mbRide -> Common.bookingCancelledReqHandler (cancelledFor req seat mbRide)
   OUValidatedBookingReallocationReq req -> do
     seats <- Seats.activeSeats req.bppBookingId
-    forM_ seats $ \seat -> Seats.safely "run reallocated" $ do
-      mbRide <- Seats.seatRide seat req.bppRideId
-      whenJust mbRide $ \seatRide -> bookingReallocated seat seatRide req.reallocationSource
+    Seats.forSeatsOn "run reallocated" req.bppRideId seats $ \seat seatRide -> bookingReallocated seat seatRide req.reallocationSource
   OUValidatedDriverArrivedReq req -> do
     seats <- Seats.seatsAtFirstStop req.booking
-    forM_ seats $ \seat -> Seats.safely "run driver arrived" $ do
-      mbRide <- Seats.seatRide seat req.bookingDetails.bppRideId
-      whenJust (mfilter ((== DRide.NEW) . (.status)) mbRide) $ \seatRide ->
-        Common.driverArrivedReqHandler (arrivedFor req seat seatRide)
+    Seats.forSeatsOn "run driver arrived" req.bookingDetails.bppRideId seats $ \seat seatRide ->
+      when (seatRide.status == DRide.NEW) $ Common.driverArrivedReqHandler (arrivedFor req seat seatRide)
   OUValidatedDriverNearPickupReq req -> do
     seats <- Seats.seatsAtFirstStop req.booking
-    forM_ seats $ \seat -> Seats.safely "run near pickup" $ do
-      mbRide <- Seats.seatRide seat req.ride.bppRideId
-      whenJust (mfilter ((== DRide.NEW) . (.status)) mbRide) $ \seatRide -> Seats.notifySeatArrival seat seatRide DRide.DRIVER_REACHING
+    Seats.forSeatsOn "run near pickup" req.ride.bppRideId seats $ \seat seatRide ->
+      when (seatRide.status == DRide.NEW) $ Seats.notifySeatArrival seat seatRide DRide.DRIVER_REACHING
   OUValidatedNewMessageReq req -> do
     seats <- Seats.fellowSeats req.booking
     forM_ seats $ \seat -> Seats.safely "run message" $ Notify.notifyOnNewMessage seat req.message
   OUValidatedSafetyAlertReq req -> do
     seats <- Seats.fellowSeats req.booking
-    forM_ seats $ \seat -> Seats.safely "run safety alert" $ do
-      mbRide <- Seats.seatRide seat req.ride.bppRideId
-      when (maybe False ((== DRide.INPROGRESS) . (.status)) mbRide) $ Notify.notifySafetyAlert seat req.code
+    Seats.forSeatsOn "run safety alert" req.ride.bppRideId seats $ \seat seatRide ->
+      when (seatRide.status == DRide.INPROGRESS) $ Notify.notifySafetyAlert seat req.code
   other -> logInfo $ "shared-route run " <> Seats.runKey (validatedBooking other) <> ": callback not applied to seats (the run's stops are followed through its stop events)"
   where
     -- every seat without a ride on this BPP ride gets one (the run's driver); a seat with it already is told again only
@@ -1093,8 +1081,6 @@ validateRequest = \case
       DRB.MeterRideDetails _ -> throwError $ InvalidRequest "Stops are not present in meter rides"
       -- Unlike Rental, EasyBooking has no mid-ride "planned stop" concept — reject like the others.
       DRB.EasyBookingDetails _ -> throwError $ InvalidRequest "Stops are not present in easy booking rides"
-      -- the run's stops belong to the run, not to the seat; the run engine tracks them, not this callback
-      DRB.SharedRouteDetails _ -> throwError $ InvalidRequest "Stops are not present in shared-route rides"
       DRB.RentalDetails DRB.RentalBookingDetails {..} -> do
         unless (isJust stopLocation) $ throwError (InvalidRequest $ "Can't find stop to be reached for bpp ride " <> bppRideId.getId)
         return $ OUValidatedStopArrivedReq ValidatedStopArrivedReq {..}

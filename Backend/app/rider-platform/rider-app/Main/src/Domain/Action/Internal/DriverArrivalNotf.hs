@@ -61,17 +61,15 @@ driverArrivalNotfHandler (DANTypeValidationReq bppRideId driverIdValue status) =
     runArrival seat = do
       seats <- Seats.fellowSeats seat
       atFirstStop <- Seats.seatsAtFirstStop seat
-      let tell arrival = forM_ atFirstStop $ \s -> Seats.safely "run arrival" $ do
-            mbSeatRide <- Seats.seatRide s (Id bppRideId)
-            whenJust (mfilter ((== NEW) . (.status)) mbSeatRide) $ \seatRide -> Seats.notifySeatArrival s seatRide arrival
+      let tell arrival = Seats.forSeatsOn "run arrival" (Id bppRideId) atFirstStop $ \s seatRide ->
+            when (seatRide.status == NEW) $ Seats.notifySeatArrival s seatRide arrival
       case status of
         DRIVER_ON_THE_WAY -> tell DRide.DRIVER_ON_THE_WAY
         DRIVER_REACHING -> tell DRide.DRIVER_REACHING
         DRIVER_REACHED -> tell DRide.DRIVER_REACHED
         DRIVER_PICKUP_INSTRUCTION -> pure ()
-        DRIVER_REACHING_DESTINATION -> forM_ seats $ \s -> Seats.safely "run reaching destination" $ do
-          mbSeatRide <- Seats.seatRide s (Id bppRideId)
-          when (maybe False ((== INPROGRESS) . (.status)) mbSeatRide) $ Notify.notifyDriverReachingDestination s.riderId s.tripCategory
+        DRIVER_REACHING_DESTINATION -> Seats.forSeatsOn "run reaching destination" (Id bppRideId) seats $ \s seatRide ->
+          when (seatRide.status == INPROGRESS) $ Notify.notifyDriverReachingDestination s.riderId s.tripCategory
         _ -> throwError $ InvalidRequest "Unexpected ride notification status"
 
 driverReachingDestinationKey :: Text -> Text

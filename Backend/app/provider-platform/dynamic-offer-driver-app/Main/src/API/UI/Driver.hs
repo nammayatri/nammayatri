@@ -41,6 +41,7 @@ import qualified "this" API.Types.ProviderPlatform.Management.Driver as DCommon
 import qualified Domain.Action.UI.Driver as DDriver
 import qualified Domain.Action.UI.DriverWallet as DDriverWallet
 import qualified Domain.Action.UI.Plan as DAPlan
+import qualified Domain.Action.UI.PublicTransport as PublicTransport
 import qualified Domain.Action.UI.Registration as DRegistration
 import Domain.Types
 import qualified Domain.Types.Booking as DRB
@@ -313,7 +314,12 @@ handler =
     :<|> marketingEventsPostLogin
 
 getInformation :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Text -> Maybe DPlan.ServiceNames -> Maybe Bool -> FlowHandler DDriver.DriverInformationRes
-getInformation (personId, merchantId, merchantOpCityId) mbClientId serviceName mbFleetInfo = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ DDriver.getInformation (personId, merchantId, merchantOpCityId) mbClientId serviceName Nothing mbFleetInfo
+getInformation (personId, merchantId, merchantOpCityId) mbClientId serviceName mbFleetInfo = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo personId $ DDriver.getInformation (personId, merchantId, merchantOpCityId) mbClientId serviceName Nothing mbFleetInfo >>= withPublicTransportVersion merchantOpCityId
+
+withPublicTransportVersion :: Id DMOC.MerchantOperatingCity -> DDriver.DriverInformationRes -> Flow DDriver.DriverInformationRes
+withPublicTransportVersion merchantOpCityId res = do
+  version <- PublicTransport.publicTransportFeedVersion merchantOpCityId (isJust res.activeRideType)
+  pure res {DDriver.publicTransportVersion = version}
 
 marketingEventsPostLogin :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> DRegistration.MarketEventReq -> FlowHandler APISuccess
 marketingEventsPostLogin auth req = withFlowHandlerAPI $ DRegistration.marketingEventsPostLogin auth req

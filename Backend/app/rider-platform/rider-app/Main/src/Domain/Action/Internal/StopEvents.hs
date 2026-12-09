@@ -14,7 +14,6 @@
 
 module Domain.Action.Internal.StopEvents where
 
-import Data.Foldable ()
 import Data.Maybe (listToMaybe)
 import Data.OpenApi (ToSchema)
 import qualified Domain.Types.Booking as DRB
@@ -28,7 +27,6 @@ import qualified Domain.Types.StopInformation as DSI
 import Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions as B
-import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (id)
@@ -57,10 +55,23 @@ data StopEventsReq = StopEventsReq
 data StopAction = Depart | Arrive
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
+-- | The answer: on a shared-route run's arrival at a stop, how many seats board and alight there, so the driver platform
+-- can leave a stop nobody uses at once; nothing on a plain ride. @result@ keeps the shape of an APISuccess for a driver
+-- platform that reads it as one.
+data StopEventsResp = StopEventsResp
+  { result :: Text,
+    boardsHere :: Maybe Int,
+    alightsHere :: Maybe Int
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+stopEventsDone :: Maybe Int -> Maybe Int -> StopEventsResp
+stopEventsDone boardsHere alightsHere = StopEventsResp {result = "Success", boardsHere, alightsHere}
+
 stopEvents ::
   Maybe Text ->
   StopEventsReq ->
-  Flow APISuccess
+  Flow StopEventsResp
 stopEvents apiKey StopEventsReq {..} = do
   internalAPIKey <- asks (.internalAPIKey)
   unless (Just internalAPIKey == apiKey) $
@@ -83,20 +94,17 @@ stopEvents apiKey StopEventsReq {..} = do
         Depart -> do
           QSI.updateByStopOrderAndRideId waitingTimeEnd runRideId stopOrder
           let noShows = fromMaybe [] noShowBookingIds
-          forM_ seats $ \s -> Seats.safely "stop departed" $ do
-            mbSeatRide <- Seats.seatRide s rideId
-            whenJust mbSeatRide $ \seatRide ->
-              if seatRide.status == DRide.INPROGRESS && Seats.seatAlightsAt stop s
-                then Seats.dropSeat s seatRide
-                else
-                  when (seatRide.status == DRide.NEW && Seats.seatBoardsAt stop s) $
-                    if getId (DRB.id s) `elem` noShows then Seats.noShowSeat s (Just seatRide) DBCR.ByDriver else Seats.boardSeat s seatRide
+          Seats.forSeatsOn "stop departed" rideId seats $ \s seatRide ->
+            if seatRide.status == DRide.INPROGRESS && Seats.seatAlightsAt stop s
+              then Seats.dropSeat s seatRide
+              else
+                when (seatRide.status == DRide.NEW && Seats.seatBoardsAt stop s) $
+                  if getId (DRB.id s) `elem` noShows then Seats.cancelSeat s (Just seatRide) DBCR.ByDriver else Seats.boardSeat s seatRide
           -- the run is on its way to the next stop: its riders see the driver coming, as on any ride
           whenJust (listToMaybe (drop stopOrder stops)) $ \nextStop ->
-            forM_ (filter (Seats.seatBoardsAt nextStop) seats) $ \s -> Seats.safely "next stop on the way" $ do
-              mbSeatRide <- Seats.seatRide s rideId
-              whenJust (mfilter ((== DRide.NEW) . (.status)) mbSeatRide) $ \seatRide -> Seats.notifySeatArrival s seatRide DRide.DRIVER_ON_THE_WAY
-          pure Success
+            Seats.forSeatsOn "next stop on the way" rideId (filter (Seats.seatBoardsAt nextStop) seats) $ \s seatRide ->
+              when (seatRide.status == DRide.NEW) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_ON_THE_WAY
+          pure (stopEventsDone Nothing Nothing)
         Arrive -> do
           id <- generateGUID
           now <- getCurrentTime
@@ -113,12 +121,15 @@ stopEvents apiKey StopEventsReq {..} = do
                 merchantOperatingCityId = ride.merchantOperatingCityId,
                 merchantId = ride.merchantId
               }
-          forM_ seats $ \s -> Seats.safely "stop arrived" $ do
-            mbSeatRide <- Seats.seatRide s rideId
-            whenJust mbSeatRide $ \seatRide -> do
-              when (seatRide.status == DRide.NEW && Seats.seatBoardsAt stop s) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_REACHED
-              when (seatRide.status == DRide.INPROGRESS && Seats.seatAlightsAt stop s) $ Notify.notifyOnStopReached s seatRide
-          pure Success
+          -- who is at this stop: the seats boarding (waiting for the run) and alighting (on board), told to the driver
+          -- platform so a stop nobody uses is left at once
+          seatRides <- catMaybes <$> forM seats (\s -> fmap (s,) <$> Seats.seatRide s rideId)
+          let boarding = [s | (s, seatRide) <- seatRides, seatRide.status == DRide.NEW, Seats.seatBoardsAt stop s]
+              alighting = [s | (s, seatRide) <- seatRides, seatRide.status == DRide.INPROGRESS, Seats.seatAlightsAt stop s]
+          Seats.forSeatsOn "stop arrived" rideId seats $ \s seatRide -> do
+            when (seatRide.status == DRide.NEW && Seats.seatBoardsAt stop s) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_REACHED
+            when (seatRide.status == DRide.INPROGRESS && Seats.seatAlightsAt stop s) $ Notify.notifyOnStopReached s seatRide
+          pure (stopEventsDone (Just (length boarding)) (Just (length alighting)))
 
     rideStopEvent ride = do
       booking <- B.runInReplica $ QBookingLite.findByIdLite ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
@@ -130,7 +141,7 @@ stopEvents apiKey StopEventsReq {..} = do
       case action of
         Depart -> do
           QSI.updateByStopOrderAndRideId waitingTimeEnd ride.id stopOrder
-          pure Success
+          pure (stopEventsDone Nothing Nothing)
         Arrive -> do
           id <- generateGUID
           now <- getCurrentTime
@@ -148,7 +159,7 @@ stopEvents apiKey StopEventsReq {..} = do
                     merchantId = ride.merchantId
                   }
           QSI.create stopInfo
-          pure Success
+          pure (stopEventsDone Nothing Nothing)
 
 validateRequest :: (MonadFlow m) => DRide.Ride -> m ()
 validateRequest ride = do

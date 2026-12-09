@@ -401,14 +401,13 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
   driverAlternateNumber <- mapM encrypt bookingDetails.driverAlternatePhoneNumber
   let fromLocation = booking.fromLocation
       (toLocation, stops) = case booking.bookingDetails of
-        DRB.OneWayDetails details -> (Just details.toLocation, details.stops)
+        -- a shared-route seat: its own drop; its stops are the run's, mapped under the run, not this ride
+        DRB.OneWayDetails details -> (Just details.toLocation, if Trip.hasSharedRouteTrip booking.tripCategory then [] else details.stops)
         -- The drop must be written whenever stops are: stops are read back as every non-pickup
         -- mapping except the last, so without a drop the last stop would be taken as the drop.
         DRB.RentalDetails details -> (details.stopLocation, details.stops)
         -- EasyBooking is destination-less: no toLocation, no stops.
         DRB.EasyBookingDetails _ -> (Nothing, [])
-        -- a shared-route seat: its own drop; the run's stops are mapped under the run, not this ride
-        DRB.SharedRouteDetails details -> (Just details.toLocation, [])
         DRB.DriverOfferDetails details -> (Just details.toLocation, details.stops)
         DRB.OneWaySpecialZoneDetails details -> (Just details.toLocation, details.stops)
         DRB.InterCityDetails details -> (Just details.toLocation, [])
@@ -2228,7 +2227,6 @@ createRecentLocationForTaxi booking = do
         DRB.RentalDetails _ -> Nothing
         -- No recent-location entry for EasyBooking either — no destination to record.
         DRB.EasyBookingDetails _ -> Nothing
-        DRB.SharedRouteDetails details -> Just details.toLocation
         DRB.DriverOfferDetails details -> Just details.toLocation
         DRB.OneWaySpecialZoneDetails details -> Just details.toLocation
         DRB.InterCityDetails details -> Just details.toLocation

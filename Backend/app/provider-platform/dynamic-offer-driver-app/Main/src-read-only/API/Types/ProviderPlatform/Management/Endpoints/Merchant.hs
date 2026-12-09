@@ -573,7 +573,6 @@ data JobName
   | AggregatedCommissionInvoiceCreationTrigger
   | RetryAutopayCollectionTrigger
   | SendLegalPolicyNotificationTrigger
-  | MaterialiseSharedRunsTrigger
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

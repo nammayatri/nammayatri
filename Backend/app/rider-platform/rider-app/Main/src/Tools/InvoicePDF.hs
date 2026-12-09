@@ -384,7 +384,6 @@ getToLocationFromBooking booking =
     DBAPI.MeterRideAPIDetails details -> details.toLocation
     DBAPI.DriverOfferAPIDetails details -> Just details.toLocation
     DBAPI.OneWaySpecialZoneAPIDetails details -> Just details.toLocation
-    DBAPI.SharedRouteAPIDetails details -> Just details.toLocation
 
 -- | Build full address from LocationAPIEntity fields
 buildFullAddress :: LocationAPIEntity -> Text

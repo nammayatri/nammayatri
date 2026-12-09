@@ -17,6 +17,7 @@ module Domain.Action.Beckn.Confirm where
 import BecknV2.OnDemand.Settlement (EstimateOfferDiscount (EstimateOfferDiscount))
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified Data.HashMap.Strict as HM
+import qualified Domain.Action.UI.Driver as DDriver
 import qualified Domain.Action.UI.DriverReferral as DUR
 import qualified Domain.Action.UI.Ride.CancelRide.Internal as CancelRideInternal
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
@@ -64,7 +65,7 @@ import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.Ride
 import qualified SharedLogic.RiderDetails as SRD
 import SharedLogic.SearchTry
-import qualified SharedLogic.SharedRun.Materialise as Materialise
+import qualified SharedLogic.SharedRoute.Run as Run
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
@@ -244,25 +245,33 @@ handler merchant req validatedQuote = do
         pure resp
       | otherwise = do
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist booking.merchantOperatingCityId.getId)
-        mbManualDriver <- Materialise.manualDriverOf booking.id
-        handed <- case mbManualDriver of
-          Just (countryCode, mobileNumber) -> do
-            res <- withTryCatch "sharedRun:manualDriver" $ Materialise.assignManualDriver merchant transporterConfig booking countryCode mobileNumber
-            case res of
-              Right () -> pure True
-              Left err -> do
-                logError $ "shared run " <> booking.id.getId <> ": ops' driver " <> mobileNumber <> " could not take it, searching instead: " <> show err
-                pure False
-          Nothing ->
-            maybe (pure False) (\routeCode -> (\case Materialise.Assigned _ -> True; Materialise.Unassigned _ -> False) <$> Materialise.assignBoundVehicle merchant transporterConfig booking routeCode) booking.routeCode
+        -- the run goes to the driver ops named in manual mode (the search's dedicated driver), else to a driver of a vehicle
+        -- bound to its route, through
+        -- the accept a dashboard assignment of a scheduled booking runs (Domain.Action.UI.Driver): it closes the run's
+        -- search, creates the ride and tells the rider platform, as for any scheduled booking
+        searchReq <- QSRLite.findByIdLite quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+        candidates <- case searchReq.driverIdForSearch of
+          Just driverId -> do
+            driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+            pure [(driver, DRide.AssignedByOps)]
+          Nothing -> maybe (pure []) (fmap (map (\d -> (d, DRide.AssignedByFleetOwner))) . Run.boundVehicleDrivers booking) booking.routeCode
+        handed <- handTo transporterConfig candidates
         if handed
           then do
             when isNewRider $ QRD.create riderDetails
             uBooking <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
-            resp <- mkDConfirmResp Nothing uBooking riderDetails Nothing
-            fork "shared run: tell the seats their driver" $ tellSeatsTheDriver uBooking
-            pure resp
+            mkDConfirmResp Nothing uBooking riderDetails Nothing
           else handleStaticOfferFlow isNewRider quote booking riderDetails
+      where
+        handTo _ [] = pure False
+        handTo transporterConfig ((driver, mode) : rest) =
+          withTryCatch "sharedRun:handToDriver" (DDriver.acceptScheduledBookingWithPreFetched merchant transporterConfig booking driver Nothing (Just booking) (Just mode)) >>= \case
+            Right _ -> do
+              logInfo $ "shared run " <> booking.id.getId <> " handed to driver " <> driver.id.getId
+              pure True
+            Left err -> do
+              logError $ "shared run " <> booking.id.getId <> ": driver " <> driver.id.getId <> " could not take it: " <> show err
+              handTo transporterConfig rest
 
     -- the run's RIDE_ASSIGNED, sent again: the rider platform applies it to every seat that has not heard it yet
     tellSeatsTheDriver booking = do

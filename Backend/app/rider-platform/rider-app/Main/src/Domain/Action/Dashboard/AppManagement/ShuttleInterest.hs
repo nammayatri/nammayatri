@@ -7,6 +7,7 @@ module Domain.Action.Dashboard.AppManagement.ShuttleInterest
     finaliseSession,
     scheduleSession,
     cancelTrip,
+    cancelSeat,
     cancelTripsInPause,
     companyGimsStops,
     companyGimsMappings,
@@ -83,6 +84,7 @@ import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
+import qualified Domain.Types.SearchRequest as DSR
 import qualified "this" Domain.Types.ShuttleInterest as DShuttleInterest
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import qualified Domain.Types.StopFare as DStopFare
@@ -110,8 +112,6 @@ import qualified SharedLogic.External.Nandi.FeedTrip as FeedTrip
 import qualified SharedLogic.External.Nandi.Flow as NandiFlow
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.SharedCabPass as SharedCabPass
-import qualified SharedLogic.SharedCabPassRules as Rules
 import qualified Storage.CachedQueries.Merchant as QMerchant
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.FRFSFarePolicy as QFRFSFarePolicy
@@ -122,6 +122,7 @@ import qualified Storage.Queries.PassOrganization as QPassOrganization
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.SearchRequest as QSR
 import qualified Storage.Queries.ShuttleInterest as QShuttleInterest
 import qualified Storage.Queries.StopFare as QStopFare
 import Tools.Error
@@ -1486,9 +1487,9 @@ withChosenTrips day dir moved plan = foldl move plan (Map.toList moved)
 cancelTrip :: DPerson.Person -> Day -> DShuttleTrip.ShuttleSession -> Bool -> Environment.Flow ()
 cancelTrip person date session cancel = do
   let cityId = person.merchantOperatingCityId
-  timeDiff <- SharedCabPass.cityTimeDiff cityId
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
   now <- getCurrentTime
-  when (date < Rules.localDay timeDiff now) $ throwError (InvalidRequest "Past trips cannot be changed")
+  when (date < TripRules.localDay timeDiff now) $ throwError (InvalidRequest "Past trips cannot be changed")
   merchantOperatingCity <- QMerchantOperatingCity.findById cityId >>= fromMaybeM (InvalidRequest ("City not found: " <> cityId.getId))
   Redis.withWaitAndLockRedis (sessionLockKey cityId date session) 300 100000 $ do
     closed <- windowClosed cityId date session now
@@ -1499,6 +1500,15 @@ cancelTrip person date session cancel = do
         leg <- ownBaseLeg merchantOperatingCity date session person.id
         changeTrip merchantOperatingCity date session person.id $ \t ->
           if t.status == DShuttleTrip.CANCELLED then Just (withLeg leg t) {DShuttleTrip.status = DShuttleTrip.SCHEDULED} else Nothing
+
+-- | The rider cancels a seat through the ordinary booking cancel (API.UI.Cancel): the trip of the seat's date and session
+-- is cancelled under the session's rules, and the seat with it.
+cancelSeat :: DPerson.Person -> DBooking.Booking -> Environment.Flow ()
+cancelSeat person booking = do
+  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
+  sr <- QSR.findById (Id.Id booking.transactionId) >>= fromMaybeM (SearchRequestNotFound booking.transactionId)
+  let (date, session) = Trips.dayAndSession timeDiff sr.startTime
+  cancelTrip person date session True
 
 -- | The session's cancellation window has closed: its routes are fixed, or its time has passed and they are about to be.
 windowClosed :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> UTCTime -> Environment.Flow Bool
@@ -1687,7 +1697,7 @@ legOn timeDiff date session plan routeId tid stopCode = do
   stop <- find (\st -> not st.isOffice && st.stopCode == stopCode) route.stops
   office <- find (.isOffice) route.stops
   let (board, alight) = if session == DShuttleTrip.MORNING then (stop, office) else (office, stop)
-      timeAt st = Rules.departureAt timeDiff date ((departure + st.minutesFromStart) * 60)
+      timeAt st = TripRules.departureAt timeDiff date ((departure + st.minutesFromStart) * 60)
   pure RiderLeg {legRoute = route, legStop = stop, boardingAt = timeAt board, arrivalAt = timeAt alight}
 
 -- | Riders holding a seat on each trip of a session (not cancelled), by trip id.
@@ -1743,7 +1753,7 @@ tripOptions cfg timeDiff now date session plan taken current (_, tid, stop)
 baseLegTimes :: Seconds -> Day -> TS.RiderLeg -> (UTCTime, UTCTime)
 baseLegTimes timeDiff date leg =
   let (board, alight) = if leg.trip.toOffice then (leg.atStop.minutes, leg.atOffice.minutes) else (leg.atOffice.minutes, leg.atStop.minutes)
-      clockAt m = Rules.departureAt timeDiff date (m * 60)
+      clockAt m = TripRules.departureAt timeDiff date (m * 60)
    in (clockAt board, clockAt (if alight < board then alight + 1440 else alight))
 
 -- | Before a session's plan is fixed: the other base trips of that date and session the rider's SCHEDULED trip can move to.
@@ -1807,7 +1817,7 @@ rowTimes timeDiff t = do
   stopAt <- t.stopTime >>= parseHHMM
   officeAt <- t.officeTime >>= parseHHMM
   let (board, alight) = if t.session == DShuttleTrip.MORNING then (stopAt, officeAt) else (officeAt, stopAt)
-      clockAt m = Rules.departureAt timeDiff t.serviceDate (m * 60)
+      clockAt m = TripRules.departureAt timeDiff t.serviceDate (m * 60)
   pure (clockAt board, clockAt (if alight < board then alight + 1440 else alight))
 
 -- | The rider's ride on the run of their confirmed trip (the trip's bppRideId, set when a driver took the run); none
@@ -1823,10 +1833,10 @@ runRideOf personId trip = case trip.bppRideId of
 riderTripView :: DPerson.Person -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow RiderTripView
 riderTripView person date session = do
   let cityId = person.merchantOperatingCityId
-  timeDiff <- SharedCabPass.cityTimeDiff cityId
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
   now <- getCurrentTime
   mbTrip <- Trips.findByPersonIdAndServiceDateAndSession person.id date session
-  let notPast = date >= Rules.localDay timeDiff now
+  let notPast = date >= TripRules.localDay timeDiff now
       status = (.status) <$> mbTrip
   cutoff :: Maybe UTCTime <- Redis.safeGet (cutoffKey cityId date session)
   closed <- windowClosed cityId date session now
@@ -1889,9 +1899,9 @@ riderTripView person date session = do
 -- confirmed trip until it arrives.
 upcomingRides :: DPerson.Person -> Environment.Flow [(Day, DShuttleTrip.ShuttleSession, RiderTripView)]
 upcomingRides person = do
-  timeDiff <- SharedCabPass.cityTimeDiff person.merchantOperatingCityId
+  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
   now <- getCurrentTime
-  let today = Rules.localDay timeDiff now
+  let today = TripRules.localDay timeDiff now
   views <- forM [(date, session) | date <- [today .. addDays 6 today], session <- [DShuttleTrip.MORNING, DShuttleTrip.EVENING]] $ \(date, session) ->
     Trips.findByPersonIdAndServiceDateAndSession person.id date session >>= \case
       Nothing -> pure Nothing
@@ -1917,9 +1927,9 @@ datesWithin cfg today = [addDays n today | n <- [0 .. ceiling (fromIntegral cfg.
 cancelTripsInPause :: DPerson.Person -> Day -> Maybe Day -> Environment.Flow (Int, Int)
 cancelTripsInPause person fromDate mbUntil = do
   cfg <- SShuttleConfig.getShuttleConfig person.merchantOperatingCityId
-  timeDiff <- SharedCabPass.cityTimeDiff person.merchantOperatingCityId
+  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
   now <- getCurrentTime
-  let dates = [d | d <- datesWithin cfg (Rules.localDay timeDiff now), fromDate <= d, maybe True (d <=) mbUntil]
+  let dates = [d | d <- datesWithin cfg (TripRules.localDay timeDiff now), fromDate <= d, maybe True (d <=) mbUntil]
   results <- forM [(d, s') | d <- dates, s' <- [DShuttleTrip.MORNING, DShuttleTrip.EVENING]] $ \(date, session) ->
     Trips.findByPersonIdAndServiceDateAndSession person.id date session >>= \case
       Just trip | trip.status == DShuttleTrip.CONFIRMED -> Just . either (const False) (const True) <$> withTryCatch "shuttlePause:cancel" (cancelTrip person date session True)
@@ -1931,12 +1941,12 @@ cancelTripsInPause person fromDate mbUntil = do
 rescheduleOptions :: DPerson.Person -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow [TripOption]
 rescheduleOptions person date session = do
   let cityId = person.merchantOperatingCityId
-  timeDiff <- SharedCabPass.cityTimeDiff cityId
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
   now <- getCurrentTime
   finalisedPlan cityId date session >>= \case
     Nothing -> do
       closed <- windowClosed cityId date session now
-      if closed || date < Rules.localDay timeDiff now
+      if closed || date < TripRules.localDay timeDiff now
         then pure []
         else Trips.findByPersonIdAndServiceDateAndSession person.id date session >>= maybe (pure []) (openTripOptions cityId timeDiff now date session)
     Just plan -> do
@@ -1956,7 +1966,7 @@ rescheduleTrip person date session newTripId = do
   let cityId = person.merchantOperatingCityId
   Redis.withWaitAndLockRedis (sessionLockKey cityId date session) 300 100000 $ do
     cfg <- SShuttleConfig.getShuttleConfig cityId
-    timeDiff <- SharedCabPass.cityTimeDiff cityId
+    timeDiff <- SShuttleConfig.cityTimeDiff cityId
     now <- getCurrentTime
     trip <- Trips.findByPersonIdAndServiceDateAndSession person.id date session >>= fromMaybeM (InvalidRequest "You have no shuttle trip in this session")
     finalisedPlan cityId date session >>= \case
@@ -1968,7 +1978,7 @@ rescheduleTrip person date session newTripId = do
     rescheduleOpenTrip cfg timeDiff now trip = do
       let cityId = person.merchantOperatingCityId
       closed <- windowClosed cityId date session now
-      when (closed || date < Rules.localDay timeDiff now) $ throwError (InvalidRequest "The rescheduling window for this trip has closed")
+      when (closed || date < TripRules.localDay timeDiff now) $ throwError (InvalidRequest "The rescheduling window for this trip has closed")
       unless (trip.status == DShuttleTrip.SCHEDULED && isJust trip.tripId) $ throwError (InvalidRequest "This trip has no shuttle time yet")
       copy :: BaseCopy <- Redis.safeGet (baseCopyKey cityId) >>= fromMaybeM (InvalidRequest "The shuttle times for this trip are not set yet")
       taken <- seatsTaken <$> Trips.findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId date session
@@ -2001,10 +2011,10 @@ sessionFirstDepartures :: Id.Id DMOC.MerchantOperatingCity -> [Day] -> Environme
 sessionFirstDepartures cityId dates = do
   merchantOperatingCity <- QMerchantOperatingCity.findById cityId >>= fromMaybeM (InvalidRequest ("City not found: " <> cityId.getId))
   config <- requireCorpConfig merchantOperatingCity
-  timeDiff <- SharedCabPass.cityTimeDiff cityId
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
   full <- basePlanned config merchantOperatingCity
   pure
-    [ (date, session, Rules.departureAt timeDiff date (earliest * 60))
+    [ (date, session, TripRules.departureAt timeDiff date (earliest * 60))
       | date <- dates,
         session <- [DShuttleTrip.MORNING, DShuttleTrip.EVENING],
         let departures =
@@ -2092,7 +2102,7 @@ replanConfigOf merchantOperatingCity config = do
 -- | Tell each rider their stop and time (the daily trip details push).
 tellRiders :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Map.Map Text TS.RiderLeg -> Environment.Flow ()
 tellRiders merchantOperatingCity date session legs = unless (Map.null legs) $ do
-  timeDiff <- SharedCabPass.cityTimeDiff merchantOperatingCity.id
+  timeDiff <- SShuttleConfig.cityTimeDiff merchantOperatingCity.id
   forM_ (Map.toList legs) $ \(rider, leg) ->
     withTryCatch "shuttleSession:notify" (tell timeDiff (Id.Id rider) leg) >>= \case
       Right () -> pure ()
@@ -2100,7 +2110,7 @@ tellRiders merchantOperatingCity date session legs = unless (Map.null legs) $ do
   where
     tell timeDiff personId leg = do
       person <- QPerson.findById personId >>= fromMaybeM (InvalidRequest ("Person not found: " <> personId.getId))
-      Notify.notifyShuttleTripPlanned person date (show session) leg.trip.tripId leg.atStop.name (Rules.departureAt timeDiff date (boardingMinutes leg * 60))
+      Notify.notifyShuttleTripPlanned person date (show session) leg.trip.tripId leg.atStop.name (TripRules.departureAt timeDiff date (boardingMinutes leg * 60))
 
 -- | When the shuttle is where the rider boards: their stop (morning), the office (evening).
 boardingMinutes :: TS.RiderLeg -> Int

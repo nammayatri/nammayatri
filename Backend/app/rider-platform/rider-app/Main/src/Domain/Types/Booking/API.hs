@@ -356,7 +356,6 @@ data BookingAPIDetails
   | DeliveryAPIDetails DeliveryBookingAPIDetails
   | MeterRideAPIDetails MeterRideBookingAPIDetails
   | EasyBookingAPIDetails EasyBookingAPIDetails
-  | SharedRouteAPIDetails SharedRouteBookingAPIDetails
   deriving (Show, Generic)
 
 instance ToJSON BookingAPIDetails where
@@ -385,16 +384,6 @@ data OneWayBookingAPIDetails = OneWayBookingAPIDetails
     estimatedDistance :: HighPrecMeters,
     estimatedDistanceWithUnit :: Distance,
     isUpgradedToCab :: Maybe Bool
-  }
-  deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
-
--- | A seat on a shared-route run: the rider's drop and the run's stops in driving order (their own pickup is the
--- booking's fromLocation). Progress along the stops is the ride's stopsInfo, kept once per run.
-data SharedRouteBookingAPIDetails = SharedRouteBookingAPIDetails
-  { toLocation :: LocationAPIEntity,
-    stops :: [LocationAPIEntity],
-    estimatedDistance :: HighPrecMeters,
-    estimatedDistanceWithUnit :: Distance
   }
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
@@ -647,15 +636,7 @@ mkBookingAPIDetails booking requesterId = case booking.bookingDetails of
   DeliveryDetails details -> DeliveryAPIDetails <$> mkDeliveryAPIDetails details
   MeterRideDetails details -> return $ MeterRideAPIDetails . mkMeterRideAPIDetails $ details
   EasyBookingDetails details -> return $ EasyBookingAPIDetails . mkRentalAPIDetails $ details
-  SharedRouteDetails details -> return $ SharedRouteAPIDetails . mkSharedRouteAPIDetails $ details
   where
-    mkSharedRouteAPIDetails SharedRouteBookingDetails {..} =
-      SharedRouteBookingAPIDetails
-        { toLocation = SLoc.makeLocationAPIEntity toLocation,
-          stops = map SLoc.makeLocationAPIEntity stops,
-          estimatedDistance = distanceToHighPrecMeters distance,
-          estimatedDistanceWithUnit = distance
-        }
     mkOneWayAPIDetails OneWayBookingDetails {..} =
       OneWayBookingAPIDetails
         { toLocation = SLoc.makeLocationAPIEntity toLocation,

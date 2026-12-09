@@ -361,7 +361,6 @@ let AllocatorJobType =
       | ProcessEndRideFinance
       | WalletIntegrityCheck
       | ChargeWalletPenalty
-      | MaterialiseSharedRuns
       | JudgeBehaviour
       | CancelUnassignedScheduledBooking
       | CompleteStaleNudgeRide
@@ -482,7 +481,6 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.CheckBetterDriverSearchProximity
         , mapValue = True
         }
-      , { mapKey = AllocatorJobType.MaterialiseSharedRuns, mapValue = True }
       , { mapKey = AllocatorJobType.CancelUnassignedScheduledBooking
         , mapValue = True
         }

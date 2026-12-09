@@ -748,8 +748,6 @@ library
       SharedLogic.Search
       SharedLogic.Serviceability
       SharedLogic.Settlement
-      SharedLogic.SharedCabPass
-      SharedLogic.SharedCabPassRules
       SharedLogic.SharedRoute.Seats
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
@@ -2267,12 +2265,12 @@ test-suite rider-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      CorporateShuttleLocalTimeTests
       CorporateShuttleTripRulesTests
       FavouriteBusCardTests
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
-      SharedCabPassRulesTests
       StopDistanceTests
       TimeWindowBookingTests
       Paths_rider_app

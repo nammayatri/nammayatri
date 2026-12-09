@@ -18,13 +18,18 @@ module SharedLogic.CorporateShuttle.TripRules
     driverDetailsDue,
     freeSeats,
     pausedOn,
+    localDay,
+    localMidnightUtc,
+    departureAt,
   )
 where
 
 import Data.Time (Day, addUTCTime)
+import qualified Data.Time as DT
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.ShuttleInterest as DShuttleInterest
 import Kernel.Prelude
+import Kernel.Types.Common (Seconds (..))
 import SharedLogic.CorporateShuttle.PlannerConfig (plannerProblems)
 
 -- | What is wrong with a city's config, if anything. The change window must close no earlier than the ride shows (Y at
@@ -79,3 +84,17 @@ freeSeats cfg riders = max 0 (cfg.seatsPerShuttle - riders)
 -- when no end was given.
 pausedOn :: Day -> DShuttleInterest.ShuttleInterest -> Bool
 pausedOn date i = maybe False (\from -> from <= date && maybe True (date <=) i.pausedUntil) i.pausedFrom
+
+-- Local time: every rule above runs on the city's clock (rider_config.timeDiffFromUtc), as the planner does.
+
+-- | The local day a UTC instant falls on.
+localDay :: Seconds -> UTCTime -> Day
+localDay timeDiff t = DT.utctDay $ addUTCTime (fromIntegral timeDiff.getSeconds) t
+
+-- | Local midnight of a day, as UTC.
+localMidnightUtc :: Seconds -> Day -> UTCTime
+localMidnightUtc timeDiff day = addUTCTime (negate $ fromIntegral timeDiff.getSeconds) (DT.UTCTime day 0)
+
+-- | GTFS departure: seconds after local midnight of the service day (may exceed 24h for a late trip).
+departureAt :: Seconds -> Day -> Int -> UTCTime
+departureAt timeDiff day secondsAfterMidnight = addUTCTime (fromIntegral secondsAfterMidnight) (localMidnightUtc timeDiff day)
