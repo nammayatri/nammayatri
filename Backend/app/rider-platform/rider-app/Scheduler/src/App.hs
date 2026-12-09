@@ -84,6 +84,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
 import "rider-app" SharedLogic.Scheduler.Jobs.SettlementReportIngestion
 import "rider-app" SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
+import "rider-app" SharedLogic.Scheduler.Jobs.SupportRefund (supportRefundStepEscalation)
 import "rider-app" SharedLogic.Scheduler.Jobs.UnblockCustomer
 import "rider-app" SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
 import "rider-app" SharedLogic.Scheduler.Jobs.UpdateCrisUtsData
@@ -186,6 +187,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env bookingDepositExpiryJob
           & putJobHandlerInListWrapper flowRt env handleSendLegalPolicyNotification
           & putAppJobHandlerInListWrapper flowRt appEnv finaliseShuttleSessions
+          & putJobHandlerInListWrapper flowRt env supportRefundStepEscalation
     }
 
 runRiderAppScheduler ::

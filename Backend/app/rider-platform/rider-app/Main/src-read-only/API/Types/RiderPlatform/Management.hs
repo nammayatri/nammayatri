@@ -25,6 +25,7 @@ import qualified API.Types.RiderPlatform.Management.RideFeedback
 import qualified API.Types.RiderPlatform.Management.SearchTry
 import qualified API.Types.RiderPlatform.Management.Sos
 import qualified API.Types.RiderPlatform.Management.SosMedia
+import qualified API.Types.RiderPlatform.Management.SupportRefund
 import qualified API.Types.RiderPlatform.Management.Translation
 import qualified Data.List
 import Data.OpenApi (ToSchema)
@@ -56,6 +57,7 @@ data ManagementUserActionType
   | SEARCH_TRY API.Types.RiderPlatform.Management.SearchTry.SearchTryUserActionType
   | SOS API.Types.RiderPlatform.Management.Sos.SosUserActionType
   | SOS_MEDIA API.Types.RiderPlatform.Management.SosMedia.SosMediaUserActionType
+  | SUPPORT_REFUND API.Types.RiderPlatform.Management.SupportRefund.SupportRefundUserActionType
   | TRANSLATION API.Types.RiderPlatform.Management.Translation.TranslationUserActionType
   deriving stock (Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -84,6 +86,7 @@ instance Text.Show.Show ManagementUserActionType where
     SEARCH_TRY e -> "SEARCH_TRY/" <> show e
     SOS e -> "SOS/" <> show e
     SOS_MEDIA e -> "SOS_MEDIA/" <> show e
+    SUPPORT_REFUND e -> "SUPPORT_REFUND/" <> show e
     TRANSLATION e -> "TRANSLATION/" <> show e
 
 instance Text.Read.Read ManagementUserActionType where
@@ -269,6 +272,15 @@ instance Text.Read.Read ManagementUserActionType where
                    r2
                  )
                  | r1 <- stripPrefix "SOS_MEDIA/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
+            ++ [ ( SUPPORT_REFUND v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "SUPPORT_REFUND/" r,
                    ( v1,
                      r2
                      ) <-

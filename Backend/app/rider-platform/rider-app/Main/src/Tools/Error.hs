@@ -1681,3 +1681,52 @@ instance IsHTTPError RescheduleError where
     RescheduleInProgress -> E409
 
 instance IsAPIError RescheduleError
+
+data SupportRefundError
+  = SupportRefundNotFound Text
+  | SupportRefundSubjectNotFound Text
+  | SupportRefundSubjectNotPaid Text
+  | SupportRefundFormInvalid Text
+  | SupportRefundDuplicateOpen Text
+  | SupportRefundNotAllowed Text
+  | SupportRefundWrongStatus Text
+  | SupportRefundUtrUsed
+  | SupportRefundInProgress
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''SupportRefundError
+
+instance IsBaseError SupportRefundError where
+  toMessage (SupportRefundNotFound requestId) = Just $ "Support refund request not found: " <> requestId
+  toMessage (SupportRefundSubjectNotFound subjectId) = Just $ "No ride or ticket booking in this city with id " <> subjectId
+  toMessage (SupportRefundSubjectNotPaid subjectId) = Just $ "The ticket booking " <> subjectId <> " was never paid for, so there is nothing to refund"
+  toMessage (SupportRefundFormInvalid checks) = Just $ "The refund can't be submitted as it is: " <> checks
+  toMessage (SupportRefundDuplicateOpen requestId) = Just $ "An open refund for this ride or booking and reason already exists: " <> requestId
+  toMessage (SupportRefundNotAllowed what) = Just $ "Not allowed: " <> what
+  toMessage (SupportRefundWrongStatus status) = Just $ "Not possible while the refund is " <> status
+  toMessage SupportRefundUtrUsed = Just "This UTR is already recorded on another refund."
+  toMessage SupportRefundInProgress = Just "This refund request is being changed by someone else, try again."
+
+instance IsHTTPError SupportRefundError where
+  toErrorCode = \case
+    SupportRefundNotFound _ -> "SUPPORT_REFUND_NOT_FOUND"
+    SupportRefundSubjectNotFound _ -> "SUPPORT_REFUND_SUBJECT_NOT_FOUND"
+    SupportRefundSubjectNotPaid _ -> "SUPPORT_REFUND_SUBJECT_NOT_PAID"
+    SupportRefundFormInvalid _ -> "SUPPORT_REFUND_FORM_INVALID"
+    SupportRefundDuplicateOpen _ -> "SUPPORT_REFUND_DUPLICATE_OPEN"
+    SupportRefundNotAllowed _ -> "SUPPORT_REFUND_NOT_ALLOWED"
+    SupportRefundWrongStatus _ -> "SUPPORT_REFUND_WRONG_STATUS"
+    SupportRefundUtrUsed -> "SUPPORT_REFUND_UTR_USED"
+    SupportRefundInProgress -> "SUPPORT_REFUND_IN_PROGRESS"
+  toHttpCode = \case
+    SupportRefundNotFound _ -> E400
+    SupportRefundSubjectNotFound _ -> E400
+    SupportRefundSubjectNotPaid _ -> E400
+    SupportRefundFormInvalid _ -> E400
+    SupportRefundDuplicateOpen _ -> E409
+    SupportRefundNotAllowed _ -> E403
+    SupportRefundWrongStatus _ -> E400
+    SupportRefundUtrUsed -> E409
+    SupportRefundInProgress -> E409
+
+instance IsAPIError SupportRefundError

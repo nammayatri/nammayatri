@@ -338,6 +338,7 @@ let RiderJobType =
       | FRFSTripCancel
       | FavouriteBusCardStart
       | FavouriteBusCardTick
+      | SupportRefundStepEscalation
       >
 
 let jobRetryOnExceptionMapx =
@@ -395,6 +396,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
       , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
       , { mapKey = RiderJobType.FavouriteBusCardTick, mapValue = False }
+      , { mapKey = RiderJobType.SupportRefundStepEscalation, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =
