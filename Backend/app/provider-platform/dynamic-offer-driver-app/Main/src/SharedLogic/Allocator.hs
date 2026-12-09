@@ -135,6 +135,7 @@ data AllocatorJobType
   | MaterialiseSharedRuns
   | JudgeBehaviour
   | CancelUnassignedScheduledBooking
+  | CompleteStaleNudgeRide
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -228,6 +229,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
+  restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -1109,3 +1111,13 @@ newtype CancelUnassignedScheduledBookingJobData = CancelUnassignedScheduledBooki
 instance JobInfoProcessor 'CancelUnassignedScheduledBooking
 
 type instance JobContent 'CancelUnassignedScheduledBooking = CancelUnassignedScheduledBookingJobData
+
+data CompleteStaleNudgeRideJobData = CompleteStaleNudgeRideJobData
+  { rideId :: Id DRide.Ride,
+    driverId :: Id DP.Person
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CompleteStaleNudgeRide
+
+type instance JobContent 'CompleteStaleNudgeRide = CompleteStaleNudgeRideJobData

@@ -763,6 +763,7 @@ buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo 
         routeDeviatedAtRideEnd = Nothing,
         recomputeReason = Nothing,
         offerDriverMessages = Nothing,
+        nudgeRideMetadata = Nothing,
         deliveryFileIds = Nothing,
         destinationReachedAt = Nothing,
         returnOtp = Nothing,

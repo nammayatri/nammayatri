@@ -95,6 +95,7 @@ data DriverInformationT f = DriverInformationT
     nomineeName :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     nomineeRelationship :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     numOfLocks :: B.C f Kernel.Prelude.Int,
+    onNudgeRide :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     onRide :: B.C f Kernel.Prelude.Bool,
     onRideTripCategory :: B.C f (Kernel.Prelude.Maybe Domain.Types.Common.TripCategory),
     onboardingAs :: B.C f (Kernel.Prelude.Maybe Domain.Types.DriverInformation.OnboardingAs),

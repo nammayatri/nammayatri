@@ -364,6 +364,7 @@ let AllocatorJobType =
       | MaterialiseSharedRuns
       | JudgeBehaviour
       | CancelUnassignedScheduledBooking
+      | CompleteStaleNudgeRide
       >
 
 let jobRetryOnExceptionMapx =
@@ -485,6 +486,7 @@ let jobInfoMapx =
       , { mapKey = AllocatorJobType.CancelUnassignedScheduledBooking
         , mapValue = True
         }
+      , { mapKey = AllocatorJobType.CompleteStaleNudgeRide, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =
