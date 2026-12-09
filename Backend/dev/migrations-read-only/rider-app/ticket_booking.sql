@@ -64,3 +64,8 @@ ALTER TABLE atlas_app.ticket_booking ADD COLUMN payment_method text ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.ticket_booking ADD COLUMN ticket_booked_by text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.ticket_booking ADD COLUMN vendor_booking_id text ;

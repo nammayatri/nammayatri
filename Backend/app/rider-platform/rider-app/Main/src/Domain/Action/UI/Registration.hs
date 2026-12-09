@@ -24,6 +24,7 @@ module Domain.Action.UI.Registration
     GetTokenReq (..),
     TempCodeRes (..),
     CustomerSignatureRes (..),
+    ExtendContext (..),
     SendBusinessEmailVerificationReq (..),
     SendBusinessEmailVerificationRes (..),
     VerifyBusinessEmailReq (..),
@@ -238,12 +239,39 @@ data TempCodeRes = TempCodeRes
   {tempCode :: Text}
   deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
 
+-- | Signed for the vendor's extension page: the rider's own booking at the vendor.
+newtype ExtendContext = ExtendContext
+  { bookingId :: Text
+  }
+  deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
+
+-- | @extend@ is only there for an extension; without it the signed data is exactly what it was before it existed.
 data CustomerSignatureRes = CustomerSignatureRes
   { customerId :: Id SP.Person,
     customerPhoneNumber :: Maybe Text,
-    customerName :: Maybe Text
+    customerName :: Maybe Text,
+    extend :: Maybe ExtendContext
   }
-  deriving (Generic, FromJSON, ToJSON, Show, ToSchema)
+  deriving (Generic, FromJSON, Show, ToSchema)
+
+-- Written by hand so that a missing @extend@ is left out. The bytes that get signed (@toEncoding@) have their keys in this fixed
+-- order: customerId, customerName, customerPhoneNumber, then extend when there is one. Without @extend@ they are exactly what they
+-- were before it existed, and the vendor checks the signature against the @data@ it receives (@toJSON@, keys in the same order), so
+-- do not reorder.
+instance ToJSON CustomerSignatureRes where
+  toJSON res =
+    A.object $
+      [ "customerId" A..= res.customerId,
+        "customerName" A..= res.customerName,
+        "customerPhoneNumber" A..= res.customerPhoneNumber
+      ]
+        <> ["extend" A..= context | Just context <- [res.extend]]
+  toEncoding res =
+    A.pairs $
+      "customerId" A..= res.customerId
+        <> "customerName" A..= res.customerName
+        <> "customerPhoneNumber" A..= res.customerPhoneNumber
+        <> maybe mempty ("extend" A..=) res.extend
 
 data PasswordAuthReq = PasswordAuthReq
   { userEmail :: Maybe Text,
@@ -676,8 +704,9 @@ makeSignature ::
   ) =>
   Id SP.Person ->
   Id DMerchant.Merchant ->
+  Maybe ExtendContext ->
   m (SignedResponse CustomerSignatureRes)
-makeSignature personId merchantId = do
+makeSignature personId merchantId mbExtend = do
   person <- Person.findById personId >>= fromMaybeM (PersonNotFound $ personId.getId)
   merchant <- QMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
 
@@ -690,7 +719,8 @@ makeSignature personId merchantId = do
         CustomerSignatureRes
           { customerId = person.id,
             customerPhoneNumber = phoneNumber,
-            customerName = fullName
+            customerName = fullName,
+            extend = mbExtend
           }
 
   signingPrivateKey <- merchant.signingPrivateKey & fromMaybeM (InvalidRequest "Signing private key not found")

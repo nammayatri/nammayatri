@@ -783,7 +783,8 @@ createTicketBooking personId merchantOperatingCityId ticketBookingId placeId sub
         blockExpirationTime = mbBlockExpiryTime,
         peopleTicketQuantity = peopleTicketQuantity,
         paymentMethod = paymentMethod,
-        ticketBookedBy = mbTicketBookedBy
+        ticketBookedBy = mbTicketBookedBy,
+        vendorBookingId = Nothing
       }
 
 -- Create a ticket booking service with categories
@@ -980,19 +981,22 @@ parkingStaysOf booking place = do
                 startTime,
                 endTime,
                 amount = paid,
-                status = stayStatus
+                status = stayStatus,
+                vendorId = booking.ticketBookedBy >>= T.stripPrefix "vendor:",
+                vendorBookingId = booking.vendorBookingId
               }
       _ -> pure Nothing
 
-getTicketBookingsV2 :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe Domain.Types.TicketBooking.BookingStatus -> Environment.Flow [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
-getTicketBookingsV2 (mbPersonId, merchantId_) mbLimit mbOffset mbStatus = do
+getTicketBookingsV2 :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe Domain.Types.TicketBooking.BookingStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
+getTicketBookingsV2 (mbPersonId, merchantId_) mbLimit mbOffset mbStatus mbVendorBookingId = do
   personId_ <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   merchantOpCity <- CQM.getDefaultMerchantOperatingCity merchantId_
 
   -- Use different query based on whether status is provided
-  ticketBookings <- case mbStatus of
-    Just status -> QTB.getAllBookingsByPersonIdAndStatus mbLimit mbOffset personId_ merchantOpCity.id status
-    Nothing -> QTB.getAllBookingsByPersonId mbLimit mbOffset personId_ merchantOpCity.id
+  ticketBookings <- case (mbVendorBookingId, mbStatus) of
+    (Just _, _) -> filter (\b -> b.personId == personId_ && maybe True (== b.status) mbStatus) <$> QTB.findAllByVendorBookingId mbVendorBookingId
+    (_, Just status) -> QTB.getAllBookingsByPersonIdAndStatus mbLimit mbOffset personId_ merchantOpCity.id status
+    (_, Nothing) -> QTB.getAllBookingsByPersonId mbLimit mbOffset personId_ merchantOpCity.id
 
   mapM convertToApiEntityV2 ticketBookings
   where

@@ -29,6 +29,9 @@ create = createWithKV
 createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.TicketBooking.TicketBooking] -> m ()
 createMany = traverse_ create
 
+findAllByVendorBookingId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Domain.Types.TicketBooking.TicketBooking]
+findAllByVendorBookingId vendorBookingId = do findAllWithKV [Se.Is Beam.vendorBookingId $ Se.Eq vendorBookingId]
+
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.TicketBooking.TicketBooking -> m (Maybe Domain.Types.TicketBooking.TicketBooking)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
@@ -108,7 +111,7 @@ updateByPrimaryKey (Domain.Types.TicketBooking.TicketBooking {..}) = do
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.amount (Kernel.Types.Price.getPriceAmount amount),
-      Se.Set Beam.currency ((Kernel.Prelude.Just . Kernel.Types.Price.getPriceCurrency) amount),
+      Se.Set Beam.currency (((Kernel.Prelude.Just . Kernel.Types.Price.getPriceCurrency)) amount),
       Se.Set Beam.blockExpirationTime blockExpirationTime,
       Se.Set Beam.bookedSeats bookedSeats,
       Se.Set Beam.cancelledSeats cancelledSeats,
@@ -122,6 +125,7 @@ updateByPrimaryKey (Domain.Types.TicketBooking.TicketBooking {..}) = do
       Se.Set Beam.ticketPlaceId (Kernel.Types.Id.getId ticketPlaceId),
       Se.Set Beam.ticketSubPlaceId (Kernel.Types.Id.getId <$> ticketSubPlaceId),
       Se.Set Beam.updatedAt _now,
+      Se.Set Beam.vendorBookingId vendorBookingId,
       Se.Set Beam.vendorSplitDetails (Data.Aeson.toJSON <$> vendorSplitDetails),
       Se.Set Beam.visitDate visitDate,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId)

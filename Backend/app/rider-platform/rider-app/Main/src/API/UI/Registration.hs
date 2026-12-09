@@ -35,6 +35,7 @@ where
 import qualified Data.ByteString.Lazy as BS
 import Data.OpenApi (NamedSchema (..), ToSchema (..), binarySchema)
 import qualified Data.Text.Encoding as TE
+import qualified Domain.Action.UI.ParkingVendorWebhook as DParkingVendor
 import qualified Domain.Action.UI.Registration as DRegistration
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.Person as SP
@@ -127,6 +128,8 @@ type API =
              :> Post '[JSON] DRegistration.TempCodeRes
            :<|> "makeSignature"
              :> TokenAuth
+             :> QueryParam "vendorId" Text
+             :> QueryParam "vendorBookingId" Text
              :> Post '[JSON] (SignedResponse DRegistration.CustomerSignatureRes)
            :<|> "logout"
              :> TokenAuth
@@ -169,8 +172,13 @@ resend tokenId mbSenderHash = withFlowHandlerAPI $ DRegistration.resend tokenId 
 generateTempAppCode :: (Id SP.Person, Id Merchant.Merchant) -> FlowHandler DRegistration.TempCodeRes
 generateTempAppCode (perosnId, _) = withFlowHandlerAPIPersonId perosnId . withPersonIdLogTag perosnId $ DRegistration.generateTempAppCode perosnId
 
-makeSignature :: (Id SP.Person, Id Merchant.Merchant) -> FlowHandler (SignedResponse DRegistration.CustomerSignatureRes)
-makeSignature (personId, merchantId) = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DRegistration.makeSignature personId merchantId
+-- | With a vendor booking id, the signed data also carries that booking, for the vendor's page to extend it.
+makeSignature :: (Id SP.Person, Id Merchant.Merchant) -> Maybe Text -> Maybe Text -> FlowHandler (SignedResponse DRegistration.CustomerSignatureRes)
+makeSignature (personId, merchantId) mbVendorId mbVendorBookingId = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ do
+  mbExtend <- forM mbVendorBookingId $ \vendorBookingId -> do
+    vendorId <- mbVendorId & fromMaybeM (InvalidRequest "vendorId is required with vendorBookingId")
+    DParkingVendor.extensionContextOf personId vendorId vendorBookingId
+  DRegistration.makeSignature personId merchantId mbExtend
 
 logout :: (Id SP.Person, Id Merchant.Merchant) -> FlowHandler APISuccess
 logout (personId, _) = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DRegistration.logout personId

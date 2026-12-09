@@ -70,6 +70,8 @@ types:
     endTime: UTCTime # includes paid extensions
     amount: HighPrecMoney # paid so far, extensions included
     status: ParkingStayStatus
+    vendorId: Maybe Text # set when the stay was booked at a parking vendor (the vendor's site extends it)
+    vendorBookingId: Maybe Text
 
   ParkingExtendReq:
     durationMinutes: Int

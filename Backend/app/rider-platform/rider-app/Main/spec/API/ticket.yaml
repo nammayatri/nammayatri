@@ -364,6 +364,7 @@ apis:
         limit: Int
         offset: Int
         status: BookingStatus
+        vendorBookingId: Text # only the rider's bookings for this parking vendor booking id
       response:
         type: "[API.Types.UI.TicketService.TicketBookingAPIEntityV2]"
 
