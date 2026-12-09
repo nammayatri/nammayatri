@@ -749,9 +749,7 @@ library
       SharedLogic.Serviceability
       SharedLogic.Settlement
       SharedLogic.SharedCabPass
-      SharedLogic.SharedCabPassReschedule
       SharedLogic.SharedCabPassRules
-      SharedLogic.SharedCabPassSkipDays
       SharedLogic.SharedRoute.Seats
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
@@ -1492,7 +1490,6 @@ library
       Domain.Types.SeatManagement
       Domain.Types.ServiceCategory
       Domain.Types.ServicePeopleCategory
-      Domain.Types.SharedCabSlotCapacity
       Domain.Types.ShuttleInterest
       Domain.Types.SpecialOccasion
       Domain.Types.SpecialZoneQuote
@@ -1675,7 +1672,6 @@ library
       Storage.Beam.SeatManagement
       Storage.Beam.ServiceCategory
       Storage.Beam.ServicePeopleCategory
-      Storage.Beam.SharedCabSlotCapacity
       Storage.Beam.ShuttleInterest
       Storage.Beam.SpecialOccasion
       Storage.Beam.SpecialZoneQuote
@@ -1943,7 +1939,6 @@ library
       Storage.Queries.SeatManagement
       Storage.Queries.ServiceCategory
       Storage.Queries.ServicePeopleCategory
-      Storage.Queries.SharedCabSlotCapacity
       Storage.Queries.ShuttleInterest
       Storage.Queries.SpecialOccasion
       Storage.Queries.SpecialZoneQuote
