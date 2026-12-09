@@ -49,6 +49,7 @@ import qualified API.Types.UI.DriverOnboardingV2 as Domain
 import AWS.S3 as S3 hiding (PDF)
 import qualified Control.Monad.Catch as Catch
 import qualified Data.ByteString as BS
+import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import Data.Time.Format.ISO8601
 import qualified Domain.Types.DocumentVerificationConfig as DVC
@@ -542,30 +543,27 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
                 Just rcId -> tryVehicleImageGridBatch merchantId merchantOpCityId person.id rcId (fromMaybe CAR vehicleCategory) imageType
               else pure BatchUnavailable
           case batchOutcome of
-            BatchComplete verdict batchImageIds ->
-              if verdict.plateMatchesRc
-                then do
-                  forM_ batchImageIds $ \imgId -> setVerificationStatusForIfPending imgId Documents.VALID
-                  when verdict.isClean $ case mbRcId of
-                    Nothing -> pure ()
-                    Just rcId -> do
-                      cleanTagTarget <-
-                        if isFleetRole person.role
-                          then do
-                            now <- getCurrentTime
-                            mbAssoc <- QDRCA.findLatestLinkedByRCId rcId now
-                            case mbAssoc of
-                              Just assoc -> Person.findById (DRCA.driverId assoc)
-                              Nothing -> pure Nothing
-                          else pure (Just person)
-                      whenJust cleanTagTarget $ \tagPerson -> do
-                        tagResult <- withTryCatch "applyCleanVehicleTag" $ applyCleanVehicleTag tagPerson
-                        case tagResult of
-                          Left err
-                            | Just (asyncErr :: SomeAsyncException) <- fromException err -> Catch.throwM asyncErr
-                            | otherwise -> logWarning "Failed to apply clean-vehicle tag after Grid approval; image status is unaffected"
-                          Right () -> pure ()
-                else forM_ batchImageIds $ \imgId -> setVerificationStatusForIfPending imgId Documents.INVALID
+            BatchComplete verdict batchImageIds -> do
+              forM_ batchImageIds $ \imgId -> setVerificationStatusForIfPending imgId Documents.VALID
+              when verdict.isClean $ case mbRcId of
+                Nothing -> pure ()
+                Just rcId -> do
+                  cleanTagTarget <-
+                    if isFleetRole person.role
+                      then do
+                        now <- getCurrentTime
+                        mbAssoc <- QDRCA.findLatestLinkedByRCId rcId now
+                        case mbAssoc of
+                          Just assoc -> Person.findById (DRCA.driverId assoc)
+                          Nothing -> pure Nothing
+                      else pure (Just person)
+                  whenJust cleanTagTarget $ \tagPerson -> do
+                    tagResult <- withTryCatch "applyCleanVehicleTag" $ applyCleanVehicleTag tagPerson
+                    case tagResult of
+                      Left err
+                        | Just (asyncErr :: SomeAsyncException) <- fromException err -> Catch.throwM asyncErr
+                        | otherwise -> logWarning "Failed to apply clean-vehicle tag after Grid approval; image status is unaffected"
+                      Right () -> pure ()
             BatchWaiting -> pure ()
             BatchFailed batchImageIds ->
               forM_ batchImageIds $ \imgId -> setVerificationStatusForIfPending imgId Documents.MANUAL_VERIFICATION_REQUIRED
@@ -664,7 +662,7 @@ tryVehicleImageGridBatch ::
   DVC.DocumentType ->
   Flow BatchOutcome
 tryVehicleImageGridBatch merchantId merchantOpCityId uploaderId rcId vehicleCategory imageType
-  | imageType `notElem` [rcCheckDocType, cleanCheckDocType] = pure BatchUnavailable
+  | imageType `notElem` cleanCheckDocTypes = pure BatchUnavailable
   | otherwise = do
     categoryConfigs <-
       DocConfigs.findDocConfigs
@@ -677,32 +675,29 @@ tryVehicleImageGridBatch merchantId merchantOpCityId uploaderId rcId vehicleCate
           }
     let aiEnabled docType = any (\c -> c.documentType == docType && c.aiImageVerificationEnabled == Just True) categoryConfigs
         latestImage docType = listToMaybe <$> Query.findImagesByRCAndType merchantId (Just rcId.getId) docType (Just 1)
-    if not (aiEnabled rcCheckDocType && aiEnabled cleanCheckDocType)
+    if not (all aiEnabled cleanCheckDocTypes)
       then pure BatchUnavailable
       else do
-        mbFront <- latestImage rcCheckDocType
-        mbInterior <- latestImage cleanCheckDocType
-        case (mbFront, mbInterior) of
-          (Just front, Just interior) -> do
-            let batchImageIds = [front.id, interior.id]
+        mbImages <- forM cleanCheckDocTypes $ \docType -> fmap (docType,) <$> latestImage docType
+        case sequence mbImages >>= NE.nonEmpty of
+          Nothing -> pure BatchWaiting
+          Just images -> do
+            let batchImageIds = (.id) . snd <$> toList images
             result <-
               withTryCatch "tryVehicleImageGridBatch" $ do
-                mbFrontContent <- readDocumentIfAvailable front
-                mbInteriorContent <- readDocumentIfAvailable interior
-                case (mbFrontContent, mbInteriorContent) of
-                  (Just frontContent, Just interiorContent) ->
-                    VehicleImageGrid.verifyVehicleImagesWithGrid merchantId merchantOpCityId rcId (rcCheckDocType, frontContent) (cleanCheckDocType, interiorContent)
-                  _ -> pure Nothing
+                mbContents <- forM images $ \(docType, img) -> fmap (docType,) <$> readDocumentIfAvailable img
+                case sequence mbContents of
+                  Just contents -> VehicleImageGrid.verifyVehicleImagesWithGrid merchantId merchantOpCityId contents
+                  Nothing -> pure Nothing
             case result of
               Left err
                 | Just (asyncErr :: SomeAsyncException) <- fromException err -> Catch.throwM asyncErr
                 | otherwise -> pure (BatchFailed batchImageIds)
               Right Nothing -> pure (BatchFailed batchImageIds)
               Right (Just verdict) -> pure (BatchComplete verdict batchImageIds)
-          _ -> pure BatchWaiting
   where
-    rcCheckDocType = DVC.VehicleFront
-    cleanCheckDocType = DVC.VehicleFrontInterior
+    -- Both interior photos must be judged clean for the vehicle to get the clean tag.
+    cleanCheckDocTypes = [DVC.VehicleFrontInterior, DVC.VehicleBackInterior]
 
 convertHVStatusToValidationStatus :: Text -> Domain.ValidationStatus
 convertHVStatusToValidationStatus status =
