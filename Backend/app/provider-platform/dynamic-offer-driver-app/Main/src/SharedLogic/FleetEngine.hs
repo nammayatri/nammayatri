@@ -30,12 +30,16 @@ module SharedLogic.FleetEngine
     notifyPickupChangedInternal,
     notifyStopsChanged,
     notifyStopsChangedInternal,
+    notifyStopsChangedInternalWithAdvance,
+    resolveStopsForFleetEngine,
+    getCurrentTripStatus,
     notifyStopArrived,
     notifyStopArrivedInternal,
     notifyStopDeparted,
     notifyStopDepartedInternal,
     enqueueFleetEngineRetry,
     feRetryMaxAttempts,
+    isFleetEngineEnabled,
     FleetEngineFlow,
     FleetEngineRetryFlow,
   )
@@ -72,6 +76,7 @@ import SharedLogic.Allocator (AllocatorJobType (..), FleetEngineRetryJobData (..
 import qualified SharedLogic.Allocator as Alloc
 import qualified Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as QOMSC
+import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Vehicle as QVeh
 
@@ -147,26 +152,42 @@ withFleetEngine ::
   Id DMOC.MerchantOperatingCity ->
   (Text -> Text -> BaseUrl -> m ()) -> -- providerId -> serverToken -> baseUrl
   m ()
-withFleetEngine merchantOpCityId action = do
+withFleetEngine merchantOpCityId action = void $ withFleetEngineResult merchantOpCityId $ \pid tok url -> action pid tok url >> pure (Just ())
+
+withFleetEngineResult ::
+  FleetEngineFlow m r =>
+  Id DMOC.MerchantOperatingCity ->
+  (Text -> Text -> BaseUrl -> m (Maybe a)) ->
+  m (Maybe a)
+withFleetEngineResult merchantOpCityId action = do
   mbCfg <- getFleetEngineCfg merchantOpCityId
   case mbCfg of
-    Nothing -> pure () -- no config for this city
-    Just cfg | cfg.enabled /= Just True -> pure () -- config present but kill switch off (Nothing / Just False both = off)
+    Nothing -> pure Nothing
+    Just cfg | cfg.enabled /= Just True -> pure Nothing
     Just cfg -> do
       saText <- decrypt cfg.serverServiceAccountJson
       case FEAuth.parseServiceAccount saText of
-        Left err -> logError $ "FleetEngine: invalid server service account for city " <> merchantOpCityId.getId <> ": " <> T.pack err
+        Left err -> do
+          logError $ "FleetEngine: invalid server service account for city " <> merchantOpCityId.getId <> ": " <> T.pack err
+          pure Nothing
         Right sa -> do
           let ttl = fromMaybe FEConfig.defaultServerTokenTtl cfg.serverTokenTtlSeconds
           eToken <- liftIO $ FEAuth.mintFleetEngineToken sa FEAuth.ServerToken ttl
           case eToken of
-            Left err -> logError $ "FleetEngine: server token mint failed for city " <> merchantOpCityId.getId <> ": " <> T.pack err
+            Left err -> do
+              logError $ "FleetEngine: server token mint failed for city " <> merchantOpCityId.getId <> ": " <> T.pack err
+              pure Nothing
             Right token -> action cfg.providerId token (fromMaybe FEClient.defaultFleetEngineBaseUrl cfg.fleetEngineUrl)
 
 -- | Ensure the vehicle exists, then create the trip and assign it (NEW -> ENROUTE_TO_PICKUP).
--- Each FEClient call returns Bool (success signal) so failures propagate as throws for retry.
--- FE createTrip / createVehicle are idempotent per id (ALREADY_EXISTS treated as success),
--- so replaying the whole sequence is safe.
+-- Each FEClient call returns a success signal so failures propagate as throws for retry.
+-- FE createTrip / createVehicle are idempotent per id (ALREADY_EXISTS falls back to a
+-- getTrip inside FEClient.createTrip), so replaying the whole sequence is safe.
+--
+-- If the booking has intermediate stops they are uploaded here so Fleet Engine
+-- knows about them before any ENROUTE_TO_INTERMEDIATE_DESTINATION transition,
+-- and the returned @intermediateDestinationsVersion@ is cached for the
+-- optimistic-lock on subsequent mutations.
 notifyTripCreatedInternal :: FleetEngineFlow m r => DRB.Booking -> SRide.Ride -> m ()
 notifyTripCreatedInternal booking ride =
   withFleetEngine booking.merchantOperatingCityId $ \providerId token baseUrl -> do
@@ -174,15 +195,31 @@ notifyTripCreatedInternal booking ride =
         vehicleId = ride.driverId.getId -- driver<->vehicle is 1:1
         pickupPoint = Just (FETypes.LatLng booking.fromLocation.lat booking.fromLocation.lon)
         dropoffPoint = (\loc -> FETypes.LatLng loc.lat loc.lon) <$> booking.toLocation
+    intermediatePts <- resolveStopsForFleetEngine ride.id
+    let intermediatePtsFE = map (\ll -> FETypes.LatLng {latitude = ll.lat, longitude = ll.lon}) intermediatePts
     mbVeh <- QVeh.findById ride.driverId
     vehOk <- ensureVehicleExists (Just booking.merchantOperatingCityId.getId) baseUrl providerId token vehicleId mbVeh
     unless vehOk $ throwError (InternalError $ "FleetEngine ensureVehicleExists failed for ride " <> tripId)
-    tripOk <-
+    mbCreatedTrip <-
       FEClient.createTrip (Just booking.merchantOperatingCityId.getId) baseUrl providerId token tripId $
-        FETypes.mkCreateTripBody (bookingToTripType booking) pickupPoint dropoffPoint (bookingToNumberOfPassengers booking)
-    unless tripOk $ throwError (InternalError $ "FleetEngine createTrip failed for ride " <> tripId)
-    assignOk <- FEClient.assignVehicleAndStart (Just booking.merchantOperatingCityId.getId) baseUrl providerId token tripId vehicleId
-    unless assignOk $ throwError (InternalError $ "FleetEngine assignVehicleAndStart failed for ride " <> tripId)
+        FETypes.mkCreateTripBody (bookingToTripType booking) pickupPoint intermediatePtsFE dropoffPoint (bookingToNumberOfPassengers booking)
+    when (isNothing mbCreatedTrip) $ throwError (InternalError $ "FleetEngine createTrip failed for ride " <> tripId)
+    whenJust (mbCreatedTrip >>= (.intermediateDestinationsVersion)) $ \v ->
+      Redis.setExp (intermediateDestinationsVersionKey ride.id) v (24 * 60 * 60)
+    let feStatus = mbCreatedTrip >>= (.tripStatus)
+    if feStatus == Just FETypes.CANCELED || feStatus == Just FETypes.COMPLETE
+      then logInfo $ "FleetEngine: trip " <> tripId <> " already terminal (" <> show feStatus <> "); skipping assignVehicleAndStart"
+      else do
+        assignOk <- FEClient.assignVehicleAndStart (Just booking.merchantOperatingCityId.getId) baseUrl providerId token tripId vehicleId
+        unless assignOk $ throwError (InternalError $ "FleetEngine assignVehicleAndStart failed for ride " <> tripId)
+
+-- | Resolve a ride's intermediate stops (via LocationMapping) to 'LatLong'
+-- values in route order. Locations whose row cannot be found are skipped.
+resolveStopsForFleetEngine :: FleetEngineFlow m r => Id SRide.Ride -> m [LatLong]
+resolveStopsForFleetEngine rideId = do
+  lms <- QLM.getLatestStopsByEntityId rideId.getId
+  mbLocs <- traverse (\lm -> QL.findById lm.locationId) lms
+  pure [LatLong {lat = loc.lat, lon = loc.lon} | Just loc <- mbLocs]
 
 notifyTripCreated :: FleetEngineRetryFlow m r => DRB.Booking -> SRide.Ride -> m ()
 notifyTripCreated booking ride =
@@ -378,8 +415,39 @@ notifyPickupChanged merchantOpCityId rideId newPickup =
 intermediateDestinationsVersionKey :: Id SRide.Ride -> Text
 intermediateDestinationsVersionKey rideId = "fleetengine:trip:" <> rideId.getId <> ":iDestVersion"
 
+isFleetEngineEnabled :: FleetEngineFlow m r => Id DMOC.MerchantOperatingCity -> m Bool
+isFleetEngineEnabled merchantOpCityId = do
+  mbCfg <- getFleetEngineCfg merchantOpCityId
+  pure $ maybe False (\cfg -> cfg.enabled == Just True) mbCfg
+
+-- | Peek the Fleet Engine trip's current @tripStatus@. Used to decide whether a
+-- mid-ride stop addition should also atomically advance the index + status.
+-- 'Nothing' when the status cannot be read (unconfigured city, NOT_FOUND,
+-- transport failure, decode failure) — caller treats this as "unknown state"
+-- and falls back to a non-advancing update.
+getCurrentTripStatus :: FleetEngineFlow m r => Id DMOC.MerchantOperatingCity -> Id SRide.Ride -> m (Maybe FETypes.TripStatus)
+getCurrentTripStatus merchantOpCityId rideId = do
+  mbTrip <- withFleetEngineResult merchantOpCityId $ \providerId token baseUrl ->
+    FEClient.getTrip (Just merchantOpCityId.getId) baseUrl providerId token rideId.getId
+  pure (mbTrip >>= (.tripStatus))
+
 notifyStopsChangedInternal :: FleetEngineFlow m r => Id DMOC.MerchantOperatingCity -> Id SRide.Ride -> [LatLong] -> m ()
 notifyStopsChangedInternal merchantOpCityId rideId stops =
+  notifyStopsChangedInternalWithAdvance merchantOpCityId rideId stops Nothing
+
+-- | Same as 'notifyStopsChangedInternal' but can atomically advance
+-- @intermediateDestinationIndex@ + @tripStatus@ in the same mutation. Used when
+-- a stop is added after the driver has already arrived at (or passed) the
+-- previous stop — Fleet Engine would otherwise be stuck in
+-- ARRIVED_AT_INTERMEDIATE_DESTINATION / ENROUTE_TO_DROPOFF with a stale index.
+notifyStopsChangedInternalWithAdvance ::
+  FleetEngineFlow m r =>
+  Id DMOC.MerchantOperatingCity ->
+  Id SRide.Ride ->
+  [LatLong] ->
+  Maybe (Int, FETypes.TripStatus) ->
+  m ()
+notifyStopsChangedInternalWithAdvance merchantOpCityId rideId stops mbAdvance =
   withFleetEngine merchantOpCityId $ \providerId token baseUrl -> do
     mbVersion <- Redis.safeGet (intermediateDestinationsVersionKey rideId)
     let stopsTL = map (\ll -> FETypes.TerminalLocation {point = FETypes.LatLng {latitude = ll.lat, longitude = ll.lon}}) stops

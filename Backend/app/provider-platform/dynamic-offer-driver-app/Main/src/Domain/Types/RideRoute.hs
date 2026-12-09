@@ -21,6 +21,7 @@ data RouteInfo = RouteInfo
     distanceWithUnit :: Maybe Distance,
     points :: Maybe [LatLong],
     routeToken :: Maybe Text,
+    tokenWaypoints :: Maybe [LatLong],
     trafficSegments :: Maybe [Maps.RouteTrafficSegment]
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
@@ -43,6 +44,7 @@ createMultipleRouteInfo Maps.RouteInfo {..} =
     { routeInfo =
         RouteInfo
           { points = Just points,
+            tokenWaypoints = Nothing,
             ..
           },
       deviationInfo =

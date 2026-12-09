@@ -334,7 +334,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
         let estimatedDistance = serviceableRoute.routeDistance
             estimatedDuration = serviceableRoute.routeDuration
         logDebug $ "distance: " <> show estimatedDistance
-        let routeInfo = RouteInfo {distance = Just estimatedDistance, distanceWithUnit = Just $ convertMetersToDistance cityDistanceUnit estimatedDistance, duration = Just estimatedDuration, points = Just serviceableRoute.routePoints, routeToken = serviceableRoute.routeToken, trafficSegments = serviceableRoute.routeTrafficSegments}
+        let tokenWaypoints = if isJust serviceableRoute.routeToken then Just (map (.gps) sReq.stops ++ [dropLoc]) else Nothing
+        let routeInfo = RouteInfo {distance = Just estimatedDistance, distanceWithUnit = Just $ convertMetersToDistance cityDistanceUnit estimatedDistance, duration = Just estimatedDuration, points = Just serviceableRoute.routePoints, routeToken = serviceableRoute.routeToken, tokenWaypoints = tokenWaypoints, trafficSegments = serviceableRoute.routeTrafficSegments}
         --------------build stops locations ---------------
         toLocation <- withTimeAPI "search" "buildToLocation" $ buildSearchReqLocation merchant.id merchantOpCityId sessiontoken sReq.dropAddrress sReq.customerLanguage dropLoc
         let setRouteInfo transactionId =

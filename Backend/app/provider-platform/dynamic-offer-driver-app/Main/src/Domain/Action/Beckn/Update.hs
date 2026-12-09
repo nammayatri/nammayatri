@@ -57,6 +57,7 @@ import qualified Domain.Types.VehicleServiceTier as Fields
 import Environment
 import EulerHS.Prelude hiding (drop, id, state)
 import Kernel.Beam.Functions as B
+import qualified Kernel.External.FleetEngine.Types as FETypes
 import qualified Kernel.External.Maps.HasCoordinates as HC
 import Kernel.External.Notification.FCM.Types as FCM
 import qualified Kernel.External.Notification.FCM.Types as CallAPIDetails (CallAPIDetails (..))
@@ -79,6 +80,7 @@ import SharedLogic.FareCalculator
 import qualified SharedLogic.FareCalculator as FC
 import SharedLogic.FarePolicy
 import SharedLogic.Finance.RideInvoice (markBookingInvoicesStatus)
+import SharedLogic.FleetEngine (resolveStopsForFleetEngine)
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.ParkingFeeExemption as SPFE
@@ -441,7 +443,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
         merchantOperatingCity <- CQMOC.findById booking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound booking.merchantOperatingCityId.getId)
         case status of
           Enums.SOFT_UPDATE -> do
-            (pickedWaypoints, currentPoint, snapToRoadFailed) <- case mbRide of
+            (pickedWaypoints, currentPoint, snapToRoadFailed, forwardStops) <- case mbRide of
               Just ride | ride.status == DRide.INPROGRESS -> do
                 currentLocationPointsBatch <- LTS.driverLocation ride.id merchantOperatingCity.merchantId ride.driverId
                 logTagError "DebugErrorLog: EditDestSoftUpdate" $ "driver location points count: " <> show (length currentLocationPointsBatch.loc) <> ", driverId=" <> ride.driverId.getId <> ", rideId=" <> ride.id.getId
@@ -487,9 +489,9 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                   deleteAndPushEditDestinationSnappedWayPoints ride.driverId finalMergedPath' -- deletes the existing snapped points and pushes the new snapped points for future update requests
                 deleteEditDestinationWaypoints ride.driverId
                 case bookedsStops of
-                  [] -> return (srcPt :| (pickedWaypointsForEditDestination finalMergedPath 8 ++ pendingStops ++ [dropLatLong]), Just currentPoint, Just snapToRoadFailed)
-                  _ -> return (srcPt :| (pickedWaypointsForEditDestination finalMergedPath (8 - length pendingStops) ++ pendingStops ++ [dropLatLong]), Just currentPoint, Just snapToRoadFailed)
-              _ -> return (srcPt :| (stopLatLongs ++ [dropLatLong]), Nothing, Nothing)
+                  [] -> return (srcPt :| (pickedWaypointsForEditDestination finalMergedPath 8 ++ pendingStops ++ [dropLatLong]), Just currentPoint, Just snapToRoadFailed, pendingStops)
+                  _ -> return (srcPt :| (pickedWaypointsForEditDestination finalMergedPath (8 - length pendingStops) ++ pendingStops ++ [dropLatLong]), Just currentPoint, Just snapToRoadFailed, pendingStops)
+              _ -> return (srcPt :| (stopLatLongs ++ [dropLatLong]), Nothing, Nothing, stopLatLongs)
             logTagInfo "update Ride soft update" $ "pickedWaypoints: " <> show pickedWaypoints
             routeResponse <-
               Maps.getRoutes merchantOperatingCity.merchantId merchantOperatingCity.id (mbRide <&> ((<> editDestinationSnapEntityIdSuffix) . (.id.getId))) $
@@ -503,7 +505,27 @@ handler (UEditLocationReq EditLocationReq {..}) = do
             estimatedDistance <- shortestRoute.distance & fromMaybeM (InternalError "No distance found for new destination")
             (duration :: Seconds) <- shortestRoute.duration & fromMaybeM (InternalError "No duration found for new destination")
             logTagInfo "Dynamic Pricing debugging update Ride soft update" $ "transactionId" <> booking.transactionId <> "pickedWaypoints: " <> show duration
-            let routeInfo = RR.RouteInfo {distance = Just estimatedDistance, distanceWithUnit = Just (convertMetersToDistance booking.distanceUnit estimatedDistance), duration = Just duration, points = Just shortestRoute.points, routeToken = shortestRoute.routeToken, trafficSegments = shortestRoute.trafficSegments}
+            -- Multi-waypoint route stays authoritative for fare; for FE-enabled merchants mint a forward-only Nav SDK token (origin → pending stops → newDrop) so pre-8.0 setDestinations doesn't crash and the Nav SDK still routes through unvisited stops.
+            isFEEnabled <- FleetEngine.isFleetEngineEnabled booking.merchantOperatingCityId
+            (navRouteToken, navTokenWaypoints) <-
+              if not isFEEnabled
+                then pure (Nothing, Nothing)
+                else do
+                  let originPt = fromMaybe srcPt currentPoint
+                      navDestinations = forwardStops ++ [dropLatLong]
+                      navWaypoints = originPt :| navDestinations
+                  eResp <-
+                    try @_ @SomeException $
+                      Maps.getRoutes merchantOperatingCity.merchantId merchantOperatingCity.id (mbRide <&> (.id.getId)) $
+                        Maps.GetRoutesReq {waypoints = navWaypoints, mode = Just Maps.CAR, calcPoints = False}
+                  case eResp of
+                    Right navResp -> do
+                      let token = getRouteInfoWithShortestDuration navResp >>= (.routeToken)
+                      pure (token, if isJust token then Just navDestinations else Nothing)
+                    Left err -> do
+                      logWarning $ "Nav-SDK routeToken fetch failed for soft-update of booking " <> booking.id.getId <> ": " <> show err <> "; mobile Nav SDK will recompute"
+                      pure (Nothing, Nothing)
+            let routeInfo = RR.RouteInfo {distance = Just estimatedDistance, distanceWithUnit = Just (convertMetersToDistance booking.distanceUnit estimatedDistance), duration = Just duration, points = Just shortestRoute.points, routeToken = navRouteToken, tokenWaypoints = navTokenWaypoints, trafficSegments = shortestRoute.trafficSegments}
             let mapsRouteReqInText = T.pack $ show Maps.GetRoutesReq {waypoints = pickedWaypoints, mode = Just Maps.CAR, calcPoints = True}
             let routeInfoInText = T.pack $ show routeInfo
             Redis.setExp (bookingRequestKeySoftUpdate booking.id.getId) routeInfo 600
@@ -800,8 +822,19 @@ processStop booking location isEdit = do
     person <- runInReplica $ QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
     let entityData = Notify.StopReq {bookingId = booking.id, stop = Just (DL.makeLocationAPIEntity location), ..}
     when (ride.status `elem` [DRide.INPROGRESS, DRide.NEW]) $ Notify.notifyStopModification ride.status person entityData booking.tripCategory -- when ride.status in [INPROGRESS, NEW]
-    fork "FleetEngine:notifyStopsChanged" $
-      FleetEngine.notifyStopsChanged booking.merchantOperatingCityId ride.id [Maps.LatLong {lat = location.lat, lon = location.lon}]
+    fork "FleetEngine:notifyStopsChanged" $ do
+      allStops <- resolveStopsForFleetEngine ride.id
+      let newStopIndex = if null allStops then Nothing else Just (length allStops - 1)
+      mbCurrent <- FleetEngine.getCurrentTripStatus booking.merchantOperatingCityId ride.id
+      let mbAdvance = case (mbCurrent, newStopIndex) of
+            (Just FETypes.ARRIVED_AT_INTERMEDIATE_DESTINATION, Just idx) ->
+              Just (idx, FETypes.ENROUTE_TO_INTERMEDIATE_DESTINATION)
+            (Just FETypes.ENROUTE_TO_DROPOFF, Just idx) ->
+              Just (idx, FETypes.ENROUTE_TO_INTERMEDIATE_DESTINATION)
+            _ -> Nothing
+      case mbAdvance of
+        Just _ -> FleetEngine.notifyStopsChangedInternalWithAdvance booking.merchantOperatingCityId ride.id allStops mbAdvance
+        Nothing -> FleetEngine.notifyStopsChanged booking.merchantOperatingCityId ride.id allStops
 
 validateStopReq :: DBooking.Booking -> Bool -> Flow ()
 validateStopReq booking isEdit = do
