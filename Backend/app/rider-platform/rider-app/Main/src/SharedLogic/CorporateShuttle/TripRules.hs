@@ -25,7 +25,7 @@ import Data.Time (Day, addUTCTime)
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.ShuttleInterest as DShuttleInterest
 import Kernel.Prelude
-import SharedLogic.CorporateShuttle.PlannerConfig (plannerProblems)
+import SharedLogic.CorporateShuttle.Planning (plannerProblems)
 
 -- | What is wrong with a city's config, if anything. The change window must close no earlier than the ride shows (Y at
 -- most X): else the ride would show with its cancel and reschedule already closed.

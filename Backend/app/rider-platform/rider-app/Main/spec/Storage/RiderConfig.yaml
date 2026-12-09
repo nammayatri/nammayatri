@@ -91,10 +91,10 @@ RiderConfig:
       allowNewStops: Bool # true: a rider may pick any location, planned into a new stop that needs approval; false: riders pick one of the company's stops in GIMS
       stopSnapMeters: Int # a location this close to a GIMS stop counts as at that stop
       nearestStopsCount: Int # how many nearby stops a rider away from every stop is offered
-      confirmBeforeSec: Maybe Int # 7200: a session ops have not confirmed on FR or DR by this long before its first departure is confirmed on the feed's default plan (at most showRideBeforeSec)
+      confirmBeforeSec: Maybe Int # 7200: a session ops have not confirmed on FR or DR by this long before its first departure is confirmed on planner.defaultPlan (at most showRideBeforeSec)
       planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
-    # Corporate shuttle: what the base routes are planned by. Changing one counts the next time they are planned and saved
-    # (the autos' two and stopWaitSec also for the next session's dynamic routes).
+    # Corporate shuttle: what the route planner goes by, for the base routes (the next time they are planned and saved) and
+    # for each session's fixed (FR) and dynamic (DR) routes once its cancellation window closes.
     ShuttlePlannerConfig:
       derive: "Eq"
       maxWalkMeters: Maybe Int # 300: the furthest anyone walks to their pickup point
@@ -105,6 +105,12 @@ RiderConfig:
       autoSeats: Maybe Int # 3: riders one auto carries
       minRidersPerAuto: Maybe Int # 2: the fewest riders an auto runs with
       seatFare: Maybe HighPrecMoney # 40: the seat fare of every route
+      defaultPlan: Maybe Text # FR: the plan (FR or DR) a session is confirmed on when ops have not chosen one by confirmBeforeSec
+      minRidersToRun: Maybe Int # 1: FR: a route left with fewer riders than this is not run that session
+      maxPickupShiftMinutes: Maybe Int # 15: DR: how far a rider's pickup time may move from the base plan's
+      bufferWarnMinutes: Maybe Int # 15: a ride this many minutes longer than driving straight there is flagged
+      bufferMaxMinutes: Maybe Int # 20: a ride this many minutes longer than driving straight there is over the limit
+      testMode: Maybe Bool # false: allows short test windows and resetting a session from the control centre; never on in production
     ParkingConfig:
       derive: "Eq"
       advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)

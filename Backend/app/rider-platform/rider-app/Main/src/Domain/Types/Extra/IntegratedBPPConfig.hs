@@ -42,11 +42,7 @@ data DIRECTConfig = DIRECTConfig
     -- (the default) means unbounded -- fine for almost every operator. Only needed when this
     -- operator's gtfs_id has GIMS's repeater automation enabled, since that's the only case
     -- where an `upcoming` waybill can be real and far in the future.
-    checkAheadDaysSchedule :: Maybe Int,
-    -- | Corporate shuttle feeds only: how a session is re-planned once its cancellation window closes (fixed and
-    -- dynamic routes, which one is published, the riders' ride-time buffer). Kept as JSON here and read through
-    -- SharedLogic.CorporateShuttle.ReplanConfig, which fills in the defaults.
-    sessionReplan :: Maybe Value
+    checkAheadDaysSchedule :: Maybe Int
   }
   deriving stock (Eq, Generic)
   deriving anyclass (FromJSON, ToJSON)

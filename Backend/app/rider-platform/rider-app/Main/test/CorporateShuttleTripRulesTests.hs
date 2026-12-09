@@ -10,7 +10,8 @@ import qualified "rider-app" Domain.Types.RiderConfig as DRC
 import qualified "rider-app" Domain.Types.ShuttleInterest as DSI
 import "mobility-core" Kernel.Prelude
 import "mobility-core" Kernel.Types.Id (Id (..))
-import qualified "rider-app" SharedLogic.CorporateShuttle.PlannerConfig as P
+import qualified "shuttle-route-planner" Lib.ShuttleRoutePlanner.RoutePlanner as P
+import qualified "rider-app" SharedLogic.CorporateShuttle.Planning as P
 import qualified "rider-app" SharedLogic.CorporateShuttle.TripRules as R
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -45,7 +46,13 @@ noSettings =
       minRidersPerShuttle = Nothing,
       autoSeats = Nothing,
       minRidersPerAuto = Nothing,
-      seatFare = Nothing
+      seatFare = Nothing,
+      defaultPlan = Nothing,
+      minRidersToRun = Nothing,
+      maxPickupShiftMinutes = Nothing,
+      bufferWarnMinutes = Nothing,
+      bufferMaxMinutes = Nothing,
+      testMode = Nothing
     }
 
 -- a weekday rider's form, paused as given

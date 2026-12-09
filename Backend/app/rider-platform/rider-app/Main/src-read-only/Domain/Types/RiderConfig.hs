@@ -356,13 +356,19 @@ data ServiceTierSource
 
 data ShuttlePlannerConfig = ShuttlePlannerConfig
   { autoSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    bufferMaxMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    bufferWarnMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    defaultPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     isolatedMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxPickupShiftMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxRideMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxWalkMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersPerAuto :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersPerShuttle :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minRidersToRun :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     seatFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
-    stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+    stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    testMode :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
