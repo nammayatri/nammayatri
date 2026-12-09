@@ -1,12 +1,15 @@
--- | Corporate shuttle planning, the pure part: where employees are picked up, and how the pickup points are driven.
+-- | Corporate shuttle route planning, the pure part: every algorithm and rule the planner goes by, with no database,
+-- Redis or maps service. The caller (rider-app's SharedLogic.CorporateShuttle.Planning) asks the city's maps service for
+-- the road points, travel times and road lines, and passes them in with the city's config. Nothing here knows a city.
 --
 --   pickup points  DBSCAN splits the employees' homes into neighbourhoods (two homes in one when they could share a point
 --                  between them); in each, the points are chosen from the road points near the homes (never the homes or
---                  a cluster centre: the caller gives metro stations, bus stands and main roads): a greedy cover, the
---                  point the most still-unplaced riders can walk to first (stations and stands weigh more than main
---                  roads), then fewer points (a point whose riders can all walk to another one is
+--                  a cluster centre: the caller gives the city's transit stops and its road points): a greedy cover, the
+--                  point the most still-unplaced riders can walk to first (transit stops and main roads weigh more than
+--                  other roads), then fewer points (a point whose riders can all walk to another one is
 --                  closed), then each point moved to the best road everyone on it can still walk to. Everyone walks at
 --                  most the walking limit; a home no road point is near is left out, for a stop of its own
+--   road class     a road point's class from the speed the road network holds for it (roadClassOf), never its name
 --   routes         Clarke-Wright savings join the pickup points into routes, the same in every slot (each route within
 --                  the seats in every slot and the stop, length and ride-time limits), relocate and swap moves between routes improve them, and VND (or-opt, swap,
 --                  2-opt) orders each route on the road travel times, both ways round (one-way streets, bridges and
@@ -14,8 +17,13 @@
 --   loop/straight  a route whose stops lie around the office runs as one loop (office, stops, office) serving both
 --                  directions when that loop is hardly longer than driving the stops one way; a route along a corridor
 --                  runs straight: to the office in the morning and back from it in the evening
-module SharedLogic.CorporateShuttle.RoutePlanner
-  ( Home (..),
+--   slots          the two half-hour slots each way that best fit everyone's times (twoSlots)
+--   FR / DR        a session's fixed routes keep the base routes; its dynamic routes fill the shuttles again
+--                  (fillWithAutos) within the same limits (SessionReplanConfig); a stop added to a route goes where it
+--                  adds the least (cheapestInsertion)
+module Lib.ShuttleRoutePlanner.RoutePlanner
+  ( -- * Pickup points
+    Home (..),
     Site (..),
     metersBetween,
     walkEstimate,
@@ -24,6 +32,9 @@ module SharedLogic.CorporateShuttle.RoutePlanner
     homeClearanceMeters,
     dbscan,
     chooseSites,
+    roadClassOf,
+
+    -- * Routes
     Matrix (..),
     secsOf,
     metersOf,
@@ -35,6 +46,30 @@ module SharedLogic.CorporateShuttle.RoutePlanner
     fillShuttlesWith,
     fillWithAutos,
     PlannerLimits (..),
+    cheapestInsertion,
+    twoSlots,
+
+    -- * Config
+    PlannerConfig (..),
+    defaultPlannerConfig,
+    baseLimits,
+    waitedMinutes,
+    ReplanPlan (..),
+    FixedReplan (..),
+    DynamicReplan (..),
+    BufferConfig (..),
+    SessionReplanConfig (..),
+    defaultSessionReplanConfig,
+    dynamicLimits,
+    minRidersToRunOf,
+    selectedPlanOf,
+    bufferMaxOf,
+    bufferWarnOf,
+    maxPickupShiftOf,
+    dynamicSeatsOf,
+    testModeOf,
+    planText,
+    parsePlan,
   )
 where
 
@@ -46,6 +81,7 @@ import Data.List (partition, sortOn)
 import qualified Data.Map.Strict as Map
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
+import Kernel.Types.Common (HighPrecMoney)
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 
 -- Pickup points -------------------------------------------------------------------------------------------------------
@@ -54,14 +90,14 @@ import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 data Home = Home {homeAt :: LatLong, homeWeight :: Int}
 
 -- | A point on a road where a shuttle can stop, the road's name (for the stop's name only) and its class from the road
--- network: 5 a metro station or bus stand, 4 a big main road, 3 a main road, 2 an ordinary road, 1 a lane or side street (see the caller's
--- road classification).
+-- network: 5 a transit stop (the city's GTFS: a metro station or a bus stop), 3 a main road, 2 an ordinary road, 1 a lane or
+-- side street (roadClassOf).
 data Site = Site {siteAt :: LatLong, siteRoad :: Maybe Text, siteClass :: Int}
 
 mainRoadClass, hubClass :: Int
--- the least a shared pickup's road is: a main road (OpenStreetMap's tertiary and up; 4 for trunk, primary, secondary)
+-- the least a shared pickup's road is: a main road (roadClassOf: as fast as mainRoadKmh)
 mainRoadClass = 3
--- a metro station or a bus stand: a place everyone knows, on a main road
+-- a transit stop from the city's GTFS (a metro station or a bus stop): a place everyone knows
 hubClass = 5
 
 -- | A shared point on anything but a main road is never this close to someone's home (it would be their doorstep).
@@ -546,7 +582,196 @@ rideSecs lim m kind ps = fromMaybe (pathSecs lim.limitStopSecs m (nodesOf kind p
 -- | The limits shuttles are filled within: the seats, the fewest riders one runs with, and the longest from its first stop to
 -- the office (or from the office to its last stop), stops included; and an auto's seats and fewest riders;
 -- and the seconds known for pickup points in an order that takes longer than the drives between them say. The base routes
--- use the city's (SharedLogic.CorporateShuttle.PlannerConfig); a session's dynamic re-plan passes its own
--- (SharedLogic.CorporateShuttle.ReplanConfig).
+-- use baseLimits; a session's dynamic re-plan dynamicLimits.
 data PlannerLimits = PlannerLimits {limitSeats :: Int, limitMinSeats :: Int, limitMaxRideSecs :: Double, limitStopSecs :: Double, limitAutoSeats :: Int, limitAutoMinSeats :: Int, limitDriven :: Map.Map [Int] Double}
   deriving (Show, Eq)
+
+-- Road class -----------------------------------------------------------------------------------------------------------
+
+-- | The speed the road network holds for a road (km/h) from which it counts as a main road (tertiary and up), and as an
+-- ordinary road (residential); slower is a lane or side street.
+mainRoadKmh, roadKmh :: Double
+mainRoadKmh = 28
+roadKmh = 17
+
+-- | A road point's class from the speed along it: mainRoadClass a main road, 2 an ordinary road, 1 a lane or side street.
+roadClassOf :: Double -> Int
+roadClassOf kmh
+  | kmh >= mainRoadKmh = mainRoadClass
+  | kmh >= roadKmh = 2
+  | otherwise = 1
+
+-- Slots and stops ------------------------------------------------------------------------------------------------------
+
+-- | The two slot times that best fit the times employees asked for (minutes after midnight): on the half hour, the pair
+-- that leaves everyone the least total time from the slot nearer to them, the two at least an hour apart (one slot when
+-- everyone's times are within an hour).
+twoSlots :: [Int] -> [Int]
+twoSlots [] = []
+twoSlots wishes =
+  let halfHour w = 30 * round (fromIntegral w / 30 :: Double)
+      candidates = nubOrd (map halfHour wishes)
+      misfit a b = sum [min (abs (w - a)) (abs (w - b)) | w <- wishes]
+   in case sortOn fst [((misfit a b, a, b), [a, b]) | a <- candidates, b <- candidates, b - a >= 60] of
+        (_, best) : _ -> best
+        [] -> take 1 (map snd (sortOn fst [((misfit a a, a), a) | a <- candidates]))
+
+-- | Where one more point goes on a path (positions lo to hi, the point before the one at that position) so that it adds
+-- the fewest metres, as the straight lines go: (metres added, position). Nothing fits when lo > hi: (1e12, lo).
+cheapestInsertion :: [LatLong] -> Int -> Int -> LatLong -> (Double, Int)
+cheapestInsertion path lo hi x = minimum ((1e12, lo) : [(detour p, p) | p <- [lo .. hi]])
+  where
+    detour p =
+      case (if p > 0 then listToMaybe (drop (p - 1) path) else Nothing, listToMaybe (drop p path)) of
+        (Just a, Just b) -> metersBetween a x + metersBetween x b - metersBetween a b
+        (Just a, Nothing) -> metersBetween a x
+        (Nothing, Just b) -> metersBetween x b
+        _ -> 0
+
+-- Config ---------------------------------------------------------------------------------------------------------------
+
+-- | What the planner goes by: the caller reads it from the city's rider_config.corporateShuttleConfig (seatsPerShuttle and
+-- its optional planner block); a value the block leaves out is defaultPlannerConfig's. The base routes and a session's
+-- dynamic routes both go by it.
+data PlannerConfig = PlannerConfig
+  { -- | riders one shuttle carries
+    seats :: Int,
+    -- | the fewest riders a shuttle runs with (a shuttle of fewer seats runs when full)
+    minSeats :: Int,
+    -- | the furthest anyone walks to their pickup point, along the streets
+    walkMeters :: Double,
+    -- | someone with nobody else living this close (straight line) is too far to serve
+    isolatedMeters :: Double,
+    -- | the longest a route takes from its first stop to the office, or from the office to its last, stops included
+    maxRideSecs :: Double,
+    -- | how long the shuttle waits at each stop
+    stopSecs :: Double,
+    -- | an auto's seats, and the fewest riders one runs with
+    autoSeats :: Int,
+    autoMinSeats :: Int,
+    -- | the seat fare of every route
+    fare :: HighPrecMoney
+  }
+  deriving (Show, Eq)
+
+defaultPlannerConfig :: PlannerConfig
+defaultPlannerConfig =
+  PlannerConfig
+    { seats = 6,
+      minSeats = 4,
+      walkMeters = 300,
+      isolatedMeters = 6000,
+      maxRideSecs = 40 * 60,
+      stopSecs = 60,
+      autoSeats = 3,
+      autoMinSeats = 2,
+      fare = 40
+    }
+
+-- | The limits the base routes' shuttles and autos are filled within.
+baseLimits :: PlannerConfig -> PlannerLimits
+baseLimits p =
+  PlannerLimits
+    { limitSeats = p.seats,
+      limitMinSeats = min p.minSeats p.seats,
+      limitMaxRideSecs = p.maxRideSecs,
+      limitStopSecs = p.stopSecs,
+      limitAutoSeats = p.autoSeats,
+      limitAutoMinSeats = p.autoMinSeats,
+      limitDriven = mempty
+    }
+
+-- | The minutes waited at this many stops.
+waitedMinutes :: PlannerConfig -> Int -> Int
+waitedMinutes planner stops = round (fromIntegral stops * planner.stopSecs / 60)
+
+-- | How a corporate shuttle session is re-planned once its cancellation window closes; the caller reads it from the same
+-- city config (corporateShuttleConfig's planner block).
+--
+--   FR (fixed routes)    every base route as it is, the same stops in the same order, stops nobody is coming to skipped
+--   DR (dynamic routes)  the same stops (those with riders coming), the shuttles filled again within each slot and
+--                        direction, so routes merge, split and reorder; a rider never moves to another slot or stop
+--
+-- @selected@ is the plan a session is confirmed on when ops have not chosen in time.
+data ReplanPlan = FR | DR
+  deriving (Show, Read, Eq, Ord, Generic, ToJSON, FromJSON, ToSchema)
+
+-- | Fixed routes: a route left with fewer riders than this is not run that session.
+newtype FixedReplan = FixedReplan {minRidersToRun :: Int}
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | Dynamic routes: the shuttles' seats, the fewest riders one runs with, the longest ride from the first stop to the
+-- office (or from it to the last), and how far a rider's pickup may move from the base plan's.
+data DynamicReplan = DynamicReplan {seats :: Int, minSeats :: Int, maxRideMinutes :: Int, maxPickupShiftMinutes :: Int}
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | The riders' ride-time buffer: the minutes a shuttle ride may take over driving straight there, and when to warn.
+data BufferConfig = BufferConfig {maxExtraMinutes :: Int, warnExtraMinutes :: Int}
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+data SessionReplanConfig = SessionReplanConfig
+  { selected :: ReplanPlan,
+    fixed :: FixedReplan,
+    dynamic :: DynamicReplan,
+    buffer :: BufferConfig,
+    -- | allows short test windows and resetting a session from the control centre; never on in production
+    testMode :: Bool
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- | The re-plan config of a city with this planner config and nothing else set.
+defaultSessionReplanConfig :: PlannerConfig -> SessionReplanConfig
+defaultSessionReplanConfig planner =
+  SessionReplanConfig
+    { selected = FR,
+      fixed = FixedReplan {minRidersToRun = 1},
+      dynamic =
+        DynamicReplan
+          { seats = planner.seats,
+            minSeats = planner.minSeats,
+            maxRideMinutes = round (planner.maxRideSecs / 60),
+            maxPickupShiftMinutes = 15
+          },
+      buffer = BufferConfig {maxExtraMinutes = 20, warnExtraMinutes = 15},
+      testMode = False
+    }
+
+-- | The dynamic re-plan's limits, as the planner takes them (an auto is the city's).
+dynamicLimits :: PlannerConfig -> SessionReplanConfig -> PlannerLimits
+dynamicLimits planner cfg =
+  PlannerLimits
+    { limitSeats = cfg.dynamic.seats,
+      limitMinSeats = cfg.dynamic.minSeats,
+      limitMaxRideSecs = fromIntegral cfg.dynamic.maxRideMinutes * 60,
+      limitStopSecs = planner.stopSecs,
+      limitAutoSeats = planner.autoSeats,
+      limitAutoMinSeats = planner.autoMinSeats,
+      limitDriven = mempty
+    }
+
+-- | Fixed routes: the fewest riders a route runs with.
+minRidersToRunOf :: SessionReplanConfig -> Int
+minRidersToRunOf cfg = cfg.fixed.minRidersToRun
+
+selectedPlanOf :: SessionReplanConfig -> ReplanPlan
+selectedPlanOf cfg = cfg.selected
+
+bufferMaxOf, bufferWarnOf, maxPickupShiftOf, dynamicSeatsOf :: SessionReplanConfig -> Int
+bufferMaxOf cfg = cfg.buffer.maxExtraMinutes
+bufferWarnOf cfg = cfg.buffer.warnExtraMinutes
+maxPickupShiftOf cfg = cfg.dynamic.maxPickupShiftMinutes
+dynamicSeatsOf cfg = cfg.dynamic.seats
+
+testModeOf :: SessionReplanConfig -> Bool
+testModeOf cfg = cfg.testMode
+
+planText :: ReplanPlan -> Text
+planText = \case
+  FR -> "FR"
+  DR -> "DR"
+
+parsePlan :: Text -> Maybe ReplanPlan
+parsePlan = \case
+  "FR" -> Just FR
+  "DR" -> Just DR
+  _ -> Nothing

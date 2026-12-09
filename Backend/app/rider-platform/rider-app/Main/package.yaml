@@ -196,6 +196,7 @@ library:
     - external
     - communication-engine
     - gtfs-data-server
+    - shuttle-route-planner
 
 executables:
   rider-app-exe:
@@ -238,6 +239,7 @@ tests:
       - rider-app
       - mobility-core
       - beckn-spec
+      - shuttle-route-planner
       - tasty
       - tasty-hunit
       - tasty-quickcheck
