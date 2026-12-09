@@ -18,6 +18,7 @@ module Tools.Notifications where
 import qualified BecknV2.OnDemand.Enums as BecknEnums
 import Data.Default.Class
 import qualified Data.List as L
+import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
 import Data.Time hiding (secondsToNominalDiffTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
@@ -53,7 +54,7 @@ import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.SavedReqLocation as DSRL
 import Domain.Types.SearchRequest as SearchRequest
 import qualified Domain.Types.ServiceTierType as DST
-import Domain.Types.TranslationKey (keyName, legacyKeyName, legacyOrKeyName)
+import Domain.Types.TranslationKey (PushName, legacyOrKeyName, pushNameText, pushNames, untypedPushName)
 import Domain.Types.TranslationKeys (RiderPushKey (..), RiderTranslationKey (..))
 import Domain.Types.Trip (TripCategory)
 import qualified Domain.Types.Trip as Trip
@@ -120,8 +121,9 @@ import qualified UrlShortner.Common as UrlShortner
 templateText :: Text -> Text
 templateText txt = "{#" <> txt <> "#}"
 
-createNotificationReq :: Text -> (NotificationRequest -> NotificationRequest) -> NotificationRequest
-createNotificationReq key modifier = modifier $ def & field' @"notificationKey" .~ key
+-- | A push named by data ('untypedPushName'); a push the code names uses 'createKeyedNotificationReq'.
+createNotificationReq :: PushName -> (NotificationRequest -> NotificationRequest) -> NotificationRequest
+createNotificationReq pushName modifier = modifier $ def & field' @"notificationNames" .~ [pushName]
 
 showLocalTime :: Seconds -> UTCTime -> Text
 showLocalTime timeDiffFromUtc time = T.pack $ formatTime defaultTimeLocale "%d %b, %I:%M %p" $ addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) time
@@ -129,15 +131,12 @@ showLocalTime timeDiffFromUtc time = T.pack $ formatTime defaultTimeLocale "%d %
 -- | A code-owned key: the row is looked up under its name, then under its legacy name.
 createKeyedNotificationReq :: RiderPushKey -> (NotificationRequest -> NotificationRequest) -> NotificationRequest
 createKeyedNotificationReq key modifier =
-  modifier $
-    def
-      & field' @"notificationKey" .~ keyName key
-      & field' @"legacyNotificationKey" .~ legacyKeyName key
+  modifier $ def & field' @"notificationNames" .~ pushNames key
 
 data NotificationRequest = NotificationRequest
   { subCategory :: Maybe Notification.SubCategory,
-    notificationKey :: Text,
-    legacyNotificationKey :: Maybe Text,
+    -- | The names the push row is looked up by, in order.
+    notificationNames :: [PushName],
     priority :: Maybe Notification.MessagePriority,
     ttl :: Maybe UTCTime,
     showType :: Notification.ShowNotification,
@@ -151,8 +150,7 @@ instance Default NotificationRequest where
   def =
     NotificationRequest
       { subCategory = Nothing,
-        notificationKey = mempty,
-        legacyNotificationKey = Nothing,
+        notificationNames = [],
         priority = Nothing,
         ttl = Nothing,
         showType = Notification.SHOW,
@@ -318,8 +316,8 @@ dynamicNotifyPerson ::
   m ()
 dynamicNotifyPerson person notiData dynamicParams entity tripCategory dynamicTemplateParams mbConfigVersionMap liveActivityReq = do
   let merchantOperatingCityId = person.merchantOperatingCityId
-  mbMerchantPN <- CPN.findMatchingMerchantPNByNames merchantOperatingCityId (notiData.notificationKey : maybeToList notiData.legacyNotificationKey) tripCategory notiData.subCategory person.language mbConfigVersionMap
-  when (EulerHS.Prelude.isNothing mbMerchantPN) $ logError $ "MISSED_FCM - " <> fromMaybe notiData.notificationKey notiData.legacyNotificationKey
+  mbMerchantPN <- CPN.findMatchingMerchantPNByNames merchantOperatingCityId notiData.notificationNames tripCategory notiData.subCategory person.language mbConfigVersionMap
+  when (EulerHS.Prelude.isNothing mbMerchantPN) $ logError $ "MISSED_FCM - " <> maybe "" pushNameText (listToMaybe (reverse notiData.notificationNames))
   whenJust mbMerchantPN \merchantPN -> do
     when (merchantPN.shouldTrigger) $ do
       let soundNotificationType = fromMaybe (merchantPN.fcmNotificationType) notiData.notificationTypeForSound
@@ -832,7 +830,7 @@ notifyOnRideStarted booking ride = do
 -- body = "Your {#serviceTierName#} ride with {#driverName#} has started. Enjoy the ride!"
 
 -- | Collect payment: the driver asked for the fare mid-ride, tell the rider what to pay. The text comes from
--- merchant PN "RIDE_FARE_UPDATED"; no row means no push. Template params:
+-- the RiderPush_Ride_FareUpdated row (older rows: "RIDE_FARE_UPDATED"); no row means no push. Template params:
 --   {#fare#}       amount rounded like the rest of the app, without currency (INR: whole rupees, e.g. "57")
 --   {#currency#}   e.g. "INR"
 --   {#driverName#}
@@ -848,7 +846,7 @@ notifyOnRideFareUpdated booking ride fare = do
   let entity = Notification.Entity Notification.Product ride.id.getId ()
   dynamicNotifyPerson
     person
-    (createNotificationReq "RIDE_FARE_UPDATED" identity)
+    (createKeyedNotificationReq RiderPush_Ride_FareUpdated identity)
     EmptyDynamicParam
     entity
     booking.tripCategory
@@ -2197,13 +2195,13 @@ notifyPaymentFulfillment notifCategory paymentOrderId personId paymentServiceTyp
       _ -> Nothing
 
 -- | Rider push for a cancellation consequence, keyed by the BPP consequence-matrix
--- row's customerNotificationKey (carried on the on_cancel order tags). No matching
--- merchant_push_notification row for the key => silently no push (config-driven).
-notifyCancellationConsequence :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => Id Person -> Text -> Text -> m ()
-notifyCancellationConsequence personId bookingId pnKey = do
+-- row's customerNotificationKey (carried on the on_cancel order tags), or by the names of a
+-- typed push key. No matching merchant_push_notification row => silently no push (config-driven).
+notifyCancellationConsequence :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => Id Person -> Text -> [PushName] -> m ()
+notifyCancellationConsequence personId bookingId pnNames = do
   person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   notificationSoundFromConfig <- SQNSC.findByNotificationType Notification.CANCELLED_PRODUCT person.merchantOperatingCityId
-  mbMerchantPN <- CPN.findMatchingMerchantPN person.merchantOperatingCityId pnKey Nothing Nothing person.language Nothing
+  mbMerchantPN <- CPN.findMatchingMerchantPNByNames person.merchantOperatingCityId pnNames Nothing Nothing person.language Nothing
   whenJust mbMerchantPN \merchantPN -> do
     when (merchantPN.shouldTrigger) $ do
       let notificationSound = maybe (Just "default") NSC.defaultSound notificationSoundFromConfig
@@ -2227,10 +2225,10 @@ notifyCancellationConsequence personId bookingId pnKey = do
               }
       notifyPerson person.merchantId person.merchantOperatingCityId person.id (Just merchantPN.notificationCategory) notificationData Nothing
 
-notifyFrfsTripCancelledByOperator :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => DFRFSTicketBooking.FRFSTicketBooking -> Text -> DMM.MessageKey -> m ()
+notifyFrfsTripCancelledByOperator :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => DFRFSTicketBooking.FRFSTicketBooking -> RiderPushKey -> DMM.MessageKey -> m ()
 notifyFrfsTripCancelledByOperator booking pnKey whatsappKey = do
   let bookingId = booking.id.getId
-  pushResult <- withTryCatch "notifyFrfsTripCancelledByOperator:push" $ notifyCancellationConsequence booking.riderId bookingId pnKey
+  pushResult <- withTryCatch "notifyFrfsTripCancelledByOperator:push" $ notifyCancellationConsequence booking.riderId bookingId (pushNames pnKey)
   either (\err -> logError $ "FRFS operator cancel push failed for bookingId-" <> bookingId <> ": " <> show err) pure pushResult
   person <- Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
@@ -2252,7 +2250,7 @@ mkSafetyNotificationReq code =
   case readMaybe (T.unpack code) of
     Just BecknEnums.DEVIATION -> createKeyedNotificationReq RiderPush_Safety_AlertDeviation identity
     Just BecknEnums.RIDE_STOPPAGE -> createKeyedNotificationReq RiderPush_Safety_AlertRideStoppage identity
-    Nothing -> createNotificationReq code identity
+    Nothing -> createNotificationReq (untypedPushName code) identity
 
 notifyAboutDeletedPerson :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int], EsqDBFlow m r, EsqDBReplicaFlow m r) => Id Person -> m ()
 notifyAboutDeletedPerson personId = do

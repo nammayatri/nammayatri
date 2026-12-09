@@ -30,6 +30,10 @@ module Domain.Types.TranslationKey
     translatedTextToText,
     textReadByKey,
     textAsReceived,
+    PushName,
+    pushNameText,
+    pushNames,
+    untypedPushName,
   )
 where
 
@@ -101,3 +105,21 @@ textReadByKey = TranslatedText
 -- typed by a user, or sent by another service. Never a string literal: translatable text belongs to a key.
 textAsReceived :: Text -> TranslatedText
 textAsReceived = TranslatedText
+
+-- | A name a push row (@merchant_push_notification.key@) is looked up by. A push the code sends
+-- takes its names from a key ('pushNames'); a string literal does not fit it.
+newtype PushName = PushName Text
+  deriving newtype (Show, Eq)
+
+pushNameText :: PushName -> Text
+pushNameText (PushName text) = text
+
+-- | The names a lookup asks for: the key's own name first, then its legacy name.
+pushNames :: IsTranslationKey k => k -> [PushName]
+pushNames = map PushName . lookupNames
+
+-- | For a push name that comes from outside the code: held by a config row (a feedback rule, a
+-- scheduled notification, a nudge stage) or sent by another service (the BPP's cancellation matrix,
+-- a safety alert code). Never a string literal: a push the code names belongs to a key.
+untypedPushName :: Text -> PushName
+untypedPushName = PushName

@@ -205,6 +205,7 @@ data RiderPushKey
   | RiderPush_Ride_StopReached
   | RiderPush_Ride_TollCrossed
   | RiderPush_Ride_TollChargeApprovalRequired
+  | RiderPush_Ride_FareUpdated
   | RiderPush_Ride_MissedCall
   | RiderPush_RideChat_Title
   | RiderPush_Ride_EditDestError Enums.EditDestinationError
@@ -249,6 +250,9 @@ data RiderPushKey
   | RiderPush_Bus_ApproachingRelaxed
   | RiderPush_Bus_PrevStopCrossed
   | RiderPush_Frfs_TripDetailsUpdated
+  | RiderPush_Frfs_TripCancelledByOperatorOnline
+  | RiderPush_Frfs_TripCancelledByOperatorPass
+  | RiderPush_Frfs_TripCancelledByOperatorPassPartial
   | RiderPush_Shuttle_TrackingOnStart
   | RiderPush_Ticket_Cancelled
   | RiderPush_Pass_ExpiryReminder
@@ -303,6 +307,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Ride_StopReached,
            RiderPush_Ride_TollCrossed,
            RiderPush_Ride_TollChargeApprovalRequired,
+           RiderPush_Ride_FareUpdated,
            RiderPush_Ride_MissedCall,
            RiderPush_RideChat_Title,
            RiderPush_Ride_EndOffer,
@@ -342,6 +347,9 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Bus_ApproachingRelaxed,
            RiderPush_Bus_PrevStopCrossed,
            RiderPush_Frfs_TripDetailsUpdated,
+           RiderPush_Frfs_TripCancelledByOperatorOnline,
+           RiderPush_Frfs_TripCancelledByOperatorPass,
+           RiderPush_Frfs_TripCancelledByOperatorPassPartial,
            RiderPush_Shuttle_TrackingOnStart,
            RiderPush_Ticket_Cancelled,
            RiderPush_Pass_ExpiryReminder,
@@ -398,6 +406,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Ride_StopReached -> Just "STOP_REACHED"
     RiderPush_Ride_TollCrossed -> Just "TOLL_CROSSED"
     RiderPush_Ride_TollChargeApprovalRequired -> Just "TOLL_CHARGE_APPROVAL_REQUIRED"
+    RiderPush_Ride_FareUpdated -> Just "RIDE_FARE_UPDATED"
     RiderPush_Ride_MissedCall -> Just "FCM_CHAT_MESSAGE"
     RiderPush_RideChat_Title -> Nothing
     RiderPush_Ride_EditDestError _ -> Nothing
@@ -438,6 +447,9 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Bus_ApproachingRelaxed -> Just "BUS_APPROACHING_RELAXED"
     RiderPush_Bus_PrevStopCrossed -> Just "BUS_PREV_STOP_CROSSED"
     RiderPush_Frfs_TripDetailsUpdated -> Just "FRFS_TRIP_DETAILS_UPDATED"
+    RiderPush_Frfs_TripCancelledByOperatorOnline -> Just "FRFS_TRIP_CANCELLED_BY_OPERATOR_ONLINE"
+    RiderPush_Frfs_TripCancelledByOperatorPass -> Just "FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS"
+    RiderPush_Frfs_TripCancelledByOperatorPassPartial -> Just "FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS_PARTIAL"
     RiderPush_Shuttle_TrackingOnStart -> Just "SHUTTLE_TRACKING_ON_START"
     RiderPush_Ticket_Cancelled -> Just "TICKET_CANCELLED"
     RiderPush_Pass_ExpiryReminder -> Just "PASS_EXPIRY_REMINDER"
@@ -473,6 +485,9 @@ pushNotificationType = \case
   RiderPush_FavBus_Live -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_Scheduled -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_NoBus -> Just Notification.BUS_REMINDER
+  RiderPush_Frfs_TripCancelledByOperatorOnline -> Just Notification.CANCELLED_PRODUCT
+  RiderPush_Frfs_TripCancelledByOperatorPass -> Just Notification.CANCELLED_PRODUCT
+  RiderPush_Frfs_TripCancelledByOperatorPassPartial -> Just Notification.CANCELLED_PRODUCT
   RiderPush_Payment _ category -> Just category
   _ -> Nothing
 
