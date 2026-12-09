@@ -48,7 +48,6 @@ import qualified API.Action.UI.RideFeedback as RideFeedback
 import qualified API.Action.UI.RidePayment as RidePayment
 import qualified API.Action.UI.RiderLocation as RiderLocation
 import qualified API.Action.UI.RiderPreferences as RiderPreferences
-import qualified API.Action.UI.SharedCab as SharedCab
 import qualified API.Action.UI.ShuttleInterest as ShuttleInterest
 import qualified API.Action.UI.SocialLogin as SocialLogin
 import qualified API.Action.UI.Sos as SosApi
@@ -176,7 +175,6 @@ type API =
            :<|> Invoice.API
            :<|> PriceBreakup.API
            :<|> FollowRide.API
-           :<|> SharedCab.API
            :<|> SosApi.API
            :<|> FRFSTicketService.API
            :<|> CustomerReferral.API
@@ -324,7 +322,6 @@ handler =
     :<|> Invoice.handler
     :<|> PriceBreakup.handler
     :<|> FollowRide.handler
-    :<|> SharedCab.handler
     :<|> SosApi.handler
     :<|> FRFSTicketService.handler
     :<|> CustomerReferral.handler

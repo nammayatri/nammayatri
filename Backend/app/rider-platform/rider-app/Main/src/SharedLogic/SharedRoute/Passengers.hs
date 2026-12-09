@@ -1,0 +1,92 @@
+{-
+ Copyright 2022-23, Juspay India Pvt Ltd
+
+ This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License
+
+ as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. This program
+
+ is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+
+ or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. You should have received a copy of
+
+ the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+-}
+
+-- | Who is on a shared-route run: every seat's ride on the run's one BPP ride, with where each rider boards and alights.
+-- Kept apart from SharedLogic.SharedRoute.Seats, which reaches Domain.Types.Booking.API, so the booking API can list a
+-- seat's fellow riders without an import cycle.
+module SharedLogic.SharedRoute.Passengers
+  ( seatEnded,
+    stopCodeOf,
+    seatPickup,
+    seatDrop,
+    ridesOnRun,
+    runPassengers,
+  )
+where
+
+import qualified API.Types.UI.SharedCabInternal as API
+import Data.Maybe (listToMaybe)
+import qualified Data.Text as T
+import qualified Domain.Types.Booking as DRB
+import qualified Domain.Types.BookingStatus as DRB
+import qualified Domain.Types.Location as DL
+import qualified Domain.Types.LocationAddress as DLA
+import qualified Domain.Types.Person as DP
+import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.RideStatus as DRide
+import EulerHS.Prelude hiding (id)
+import Kernel.External.Encryption (decrypt)
+import Kernel.Types.Id
+import Kernel.Utils.Common
+import qualified Storage.Queries.Booking as QRB
+import qualified Storage.Queries.PersonExtra as QPersonExtra
+import qualified Storage.Queries.Ride as QRide
+
+-- | A seat that is no longer on its run: cancelled, dropped, or moved to another run.
+seatEnded :: DRB.BookingStatus -> Bool
+seatEnded status = status `elem` [DRB.CANCELLED, DRB.COMPLETED, DRB.REALLOCATED, DRB.RESCHEDULED]
+
+-- | A stop's code: the rider platform and the driver platform both keep it in the Location's address extras.
+stopCodeOf :: DL.Location -> Maybe Text
+stopCodeOf location = DLA.extras location.address
+
+seatPickup :: DRB.Booking -> DL.Location
+seatPickup seat = seat.fromLocation
+
+seatDrop :: DRB.Booking -> Maybe DL.Location
+seatDrop seat = case seat.bookingDetails of
+  DRB.OneWayDetails details -> Just details.toLocation
+  _ -> Nothing
+
+-- | Every ride on the run's BPP ride with its seat: the seats that were given this driver.
+ridesOnRun :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DRide.BPPRide -> m [(DRide.Ride, DRB.Booking)]
+ridesOnRun bppRideId = do
+  rides <- QRide.findAllByBPPRideId bppRideId
+  catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
+
+-- | The passengers on this ride of the run, cancelled seats left out: what the driver platform's passenger list and a
+-- seat's fellow riders (Domain.Types.Booking.API) both show.
+runPassengers :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r) => Id DRide.BPPRide -> m [API.SharedRunPassenger]
+runPassengers bppRideId = do
+  seats <- filter onRun <$> ridesOnRun bppRideId
+  persons <- QPersonExtra.findAllByIds (map ((.riderId) . snd) seats)
+  forM seats $ \(ride, seat) -> do
+    let mbPerson = find ((== seat.riderId) . (.id)) persons
+    mobileNumber <- maybe (pure Nothing) (mapM decrypt . DP.mobileNumber) mbPerson
+    pure
+      API.SharedRunPassenger
+        { ticketBookingId = seat.id.getId,
+          firstName = fromMaybe "Rider" (mbPerson >>= (.firstName) >>= listToMaybe . T.words),
+          seats = 1,
+          boardStopCode = fromMaybe "" (stopCodeOf (seatPickup seat)),
+          dropStopCode = fromMaybe "" (seatDrop seat >>= stopCodeOf),
+          boarded = ride.status == DRide.INPROGRESS,
+          dropped = ride.status == DRide.COMPLETED,
+          fare = seat.estimatedFare.amount,
+          mobileNumber,
+          mobileCountryCode = mbPerson >>= (.mobileCountryCode)
+        }
+  where
+    -- the seats on this ride of the run that did not leave it (a dropped seat stays, as dropped)
+    onRun (ride, seat) = ride.status /= DRide.CANCELLED && (seat.status == DRB.COMPLETED || not (seatEnded seat.status))
