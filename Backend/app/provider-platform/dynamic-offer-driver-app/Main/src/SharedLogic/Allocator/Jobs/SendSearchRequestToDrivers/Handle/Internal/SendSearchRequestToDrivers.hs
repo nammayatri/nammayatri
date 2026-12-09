@@ -37,6 +37,9 @@ import qualified Data.Map as M
 import qualified Data.Map as Map
 import Domain.Action.UI.DriverAcceptOffer (AcceptDynamicOfferFlow, acceptDynamicOfferDriverRequest)
 import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
+-- import Domain.Types.VehicleCategory as DTV
+
+import qualified Domain.Action.UI.NudgeRide as NudgeRide
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
@@ -63,7 +66,6 @@ import Domain.Types.SearchRequestForDriver
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.TransporterConfig as DTR
 import qualified Domain.Types.VehicleServiceTier as VST
--- import Domain.Types.VehicleCategory as DTV
 import qualified Environment
 import Kernel.Beam.Functions
 import qualified Kernel.External.GoogleTranslate.Types as Fields
@@ -85,8 +87,10 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.DriverCoins.Types as DCT
 import qualified Lib.DriverScore as LDS
 import qualified Lib.DriverScore.Types as LDST
+import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
+import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import Lib.Scheduler.Environment
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
@@ -102,8 +106,9 @@ import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FareCalculator as Fare
 import SharedLogic.FarePolicy
+import SharedLogic.Finance.Prepaid (counterpartyDriver)
 import SharedLogic.Finance.Wallet (addOfferHoldsForSearchTry, getScheduledRideMinBalanceIfShort)
-import SharedLogic.Finance.WalletAccount (cashWalletCheckEnabled, isMinBalanceEnforced, shouldCheckCashWallet)
+import SharedLogic.Finance.WalletAccount (cashWalletCheckEnabled, isFleetWalletSubscriptionCity, isMinBalanceEnforced, shouldCheckCashWallet)
 import SharedLogic.GoogleTranslate
 import qualified SharedLogic.IncentiveJourney as SLJourney
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
@@ -174,6 +179,8 @@ sendSearchRequestToDrivers ::
     Redis.HedisLTSFlowEnv r,
     BeamFlow m r,
     IJBeamFlow.BeamFlow m r,
+    Finance.HasActorInfo m r,
+    PaymentBeamFlow.BeamFlow m r,
     CoreMetrics m,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     EventStreamFlow m r,
@@ -743,7 +750,6 @@ buildSearchRequestForDriverWith driverReads searchTry searchReq tripQuoteDetails
                 Object keymap -> Object $ AKM.insert tagKey tagValue keymap
                 _ -> Object $ AKM.singleton tagKey tagValue
 
-
 buildTranslatedSearchReqLocation :: (TranslateFlow m r, EsqDBFlow m r, CacheFlow m r) => DLoc.Location -> Maybe Maps.Language -> m DLoc.Location
 buildTranslatedSearchReqLocation DLoc.Location {..} mbLanguage = do
   areaRegional <- case mbLanguage of
@@ -828,7 +834,9 @@ attemptPriorityDirectAssign ::
     Analytics.PublishesFleetAnalytics m,
     JobCreator r m,
     LT.HasLocationService m r,
-    C.MonadCatch m
+    C.MonadCatch m,
+    Finance.HasActorInfo m r,
+    PaymentBeamFlow.BeamFlow m r
   ) =>
   DM.Merchant ->
   DSR.SearchRequest ->
@@ -875,7 +883,8 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
           result :: Either SomeException Bool <- C.try $ do
             now <- getCurrentTime
             mbFreshPoolData <- listToMaybe <$> DPD.getDriverPoolDataBatch [driverId]
-            walletMinBalanceEnforced <- isMinBalanceEnforced transporterConfig
+            walletMinBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
+            fleetPaysSubscription <- isFleetWalletSubscriptionCity transporterConfig
             let stillHasTierSelected = maybe False ((dp.driverPoolResult.serviceTier `elem`) . (.selectedServiceTiers)) mbFreshPoolData
                 stillHasAutoAcceptTierSelected = maybe False ((dp.driverPoolResult.serviceTier `elem`) . fromMaybe [] . (.selectedAutoAcceptTiers)) mbFreshPoolData
             stillMgAllowsSilent <- mgAllowsSilentAssignM dp
@@ -894,7 +903,7 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             let isPrepaidEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
                 isBillingEligible d = d.subscribed || isExemptFromPostpaidDuesFlag isPrepaidEnabled (DPD.financeFleetOwnerIdOf d) d.rideBillingModel
                 isStillLive =
-                  maybe False (\d -> not d.blocked && d.enabled && not (fromMaybe False d.isDisabledReasonFlag) && isBillingEligible d && isWalletMinBalanceEligible walletMinBalanceEnforced now cityServiceTiers d && isDriverModeEligibleHelper d.mode d.active) mbFreshPoolData
+                  maybe False (\d -> not d.blocked && d.enabled && not (fromMaybe False d.isDisabledReasonFlag) && isBillingEligible d && isWalletMinBalanceEligible walletMinBalanceEnforced fleetPaysSubscription now cityServiceTiers d && isDriverModeEligibleHelper d.mode d.active) mbFreshPoolData
                     && stillHasTierSelected
                     && stillHasAutoAcceptTierSelected
                     && stillMgAllowsSilent
@@ -915,6 +924,8 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             if onRide || inCoolOff || not isStillLive || not (null activeQuotes) || isJust mbActiveBooking
               then pure False
               else do
+                when (fromMaybe False ((.onNudgeRide) =<< mbFreshPoolData)) $
+                  NudgeRide.endNudgeRideForAutoAssign (cast driverId)
                 sReqFD <- buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs localTime True driverPoolCfg.autoAssignMaxPickupDistance Nothing dp
                 -- Nested try: a failure after the SRFD row exists must retract it, otherwise the
                 -- driver can still poll and manually accept an offer this loop already abandoned.

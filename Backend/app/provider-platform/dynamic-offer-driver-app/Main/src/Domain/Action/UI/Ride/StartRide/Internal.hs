@@ -56,6 +56,8 @@ startRideTransaction ::
     Metrics.CoreMetrics m,
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    HasField "kafkaClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "kafkaClickhouseEnv" r CH.ClickhouseEnv,
     HasField "minDistanceBetweenTwoPoints" r Int,
     HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),

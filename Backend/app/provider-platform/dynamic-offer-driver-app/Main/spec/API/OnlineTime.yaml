@@ -1,0 +1,30 @@
+imports:
+  Day: Data.Time
+
+module: OnlineTime
+
+apis:
+  # Driver-app endpoint: recompute and refresh THIS driver's real online time for a
+  # (merchant-local) DATE, identified by the auth token (not the body), from the
+  # ClickHouse ping stream. Rate-limited; writes a shadow cache and returns the value.
+  - POST:
+      endpoint: /driver/onlineTime/refresh
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: RefreshDriverOnlineTimeReq
+      response:
+        type: RefreshDriverOnlineTimeResp
+
+types:
+  RefreshDriverOnlineTimeReq:
+    - date: Maybe Day
+    - maxGapSeconds: Maybe Int
+  RefreshDriverOnlineTimeResp:
+    - date: Day
+    - onlineSeconds: Int
+    - onlineHours: Double
+    - onRideSeconds: Int
+    - excludedGapSeconds: Int
+    - pingCount: Int
+    - firstPingAt: Maybe UTCTime
+    - lastPingAt: Maybe UTCTime

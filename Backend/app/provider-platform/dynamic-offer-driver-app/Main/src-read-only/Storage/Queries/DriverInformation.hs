@@ -341,6 +341,7 @@ updateByPrimaryKey (Domain.Types.DriverInformation.DriverInformation {..}) = do
       Se.Set Beam.nomineeName nomineeName,
       Se.Set Beam.nomineeRelationship nomineeRelationship,
       Se.Set Beam.numOfLocks numOfLocks,
+      Se.Set Beam.onNudgeRide onNudgeRide,
       Se.Set Beam.onRide onRide,
       Se.Set Beam.onRideTripCategory onRideTripCategory,
       Se.Set Beam.onboardingAs onboardingAs,

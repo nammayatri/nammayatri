@@ -513,6 +513,7 @@ jobs:
           run taxi    NY_Bangalore     # TaxiRideFlow 04-06
           run rides   NY_Bangalore     # RideBookingFlow 08-11 (07, 12, AutoRideLoadTest parked in thrash-collections)
           run easy    NY_Bangalore     # EasyBookingRideFlow 01 (needs the 'easy' command in run-tests.sh)
+          run nudge   NY_Bangalore     # NudgeRideFlow 01 (demand-hotspot seed + nudge ride E2E)
           # metro: MetroTicketBookingFlow 01 failing in CI, parked in thrash-collections
           run loyalty FRFS_Chennai     # LoyaltyWalletFlow 01
           run stcl                     # StclMembershipFlow 01-02 (BT_Delhi + NY_Bangalore)

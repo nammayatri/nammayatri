@@ -302,7 +302,7 @@ getOnboardingConfigs (mbPersonId, _, merchantOpCityId) makeSelfieAadhaarPanManda
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let personLanguage = fromMaybe ENGLISH person.language
-  fst <$> getOnboardingConfigs' personLanguage merchantOpCityId person.id makeSelfieAadhaarPanMandatory mbOnlyVehicle (Just person.role)
+  fst <$> getOnboardingConfigs' personLanguage merchantOpCityId (Just person.id) makeSelfieAadhaarPanMandatory mbOnlyVehicle (Just person.role)
 
 getOnboardingFlows ::
   ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -332,32 +332,34 @@ stagesDocumentCategoryFor mbRequestorRole mbOnlyVehicle
 getOnboardingConfigs' ::
   Language ->
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person) ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Kernel.Prelude.Maybe Domain.Types.Person.Role ->
   Environment.Flow (API.Types.UI.DriverOnboardingV2.DocumentVerificationConfigList, [API.Types.UI.DriverOnboardingV2.DocumentOnboardingStageAPIEntity])
-getOnboardingConfigs' personLanguage merchantOpCityId requestorPersonId makeSelfieAadhaarPanMandatory mbOnlyVehicle mbRequestorRole = do
+getOnboardingConfigs' personLanguage merchantOpCityId mbRequestorPersonId makeSelfieAadhaarPanMandatory mbOnlyVehicle mbRequestorRole = do
   let stagesDocumentCategory = stagesDocumentCategoryFor mbRequestorRole mbOnlyVehicle
   mbMerchantServiceUsageConfig <- getOneConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
   let verificationProvidersPriorityList = (.verificationProvidersPriorityList) <$> mbMerchantServiceUsageConfig
-  isFleetDriver <-
-    if maybe False SDO.isFleetRole mbRequestorRole
-      then pure False
-      else DFO.isFleetOnboardingType <$> FDA.findDriverOnboardingType requestorPersonId
+  isFleetDriver <- case mbRequestorPersonId of
+    Just requestorPersonId
+      | not (maybe False SDO.isFleetRole mbRequestorRole) -> DFO.isFleetOnboardingType <$> FDA.findDriverOnboardingType requestorPersonId
+    _ -> pure False
   let docsRequired
         | mbOnlyVehicle == Just True = DocConfigs.Vehicle
         | isFleetDriver = DocConfigs.Driver
         | otherwise = DocConfigs.All
-  callerConfigs <-
-    DocConfigs.findDocConfigs
-      DocConfigs.DocConfigContext
-        { merchantOperatingCityId = merchantOpCityId,
-          requestorId = requestorPersonId,
-          docsRequired,
-          documentType = Nothing,
-          vehicleCategory = Nothing
-        }
+  callerConfigs <- case mbRequestorPersonId of
+    Nothing -> DocConfigs.findDocConfigsOfType merchantOpCityId docsRequired DFO.individualBaseOnboardingType
+    Just requestorPersonId ->
+      DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = requestorPersonId,
+            docsRequired,
+            documentType = Nothing,
+            vehicleCategory = Nothing
+          }
   let configsFor cat = pure (filter ((== cat) . (.vehicleCategory)) callerConfigs)
   cabConfigsRaw <- configsFor DVC.CAR
   autoConfigsRaw <- configsFor DVC.AUTO_CATEGORY

@@ -2,6 +2,7 @@ module SharedLogic.DriverOnboarding.DocConfigs
   ( DocConfigContext (..),
     DocsRequired (..),
     findDocConfigs,
+    findDocConfigsOfType,
   )
 where
 
@@ -37,10 +38,15 @@ findDocConfigs context = do
     if isFleetOwner
       then QFDA.fleetOnboardingType context.requestorId
       else QFDA.findDriverOnboardingType context.requestorId
-  cityConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = context.merchantOperatingCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing}) Nothing
-  pure $ filter (\config -> inScope config && all (== config.documentType) context.documentType && all (== config.vehicleCategory) context.vehicleCategory) (resolveDocConfigs callerOnboardingType cityConfigs)
+  filter (\config -> all (== config.documentType) context.documentType && all (== config.vehicleCategory) context.vehicleCategory)
+    <$> findDocConfigsOfType context.merchantOperatingCityId context.docsRequired callerOnboardingType
+
+findDocConfigsOfType :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> DocsRequired -> DFO.OnboardingType -> m [DVC.DocumentVerificationConfig]
+findDocConfigsOfType merchantOperatingCityId docsRequired onboardingType = do
+  cityConfigs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing}) Nothing
+  pure $ filter inScope (resolveDocConfigs onboardingType cityConfigs)
   where
-    inScope config = case context.docsRequired of
+    inScope config = case docsRequired of
       Driver -> not (QDVCExtra.isVehicleSideDocConfig config)
       Vehicle -> QDVCExtra.isVehicleSideDocConfig config
       All -> True

@@ -425,6 +425,9 @@ ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN onboarding_type
 ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN fleet_seeker boolean ;
 
 
+ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN on_nudge_ride boolean ;
+
+
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN latest_scheduled_commission_aggregation_period_end timestamp with time zone ;

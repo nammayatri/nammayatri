@@ -128,6 +128,27 @@ validateRideLocation point =
     logError "Invalid ride location (0, 0) received"
     throwError InvalidRideLocation
 
+-- | What a booking's holds are keyed by: the search try whose offer holds convert into them, and the
+-- fleet owner whose wallet pays (Nothing: the driver's own).
+resolveBookingHoldKeys :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> DBooking.Booking -> Maybe (Id Person) -> m (Maybe Text, Maybe Text)
+resolveBookingHoldKeys driverId booking mFleetOwnerId = do
+  mbSearchTryId <- fmap ((.getId) . (.searchTryId)) <$> QDQ.findById (Id booking.quoteId)
+  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId driverId ((.getId) <$> mFleetOwnerId)
+  pure (mbSearchTryId, mbFinanceFleetOwnerId)
+
+-- | Check the cash-ride wallet and place its hold for a booking, ahead of 'initializeRide', with the same
+-- wallet and search try 'initializeRide' uses. 'initializeRide' finds the hold and does not check again.
+reserveCashRideWalletForBooking ::
+  (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m, Finance.HasActorInfo m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, PostActionsEnv r) =>
+  DTC.TransporterConfig ->
+  DPerson.Person ->
+  DBooking.Booking ->
+  Maybe (Id Person) ->
+  m ()
+reserveCashRideWalletForBooking transporterConfig driver booking mFleetOwnerId = do
+  (mbSearchTryId, mbFinanceFleetOwnerId) <- resolveBookingHoldKeys driver.id booking mFleetOwnerId
+  reserveWalletForCashRide transporterConfig driver booking mbFinanceFleetOwnerId mbSearchTryId
+
 -- | What creating a ride asks of its environment. The driver app's Flow has all of it, and so does the allocator's,
 -- which is how the shared-run engine hands a run to its bound vehicle in-process instead of calling the driver app.
 type InitializeRideFlow m r c =
@@ -178,8 +199,7 @@ initializeRide merchant driver booking mbOtpCode enableFrequentLocationUpdates m
       isPrepaidSubscriptionAndWalletEnabled = fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled
       isSharedRun = DTrip.isSharedRouteTrip booking.tripCategory
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
-  mbSearchTryId <- fmap ((.getId) . (.searchTryId)) <$> QDQ.findById (Id booking.quoteId)
-  mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwnerId driver.id ((.getId) <$> mFleetOwnerId)
+  (mbSearchTryId, mbFinanceFleetOwnerId) <- resolveBookingHoldKeys driver.id booking mFleetOwnerId
   when isPrepaidSubscriptionAndWalletEnabled $ do
     let (counterpartyType, ownerId) = case mbFinanceFleetOwnerId of
           Just fleetOwnerId -> (counterpartyFleetOwner, fleetOwnerId)
@@ -763,6 +783,7 @@ buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo 
         routeDeviatedAtRideEnd = Nothing,
         recomputeReason = Nothing,
         offerDriverMessages = Nothing,
+        nudgeRideMetadata = Nothing,
         deliveryFileIds = Nothing,
         destinationReachedAt = Nothing,
         returnOtp = Nothing,

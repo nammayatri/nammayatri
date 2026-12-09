@@ -51,10 +51,10 @@ import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsa
 -- (blocking) and, when the merchant is configured with one secondary
 -- provider (at most one is supported), also creates a ticket there
 -- best-effort. Returns the primary provider's response paired with the
--- secondary's ticketId, if that call succeeded, so the caller (shared
+-- secondary's response, if that call succeeded, so the caller (shared
 -- 'createIssueReport') can persist it for future update-ticket calls.
 -- Secondary failures are logged and never propagate.
-createTicket :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Ticket.CreateTicketReq -> m (Ticket.CreateTicketResp, Maybe Text)
+createTicket :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Ticket.CreateTicketReq -> m (Ticket.CreateTicketResp, Maybe Ticket.CreateTicketResp)
 createTicket merchantId mocId req = do
   merchantConfig <- fetchUsageConfig mocId
   let primary = merchantConfig.issueTicketService
@@ -68,7 +68,7 @@ createTicket merchantId mocId req = do
   primaryResult <- withTryCatch "createTicket:primary" (callCreateTicket merchantId mocId primary req)
   secondaryResult <- fanOutCreates merchantId mocId secondaries req
   case primaryResult of
-    Right primaryResp -> pure (primaryResp, (.ticketId) . snd <$> secondaryResult)
+    Right primaryResp -> pure (primaryResp, snd <$> secondaryResult)
     Left primaryErr -> case secondaryResult of
       Just (promotedSvc, promotedResp) -> do
         logError $ "createTicket:primary " <> show primary <> " failed, promoting secondary " <> show promotedSvc <> " as effective ticket. err=" <> show primaryErr

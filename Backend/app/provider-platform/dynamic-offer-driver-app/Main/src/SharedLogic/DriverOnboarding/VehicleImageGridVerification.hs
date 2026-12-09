@@ -1,6 +1,6 @@
 module SharedLogic.DriverOnboarding.VehicleImageGridVerification
   ( VehicleImageVerdict (..),
-    verifyVehicleImageBatchWithGrid,
+    verifyVehicleImagesWithGrid,
   )
 where
 
@@ -38,26 +38,28 @@ isCleanKey = "is_clean"
 rcNumberPlaceholder :: Text
 rcNumberPlaceholder = "rc_number"
 
-verifyVehicleImageBatchWithGrid ::
+verifyVehicleImagesWithGrid ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, CoreMetrics m, HasRequestId r, MonadReader r m) =>
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
   Id DVRC.VehicleRegistrationCertificate ->
-  NonEmpty DVC.DocumentType ->
-  NonEmpty Text ->
+  (DVC.DocumentType, Text) ->
+  (DVC.DocumentType, Text) ->
   m (Maybe VehicleImageVerdict)
-verifyVehicleImageBatchWithGrid merchantId merchantOpCityId rcId docTypes rawImages = do
+verifyVehicleImagesWithGrid merchantId merchantOpCityId rcId (rcDocType, rcImage) (cleanDocType, cleanImage) = do
   result <- Catch.try @_ @SomeException lookupRcNumber
   case result of
     Left err
       | Just (asyncErr :: SomeAsyncException) <- fromException err -> Catch.throwM asyncErr
       | otherwise -> do
-        logWarning $ "Vehicle image batch RC lookup failed, falling back to manual/provider flow: " <> describeGridFailure err
+        logWarning $ "Vehicle image RC lookup failed, falling back to manual/provider flow: " <> describeGridFailure err
         pure Nothing
     Right Nothing -> pure Nothing
     Right (Just rcNumber) -> do
-      mbResult <- aiVerifyDoc merchantId merchantOpCityId (show <$> docTypes) [(rcNumberPlaceholder, rcNumber)] rawImages
-      pure (mbResult >>= judge)
+      let placeholders = [(rcNumberPlaceholder, rcNumber)]
+      plateOutcome <- aiVerifyDoc merchantId merchantOpCityId (show rcDocType) placeholders rcImage
+      cleanOutcome <- aiVerifyDoc merchantId merchantOpCityId (show cleanDocType) placeholders cleanImage
+      pure $ mergeVerdicts plateOutcome cleanOutcome
   where
     lookupRcNumber =
       QRC.findById rcId >>= \case
@@ -65,10 +67,13 @@ verifyVehicleImageBatchWithGrid merchantId merchantOpCityId rcId docTypes rawIma
         Just rc -> do
           rcNumber <- decrypt rc.certificateNumber
           pure (Grid.normalizeIdentifier rcNumberBounds rcNumber)
-    judge result@AiVerifyResult {answers} = do
-      plateAnswer <- Grid.getChoice plateMatchesRcKey answers
-      let isClean = fromMaybe False (isYes isCleanKey result)
-      case plateAnswer.choice of
-        "match" -> Just VehicleImageVerdict {plateMatchesRc = True, isClean}
-        "no_match" -> Just VehicleImageVerdict {plateMatchesRc = False, isClean}
-        _ -> Nothing
+
+mergeVerdicts :: Maybe AiVerifyResult -> Maybe AiVerifyResult -> Maybe VehicleImageVerdict
+mergeVerdicts plateResult cleanResult = do
+  AiVerifyResult {answers} <- plateResult
+  plateAnswer <- Grid.getChoice plateMatchesRcKey answers
+  plateMatchesRc <- case plateAnswer.choice of
+    "match" -> Just True
+    "no_match" -> Just False
+    _ -> Nothing
+  Just VehicleImageVerdict {plateMatchesRc, isClean = fromMaybe False (cleanResult >>= isYes isCleanKey)}

@@ -98,7 +98,7 @@ getOnboardingDocumentConfigs merchantShortId opCity mbDashboardLanguage fleetOwn
         | isJust mbDriverId = (.role) <$> mbPerson
         | otherwise = (castFleetRoleToPersonRole <$> role) <|> ((.role) <$> mbPerson)
 
-  (Onboarding.DocumentVerificationConfigList {..}, onboardingStages) <- DOnboarding.getOnboardingConfigs' personLanguage merchantOpCityId requestorId makeSelfieAadhaarPanMandatory mbOnlyVehicle requestorRole
+  (Onboarding.DocumentVerificationConfigList {..}, onboardingStages) <- DOnboarding.getOnboardingConfigs' personLanguage merchantOpCityId (cast <$> mbDriverId) makeSelfieAadhaarPanMandatory mbOnlyVehicle requestorRole
   let fleetStages = map castOnboardingStageAPIEntity onboardingStages
   fleetConfigs <- filterByStage documentOnboardingStage . SDO.filterInCompatibleFlows makeSelfieAadhaarPanMandatory <$> mapM (mkFleetOwnerDocumentVerificationConfigAPIEntity personLanguage fleetStages) fleetConfigsRaw
   let castConfigs = fmap castDocumentVerificationConfigAPIEntity

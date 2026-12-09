@@ -238,7 +238,7 @@ instance YTH.GenericDefaults DDVC.FieldInfo where
           DDVC.regexValidation = Just "defaultText",
           DDVC.requestKey = Just "defaultText",
           DDVC.hint = Just "defaultText",
-          DDVC.fieldConstraints = Just (DDFC.TextConstraints {DDFC.autoCaseCorrect = Just DDFC.Upper, DDFC.trimSpaces = Just True, DDFC.removeCharacters = Just ["defaultText"], DDFC.minLength = Just 1, DDFC.maxLength = Just 64}),
+          DDVC.fieldConstraints = Just (DDFC.TextConstraints {DDFC.autoCaseCorrect = Just DDFC.Upper, DDFC.trimSpaces = Just True, DDFC.removeCharacters = Just ["defaultText"], DDFC.minLength = Just 1, DDFC.maxLength = Just 64, DDFC.partSeparator = Just "-"}),
           DDVC.images = Just [DDVC.ImageInfo {DDVC.title = "defaultText", DDVC.text = Just "defaultText", DDVC.imageUrl = Just "defaultUrl"}]
         }
     ]

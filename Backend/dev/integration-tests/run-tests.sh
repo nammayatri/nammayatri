@@ -54,6 +54,7 @@ SCHEDULER_DIR="$SCRIPT_DIR/collections/SchedulerFlow"
 LOYALTY_DIR="$SCRIPT_DIR/collections/LoyaltyWalletFlow"
 # EasyBookingRideFlow had no command, so CI couldn't run it; added `easy`.
 EASY_BOOKING_DIR="$SCRIPT_DIR/collections/EasyBookingRideFlow"
+NUDGE_DIR="$SCRIPT_DIR/collections/NudgeRideFlow"
 STCL_DIR="$SCRIPT_DIR/collections/StclMembershipFlow"
 INTERCITY_DIR="$SCRIPT_DIR/collections/IntercityRideFlow"
 RENTAL_DIR="$SCRIPT_DIR/collections/RentalRideFlow"
@@ -753,6 +754,7 @@ run_scheduler() {
 
 run_loyalty() { run_frfs "$LOYALTY_DIR" "LOYALTY WALLET" "${1:-}" "${2:-}"; }
 run_easy_booking() { run_frfs "$EASY_BOOKING_DIR" "EASY BOOKING RIDE" "${1:-}" "${2:-}"; }
+run_nudge() { run_frfs "$NUDGE_DIR" "NUDGE RIDE" "${1:-}" "${2:-}"; }
 run_stcl() { run_frfs "$STCL_DIR" "STCL MEMBERSHIP" "${1:-}" "${2:-}"; }
 run_driver_image() { run_frfs "$DRIVER_IMAGE_DIR" "DRIVER IMAGE" "${1:-}" "${2:-}"; }
 # Delegates to the collection's own run.sh — it sets transporter_config.pan_hard_check,
@@ -922,6 +924,7 @@ show_help() {
     echo "  scheduler           Run scheduler job integration tests"
     echo "  loyalty             Run loyalty wallet topup/burn suites"
     echo "  easy                Run easy booking ride suites"
+    echo "  nudge               Run nudge ride E2E (seeds demand hotspot via 100 BAP searches, driver payout)"
     echo "  stcl                Run STCL membership share-purchase suites (partial + full)"
     echo "  intercity           Run intercity ride suites (Bangalore -> Mysore, normal + airport OTP)"
     echo "  rental              Run rental ride suites (Bangalore 4hr/40km, normal + airport OTP)"
@@ -1122,6 +1125,9 @@ case "${1:-}" in
         ;;
     easy|easy-booking)
         run_easy_booking "${2:-}" "${3:-}"
+        ;;
+    nudge|nudge-ride)
+        run_nudge "${2:-}" "${3:-}"
         ;;
     stcl|stcl-membership)
         run_stcl "${2:-}" "${3:-}"
