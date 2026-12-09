@@ -73,6 +73,8 @@ data ParkingStayResp = ParkingStayResp
     ticketBookingShortId :: Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking,
     vehicleNumber :: Data.Text.Text,
     vehicleType :: Kernel.Prelude.Maybe Data.Text.Text,
+    vendorBookingId :: Kernel.Prelude.Maybe Data.Text.Text,
+    vendorId :: Kernel.Prelude.Maybe Data.Text.Text,
     zoneName :: Data.Text.Text
   }
   deriving stock (Generic)

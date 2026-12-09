@@ -37,6 +37,7 @@ instance FromTType' Beam.TicketBooking Domain.Types.TicketBooking.TicketBooking 
             ticketPlaceId = Kernel.Types.Id.Id ticketPlaceId,
             ticketSubPlaceId = Kernel.Types.Id.Id <$> ticketSubPlaceId,
             updatedAt = updatedAt,
+            vendorBookingId = vendorBookingId,
             vendorSplitDetails = (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< vendorSplitDetails,
             visitDate = visitDate,
             merchantId = Kernel.Types.Id.Id <$> merchantId
@@ -46,7 +47,7 @@ instance ToTType' Beam.TicketBooking Domain.Types.TicketBooking.TicketBooking wh
   toTType' (Domain.Types.TicketBooking.TicketBooking {..}) = do
     Beam.TicketBookingT
       { Beam.amount = Kernel.Types.Price.getPriceAmount amount,
-        Beam.currency = (Kernel.Prelude.Just . Kernel.Types.Price.getPriceCurrency) amount,
+        Beam.currency = ((Kernel.Prelude.Just . Kernel.Types.Price.getPriceCurrency)) amount,
         Beam.blockExpirationTime = blockExpirationTime,
         Beam.bookedSeats = bookedSeats,
         Beam.cancelledSeats = cancelledSeats,
@@ -62,6 +63,7 @@ instance ToTType' Beam.TicketBooking Domain.Types.TicketBooking.TicketBooking wh
         Beam.ticketPlaceId = Kernel.Types.Id.getId ticketPlaceId,
         Beam.ticketSubPlaceId = Kernel.Types.Id.getId <$> ticketSubPlaceId,
         Beam.updatedAt = updatedAt,
+        Beam.vendorBookingId = vendorBookingId,
         Beam.vendorSplitDetails = Data.Aeson.toJSON <$> vendorSplitDetails,
         Beam.visitDate = visitDate,
         Beam.merchantId = Kernel.Types.Id.getId <$> merchantId
