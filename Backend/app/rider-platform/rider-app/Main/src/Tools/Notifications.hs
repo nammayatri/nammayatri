@@ -84,6 +84,7 @@ import qualified Safety.Domain.Types.PersonDefaultEmergencyNumber as Fields
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.PersonDefaultEmergencyNumber as QPDEN
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
+import qualified SharedLogic.FavouriteBusCard as FavBusCard
 import SharedLogic.JobScheduler hiding (ScheduleTagActionNotificationJobData (..), ScheduledRideNotificationsToRiderJobData (..))
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Person as SLP
@@ -286,7 +287,8 @@ endFavouriteBusCard person savedLocation =
             { liveActivityToken = cardToken,
               liveActivityReqType = "end",
               liveActivityNotificationType = "BUS_REMINDER",
-              liveActivityContentState = Nothing,
+              -- A final content state: without one the phone can leave the card up.
+              liveActivityContentState = Just . toJSON $ FavBusCard.CardState FavBusCard.NONE [],
               liveActivityAttributesType = Nothing,
               liveActivityAttributes = Nothing,
               liveActivityStaleDate = Nothing,
