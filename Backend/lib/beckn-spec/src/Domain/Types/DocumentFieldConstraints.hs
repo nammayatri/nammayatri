@@ -8,6 +8,12 @@ data CaseCorrection
   deriving stock (Eq, Ord, Show, Read, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PartLayout
+  = SeparateBoxes
+  | SingleInput
+  deriving stock (Eq, Ord, Show, Read, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 -- Declarative per-field constraints carried in DocumentVerificationConfig.documentFields.
 -- The backend does not enforce these on submit; clients read them to bound and normalise
 -- input. Bounds are relative and signed: negative = past, positive = future.
@@ -36,7 +42,9 @@ data FieldConstraints
         trimSpaces :: Maybe Bool,
         removeCharacters :: Maybe [Text],
         minLength :: Maybe Int,
-        maxLength :: Maybe Int
+        maxLength :: Maybe Int,
+        partSeparator :: Maybe Text,
+        partLayout :: Maybe PartLayout
       }
   deriving stock (Eq, Ord, Show, Read, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
