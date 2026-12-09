@@ -306,13 +306,14 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
       now <- getCurrentTime
       createJobIn @_ @'WalletIntegrityCheck (Just booking.providerId) (Just booking.merchantOperatingCityId) 3600 $
         WalletIntegrityCheckJobData {merchantId = booking.providerId, merchantOperatingCityId = booking.merchantOperatingCityId, startTime = addUTCTime (-24 * 3600) now, endTime = now}
-  -- A driver outside a fleet gets their own monthly deduction invoice once the city builds it from the
-  -- ledger. Starting the chain here also covers drivers who joined before it existed; a driver whose
-  -- current period is already scheduled is skipped from the driver info already loaded, with no lookup.
+  -- A driver whose deductions go to their own wallet (no fleet, or a fleet that leaves the money with
+  -- the driver) gets their own monthly deduction invoices once the city builds them from the ledger.
+  -- Starting the chain here also covers drivers who joined before it existed; a driver whose current
+  -- period is already scheduled is skipped from the driver info already loaded, with no lookup.
   rideEndTime <- getCurrentTime
-  let ledgerInvoicesOn = fromMaybe False (thresholdConfig.invoiceConfig >>= (.commissionAggregationFromLedger))
+  let ledgerInvoicesOn = AggCommSched.ledgerDeductionInvoicesEnabled thresholdConfig.invoiceConfig
       alreadyScheduled = maybe False (>= rideEndTime) driverInfo.latestScheduledCommissionAggregationPeriodEnd
-  when (isNothing ride.fleetOwnerId && ledgerInvoicesOn && not alreadyScheduled) $
+  when (isNothing mbFinanceFleetOwnerId && ledgerInvoicesOn && not alreadyScheduled) $
     fork ("BootstrapAggCommChain:" <> driverId.getId) $
       AggCommSched.bootstrapAggregatedCommissionChain booking.providerId booking.merchantOperatingCityId driverId.getId BeckInvoice.DRIVER
 

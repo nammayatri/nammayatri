@@ -211,6 +211,25 @@ findLatestAggregatedCommissionPeriodEnd merchantOpCityId issuedToId = do
       Nothing
   pure $ listToMaybe invoices >>= (.periodEnd)
 
+-- | AggregatedCommission rows already made for this (merchantOpCity, recipient, period end): a
+-- period built from the ledger has one per deduction type, so a re-run skips those.
+findAggregatedCommissionsForPeriod ::
+  (BeamFlow.BeamFlow m r) =>
+  Kernel.Prelude.Text -> -- merchantOpCityId
+  Kernel.Prelude.Text -> -- issuedToId
+  UTCTime -> -- periodEnd
+  m [DInvoice.Invoice]
+findAggregatedCommissionsForPeriod merchantOpCityId issuedToId periodEnd =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOpCityId,
+          Se.Is Beam.invoiceType $ Se.Eq DInvoiceSpec.AggregatedCommission,
+          Se.Is Beam.issuedToId $ Se.Eq issuedToId,
+          Se.Is Beam.periodEnd $ Se.Eq (Just periodEnd),
+          Se.Is Beam.status $ Se.In [DInvoice.Issued, DInvoice.Draft]
+        ]
+    ]
+
 -- | DB fallback for the AggregatedCommission Redis sequence ("CMB" counter).
 -- Scoped to AggregatedCommission rows so the isolated series is recovered
 -- correctly on Redis miss.
