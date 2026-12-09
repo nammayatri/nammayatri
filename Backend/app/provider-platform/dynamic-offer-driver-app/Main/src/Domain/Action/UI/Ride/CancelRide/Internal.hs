@@ -288,7 +288,8 @@ cancelRideTransaction booking ride bookingCReason merchant rideEndedBy transport
   -- releaseLien gates itself on prepaid-or-wallet being enabled.
   releaseLien booking ride
   void $ CQDGR.setDriverGoHomeIsOnRideStatus ride.driverId booking.merchantOperatingCityId False
-  updateOnRideStatusWithAdvancedRideCheck driverId (Just ride)
+  -- An UPCOMING scheduled ride never set on_ride; the flag belongs to whatever ride the driver is on now.
+  unless (ride.status == DRide.UPCOMING) $ updateOnRideStatusWithAdvancedRideCheck driverId (Just ride)
   when booking.isScheduled $
     -- recompute the gate under the per-driver hold lock to avoid racing an accept/release
     CS.withDriverScheduledHoldLock driverId $ do
