@@ -460,7 +460,8 @@ findAllByRiderIdAndRide mbPersonId mbAgentId mbOnlyDashboard mbLimit mbOffset mb
       [ Se.And
           ( ([Se.Is BeamB.riderId $ Se.Eq (getId $ fromJust mbPersonId) | isJust mbPersonId])
               <> ([Se.Is BeamB.dashboardAgentId $ Se.Eq mbAgentId | isJust mbAgentId])
-              <> ([Se.Is BeamB.status $ Se.Not $ Se.In QB.bookingTerminalStatuses | isOnlyActive])
+              -- Positive list so idx_booking_rider_id_status can be used on status; keep in sync with BookingStatus via activeBookingStatus.
+              <> ([Se.Is BeamB.status $ Se.In activeBookingStatus | isOnlyActive])
               <> ([Se.Is BeamB.status $ Se.Eq (fromJust mbBookingStatus) | isJust mbBookingStatus])
               <> ([Se.Is BeamB.clientId $ Se.Eq (getId <$> mbClientId) | isJust mbClientId])
               <> ([Se.Is BeamB.createdAt $ Se.GreaterThanOrEq (fromJust mbFromDate) | isJust mbFromDate])
