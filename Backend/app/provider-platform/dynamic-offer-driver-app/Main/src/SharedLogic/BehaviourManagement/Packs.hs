@@ -160,7 +160,7 @@ behaviourPacks =
         -- None: these are the daily/weekly overlays, and a daily/weekly version can't go live (eventsOnly below).
         requiredOverlayKeys = [],
         -- No prerequisite: extra fare never depends on transporter_config.issue_breach_config (the old,
-        -- deprecated system, which must not be set).
+        -- deprecated system, which is switched off in IssueBreachMitigation.issueBreachMitigationEnabled).
         configPrereqs = [],
         blockReasonSeeds =
           [ BlockReasonSeed "ExtraFareDaily" (Just "Blocked for repeated extra-fare complaints (daily)") (Just 12),
