@@ -43,3 +43,18 @@ ALTER TABLE atlas_app.refund_request ADD COLUMN requested_refund_components json
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.refund_request ADD COLUMN approved_refunded_components json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.refund_request ALTER COLUMN transaction_id SET DEFAULT NULL;
+ALTER TABLE atlas_app.refund_request ALTER COLUMN transaction_id DROP NOT NULL;
+ALTER TABLE atlas_app.refund_request ALTER COLUMN order_id SET DEFAULT NULL;
+ALTER TABLE atlas_app.refund_request ALTER COLUMN order_id DROP NOT NULL;
+ALTER TABLE atlas_app.refund_request ADD COLUMN support_details json ;
+ALTER TABLE atlas_app.refund_request ADD COLUMN subject_id text ;
+ALTER TABLE atlas_app.refund_request ADD COLUMN stage text ;
+ALTER TABLE atlas_app.refund_request ADD COLUMN request_type text ;
+ALTER TABLE atlas_app.refund_request ADD COLUMN raised_by_id text ;
+ALTER TABLE atlas_app.refund_request ADD COLUMN current_pool text ;
+ALTER TABLE atlas_app.refund_request ADD COLUMN current_deadline timestamp with time zone ;
