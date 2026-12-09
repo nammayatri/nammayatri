@@ -121,6 +121,7 @@ data SpecialLocation = SpecialLocation
     boothSpecificFleet :: Maybe Text,
     skipQueue :: Maybe Bool,
     poolingMode :: Maybe PoolingMode,
+    isDriverSelectionEnabled :: Maybe Bool,
     createdAt :: UTCTime,
     updatedAt :: UTCTime
   }

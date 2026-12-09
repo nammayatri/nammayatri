@@ -3808,6 +3808,7 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
             boothSpecificFleet = mbExistingSpLoc >>= (.boothSpecificFleet),
             poolingMode = request.poolingMode <|> (mbExistingSpLoc >>= (.poolingMode)),
             skipQueue = mbExistingSpLoc >>= (.skipQueue),
+            isDriverSelectionEnabled = mbExistingSpLoc >>= (.isDriverSelectionEnabled),
             ..
           }
 

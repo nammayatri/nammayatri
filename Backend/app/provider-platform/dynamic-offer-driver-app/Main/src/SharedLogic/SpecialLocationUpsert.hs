@@ -374,7 +374,8 @@ makeSpecialLocation locationGeomFiles gateGeomFiles merchantOpCity idx row = do
             fareSettlementType = mbFareSettlementType,
             boothSpecificFleet = boothSpecificFleet,
             skipQueue = Nothing,
-            poolingMode = mbPoolingMode
+            poolingMode = mbPoolingMode,
+            isDriverSelectionEnabled = Nothing
           }
       gateInfo =
         DGI.GateInfo
@@ -523,7 +524,8 @@ mergeSpecialLocationWithExisting new (Just old) =
       DSL.fareSettlementType = new.fareSettlementType <|> old.fareSettlementType,
       DSL.boothSpecificFleet = new.boothSpecificFleet <|> old.boothSpecificFleet,
       DSL.skipQueue = new.skipQueue <|> old.skipQueue,
-      DSL.poolingMode = new.poolingMode <|> old.poolingMode
+      DSL.poolingMode = new.poolingMode <|> old.poolingMode,
+      DSL.isDriverSelectionEnabled = new.isDriverSelectionEnabled <|> old.isDriverSelectionEnabled
      }
 
 mergeGateInfoWithExisting :: DGI.GateInfo -> Maybe DGI.GateInfo -> DGI.GateInfo
