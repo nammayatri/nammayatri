@@ -11,6 +11,7 @@ import BecknV2.OnDemand.Enums (PaymentStatus (..))
 import Data.Aeson
 import Domain.Types.BookingStatus
 import Domain.Types.LocationAddress (LocationAddress (..))
+import Domain.Types.Trip (TripCategory, hasSharedRouteTrip)
 import Kernel.Prelude
 import Kernel.Utils.TH (mkHttpInstancesForEnum)
 import Tools.Beam.UtilsTH
@@ -44,3 +45,9 @@ deriving instance Ord PaymentStatus
 $(mkBeamInstancesForEnum ''PaymentStatus)
 
 $(mkHttpInstancesForEnum ''PaymentStatus)
+
+-- | The stops a one-way booking maps as its own (under its id, and its rides'). A shared-route seat maps none: its stops
+-- are the run's, kept once under the run's key (SharedLogic.SharedRoute.Seats.runStops); it maps its own pickup and
+-- drop only.
+ownStops :: Maybe TripCategory -> [stop] -> [stop]
+ownStops tripCategory stops = if hasSharedRouteTrip tripCategory then [] else stops

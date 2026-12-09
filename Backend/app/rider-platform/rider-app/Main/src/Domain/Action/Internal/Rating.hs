@@ -25,7 +25,6 @@ import qualified Domain.Types.Rating as DRating
 import qualified Domain.Types.Ride as DRide
 import Domain.Types.RideStatus
 import qualified Domain.Types.RideStatus as DRide
-import Domain.Types.Trip (hasSharedRouteTrip)
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import IssueManagement.Domain.Types.MediaFile as D
@@ -35,6 +34,7 @@ import Kernel.Types.CacheFlow
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (id)
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified Storage.CachedQueries.Merchant as QMerc
 import qualified Storage.Queries.Feedback as QFeedback
 import qualified Storage.Queries.FeedbackBadge as QFeedbackBadge
@@ -79,12 +79,7 @@ rating ::
 rating apiKey FeedbackReq {..} = do
   ride <- B.runInReplica $ QRide.findByBPPRideId rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- B.runInReplica $ B.runInReplica $ QBookingLite.findByIdLite ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-  -- a shared-route run carries many riders: the driver's rating of "the rider" has nobody to go to
-  if hasSharedRouteTrip booking.tripCategory
-    then do
-      logInfo $ "FeedbackAPI: rating of shared-route run " <> rideId.getId <> " not recorded on a rider"
-      pure Success
-    else rateRider ride booking
+  Passengers.unlessRun "FeedbackAPI: the driver's rating of the rider" booking Success (rateRider ride booking)
   where
     rateRider ride booking = do
       internalAPIKey <- asks (.internalAPIKey)

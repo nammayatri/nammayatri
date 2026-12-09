@@ -34,7 +34,6 @@ import qualified Domain.Types.BookingStatus as DB
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
-import Domain.Types.Trip (hasSharedRouteTrip)
 import qualified Domain.Types.VehicleVariant as DV
 import Environment
 import EulerHS.Prelude hiding (id)
@@ -291,8 +290,7 @@ buildNewRide mbMerchant booking DCommon.BookingDetails {..} = do
   now <- getCurrentTime
   let fromLocation = booking.fromLocation
       (toLocation, stops) = case booking.bookingDetails of
-        -- a shared-route seat: its own drop; its stops are the run's, not this ride's
-        DB.OneWayDetails details -> (Just details.toLocation, if hasSharedRouteTrip booking.tripCategory then [] else details.stops)
+        DB.OneWayDetails details -> (Just details.toLocation, DB.ownStops booking.tripCategory details.stops)
         DB.RentalDetails details -> (details.stopLocation, details.stops)
         -- EasyBooking is destination-less: no toLocation, no stops.
         DB.EasyBookingDetails _ -> (Nothing, [])

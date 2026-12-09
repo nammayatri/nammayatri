@@ -588,19 +588,16 @@ onUpdate ::
   ) =>
   ValidatedOnUpdateReq ->
   m ()
-onUpdate validated = case runConcern validated of
-  -- the callback reaches whoever it concerns: the one booking of a plain ride, or every seat of a shared-route run it is
-  -- about (one BPP booking and ride, a booking and ride per seat here), each seat's request being the run's retargeted
-  Just concern -> do
-    let (mbRide, mbBppRideId) = validatedRide validated
-    Seats.deliver "on_update" concern booking mbRide mbBppRideId $ \b r -> retarget b r validated >>= mapM_ onUpdate'
-    -- the run ended: the seats still waiting for it did not show up
-    case validated of
-      OUValidatedRideCompletedReq req | Seats.isSeat booking -> Seats.cancelWaitingSeats booking req.bookingDetails.bppRideId
-      _ -> pure ()
-  Nothing
-    | Seats.isSeat booking -> logInfo $ "shared-route run " <> Seats.runKey booking <> ": callback not applied to seats (the run's stops are followed through its stop events)"
-    | otherwise -> onUpdate' validated
+onUpdate validated
+  | not (Seats.isSeat booking) = onUpdate' validated
+  -- a shared-route run's callback (one BPP booking and ride; a booking and ride per seat here) reaches every seat it
+  -- concerns, each seat's request being the run's retargeted, and then does what the run itself owes
+  | otherwise = case runDispatch booking validated of
+    ToSeats concern afterwards -> do
+      let (mbRide, mbBppRideId) = validatedRide validated
+      Seats.deliver "on_update" concern booking mbRide mbBppRideId $ \seat seatRide -> retarget seat seatRide validated >>= mapM_ onUpdate'
+      afterwards
+    NotForSeats why -> logInfo $ "shared-route run " <> Seats.runKey booking <> ": " <> why
   where
     booking = validatedBooking validated
 
@@ -958,22 +955,28 @@ bookingReallocated booking ride reallocationSource = do
   void $ SPayment.cancelPaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode ride.id
   Notify.notifyOnBookingReallocated booking
 
--- | Who a callback concerns on a shared-route run (Nothing: nobody, the run's stops and everything about a single ride's
--- destination are followed through the run's stop events instead).
-runConcern :: ValidatedOnUpdateReq -> Maybe Seats.Concern
-runConcern = \case
-  OUValidatedScheduledRideAssignedReq req -> Just (Seats.Unassigned req.isScheduledRideActivated)
-  OUValidatedRideAssignedReq req -> Just (Seats.Unassigned req.isScheduledRideActivated)
-  OUValidatedRideStartedReq _ -> Just Seats.Boarding
-  OUValidatedRideCompletedReq _ -> Just Seats.OnBoard
-  OUValidatedFarePaidReq _ -> Just Seats.Everyone
-  OUValidatedBookingCancelledReq _ -> Just Seats.Everyone
-  OUValidatedBookingReallocationReq _ -> Just Seats.Everyone
-  OUValidatedDriverArrivedReq _ -> Just Seats.Boarding
-  OUValidatedDriverNearPickupReq _ -> Just Seats.Boarding
-  OUValidatedNewMessageReq _ -> Just Seats.Everyone
-  OUValidatedSafetyAlertReq _ -> Just Seats.OnBoard
-  _ -> Nothing
+-- | What a callback does on a shared-route run: the seats it concerns, and what the run owes once they have it; or
+-- nobody, with the reason (the run's stops, and everything about a single ride's destination, are followed through the
+-- run's stop events instead).
+data RunDispatch = ToSeats Seats.Concern (Flow ()) | NotForSeats Text
+
+runDispatch :: DRB.Booking -> ValidatedOnUpdateReq -> RunDispatch
+runDispatch booking = \case
+  OUValidatedScheduledRideAssignedReq req -> toSeats (Seats.Unassigned req.isScheduledRideActivated)
+  OUValidatedRideAssignedReq req -> toSeats (Seats.Unassigned req.isScheduledRideActivated)
+  OUValidatedRideStartedReq _ -> toSeats Seats.Boarding
+  -- the run ended: the seats still waiting for it did not show up
+  OUValidatedRideCompletedReq req -> ToSeats Seats.OnBoard (Seats.cancelWaitingSeats booking req.bookingDetails.bppRideId)
+  OUValidatedFarePaidReq _ -> toSeats Seats.Everyone
+  OUValidatedBookingCancelledReq _ -> toSeats Seats.Everyone
+  OUValidatedBookingReallocationReq _ -> toSeats Seats.Everyone
+  OUValidatedDriverArrivedReq _ -> toSeats Seats.Boarding
+  OUValidatedDriverNearPickupReq _ -> toSeats Seats.Boarding
+  OUValidatedNewMessageReq _ -> toSeats Seats.Everyone
+  OUValidatedSafetyAlertReq _ -> toSeats Seats.OnBoard
+  _ -> NotForSeats "callback not applied to seats (the run's stops are followed through its stop events)"
+  where
+    toSeats concern = ToSeats concern (pure ())
 
 -- | The ride a callback was validated with, and the BPP ride it names.
 validatedRide :: ValidatedOnUpdateReq -> (Maybe DRide.Ride, Maybe (Id DRide.BPPRide))

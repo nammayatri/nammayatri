@@ -146,7 +146,8 @@ data RideInfo = RideInfo
   }
 
 -- | What a confirm's locks are scoped to: the booking; on a shared-route run, one booking confirmed once per seat, each
--- with its own transaction, so a seat's locks are its own.
+-- with its own transaction, so a seat's locks are its own. Read before the lock is taken (the scope decides the lock),
+-- which is why validation and the handler read the booking again under it.
 confirmLockScope :: (CacheFlow m r, EsqDBFlow m r) => DConfirmReq -> Text -> m (Text -> Text)
 confirmLockScope req transactionId = do
   isSharedRun <- maybe False (isSharedRouteTrip . (.tripCategory)) <$> QRB.findById req.bookingId

@@ -17,6 +17,8 @@
 -- seat's fellow riders without an import cycle.
 module SharedLogic.SharedRoute.Passengers
   ( seatEnded,
+    runSeatFor,
+    unlessRun,
     stopCodeOf,
     seatPickup,
     seatDrop,
@@ -35,6 +37,7 @@ import qualified Domain.Types.LocationAddress as DLA
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
+import qualified Domain.Types.Trip as Trip
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (decrypt)
 import Kernel.Types.Id
@@ -46,6 +49,24 @@ import qualified Storage.Queries.Ride as QRide
 -- | A seat that is no longer on its run: cancelled, dropped, or moved to another run.
 seatEnded :: DRB.BookingStatus -> Bool
 seatEnded status = status `elem` [DRB.CANCELLED, DRB.COMPLETED, DRB.REALLOCATED, DRB.RESCHEDULED]
+
+-- | A seat standing for a shared-route run in a message of the run's own. A run is one BPP booking with a booking per
+-- seat here, and its messages come two ways: a seat's (its confirm, its init), whose transaction is the seat's own
+-- search and names it; and the run's (its assignment, its stop events), whose transaction is the run's, which no seat
+-- has. For those, any seat the message fits stands for the run, and the seat delivery (SharedLogic.SharedRoute.Seats)
+-- then reaches every seat it concerns.
+runSeatFor :: (CacheFlow m r, EsqDBFlow m r) => Id DRB.BPPBooking -> (DRB.Booking -> Bool) -> m (Maybe DRB.Booking)
+runSeatFor bppBookingId fits = find (\seat -> Trip.hasSharedRouteTrip seat.tripCategory && fits seat) <$> QRB.findAllByBPPBookingId bppBookingId
+
+-- | An internal callback of the driver platform about "the rider" of a ride, which on a shared-route run means nobody:
+-- its many riders ride at their booked fare, board at the route's stops, and are not rated as one. A run gets the
+-- stand-in answer, logged; any other booking gets the action.
+unlessRun :: (MonadFlow m, HasField "tripCategory" booking (Maybe Trip.TripCategory)) => Text -> booking -> a -> m a -> m a
+unlessRun what booking standIn act
+  | Trip.hasSharedRouteTrip booking.tripCategory = do
+    logInfo $ what <> ": not asked of a rider on a shared-route run"
+    pure standIn
+  | otherwise = act
 
 -- | A stop's code: the rider platform and the driver platform both keep it in the Location's address extras.
 stopCodeOf :: DL.Location -> Maybe Text

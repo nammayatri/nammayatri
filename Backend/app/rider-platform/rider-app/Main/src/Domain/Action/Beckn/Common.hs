@@ -148,6 +148,7 @@ import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
 import qualified SharedLogic.Referral as Referral
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.Scheduler.Jobs.SafetyCSAlert as SIVR
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.Yudhishthira ()
@@ -401,8 +402,7 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
   driverAlternateNumber <- mapM encrypt bookingDetails.driverAlternatePhoneNumber
   let fromLocation = booking.fromLocation
       (toLocation, stops) = case booking.bookingDetails of
-        -- a shared-route seat: its own drop; its stops are the run's, mapped under the run, not this ride
-        DRB.OneWayDetails details -> (Just details.toLocation, if Trip.hasSharedRouteTrip booking.tripCategory then [] else details.stops)
+        DRB.OneWayDetails details -> (Just details.toLocation, DRB.ownStops booking.tripCategory details.stops)
         -- The drop must be written whenever stops are: stops are read back as every non-pickup
         -- mapping except the last, so without a drop the last stop would be taken as the drop.
         DRB.RentalDetails details -> (details.stopLocation, details.stops)
@@ -1750,9 +1750,11 @@ validateRideAssignedReq ::
   RideAssignedReq ->
   m ValidatedRideAssignedReq
 validateRideAssignedReq RideAssignedReq {..} = do
+  -- a run's assignment names the run (its BPP booking and its own transaction, which no seat has): a seat still to be
+  -- assigned stands for it, and the run's update then assigns every seat it concerns (Domain.Action.Beckn.OnUpdate)
   bookingRaw <-
     QRB.findByTransactionId transactionId
-      >>= maybe (assignableRunSeat bookingDetails.bppBookingId) (pure . Just)
+      >>= maybe (Passengers.runSeatFor bookingDetails.bppBookingId isAssignable) (pure . Just)
       >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
   mbMerchant <- CQM.findById bookingRaw.merchantId
   isValueAddNP <- CQVAN.isValueAddNP bookingRaw.providerId
@@ -1794,10 +1796,6 @@ validateRideAssignedReq RideAssignedReq {..} = do
   return $ ValidatedRideAssignedReq {bookingPrePersisted = False, ..}
   where
     isAssignable booking = booking.status `elem` (if booking.isScheduled then [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW, DRB.TRIP_ASSIGNED] else [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW])
-    -- A shared-route run's assignment names the run: its BPP booking id, and the run's own transaction, which no seat
-    -- has (each seat's is its own search). Any seat of the run still to be assigned stands for it here, and the run's
-    -- update then assigns every seat it concerns (Domain.Action.Beckn.OnUpdate, SharedLogic.SharedRoute.Seats).
-    assignableRunSeat bppBookingId = find (\seat -> Trip.hasSharedRouteTrip seat.tripCategory && isAssignable seat) <$> QRB.findAllByBPPBookingId bppBookingId
 
 validateRideStartedReq ::
   ( CacheFlow m r,
