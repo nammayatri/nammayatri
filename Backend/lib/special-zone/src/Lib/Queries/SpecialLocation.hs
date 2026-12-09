@@ -62,6 +62,7 @@ data SpecialLocationFull = SpecialLocationFull
     paymentModes :: Maybe [D.PaymentMode],
     fareSettlementType :: Maybe D.FareSettlementType,
     poolingMode :: Maybe D.PoolingMode,
+    isDriverSelectionEnabled :: Maybe Bool,
     pickupPriority :: Maybe Int,
     dropPriority :: Maybe Int
   }

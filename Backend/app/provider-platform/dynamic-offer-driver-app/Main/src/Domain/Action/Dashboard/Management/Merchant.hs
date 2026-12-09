@@ -3848,6 +3848,7 @@ postMerchantSpecialLocationUpsert merchantShortId _city mbSpecialLocationId requ
             poolingMode = request.poolingMode <|> (mbExistingSpLoc >>= (.poolingMode)),
             queueGeomGeoJson = request.queueGeom <|> (mbExistingSpLoc >>= (.queueGeomGeoJson)),
             skipQueue = mbExistingSpLoc >>= (.skipQueue),
+            isDriverSelectionEnabled = mbExistingSpLoc >>= (.isDriverSelectionEnabled),
             ..
           }
 
