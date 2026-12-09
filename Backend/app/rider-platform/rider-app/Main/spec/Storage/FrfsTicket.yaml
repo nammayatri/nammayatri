@@ -1348,6 +1348,8 @@ FRFSVehicleServiceTier:
     maxRescheduleCount: Maybe Int
     maxRescheduleTimeAfterStart: Maybe Seconds
     maxRescheduleDaysAhead: Maybe Int
+    dashboardCancellationGraceDays: Maybe Int
+    dashboardRescheduleGraceDays: Maybe Int
     # Rolling cap on rider-initiated cancellations. Both must be set for the cap to apply;
     # a negative maxCancellationCount means unlimited. See SharedLogic.FRFSUtils.getCancellationQuota.
     maxCancellationCount: Maybe Int

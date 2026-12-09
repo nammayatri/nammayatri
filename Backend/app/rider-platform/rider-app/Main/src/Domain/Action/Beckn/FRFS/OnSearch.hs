@@ -762,6 +762,8 @@ createEntriesInFareTables merchantId merchantOperatingCityId routeCode startStop
                   maxRescheduleCount = Nothing,
                   maxRescheduleTimeAfterStart = Nothing,
                   maxRescheduleDaysAhead = Nothing,
+                  dashboardCancellationGraceDays = Nothing,
+                  dashboardRescheduleGraceDays = Nothing,
                   maxCancellationCount = Nothing,
                   cancellationWindowSeconds = Nothing,
                   cancellationDelayThresholdSeconds = Nothing,
