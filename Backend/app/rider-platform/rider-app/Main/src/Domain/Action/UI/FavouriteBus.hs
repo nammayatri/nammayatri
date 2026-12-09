@@ -56,7 +56,6 @@ import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow, cardWindowSecon
 import SharedLogic.FavouriteBusSchedule (isDayChosen, mkScheduleKey, nextStartTime)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import SharedLogic.JobScheduler (FavouriteBusCardStartJobData (..), RiderJobType (FavouriteBusCardStart))
-import qualified SharedLogic.SharedCab.WalkUp as SharedCab
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import qualified Storage.ConfigPilot.Config.RiderConfig as SCRC
@@ -130,7 +129,7 @@ validateCreateReq req = do
 
 findBusConfig :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> m DIBC.IntegratedBPPConfig
 findBusConfig cityId =
-  fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe . SharedCab.withoutCabRows (.agencyKey)
+  fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe
     =<< SIBC.findAllIntegratedBPPConfig cityId Enums.BUS DIBC.MULTIMODAL
 
 -- | Queues the next start. The start job queues the following day itself, so call this only on create or schedule change.

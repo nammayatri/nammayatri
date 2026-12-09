@@ -159,7 +159,12 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
     DTC.OneWay DTC.OneWayOnDemandStaticOffer -> reallocateStaticOffer
     -- a dropped run is not re-offered through the on-demand path; the shared-run fallback job
     -- re-assigns it from the owned fleet or the curated board (module A)
-    DTC.SharedRoute _ -> cancelRideTransactionForNonReallocation Nothing Nothing
+    -- a shared-route run its driver dropped before it left (or whose activation failed) is searched again on its one
+    -- booking (the single-booking static reallocation: the rider platform keeps every seat's booking and marks them
+    -- awaiting a driver); a cancel by ops or by the rider platform, or one after the run has left, ends the run
+    DTC.SharedRoute _
+      | bookingCReason.source `elem` [SBCR.ByDriver, SBCR.ByApplication, SBCR.ByAllocator] -> reallocateSharedRun
+      | otherwise -> cancelRideTransactionForNonReallocation Nothing Nothing
     _ -> cancelRideTransactionForNonReallocation Nothing Nothing
   where
     reallocateDynamicOffer = do
@@ -178,6 +183,17 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       if isRepeatSearch || (isForceReallocation && (not bppReallocationAllowed || underRepeatCap))
         then performDynamicOfferReallocation transporterConfig driverQuote searchReq searchTry
         else cancelRideTransactionForNonReallocation Nothing (Just searchTry.estimateId)
+
+    reallocateSharedRun = do
+      now <- getCurrentTime
+      quote <- QQuote.findById (Id booking.quoteId) >>= fromMaybeM (QuoteNotFound booking.quoteId)
+      searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+      mbSearchTry <- QST.findLastByRequestId quote.searchRequestId
+      transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
+      case mbSearchTry of
+        -- a run handed to its driver without a search (a vehicle bound to the route, ops' driver) has no try to repeat
+        Just searchTry | booking.startTime > now -> performStaticOfferReallocation' True quote searchReq searchTry transporterConfig now
+        _ -> cancelRideTransactionForNonReallocation Nothing Nothing
 
     reallocateStaticOffer = do
       now <- getCurrentTime
@@ -254,13 +270,14 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
         Just betterDriverSearchTry -> do
           QST.promoteBetterDriverSearchToReallocation betterDriverSearchTry.id
           return True
-        Nothing -> performStaticOfferReallocation' quote searchReq searchTry transporterConfig now
+        Nothing -> performStaticOfferReallocation' False quote searchReq searchTry transporterConfig now
 
-    performStaticOfferReallocation' quote searchReq searchTry transporterConfig now = do
+    -- forceSingleBooking: the booking is kept whatever the city's reallocation setting (a shared-route run)
+    performStaticOfferReallocation' forceSingleBooking quote searchReq searchTry transporterConfig now = do
       let searchBlacklistTtl = fromMaybe 3600 transporterConfig.driverSearchBlacklistDurationSeconds
       DP.addDriverToSearchCancelledList searchBlacklistTtl searchReq.id ride.driverId
       (newBooking, newQuote) <- createNewBookingAndQuote quote transporterConfig now searchReq
-      let singleBooking = transporterConfig.enableBppReallocation == Just True
+      let singleBooking = forceSingleBooking || transporterConfig.enableBppReallocation == Just True
           targetBooking = if singleBooking then booking{SRB.quoteId = newQuote.id.getId, SRB.status = SRB.NEW, SRB.isScheduled = newBooking.isScheduled, SRB.startTime = newBooking.startTime, SRB.updatedAt = now} else newBooking
       let mbDriverExtraFeeBounds = ((,) <$> searchReq.estimatedDistance <*> ((.driverExtraFeeBounds) =<< (quote.farePolicy))) <&> uncurry DFP.findDriverExtraFeeBoundsByDistance
           driverPickUpCharge = USRD.extractDriverPickupCharges . (.farePolicyDetails) =<< (quote.farePolicy)

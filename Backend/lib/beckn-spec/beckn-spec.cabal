@@ -258,7 +258,6 @@ library
       Domain.Types.RiderPreferredOption
       Domain.Types.RideStatus
       Domain.Types.ServiceTierType
-      Domain.Types.SharedCabSession
       Domain.Types.SharedRoute
       Domain.Types.StationType
       Domain.Types.TrackingStatus

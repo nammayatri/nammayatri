@@ -47,7 +47,6 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import Lib.JourneyModule.Types (mkRouteDetail)
 import qualified SharedLogic.FRFSLiveTrip as FRFSLiveTrip
 import SharedLogic.FRFSUtils
-import SharedLogic.SharedCab.LegState (isSharedCabAgency, legAgencyGtfsId)
 import qualified Storage.CachedQueries.FRFSCancellationConfig as CQFRFSCancellationConfig
 import Storage.CachedQueries.OTPRest.OTPRest as OTPRest
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -312,8 +311,7 @@ buildInterchangeJourney searchReq integratedBPPConfig transitRoute legsRouteDeta
       fromLocationId <- generateGUID
       toLocationId <- generateGUID
       routeDetails <- mapM (mkRouteDetail searchReq.merchantId searchReq.merchantOperatingCityId journeyLegGuid Nothing) legsRouteDetails
-      let isSharedCabRoute = any (\leg -> maybe False isSharedCabAgency (leg.agency >>= (.gtfsId))) transitRoute.legs
-          mode = if isSharedCabRoute then DTrip.SharedCab else mapVehicleCategoryToTripMode searchReq.vehicleType
+      let mode = mapVehicleCategoryToTripMode searchReq.vehicleType
           lastSubLeg = fromMaybe firstSubLeg (listToMaybe (reverse legsRouteDetails))
           fromLat = maybe 0.0 (.lat) searchReq.fromStationPoint
           fromLon = maybe 0.0 (.lon) searchReq.fromStationPoint
@@ -361,7 +359,7 @@ buildInterchangeJourney searchReq integratedBPPConfig transitRoute legsRouteDeta
                 endLocation = LatLngV2 toLat toLon,
                 distance = Just transitRoute.distance,
                 duration = Just transitRoute.duration,
-                agency = Just $ MultiModalTypes.MultiModalAgency {name = integratedBPPConfig.agencyKey, gtfsId = Just (legAgencyGtfsId integratedBPPConfig.agencyKey integratedBPPConfig.feedKey)},
+                agency = Just $ MultiModalTypes.MultiModalAgency {name = integratedBPPConfig.agencyKey, gtfsId = Just integratedBPPConfig.feedKey},
                 fromArrivalTime = firstSubLeg.fromArrivalTime,
                 fromDepartureTime = firstSubLeg.fromDepartureTime,
                 toArrivalTime = lastSubLeg.toArrivalTime,

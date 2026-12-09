@@ -613,6 +613,8 @@ mkFareProductType bookingDetails = case bookingDetails of
   DTB.OneWayDetails _ -> ONE_WAY
   DTB.RentalDetails _ -> RENTAL
   DTB.EasyBookingDetails _ -> EASY_BOOKING
+  -- the dashboard's fare product enum has no shared-route value; a seat reads as a one-way leg
+  DTB.SharedRouteDetails _ -> ONE_WAY
   DTB.DriverOfferDetails _ -> DRIVER_OFFER
   DTB.OneWaySpecialZoneDetails _ -> ONE_WAY_SPECIAL_ZONE
   DTB.InterCityDetails _ -> INTER_CITY

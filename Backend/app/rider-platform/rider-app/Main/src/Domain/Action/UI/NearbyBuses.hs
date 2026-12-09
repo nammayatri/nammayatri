@@ -33,7 +33,6 @@ import Lib.JourneyLeg.Common.FRFS (getNearbyBusesFRFS)
 import Lib.JourneyModule.Utils as JourneyUtils
 import qualified SharedLogic.FRFSUtils as Fields
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.SharedCab.WalkUp as SharedCab
 import qualified Storage.CachedQueries.FRFSVehicleServiceTier as CQFRFSVehicleServiceTier
 import Storage.CachedQueries.Merchant.MultiModalBus as CQMMB
 import qualified Storage.CachedQueries.RouteStopTimeTable as GRSM
@@ -63,9 +62,7 @@ postNearbyBusBooking (mbPersonId, _) req = do
   simpleNearbyBuses <-
     if req.requireNearbyBuses
       then do
-        -- the cab feed sits on its own config, which the city's bus lookup never returns
-        mbCabConfig <- if SharedCab.isSharedCabTier req.serviceTier then Just <$> (SharedCab.findSharedCabConfig (Just person.id) >>= fromMaybeM (InvalidRequest "Shared cab is not available in your city")) else pure Nothing
-        getSimpleNearbyBuses person.merchantOperatingCityId riderConfig mbCabConfig req
+        getSimpleNearbyBuses person.merchantOperatingCityId riderConfig Nothing req
       else return []
 
   recentRides <-

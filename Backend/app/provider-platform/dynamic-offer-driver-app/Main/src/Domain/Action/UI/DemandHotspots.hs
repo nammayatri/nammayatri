@@ -18,26 +18,21 @@ import Data.String.Conversions
 import qualified Data.Text as T
 import qualified Data.Time as T
 import qualified Data.Vector as V
-import qualified Domain.Types.Common as DCommon
 import qualified Domain.Types.DriverInformation as DI
 import Domain.Types.Extra.LeanFlow (LeanFlowFeature (DEMAND_HOTSPOTS))
-import Domain.Types.IntegratedBPPConfig (IntegratedBPPConfig (..), PlatformType (..))
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
 import Domain.Types.Person
 import Domain.Types.SearchRequest
 import Domain.Types.TransporterConfig
 import qualified Domain.Types.Trip as Trip
-import Domain.Types.Vehicle (Vehicle (..))
 import Environment
-import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (elem, foldr', groupBy, id, length, map, mapM_, null, sum, whenJust)
 import GHC.Num.Integer (integerToInt)
 import Kernel.External.Maps as Maps
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Storage.Hedis.Error
-import qualified Kernel.Storage.InMem as IM
 import Kernel.Types.APISuccess
 import Kernel.Types.CacheFlow (CacheFlow)
 import Kernel.Types.Common
@@ -45,13 +40,10 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Error.Throwing
-import Kernel.Utils.Logging (logDebug, logError)
+import Kernel.Utils.Logging (logDebug)
 import Kernel.Utils.Time (utcToMilliseconds)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import SharedLogic.CallBAPInternal (AppBackendBapInternal (..))
-import SharedLogic.IntegratedBPPConfig (findIntegratedBPPConfig)
 import qualified SharedLogic.NudgeRide as NudgeRide
-import qualified SharedLogic.SharedCab.RiderClient as RiderClient
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.Overlay as CMP
 import qualified Storage.CachedQueries.SystemConfigs.LeanFlow as CQLF
@@ -59,7 +51,6 @@ import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Vehicle as QVeh
-import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Tools.Maps as TMaps
 
 -- What it is:
@@ -144,75 +135,9 @@ getDriverDemandHotspots ::
       Id Merchant,
       Id MerchantOperatingCity
     ) ->
-    Maybe Double ->
-    Maybe Double ->
-    Maybe Text ->
-    Maybe Bool ->
     Flow GetDemandHotspotsResp
   )
-getDriverDemandHotspots (mbPersonId, _, merchantOpCityId) mbLat mbLon mbRouteCodes mbSharedDemand
-  | null routeCodes = cityAndSharedRunHotspots
-  | otherwise = routeHotspots
-  where
-    routeCodes = maybe [] (filter (not . T.null) . map T.strip . T.splitOn ",") mbRouteCodes
-
-    routeHotspots = do
-      personId <- fromMaybeM (PersonNotFound "No person found") mbPersonId
-      point <- fromMaybeM (InvalidRequest "lat and lon are required with routeCodes") (LatLong <$> mbLat <*> mbLon)
-      now <- getCurrentTime
-      hotspots <- sharedRunHotspots personId merchantOpCityId point (Just (T.intercalate "," routeCodes))
-      pure
-        GetDemandHotspotsResp
-          { createdAt = now,
-            expiryAt = T.addUTCTime 60 now,
-            hotspotsDetails = hotspots,
-            enableDemandHotspots = True
-          }
-
-    cityAndSharedRunHotspots = do
-      mbSharedFork <- case (mbSharedDemand, mbPersonId, LatLong <$> mbLat <*> mbLon) of
-        (Just True, Just personId, Just point) -> Just <$> awaitableFork "demandHotspots->sharedRun" (sharedRunHotspots personId merchantOpCityId point Nothing)
-        _ -> pure Nothing
-      cityResp <- cityDemandHotspots merchantOpCityId
-      sharedHotspots <- maybe (pure []) awaitSharedRun mbSharedFork
-      pure $
-        if null sharedHotspots
-          then cityResp
-          else
-            GetDemandHotspotsResp
-              { createdAt = cityResp.createdAt,
-                expiryAt = cityResp.expiryAt,
-                hotspotsDetails = cityResp.hotspotsDetails <> sharedHotspots,
-                enableDemandHotspots = True
-              }
-
-    awaitSharedRun sharedFork =
-      L.await Nothing sharedFork >>= \case
-        Right hotspots -> pure hotspots
-        Left err -> logError ("shared-run hotspots failed: " <> show err) >> pure []
-
-sharedRunHotspots :: Id Domain.Types.Person.Person -> Id MerchantOperatingCity -> LatLong -> Maybe Text -> Flow [HotspotsDetails]
-sharedRunHotspots personId merchantOpCityId point mbRouteCodes = do
-  mbVehicle <- QVehicle.findById personId
-  case mfilter (elem DCommon.SHARED_CAB . (.selectedServiceTiers)) mbVehicle of
-    Just vehicle -> do
-      integratedBPPConfig <- findIntegratedBPPConfig Nothing merchantOpCityId "SHARED_CAB" APPLICATION
-      bap <- asks (.appBackendBapInternal)
-      let cell = maybe "" T.pack (Geohash.encode 6 (point.lat, point.lon))
-      stands <-
-        IM.withInMemCache ["SharedRunHotspots", merchantOpCityId.getId, cell, vehicle.registrationNo, fromMaybe "" mbRouteCodes] 5 $
-          RiderClient.getSharedCabNearbyDemand bap.apiKey bap.url integratedBPPConfig.agencyKey point.lat point.lon vehicle.registrationNo mbRouteCodes
-      pure (map toHotspot stands)
-    Nothing -> pure []
-  where
-    toHotspot :: RiderClient.NearbyStandDemand -> HotspotsDetails
-    toHotspot stand =
-      HotspotsDetails
-        { location = LatLong stand.lat stand.lon,
-          frequency = stand.searching,
-          categories = [HotspotCategoryCount {tripOption = "SharedRun", isScheduled = False, frequency = stand.searching}],
-          stopCode = Just stand.stopCode
-        }
+getDriverDemandHotspots (_, _, merchantOpCityId) = cityDemandHotspots merchantOpCityId
 
 cityDemandHotspots :: Id MerchantOperatingCity -> Flow GetDemandHotspotsResp
 cityDemandHotspots merchantOpCityId = do

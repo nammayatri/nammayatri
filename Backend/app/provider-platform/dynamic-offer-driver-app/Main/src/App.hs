@@ -71,7 +71,6 @@ import Network.Wai.Handler.Warp
     setPort,
   )
 import qualified SharedLogic.DriverSupplyMetrics as DSM
-import SharedLogic.SharedCab.RiderClient (prepareRiderClientHttpManager, riderClientTimeoutMs)
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant as Storage
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
@@ -167,7 +166,6 @@ runDynamicOfferDriverApp' appCfg = do
                 Just (Just 150000, prepareEkatraHttpManager 150000),
                 Just (Just 10000, prepareInternalOCRHttpManager 10000),
                 Just (Just 10000, prepareInternalImageDetectionHttpManager 10000),
-                Just (Just riderClientTimeoutMs, prepareRiderClientHttpManager),
                 Just (Just 30000, prepareGridHttpManager 30000)
               ]
 

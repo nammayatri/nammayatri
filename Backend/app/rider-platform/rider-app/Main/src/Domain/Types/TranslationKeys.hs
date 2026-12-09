@@ -250,6 +250,9 @@ data RiderPushKey
   | RiderPush_Bus_PrevStopCrossed
   | RiderPush_Frfs_TripDetailsUpdated
   | RiderPush_Shuttle_TrackingOnStart
+  | RiderPush_Shuttle_TripPlanned
+  | RiderPush_Shuttle_StopApproved
+  | RiderPush_Shuttle_StopRejected
   | RiderPush_Ticket_Cancelled
   | RiderPush_Pass_ExpiryReminder
   | RiderPush_FavBus_Live
@@ -343,6 +346,9 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Bus_PrevStopCrossed,
            RiderPush_Frfs_TripDetailsUpdated,
            RiderPush_Shuttle_TrackingOnStart,
+           RiderPush_Shuttle_TripPlanned,
+           RiderPush_Shuttle_StopApproved,
+           RiderPush_Shuttle_StopRejected,
            RiderPush_Ticket_Cancelled,
            RiderPush_Pass_ExpiryReminder,
            RiderPush_FavBus_Live,
@@ -439,6 +445,9 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Bus_PrevStopCrossed -> Just "BUS_PREV_STOP_CROSSED"
     RiderPush_Frfs_TripDetailsUpdated -> Just "FRFS_TRIP_DETAILS_UPDATED"
     RiderPush_Shuttle_TrackingOnStart -> Just "SHUTTLE_TRACKING_ON_START"
+    RiderPush_Shuttle_TripPlanned -> Nothing
+    RiderPush_Shuttle_StopApproved -> Nothing
+    RiderPush_Shuttle_StopRejected -> Nothing
     RiderPush_Ticket_Cancelled -> Just "TICKET_CANCELLED"
     RiderPush_Pass_ExpiryReminder -> Just "PASS_EXPIRY_REMINDER"
     RiderPush_FavBus_Live -> Just "FAV_BUS_REMINDER_LIVE"
@@ -474,6 +483,9 @@ pushNotificationType = \case
   RiderPush_FavBus_Scheduled -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_NoBus -> Just Notification.BUS_REMINDER
   RiderPush_Payment _ category -> Just category
+  RiderPush_Shuttle_TripPlanned -> Just Notification.PASS_RELATED
+  RiderPush_Shuttle_StopApproved -> Just Notification.PASS_RELATED
+  RiderPush_Shuttle_StopRejected -> Just Notification.PASS_RELATED
   _ -> Nothing
 
 -- | Text stored in @merchant_message@. The row's key column stays the 'DMM.MessageKey' enum;

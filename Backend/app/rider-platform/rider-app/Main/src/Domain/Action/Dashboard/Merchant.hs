@@ -150,7 +150,7 @@ import qualified Lib.Yudhishthira.Types.AppDynamicLogicRollout as LYTADLR
 import qualified Registry.Beckn.Interface as RegistryIF
 import qualified Registry.Beckn.Interface.Types as RegistryT
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
-import SharedLogic.JobScheduler (DailyPassStatusUpdateJobData (..), ExecuteCashRideCashbackPayoutJobData (..), PartnerInvoiceDataExportJobData (..), PassExpiryReminderMasterJobData (..), RiderJobType (DailyPassStatusUpdate, ExecuteCashRideCashbackPayout, NyRegularMaster, PartnerInvoiceDataExport, PassExpiryReminderMaster, SendLegalPolicyNotification), SendLegalPolicyNotificationJobData (..))
+import SharedLogic.JobScheduler (DailyPassStatusUpdateJobData (..), ExecuteCashRideCashbackPayoutJobData (..), FinaliseShuttleSessionsJobData (..), PartnerInvoiceDataExportJobData (..), PassExpiryReminderMasterJobData (..), RiderJobType (DailyPassStatusUpdate, ExecuteCashRideCashbackPayout, FinaliseShuttleSessions, NyRegularMaster, PartnerInvoiceDataExport, PassExpiryReminderMaster, SendLegalPolicyNotification), SendLegalPolicyNotificationJobData (..), defaultShuttleSessionConfig)
 import SharedLogic.Merchant (findMerchantByShortId)
 import SharedLogic.TollDashboard
 import qualified SharedLogic.TollUpsert as TU
@@ -2221,6 +2221,17 @@ postMerchantSchedulerTrigger merchantShortId opCity req = do
                     autoSchedule = True
                   }
           createJobIn @_ @'DailyPassStatusUpdate (Just merchant.id) (Just merchantOpCity.id) diffTimeS jobData
+          pure Success
+        Just Common.FinaliseShuttleSessionsTrigger -> do
+          -- jobData: the run interval as JSON, e.g. {"intervalSeconds":300}; else the default. When each session's plan is fixed
+          -- comes from the city's rider_config.corporateShuttleConfig
+          let jobData =
+                FinaliseShuttleSessionsJobData
+                  { merchantId = merchant.id,
+                    merchantOperatingCityId = merchantOpCity.id,
+                    config = fromMaybe defaultShuttleSessionConfig (JSON.decode (LBS.fromStrict (TE.encodeUtf8 jobDataText)))
+                  }
+          createJobIn @_ @'FinaliseShuttleSessions (Just merchant.id) (Just merchantOpCity.id) diffTimeS jobData
           pure Success
         Just Common.PassExpiryReminderMasterTrigger -> do
           let jobData = PassExpiryReminderMasterJobData {cursor = Just 0}

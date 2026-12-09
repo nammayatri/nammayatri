@@ -1029,6 +1029,7 @@ validateStopReq booking isEdit loc merchant = do
     SRB.MeterRideDetails _ -> throwError $ RideInvalidStatus "Cannot add/edit stop in meter rides"
     -- Unlike Rental, EasyBooking has no mid-ride "planned stop" concept — reject like the others.
     SRB.EasyBookingDetails _ -> throwError $ RideInvalidStatus "Cannot add/edit stop in easy booking rides"
+    SRB.SharedRouteDetails _ -> throwError $ RideInvalidStatus "Cannot add/edit stop on a shared-route run"
   validateStopCity booking loc merchant
 
 validateStopCity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => SRB.Booking -> StopReq -> Merchant.Merchant -> m ()

@@ -4,7 +4,6 @@ module Domain.Types.Extra.IntegratedBPPConfig where
 
 import Data.Aeson
 import qualified Data.HashMap.Strict as HM
-import Domain.Types.SharedRoute (SharedDemandKnobs)
 import Kernel.External.Encryption
 import Kernel.Prelude
 import Kernel.Types.Base64
@@ -44,11 +43,10 @@ data DIRECTConfig = DIRECTConfig
     -- operator's gtfs_id has GIMS's repeater automation enabled, since that's the only case
     -- where an `upcoming` waybill can be real and far in the future.
     checkAheadDaysSchedule :: Maybe Int,
-    -- | Present when this feed is a shared-route service our own drivers run (shuttle, shared cab, works
-    -- bus): how its passengers book, hold seats, board and cancel. Absent for operator feeds (metro,
-    -- government bus) whose rails stay as they are. Read through SharedLogic.SharedRoute.Knobs, which
-    -- also validates it.
-    sharedKnobs :: Maybe SharedDemandKnobs
+    -- | Corporate shuttle feeds only: how a session is re-planned once its cancellation window closes (fixed and
+    -- dynamic routes, which one is published, the riders' ride-time buffer). Kept as JSON here and read through
+    -- SharedLogic.CorporateShuttle.ReplanConfig, which fills in the defaults.
+    sessionReplan :: Maybe Value
   }
   deriving stock (Eq, Generic)
   deriving anyclass (FromJSON, ToJSON)

@@ -57,6 +57,8 @@ createBooking booking = do
       -- Same shape as RentalDetails (reused RentalBookingDetails type) — a stop
       -- location if the rider added one, no other stops, no fixed destination.
       DRB.EasyBookingDetails detail -> return (detail.stopLocation, [])
+      -- a shared-route seat maps its own pickup and drop only: the run's stops are mapped once under the run's key
+      DRB.SharedRouteDetails detail -> return (Just detail.toLocation, [])
   when (notNull stops) $ processMultipleLocations stops
   whenJust mbToLocation $ \toLocation -> processSingleLocation toLocation SLM.buildDropLocationMapping
   createBooking' booking
@@ -154,6 +156,23 @@ updateRequiresPaymentBeforeConfirm rbId flag = do
       Se.Set BeamB.updatedAt now
     ]
     [Se.Is BeamB.id (Se.Eq $ getId rbId)]
+
+-- | A seat on a shared-route run re-planned before the BPP knew it: its run (fulfillmentId, the run's key), its trip
+-- (bppEstimateId, the item), when it boards and for how long, at what fare.
+updateRunSeat :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Text -> Text -> UTCTime -> Maybe Seconds -> Price -> m ()
+updateRunSeat (Id bookingId) runKey tripId startTime estimatedDuration fare = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.fulfillmentId (Just runKey),
+      Se.Set BeamB.itemId tripId,
+      Se.Set BeamB.startTime startTime,
+      Se.Set BeamB.estimatedDuration estimatedDuration,
+      Se.Set BeamB.estimatedFare fare.amount,
+      Se.Set BeamB.estimatedTotalFare fare.amount,
+      Se.Set BeamB.currency (Just fare.currency),
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq bookingId)]
 
 updateBPPBookingId :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Id BPPBooking -> m ()
 updateBPPBookingId rbId bppRbId = do
@@ -257,6 +276,8 @@ findLatestSelfAndPartyBookingByRiderId (Id riderId) =
     let options =
           [ Se.And
               [ Se.Is BeamB.riderId $ Se.Eq riderId,
+                -- a seat on a shared-route run (a standing shuttle commute) never blocks a ride, nor a ride a seat
+                Se.Or [Se.Is BeamB.tripCategory $ Se.Eq Nothing, Se.Is BeamB.tripCategory $ Se.Not $ Se.In (map (Just . SharedRoute) tripModes)],
                 Se.Or
                   [ Se.And [Se.Is BeamB.status $ Se.In activeScheduledBookingStatus, Se.Is BeamB.isScheduled $ Se.Eq (Just True)],
                     Se.And [Se.Is BeamB.status $ Se.In activeBookingStatus, Se.Is BeamB.isScheduled $ Se.Not $ Se.Eq (Just True)]
@@ -279,8 +300,18 @@ findLatestSelfAndPartyBookingByRiderId (Id riderId) =
 findById :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Booking -> m (Maybe Booking)
 findById (Id bookingId) = findOneWithKV [Se.Is BeamB.id $ Se.Eq bookingId]
 
+-- | The booking a BPP booking id names. A shared-route run is one BPP booking with a booking per seat here: the
+-- representative is a seat still live (confirmed, assigned, waiting for a driver), else any; whatever must reach
+-- every seat reads 'findAllByBPPBookingId'.
 findByBPPBookingId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id BPPBooking -> m (Maybe Booking)
-findByBPPBookingId (Id bppRbId) = findOneWithKV [Se.Is BeamB.bppBookingId $ Se.Eq $ Just bppRbId]
+findByBPPBookingId bppBookingId = do
+  bookings <- findAllByBPPBookingId bppBookingId
+  let live = [b | b <- bookings, b.status `elem` [NEW, CONFIRMED, TRIP_ASSIGNED, AWAITING_REASSIGNMENT]]
+  pure (listToMaybe live <|> listToMaybe bookings)
+
+-- | Every booking on one BPP booking: the seats of a shared-route run (one per rider); one row for any other booking.
+findAllByBPPBookingId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id BPPBooking -> m [Booking]
+findAllByBPPBookingId (Id bppRbId) = findAllWithKV [Se.Is BeamB.bppBookingId $ Se.Eq $ Just bppRbId]
 
 findByTransactionId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Text -> m (Maybe Booking)
 findByTransactionId transactionId =

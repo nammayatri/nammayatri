@@ -334,7 +334,7 @@ Ride:
 
   constraints:
     id: PrimaryKey
-    bppRideId: SecondaryKey
+    bppRideId: "!SecondaryKey" # forcing: findByBPPRideId lives in Storage.Queries.RideExtra
     bookingId: SecondaryKey
     shortId: SecondaryKey
     driverNumberHash: "!SecondaryKey"
@@ -353,9 +353,6 @@ Ride:
       params: [collectedFare, collectedFareAt, collectedFareTollPendingConfirmation]
       where:
         and: [id, status]
-    findByBPPRideId:
-      kvFunction: findOneWithKV
-      where: bppRideId
     findByRBId:
       kvFunction: findOneWithKV
       where: bookingId

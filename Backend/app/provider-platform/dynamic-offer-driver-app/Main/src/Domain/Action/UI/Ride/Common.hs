@@ -15,6 +15,7 @@ module Domain.Action.UI.Ride.Common
     mkDriverRideRes,
     translatedTierName,
     withSharedRunPassengers,
+    fetchSharedRunPassengers,
     CallingNumberType (..),
     CallingNumberAPIEntity (..),
     ResolvedCalling (..),
@@ -1058,8 +1059,12 @@ withSharedRunPassengers :: Bool -> DRide.Ride -> DRB.Booking -> DriverRideRes ->
 withSharedRunPassengers fetch ride booking res
   | fetch && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = do
     passengers <- fetchSharedRunPassengers ride.id
-    pure res {sharedRunPassengers = Just passengers}
+    -- the rider's number stays on this side, for the driver's masked call (Domain.Action.UI.Ride.SharedRun)
+    pure res {sharedRunPassengers = Just (map withoutNumber passengers)}
   | otherwise = pure res
+  where
+    -- rebuilt rather than updated: the field names are shared with OneShotDriverDetails
+    withoutNumber CallBAPInternal.SharedRunPassenger {..} = CallBAPInternal.SharedRunPassenger {mobileNumber = Nothing, mobileCountryCode = Nothing, ..}
 
 fetchSharedRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.SharedRunPassenger]
 fetchSharedRunPassengers runRideId = do

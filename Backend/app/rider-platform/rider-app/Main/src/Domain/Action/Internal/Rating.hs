@@ -25,6 +25,7 @@ import qualified Domain.Types.Rating as DRating
 import qualified Domain.Types.Ride as DRide
 import Domain.Types.RideStatus
 import qualified Domain.Types.RideStatus as DRide
+import Domain.Types.Trip (hasSharedRouteTrip)
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import IssueManagement.Domain.Types.MediaFile as D
@@ -76,31 +77,39 @@ rating ::
   FeedbackReq ->
   m APISuccess
 rating apiKey FeedbackReq {..} = do
-  internalAPIKey <- asks (.internalAPIKey)
   ride <- B.runInReplica $ QRide.findByBPPRideId rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- B.runInReplica $ B.runInReplica $ QBookingLite.findByIdLite ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-  person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
-  merchant <- QMerc.findById person.merchantId >>= fromMaybeM (MerchantNotFound person.merchantId.getId)
-  _ <- validateRequest ratingValue ride.status
-  unless (Just internalAPIKey == apiKey) $
-    throwError $ AuthBlocked "Invalid BPP internal api key"
+  -- a shared-route run carries many riders: the driver's rating of "the rider" has nobody to go to
+  if hasSharedRouteTrip booking.tripCategory
+    then do
+      logInfo $ "FeedbackAPI: rating of shared-route run " <> rideId.getId <> " not recorded on a rider"
+      pure Success
+    else rateRider ride booking
+  where
+    rateRider ride booking = do
+      internalAPIKey <- asks (.internalAPIKey)
+      person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
+      merchant <- QMerc.findById person.merchantId >>= fromMaybeM (MerchantNotFound person.merchantId.getId)
+      _ <- validateRequest ratingValue ride.status
+      unless (Just internalAPIKey == apiKey) $
+        throwError $ AuthBlocked "Invalid BPP internal api key"
 
-  ratingu <- B.runInReplica $ QRating.findRatingForRide ride.id
-  _ <- case ratingu of
-    Nothing -> do
-      logTagInfo "FeedbackAPI" $
-        "Creating a new record for " +|| ride.id ||+ " with rating " +|| ratingValue ||+ "."
-      newRating <- buildRating ride.id ride.merchantId ride.merchantOperatingCityId booking.riderId ratingValue feedbackDetails wasOfferedAssistance Nothing
-      QRating.create newRating
-    Just rideRating -> do
-      logTagInfo "FeedbackAPI" $
-        "Updating existing rating for " +|| ride.id ||+ " with new rating " +|| ratingValue ||+ "."
-      QRating.updateRating ratingValue feedbackDetails wasOfferedAssistance Nothing rideRating.id booking.riderId
-  whenJust feedbackAnswers $ \answers ->
-    unless (null answers) $
-      addDriverFeedbackAnswers ride booking.riderId (Just booking.merchantId) booking.merchantOperatingCityId (Just ratingValue) answers
-  calculateAverageRating booking.riderId merchant.minimumDriverRatesCount ratingValue person.totalRatings person.totalRatingScore
-  pure Success
+      ratingu <- B.runInReplica $ QRating.findRatingForRide ride.id
+      _ <- case ratingu of
+        Nothing -> do
+          logTagInfo "FeedbackAPI" $
+            "Creating a new record for " +|| ride.id ||+ " with rating " +|| ratingValue ||+ "."
+          newRating <- buildRating ride.id ride.merchantId ride.merchantOperatingCityId booking.riderId ratingValue feedbackDetails wasOfferedAssistance Nothing
+          QRating.create newRating
+        Just rideRating -> do
+          logTagInfo "FeedbackAPI" $
+            "Updating existing rating for " +|| ride.id ||+ " with new rating " +|| ratingValue ||+ "."
+          QRating.updateRating ratingValue feedbackDetails wasOfferedAssistance Nothing rideRating.id booking.riderId
+      whenJust feedbackAnswers $ \answers ->
+        unless (null answers) $
+          addDriverFeedbackAnswers ride booking.riderId (Just booking.merchantId) booking.merchantOperatingCityId (Just ratingValue) answers
+      calculateAverageRating booking.riderId merchant.minimumDriverRatesCount ratingValue person.totalRatings person.totalRatingScore
+      pure Success
 
 calculateAverageRating ::
   (EsqDBFlow m r, EncFlow m r, CacheFlow m r) =>

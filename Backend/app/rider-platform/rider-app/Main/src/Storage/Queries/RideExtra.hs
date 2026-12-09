@@ -142,6 +142,10 @@ updateMultiple rideId ride = do
 findActiveByRBId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Booking -> m (Maybe Ride)
 findActiveByRBId (Id rbId) = findOneWithKV [Se.And [Se.Is BeamR.bookingId $ Se.Eq rbId, Se.Is BeamR.status $ Se.Not $ Se.Eq Ride.CANCELLED]]
 
+-- | Every ride of a booking, cancelled ones included (a shared-route seat has one per driver the run had).
+findAllByRBId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Booking -> m [Ride]
+findAllByRBId (Id rbId) = findAllWithKV [Se.Is BeamR.bookingId $ Se.Eq rbId]
+
 findLatestCompletedRide :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe Ride)
 findLatestCompletedRide riderId = do
   booking <- findAllWithOptionsKV [Se.Is BeamB.riderId $ Se.Eq $ getId riderId] (Se.Desc BeamB.createdAt) Nothing Nothing
@@ -702,6 +706,19 @@ clearPlaintextDriverNumber rideId =
   updateOneWithKV
     [Se.Set BeamR.driverMobileNumber Nothing]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
+-- | Every ride sharing one BPP ride: the seats of a shared-route run (one ride per rider). 'findByBPPRideId' returns one
+-- arbitrary row of these; anything that must reach a particular seat reads them all.
+findAllByBPPRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id BPPRide -> m [Ride]
+findAllByBPPRideId (Id bppRideId) = findAllWithKV [Se.Is BeamR.bppRideId $ Se.Eq bppRideId]
+
+-- | The ride on this BPP ride. A shared-route run's seats all share the BPP ride, each with a ride of its own: the one
+-- still live is given (the newest when several are), so a message about the run resolves to a seat that is on it.
+findByBPPRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id BPPRide -> m (Maybe Ride)
+findByBPPRideId bppRideId = do
+  rides <- findAllByBPPRideId bppRideId
+  let live = filter ((/= Ride.CANCELLED) . (.status)) rides
+  pure (listToMaybe (sortBy (\a b -> compare b.createdAt a.createdAt) (if null live then rides else live)))
 
 -- | Stops are read only when hasStops is set, so a stop change on a ride booked without stops sets it.
 updateHasStops :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Ride -> Maybe Bool -> m ()

@@ -37,6 +37,7 @@ import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.InsuranceConfig as Fields
 import qualified Domain.Types.InterCityDetails as Fields
 import qualified Domain.Types.Location as DL
+import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
@@ -49,6 +50,7 @@ import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.RentalDetails as Fields
 import qualified Domain.Types.SearchRequest as DSReq
 import qualified Domain.Types.SearchRequestPartiesLink as Fields
+import Domain.Types.SharedRoute (SharedRunSpec)
 import qualified Domain.Types.SpecialZoneQuote as Fields
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DV
@@ -93,6 +95,8 @@ import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsa
 import qualified Storage.Queries.Booking as QRideB
 import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.Estimate as QEstimate
+import qualified Storage.Queries.Location as QL
+import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.OfferEntity as QOfferEntity
 import qualified Storage.Queries.ParcelDetails as QParcel
 import qualified Storage.Queries.Person as QPerson
@@ -170,7 +174,11 @@ data DConfirmRes = DConfirmRes
     bookingFeePending :: Bool,
     numberOfPassengers :: Maybe Int,
     numberOfCheckInBags :: Maybe Int,
-    numberOfCabinBags :: Maybe Int
+    numberOfCabinBags :: Maybe Int,
+    -- | A seat on a shared-route run: the run it is on, sent to the BPP in the init (tag group SHARED_RUN_INFO) so
+    -- the run is made from the first seat's init. Nothing for every other booking; the corporate shuttle sets it
+    -- (SharedLogic.CorporateShuttle.Trips) before sending the init.
+    sharedRun :: Maybe SharedRunSpec
   }
   deriving (Show, Generic)
 
@@ -243,7 +251,8 @@ confirm DConfirmReq {..} = do
   let mbReplacedBooking = mbBetterDriverSwapDetails <|> ((\oldBooking -> BetterDriverSwapDetails {oldBookingId = oldBooking.id}) <$> mbRescheduleSource)
   activeBooking <- QRideB.findLatestSelfAndPartyBookingByRiderId personId --This query also checks for booking parties
   case activeBooking of
-    Just booking | isNothing mbReplacedBooking && not (isMeterRide quote.quoteDetails) -> DQuote.processActiveBooking booking searchRequest.isDashboardRequest OnConfirm
+    -- a seat on a shared-route run is a standing commute next to the rider's rides, never the one active booking
+    Just booking | isNothing mbReplacedBooking && not (isMeterRide quote.quoteDetails) && not (isSharedRouteQuote quote) -> DQuote.processActiveBooking booking searchRequest.isDashboardRequest OnConfirm
     _ -> pure ()
 
   existingBookingForQuote <- QRideB.findByQuoteId (Just quote.id)
@@ -428,11 +437,14 @@ confirm DConfirmReq {..} = do
         bookingOfferEntity = mbBookingOfferEntity,
         fixedPriceRedemptionMethod = mbFixedPriceTerms >>= (.driverRedemptionMethod),
         bookingFeePending = needsFeePayment,
+        sharedRun = Nothing,
         ..
       }
   where
     prependZero :: Text -> Text
     prependZero str = "0" <> str
+
+    isSharedRouteQuote q = Trip.hasSharedRouteTrip q.tripCategory
 
     isMeterRide = \case
       DQuote.MeterRideDetails _ -> True
@@ -671,18 +683,27 @@ buildBooking merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exo
     buildPartiesLinks bookingId = case quote.quoteDetails of
       DQuote.DeliveryDetails _ -> makeDeliveryParties bookingId
       _ -> pure []
-    buildBookingDetails = case quote.quoteDetails of
-      DQuote.OneWayDetails _ -> DRB.OneWayDetails <$> buildOneWayDetails Nothing
-      DQuote.AmbulanceDetails _ -> DRB.AmbulanceDetails <$> buildAmbulanceDetails
-      DQuote.DeliveryDetails _ -> DRB.DeliveryDetails <$> buildDeliveryDetails
-      DQuote.RentalDetails _ -> pure $ DRB.RentalDetails (DRB.RentalBookingDetails {stopLocation = mbToLoc, stops = searchRequest.stops, ..})
-      DQuote.DriverOfferDetails driverOffer -> DRB.DriverOfferDetails <$> (buildOneWayDetails driverOffer.isUpgradedToCab)
-      DQuote.OneWaySpecialZoneDetails _ -> DRB.OneWaySpecialZoneDetails <$> buildOneWaySpecialZoneDetails
-      DQuote.InterCityDetails _ -> DRB.InterCityDetails <$> buildInterCityDetails
-      DQuote.MeterRideDetails _ -> DRB.MeterRideDetails <$> buildMeterRideDetails
-      -- Same RentalBookingDetails shape as Rental (line above) — EasyBooking has no separate table.
-      DQuote.EasyBookingDetails _ -> pure $ DRB.EasyBookingDetails (DRB.RentalBookingDetails {stopLocation = mbToLoc, stops = [], ..})
+    -- a seat on a shared-route run is its own leg; the run's stops are mapped once under the run's key, the quote's item
+    buildBookingDetails
+      | Trip.hasSharedRouteTrip quote.tripCategory = DRB.SharedRouteDetails <$> buildSharedRouteDetails
+      | otherwise = case quote.quoteDetails of
+        DQuote.OneWayDetails _ -> DRB.OneWayDetails <$> buildOneWayDetails Nothing
+        DQuote.AmbulanceDetails _ -> DRB.AmbulanceDetails <$> buildAmbulanceDetails
+        DQuote.DeliveryDetails _ -> DRB.DeliveryDetails <$> buildDeliveryDetails
+        DQuote.RentalDetails _ -> pure $ DRB.RentalDetails (DRB.RentalBookingDetails {stopLocation = mbToLoc, stops = searchRequest.stops, ..})
+        DQuote.DriverOfferDetails driverOffer -> DRB.DriverOfferDetails <$> (buildOneWayDetails driverOffer.isUpgradedToCab)
+        DQuote.OneWaySpecialZoneDetails _ -> DRB.OneWaySpecialZoneDetails <$> buildOneWaySpecialZoneDetails
+        DQuote.InterCityDetails _ -> DRB.InterCityDetails <$> buildInterCityDetails
+        DQuote.MeterRideDetails _ -> DRB.MeterRideDetails <$> buildMeterRideDetails
+        -- Same RentalBookingDetails shape as Rental (line above) — EasyBooking has no separate table.
+        DQuote.EasyBookingDetails _ -> pure $ DRB.EasyBookingDetails (DRB.RentalBookingDetails {stopLocation = mbToLoc, stops = [], ..})
 
+    buildSharedRouteDetails = do
+      toLocation <- mbToLoc & fromMaybeM (InternalError "toLocation is null for shared route search request")
+      distance <- searchRequest.distance & fromMaybeM (InternalError "distance is null for shared route search request")
+      runStopMappings <- QLM.getLatestStopsByEntityId' bppQuoteId
+      stops <- forM runStopMappings $ \mapping -> QL.findById (DLM.locationId mapping) >>= fromMaybeM (StopsLocationNotFound (DLM.locationId mapping).getId)
+      pure DRB.SharedRouteBookingDetails {..}
     buildInterCityDetails = do
       -- we need to throw errors here because of some redundancy of our domain model
       toLocation <- mbToLoc & fromMaybeM (InternalError "toLocation is null for one way search request")

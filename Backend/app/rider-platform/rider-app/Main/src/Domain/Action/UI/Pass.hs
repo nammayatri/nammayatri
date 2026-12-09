@@ -22,6 +22,10 @@ module Domain.Action.UI.Pass
     postMultimodalPassUpdateProfilePictureUtil,
     buildPurchasedPassAPIEntity,
     postMultimodalPassSetPrefSrcAndDest,
+    postMultimodalPassSkipDays,
+    postMultimodalPassUnskipDays,
+    postMultimodalPassReschedule,
+    getMultimodalPassSlotAvailability,
     postMultimodalPassUploadProfilePictureV1,
     listPassCatalog,
     createPassCatalog,
@@ -69,6 +73,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.Station as Fields
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Domain.Types.Translations as Fields
 import Domain.Utils (mapConcurrently)
 import qualified Environment
@@ -121,7 +126,9 @@ import qualified SharedLogic.Pass.Eligibility as SLE
 import qualified SharedLogic.PaymentVendorSplits as PaymentVendorSplits
 import qualified SharedLogic.PersonPTStats as SPUS
 import qualified SharedLogic.RoutePassPricing as RoutePassPricing
-import qualified SharedLogic.SharedCab.WalkUp as SharedCab
+import qualified SharedLogic.SharedCabPass as SharedCabPass
+import qualified SharedLogic.SharedCabPassReschedule as SharedCabPassReschedule
+import qualified SharedLogic.SharedCabPassSkipDays as SharedCabPassSkipDays
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.Payment ()
@@ -258,7 +265,7 @@ postMultimodalPassSelectUtil isDashboard (mbPersonId, merchantId) passId mbDevic
       else pure Nothing
   when (pass.frfsPriceOverrideApplicable == Just True && isNothing mbOverrideEntry) $
     throwError (InvalidRequest "This pass is not available right now")
-  let selection = fromMaybe (RoutePassPricing.PassPurchaseSelection Nothing Nothing Nothing Nothing Nothing) mbSelection
+  let selection = fromMaybe (RoutePassPricing.PassPurchaseSelection Nothing Nothing Nothing Nothing Nothing Nothing) mbSelection
   mbRouteTerm <- case mbOverrideEntry of
     Just (FRFSPassOverride.PassTicketBenefit config) -> Just <$> RoutePassPricing.resolveRoutePassTerm person pass config selection
     _ -> pure Nothing
@@ -315,6 +322,13 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
   let startDate = fromMaybe (DT.utctDay istTime) mbStartDay
       endDate = calculatePassEndDate startDate validityDays
       purchaseAmount = maybe pass.amount (.amount) mbRouteTerm
+  -- A slotted term takes a seat on its slot every day it covers, so refuse it when any of those days is already full.
+  -- Checked here, before payment: the seat is only counted once the term is active, so two riders paying at the same
+  -- moment can still both get the last one.
+  whenJust (mbRouteTerm >>= (.routeId)) $ \slot -> do
+    fullDays <- SharedCabPass.fullSlotDays pass.merchantOperatingCityId slot [startDate .. endDate]
+    whenJust (listToMaybe fullDays) $ \day ->
+      throwError (InvalidRequest $ "No seats left on this shuttle on " <> show day <> ", please choose another")
 
   let (benefitType, benefitValue) = case pass.benefit of
         Nothing -> (Nothing, Nothing)
@@ -433,6 +447,9 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
             destinationStopCode = (.destinationStopCode) <$> mbRouteTerm,
             maximumOverrideableFarePerTicket = (.referenceFare) <$> mbRouteTerm,
             validityDays,
+            routeId = mbRouteTerm >>= (.routeId),
+            skipDays = [],
+            slotChanges = [],
             createdAt = now,
             updatedAt = now
           }
@@ -561,7 +578,8 @@ postMultimodalPassV2Select (mbPersonId, merchantId) passId mbIsMockPayment req =
           destinationStopCode = req.destinationStopCode,
           tripCount = req.tripCount,
           validityDays = req.validityDays,
-          roundTrip = req.roundTrip
+          roundTrip = req.roundTrip,
+          routeId = req.routeId
         }
 
 -- Generate Redis lock key for pass purchase
@@ -645,19 +663,19 @@ buildPassCategoryAPIEntity :: DPassCategory.PassCategory -> PassAPI.PassCategory
 buildPassCategoryAPIEntity category =
   PassAPI.PassCategoryAPIEntity
     { id = category.id,
-      name = category.name,
-      description = category.description
+      name = textAsReceived category.name,
+      description = textAsReceived category.description
     }
 
 buildPassTypeAPIEntity :: DPassType.PassType -> PassAPI.PassTypeAPIEntity
 buildPassTypeAPIEntity passType =
   PassAPI.PassTypeAPIEntity
     { id = passType.id,
-      name = passType.name,
-      catchline = passType.catchline,
-      title = passType.title,
+      name = textAsReceived <$> passType.name,
+      catchline = textAsReceived <$> passType.catchline,
+      title = textAsReceived passType.title,
       passEnum = passType.passEnum,
-      description = passType.description
+      description = textAsReceived <$> passType.description
     }
 
 -- Pass catalog CRUD. Dashboard-authored, but the logic lives here with the rest
@@ -1047,11 +1065,10 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let moid = person.merchantOperatingCityId
   nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "benefitDescription")
+  benefitDescription <- QT.findTranslatedTextByOpsKey moid language (mkPassMessageKey pass.id "benefitDescription") pass.benefitDescription
   descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "description")
-  let name = maybe pass.name (Just . (.message)) nameTranslation
-  let benefitDescription = maybe pass.benefitDescription (.message) benefitTranslation
-  let description = maybe pass.description (Just . (.message)) descriptionTranslation
+  let name = textAsReceived <$> (((.message) <$> nameTranslation) <|> pass.name)
+  let description = textAsReceived <$> (((.message) <$> descriptionTranslation) <|> pass.description)
 
   offer <-
     withTryCatch
@@ -1133,12 +1150,11 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
   let passId = Id.cast purchasedPass.id :: Id.Id DPass.Pass
   let moid = purchasedPass.merchantOperatingCityId
   nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "benefitDescription")
+  benefitDescription <- QT.findTranslatedTextByOpsKey moid language (mkPassMessageKey passId "benefitDescription") purchasedPass.benefitDescription
   descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "description")
 
-  let name = maybe purchasedPass.passName (Just . (.message)) nameTranslation
-  let benefitDescription = maybe purchasedPass.benefitDescription (.message) benefitTranslation
-  let description = maybe purchasedPass.passDescription (Just . (.message)) descriptionTranslation
+  let name = textAsReceived <$> (((.message) <$> nameTranslation) <|> purchasedPass.passName)
+  let description = textAsReceived <$> (((.message) <$> descriptionTranslation) <|> purchasedPass.passDescription)
   let routeOriginalAmount = do
         payment <- mbPayment
         farePerTicket <- payment.maximumOverrideableFarePerTicket
@@ -1703,7 +1719,7 @@ postMultimodalPassVerify (mbCallerPersonId, merchantId) purchasedPassId passVeri
         when isStudentPass $ rollbackStudentPassActivation purchasedPass
         throwError err
 
-  integratedBPPConfigs <- SharedCab.withoutCabRows (.agencyKey) <$> SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+  integratedBPPConfigs <- SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
 
   -- If autoActivated is requested, find the nearest fleet (vehicle number) from user location
   vehicleNumberToUse <-
@@ -2084,7 +2100,10 @@ buildRoutePassAPIEntity mbPass payment
           { sourceStopCode = payment.sourceStopCode,
             destinationStopCode = payment.destinationStopCode,
             sourceStopName,
-            destinationStopName
+            destinationStopName,
+            routeId = payment.routeId,
+            skipDays = payment.skipDays,
+            slotChanges = payment.slotChanges
           }
 
 -- A live overlapping payment stops blocking a fresh purchase once its remaining trips fall to
@@ -2132,7 +2151,7 @@ mkPurchasedPassPaymentAPIEntity refundMap availableTripCount mbBenefit routePass
           endDate = purchasedPassPayment.endDate,
           status = computedStatus,
           amount = purchasedPassPayment.amount,
-          passName = purchasedPassPayment.passName,
+          passName = textAsReceived <$> purchasedPassPayment.passName,
           passCode = purchasedPassPayment.passCode,
           passType = purchasedPassPayment.passEnum,
           createdAt = purchasedPassPayment.createdAt,
@@ -2480,6 +2499,32 @@ postMultimodalPassSetPrefSrcAndDest (mbCallerPersonId, merchantId) purchasedPass
 
   return APISuccess.Success
 
+postMultimodalPassSkipDays ::
+  ( ( Maybe (Id.Id DP.Person),
+      Id.Id DM.Merchant
+    ) ->
+    Id.Id DPurchasedPass.PurchasedPass ->
+    PassAPI.PassSkipDaysReq ->
+    Environment.Flow APISuccess.APISuccess
+  )
+postMultimodalPassSkipDays (mbCallerPersonId, merchantId) purchasedPassId req = do
+  personId <- mbCallerPersonId & fromMaybeM (PersonNotFound "personId")
+  SharedCabPassSkipDays.skipDays personId merchantId purchasedPassId req.days req.reason
+  pure APISuccess.Success
+
+postMultimodalPassUnskipDays ::
+  ( ( Maybe (Id.Id DP.Person),
+      Id.Id DM.Merchant
+    ) ->
+    Id.Id DPurchasedPass.PurchasedPass ->
+    PassAPI.PassUnskipDaysReq ->
+    Environment.Flow APISuccess.APISuccess
+  )
+postMultimodalPassUnskipDays (mbCallerPersonId, merchantId) purchasedPassId req = do
+  personId <- mbCallerPersonId & fromMaybeM (PersonNotFound "personId")
+  SharedCabPassSkipDays.unskipDays personId merchantId purchasedPassId req.days
+  pure APISuccess.Success
+
 postMultimodalPassCalculateFare ::
   ( Kernel.Prelude.Maybe (Id.Id DP.Person),
     Id.Id DM.Merchant
@@ -2512,7 +2557,8 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
           destinationStopCode = Just req.destinationStopCode,
           tripCount = req.tripCount,
           validityDays = req.validityDays,
-          roundTrip = req.roundTrip
+          roundTrip = req.roundTrip,
+          routeId = req.routeId
         }
   pure
     PassAPI.PassCalculateFareResp
@@ -2524,3 +2570,29 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
         validityDays = routeTerm.validityDays,
         serviceTier = routeTerm.serviceTier
       }
+
+postMultimodalPassReschedule ::
+  ( ( Maybe (Id.Id DP.Person),
+      Id.Id DM.Merchant
+    ) ->
+    Id.Id DPurchasedPass.PurchasedPass ->
+    PassAPI.PassRescheduleReq ->
+    Environment.Flow APISuccess.APISuccess
+  )
+postMultimodalPassReschedule (mbCallerPersonId, merchantId) purchasedPassId req = do
+  personId <- mbCallerPersonId & fromMaybeM (PersonNotFound "personId")
+  SharedCabPassReschedule.reschedule personId merchantId purchasedPassId req.day req.routeId
+  pure APISuccess.Success
+
+getMultimodalPassSlotAvailability ::
+  ( ( Maybe (Id.Id DP.Person),
+      Id.Id DM.Merchant
+    ) ->
+    Id.Id DPurchasedPass.PurchasedPass ->
+    DT.Day ->
+    Text ->
+    Environment.Flow PassAPI.PassSlotAvailabilityResp
+  )
+getMultimodalPassSlotAvailability (mbCallerPersonId, merchantId) purchasedPassId day routeId = do
+  personId <- mbCallerPersonId & fromMaybeM (PersonNotFound "personId")
+  SharedCabPassReschedule.slotAvailability personId merchantId purchasedPassId day routeId
