@@ -229,6 +229,9 @@ mkItem employeeNames companyNames interest =
       ShuttleInterestAPI.pickupTime = interest.pickupTime,
       ShuttleInterestAPI.dropTime = interest.dropTime,
       ShuttleInterestAPI.daysOfWeek = interest.daysOfWeek,
+      ShuttleInterestAPI.stopStatus = interest.stopStatus,
+      ShuttleInterestAPI.stopRequestType = interest.stopRequestType,
+      ShuttleInterestAPI.stopName = interest.stopName,
       ShuttleInterestAPI.createdAt = interest.createdAt,
       ShuttleInterestAPI.updatedAt = interest.updatedAt
     }
@@ -799,9 +802,14 @@ getShuttleInterestSubscriptions merchantShortId opCity mbServiceDate mbSession =
           ]
       }
 
--- | Every current interest form of the company, read page by page (none is left out of the plan).
+-- | Every current interest form of the company as the shuttle runs on it (none is left out of the plan): a change still
+-- waiting for ops, or rejected, is not ridden yet, so the rider is on the form ops approved before (SShuttleConfig.inEffect).
 allInterests :: DMOC.MerchantOperatingCity -> DPassOrganization.PassOrganization -> Environment.Flow [DShuttleInterest.ShuttleInterest]
-allInterests merchantOperatingCity company = go 0
+allInterests merchantOperatingCity company = map SShuttleConfig.inEffect <$> allInterestForms merchantOperatingCity company
+
+-- | Every interest form of the company as the riders last sent it, read page by page: what ops review.
+allInterestForms :: DMOC.MerchantOperatingCity -> DPassOrganization.PassOrganization -> Environment.Flow [DShuttleInterest.ShuttleInterest]
+allInterestForms merchantOperatingCity company = go 0
   where
     pageSize = 1000
     go offset = do
@@ -1248,7 +1256,7 @@ ownBaseLeg :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -
 ownBaseLeg merchantOperatingCity date session personId = do
   config <- requireCorpConfig merchantOperatingCity
   shuttleCfg <- SShuttleConfig.getShuttleConfig merchantOperatingCity.id
-  interest <- mfilter (ridesOn date session) <$> QShuttleInterest.findByPrimaryKey personId
+  interest <- mfilter (ridesOn date session) . fmap SShuttleConfig.inEffect <$> QShuttleInterest.findByPrimaryKey personId
   riding <- enrolledOn shuttleCfg date (maybeToList interest)
   mbBase <- loadBase config merchantOperatingCity
   moved <- Map.filterWithKey (\rider _ -> rider == personId.getId) <$> rescheduledTrips merchantOperatingCity.id date session
@@ -2883,7 +2891,7 @@ getShuttleInterestStopRequests merchantShortId opCity mbStatus mbPassOrganizatio
   merchantOperatingCity <- findCity merchantShortId opCity
   companies <- filter (\c -> not (null c.emailDomains)) <$> QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCity.id DPassType.RegularPass
   let mine = maybe companies (\cid -> filter ((== cid) . (.id)) companies) mbPassOrganizationId
-  interests <- filter (\i -> isJust i.stopStatus && maybe True ((== i.stopStatus) . Just) mbStatus) . concat <$> forM mine (allInterests merchantOperatingCity)
+  interests <- filter (\i -> isJust i.stopStatus && maybe True ((== i.stopStatus) . Just) mbStatus) . concat <$> forM mine (allInterestForms merchantOperatingCity)
   employeeNames <- getEmployeeNames interests
   let companyNames = Map.fromList [(company.id, company.name) | company <- companies]
   pure
@@ -2913,8 +2921,9 @@ getShuttleInterestStopRequests merchantShortId opCity mbStatus mbPassOrganizatio
 requestTypeOf :: DShuttleInterest.ShuttleInterest -> Maybe DShuttleInterest.ShuttleStopRequestType
 requestTypeOf i = i.stopRequestType <|> Just (if isJust i.stopCode then DShuttleInterest.GIMS_STOP else DShuttleInterest.CUSTOM_LOCATION)
 
--- | Ops approve or reject a rider's stop request; the rider is told either way. Approved: the planner plans them (at their
--- GIMS stop, or a stop it plans at their own location); rejected: not planned until they send a new request.
+-- | Ops approve or reject a rider's request (their stop, place or commute); the rider is told either way. Approved: the
+-- planner plans them on it (at their GIMS stop, or a stop it plans at their own location); rejected: they stay on the form
+-- ops approved before, if any, else are not planned until they send a new request.
 postShuttleInterestStopRequestsReview :: Id.ShortId DMerchant.Merchant -> Context.City -> ShuttleInterestAPI.ShuttleStopRequestReviewReq -> Environment.Flow APISuccess
 postShuttleInterestStopRequestsReview merchantShortId opCity req = do
   merchantOperatingCity <- findCity merchantShortId opCity

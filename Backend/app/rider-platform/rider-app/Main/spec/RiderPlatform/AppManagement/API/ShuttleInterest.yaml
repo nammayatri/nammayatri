@@ -39,6 +39,13 @@ types:
     pickupTime: Maybe TimeOfDay
     dropTime: Maybe TimeOfDay
     daysOfWeek: "[DayOfWeek]"
+    # ops' review of the rider's stop request: PENDING_APPROVAL / APPROVED / REJECTED; none when the rider has not raised
+    # a stop request on this form
+    stopStatus: Maybe ShuttleStopStatus
+    # what the rider asked for: a GIMS stop or their own location; none when no request was raised
+    stopRequestType: Maybe ShuttleStopRequestType
+    # the rider's home-side stop once set (a GIMS stop they picked, or the one the planner gave their location on approval)
+    stopName: "Maybe !Text"
     createdAt: UTCTime
     updatedAt: UTCTime
 

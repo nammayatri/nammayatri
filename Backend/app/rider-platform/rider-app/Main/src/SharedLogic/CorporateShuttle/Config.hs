@@ -6,9 +6,13 @@ module SharedLogic.CorporateShuttle.Config
     allowsAnyLocation,
     isPlannable,
     cityTimeDiff,
+    inEffect,
+    approvedFormKey,
   )
 where
 
+import qualified Data.Aeson as A
+import qualified Data.Aeson.Types as AT
 import qualified Data.Text as T
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.PassOrganization as DPassOrganization
@@ -57,3 +61,58 @@ cityTimeDiff :: Id DMOC.MerchantOperatingCity -> Environment.Flow Seconds
 cityTimeDiff cityId = do
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing
   pure $ maybe (Seconds 19800) (\(config :: DRC.RiderConfig) -> config.timeDiffFromUtc) mbRiderConfig
+
+-- | The form the shuttle runs on. Every change a rider makes waits for ops; meanwhile (and after ops reject it) they are
+-- planned and seated on the form ops last approved, which previousForm keeps (marked approved: see approvedFormKey). A
+-- request with no approved form before it (a first request, or a form saved before this rule) is the form itself.
+inEffect :: DShuttleInterest.ShuttleInterest -> DShuttleInterest.ShuttleInterest
+inEffect i
+  | i.stopStatus `elem` [Just DShuttleInterest.PENDING_APPROVAL, Just DShuttleInterest.REJECTED],
+    Just approved <- i.previousForm >>= AT.parseMaybe approvedForm =
+    approved i
+  | otherwise = i
+
+-- | previousForm's key that marks it as a form ops approved.
+approvedFormKey :: A.Key
+approvedFormKey = "approved"
+
+-- | An approved form kept in previousForm, laid over the rider's row: their place, commute and stop as ops approved them.
+approvedForm :: A.Value -> AT.Parser (DShuttleInterest.ShuttleInterest -> DShuttleInterest.ShuttleInterest)
+approvedForm = A.withObject "ApprovedShuttleForm" $ \o -> do
+  approved <- o A..:? approvedFormKey
+  unless (approved == Just True) $ fail "not an approved form"
+  pickupLat <- o A..: "pickupLat"
+  pickupLon <- o A..: "pickupLon"
+  pickupAddress <- o A..: "pickupAddress"
+  dropLat <- o A..: "dropLat"
+  dropLon <- o A..: "dropLon"
+  dropAddress <- o A..: "dropAddress"
+  tripType <- o A..: "tripType"
+  pickupTime <- o A..:? "pickupTime"
+  dropTime <- o A..:? "dropTime"
+  daysOfWeek <- o A..: "daysOfWeek"
+  stopCode <- o A..:? "stopCode"
+  stopName <- o A..:? "stopName"
+  stopLat <- o A..:? "stopLat"
+  stopLon <- o A..:? "stopLon"
+  stopRequestType <- o A..:? "stopRequestType"
+  pure $ \i ->
+    i
+      { DShuttleInterest.pickupLat = pickupLat,
+        DShuttleInterest.pickupLon = pickupLon,
+        DShuttleInterest.pickupAddress = pickupAddress,
+        DShuttleInterest.dropLat = dropLat,
+        DShuttleInterest.dropLon = dropLon,
+        DShuttleInterest.dropAddress = dropAddress,
+        DShuttleInterest.tripType = tripType,
+        DShuttleInterest.pickupTime = pickupTime,
+        DShuttleInterest.dropTime = dropTime,
+        DShuttleInterest.daysOfWeek = daysOfWeek,
+        DShuttleInterest.stopCode = stopCode,
+        DShuttleInterest.stopName = stopName,
+        DShuttleInterest.stopLat = stopLat,
+        DShuttleInterest.stopLon = stopLon,
+        DShuttleInterest.stopRequestType = stopRequestType,
+        -- ops approved this form: it is planned
+        DShuttleInterest.stopStatus = Just DShuttleInterest.APPROVED
+      }
