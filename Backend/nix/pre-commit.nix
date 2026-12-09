@@ -139,7 +139,7 @@
     translation-keys-only = {
       enable = true;
       name = "translation-keys-only";
-      description = "User-visible text is read by a translation key through Storage.CachedQueries.Translations; the raw translations modules (queries, Beam, config-pilot config) may be imported only by that gateway, the dashboard translation editors and config tooling, and the typed push/SMS content escapes never take a string literal";
+      description = "User-visible text is read by a translation key through Storage.CachedQueries.Translations; the raw translations modules (queries, Beam, config-pilot config) may be imported only by that gateway, the dashboard translation editors and config tooling, and the typed push/SMS content escapes and untypedPushName never take a string literal";
       types = [ "file" ];
       pass_filenames = true;
       # Hand-written sources of the three apps that send user text; src-read-only is generated.
@@ -153,8 +153,8 @@
           bpp=Backend/app/provider-platform/dynamic-offer-driver-app/Main/src
           bap=Backend/app/rider-platform/rider-app/Main/src
           raw_import='^import[[:space:]]+(qualified[[:space:]]+)?("[^"]+"[[:space:]]+)?(qualified[[:space:]]+)?(Storage\.Queries\.Translations(Extra)?|Storage\.ConfigPilot\.Config\.Translation|Storage\.Beam\.Translations)([[:space:]]|$)'
-          # A string literal handed to the escape that bypasses PushContent / SmsBody construction from a row.
-          literal_escape='(prebuiltPushContent|prebuiltSmsBody|textAsReceived)[[:space:]]*(\$[[:space:]]*)?\(?[[:space:]]*"|prebuiltPushContent[[:space:]]+[A-Za-z_][A-Za-z0-9_.'"'"']*[[:space:]]+\(?"'
+          # A string literal handed to the escape that bypasses PushContent / SmsBody construction from a row, or that names a push without a key.
+          literal_escape='(prebuiltPushContent|prebuiltSmsBody|textAsReceived|untypedPushName)[[:space:]]*(\$[[:space:]]*)?\(?[[:space:]]*"|prebuiltPushContent[[:space:]]+[A-Za-z_][A-Za-z0-9_.'"'"']*[[:space:]]+\(?"'
           # The constructor of TranslatedText (the translatable text of an API field), kept to the two gateways that read it by key.
           text_read_by_key='(^|[^A-Za-z0-9_'"'"'])textReadByKey($|[^A-Za-z0-9_'"'"'])'
           allowed="
@@ -183,8 +183,10 @@
               echo "ERROR: $f builds a TranslatedText with textReadByKey outside the gateway (shown above)."
               fail=1
             fi
-            if grep -nE -- "$literal_escape" "$f"; then
-              echo "ERROR: $f passes a string literal to prebuiltPushContent / prebuiltSmsBody / textAsReceived (shown above)."
+            # The same check over each line joined with the next one: ormolu keeps a literal on the line after the call.
+            if grep -nE -- "$literal_escape" "$f" ||
+              LITERAL_ESCAPE="$literal_escape" awk 'BEGIN { re = ENVIRON["LITERAL_ESCAPE"] } NR > 1 && prev !~ re && $0 !~ re && (prev " " $0) ~ re { printf "%d-%d: %s\n", NR - 1, NR, prev; found = 1 } { prev = $0 } END { exit !found }' "$f"; then
+              echo "ERROR: $f passes a string literal to prebuiltPushContent / prebuiltSmsBody / textAsReceived / untypedPushName (shown above)."
               fail=1
             fi
           done
@@ -197,6 +199,8 @@
             echo "    textAsReceived is only for text typed by ops or a user, or sent by another service"
             echo "  • pushes take PushContent (buildMerchantPNContentWithFallback / pushContentOfRow) and SMS take SmsBody (the MessageBuilder build* functions);"
             echo "    prebuiltPushContent / prebuiltSmsBody are only for text that is final already (typed by ops, sent by another service, never displayed)"
+            echo "  • a push row is looked up by a key's names (createKeyedNotificationReq, findMatchingMerchantPNByKey);"
+            echo "    untypedPushName is only for a name a config row holds or another service sends"
             echo "Only a translations editor or config tool may touch the raw query; add its path to the allowlist in Backend/nix/pre-commit.nix."
             exit 1
           fi

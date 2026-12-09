@@ -20,6 +20,8 @@ module Domain.Types.TranslationKeys
     AcUsageMessage (..),
     DummyRideSkipReason (..),
     dummyRideSkipReasonText,
+    CoinLabel (..),
+    coinLabelText,
     PushWord (..),
     FareSplitText (..),
     RcRuleFailure (..),
@@ -81,6 +83,7 @@ data TranslationKey
   | DocumentReason_Text DocumentRejectReason
   | Coins_MetroMessage DCoins.MetroRideType
   | Coins_Message DCoins.CoinMessage
+  | Coins_Label CoinLabel
   | ServiceTier_Name DST.ServiceTierType
   | ServiceTier_ShortDescription DST.ServiceTierType
   | ServiceTier_LongDescription DST.ServiceTierType
@@ -131,6 +134,7 @@ instance Show TranslationKey where
     DocumentReason_Text r -> dotted ["DocumentReason", "Text", keyName r]
     Coins_MetroMessage m -> dotted ["Coins", "MetroMessage", keyName m]
     Coins_Message m -> dotted ["Coins", "Message", keyName m]
+    Coins_Label l -> dotted ["Coins", "Label", keyName l]
     ServiceTier_Name t -> dotted ["ServiceTier", "Name", keyName t]
     ServiceTier_ShortDescription t -> dotted ["ServiceTier", "ShortDescription", keyName t]
     ServiceTier_LongDescription t -> dotted ["ServiceTier", "LongDescription", keyName t]
@@ -174,6 +178,7 @@ instance IsTranslationKey TranslationKey where
         map DocumentReason_Text [minBound .. maxBound],
         map Coins_MetroMessage [minBound .. maxBound],
         map Coins_Message [minBound .. maxBound],
+        map Coins_Label [minBound .. maxBound],
         map ServiceTier_Name serviceTiers,
         map ServiceTier_ShortDescription serviceTiers,
         map ServiceTier_LongDescription serviceTiers,
@@ -218,6 +223,7 @@ instance IsTranslationKey TranslationKey where
     DocumentReason_Text _ -> Nothing
     Coins_MetroMessage m -> Just (keyName m)
     Coins_Message m -> Just (keyName m)
+    Coins_Label _ -> Nothing
     ServiceTier_Name _ -> Nothing
     ServiceTier_ShortDescription _ -> Nothing
     ServiceTier_LongDescription _ -> Nothing
@@ -330,6 +336,14 @@ dummyRideSkipReasonText = \case
   DriverAlreadyOnRide -> "Driver on ride"
   GpsIssue -> "GPS issue"
   UnknownReason -> "Unknown error"
+
+-- | A label in the driver's coin history.
+data CoinLabel = CampaignBonus
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The English text of a coin label: the fallback when no translation row exists.
+coinLabelText :: CoinLabel -> Text
+coinLabelText CampaignBonus = "Campaign bonus"
 
 -- | The praise word in the ride-started push.
 data PushWord = OfferAdjective
