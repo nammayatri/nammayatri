@@ -56,7 +56,7 @@ statusResponse booking fee = do
   mbCharge <- chargeFor booking
   holdState <- maybe (pure (Charge.HoldState False [])) Charge.holdStateOf mbCharge
   orders <- maybe (pure []) (Charge.ordersOf booking) mbCharge
-  refundReqs <- concat <$> mapM (QRefundRequest.findAllByOrderId . (.id)) orders
+  refundReqs <- concat <$> mapM (QRefundRequest.findAllByOrderId . Just . (.id)) orders
   let refundStates = [r.status | r <- refundReqs, r.refundPurpose == DRefundRequest.BOOKING_DEPOSIT]
       refundInProgress = DRefundRequest.APPROVED `elem` refundStates
       refundFailed = DRefundRequest.FAILED `elem` refundStates
@@ -100,7 +100,7 @@ withBookingDeposit booking entity = case booking.bookingDepositAmount of
     holdState <- maybe (pure (Charge.HoldState False [])) Charge.holdStateOf mbCharge
     everHeld <- not . null <$> Ledger.getEntriesByReference Charge.depositHoldRefType booking.id.getId
     orders <- maybe (pure []) (Charge.ordersOf booking) mbCharge
-    refundReqs <- filter (\r -> r.refundPurpose == DRefundRequest.BOOKING_DEPOSIT) . concat <$> mapM (QRefundRequest.findAllByOrderId . (.id)) orders
+    refundReqs <- concatMap (filter (\r -> r.refundPurpose == DRefundRequest.BOOKING_DEPOSIT)) <$> mapM (QRefundRequest.findAllByOrderId . Just . (.id)) orders
     let refundStates = map (.status) refundReqs
         isLive = booking.status `notElem` DRB.terminalBookingStatus && null holdState.pending && not holdState.settled
         (inFlight, attemptFailed) = if isLive then TopUp.attemptVerdict (listToMaybe orders) else (False, False)
@@ -120,7 +120,7 @@ withBookingDeposit booking entity = case booking.bookingDepositAmount of
           | inFlight = API.PROCESSING
           | attemptFailed = API.FAILED
           | otherwise = API.PAYABLE
-    refunds <- concat <$> mapM (\o -> QOrder.findById o.id >>= SRB.getOrderRefunds) [o | o <- orders, o.id `elem` map (.orderId) refundReqs]
+    refunds <- concat <$> mapM (\o -> QOrder.findById o.id >>= SRB.getOrderRefunds) [o | o <- orders, Just o.id `elem` map (.orderId) refundReqs]
     pure entity {SRB.bookingDeposit = Just (SRB.BookingDepositInfo amount displayStatus refunds)}
   _ -> pure entity
 
