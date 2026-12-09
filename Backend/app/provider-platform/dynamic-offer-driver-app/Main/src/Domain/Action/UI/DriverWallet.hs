@@ -501,6 +501,7 @@ walletNonEarningRefs =
   [ walletReferencePayout,
     walletReferencePGPayoutCharges,
     walletReferenceTopup,
+    WalletSubscription.walletReferenceAutopayRecharge,
     walletReferenceAirportCashRecharge,
     walletReferenceAirportCashWithdrawal
   ]
@@ -557,7 +558,9 @@ walletSummaryRefs =
          WalletSubscription.walletReferenceSubscriptionPenalty,
          WalletSubscription.walletReferenceMigratedDues,
          WalletSubscription.walletReferenceMigratedDuesPenalty,
-         WalletSubscription.walletReferenceBehaviourPenalty
+         WalletSubscription.walletReferenceBehaviourPenalty,
+         WalletSubscription.walletReferenceLatePaymentCredit,
+         WalletSubscription.walletReferenceAutopayRecharge
        ]
     <> [ taxRef regime
          | taxRef <- [WalletSubscription.walletReferenceSubscriptionTax, WalletSubscription.walletReferenceMigratedDuesTax],

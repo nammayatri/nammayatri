@@ -58,6 +58,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Domain.Types.Account as FAccount
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner)
@@ -192,7 +193,7 @@ setOfflineIfBelowFloor transporterConfig person driverInfo floor' balance =
     DDriverMode.updateDriverModeAndFlowStatus person.id transporterConfig False (Just DCommon.OFFLINE) DDFS.OFFLINE driverInfo Nothing (Just now)
     logInfo $ "Wallet floor: driver " <> person.id.getId <> " set offline, balance " <> show balance <> " below " <> show floor'.requiredBalance
     fork "wallet floor offline notification" $ do
-      content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Wallet_OfflineBelowFloor [("requiredBalance", show floor'.requiredBalance)] ("You're offline", "Your wallet balance is below Rs." <> show floor'.requiredBalance <> ". Recharge your wallet to go online.")
+      content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Wallet_OfflineBelowFloor [("requiredBalance", show floor'.requiredBalance)] ("You're offline", "Your wallet balance is below " <> currencySymbol transporterConfig.currency <> show floor'.requiredBalance <> ". Recharge your wallet to go online.")
       sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_NOTIFY content person person.deviceToken
 
 -- | Follow-up to a debit that may have crossed a threshold (nightly fee, dues migration, penalty):
@@ -225,14 +226,14 @@ afterWalletDebit transporterConfig driver = do
       isFirstToday <- Redis.setNxExpire (lowBalanceNudgeKey driver.id now) (24 * 3600) True
       when isFirstToday $ do
         let enforcedMinimum = if minBalanceEnforced then mbMinimum else Nothing
-            enforcedLine = maybe "" (\minBalance -> " Minimum Rs." <> show minBalance <> " needed to go online.") enforcedMinimum
+            enforcedLine = maybe "" (\minBalance -> " Minimum " <> currencySymbol transporterConfig.currency <> show minBalance <> " needed to go online.") enforcedMinimum
             withMinimum plain withMinimumLine = if isJust enforcedMinimum then withMinimumLine else plain
             -- One key per English wording, so each wording has its own translation.
             (key, message) = case mbRecharge of
-              Just recharge -> (withMinimum DriverPush_Wallet_LowBalanceAutopay DriverPush_Wallet_LowBalanceAutopayMinimum, "Your wallet balance is Rs." <> show balance <> ". Rs." <> show recharge.platformFee.fee <> " will be added by Autopay." <> enforcedLine)
+              Just recharge -> (withMinimum DriverPush_Wallet_LowBalanceAutopay DriverPush_Wallet_LowBalanceAutopayMinimum, "Your wallet balance is " <> currencySymbol transporterConfig.currency <> show balance <> ". " <> currencySymbol transporterConfig.currency <> show recharge.platformFee.fee <> " will be added by Autopay." <> enforcedLine)
               Nothing
-                | walletSubscription -> (withMinimum DriverPush_Wallet_LowBalanceSetupAutopay DriverPush_Wallet_LowBalanceSetupAutopayMinimum, "Your wallet balance is Rs." <> show balance <> ". Recharge your wallet or set up Autopay." <> enforcedLine)
-                | otherwise -> (withMinimum DriverPush_Wallet_LowBalance DriverPush_Wallet_LowBalanceMinimum, "Your wallet balance is Rs." <> show balance <> ". Recharge your wallet." <> enforcedLine)
+                | walletSubscription -> (withMinimum DriverPush_Wallet_LowBalanceSetupAutopay DriverPush_Wallet_LowBalanceSetupAutopayMinimum, "Your wallet balance is " <> currencySymbol transporterConfig.currency <> show balance <> ". Recharge your wallet or set up Autopay." <> enforcedLine)
+                | otherwise -> (withMinimum DriverPush_Wallet_LowBalance DriverPush_Wallet_LowBalanceMinimum, "Your wallet balance is " <> currencySymbol transporterConfig.currency <> show balance <> ". Recharge your wallet." <> enforcedLine)
             templateParams = [("balance", show balance), ("rechargeAmount", maybe "" (show . (.platformFee.fee)) mbRecharge), ("minBalance", maybe "" show mbMinimum)]
         fork "wallet low balance nudge" $ do
           content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language key templateParams ("Low wallet balance", message)
