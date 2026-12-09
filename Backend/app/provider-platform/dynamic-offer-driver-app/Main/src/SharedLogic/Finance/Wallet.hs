@@ -246,6 +246,7 @@ import qualified Storage.Queries.Person as QPerson
 import Tools.Encryption (decryptWithDefault)
 import Tools.Error (MerchantPaymentMethodError (..), TransporterError (TransporterConfigNotFound))
 import qualified Tools.Fields as Fields
+import Utils.Common.Text (nonBlank)
 
 -- Reference type constants (PascalCase, abbreviations in all caps)
 
@@ -675,12 +676,6 @@ normaliseBuyerCounterpartyId raw =
 formatStripeAddress :: Stripe.Address -> Text
 formatStripeAddress addr =
   T.intercalate ", " $ mapMaybe nonBlank [addr.line1, addr.line2, addr.city, addr.state, addr.postal_code, addr.country]
-
--- | Treat empty / whitespace-only text as missing so '<|>' falls through to the next source.
-nonBlank :: Maybe Text -> Maybe Text
-nonBlank mbText = do
-  stripped <- T.strip <$> mbText
-  if T.null stripped then Nothing else Just stripped
 
 -- | Resolve online-vs-cash for a booking from its attached payment method.
 --   Cash / BoothOnline → False; any other instrument (Card / Wallet / UPI /

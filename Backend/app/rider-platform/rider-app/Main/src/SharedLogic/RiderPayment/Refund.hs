@@ -298,7 +298,7 @@ afterOutcome effects req before after = do
 -- | The ride a refund request is about: the one its payment order was minted for.
 rideOfRequest :: (CacheFlow m r, EsqDBFlow m r) => DRefundRequest.RefundRequest -> m (Maybe (Id DRide.Ride))
 rideOfRequest req = do
-  mbOrder <- QOrder.findById req.orderId
+  mbOrder <- maybe (pure Nothing) QOrder.findById req.orderId
   pure $ Id <$> ((.domainEntityId) =<< mbOrder)
 
 -- | The generic payment status handler's landing: every refund attempt of an order, as the gateway

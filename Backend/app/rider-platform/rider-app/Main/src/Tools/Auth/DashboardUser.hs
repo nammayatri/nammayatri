@@ -36,6 +36,7 @@ module Tools.Auth.DashboardUser
     dashboardRequestorAccessType,
     assignDashboardRoleByAccessType,
     requestorCityAccess,
+    requestorCapabilityCheck,
   )
 where
 
@@ -64,6 +65,7 @@ import qualified "lib-dashboard" Storage.Queries.MerchantAccess as QDashboardAcc
 import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified "lib-dashboard" Storage.Queries.Role as QDashboardRole
 import "lib-dashboard" Tools.Auth.ApiAuth (dashboardApiHitsCountKey)
+import qualified "lib-dashboard" Tools.Auth.Capability as DashboardCapability
 import qualified "lib-dashboard" Tools.Auth.Common as DashboardCommon
 import qualified "lib-dashboard" Tools.Auth.FleetScope as FleetScope
 import qualified "lib-dashboard" Tools.Auth.Scope as DashboardScope
@@ -270,3 +272,8 @@ requestorCityAccess dashboardUser merchantShortId cities = runInDashboardDb $ do
         (fmap isJust . QDashboardAccess.findByPersonIdAndMerchantIdAndCity dashboardUser.personId merchant.id)
         cities
     pure (allowed, filter (`notElem` allowed) cities)
+
+-- | The caller's capability check, read once for handlers that check several capabilities.
+requestorCapabilityCheck :: DashboardAuthFlow m r => DashboardUser -> m (Text -> Bool)
+requestorCapabilityCheck dashboardUser =
+  runInDashboardDb $ DashboardCapability.holdsCapability <$> DashboardCapability.resolveAccess dashboardUser.personId dashboardUser.person.roleId
