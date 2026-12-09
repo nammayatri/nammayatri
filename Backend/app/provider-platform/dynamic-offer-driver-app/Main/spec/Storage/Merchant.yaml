@@ -1231,6 +1231,7 @@ TransporterConfig:
       invoiceSellerTradeName: Maybe Text
       invoiceAppName: Maybe Text
       enableInvoicePdfS3Storage: Maybe Bool # Nothing/False = render PDF on demand per request; True = eagerly render + store in S3 after invoice creation
+      enableOnUpdateInvoiceUrl: Maybe Bool # Nothing/False = ride-ended on_update is sent in parallel with finance and does not render a PDF; True = send it from processEndRideFinance after the invoice id is written, store the PDF, and attach its presigned URL
       # GST-compliant tax-invoice fields (rendered by the invoice template when set).
       # ECO = e-commerce operator (MSIL) issuing the invoice on behalf of the driver/FO supplier.
       ecoName: Maybe Text # Name of ECO under GST (e.g. MSIL)

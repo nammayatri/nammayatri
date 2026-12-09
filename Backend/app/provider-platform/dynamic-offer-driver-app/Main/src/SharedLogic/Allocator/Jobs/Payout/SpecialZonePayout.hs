@@ -14,6 +14,7 @@
 
 module SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout where
 
+import qualified AWS.S3 as S3
 import qualified Domain.Action.UI.Ride.EndRide as RideEnd
 import qualified Domain.Types.DriverRidePayoutBankAccount as Fields
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
@@ -32,6 +33,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
+import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as YudhishthiraBeamFlow
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.LocationUpdates
 import qualified Lib.Payment.Domain.Action as Payout
@@ -63,6 +65,8 @@ type SpecialZonePayoutFlow m r c =
     HasField "enableAPIPrometheusMetricLogging" r Bool,
     EncFlow m r,
     FinanceBeamFlow.BeamFlow m r,
+    YudhishthiraBeamFlow.BeamFlow m r,
+    HasField "s3Env" r (S3.S3Env m),
     PaymentBeamFlow.BeamFlow m r,
     Redis.HedisFlow m r,
     HasFlowEnv m r '["selfBaseUrl" ::: BaseUrl],

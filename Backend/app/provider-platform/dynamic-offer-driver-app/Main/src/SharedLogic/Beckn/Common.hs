@@ -72,7 +72,7 @@ data DRideCompletedReq = DRideCompletedReq
     fareParams :: Fare.FareParameters,
     tripEndLocation :: Maybe Maps.LatLong,
     estimateId :: Maybe Text,
-    mbInvoiceDocumentUrl :: Maybe Text -- pre-signed invoice PDF URL for ONDC on_status documents[]
+    mbInvoiceDocumentUrl :: Maybe Text -- pre-signed invoice PDF URL for ONDC on_update and on_status documents[]
   }
 
 data DBookingCancelledReq = DBookingCancelledReq

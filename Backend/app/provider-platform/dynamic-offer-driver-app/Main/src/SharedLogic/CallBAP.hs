@@ -20,6 +20,7 @@ module SharedLogic.CallBAP
     notifyDriverOnScheduledRideAssigned,
     sendRideStartedUpdateToBAP,
     sendRideCompletedUpdateToBAP,
+    RideCompletedUpdateFlow,
     sendBookingCancelledUpdateToBAP,
     sendDriverArrivalUpdateToBAP,
     sendStopArrivalUpdateToBAP,
@@ -157,6 +158,7 @@ import Network.URI (parseURI, uriQuery)
 import Servant (JSON, Post, ReqBody, (:>))
 import qualified SharedLogic.Allocator as Alloc
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
+import qualified SharedLogic.Finance.InvoiceDocument as InvoiceDocument
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.GatewayDispatch as GatewayDispatch
@@ -1003,7 +1005,7 @@ buildVehicleFromRideDetailsSnapshot booking ride rideDetails =
       updatedAt = ride.updatedAt
     }
 
-sendRideCompletedUpdateToBAP ::
+type RideCompletedUpdateFlow m r c =
   ( CacheFlow m r,
     EsqDBFlow m r,
     EncFlow m r,
@@ -1014,8 +1016,12 @@ sendRideCompletedUpdateToBAP ::
     HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
     HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
-    Alloc.SchedulerJobFlow r
-  ) =>
+    Alloc.SchedulerJobFlow r,
+    InvoiceDocument.InvoicePdfFlow m r
+  )
+
+sendRideCompletedUpdateToBAP ::
+  RideCompletedUpdateFlow m r c =>
   DRB.Booking ->
   SRide.Ride ->
   Fare.FareParameters ->
@@ -1048,8 +1054,16 @@ sendRideCompletedUpdateToBAP bookingAtEnd ride fareParams paymentMethodInfo paym
   riderPhone <- fmap (fmap (.mobileNumber)) (traverse decrypt riderDetails)
   let bookingDetails = ACL.BookingDetails {..}
       estimateId = booking.estimateId <&> (.getId)
-      mbInvoiceDocumentUrl = Nothing -- invoice shared via on_status documents[], not this on_update push
-      rideCompletedBuildReq = ACL.RideCompletedBuildReq ACL.DRideCompletedReq {..}
+  -- ONDC on_update order.documents. Only when invoiceConfig.enableOnUpdateInvoiceUrl is set:
+  -- presign Invoice.pdfS3Path, rendering and storing the PDF when it is not stored yet.
+  -- Otherwise keep the previous lookup, which does not render.
+  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+  let attachInvoiceUrlOnUpdate = fromMaybe False (mbTransporterConfig >>= (.invoiceConfig) >>= (.enableOnUpdateInvoiceUrl))
+  mbInvoiceDocumentUrl <-
+    if attachInvoiceUrlOnUpdate
+      then InvoiceDocument.getInvoiceDocumentUrl booking
+      else InvoiceDocument.getStoredInvoiceDocumentUrl booking
+  let rideCompletedBuildReq = ACL.RideCompletedBuildReq ACL.DRideCompletedReq {..}
   retryConfig <- asks (.longDurationRetryCfg)
   rideCompletedMsgV2' <- ACL.buildOnUpdateMessageV2 merchant booking Nothing rideCompletedBuildReq
   -- Applies the same overrides via OSRCommon.applyOndcScheduledRideOrderOverridesIfEnabled, since this push's order builder has the same ONDC compliance gaps as the ride-assigned push.

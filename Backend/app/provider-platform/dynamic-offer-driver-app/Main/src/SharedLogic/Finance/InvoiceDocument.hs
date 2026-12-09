@@ -214,20 +214,23 @@ interactivePresignTtl = Seconds 300
 ondcDocumentPresignTtl :: Seconds
 ondcDocumentPresignTtl = Seconds 604800
 
--- | ONDC on_cancel: presigned URL for the booking's invoice, rendering + storing it
---   on demand when the merchant opted into PDF storage. Never throws — a failure
---   just omits the document. Call it off the ACK path (it may render a PDF).
-getInvoiceDocumentUrl :: DRB.Booking -> Flow (Maybe Text)
+-- | ONDC on_update and on_cancel: presigned URL for the booking's invoice, rendering +
+--   storing it on demand when the merchant opted into PDF storage. Never throws — a
+--   failure just omits the document. Call it off the ACK path (it may render a PDF).
+getInvoiceDocumentUrl :: InvoicePdfFlow m r => DRB.Booking -> m (Maybe Text)
 getInvoiceDocumentUrl booking = case booking.financeInvoiceId of
   Nothing -> pure Nothing
   Just invIdText ->
     neverThrow "getInvoiceDocumentUrl" invIdText $
       getInvoicePdfPresignedUrl ondcDocumentPresignTtl (Id invIdText)
 
--- | ONDC on_status: presigned URL for the booking's invoice only when its PDF is
---   already stored. Never renders (the /status request is on the Beckn ACK path) and
---   never throws — a failure just omits the document.
-getStoredInvoiceDocumentUrl :: DRB.Booking -> Flow (Maybe Text)
+-- | ONDC on_status: presigned URL for the booking's invoice only when
+--   its PDF is already stored ('Invoice.pdfS3Path'). Never renders and never throws —
+--   a missing path or a failure just omits the document.
+getStoredInvoiceDocumentUrl ::
+  (FinanceBeamFlow.BeamFlow m r, HasField "s3Env" r (S3.S3Env m)) =>
+  DRB.Booking ->
+  m (Maybe Text)
 getStoredInvoiceDocumentUrl booking = case booking.financeInvoiceId of
   Nothing -> pure Nothing
   Just invIdText ->
@@ -236,7 +239,7 @@ getStoredInvoiceDocumentUrl booking = case booking.financeInvoiceId of
       forM (mbInv >>= (.pdfS3Path)) $ \path ->
         S3.generateDownloadUrl (T.unpack path) ondcDocumentPresignTtl
 
-neverThrow :: Text -> Text -> Flow (Maybe Text) -> Flow (Maybe Text)
+neverThrow :: MonadFlow m => Text -> Text -> m (Maybe Text) -> m (Maybe Text)
 neverThrow tag invIdText action = do
   eRes <- withTryCatch tag action
   case eRes of
@@ -251,7 +254,7 @@ neverThrow tag invIdText action = do
 --   subsequent calls are cheap presigns. Nothing when the invoice does not exist, PDF
 --   storage is disabled, or the render/store failed. Callers are responsible for
 --   authorizing access to @invoiceId@ before calling.
-getInvoicePdfPresignedUrl :: Seconds -> Id FinanceInvoice.Invoice -> Flow (Maybe Text)
+getInvoicePdfPresignedUrl :: InvoicePdfFlow m r => Seconds -> Id FinanceInvoice.Invoice -> m (Maybe Text)
 getInvoicePdfPresignedUrl ttl invoiceId = do
   mbInv <- QFInvoice.findById invoiceId
   case mbInv of

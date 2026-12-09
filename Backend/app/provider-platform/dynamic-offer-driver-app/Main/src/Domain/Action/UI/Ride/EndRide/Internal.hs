@@ -116,6 +116,7 @@ import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.ActiveDriversList as ADL
 import SharedLogic.Allocator
 import SharedLogic.CallBAPInternal (AppBackendBapInternal)
+import qualified SharedLogic.CallBAP as CallBAP
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.CancellationDues as SCD
 import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr)
@@ -134,6 +135,7 @@ import SharedLogic.Finance.RideInvoice (markBookingInvoicesStatus)
 import qualified SharedLogic.Finance.TdsRate as STds
 import SharedLogic.Finance.Wallet
 import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
+import qualified SharedLogic.MerchantPaymentMethod as MPM
 import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.Ride (makeSubscriptionRunningBalanceLockKey, multipleRouteKey, searchRequestKey, updateOnRideStatusWithAdvancedRideCheck)
 import qualified SharedLogic.RideEvents.Publisher as RideEventsPublisher
@@ -204,7 +206,8 @@ endRideTransaction ::
     Redis.HedisLTSFlowEnv r,
     CoreMetrics m,
     BeamFlow m r,
-    IJBeamFlow.BeamFlow m r
+    IJBeamFlow.BeamFlow m r,
+    CallBAP.RideCompletedUpdateFlow m r c
   ) =>
   Id DP.Driver ->
   SRB.Booking ->
@@ -214,8 +217,9 @@ endRideTransaction ::
   DFare.FareParameters ->
   TransporterConfig ->
   HighPrecMoney ->
+  Bool ->
   m ()
-endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFareParams thresholdConfig fareBeforePaymentCharge = do
+endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFareParams thresholdConfig fareBeforePaymentCharge allowSnapshotVehicleFallback = do
   (merchantLabel, cityLabel) <- SML.getMetricsLabels booking.providerId booking.merchantOperatingCityId
   DSC.recordOnRideChange booking.merchantOperatingCityId False
   let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
@@ -298,7 +302,7 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
     then
       createJobIn @_ @'ProcessEndRideFinance (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
         ProcessEndRideFinanceJobData {rideId = ride.id, bookingId = booking.id}
-    else fork "processEndRideFinance" $ processEndRideFinance merchant ride booking newFareParams driverId driverInfo thresholdConfig
+    else fork "processEndRideFinance" $ processEndRideFinance merchant ride booking newFareParams driverId driverInfo thresholdConfig allowSnapshotVehicleFallback
   -- The daily wallet integrity check (pool balance drift): a wallet-subscription city schedules it after
   -- the nightly fee run, any other city with the wallet on from here.
   when (thresholdConfig.driverWalletConfig.enableDriverWallet && not walletSubscriptionCity) $ do
@@ -345,7 +349,8 @@ processEndRideFinance ::
     Redis.HedisLTSFlowEnv r,
     BeamFlow m r,
     IJBeamFlow.BeamFlow m r,
-    CoreMetrics m
+    CoreMetrics m,
+    CallBAP.RideCompletedUpdateFlow m r c
   ) =>
   Merchant ->
   Ride.Ride ->
@@ -354,8 +359,9 @@ processEndRideFinance ::
   Id DP.Driver ->
   DI.DriverInformation ->
   TransporterConfig ->
+  Bool ->
   m ()
-processEndRideFinance merchant ride booking newFareParams driverId driverInfo thresholdConfig = do
+processEndRideFinance merchant ride booking newFareParams driverId driverInfo thresholdConfig allowSnapshotVehicleFallback = do
   let walletFinanceEnabled = settlementWalletFinanceEnabled merchant thresholdConfig
       totalFare = fromMaybe 0 ride.fare
       baseFare = FC.netRideFare newFareParams totalFare
@@ -420,6 +426,24 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
   -- 2. Wallet Flow
   when walletFinanceEnabled $ do
     createDriverWalletTransaction ride booking newFareParams driverInfo thresholdConfig mbPerson mbFinanceFleetOwnerId
+
+  -- After finance writes financeInvoiceId. Flag off keeps the parallel callback from ride end.
+  when (fromMaybe False (thresholdConfig.invoiceConfig >>= (.enableOnUpdateInvoiceUrl))) $ do
+    let notifyKey = "RideCompletedOnUpdate:" <> ride.id.getId
+    firstSend <- Redis.setNxExpire notifyKey (24 * 3600) True
+    when firstSend $ do
+      result <- withTryCatch "notifyRideCompletedWithInvoiceUrl" $ do
+        bookingNow <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
+        mbPaymentMethod <- forM bookingNow.paymentMethodId $ \paymentMethodId ->
+          CQMPM.findByIdAndMerchantOpCityId paymentMethodId bookingNow.merchantOperatingCityId
+            >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
+        let mbPaymentMethodInfo = MPM.mkPaymentMethodInfo <$> mbPaymentMethod
+        CallBAP.sendRideCompletedUpdateToBAP bookingNow ride newFareParams mbPaymentMethodInfo Nothing ride.tripEndPos allowSnapshotVehicleFallback
+      case result of
+        Left err -> do
+          void $ Redis.del notifyKey
+          logError $ "Ride-completed on_update failed for ride " <> ride.id.getId <> ": " <> show err
+        Right _ -> pure ()
   where
     finalizeDeferredExpiry expiredPurchases ownerId ownerType mbVC = do
       clearPrepaidSettlementPending ownerId ride.id.getId
