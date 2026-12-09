@@ -2237,6 +2237,32 @@ notifyFrfsTripCancelledByOperator booking pnKey whatsappKey = do
   let tripTime = showLocalTime (maybe (Seconds 19800) (.timeDiffFromUtc) mbRiderConfig) (fromMaybe booking.createdAt booking.startTime)
   sendWhatsAppTemplateIfOptedIn person whatsappKey [booking.fromStationName, booking.toStationName, Just tripTime]
 
+-- | Dashboard-initiated cancel: tell the rider support (not they themselves) cancelled this booking.
+notifyFrfsCancelledByOps :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => DFRFSTicketBooking.FRFSTicketBooking -> m ()
+notifyFrfsCancelledByOps booking = do
+  person <- Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+  let fromStation = fromMaybe "" booking.fromStationName
+      toStation = fromMaybe "" booking.toStationName
+      entity = Notification.Entity Notification.Product booking.id.getId ()
+  pushResult <-
+    withTryCatch "notifyFrfsCancelledByOps:push" $
+      dynamicNotifyPerson person (createKeyedNotificationReq RiderPush_Frfs_CancelledByOps identity) EmptyDynamicParam entity Nothing [("fromStation", fromStation), ("toStation", toStation)] Nothing Nothing
+  either (\err -> logError $ "FRFS ops cancel push failed for bookingId-" <> booking.id.getId <> ": " <> show err) pure pushResult
+  sendWhatsAppTemplateIfOptedIn person DMM.WHATSAPP_FRFS_TICKET_CANCELLED_BY_OPS [booking.fromStationName, booking.toStationName]
+
+-- | Dashboard-initiated reschedule: tell the rider support moved this booking to a new trip.
+notifyFrfsRescheduledByOps :: (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => DFRFSTicketBooking.FRFSTicketBooking -> m ()
+notifyFrfsRescheduledByOps booking = do
+  person <- Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+  let fromStation = fromMaybe "" booking.fromStationName
+      toStation = fromMaybe "" booking.toStationName
+      entity = Notification.Entity Notification.Product booking.id.getId ()
+  pushResult <-
+    withTryCatch "notifyFrfsRescheduledByOps:push" $
+      dynamicNotifyPerson person (createKeyedNotificationReq RiderPush_Frfs_RescheduledByOps identity) EmptyDynamicParam entity Nothing [("fromStation", fromStation), ("toStation", toStation)] Nothing Nothing
+  either (\err -> logError $ "FRFS ops reschedule push failed for bookingId-" <> booking.id.getId <> ": " <> show err) pure pushResult
+  sendWhatsAppTemplateIfOptedIn person DMM.WHATSAPP_FRFS_TICKET_RESCHEDULED_BY_OPS [booking.fromStationName, booking.toStationName]
+
 getAllOtherRelatedPartyPersons :: ServiceFlow m r => SRB.Booking -> m [Person]
 getAllOtherRelatedPartyPersons booking = do
   case booking.tripCategory of

@@ -27,7 +27,8 @@ createMany = traverse_ create
 findAllByMerchantOperatingCityIdAndIntegratedBPPConfigId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig -> m [Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier])
+  Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig ->
+  m [Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier]
 findAllByMerchantOperatingCityIdAndIntegratedBPPConfigId merchantOperatingCityId integratedBppConfigId = do
   findAllWithKV
     [ Se.And
@@ -45,7 +46,8 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 findByProviderCode ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Text ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier]
 findByProviderCode providerCode merchantOperatingCityId = do
   findAllWithKV
     [ Se.And
@@ -57,7 +59,9 @@ findByProviderCode providerCode merchantOperatingCityId = do
 findByProviderCodeAndTrainType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier]))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier]
 findByProviderCodeAndTrainType providerCode trainType merchantOperatingCityId = do
   findAllWithKV
     [ Se.And
@@ -70,7 +74,9 @@ findByProviderCodeAndTrainType providerCode trainType merchantOperatingCityId = 
 findByServiceTierAndMerchantOperatingCityIdAndIntegratedBPPConfigId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   BecknV2.FRFS.Enums.ServiceTierType ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig -> m (Maybe Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier)))
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig ->
+  m (Maybe Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier)
 findByServiceTierAndMerchantOperatingCityIdAndIntegratedBPPConfigId _type merchantOperatingCityId integratedBppConfigId = do
   findOneWithKV
     [ Se.And
@@ -93,6 +99,8 @@ updateByPrimaryKey (Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier {
     [ Se.Set Beam._type _type,
       Se.Set Beam.cancellationDelayThresholdSeconds cancellationDelayThresholdSeconds,
       Se.Set Beam.cancellationWindowSeconds cancellationWindowSeconds,
+      Se.Set Beam.dashboardCancellationGraceDays dashboardCancellationGraceDays,
+      Se.Set Beam.dashboardRescheduleGraceDays dashboardRescheduleGraceDays,
       Se.Set Beam.description description,
       Se.Set Beam.integratedBppConfigId (Kernel.Types.Id.getId integratedBppConfigId),
       Se.Set Beam.isAirConditioned isAirConditioned,
@@ -122,6 +130,8 @@ instance FromTType' Beam.FRFSVehicleServiceTier Domain.Types.FRFSVehicleServiceT
           { _type = _type,
             cancellationDelayThresholdSeconds = cancellationDelayThresholdSeconds,
             cancellationWindowSeconds = cancellationWindowSeconds,
+            dashboardCancellationGraceDays = dashboardCancellationGraceDays,
+            dashboardRescheduleGraceDays = dashboardRescheduleGraceDays,
             description = description,
             id = Kernel.Types.Id.Id id,
             integratedBppConfigId = Kernel.Types.Id.Id integratedBppConfigId,
@@ -150,6 +160,8 @@ instance ToTType' Beam.FRFSVehicleServiceTier Domain.Types.FRFSVehicleServiceTie
       { Beam._type = _type,
         Beam.cancellationDelayThresholdSeconds = cancellationDelayThresholdSeconds,
         Beam.cancellationWindowSeconds = cancellationWindowSeconds,
+        Beam.dashboardCancellationGraceDays = dashboardCancellationGraceDays,
+        Beam.dashboardRescheduleGraceDays = dashboardRescheduleGraceDays,
         Beam.description = description,
         Beam.id = Kernel.Types.Id.getId id,
         Beam.integratedBppConfigId = Kernel.Types.Id.getId integratedBppConfigId,

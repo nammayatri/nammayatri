@@ -1433,6 +1433,12 @@ createPaymentOrder bookings merchantOperatingCityId merchantId amount person pay
 makecancelledTtlKey :: Id DFRFSTicketBooking.FRFSTicketBooking -> Text
 makecancelledTtlKey bookingId = "FRFS:OnConfirm:CancelledTTL:bookingId-" <> bookingId.getId
 
+-- | Carries `isDashboard` across the ONDC async on_cancel/on_update callback boundary, which runs in
+-- a fresh Flow with no trace of the original caller. Set only when forking an ONDC cancel request;
+-- the callback treats a missing/expired key as a rider-initiated (non-dashboard) cancel.
+makeDashboardOriginTtlKey :: Id DFRFSTicketBooking.FRFSTicketBooking -> Text
+makeDashboardOriginTtlKey bookingId = "FRFS:OnCancel:DashboardOrigin:bookingId-" <> bookingId.getId
+
 -- | A rider's cancellation allowance in one operating city.
 -- Design notes: scripts/testing/cancel/DESIGN.md
 data CancellationQuota = CancellationQuota
