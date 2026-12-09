@@ -582,7 +582,8 @@ data DriverInformationRes = DriverInformationRes
     nomineeDob :: Maybe Day,
     approved :: Maybe Bool,
     preferredMapProvider :: Maybe DriverInfo.MapProvider,
-    mobileNumberRequired :: Bool
+    mobileNumberRequired :: Bool,
+    onNudgeRide :: Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -1964,6 +1965,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
   hasActiveRc <- isJust <$> QRCAssociation.findActiveAssociationByDriver id True
   availableForRidesInfo <- AvailableForRides.getAvailableForRidesInfo merchantConfig id personTags
   activeProfileWarnings <- BT.readProfileWarnings BTT.DRIVER id.getId
+  let nudgeRideActive = fromMaybe False driverInfo.onNudgeRide
   getConfig (GoHomeConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (InvalidRequest $ "GoHome Config not found for MerchantOperatingCity: " <> merchantOpCityId.getId) >>= \cfg ->
     return $
       DriverInformationRes
@@ -2026,6 +2028,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           activeRideType = if maybe False ((DVST.SHARED_CAB `elem`) . (.selectedServiceTiers)) mbVehicle then Just Domain.Action.UI.Driver.SHARED_CAB else Nothing,
           publicTransportVersion = Nothing,
           sharedCabTripActive = Nothing,
+          onNudgeRide = nudgeRideActive,
           ..
         }
 

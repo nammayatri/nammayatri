@@ -1,0 +1,380 @@
+module SharedLogic.NudgeRide
+  ( NudgePayoutConfig (..),
+    nudgeRideTtlSeconds,
+    getPayoutConfigFromCohort,
+    createNudgeBookingAndRide,
+    triggerNudgeRidePayout,
+  )
+where
+
+import qualified Domain.Action.UI.Maps as DMaps
+import qualified Domain.Types.Booking as DBooking
+import qualified Domain.Types.Common as DTC
+import qualified Domain.Types.FareParameters as DFP
+import qualified Domain.Types.FarePolicy.PlatformFeeMethods as FPM
+import qualified Domain.Types.Location as DL
+import Domain.Types.Merchant
+import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Overlay as DTMO
+import Domain.Types.Person hiding (DRIVER)
+import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.Vehicle as DVeh
+import Environment
+import Kernel.External.Maps (LatLong (..))
+import qualified Kernel.External.Maps as Maps
+import Kernel.External.Types (ServiceFlow)
+import Kernel.Prelude
+import Kernel.Types.Id
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
+import Kernel.Utils.Common
+import qualified Lib.Scheduler.JobStorageType.SchedulerType as QAllJ
+import SharedLogic.Allocator (AllocatorJobType (..), CompleteStaleNudgeRideJobData (..))
+import SharedLogic.GoogleMaps (Address (..), mkLocation)
+import SharedLogic.NudgeRide.Payout (NudgePayoutConfig (..), getPayoutConfigFromCohort, nudgeRideTtlSeconds, triggerNudgeRidePayout)
+import qualified SharedLogic.Ride as SLRide
+import qualified SharedLogic.Type as SLT
+import qualified Storage.Queries.BookingExtra as QBooking
+import qualified Storage.Queries.FareParameters as QFP
+import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.RideDetails as QRideD
+import qualified Tools.Notifications as TN
+
+createNudgeBookingAndRide ::
+  Merchant ->
+  Person ->
+  DVeh.Vehicle ->
+  Id DMOC.MerchantOperatingCity ->
+  LatLong ->
+  LatLong ->
+  DTMO.Overlay ->
+  Maybe Meters -> -- road distance from OSRM; Nothing → haversine fallback
+  Flow (DBooking.Booking, DRide.Ride)
+createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLoc hotspotLoc overlay mbRoadDist = do
+  now <- getCurrentTime
+  bookingId <- Id <$> generateGUID
+  fareParamsId <- Id <$> generateGUID
+  transactionId <- generateGUID
+  quoteId <- generateGUID
+  fromLocId <- Id <$> generateGUID
+  toLocId <- Id <$> generateGUID
+
+  mbPayoutCfg <- getPayoutConfigFromCohort (cast driver.id)
+  let estimatedDistMeters = fromMaybe (highPrecMetersToMeters (distanceBetweenInMeters driverLoc hotspotLoc)) mbRoadDist
+      routeDistanceKm = fromIntegral estimatedDistMeters.getMeters / 1000.0 :: Double
+      estimatedFare = case mbPayoutCfg of
+        Just cfg ->
+          realToFrac (max 0.0 (routeDistanceKm - cfg.bufferDistanceKm)) * cfg.payoutAmountPerKm
+        Nothing -> 0
+
+  -- Build FareParameters
+  let fareParams =
+        DFP.FareParameters
+          { id = fareParamsId,
+            driverSelectedFare = Nothing,
+            customerExtraFee = Nothing,
+            negativeFareAdjustment = Nothing,
+            serviceCharge = Nothing,
+            parkingCharge = Nothing,
+            stopCharges = Nothing,
+            govtCharges = Nothing,
+            baseFare = estimatedFare,
+            waitingCharge = Nothing,
+            rideExtraTimeFare = Nothing,
+            nightShiftCharge = Nothing,
+            nightShiftRateIfApplies = Nothing,
+            fareParametersDetails =
+              DFP.ProgressiveDetails $
+                DFP.FParamsProgressiveDetails
+                  { deadKmFare = 0,
+                    extraKmFare = Nothing,
+                    rideDurationFare = Nothing,
+                    currency = INR
+                  },
+            tollCharges = Nothing,
+            congestionCharge = Nothing,
+            petCharges = Nothing,
+            driverAllowance = Nothing,
+            airportConvenienceFee = Nothing,
+            businessDiscount = Nothing,
+            personalDiscount = Nothing,
+            priorityCharges = Nothing,
+            congestionChargeViaDp = Nothing,
+            insuranceCharge = Nothing,
+            cardCharge = Nothing,
+            luggageCharge = Nothing,
+            returnFeeCharge = Nothing,
+            boothCharge = Nothing,
+            schedulingCharge = Nothing,
+            platformFee = Nothing,
+            sgst = Nothing,
+            cgst = Nothing,
+            tdsAmount = Nothing,
+            tdsRate = Nothing,
+            tdsProcessedAt = Nothing,
+            platformFeeChargesBy = FPM.NoCharge,
+            currency = INR,
+            updatedAt = now,
+            merchantId = Just merchant.id,
+            merchantOperatingCityId = Just merchantOpCityId,
+            conditionalCharges = [],
+            customerGateFeeItems = Nothing,
+            shouldApplyBusinessDiscount = False,
+            shouldApplyPersonalDiscount = False,
+            driverCancellationNotAllowed = Nothing,
+            paymentProcessingFee = Nothing,
+            paymentProcessingFeeTax = Nothing,
+            isVatTaxType = Nothing,
+            discountApplicableRideFareTaxExclusive = Nothing,
+            discountApplicableRideFareTax = Nothing,
+            nonDiscountApplicableRideFareTaxExclusive = Nothing,
+            nonDiscountApplicableRideFareTax = Nothing,
+            tollFareTaxExclusive = Nothing,
+            tollFareTax = Nothing,
+            cancellationFeeTaxExclusive = Nothing,
+            cancellationTax = Nothing,
+            parkingChargeTaxExclusive = Nothing,
+            parkingChargeTax = Nothing,
+            fareSettlementType = Nothing,
+            negotiatedFareDelta = Nothing,
+            bufferedFare = Nothing,
+            addOnCharges = Nothing,
+            rideEditCharge = Nothing,
+            rideTaxCgst = Nothing,
+            rideTaxSgst = Nothing,
+            rideTaxIgst = Nothing,
+            parkingTaxCgst = Nothing,
+            parkingTaxSgst = Nothing,
+            parkingTaxIgst = Nothing,
+            tollTaxCgst = Nothing,
+            tollTaxSgst = Nothing,
+            tollTaxIgst = Nothing,
+            airportEntryFee = Nothing,
+            airportEntryFeeTax = Nothing,
+            airportEntryFeeTaxCgst = Nothing,
+            airportEntryFeeTaxSgst = Nothing,
+            airportEntryFeeTaxIgst = Nothing,
+            paymentChargeTaxCgst = Nothing,
+            paymentChargeTaxSgst = Nothing,
+            paymentChargeTaxIgst = Nothing,
+            customerCancellationDues = Nothing,
+            cancellationDuesTax = Nothing,
+            cancellationDuesTaxCgst = Nothing,
+            cancellationDuesTaxSgst = Nothing,
+            cancellationDuesTaxIgst = Nothing
+          }
+
+  let emptyAddr =
+        DL.LocationAddress
+          { area = Nothing,
+            areaCode = Nothing,
+            building = Nothing,
+            city = Nothing,
+            country = Nothing,
+            door = Nothing,
+            extras = Nothing,
+            fullAddress = Nothing,
+            instructions = Nothing,
+            state = Nothing,
+            street = Nothing
+          }
+
+  toAddr <- getHotspotAddress merchant.id merchantOpCityId hotspotLoc emptyAddr
+
+  let fromLocation =
+        DL.Location
+          { id = fromLocId,
+            lat = driverLoc.lat,
+            lon = driverLoc.lon,
+            address = emptyAddr,
+            createdAt = now,
+            updatedAt = now,
+            merchantId = Just merchant.id,
+            merchantOperatingCityId = Just merchantOpCityId
+          }
+      toLocation =
+        DL.Location
+          { id = toLocId,
+            lat = hotspotLoc.lat,
+            lon = hotspotLoc.lon,
+            address = toAddr,
+            createdAt = now,
+            updatedAt = now,
+            merchantId = Just merchant.id,
+            merchantOperatingCityId = Just merchantOpCityId
+          }
+
+  let vehicleServiceTier = fromMaybe DTC.AUTO_RICKSHAW (listToMaybe vehicle.selectedServiceTiers)
+      bapId = merchant.subscriberId.getShortId
+      booking =
+        DBooking.Booking
+          { id = bookingId,
+            transactionId = transactionId,
+            quoteId = quoteId,
+            status = DBooking.NEW,
+            hasStops = Nothing,
+            bookingDeposit = Nothing,
+            dynamicPricingLogicVersion = Nothing,
+            estimatedCongestionCharge = Nothing,
+            tripCategory = DTC.OneWay DTC.OneWayRideOtp,
+            specialZoneOtpCode = Nothing,
+            specialLocationTag = Nothing,
+            specialLocationName = Nothing,
+            fareSettlementType = Nothing,
+            disabilityTag = Nothing,
+            area = Nothing,
+            pickupGateId = Nothing,
+            providerId = merchant.id,
+            merchantOperatingCityId = merchantOpCityId,
+            fromLocGeohash = Nothing,
+            toLocGeohash = Nothing,
+            primaryExophone = "NudgeRide",
+            bapId = bapId,
+            billingCategory = SLT.PERSONAL,
+            bapUri = bapId,
+            bapCity = Nothing,
+            bapCountry = Nothing,
+            startTime = now,
+            riderId = Nothing,
+            numberShareConsent = Nothing,
+            fromLocation = fromLocation,
+            toLocation = Just toLocation,
+            stops = [],
+            vehicleServiceTier = vehicleServiceTier,
+            vehicleServiceTierName = show vehicleServiceTier,
+            vehicleServiceTierSeatingCapacity = Nothing,
+            vehicleServiceTierAirConditioned = Nothing,
+            isAirConditioned = Nothing,
+            estimatedDistance = Just estimatedDistMeters,
+            maxEstimatedDistance = Nothing,
+            estimatedFare = estimatedFare,
+            currency = INR,
+            estimatedDuration = Nothing,
+            estimatedStaticDuration = Nothing,
+            fareParams = fareParams,
+            riderName = Nothing,
+            paymentMethodId = Nothing,
+            tollCharges = Nothing,
+            tollNames = Nothing,
+            tollIds = Nothing,
+            createdAt = now,
+            updatedAt = now,
+            paymentUrl = Nothing,
+            stopLocationId = Nothing,
+            distanceToPickup = Nothing,
+            distanceUnit = Meter,
+            returnTime = Nothing,
+            roundTrip = Nothing,
+            isScheduled = False,
+            estimateId = Nothing,
+            paymentId = Nothing,
+            isDashboardRequest = False,
+            bookingType = DBooking.NudgeRide,
+            senderDetails = Nothing,
+            receiverDetails = Nothing,
+            parcelType = Nothing,
+            parcelQuantity = Nothing,
+            initiatedAs = Nothing,
+            isReferredRide = Nothing,
+            isSafetyPlus = False,
+            isPetRide = False,
+            preferenceMatchScore = Nothing,
+            configInExperimentVersions = [],
+            coinsRewardedOnGoldTierRide = Nothing,
+            isAutoAccepted = Nothing,
+            isInsured = False,
+            insuredAmount = Nothing,
+            exotelDeclinedCallStatusReceivingTime = Nothing,
+            numberOfLuggages = Nothing,
+            numberOfCabinBags = Nothing,
+            numberOfCheckInBags = Nothing,
+            numberOfPassengers = Nothing,
+            isPickupOrDestinationEdited = Nothing,
+            paymentInstrument = Nothing,
+            paymentMode = Nothing,
+            commission = Nothing,
+            cancellationDuesCommission = Nothing,
+            cancellationDuesCommissionTaxBreakup = Nothing,
+            paymentCharge = Nothing,
+            paymentChargeBearer = Nothing,
+            discountAmount = Nothing,
+            displayBookingId = Nothing,
+            searchTryId = Nothing,
+            dqDurationToPickup = Nothing,
+            reconciliationStatus = Nothing,
+            ledgerWriteMode = Nothing,
+            financeInvoiceId = Nothing,
+            emailDomain = Nothing,
+            businessEmailDomain = Nothing,
+            customerLanguage = Nothing,
+            addOnData = [],
+            paymentChargeDetails = Nothing,
+            taxRates = Nothing,
+            integratedBppConfigId = Nothing,
+            riderCallIdentity = Nothing,
+            routeCode = Nothing,
+            tripId = Nothing,
+            fixedPriceIncludedCharges = Nothing,
+            fixedPriceRedemptionMethod = Nothing,
+            isSpotRide = Nothing,
+            paymentStatus = Nothing
+          }
+
+  QFP.create fareParams
+  QBooking.createBooking booking
+
+  let otp = "0000"
+  ride <- SLRide.buildRide driver booking Nothing otp Nothing Nothing Nothing now vehicle False (Just True) Nothing Nothing Nothing Nothing Nothing Nothing
+  rideDetails <- SLRide.buildRideDetails booking ride driver vehicle
+  QRide.createRide ride
+  QRideD.create rideDetails
+
+  -- Schedule stale-ride cleanup job for 2 hours from now
+  let cleanupTime = addUTCTime (fromIntegral nudgeRideTtlSeconds) now
+  QAllJ.createJobByTime @_ @'CompleteStaleNudgeRide (Just merchant.id) (Just merchantOpCityId) cleanupTime $
+    CompleteStaleNudgeRideJobData {rideId = ride.id, driverId = driver.id}
+
+  -- Send overlay notification to driver
+  TN.sendDemandNudgeOverlay merchantOpCityId driver (TN.mkOverlayReq overlay) $
+    TN.DemandNudgeEntityData
+      { location = hotspotLoc,
+        nudgeId = ride.id.getId
+      }
+
+  pure (booking, ride)
+
+getHotspotAddress ::
+  ServiceFlow m r =>
+  Id Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  LatLong ->
+  DL.LocationAddress ->
+  m DL.LocationAddress
+getHotspotAddress merchantId merchantOpCityId loc fallback = do
+  mbAddr <- try @_ @SomeException $ do
+    res <-
+      DMaps.getPlaceName merchantId merchantOpCityId Nothing $
+        Maps.GetPlaceNameReq
+          { getBy = Maps.ByLatLong loc,
+            sessionToken = Nothing,
+            language = Nothing
+          }
+    pure $ mkLocation res
+  case mbAddr of
+    Left err -> do
+      logError $ "getHotspotAddress: reverse geocoding failed for " <> show loc <> ": " <> show err
+      pure fallback
+    Right addr ->
+      pure $
+        DL.LocationAddress
+          { area = addr.area,
+            areaCode = addr.areaCode,
+            building = addr.building,
+            city = addr.city,
+            country = addr.country,
+            door = addr.door,
+            extras = Nothing,
+            fullAddress = addr.full_address,
+            instructions = Nothing,
+            state = addr.state,
+            street = addr.street
+          }

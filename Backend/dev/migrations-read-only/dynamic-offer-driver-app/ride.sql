@@ -374,3 +374,8 @@ ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN cancellation_dues_commission 
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN offer_driver_messages json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN nudge_ride_metadata json ;

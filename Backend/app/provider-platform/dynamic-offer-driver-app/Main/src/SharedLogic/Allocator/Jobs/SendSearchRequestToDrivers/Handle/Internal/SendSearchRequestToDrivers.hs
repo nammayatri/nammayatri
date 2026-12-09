@@ -36,6 +36,7 @@ import qualified Data.Map as M
 import qualified Data.Map as Map
 import Domain.Action.UI.DriverAcceptOffer (AcceptDynamicOfferFlow, acceptDynamicOfferDriverRequest)
 import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
+import qualified Domain.Action.UI.NudgeRide as NudgeRide
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
@@ -85,8 +86,10 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.DriverCoins.Types as DCT
 import qualified Lib.DriverScore as LDS
 import qualified Lib.DriverScore.Types as LDST
+import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
+import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import Lib.Scheduler.Environment
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
@@ -173,6 +176,8 @@ sendSearchRequestToDrivers ::
     Redis.HedisLTSFlowEnv r,
     BeamFlow m r,
     IJBeamFlow.BeamFlow m r,
+    Finance.HasActorInfo m r,
+    PaymentBeamFlow.BeamFlow m r,
     CoreMetrics m,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     EventStreamFlow m r,
@@ -687,7 +692,9 @@ addLanguageToDictionary ::
     CacheFlow m r,
     EncFlow m r,
     EsqDBFlow m r,
-    C.MonadCatch m
+    C.MonadCatch m,
+    Finance.HasActorInfo m r,
+    PaymentBeamFlow.BeamFlow m r
   ) =>
   DTR.TransporterConfig ->
   DSR.SearchRequest ->
@@ -808,6 +815,8 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             if onRide || inCoolOff || not isStillLive || not (null activeQuotes) || isJust mbActiveBooking
               then pure False
               else do
+                when (fromMaybe False ((.onNudgeRide) =<< mbFreshPoolData)) $
+                  NudgeRide.endNudgeRideForAutoAssign (cast driverId)
                 sReqFD <- buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs localTime True driverPoolCfg.autoAssignMaxPickupDistance Nothing dp
                 -- Nested try: a failure after the SRFD row exists must retract it, otherwise the
                 -- driver can still poll and manually accept an offer this loop already abandoned.

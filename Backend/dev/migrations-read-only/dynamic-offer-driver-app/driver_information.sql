@@ -412,3 +412,8 @@ ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN docs_verificati
 
 
 ------- SQL updates -------
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.driver_information ADD COLUMN on_nudge_ride boolean ;

@@ -620,6 +620,7 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
             dailyCancellationRateBlockingCooldown = Nothing,
             weeklyCancellationRateBlockingCooldown = Nothing,
             blockReasonFlag = Nothing,
+            onNudgeRide = Nothing,
             onRideTripCategory = Nothing,
             preferredPrimarySpecialLocId = Nothing,
             preferredSecondarySpecialLocIds = [],

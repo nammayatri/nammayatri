@@ -121,6 +121,7 @@ data Ride = Ride
     returnOtp :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     returnStartedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     rideEndedBy :: Kernel.Prelude.Maybe Domain.Types.Ride.RideEndedBy,
+    nudgeRideMetadata :: Kernel.Prelude.Maybe Data.Aeson.Value,
     rideTags :: Kernel.Prelude.Maybe [Lib.Yudhishthira.Types.TagNameValue],
     routeDeviatedAtRideEnd :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     safetyAlertTriggered :: Kernel.Prelude.Bool,
