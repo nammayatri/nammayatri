@@ -179,16 +179,22 @@ withDriverCachedFlag ::
   m [(SearchRequestForDriver, Bool)]
 withDriverCachedFlag _ [] = pure []
 withDriverCachedFlag persons srfds = do
+  -- A driver whose person can't be found does not stop the rest of the batch: his row is
+  -- reported as not cached (so it is still saved) and the failure is logged.
   devices <-
     forM srfds $ \srfd ->
-      maybe (getDriverMobileType (Domain.driverId srfd)) (pure . driverMobileType) $
-        M.lookup (getId $ Domain.driverId srfd) persons
+      (Just <$> maybe (getDriverMobileType (Domain.driverId srfd)) (pure . driverMobileType) (M.lookup (getId $ Domain.driverId srfd) persons))
+        `catchAny` \err -> do
+          logWarning $ "Could not resolve device of driver " <> getId (Domain.driverId srfd) <> ", not caching his search request: " <> show err
+          pure Nothing
   cachedOSByCity <-
-    fmap M.fromList . forM (nub $ map (getId . snd) devices) $ \cityId -> do
+    fmap M.fromList . forM (nub $ map (getId . snd) $ catMaybes devices) $ \cityId -> do
       mbConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = cityId}) Nothing
       pure (cityId, mbConfig <&> TC.cachedDevicesOSForSearchRequest)
-  forM (zip srfds devices) $ \(srfd, (personOS, cityId)) -> do
-    isDriverValid <- isDriverValidToCache (join $ M.lookup cityId.getId cachedOSByCity) personOS
+  forM (zip srfds devices) $ \(srfd, mbDevice) -> do
+    isDriverValid <- case mbDevice of
+      Nothing -> pure False
+      Just (personOS, cityId) -> isDriverValidToCache (join $ M.lookup cityId.getId cachedOSByCity) personOS
     pure (srfd, isDriverValid)
 
 driverMobileType :: Person -> (Maybe DeviceType, Id MerchantOperatingCity)
