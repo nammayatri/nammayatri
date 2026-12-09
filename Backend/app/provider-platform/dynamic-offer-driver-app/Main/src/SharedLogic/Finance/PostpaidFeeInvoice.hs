@@ -54,6 +54,7 @@ import Lib.Finance
 import qualified Lib.Finance.Core.Types as FinanceCore
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as IndirectTax
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QFinanceInvoiceExtra
 import SharedLogic.DriverFee (calculatePlatformFeeAttr, roundToHalf)
@@ -168,7 +169,7 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
         }
 
     feeCoins fee = if isNothing fee.splitOfDriverFeeId then max 0 (fromMaybe 0 fee.amountPaidByCoin) else 0
-    coinsNote fee = if feeCoins fee > 0 then " · ₹" <> money2Text (feeCoins fee) <> " Yatri coins applied" else ""
+    coinsNote fee = if feeCoins fee > 0 then " · " <> currencySymbol fee.currency <> money2Text (feeCoins fee) <> " Yatri coins applied" else ""
 
     feeLineItems :: (Int, DDF.DriverFee) -> [InvoiceLineItem]
     feeLineItems (idx, fee) =

@@ -94,6 +94,7 @@ import Lib.Finance
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Domain.Types.Account ()
 import qualified Lib.Finance.Domain.Types.Transfer as DTransfer
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Ledger.Service ()
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Transfer as QTransfer
@@ -635,7 +636,7 @@ processWalletTopupWebhook driver order transactionStatus = do
             pure (not alreadyPosted)
           else pure False
     when creditedNow $ do
-      content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Wallet_TopupSuccess [("amount", show order.amount)] ("Wallet Top-up Successful", "Your wallet has been topped up with Rs." <> show order.amount)
+      content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Wallet_TopupSuccess [("amount", show order.amount)] ("Wallet Top-up Successful", "Your wallet has been topped up with " <> currencySymbol order.currency <> show order.amount)
       sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_NOTIFY content driver driver.deviceToken
 
 mkTopupInvoiceConfig :: Bool -> DOrder.PaymentOrder -> InvoiceConfig
@@ -889,7 +890,7 @@ processSubscriptionPurchasePayment merchantId person subscriptionPurchase = do
               }
         unless isFleetOwner $ do
           let rechargeAmount = show (SPayment.roundToTwoDecimalPlaces creditAmount)
-          content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Prepaid_RechargeSuccess [("amount", rechargeAmount)] ("Recharge Successful!", "Your recharge worth Rs." <> rechargeAmount <> " is successful")
+          content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Prepaid_RechargeSuccess [("amount", rechargeAmount)] ("Recharge Successful!", "Your recharge worth " <> currencySymbol currency <> rechargeAmount <> " is successful")
           sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing FCM.PREPAID_RECHARGE_SUCCESS content person person.deviceToken
 
 updatePrepaidBalanceAndExpiry ::
@@ -965,7 +966,7 @@ updatePrepaidBalanceAndExpiry merchantId person driverFee = do
           >>= fromEitherM (\err -> InternalError ("Failed to credit prepaid balance: " <> show err))
       logInfo $ "Prepaid recharge completed " <> show person.id.getId
       let rechargeAmount = show (SPayment.roundToTwoDecimalPlaces driverFee.totalEarnings)
-      content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Prepaid_RechargeSuccess [("amount", rechargeAmount)] ("Recharge Successful!", "Your recharge worth Rs." <> rechargeAmount <> " is successful")
+      content <- buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Prepaid_RechargeSuccess [("amount", rechargeAmount)] ("Recharge Successful!", "Your recharge worth " <> currencySymbol driverFee.currency <> rechargeAmount <> " is successful")
       sendNotificationToDriver person.merchantOperatingCityId FCM.SHOW Nothing FCM.PREPAID_RECHARGE_SUCCESS content person person.deviceToken
       pure (fst newBalance, Nothing)
 

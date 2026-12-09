@@ -49,6 +49,7 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Finance hiding (runFinance)
+import Lib.Finance.Invoice.Email (currencySymbol)
 import qualified Lib.Finance.FinanceM as FinanceCtx (FinanceCtx (..))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
@@ -274,7 +275,7 @@ creditWalletForPaidDriverFees transporterConfig driver paymentOrderId feesBefore
     firstNotification <- Redis.setNxExpire ("WalletAutopayRechargeNotified:" <> fee.id.getId) (7 * 24 * 3600) True
     when firstNotification $
       fork "wallet autopay recharge notification" $ do
-        content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Wallet_AutopayRecharged [("amount", show (feeAmount fee))] ("Wallet recharged", "Rs." <> show (feeAmount fee) <> " has been added to your wallet by Autopay.")
+        content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Wallet_AutopayRecharged [("amount", show (feeAmount fee))] ("Wallet recharged", currencySymbol fee.currency <> show (feeAmount fee) <> " has been added to your wallet by Autopay.")
         sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_NOTIFY content driver driver.deviceToken
   forM_ latePaidWalletFees $ \fee -> do
     owner <- resolveWalletOwner fee.fleetOwnerId (cast fee.driverId)
