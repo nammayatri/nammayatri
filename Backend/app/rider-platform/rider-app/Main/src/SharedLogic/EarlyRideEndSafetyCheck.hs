@@ -53,6 +53,7 @@ getExpectedDropLocation booking
       DRB.MeterRideDetails _ -> True
       DRB.RentalDetails _ -> False
       DRB.EasyBookingDetails _ -> False
+      DRB.SharedRouteDetails _ -> False
       DRB.DeliveryDetails _ -> False
 
 isRideEndedEarly ::

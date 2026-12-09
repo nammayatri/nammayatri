@@ -14,6 +14,7 @@ import qualified Domain.Types.PassDetails
 import qualified Domain.Types.PassType
 import qualified Domain.Types.PurchasedPass
 import qualified Domain.Types.PurchasedPassPayment
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id)
 import qualified IssueManagement.Domain.Types.MediaFile
 import qualified Kernel.External.Payment.Interface
@@ -59,10 +60,10 @@ data PassAPIEntity = PassAPIEntity
   { amount :: Kernel.Types.Common.HighPrecMoney,
     autoApply :: Kernel.Prelude.Bool,
     benefit :: Data.Maybe.Maybe Domain.Types.Pass.Benefit,
-    benefitDescription :: Data.Text.Text,
+    benefitDescription :: Domain.Types.TranslationKey.TranslatedText,
     code :: Data.Text.Text,
     dayCountRecommendations :: Data.Maybe.Maybe [Kernel.Prelude.Int],
-    description :: Data.Maybe.Maybe Data.Text.Text,
+    description :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     documentsRequired :: [Domain.Types.Pass.PassDocumentType],
     dynamicDayCount :: Data.Maybe.Maybe Kernel.Prelude.Bool,
     eligibility :: Kernel.Prelude.Bool,
@@ -76,7 +77,7 @@ data PassAPIEntity = PassAPIEntity
     minDaysToSuggestRenewal :: Data.Maybe.Maybe Kernel.Prelude.Int,
     minFare :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
     minTripsAllowingOverlap :: Data.Maybe.Maybe Kernel.Prelude.Int,
-    name :: Data.Maybe.Maybe Data.Text.Text,
+    name :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     offer :: Data.Maybe.Maybe SharedLogic.Offer.CumulativeOfferResp,
     originalAmount :: Kernel.Types.Common.HighPrecMoney,
     referenceNumber :: Data.Maybe.Maybe Kernel.Prelude.Int,
@@ -93,6 +94,7 @@ data PassAPIEntity = PassAPIEntity
 data PassCalculateFareReq = PassCalculateFareReq
   { destinationStopCode :: Data.Text.Text,
     roundTrip :: Data.Maybe.Maybe Kernel.Prelude.Bool,
+    routeId :: Data.Maybe.Maybe Data.Text.Text,
     sourceStopCode :: Data.Text.Text,
     tripCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
     validityDays :: Data.Maybe.Maybe Kernel.Prelude.Int
@@ -112,7 +114,7 @@ data PassCalculateFareResp = PassCalculateFareResp
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data PassCategoryAPIEntity = PassCategoryAPIEntity {description :: Data.Text.Text, id :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory, name :: Data.Text.Text}
+data PassCategoryAPIEntity = PassCategoryAPIEntity {description :: Domain.Types.TranslationKey.TranslatedText, id :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory, name :: Domain.Types.TranslationKey.TranslatedText}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -124,12 +126,17 @@ data PassInfoAPIEntity = PassInfoAPIEntity {dynamicPasses :: [PassAPIEntity], pa
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PassRescheduleReq = PassRescheduleReq {day :: Data.Time.Day, routeId :: Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data PassSelectReq = PassSelectReq
   { destinationStopCode :: Data.Maybe.Maybe Data.Text.Text,
     imeiNumber :: Data.Text.Text,
     passPhotoMediaId :: Data.Maybe.Maybe (Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile),
     profilePicture :: Data.Maybe.Maybe Data.Text.Text,
     roundTrip :: Data.Maybe.Maybe Kernel.Prelude.Bool,
+    routeId :: Data.Maybe.Maybe Data.Text.Text,
     sourceStopCode :: Data.Maybe.Maybe Data.Text.Text,
     startDate :: Data.Time.Day,
     tripCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
@@ -145,18 +152,38 @@ data PassSelectionAPIEntity = PassSelectionAPIEntity
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PassSkipDaysReq = PassSkipDaysReq {days :: [Data.Time.Day], reason :: Data.Maybe.Maybe Data.Text.Text}
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data PassSlotAvailabilityResp = PassSlotAvailabilityResp
+  { availableSeats :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    booked :: Kernel.Prelude.Int,
+    canReschedule :: Kernel.Prelude.Bool,
+    capacity :: Data.Maybe.Maybe Kernel.Prelude.Int,
+    day :: Data.Time.Day,
+    departureTime :: Data.Maybe.Maybe Kernel.Prelude.UTCTime,
+    routeId :: Data.Text.Text
+  }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data PassSwitchDeviceIdReq = PassSwitchDeviceIdReq {deviceId :: Data.Maybe.Maybe Data.Text.Text, imeiNumber :: Data.Maybe.Maybe Data.Text.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data PassTypeAPIEntity = PassTypeAPIEntity
-  { catchline :: Data.Maybe.Maybe Data.Text.Text,
-    description :: Data.Maybe.Maybe Data.Text.Text,
+  { catchline :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
+    description :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     id :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
-    name :: Data.Maybe.Maybe Data.Text.Text,
+    name :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     passEnum :: Data.Maybe.Maybe Domain.Types.PassType.PassEnum,
-    title :: Data.Text.Text
+    title :: Domain.Types.TranslationKey.TranslatedText
   }
+  deriving stock (Generic, Show)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data PassUnskipDaysReq = PassUnskipDaysReq {days :: [Data.Time.Day]}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -214,7 +241,7 @@ data PurchasedPassTransactionAPIEntity = PurchasedPassTransactionAPIEntity
     id :: Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment,
     passCode :: Data.Text.Text,
     passId :: Data.Maybe.Maybe (Kernel.Types.Id.Id Domain.Types.Pass.Pass),
-    passName :: Data.Maybe.Maybe Data.Text.Text,
+    passName :: Data.Maybe.Maybe Domain.Types.TranslationKey.TranslatedText,
     passType :: Data.Maybe.Maybe Domain.Types.PassType.PassEnum,
     purchasedPassPaymentId :: Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment,
     refunds :: [RefundAPIEntity],
@@ -242,6 +269,9 @@ data RefundAPIEntity = RefundAPIEntity
 data RoutePassAPIEntity = RoutePassAPIEntity
   { destinationStopCode :: Data.Maybe.Maybe Data.Text.Text,
     destinationStopName :: Data.Maybe.Maybe Data.Text.Text,
+    routeId :: Data.Maybe.Maybe Data.Text.Text,
+    skipDays :: [Domain.Types.PurchasedPassPayment.SkipDay],
+    slotChanges :: [Domain.Types.PurchasedPassPayment.SlotChange],
     sourceStopCode :: Data.Maybe.Maybe Data.Text.Text,
     sourceStopName :: Data.Maybe.Maybe Data.Text.Text
   }

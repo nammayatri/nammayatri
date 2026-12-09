@@ -23,6 +23,7 @@ import Data.Text as T
 import qualified Domain.Action.Beckn.Common as Fields
 import qualified Domain.Action.Beckn.OnConfirm as DOnConfirm
 import Domain.Types
+import Domain.Types.SharedRoute (perSeatKey)
 import Environment
 import qualified EulerHS.Language as L
 import Kernel.Beam.Types (TxnIdKey (..))
@@ -64,7 +65,10 @@ onConfirm authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subsc
       let bppBookingId = case onConfirmReq of
             DOnConfirm.RideAssigned rideAssignedReq -> rideAssignedReq.bppBookingId
             DOnConfirm.BookingConfirmed bookingConfirmedReq -> bookingConfirmedReq.bppBookingId
-      Redis.whenWithLockRedis (onConfirmLockKey bppBookingId.getId) 60 $ do
+      -- a shared-route run is one BPP booking confirmed once per seat, each with its own transaction (perSeatKey)
+      isSharedRun <- maybe False (hasSharedRouteTrip . (.tripCategory)) <$> QBookingLite.findByBPPBookingIdLite bppBookingId
+      let seatKey = perSeatKey isSharedRun bppBookingId.getId transactionId
+      Redis.whenWithLockRedis (onConfirmLockKey seatKey) 60 $ do
         validatedReq <- DOnConfirm.validateRequest onConfirmReq transactionId isValueAddNP
         merchantOperatingCityId <- case validatedReq of
           DOnConfirm.ValidatedRideAssigned rideAssignedReq -> pure $ rideAssignedReq.booking.merchantOperatingCityId.getId
@@ -79,7 +83,7 @@ onConfirm authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subsc
               DOnConfirm.ValidatedRideAssigned rideAssignedReq -> rideAssignedReq.booking.tripCategory /= Just (OneWay MeterRide)
               _ -> True
           )
-          (Redis.whenWithLockRedis (onConfirmProcessingLockKey bppBookingId.getId) 60 $ DOnConfirm.onConfirm validatedReq)
+          (Redis.whenWithLockRedis (onConfirmProcessingLockKey seatKey) 60 $ DOnConfirm.onConfirm validatedReq)
     pure Ack
   where
     runInForkWithCheck message checkShouldFork action = do

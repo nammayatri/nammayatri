@@ -34,6 +34,7 @@ module Domain.Action.UI.Call
     getCallTwillioConnectedEntityTwiml,
     addCampaignData,
     handleCallStatus,
+    getDriverPhone,
   )
 where
 

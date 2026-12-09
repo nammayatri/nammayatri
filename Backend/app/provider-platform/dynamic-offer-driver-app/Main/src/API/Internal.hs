@@ -4,7 +4,6 @@ module API.Internal
   )
 where
 
-import qualified API.Action.UI.SharedCabInternal as SharedCabInternal
 import qualified API.Internal.Auth as Auth
 import qualified API.Internal.BetterDriverSearch as BetterDriverSearch
 import qualified API.Internal.BlackListedDrivers as BlackListedDrivers
@@ -54,7 +53,6 @@ import qualified API.Internal.TollChargeApproval as TollChargeApproval
 import qualified API.Internal.TollList as TollList
 import qualified API.Internal.TollUpsert as TollUpsert
 import qualified API.Internal.VehicleServiceTierList as VehicleServiceTierList
-import qualified API.Internal.VehicleTripOwner as VehicleTripOwner
 import qualified API.Internal.VerifyEmailUpdate as VerifyEmailUpdate
 import qualified API.Internal.ViolationDetection as ViolationDetection
 import qualified API.Internal.XyneWebhook as XyneWebhook
@@ -118,8 +116,6 @@ type API =
            :<|> SearchTryPoolStats.API
            :<|> VehicleServiceTierList.API
            :<|> BetterDriverSearch.API
-           :<|> SharedCabInternal.API
-           :<|> VehicleTripOwner.API
        )
 
 handler :: FlowServer API
@@ -178,5 +174,3 @@ handler =
     :<|> SearchTryPoolStats.handler
     :<|> VehicleServiceTierList.handler
     :<|> BetterDriverSearch.handler
-    :<|> SharedCabInternal.handler
-    :<|> VehicleTripOwner.handler

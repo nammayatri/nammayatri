@@ -30,6 +30,7 @@ import qualified Domain.Action.Beckn.Init as DInit
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.SearchRequest as Fields
+import Domain.Types.SharedRoute (perSeatKey)
 import Environment
 import qualified EulerHS.Language as L
 import Kernel.Beam.Types (TxnIdKey (..))
@@ -48,8 +49,10 @@ import Servant hiding (throwError)
 import qualified SharedLogic.Booking as SBooking
 import SharedLogic.Cancel
 import qualified SharedLogic.FarePolicy as SFP
+import qualified SharedLogic.SharedRun.Materialise as Materialise
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBC
+import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -103,11 +106,23 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
         then OSRInit.buildOndcScheduledRideInitReq transactionId reqV2 dInitReq
         else pure dInitReq
 
+    -- a seat on a shared-route run names the run it is on: the run (its search request, quote and booking, all keyed
+    -- by the run) is made from the first seat's init, so every seat's quote exists when it is validated below
+    whenJust dInitReq'.sharedRun $ \runSpec -> do
+      transporter <- QM.findById transporterId >>= fromMaybeM (MerchantNotFound transporterId.getId)
+      runMoc <- CQMOC.findByMerchantIdAndCity transporterId dInitReq'.bapCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantId: " <> transporterId.getId <> " city: " <> show dInitReq'.bapCity)
+      void $ Materialise.ensureRunFromInit transporter runMoc (Materialise.RunOrigin {bapId = dInitReq'.bapId, bapUri = dInitReq'.bapUri, integratedBppConfigId = Nothing}) runSpec
     let txnId = Just transactionId
+        -- a quote serves one search, so the fulfillment is the key; a shared-route run's quote is inited by every seat
+        -- on the run (one booking on the run per rider), each with its own transaction
         initFulfillmentId =
-          case dInitReq'.fulfillmentId of
-            DInit.DriverQuoteId (Id fId) -> fId
-            DInit.QuoteId (Id fId) -> fId
+          perSeatKey
+            (isJust dInitReq'.sharedRun)
+            ( case dInitReq'.fulfillmentId of
+                DInit.DriverQuoteId (Id fId) -> fId
+                DInit.QuoteId (Id fId) -> fId
+            )
+            transactionId
     Redis.whenWithLockRedis (initLockKey initFulfillmentId) 60 $ do
       mbProcessed :: Maybe Text <- Redis.withMasterRedis $ Redis.get (initProcessedKey initFulfillmentId)
       unless (isJust mbProcessed) $ do

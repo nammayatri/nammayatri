@@ -13,6 +13,7 @@ import Kernel.Types.APISuccess
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common (fromMaybeM, logDebug)
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Ride as QRide
 import qualified Tools.Fields as Fields
@@ -56,11 +57,21 @@ violationDetection ViolationDetectionReq {..} = do
                 Just (DTC.Rental _) -> logDebug $ "Skipping safety alert for rental ride with id" <> rideId.getId
                 Just (DTC.IntercityRental _ _) -> logDebug $ "Skipping safety alert for rental ride with id" <> rideId.getId
                 Just (DTC.InterCity _ _) -> logDebug $ "Skipping safety alert for intercity ride with id" <> rideId.getId
-                _ -> Notify.notifySafetyAlert booking (show $ Enums.RIDE_STOPPAGE)
+                _ -> do
+                  -- a shared-route run: every seat on board is told
+                  alerted <- if Seats.isSeat booking then Seats.onBoard rideId else pure [booking]
+                  forM_ alerted $ \b -> Notify.notifySafetyAlert b (show $ Enums.RIDE_STOPPAGE)
             else do
               logDebug $ "Anti-Violation detected for ride with id" <> rideId.getId
         _ -> logDebug $ "Skipping safety alert for ride with id" <> rideId.getId
-    RideStopReachedDetection _ -> do
+    RideStopReachedDetection stopReached -> do
       logDebug $ "Ride stop reached detected for ride:" <> rideId.getId
+      -- a shared-route run: the riders boarding at this stop see the driver reaching, as on any ride's pickup (the
+      -- driver's arrive-stop then says reached, and depart-stop starts their ride)
+      when (Seats.isSeat booking && ride.status == DRide.INPROGRESS) $ do
+        seats <- Seats.seatsBoardingAt booking (Just stopReached.stopCode) stopReached.location
+        forM_ seats $ \s -> Seats.safely "stop reaching" $ do
+          mbSeatRide <- Seats.seatRide s rideId
+          whenJust (mfilter ((== DRide.NEW) . (.status)) mbSeatRide) $ \seatRide -> Seats.notifySeatArrival s seatRide DRide.DRIVER_REACHING
 
   pure Success

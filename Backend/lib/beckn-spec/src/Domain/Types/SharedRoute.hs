@@ -12,28 +12,22 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | The knobs that make one shared-route service out of the common run-and-ticket spine: a bus line, a
--- corporate shuttle, a shared cab, a works bus are all the same code under different knob values.
+-- | The shared-route spine: a run of a fixed GTFS route driven by our own driver, serving many riders.
 --
--- Two records, one per side. The demand knobs live on the rider platform, as JSON inside the feed's
--- @integrated_bpp_config.provider_config@ (@DIRECTConfig.sharedKnobs@): they say how a passenger books,
--- holds a seat, boards and cancels. The supply knobs live on the driver platform, as JSON on the city's
--- @transporter_config.shared_run_config@: they say how a run is staffed and paid.
---
--- Every value exists from day one so a new product is a config change. Code dispatching on a knob may
--- still refuse a value nobody has needed yet (see @notImplemented@ in each platform's Knobs module), and
--- 'validateDemandKnobs' / 'validateSupplyKnobs' reject pairs that make no sense together.
+-- The supply knobs live on the driver platform, as JSON on the city's @transporter_config.shared_run_config@:
+-- they say how a run is staffed and paid; 'validateSupplyKnobs' rejects pairs that make no sense together.
+-- The run itself is named by 'sharedRunKey' and described to the driver platform by a 'SharedRunSpec' in
+-- a seat's Beckn init (tag group SHARED_RUN_INFO); 'perSeatKey' scopes Beckn lock keys to one seat of a run.
 module Domain.Types.SharedRoute where
 
+import qualified Data.ByteString as BS
 import Data.OpenApi (ToSchema)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+import Data.Time (Day, UTCTime)
+import qualified Data.UUID as UUID
+import qualified Data.UUID.V5 as UUIDV5
 import EulerHS.Prelude
-
--- | How much of the path is fixed. FIXED follows the GTFS shape stop by stop; CORRIDOR keeps the stops but
--- lets the driver pick the way between them; FREE is only a start and an end (not used by any product yet).
-data RouteShape = FIXED | CORRIDOR | FREE
-  deriving stock (Show, Read, Eq, Ord, Generic, Bounded, Enum)
-  deriving anyclass (FromJSON, ToJSON, ToSchema)
 
 -- | Where the departure times come from. TIMETABLED runs exist in the GTFS calendar before anyone books;
 -- HEADWAY runs leave every N minutes while there is a vehicle; ON_DEMAND runs start when a driver opens one.
@@ -41,23 +35,9 @@ data ScheduleMode = TIMETABLED | HEADWAY | ON_DEMAND
   deriving stock (Show, Read, Eq, Ord, Generic, Bounded, Enum)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
--- | UNLIMITED never refuses a ticket (city bus, metro). CAPACITY counts riders against the vehicle's seats
--- per stop range (shared cab). RESERVED hands out numbered seats (shuttle, intercity bus). MIXED reserves
--- some and keeps the rest as capacity.
-data SeatMode = UNLIMITED | CAPACITY | RESERVED | MIXED
-  deriving stock (Show, Read, Eq, Ord, Generic, Bounded, Enum)
-  deriving anyclass (FromJSON, ToJSON, ToSchema)
-
 -- | PRE_BOOK: a ticket before the run leaves. WALK_ON: no ticket in the app, the rider just boards and the
 -- driver counts them. BOTH: either. INSTANT: book and board within minutes, the cab is already moving.
 data BookingMode = PRE_BOOK | WALK_ON | BOTH | INSTANT
-  deriving stock (Show, Read, Eq, Ord, Generic, Bounded, Enum)
-  deriving anyclass (FromJSON, ToJSON, ToSchema)
-
--- | Who binds a passenger to a vehicle. NO_ALLOCATION: the rider boards whatever comes. PRE_ASSIGNED: the
--- ticket is on one scheduled run and the driver platform staffs that run. LIVE: the rider platform picks a
--- moving cab for each booking and may change its mind (shared cab).
-data AllocationMode = NO_ALLOCATION | PRE_ASSIGNED | LIVE
   deriving stock (Show, Read, Eq, Ord, Generic, Bounded, Enum)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
@@ -94,22 +74,6 @@ data SharedPassengerState = WAITING | BOARDED | NO_SHOW | DROPPED | CANCELLED
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
 -- | Demand-side knobs, on the rider platform per feed (integrated bpp config).
-data SharedDemandKnobs = SharedDemandKnobs
-  { route :: RouteShape,
-    schedule :: ScheduleMode,
-    seats :: SeatMode,
-    booking :: BookingMode,
-    allocation :: AllocationMode,
-    boarding :: BoardingMode,
-    -- | Minutes before departure until which a rider may cancel without the no-show consequence.
-    -- Nothing: cancel is free until departure.
-    cancelCutoffMinutes :: Maybe Int,
-    noShowConsequence :: NoShowConsequence
-  }
-  deriving stock (Show, Eq, Generic)
-  deriving anyclass (FromJSON, ToJSON, ToSchema)
-
--- | Supply-side knobs, on the driver platform per city (transporter config).
 data SharedSupplyKnobs = SharedSupplyKnobs
   { schedule :: ScheduleMode,
     -- | GTFS feed keys (integrated bpp config @feed_key@, same on both platforms) whose timetables this city
@@ -131,19 +95,6 @@ data SharedSupplyKnobs = SharedSupplyKnobs
 
 -- | Pairs of demand knobs that cannot work together. Checked when the knobs are read, so a bad config fails
 -- loudly at the first booking rather than quietly at boarding.
-validateDemandKnobs :: SharedDemandKnobs -> Either Text ()
-validateDemandKnobs k =
-  firstFailure
-    [ (k.seats `elem` [RESERVED, MIXED] && k.booking == WALK_ON, "RESERVED or MIXED seats need a booking before boarding; WALK_ON has none"),
-      (k.allocation == LIVE && k.schedule == TIMETABLED, "LIVE allocation picks a moving vehicle; a TIMETABLED run is fixed before anyone books"),
-      (k.allocation == PRE_ASSIGNED && k.schedule == ON_DEMAND, "PRE_ASSIGNED needs a run that exists before the booking; ON_DEMAND runs do not"),
-      (k.boarding == OTP && k.booking == WALK_ON, "OTP boarding needs a booking to carry the OTP; WALK_ON has none"),
-      (k.route == FREE && k.schedule == TIMETABLED, "a FREE route has no stops to timetable"),
-      (maybe False (< 0) k.cancelCutoffMinutes, "cancelCutoffMinutes must not be negative"),
-      (k.noShowConsequence /= NO_CONSEQUENCE && k.booking == WALK_ON, "a no-show consequence needs a booking to apply it to; WALK_ON has none")
-    ]
-
--- | Supply knobs that cannot work together.
 validateSupplyKnobs :: SharedSupplyKnobs -> Either Text ()
 validateSupplyKnobs k =
   firstFailure
@@ -161,3 +112,43 @@ firstFailure :: [(Bool, Text)] -> Either Text ()
 firstFailure checks = case [msg | (failed, msg) <- checks, failed] of
   [] -> Right ()
   msgs -> Left (T.intercalate "; " msgs)
+
+-- | One stop of a shared-route run as the rider platform plans it: its code (the GTFS stop id, or the planner's), what
+-- the rider sees it called, where it is and when the run is there (UTC). The run's stops come in driving order.
+data SharedRunStop = SharedRunStop
+  { code :: Text,
+    name :: Maybe Text,
+    lat :: Double,
+    lon :: Double,
+    time :: UTCTime
+  }
+  deriving (Generic, Show, Eq, ToJSON, FromJSON, ToSchema)
+
+-- | A run the rider platform asks the driver platform for, carried in the first seat's Beckn init (tag group
+-- SHARED_RUN_INFO): the route, the trip (one run of the route on the service day), the day, the stops, and in manual
+-- mode the driver ops chose for it. Every seat of the run inits with the same spec; the run is made once.
+data SharedRunSpec = SharedRunSpec
+  { routeCode :: Text,
+    tripId :: Text,
+    serviceDate :: Day,
+    stops :: [SharedRunStop],
+    driverMobileNumber :: Maybe Text,
+    driverMobileCountryCode :: Maybe Text
+  }
+  deriving (Generic, Show, Eq, ToJSON, FromJSON, ToSchema)
+
+-- | The one id both platforms give a run: a name-based UUID (v5) of the route, the trip and the service day. On the
+-- driver platform it is the run's quote id, booking id and transaction id; on the rider platform every seat's quote
+-- item id and the booking's BPP booking id, and the entity the run's stops are mapped under. Fits the 36-character id
+-- columns, and either side computes it without asking the other.
+-- | A Beckn lock or idempotency key for a message about a booking. A ride's key is the booking's alone; a shared-route
+-- run is one booking that every seat inits and confirms with a transaction of its own, so a seat's key carries that
+-- transaction too, and one seat's message does not drop another's. Only runs get the suffix: a plain ride keeps the
+-- key it always had, so pods of different versions in one release agree on it.
+perSeatKey :: Bool -> Text -> Text -> Text
+perSeatKey isSharedRun key transactionId = if isSharedRun then key <> ":" <> transactionId else key
+
+sharedRunKey :: Text -> Text -> Day -> Text
+sharedRunKey routeCode tripId day =
+  UUID.toText . UUIDV5.generateNamed UUID.nil . BS.unpack . TE.encodeUtf8 $
+    "sharedRun:" <> routeCode <> ":" <> tripId <> ":" <> show day

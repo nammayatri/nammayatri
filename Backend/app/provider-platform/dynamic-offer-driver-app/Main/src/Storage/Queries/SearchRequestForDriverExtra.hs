@@ -57,7 +57,6 @@ createManyWithPersons persons srds = do
       void $ Hedis.withCrossAppRedis $ Hedis.zAddExp (searchReqestForDriverkey driverId) (getId $ Domain.id srd) (round $ utcToMilliseconds now) (fromInteger searchReqestForDriverkeyExpiry)
     createWithKV srd
   where
-
     clearOldSrfdIds :: (MonadFlow m, HedisFlow m r) => Text -> m ()
     clearOldSrfdIds driverId = do
       now <- getCurrentTime

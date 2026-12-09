@@ -12,36 +12,55 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | What a shared-route run earns when it ends (R5). A run is priced by its passengers, not its distance: the fare is
--- the sum of the ticket fares of the riders who boarded (the session's trip earnings, dropped riders included), and the
+-- | What a shared-route run earns when it ends (R5). A run is priced by its seats, not its distance: the fare is the
+-- sum of the fares of the riders who boarded (the rider platform's seat list, dropped riders included), and the
 -- platform's take follows the city's driver fee knob: the fare policy's commission config on that fare, or nothing at all.
 module SharedLogic.SharedRun.Fare
-  ( runFareAtEnd,
+  ( RunFareFlow,
+    runFareAtEnd,
     commissionAtEnd,
   )
 where
 
+import qualified Data.HashMap.Strict as HM
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.FareParameters as DFP
 import qualified Domain.Types.FarePolicy as DFPolicy
 import qualified Domain.Types.Ride as DRide
-import qualified Domain.Types.SharedCabSession as Fields
 import qualified Domain.Types.TransporterConfig as DTC
 import Kernel.Prelude
+import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.SharedRun.Knobs as Knobs
-import qualified SharedLogic.SharedRun.Session as RunSession
 
--- | The run's fare from its session, as fresh fare parameters: the ticket sum is the base fare and every distance,
--- time and surcharge component the quote carried is cleared, so the fare breakup shows what the run really earned.
-runFareAtEnd :: RunSession.RunSessionFlow m r => DRB.Booking -> DRide.Ride -> m (HighPrecMoney, DFP.FareParameters)
+type RunFareFlow m r =
+  ( MonadFlow m,
+    CoreMetrics m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    HasRequestId r,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["appBackendBapInternal" ::: CallBAPInternal.AppBackendBapInternal]
+  )
+
+-- | The run's fare from its seats, as fresh fare parameters: the seat sum is the base fare and every distance, time and
+-- surcharge component the quote carried is cleared, so the fare breakup shows what the run really earned. A seat list
+-- the rider platform cannot give leaves the run at zero, logged.
+runFareAtEnd :: RunFareFlow m r => DRB.Booking -> DRide.Ride -> m (HighPrecMoney, DFP.FareParameters)
 runFareAtEnd booking ride = do
-  session <- RunSession.runSession ride
-  let fare = fromMaybe 0 session.tripEarnings
-  logInfo $ "shared run " <> ride.id.getId <> " ends with fare " <> show fare <> " from its passengers' tickets"
+  bap <- asks (.appBackendBapInternal)
+  passengers <-
+    withTryCatch "sharedRun:fareSeats" (CallBAPInternal.getSharedRunPassengers bap.apiKey bap.url ride.id.getId) >>= \case
+      Right passengers -> pure passengers
+      Left err -> do
+        logError $ "shared run " <> ride.id.getId <> ": the rider platform gave no seat list at run end, fare left at 0: " <> show err
+        pure []
+  let fare = sum [p.fare | p <- passengers, p.boarded || p.dropped]
+  logInfo $ "shared run " <> ride.id.getId <> " ends with fare " <> show fare <> " from " <> show (length passengers) <> " seats"
   fareParamsId <- generateGUID
   now <- getCurrentTime
   let quoteParams = booking.fareParams

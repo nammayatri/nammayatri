@@ -44,6 +44,7 @@ import Servant hiding (throwError)
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.Cancel as SharedCancel
 import qualified SharedLogic.Reschedule as SReschedule
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.Queries.Booking as QRB
@@ -143,5 +144,8 @@ cancel bookingId (personId, merchantId) req =
         SReschedule.ensureNotBeingRescheduled booking
         mRide <- B.runInReplica $ QR.findActiveByRBId booking.id
         dCancelRes <- DCancel.cancel booking mRide req SBCR.ByUser
-        void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate
+        -- a seat on a shared-route run leaves the run here only: a Beckn cancel would carry the run's booking and
+        -- cancel the run for every seat
+        unless (Seats.isSeat booking) $
+          void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate
         return Success

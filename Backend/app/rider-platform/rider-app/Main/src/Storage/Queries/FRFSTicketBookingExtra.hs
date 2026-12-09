@@ -145,7 +145,7 @@ findAllConfirmedByTripId tripId = do
 -- | The manifest of one shared-route run: every CONFIRMED booking placed on the driver platform's ride for that run
 -- (rideId is set when the ticket is issued against a materialised run, or when the allocator moves a passenger to
 -- another run). Cancelled bookings drop out here; the passenger state of the rest is derived in
--- SharedLogic.SharedRoute.Passenger.
+-- the shared-route passenger manifest.
 findAllConfirmedByRideId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Text -> m [FRFSTicketBooking]
 findAllConfirmedByRideId rideId =
   findAllWithKV
@@ -171,3 +171,20 @@ findAllConfirmedByWaybillNo waybillNo = do
 findAllByIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Id FRFSTicketBooking] -> m [FRFSTicketBooking]
 findAllByIds [] = pure []
 findAllByIds ids = findAllWithKV [Se.Is Beam.id $ Se.In (getId <$> ids)]
+
+-- | A pass term's bookings starting in [dayStart, dayEnd): the shuttle daily issue job's "already issued for day D?"
+-- check, so a rerun never issues a second ticket. overrideAppliedEntityId is the PurchasedPassPayment id.
+findAllByOverrideAppliedEntityIdAndStartTimeRange ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Text ->
+  UTCTime ->
+  UTCTime ->
+  m [FRFSTicketBooking]
+findAllByOverrideAppliedEntityIdAndStartTimeRange entityId dayStart dayEnd =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.overrideAppliedEntityId $ Se.Eq (Just entityId),
+          Se.Is Beam.startTime $ Se.GreaterThanOrEq (Just dayStart),
+          Se.Is Beam.startTime $ Se.LessThan (Just dayEnd)
+        ]
+    ]

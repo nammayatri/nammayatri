@@ -28,7 +28,6 @@ import qualified Domain.Types.PurchasedPassPayment as DPPP
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.RouteDetails as DRD
 import qualified Domain.Types.Seat as Seat
-import qualified Domain.Types.SharedRoute as DSharedRoute
 import qualified Domain.Types.StationType as DStationType
 import qualified Domain.Types.Trip as DTrip
 import qualified Domain.Types.VehicleSeatLayoutMapping as DVSLM
@@ -64,7 +63,6 @@ import SharedLogic.FRFSStatus
 import SharedLogic.FRFSUtils
 import SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.SharedRoute.Knobs as SharedRouteKnobs
 import Storage.Beam.Payment ()
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.BecknConfig as CQBC
@@ -97,11 +95,6 @@ data SeatHoldParams = SeatHoldParams
     shpSeatBitMapTtl :: Int
   }
 
-sharedCabWithoutRun :: DIBC.IntegratedBPPConfig -> DFRFSQuote.FRFSQuote -> Bool
-sharedCabWithoutRun integratedBppConfig quote =
-  getServiceTierTypeFromRouteStationsJson quote.routeStationsJson == Just Spec.SHARED_CAB
-    && maybe True ((== DSharedRoute.LIVE) . (.allocation)) (SharedRouteKnobs.demandKnobsOf integratedBppConfig)
-
 -- | Set when the created booking is a reschedule staging booking: it becomes the old booking's child
 -- (parentBookingId) and is pinned to the old payment (oldFrfsPaymentId) so no second payment row is made.
 data RescheduleCtx = RescheduleCtx
@@ -113,8 +106,6 @@ confirmAndUpsertBooking :: (CallExternalBPP.FRFSConfirmFlow m r c, HasField "clo
 confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse isSingleMode mbIsMockPayment integratedBppConfig mbRequestedTripId isSpotBooking mbVehicleNumber mbRescheduleCtx mbPurchasedPassPaymentId passSelectionAuthoritative = do
   Metrics.withTimeFRFSMerchant "frfsConfirm" "confirmLockTotal" quote.merchantId.getId $
     Hedis.withWaitAndLockMasterCloudCrossAppRedis "frfsConfirm" "waitForConfirmLock" (mkConfirmLockKey quote.searchId.getId) confirmLockTtlSec confirmLockRetryDelayMicros $ do
-      when (sharedCabWithoutRun integratedBppConfig quote) $
-        throwError (InvalidRequest "Shared cab bookings are not available")
       quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId quote.id
       mbBooking <- QFRFSTicketBooking.findBySearchId quote.searchId
       riderConfig <-

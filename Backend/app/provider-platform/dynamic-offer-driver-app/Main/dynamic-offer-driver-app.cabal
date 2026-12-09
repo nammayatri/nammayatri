@@ -104,7 +104,6 @@ library
       API.Internal.TollList
       API.Internal.TollUpsert
       API.Internal.VehicleServiceTierList
-      API.Internal.VehicleTripOwner
       API.Internal.VerifyEmailUpdate
       API.Internal.ViolationDetection
       API.Internal.XyneWebhook
@@ -377,13 +376,10 @@ library
       Domain.Action.Internal.SendPasswordResetEmail
       Domain.Action.Internal.SendSMS
       Domain.Action.Internal.SendWelcomeEmail
-      Domain.Action.Internal.SharedCabAllocation
-      Domain.Action.Internal.SharedCabDemandNudge
       Domain.Action.Internal.SpecialLocationUpsert
       Domain.Action.Internal.StopDetection
       Domain.Action.Internal.TollUpsert
       Domain.Action.Internal.VehicleServiceTierList
-      Domain.Action.Internal.VehicleTripOwner
       Domain.Action.Internal.VerifyEmailUpdate
       Domain.Action.Internal.ViolationDetection
       Domain.Action.UI.Aarokya
@@ -498,6 +494,7 @@ library
       Domain.Action.UI.Ride.EndRide.RecomputeDecision
       Domain.Action.UI.Ride.EndRide.TollDecision
       Domain.Action.UI.Ride.EndRideRequirements
+      Domain.Action.UI.Ride.SharedRun
       Domain.Action.UI.Ride.StartRide
       Domain.Action.UI.Ride.StartRide.Internal
       Domain.Action.UI.RideDetails
@@ -509,8 +506,6 @@ library
       Domain.Action.UI.SearchRequestForDriver
       Domain.Action.UI.SearchRequestLocation
       Domain.Action.UI.SearchRoute
-      Domain.Action.UI.SharedCab
-      Domain.Action.UI.SharedCabInternal
       Domain.Action.UI.SocialLogin
       Domain.Action.UI.Sos
       Domain.Action.UI.SpecialLocation
@@ -885,11 +880,9 @@ library
       SharedLogic.SearchTry
       SharedLogic.SearchTryLocker
       SharedLogic.Settlement
-      SharedLogic.SharedCab.RiderClient
       SharedLogic.SharedRun.Fare
       SharedLogic.SharedRun.Knobs
       SharedLogic.SharedRun.Materialise
-      SharedLogic.SharedRun.Session
       SharedLogic.SocialLogin
       SharedLogic.SpecialLocationUpsert
       SharedLogic.SpecialZoneDriverDemand
@@ -1442,8 +1435,6 @@ library
       API.Action.UI.ReferralPayout
       API.Action.UI.RideEvidence
       API.Action.UI.SearchRoute
-      API.Action.UI.SharedCab
-      API.Action.UI.SharedCabInternal
       API.Action.UI.SocialLogin
       API.Action.UI.Sos
       API.Action.UI.SpecialLocation
@@ -1645,8 +1636,6 @@ library
       API.Types.UI.ReferralPayout
       API.Types.UI.RideEvidence
       API.Types.UI.SearchRoute
-      API.Types.UI.SharedCab
-      API.Types.UI.SharedCabInternal
       API.Types.UI.SocialLogin
       API.Types.UI.Sos
       API.Types.UI.SpecialLocationWarrior
