@@ -2015,13 +2015,19 @@ recreateIssueChatsWith resolvePlaceholder issueReport language identifier =
                 label = (.label) . fst =<< mbIssueOptionTranslation
             pure [mkChatDetail item.chatId item.timestamp Text USER (mbIssueOption <&> (.option)) Nothing Nothing label]
           IssueDescription -> pure [mkChatDetail item.chatId item.timestamp Text USER (Just issueReport.description) Nothing Nothing Nothing]
-          MediaFile -> do
-            mediaFile <- CQMF.findById (Id item.chatId) identifier >>= fromMaybeM (FileDoesNotExist item.chatId)
-            let mediaUrl = case mediaFile.status of
-                  Just D.COMPLETED -> Just mediaFile.url
-                  Nothing -> Just mediaFile.url
-                  _ -> Nothing
-            pure [mkChatDetail item.chatId item.timestamp (mediaTypeToMessageType mediaFile._type) USER mediaUrl Nothing Nothing Nothing]
+          -- A dangling media reference must not fail the whole chat history
+          -- (and with it the dashboard issue info call) — skip just that entry.
+          MediaFile ->
+            CQMF.findById (Id item.chatId) identifier >>= \case
+              Nothing -> do
+                logWarning $ "Skipping missing media file " <> item.chatId <> " in chats of issue report " <> issueReport.id.getId
+                pure []
+              Just mediaFile -> do
+                let mediaUrl = case mediaFile.status of
+                      Just D.COMPLETED -> Just mediaFile.url
+                      Nothing -> Just mediaFile.url
+                      _ -> Nothing
+                pure [mkChatDetail item.chatId item.timestamp (mediaTypeToMessageType mediaFile._type) USER mediaUrl Nothing Nothing Nothing]
       )
       issueReport.chats
   where
@@ -2069,6 +2075,15 @@ mediaFileToTicketUri iHandle mf = do
 -------------------------------------------------------------------------
 -- Live chat (rider/driver-side) --------------------------------------
 
+-- | The 'DCM.ChatSenderType' a rider/driver's own live chat messages are
+-- stored under for the given side. Dashboard unread counts and mark-read must
+-- use this too, or driver-side messages are never seen as unread.
+chatSenderTypeFor :: Identifier -> DCM.ChatSenderType
+chatSenderTypeFor = \case
+  CUSTOMER -> DCM.SENDER_RIDER
+  DRIVER -> DCM.SENDER_DRIVER
+  IGM -> DCM.SENDER_DRIVER
+
 -- | Rider (or driver) posts a chat message against an existing issue.
 -- Enforces that the caller owns the issue before persisting. After the local
 -- ChatMessage row is written, the message is forwarded to the merchant's
@@ -2095,10 +2110,7 @@ createChatMessage personId issueReportId identifier issueHandle req = do
   now <- getCurrentTime
   msgId <- generateGUID
   let mediaIds = fromMaybe [] req.mediaFileIds
-      senderType = case identifier of
-        CUSTOMER -> DCM.SENDER_RIDER
-        DRIVER -> DCM.SENDER_DRIVER
-        IGM -> DCM.SENDER_DRIVER
+      senderType = chatSenderTypeFor identifier
       chatMsg =
         DCM.ChatMessage
           { id = msgId,
