@@ -521,6 +521,7 @@ apis:
 
   # Towing: vehicle_recovery rows (recoveryType Towing), created when a Towing violation is approved, see SharedLogic/Towing.hs
   # Also the tow agent's list of its own jobs: the seed grants this route to parking_towing.field too, and an agent only gets its own.
+  # placeId "*" lists every place of the city (each row names its place), so an agent or agency sees all its jobs in one list.
   - GET:
       endpoint: /ticket/places/{placeId}/towing
       name: GetTicketPlaceTowings
@@ -533,6 +534,7 @@ apis:
         - agentId: Text
         - limit: Int
         - offset: Int
+        - withAgents: Bool # an agency also gets its own tow agents in "agents"; ignored for every other caller
       response:
         type: TowingListResp
       helperApiExtra:
@@ -750,10 +752,18 @@ types:
     paymentStatus: RecoveryPaymentStatus
     createdAt: UTCTime
     deliveredAt: Maybe UTCTime
+    ticketPlaceId: Maybe Text
+    placeName: Maybe Text # filled in lists only; a towing role may not read places
 
   TowingListResp:
     requests: "[TowingSummary]"
     summary: Summary
+    agents: Maybe [TowingAgentView] # only for an agency that asked withAgents
+
+  TowingAgentView:
+    id: Text # the agent's dashboard person id, what Assign takes
+    name: Text
+    phone: Text
 
   TowingResp:
     request: TowingSummary

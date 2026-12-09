@@ -89,6 +89,7 @@ library
       API.Internal.XyneWebhook
       API.MetaWhatsappWebhook
       API.OnixBapWebhook
+      API.ParkingVendorWebhook
       API.Types.Dashboard.AppManagement.OrphanInstances.MerchantOnboarding
       API.Types.Dashboard.AppManagement.OrphanInstances.TicketDashboard
       API.Types.Dashboard.AppManagement.OrphanInstances.TransitOperator
@@ -385,6 +386,7 @@ library
       Domain.Action.UI.Offers
       Domain.Action.UI.OpenMeter
       Domain.Action.UI.ParkingBooking
+      Domain.Action.UI.ParkingVendorWebhook
       Domain.Action.UI.PartnerBookingStatement
       Domain.Action.UI.PartnerOrganizationFRFS
       Domain.Action.UI.Pass

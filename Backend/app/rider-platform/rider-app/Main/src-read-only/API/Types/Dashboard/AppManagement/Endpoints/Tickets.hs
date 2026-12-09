@@ -206,6 +206,10 @@ data TowingAgencyView = TowingAgencyView {coversPlace :: Kernel.Prelude.Bool, id
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data TowingAgentView = TowingAgentView {id :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, phone :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data TowingDetail = TowingDetail
   { assignedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     cancelReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -245,7 +249,7 @@ data TowingFieldResp = TowingFieldResp {photosAdded :: Kernel.Prelude.Int, reque
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data TowingListResp = TowingListResp {requests :: [TowingSummary], summary :: Dashboard.Common.Summary}
+data TowingListResp = TowingListResp {agents :: Kernel.Prelude.Maybe [TowingAgentView], requests :: [TowingSummary], summary :: Dashboard.Common.Summary}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -350,7 +354,9 @@ data TowingSummary = TowingSummary
     destinationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
     paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
+    placeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus,
+    ticketPlaceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     totalFee :: Kernel.Types.Common.HighPrecMoney,
     truckRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     vehicleNumber :: Kernel.Prelude.Text,
@@ -1036,9 +1042,13 @@ type GetTicketPlaceTowings =
                                                      :> ( QueryParam
                                                             "offset"
                                                             Kernel.Prelude.Int
-                                                            :> Get
-                                                                 ('[JSON])
-                                                                 TowingListResp
+                                                            :> ( QueryParam
+                                                                   "withAgents"
+                                                                   Kernel.Prelude.Bool
+                                                                   :> Get
+                                                                        ('[JSON])
+                                                                        TowingListResp
+                                                               )
                                                         )
                                                  )
                                           )
@@ -1067,11 +1077,15 @@ type GetTicketPlaceTowingsHelper =
                                                             "offset"
                                                             Kernel.Prelude.Int
                                                             :> ( QueryParam
-                                                                   "requestorId"
-                                                                   Kernel.Prelude.Text
-                                                                   :> Get
-                                                                        ('[JSON])
-                                                                        TowingListResp
+                                                                   "withAgents"
+                                                                   Kernel.Prelude.Bool
+                                                                   :> ( QueryParam
+                                                                          "requestorId"
+                                                                          Kernel.Prelude.Text
+                                                                          :> Get
+                                                                               ('[JSON])
+                                                                               TowingListResp
+                                                                      )
                                                                )
                                                         )
                                                  )
@@ -1370,7 +1384,7 @@ data TicketsAPIs = TicketsAPIs
     getTicketPlaceViolation :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> EulerHS.Types.EulerClient ParkingViolation)),
     postTicketPlaceViolationRespond :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (ParkingViolationRespondReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess)))),
     getTicketCityViolations :: (Kernel.Prelude.Maybe (Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Domain.Types.Alert.VehicleViolation.VehicleViolationType) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> EulerHS.Types.EulerClient [ParkingViolation]))))))),
-    getTicketPlaceTowings :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Prelude.Maybe (VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient TowingListResp))))))),
+    getTicketPlaceTowings :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Prelude.Maybe (VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Bool) -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient TowingListResp)))))))),
     getTicketPlaceTowingAgencies :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> EulerHS.Types.EulerClient TowingAgenciesResp),
     getTicketPlaceTowing :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient TowingDetail))),
     postTicketPlaceTowingManage :: (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery -> (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> (TowingManageReq -> EulerHS.Types.EulerClient TowingManageResp)))),

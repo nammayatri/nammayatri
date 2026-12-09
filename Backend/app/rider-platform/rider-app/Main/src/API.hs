@@ -33,6 +33,7 @@ import qualified API.Internal as Internal
 import qualified API.MetaWhatsappWebhook as MetaWhatsappWebhook
 import qualified API.MetaXyneDeskWebhook as MetaXyneDeskWebhook
 import qualified API.OnixBapWebhook as OnixBapWebhook
+import qualified API.ParkingVendorWebhook as ParkingVendorWebhook
 import qualified API.UI as UI
 import qualified Data.ByteString as BS
 import Data.OpenApi hiding (Header)
@@ -105,6 +106,7 @@ type MainAPI =
     :<|> FRFSMetrics.API
     :<|> MetaWhatsappWebhook.API
     :<|> MetaXyneDeskWebhook.API
+    :<|> ParkingVendorWebhook.API
 
 riderAPI :: Proxy API
 riderAPI = Proxy
@@ -140,6 +142,7 @@ mainServer =
     :<|> FRFSMetrics.handler
     :<|> MetaWhatsappWebhook.handler
     :<|> MetaXyneDeskWebhook.handler
+    :<|> ParkingVendorWebhook.handler
 
 type SwaggerAPI = "swagger" :> Get '[HTML] BS.ByteString
 
