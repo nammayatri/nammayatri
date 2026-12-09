@@ -17,6 +17,7 @@ import Control.Applicative ((<|>))
 import qualified Control.Concurrent
 import Data.Aeson as A
 import Data.Coerce (coerce)
+import Data.Either (lefts, rights)
 import qualified Data.Geohash as Geohash
 import qualified Data.HashMap.Strict as HM
 import qualified Data.List as List
@@ -56,6 +57,7 @@ import Kernel.Storage.Esqueleto.Config
 import qualified Kernel.Storage.Hedis as Hedis
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import qualified Kernel.Types.Beckn.Context as Context
+import Kernel.Types.Forkable (Forkable)
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
@@ -1176,35 +1178,37 @@ localTimeToDayOfWeekAndHour localTime =
       hourOfDay = todHour $ localTimeOfDay localTime
    in (dayWeek, hourOfDay)
 
--- | First-Just short-circuit over a list of monadic lookups: runs each action
--- in order and stops as soon as one yields 'Just', skipping the remaining IO.
-firstJustIO :: Monad m => [m (Maybe a)] -> m (Maybe a)
-firstJustIO [] = pure Nothing
-firstJustIO (x : xs) = x >>= maybe (firstJustIO xs) (pure . Just)
-
 -- | Congestion multipliers are pre-aggregated averages written by the
--- CongestionChargeAvg allocator job. Read them most-specific-first and stop at
--- the first level that has a value: geohash+distanceBin -> geohash -> city.
-getCongestionMultiplier ::
+-- CongestionChargeAvg allocator job. Each of current and past resolves to the
+-- most specific level that has a value: geohash+distanceBin -> geohash -> city.
+-- All six keys plus the rain key are read in one multi-key round trip
+-- ('Hedis.mGetClusterWithKeys' pipelines one MGET per cluster slot) and the
+-- first present value is then picked in that same order.
+getCongestionAndRain ::
   (MonadFlow m, CacheFlow m r) =>
   Text ->
   Text ->
   Text ->
-  m (Maybe Double, Maybe Double)
-getCongestionMultiplier geohash distanceBin cityId = do
-  (congestionMultiplier :: Maybe Double) <-
-    firstJustIO
-      [ Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithGeohashAndDistanceBin geohash distanceBin,
-        Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithGeohash geohash,
-        Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithCity cityId
-      ]
-  (congestionMultiplierPast :: Maybe Double) <-
-    firstJustIO
-      [ Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithGeohashAndDistanceBinPast geohash distanceBin,
-        Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithGeohashPast geohash,
-        Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithCityPast cityId
-      ]
-  return (congestionMultiplier, congestionMultiplierPast)
+  m (Maybe Double, Maybe Double, Maybe Text)
+getCongestionAndRain geohash distanceBin cityId = do
+  let currentKeys =
+        [ mkCongestionKeyWithGeohashAndDistanceBin geohash distanceBin,
+          mkCongestionKeyWithGeohash geohash,
+          mkCongestionKeyWithCity cityId
+        ]
+      pastKeys =
+        [ mkCongestionKeyWithGeohashAndDistanceBinPast geohash distanceBin,
+          mkCongestionKeyWithGeohashPast geohash,
+          mkCongestionKeyWithCityPast cityId
+        ]
+      rainKey = mkRainStatusKey geohash
+  -- The congestion and rain values have different types, so read them as raw JSON
+  -- values and decode each by its own type below.
+  found <- Map.fromList <$> Hedis.withCrossAppRedis (Hedis.mGetClusterWithKeys @A.Value (currentKeys <> pastKeys <> [rainKey]))
+  let pick :: FromJSON a => [Text] -> Maybe a
+      pick keys = listToMaybe $ mapMaybe (\k -> Map.lookup k found >>= resultToMaybe . A.fromJSON) keys
+      resultToMaybe = \case A.Success v -> Just v; A.Error _ -> Nothing
+  pure (pick currentKeys, pick pastKeys, pick [rainKey])
 
 -- | All Redis-derived inputs (plus the random toss) that the dynamic-pricing
 -- logic consumes. congestion / rain / toss are independent of vehicleCategory;
@@ -1268,8 +1272,7 @@ fetchSharedDynamicPricingInputs ::
   Text ->
   m (Maybe Double, Maybe Double, Maybe Text, Int)
 fetchSharedDynamicPricingInputs geohash distanceBin cityId = do
-  (congestionMultiplier, congestionMultiplierPast) <- getCongestionMultiplier geohash distanceBin cityId
-  mbRainStatus <- Hedis.withCrossAppRedis $ Hedis.get $ mkRainStatusKey geohash
+  (congestionMultiplier, congestionMultiplierPast, mbRainStatus) <- getCongestionAndRain geohash distanceBin cityId
   toss <- getRandomInRange (1, 100 :: Int)
   pure (congestionMultiplier, congestionMultiplierPast, mbRainStatus, toss)
 
@@ -1303,8 +1306,12 @@ fetchCategoryDynamicPricingInputs now location radius mbDropQARConfig geohash mb
   (actualQAR, actualQARPast) <- getActualQAR now vehicleCategory location radius distance (Just cityId)
   (actualQARToLoc, actualQARToLocPast) <-
     maybe (pure (Nothing, Nothing)) (\cfg -> getActualQAR now vehicleCategory cfg.dropLocation cfg.dropRadius distance Nothing) mbDropQARConfig
-  mbSupplyDemandRatioFromLoc <- Hedis.withCrossAppRedis $ Hedis.get $ mkSupplyDemandRatioKeyWithGeohash geohash vehicleCategory
-  mbSupplyDemandRatioToLoc <- join <$> traverse (\g -> Hedis.withCrossAppRedis $ Hedis.get $ mkSupplyDemandRatioKeyWithGeohash g vehicleCategory) mbToLocGeohash
+  -- Both supply-demand ratios in one multi-key read.
+  let fromKey = mkSupplyDemandRatioKeyWithGeohash geohash vehicleCategory
+      toKey = (\g -> mkSupplyDemandRatioKeyWithGeohash g vehicleCategory) <$> mbToLocGeohash
+  supplyDemand <- Map.fromList <$> Hedis.withCrossAppRedis (Hedis.mGetClusterWithKeys @Double (fromKey : maybeToList toKey))
+  let mbSupplyDemandRatioFromLoc = Map.lookup fromKey supplyDemand
+      mbSupplyDemandRatioToLoc = toKey >>= (`Map.lookup` supplyDemand)
   pure (actualQAR, actualQARPast, actualQARToLoc, actualQARToLocPast, mbSupplyDemandRatioFromLoc, mbSupplyDemandRatioToLoc)
 
 mkDynamicPricingInputs ::
@@ -1354,7 +1361,7 @@ waitForPublishedDpInputs parentTxnId attemptsLeft
         waitForPublishedDpInputs parentTxnId (attemptsLeft - 1)
 
 buildDynamicPricingInputs ::
-  (MonadFlow m, CacheFlow m r) =>
+  (MonadFlow m, Forkable m, CacheFlow m r) =>
   UTCTime ->
   LatLong ->
   Double ->
@@ -1366,10 +1373,19 @@ buildDynamicPricingInputs ::
   [Maybe DVC.VehicleCategory] ->
   m [(Maybe DVC.VehicleCategory, DynamicPricingInputs)]
 buildDynamicPricingInputs now location radius mbDropQARConfig geohash mbToLocGeohash distance cityId vehicleCategories = do
-  shared <- fetchSharedDynamicPricingInputs geohash (getDistanceBin distance) cityId
-  forM (List.nub vehicleCategories) $ \vehicleCategory -> do
-    categoryInputs <- fetchCategoryDynamicPricingInputs now location radius mbDropQARConfig geohash mbToLocGeohash distance cityId vehicleCategory
-    pure (vehicleCategory, mkDynamicPricingInputs shared categoryInputs)
+  -- The shared part and every category's part are independent Redis reads: run them
+  -- together. 'mapConcurrently' silently drops a branch that threw, so a short result is
+  -- turned back into an error rather than priced on partial inputs.
+  let categories = List.nub vehicleCategories
+      fetchPart = \case
+        Nothing -> Left <$> fetchSharedDynamicPricingInputs geohash (getDistanceBin distance) cityId
+        Just vehicleCategory -> Right . (vehicleCategory,) <$> fetchCategoryDynamicPricingInputs now location radius mbDropQARConfig geohash mbToLocGeohash distance cityId vehicleCategory
+  parts <- mapConcurrently fetchPart (Nothing : map Just categories)
+  let shareds = lefts parts
+      categoryInputs = rights parts
+  case shareds of
+    [shared] | List.length categoryInputs == List.length categories -> pure $ map (\(vehicleCategory, categoryInput) -> (vehicleCategory, mkDynamicPricingInputs shared categoryInput)) categoryInputs
+    _ -> throwError $ InternalError "buildDynamicPricingInputs: a dynamic pricing input fetch failed"
 
 -- | Phase-4 surge entrypoint (docs/backend/design/fare-policy-revamp-plan.md): an ACTIVE
 -- typed SurgeConfig for (city, tier) replaces the json-logic path entirely; a
