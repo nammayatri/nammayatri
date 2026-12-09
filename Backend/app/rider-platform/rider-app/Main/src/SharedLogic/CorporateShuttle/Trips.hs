@@ -99,7 +99,6 @@ import qualified SharedLogic.Confirm as SConfirm
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.SharedCabPass as SharedCabPass
-import qualified SharedLogic.SharedCabPassRules as Rules
 import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.Type as SLT
 import qualified Storage.Beam.SearchRequest as BeamSR
@@ -253,7 +252,7 @@ sessionWindow :: Seconds -> Day -> DShuttleTrip.ShuttleSession -> (UTCTime, UTCT
 sessionWindow timeDiff day session = (atMinute from, atMinute to)
   where
     (from, to) = sessionMinutes session
-    atMinute minutes = Rules.departureAt timeDiff day (minutes * 60)
+    atMinute minutes = SharedCabPass.departureAt timeDiff day (minutes * 60)
 
 sessionMinutes :: DShuttleTrip.ShuttleSession -> (Int, Int)
 sessionMinutes = \case
@@ -263,11 +262,11 @@ sessionMinutes = \case
 dayAndSession :: Seconds -> UTCTime -> (Day, DShuttleTrip.ShuttleSession)
 dayAndSession timeDiff t = (day, if localMinutes timeDiff day t < 720 then DShuttleTrip.MORNING else DShuttleTrip.EVENING)
   where
-    day = Rules.localDay timeDiff t
+    day = SharedCabPass.localDay timeDiff t
 
 -- | Minutes after local midnight of the day (past 1440 when the time is the next day).
 localMinutes :: Seconds -> Day -> UTCTime -> Int
-localMinutes timeDiff day t = round (realToFrac (diffUTCTime t (Rules.localMidnightUtc timeDiff day)) / 60 :: Double)
+localMinutes timeDiff day t = round (realToFrac (diffUTCTime t (SharedCabPass.localMidnightUtc timeDiff day)) / 60 :: Double)
 
 -- | HH:MM on the clock.
 hhmm :: Int -> Text
@@ -292,7 +291,7 @@ seatTimes timeDiff trip = case boardAt of
   Nothing -> (clockAt (fst (sessionMinutes trip.session)), Nothing)
   Just board -> (clockAt board, (\alight -> Seconds (60 * ((if alight < board then alight + 1440 else alight) - board))) <$> alightAt)
   where
-    clockAt minutes = Rules.departureAt timeDiff trip.serviceDate (minutes * 60)
+    clockAt minutes = SharedCabPass.departureAt timeDiff trip.serviceDate (minutes * 60)
     stopAt = trip.stopTime >>= hhmmMinutes
     officeAt = trip.officeTime >>= hhmmMinutes
     (boardAt, alightAt) = case trip.session of
@@ -302,7 +301,7 @@ seatTimes timeDiff trip = case boardAt of
 -- | The search's start time: the trip's slot on its date, in its session's half of the day; the session's start when
 -- the trip has no slot (or a slot outside its session, which the session rule could not read back).
 slotTime :: Seconds -> DShuttleTrip.ShuttleTrip -> UTCTime
-slotTime timeDiff trip = Rules.departureAt timeDiff trip.serviceDate (minutes * 60)
+slotTime timeDiff trip = SharedCabPass.departureAt timeDiff trip.serviceDate (minutes * 60)
   where
     (from, to) = sessionMinutes trip.session
     minutes = case trip.timeSlot >>= hhmmMinutes of
@@ -723,7 +722,7 @@ runSpecOf timeDiff date session routeCode tripId driverMobileNumber riders = do
     reached stop = case session of
       DShuttleTrip.MORNING -> stop.minutes
       DShuttleTrip.EVENING -> if stop.minutes < 720 then stop.minutes + 1440 else stop.minutes
-    placed stop = SharedRunStop {code = stop.code, name = stop.name, lat = stop.lat, lon = stop.lon, time = Rules.departureAt timeDiff date (reached stop * 60)}
+    placed stop = SharedRunStop {code = stop.code, name = stop.name, lat = stop.lat, lon = stop.lon, time = SharedCabPass.departureAt timeDiff date (reached stop * 60)}
 
 -- | A stop of a run as planned: minutes after local midnight of the service day, before it is placed on the date.
 data PlannedStop = PlannedStop

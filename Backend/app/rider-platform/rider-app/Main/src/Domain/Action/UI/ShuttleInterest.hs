@@ -49,7 +49,6 @@ import qualified SharedLogic.CorporateShuttle.RoutePlanner as RP
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.SharedCabPass as SharedCabPass
-import qualified SharedLogic.SharedCabPassRules as Rules
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PurchasedPass as QPurchasedPass
@@ -520,7 +519,7 @@ postShuttleSubscribe (mbPersonId, merchantId) req = do
   passId <- Id <$> generateGUID
   paymentId <- Id <$> generateGUID
   orderId <- Id <$> generateGUID
-  let today = Rules.localDay timeDiff now
+  let today = SharedCabPass.localDay timeDiff now
       lastDay = addDays 29 today
       amount = 2400
       passCode = "CORP_SHUTTLE_MONTHLY"
@@ -604,7 +603,7 @@ getShuttleSubscription (mbPersonId, _) = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   timeDiff <- SharedCabPass.cityTimeDiff person.merchantOperatingCityId
   now <- getCurrentTime
-  let today = Rules.localDay timeDiff now
+  let today = SharedCabPass.localDay timeDiff now
   terms <- QPurchasedPassPayment.findAllByPersonIdAndStatuses (Just 5) Nothing personId [DPurchasedPass.Active, DPurchasedPass.PreBooked]
   pure API.ShuttleSubscriptionResp {subscription = mkSubscription <$> find (\t -> t.startDate <= today && today <= t.endDate) terms}
 
@@ -629,7 +628,7 @@ postShuttleInterestPause (mbPersonId, _) req = do
   interest <- QShuttleInterest.findByPrimaryKey personId >>= fromMaybeM (InvalidRequest "Fill the shuttle interest form first")
   timeDiff <- SharedCabPass.cityTimeDiff person.merchantOperatingCityId
   now <- getCurrentTime
-  when (req.fromDate < Rules.localDay timeDiff now) $ throwError $ InvalidRequest "A pause cannot start in the past"
+  when (req.fromDate < SharedCabPass.localDay timeDiff now) $ throwError $ InvalidRequest "A pause cannot start in the past"
   whenJust req.untilDate $ \untilDate -> when (untilDate < req.fromDate) $ throwError $ InvalidRequest "A pause cannot end before it starts"
   QShuttleInterest.updateByPrimaryKey interest {DShuttleInterest.pausedFrom = Just req.fromDate, DShuttleInterest.pausedUntil = req.untilDate, DShuttleInterest.updatedAt = now}
   (tripsCancelled, tripsKept) <- DShuttleSession.cancelTripsInPause person req.fromDate req.untilDate
@@ -658,7 +657,7 @@ getShuttleBanner (mbPersonId, _) = do
         mbCompany <- fmap fst <$> SCorporate.findCorporateOrg person
         mbInterest <- QShuttleInterest.findByPrimaryKey personId
         timeDiff <- SharedCabPass.cityTimeDiff person.merchantOperatingCityId
-        today <- Rules.localDay timeDiff <$> getCurrentTime
+        today <- SharedCabPass.localDay timeDiff <$> getCurrentTime
         let targeted company = maybe True (company.id.getId `elem`) cfg.bannerCompanyIds
             verified = person.businessProfileVerified == Just True
         pure $ case (mbCompany, mbInterest) of
