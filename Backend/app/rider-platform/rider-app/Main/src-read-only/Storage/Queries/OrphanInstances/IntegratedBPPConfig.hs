@@ -23,6 +23,7 @@ instance FromTType' Beam.IntegratedBPPConfig Domain.Types.IntegratedBPPConfig.In
         Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig
           { agencyKey = agencyKey,
             autoEnforceFRFSPass = autoEnforceFRFSPass,
+            dashboardOverrideConfig = Kernel.Utils.JSON.valueToMaybe =<< dashboardOverrideConfig,
             domain = domain,
             feedKey = feedKey,
             id = Kernel.Types.Id.Id id,
@@ -50,6 +51,7 @@ instance ToTType' Beam.IntegratedBPPConfig Domain.Types.IntegratedBPPConfig.Inte
     Beam.IntegratedBPPConfigT
       { Beam.agencyKey = agencyKey,
         Beam.autoEnforceFRFSPass = autoEnforceFRFSPass,
+        Beam.dashboardOverrideConfig = Data.Aeson.toJSON <$> dashboardOverrideConfig,
         Beam.domain = domain,
         Beam.feedKey = feedKey,
         Beam.id = Kernel.Types.Id.getId id,

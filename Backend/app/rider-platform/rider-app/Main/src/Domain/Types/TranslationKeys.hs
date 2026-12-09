@@ -249,6 +249,8 @@ data RiderPushKey
   | RiderPush_Bus_ApproachingRelaxed
   | RiderPush_Bus_PrevStopCrossed
   | RiderPush_Frfs_TripDetailsUpdated
+  | RiderPush_Frfs_CancelledByOps
+  | RiderPush_Frfs_RescheduledByOps
   | RiderPush_Shuttle_TrackingOnStart
   | RiderPush_Shuttle_TripPlanned
   | RiderPush_Shuttle_StopApproved
@@ -345,6 +347,8 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Bus_ApproachingRelaxed,
            RiderPush_Bus_PrevStopCrossed,
            RiderPush_Frfs_TripDetailsUpdated,
+           RiderPush_Frfs_CancelledByOps,
+           RiderPush_Frfs_RescheduledByOps,
            RiderPush_Shuttle_TrackingOnStart,
            RiderPush_Shuttle_TripPlanned,
            RiderPush_Shuttle_StopApproved,
@@ -444,6 +448,8 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Bus_ApproachingRelaxed -> Just "BUS_APPROACHING_RELAXED"
     RiderPush_Bus_PrevStopCrossed -> Just "BUS_PREV_STOP_CROSSED"
     RiderPush_Frfs_TripDetailsUpdated -> Just "FRFS_TRIP_DETAILS_UPDATED"
+    RiderPush_Frfs_CancelledByOps -> Just "FRFS_CANCELLED_BY_OPS"
+    RiderPush_Frfs_RescheduledByOps -> Just "FRFS_RESCHEDULED_BY_OPS"
     RiderPush_Shuttle_TrackingOnStart -> Just "SHUTTLE_TRACKING_ON_START"
     RiderPush_Shuttle_TripPlanned -> Nothing
     RiderPush_Shuttle_StopApproved -> Nothing

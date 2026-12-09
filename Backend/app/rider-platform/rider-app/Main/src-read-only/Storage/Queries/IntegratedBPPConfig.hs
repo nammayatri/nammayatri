@@ -48,6 +48,7 @@ updateByPrimaryKey (Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig {..}) =
   updateWithKV
     [ Se.Set Beam.agencyKey agencyKey,
       Se.Set Beam.autoEnforceFRFSPass autoEnforceFRFSPass,
+      Se.Set Beam.dashboardOverrideConfig (Data.Aeson.toJSON <$> dashboardOverrideConfig),
       Se.Set Beam.domain domain,
       Se.Set Beam.feedKey feedKey,
       Se.Set Beam.isTicketValidOnMultipleRoutes isTicketValidOnMultipleRoutes,

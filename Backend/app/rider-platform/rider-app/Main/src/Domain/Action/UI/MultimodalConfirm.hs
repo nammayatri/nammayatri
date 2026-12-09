@@ -34,9 +34,12 @@ module Domain.Action.UI.MultimodalConfirm
     postMultimodalTicketVerify,
     postMultimodalComplete,
     postMultimodalOrderSoftCancel,
+    postMultimodalOrderSoftCancel',
     getMultimodalOrderCancelStatus,
     postMultimodalOrderCancel,
+    postMultimodalOrderCancel',
     postMultimodalOrderReschedule,
+    postMultimodalOrderReschedule',
     getMultimodalOrderSimilarJourneyLegs,
     postMultimodalOrderSwitchJourneyLeg,
     postMultimodalOrderChangeStops,
@@ -1761,12 +1764,23 @@ postMultimodalOrderSoftCancel ::
     Kernel.Prelude.Int ->
     Environment.Flow Kernel.Types.APISuccess.APISuccess
   )
-postMultimodalOrderSoftCancel (mbPersonId, _) journeyId legOrder = do
+postMultimodalOrderSoftCancel userInfo journeyId legOrder = postMultimodalOrderSoftCancel' userInfo False journeyId legOrder
+
+postMultimodalOrderSoftCancel' ::
+  ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+    ) ->
+    Kernel.Prelude.Bool ->
+    Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
+    Kernel.Prelude.Int ->
+    Environment.Flow Kernel.Types.APISuccess.APISuccess
+  )
+postMultimodalOrderSoftCancel' (mbPersonId, _) isDashboard journeyId legOrder = do
   JM.getJourney journeyId >>= checkJourneyOwner mbPersonId
   legs <- QJourneyLeg.getJourneyLegs journeyId
   checkIfAnyTaxiLegOngoing legs -- check for any ongoing taxi legs, remove this once handled properly from UI
   journeyLeg <- find (\leg -> leg.sequenceNumber == legOrder) legs & fromMaybeM (InvalidRequest "No matching journey leg found for the given legOrder")
-  JM.softCancelLeg journeyLeg (SCR.CancellationReasonCode "") False Nothing
+  JM.softCancelLeg' journeyLeg (SCR.CancellationReasonCode "") False Nothing isDashboard
   return Kernel.Types.APISuccess.Success
 
 getMultimodalOrderCancelStatus ::
@@ -1798,7 +1812,21 @@ postMultimodalOrderCancel ::
     Kernel.Prelude.Int ->
     Environment.Flow Kernel.Types.APISuccess.APISuccess
   )
-postMultimodalOrderCancel (mbPersonId, _) journeyId legOrder = do
+postMultimodalOrderCancel userInfo journeyId legOrder = postMultimodalOrderCancel' userInfo False journeyId legOrder
+
+-- | Dashboard-aware variant. `isDashboard = True` marks the call as originating from the ops
+-- dashboard, letting a FRFS leg's cancel proceed inside its city/provider's grace window even
+-- after the rider's own app would already be blocked. A rider-facing caller can never set this.
+postMultimodalOrderCancel' ::
+  ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+    ) ->
+    Kernel.Prelude.Bool ->
+    Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
+    Kernel.Prelude.Int ->
+    Environment.Flow Kernel.Types.APISuccess.APISuccess
+  )
+postMultimodalOrderCancel' (mbPersonId, _) isDashboard journeyId legOrder = do
   JM.getJourney journeyId >>= checkJourneyOwner mbPersonId
   journeyLeg <- QJourneyLeg.getJourneyLeg journeyId legOrder
   -- Rider-facing, so the cap applies. Checked here because cancelLeg reaches
@@ -1807,7 +1835,7 @@ postMultimodalOrderCancel (mbPersonId, _) journeyId legOrder = do
   whenJust mbLegBooking FRFSUtils.checkCancellationQuota
   legs <- QJourneyLeg.getJourneyLegs journeyId
   cancelOngoingTaxiLegs legs -- shouldn't be there once we have leg wise cancellation
-  JM.cancelLeg journeyLeg (SCR.CancellationReasonCode "") False Nothing
+  JM.cancelLeg' journeyLeg (SCR.CancellationReasonCode "") False Nothing isDashboard
   return Kernel.Types.APISuccess.Success
 
 -- | Journey-keyed endpoints act only on the caller's own journey.
@@ -1824,12 +1852,27 @@ postMultimodalOrderReschedule ::
     FRFSTicketServiceAPI.FRFSRescheduleReq ->
     Environment.Flow Kernel.Types.APISuccess.APISuccess
   )
-postMultimodalOrderReschedule userInfo@(mbPersonId, _) journeyId legOrder req = do
+postMultimodalOrderReschedule userInfo journeyId legOrder req = postMultimodalOrderReschedule' userInfo False journeyId legOrder req
+
+-- | Dashboard-aware variant. `isDashboard = True` marks the call as originating from the ops
+-- dashboard, letting the reschedule proceed inside its city/provider's grace window even after the
+-- rider's own app would already be blocked. A rider-facing caller can never set this.
+postMultimodalOrderReschedule' ::
+  ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+    ) ->
+    Kernel.Prelude.Bool ->
+    Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
+    Kernel.Prelude.Int ->
+    FRFSTicketServiceAPI.FRFSRescheduleReq ->
+    Environment.Flow Kernel.Types.APISuccess.APISuccess
+  )
+postMultimodalOrderReschedule' userInfo@(mbPersonId, _) isDashboard journeyId legOrder req = do
   JM.getJourney journeyId >>= checkJourneyOwner mbPersonId
   journeyLeg <- QJourneyLeg.getJourneyLeg journeyId legOrder
   legSearchId <- journeyLeg.legSearchId & fromMaybeM (InvalidRequest "No search found for the given leg")
   booking <- QFRFSTicketBooking.findBySearchId (Id legSearchId) >>= fromMaybeM (InvalidRequest "No FRFS booking found for the leg")
-  void $ FRFSTicketService.postFrfsBookingReschedule userInfo booking.id req
+  void $ FRFSTicketService.postFrfsBookingReschedule' userInfo isDashboard booking.id req
   return Kernel.Types.APISuccess.Success
 
 getAbsoluteValue :: Maybe HighPrecMoney -> Maybe HighPrecMoney

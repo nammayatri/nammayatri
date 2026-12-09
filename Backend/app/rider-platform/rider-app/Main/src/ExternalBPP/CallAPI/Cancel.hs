@@ -93,18 +93,27 @@ cancel ::
   CancellationInitiator ->
   -- | Enforce the per-rider cancellation cap. False for journey-driven cancellations.
   Bool ->
+  -- | True only when this call originates from the ops dashboard (never settable by a rider/driver
+  -- call) -- lets the cancel still proceed inside the city/provider's grace window, after the
+  -- rider's own app would already be blocked. See 'SharedLogic.FRFSReschedule.checkWithinOpsGraceWindow'.
+  Bool ->
   Maybe FRFSLiveTrip.LiveTripDecision ->
   DBooking.FRFSTicketBooking ->
   m (Maybe (Maybe Text, Maybe Text, Maybe Language, FRFSUtils.FRFSFareParameters, DBooking.FRFSTicketBooking))
-cancel merchant merchantOperatingCity bapConfig cancellationType initiator enforceCap mbLiveDecision inputBooking =
+cancel merchant merchantOperatingCity bapConfig cancellationType initiator enforceCap isDashboard mbLiveDecision inputBooking =
   FRFSReschedule.withRescheduleLock inputBooking.id $ do
     booking <- QFRFSTicketBooking.findById inputBooking.id >>= fromMaybeM (InvalidRequest "Booking not found for cancellation")
     when (booking.status == DFRFSTicketBooking.RESCHEDULED) $
       throwError $ InvalidRequest "Booking was rescheduled; cancel the current booking instead"
     (integratedBPPConfig, frfsConfig) <- ensureCancellationAllowed initiator merchantOperatingCity booking
-    whenJust mbLiveDecision $ \decision ->
-      unless decision.canCancel $
-        throwError $ InvalidRequest (fromMaybe "Cancellation is not available for this trip" decision.cancelDenyReason)
+    isOpsGraceOverride <-
+      if isDashboard
+        then FRFSReschedule.checkWithinOpsGraceWindow booking (integratedBPPConfig.dashboardOverrideConfig >>= (.cancellationGraceDays))
+        else pure False
+    unless isOpsGraceOverride $
+      whenJust mbLiveDecision $ \decision ->
+        unless decision.canCancel $
+          throwError $ InvalidRequest (fromMaybe "Cancellation is not available for this trip" decision.cancelDenyReason)
     case initiator of
       OperatorInitiated _ ->
         unless (booking.status == DFRFSTicketBooking.CONFIRMED) $ throwError (InvalidRequest $ "Operator cancellation during incorrect status: " <> show booking.status)
@@ -122,13 +131,14 @@ cancel merchant merchantOperatingCity bapConfig cancellationType initiator enfor
           ttl <- bapConfig.cancelTTLSec & fromMaybeM (InternalError "Invalid ttl")
           messageId <- generateGUID
           when (cancellationType == Spec.CONFIRM_CANCEL) $ Redis.setExp (FRFSUtils.makecancelledTtlKey booking.id) messageId ttl
+          when isDashboard $ Redis.setExp (FRFSUtils.makeDashboardOriginTtlKey booking.id) True ttl
           let requestCity = SIBC.resolveOndcCity integratedBPPConfig merchantOperatingCity.city
           bknCancelReq <- ACL.buildCancelReq messageId booking bapConfig Utils.BppData {bppId = booking.bppSubscriberId, bppUri = booking.bppSubscriberUrl} frfsConfig.cancellationReasonId cancellationType requestCity
           logDebug $ "FRFS CancelReq " <> encodeToText bknCancelReq
           void $ CallFRFSBPP.cancel providerUrl bknCancelReq merchant.id
         return Nothing
       _ -> do
-        flowOnCancelReq <- Flow.cancel merchant merchantOperatingCity integratedBPPConfig bapConfig cancellationType mbLiveDecision booking
+        flowOnCancelReq <- Flow.cancel merchant merchantOperatingCity integratedBPPConfig bapConfig cancellationType isOpsGraceOverride mbLiveDecision booking
         let onCancelReq = case initiator of
               OperatorInitiated operatorCancellation -> flowOnCancelReq {Fields.operatorCancellation = Just operatorCancellation}
               _ -> flowOnCancelReq

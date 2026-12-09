@@ -76,3 +76,8 @@ ALTER TABLE atlas_app.integrated_bpp_config ADD COLUMN pass_ticket_overlap_warni
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.integrated_bpp_config ADD COLUMN signing_private_key text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.integrated_bpp_config ADD COLUMN dashboard_override_config jsonb ;

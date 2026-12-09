@@ -235,3 +235,10 @@ data OperatorConfig = OperatorConfig
   }
   deriving stock (Show, Eq, Generic)
   deriving anyclass (FromJSON, ToJSON)
+
+data DashboardOverrideConfig = DashboardOverrideConfig
+  { cancellationGraceDays :: Maybe Int,
+    rescheduleGraceDays :: Maybe Int
+  }
+  deriving stock (Show, Eq, Generic)
+  deriving anyclass (FromJSON, ToJSON)

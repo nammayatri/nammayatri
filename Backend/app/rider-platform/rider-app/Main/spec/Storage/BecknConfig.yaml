@@ -2,6 +2,7 @@ imports:
   EncryptedField: Kernel.External.Encryption
   AsEncrypted: Kernel.External.Encryption
   OperatorConfig: Domain.Types.Extra.IntegratedBPPConfig
+  DashboardOverrideConfig: Domain.Types.Extra.IntegratedBPPConfig
   Value: Data.Aeson
   Base64: Kernel.Types.Base64
   Merchant: Domain.Types.Merchant
@@ -124,6 +125,7 @@ IntegratedBPPConfig:
     autoEnforceFRFSPass: Maybe Bool
     sortQuotesByRouteServiceTiers: Maybe Bool
     operatorConfig: Maybe OperatorConfig
+    dashboardOverrideConfig: Maybe DashboardOverrideConfig
     ondcRegistryPublicKey: Maybe Text
     ondcEncryptionPrivateKey: Maybe (EncryptedField 'AsEncrypted Text)
     signingPrivateKey: Maybe (EncryptedField 'AsEncrypted Text)
@@ -136,6 +138,7 @@ IntegratedBPPConfig:
 
   beamType:
     operatorConfig: Maybe Value
+    dashboardOverrideConfig: Maybe Value
     # Encrypted Text has no HasSqlValueSyntax/Ord instance, which the KV layer
     # requires on every column, so the column stays text and is wrapped/unwrapped
     # in fromTType/toTType (same shape as driver-app's DriverOnboarding.accessToken).
@@ -163,6 +166,7 @@ IntegratedBPPConfig:
   fromTType:
     providerConfig: Storage.Queries.Transformers.IntegratedBPPConfig.getProviderConfig configJSON|EM
     operatorConfig: Kernel.Utils.JSON.valueToMaybe =<< operatorConfig|E
+    dashboardOverrideConfig: Kernel.Utils.JSON.valueToMaybe =<< dashboardOverrideConfig|E
     ondcEncryptionPrivateKey: Encrypted <$> ondcEncryptionPrivateKey|E
     signingPrivateKey: Encrypted <$> signingPrivateKey|E
 
@@ -170,6 +174,7 @@ IntegratedBPPConfig:
   toTType:
     configJSON: Storage.Queries.Transformers.IntegratedBPPConfig.getProviderConfigJson providerConfig|E
     operatorConfig: Data.Aeson.toJSON <$> operatorConfig|E
+    dashboardOverrideConfig: Data.Aeson.toJSON <$> dashboardOverrideConfig|E
     ondcEncryptionPrivateKey: ondcEncryptionPrivateKey <&> unEncrypted|E
     signingPrivateKey: signingPrivateKey <&> unEncrypted|E
 
@@ -177,6 +182,7 @@ IntegratedBPPConfig:
     configJSON: json
     platformType: text
     operatorConfig: jsonb
+    dashboardOverrideConfig: jsonb
     ondcEncryptionPrivateKey: text
     signingPrivateKey: text
 
