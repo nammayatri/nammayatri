@@ -22,6 +22,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderConfig as DRC
+import Domain.Types.TranslationKey (untypedPushName)
 import Environment
 import qualified EulerHS.Language as L
 import qualified IssueManagement.Common as IC
@@ -137,7 +138,7 @@ executeAction env action = case action.actionType of
     withParam "notificationKey" $ \notificationKey -> do
       Notify.dynamicNotifyPerson
         env.person
-        (Notify.createNotificationReq notificationKey identity)
+        (Notify.createNotificationReq (untypedPushName notificationKey) identity)
         EmptyDynamicParam
         (Notification.Entity Notification.Product env.person.id.getId ())
         env.booking.tripCategory

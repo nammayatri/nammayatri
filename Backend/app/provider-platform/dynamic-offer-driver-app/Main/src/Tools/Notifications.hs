@@ -142,7 +142,7 @@ import Domain.Types.RegistrationToken as RegToken
 import qualified Domain.Types.Ride as DRide
 import Domain.Types.SearchTry
 import Domain.Types.ServiceTierType
-import Domain.Types.TranslationKey (TranslatedText, legacyOrKeyName, parseKey)
+import Domain.Types.TranslationKey (PushName, TranslatedText, legacyOrKeyName, parseKey, pushNameText, untypedPushName)
 import Domain.Types.TranslationKeys (DriverPushKey (..), PushWord (..), TranslationKey (..))
 import Domain.Types.Trip as Trip
 import qualified Domain.Types.TripTransaction as DTT
@@ -2264,12 +2264,13 @@ sendSystemChatMessage ::
   ) =>
   Id DMOC.MerchantOperatingCity ->
   Person ->
-  Text ->
+  PushName ->
   Id DRide.Ride ->
   [Text] ->
   m ()
-sendSystemChatMessage merchantOpCityId driver messageKey rideId chatSuggestions' = do
-  mbMerchantPN <- CPN.findMatchingMerchantPN merchantOpCityId messageKey Nothing Nothing (Just $ fromMaybe ENGLISH driver.language) Nothing
+sendSystemChatMessage merchantOpCityId driver pushName rideId chatSuggestions' = do
+  let messageKey = pushNameText pushName
+  mbMerchantPN <- CPN.findMatchingMerchantPN merchantOpCityId pushName Nothing Nothing (Just $ fromMaybe ENGLISH driver.language) Nothing
   case mbMerchantPN of
     Nothing -> logWarning $ "No merchant_push_notification row found for system chat message key: " <> messageKey
     Just merchantPN -> do
@@ -2411,7 +2412,7 @@ notifyTicketCreated ::
   m ()
 notifyTicketCreated merchantOpCityId driver category = do
   let notifKey = "TICKET_CREATED_" <> T.intercalate "_" (T.words (T.toUpper category))
-  mbMerchantPN <- CPN.findMatchingMerchantPN merchantOpCityId notifKey Nothing Nothing (Just $ fromMaybe ENGLISH driver.language) Nothing
+  mbMerchantPN <- CPN.findMatchingMerchantPN merchantOpCityId (untypedPushName notifKey) Nothing Nothing (Just $ fromMaybe ENGLISH driver.language) Nothing
   when (isNothing mbMerchantPN) $ logError $ "MISSED_FCM - " <> notifKey
   whenJust mbMerchantPN $ \merchantPN -> do
     notifyDriverWithProviders merchantOpCityId Notification.DRIVER_NOTIFY (prebuiltPushContent merchantPN.title merchantPN.body) driver driver.deviceToken Nothing EmptyDynamicParam

@@ -32,6 +32,7 @@ import qualified Domain.Action.UI.Ride.CancelRide as RideCancel
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.Ride as DRide
+import Domain.Types.TranslationKey (untypedPushName)
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Trip as DTrip
 import qualified Domain.Types.Vehicle as Fields
@@ -361,7 +362,7 @@ checkDriverPickupProgress Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) 
     sendStallChatMessage ride suggestions nudgeKey = do
       mbDriver <- QP.findById ride.driverId
       whenJust mbDriver $ \driver ->
-        TN.sendSystemChatMessage ride.merchantOperatingCityId driver nudgeKey ride.id suggestions
+        TN.sendSystemChatMessage ride.merchantOperatingCityId driver (untypedPushName nudgeKey) ride.id suggestions
 
     sendStallOverlay merchantOpCityId driverId overlayKey = do
       mbDriver <- QP.findById driverId

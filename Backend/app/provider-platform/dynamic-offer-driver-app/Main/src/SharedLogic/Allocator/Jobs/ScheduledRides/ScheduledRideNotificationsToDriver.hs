@@ -30,6 +30,7 @@ import qualified Domain.Types.MerchantPushNotification as Fields
 import qualified Domain.Types.Overlay as DOverlay
 import Domain.Types.Person
 import Domain.Types.RideRelatedNotificationConfig
+import Domain.Types.TranslationKey (untypedPushName)
 import Domain.Types.TransporterConfig hiding (PickupNudgeChannel (..))
 import Kernel.External.Call.Interface.Types
 import Kernel.External.Encryption (decrypt)
@@ -165,7 +166,7 @@ sendCommunicationToDriver SendCommunicationToDriverReq {..} = do
       callStatus <- buildCallStatus callStatusId exotelResponse
       void $ QCallStatus.create callStatus
     PN -> do
-      merchantPN <- CPN.findMatchingMerchantPN merchantOpCityId notificationKey Nothing Nothing driver.language Nothing >>= fromMaybeM (MerchantPNNotFound merchantOpCityId.getId notificationKey)
+      merchantPN <- CPN.findMatchingMerchantPN merchantOpCityId (untypedPushName notificationKey) Nothing Nothing driver.language Nothing >>= fromMaybeM (MerchantPNNotFound merchantOpCityId.getId notificationKey)
       let entityData = generateReq merchantPN.title merchantPN.body
       notifyDriverOnEvents merchantOpCityId driverId driver.deviceToken entityData merchantPN.fcmNotificationType
     OVERLAY -> do

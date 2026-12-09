@@ -30,6 +30,7 @@ import Domain.Types.Person as DPerson
 import Domain.Types.Ride as DRide
 import Domain.Types.RideRelatedNotificationConfig
 import Domain.Types.RiderConfig
+import Domain.Types.TranslationKey (untypedPushName)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Kernel.External.Call.Interface.Types as Call
 import Kernel.External.Encryption (decrypt)
@@ -158,7 +159,7 @@ sendCommunicationToCustomer SendCommunicationToCustomerReq {..} = do
       callStatus <- buildCallStatus callStatusId exotelResponse
       QCallStatus.create callStatus
     PN -> do
-      merchantPN <- CPN.findMatchingMerchantPNInRideFlow merchantOperatingCityId notificationKey Nothing Nothing person.language configInExperimentVersions >>= fromMaybeM (MerchantPNNotFound merchantOperatingCityId.getId notificationKey)
+      merchantPN <- CPN.findMatchingMerchantPNInRideFlow merchantOperatingCityId (untypedPushName notificationKey) Nothing Nothing person.language configInExperimentVersions >>= fromMaybeM (MerchantPNNotFound merchantOperatingCityId.getId notificationKey)
       (title, message) <- messageTransformer person (merchantPN.title, merchantPN.body)
       notifyPersonOnEvents person NotifReq {title, message} merchantPN.fcmNotificationType (Just merchantPN.notificationCategory)
     SMS -> do

@@ -28,7 +28,7 @@ where
 import Control.Applicative ((<|>))
 import Domain.Types.MerchantOperatingCity
 import Domain.Types.MerchantPushNotification
-import Domain.Types.TranslationKey (lookupNames)
+import Domain.Types.TranslationKey (PushName, lookupNames, pushNameText)
 import Domain.Types.TranslationKeys (DriverPushKey)
 import Domain.Types.Trip
 import qualified Kernel.External.Notification as Notification
@@ -51,8 +51,8 @@ findAllByMerchantOpCityId :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperat
 findAllByMerchantOpCityId id mbConfigVersionMap =
   DynamicLogic.findAllConfigs (cast id) (LYT.DRIVER_CONFIG LYT.MerchantPushNotification) mbConfigVersionMap Nothing (Queries.findAllByMerchantOpCityId id)
 
-findMatchingMerchantPN :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> Text -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPN merchantOperatingCityId messageKey = findMatchingMerchantPNByNames merchantOperatingCityId [messageKey]
+findMatchingMerchantPN :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> PushName -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
+findMatchingMerchantPN merchantOperatingCityId pushName = findMatchingMerchantPNByNames merchantOperatingCityId [pushNameText pushName]
 
 -- | The row for the first of several names of one message: the reader's language wins over
 -- English, and an earlier name over a later one. So a row under a later name in the reader's

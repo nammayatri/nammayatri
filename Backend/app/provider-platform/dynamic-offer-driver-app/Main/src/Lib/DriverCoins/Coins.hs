@@ -662,7 +662,7 @@ awardJourneyMilestoneCoins driverId merchantId merchantOpCityId journeyName mbex
     entityId
     vehCategory
     mbServiceTierType
-    (Just "Campaign bonus")
+    (Just (TK.coinLabelText TK.CampaignBonus))
 
 -- This function is to be removed after next apk deployment
 sendCoinsNotificationV3 :: (EventFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFlowEnv r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> Int -> DCT.DriverCoinsFunctionType -> m ()

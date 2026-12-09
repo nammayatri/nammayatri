@@ -32,7 +32,7 @@ import Control.Applicative ((<|>))
 import Data.List (nub)
 import Domain.Types.MerchantOperatingCity
 import Domain.Types.MerchantPushNotification
-import Domain.Types.TranslationKey (lookupNames)
+import Domain.Types.TranslationKey (PushName, pushNameText, pushNames)
 import Domain.Types.TranslationKeys (RiderPushKey)
 import Domain.Types.Trip
 import qualified Kernel.External.Notification as Notification
@@ -68,8 +68,8 @@ findAllByMerchantOpCityId id _mbConfigVersionMap =
     Just configs -> return configs
     Nothing -> cacheAllMerchantPNs id /=<< Queries.findAllByMerchantOpCityId id
 
-findMatchingMerchantPN :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> Text -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPN merchantOperatingCityId messageKey = findMatchingMerchantPNByNames merchantOperatingCityId [messageKey]
+findMatchingMerchantPN :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> PushName -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
+findMatchingMerchantPN merchantOperatingCityId pushName = findMatchingMerchantPNByNames merchantOperatingCityId [pushName]
 
 -- | The row for the first of several names of one message: the reader's language wins over
 -- English, and an earlier name over a later one. So a row under a later name in the reader's
@@ -78,8 +78,9 @@ findMatchingMerchantPN merchantOperatingCityId messageKey = findMatchingMerchant
 -- The trip category's rows are looked for under every name before the rows without a trip
 -- category, so a row without one under an earlier name never hides the trip category's row
 -- under a later name.
-findMatchingMerchantPNByNames :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> [Text] -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPNByNames merchantOperatingCityId messageKeys tripCategory subCategory personLanguage _mbConfigVersionMap = do
+findMatchingMerchantPNByNames :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> [PushName] -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
+findMatchingMerchantPNByNames merchantOperatingCityId names tripCategory subCategory personLanguage _mbConfigVersionMap = do
+  let messageKeys = map pushNameText names
   (hasRows, mbPN) <- go (rowsOf tripCategory) messageKeys False Nothing
   if hasRows || isNothing tripCategory
     then pure mbPN
@@ -99,7 +100,7 @@ findMatchingMerchantPNByNames merchantOperatingCityId messageKeys tripCategory s
 -- | 'findMatchingMerchantPN' for a code-owned key: the row under the key's own name or its
 -- legacy name, the reader's language first ('findMatchingMerchantPNByNames').
 findMatchingMerchantPNByKey :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> RiderPushKey -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPNByKey merchantOperatingCityId key = findMatchingMerchantPNByNames merchantOperatingCityId (lookupNames key)
+findMatchingMerchantPNByKey merchantOperatingCityId key = findMatchingMerchantPNByNames merchantOperatingCityId (pushNames key)
 
 findMatchingMerchantPNInRideFlowByKey :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> RiderPushKey -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
 findMatchingMerchantPNInRideFlowByKey merchantOperatingCityId key tripCategory subCategory personLanguage configVersionMap =
@@ -113,9 +114,9 @@ findAllByMessageKeyAndTripCategory merchantOperatingCityId messageKey tripCatego
       cacheMerchantPNsByKey merchantOperatingCityId messageKey tripCategory
         /=<< Queries.findAllByMerchantOpCityAndMessageKeyAndTripCategory merchantOperatingCityId messageKey tripCategory
 
-findMatchingMerchantPNInRideFlow :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> Text -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPNInRideFlow merchantOperatingCityId messageKey tripCategory subCategory personLanguage configVersionMap =
-  findMatchingMerchantPN merchantOperatingCityId messageKey tripCategory subCategory personLanguage (Just configVersionMap)
+findMatchingMerchantPNInRideFlow :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> PushName -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
+findMatchingMerchantPNInRideFlow merchantOperatingCityId pushName tripCategory subCategory personLanguage configVersionMap =
+  findMatchingMerchantPN merchantOperatingCityId pushName tripCategory subCategory personLanguage (Just configVersionMap)
 
 findAllByMerchantOpCityIdInRideFlow :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> [LYT.ConfigVersionMap] -> m [MerchantPushNotification]
 findAllByMerchantOpCityIdInRideFlow id configVersionMap =
