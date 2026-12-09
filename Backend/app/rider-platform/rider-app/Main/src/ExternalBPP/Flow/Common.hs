@@ -553,18 +553,18 @@ verifyTicket _merchantId _merchantOperatingCity integratedBPPConfig _bapConfig e
   TicketPayload {..} <- CallAPI.verifyTicket integratedBPPConfig encryptedQrData
   return DTicketPayload {..}
 
-cancel :: (CoreMetrics m, CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r, HasMasterCloudForwarder r) => Merchant -> MerchantOperatingCity -> IntegratedBPPConfig -> BecknConfig -> Spec.CancellationType -> Maybe FRFSLiveTrip.LiveTripDecision -> DFRFSTicketBooking.FRFSTicketBooking -> m DOnCancel.DOnCancel
-cancel _merchant merchantOperatingCity integratedBPPConfig bapConfig cancellationType mbLiveDecision booking = do
+cancel :: (CoreMetrics m, CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r, HasMasterCloudForwarder r) => Merchant -> MerchantOperatingCity -> IntegratedBPPConfig -> BecknConfig -> Spec.CancellationType -> Bool -> Maybe FRFSLiveTrip.LiveTripDecision -> DFRFSTicketBooking.FRFSTicketBooking -> m DOnCancel.DOnCancel
+cancel _merchant merchantOperatingCity integratedBPPConfig bapConfig cancellationType isOpsGraceOverride mbLiveDecision booking = do
   bppOrderId <- booking.bppOrderId & fromMaybeM (InternalError "BPP Order Id Not Found")
   let orderStatus = case cancellationType of
         Spec.SOFT_CANCEL -> Spec.SOFT_CANCELLED
         Spec.CONFIRM_CANCEL -> Spec.CANCELLED
   let baseFare = fromMaybe booking.totalPrice.amount booking.overriddenAmount
       scheduledDepartureTime = fromMaybe booking.validTill booking.startTime
-      tieredCharges departureTime = calculateCancellationCharges merchantOperatingCity.id booking.vehicleType baseFare departureTime
+      tieredCharges departureTime = calculateCancellationCharges merchantOperatingCity.id booking.vehicleType baseFare departureTime isOpsGraceOverride
   (charges, refund) <- case mbLiveDecision of
     Just decision
-      | not decision.canCancel -> throwError CancellationNotSupported
+      | not decision.canCancel && not isOpsGraceOverride -> throwError CancellationNotSupported
       | decision.fullRefund -> pure (0, baseFare)
       | otherwise -> tieredCharges decision.chargeAnchor
     Nothing -> tieredCharges scheduledDepartureTime
@@ -591,8 +591,9 @@ calculateCancellationCharges ::
   Spec.VehicleCategory ->
   HighPrecMoney ->
   UTCTime ->
+  Bool ->
   m (HighPrecMoney, HighPrecMoney)
-calculateCancellationCharges merchantOpCityId vehicleCategory baseFare departureTime = do
+calculateCancellationCharges merchantOpCityId vehicleCategory baseFare departureTime isOpsGraceOverride = do
   configs <- CQFRFSCancellationConfig.findAllByMerchantOpCityAndVehicleCategory merchantOpCityId vehicleCategory
   now <- getCurrentTime
   let minutesBefore = floor (diffUTCTime departureTime now / 60) :: Int
@@ -602,7 +603,15 @@ calculateCancellationCharges merchantOpCityId vehicleCategory baseFare departure
     -- No cancellation config for this city/vehicle: feature not opted-in here, keep legacy full-refund behaviour.
     ([], _) -> return (0, baseFare)
     -- Inside a configured (allowed) window: apply that tier's charge and refund the remainder.
-    (_, Just tier) -> do
+    (_, Just tier) -> applyTier tier
+    (_, Nothing)
+      | isOpsGraceOverride -> applyTier (last sortedConfigs)
+      | otherwise -> throwError CancellationNotSupported
+  where
+    matchesTier mins tier =
+      mins >= tier.minMinutesBeforeDeparture
+        && maybe True (mins <) tier.maxMinutesBeforeDeparture
+    applyTier tier = do
       let rawCharges = case tier.cancellationChargeType of
             DFRFSCancellationConfig.PERCENTAGE -> baseFare * tier.cancellationChargeValue / 100
             DFRFSCancellationConfig.FLAT -> tier.cancellationChargeValue
@@ -624,12 +633,6 @@ calculateCancellationCharges merchantOpCityId vehicleCategory baseFare departure
             <> " clamped to "
             <> show charges
       return (charges, refund)
-    -- Configured, but the current time is outside every allowed window: cancellation is not permitted.
-    (_, Nothing) -> throwError CancellationNotSupported
-  where
-    matchesTier mins tier =
-      mins >= tier.minMinutesBeforeDeparture
-        && maybe True (mins <) tier.maxMinutesBeforeDeparture
 
 mkLineName :: Text -> Maybe Text
 mkLineName shortName =
