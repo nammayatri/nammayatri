@@ -57,6 +57,7 @@ data LedgerEntry = LedgerEntry
 data EntityReferenceType
   = RefundRequest
   | LedgerAdjustmentRequest
+  | SupportRefundRequest
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data EntryStatus
