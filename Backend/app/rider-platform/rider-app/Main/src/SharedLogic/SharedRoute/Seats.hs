@@ -61,9 +61,7 @@ import qualified BecknV2.OnDemand.Settlement as Settlement
 import qualified Domain.Action.Beckn.Common as Common
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingCancellationReason as DBCR
-import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.Location as DL
-import qualified Domain.Types.LocationAddress as DLA
 import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
@@ -74,6 +72,7 @@ import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
+import SharedLogic.SharedRoute.Passengers (ridesOnRun, seatDrop, seatEnded, seatPickup, stopCodeOf)
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Location as QL
@@ -95,10 +94,6 @@ runKey seat = fromMaybe seat.bppEstimateId seat.fulfillmentId
 -- | The run as the BPP booking the seats name: the acknowledged BPP booking id, else the run key it will be.
 runBookingId :: DRB.Booking -> Id DRB.BPPBooking
 runBookingId seat = fromMaybe (Id (runKey seat)) seat.bppBookingId
-
--- | A seat that is no longer on its run: cancelled, dropped, or moved to another run.
-seatEnded :: DRB.BookingStatus -> Bool
-seatEnded status = status `elem` [DRB.CANCELLED, DRB.COMPLETED, DRB.REALLOCATED, DRB.RESCHEDULED]
 
 -- | Every seat of the run, whatever its state: the bookings naming the run's BPP booking.
 seatsOfRun :: Id DRB.BPPBooking -> Flow [DRB.Booking]
@@ -123,12 +118,6 @@ seatsAtFirstStop seat = do
 seatRide :: DRB.Booking -> Id DRide.BPPRide -> Flow (Maybe DRide.Ride)
 seatRide seat bppRideId = listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId seat.id
 
--- | Every ride on the run's BPP ride with its seat: the seats that were given this driver.
-ridesOnRun :: Id DRide.BPPRide -> Flow [(DRide.Ride, DRB.Booking)]
-ridesOnRun bppRideId = do
-  rides <- QRide.findAllByBPPRideId bppRideId
-  catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
-
 -- | The seats on board the run's ride now: those whose ride on it is in progress.
 onBoard :: Id DRide.BPPRide -> Flow [DRB.Booking]
 onBoard bppRideId = map snd . filter ((== DRide.INPROGRESS) . (.status) . fst) <$> ridesOnRun bppRideId
@@ -144,18 +133,6 @@ runStops seat = do
 -- stops from the first, so the stop of order k is at index k, and the next stop after it at k + 1.
 runStopOfOrder :: Int -> [DL.Location] -> Maybe DL.Location
 runStopOfOrder order = listToMaybe . drop order
-
--- | A stop's code: the rider platform and the driver platform both keep it in the Location's address extras.
-stopCodeOf :: DL.Location -> Maybe Text
-stopCodeOf location = DLA.extras location.address
-
-seatPickup :: DRB.Booking -> DL.Location
-seatPickup seat = seat.fromLocation
-
-seatDrop :: DRB.Booking -> Maybe DL.Location
-seatDrop seat = case seat.bookingDetails of
-  DRB.OneWayDetails details -> Just details.toLocation
-  _ -> Nothing
 
 -- | The seat gets in at this stop of the run.
 seatBoardsAt :: DL.Location -> DRB.Booking -> Bool

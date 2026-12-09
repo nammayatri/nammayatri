@@ -18,6 +18,7 @@ module Domain.Types.Booking.API where
 -- TODO:Move api entity of booking to UI
 
 import qualified API.Types.UI.BookingDeposit as DepositAPI
+import qualified API.Types.UI.SharedCabInternal as SharedCabAPI
 import qualified BecknV2.OnDemand.Enums as VehicleCategory
 import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
@@ -91,6 +92,7 @@ import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.FareUpdateReason as FareUpdate
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Settlement as Settlement
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.Sos ()
 import qualified Storage.CachedQueries.BppDetails as CQBPP
@@ -218,7 +220,10 @@ data BookingAPIEntity = BookingAPIEntity
     rentalStops :: Maybe [RentalStopAPIEntity],
     maxPendingRentalStops :: Maybe Int,
     stopsVersion :: Maybe Int,
-    fareUpdateInfo :: Maybe FareUpdate.FareUpdateInfo
+    fareUpdateInfo :: Maybe FareUpdate.FareUpdateInfo,
+    -- | A seat on a shared-route run that has its ride: the other riders on the run (every seat ride on the run's BPP
+    -- ride but this one). Nothing for any other booking.
+    sharedRunPassengers :: Maybe [SharedCabAPI.SharedRunPassenger]
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -475,6 +480,12 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
   mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
   mbRentalStops <- mkRentalStopsAPIEntity booking activeRide isValueAddNP
   mbStopsVersion <- bookingStopsVersion booking
+  -- only a seat with its ride (the run has a driver) looks up its run, so booking lists pay nothing for other bookings
+  sharedRunPassengers <- case activeRide of
+    Just ride
+      | hasSharedRouteTrip booking.tripCategory ->
+        Just . filter ((/= booking.id.getId) . (.ticketBookingId)) <$> Passengers.runPassengers ride.bppRideId
+    _ -> pure Nothing
   bookingAPIEntity <-
     pure $
       BookingAPIEntity
@@ -570,7 +581,8 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
           rentalStops = fst <$> mbRentalStops,
           maxPendingRentalStops = snd <$> mbRentalStops,
           stopsVersion = mbStopsVersion,
-          fareUpdateInfo = Nothing
+          fareUpdateInfo = Nothing,
+          sharedRunPassengers
         }
 
   mbFareUpdateInfo <- case (booking.status, zip allRides rides) of

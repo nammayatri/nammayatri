@@ -364,6 +364,7 @@ let AllocatorJobType =
       | JudgeBehaviour
       | CancelUnassignedScheduledBooking
       | CompleteStaleNudgeRide
+      | CoinAutoWithdraw
       >
 
 let jobRetryOnExceptionMapx =

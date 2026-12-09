@@ -21,5 +21,5 @@ data SharedRunPassenger = SharedRunPassenger
     seats :: Kernel.Prelude.Int,
     ticketBookingId :: Kernel.Prelude.Text
   }
-  deriving stock (Generic)
+  deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
