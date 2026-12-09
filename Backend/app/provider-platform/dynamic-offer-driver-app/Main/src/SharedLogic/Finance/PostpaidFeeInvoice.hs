@@ -133,7 +133,7 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
     feeGst fee = fee.platformFee.cgst + fee.platformFee.sgst
     feeGovtCharges fee = fee.govtCharges
     feeTotal fee = feeBase fee + feePenalty fee + feeGst fee + feeGovtCharges fee
-    feeRoundOff fee = if mode == PostpaidOnline then roundToHalf fee.currency (feeTotal fee) - feeTotal fee else 0
+    feeRoundOff fee = if mode == PostpaidOnline then roundTo2 (roundToHalf fee.currency (feeTotal fee) - feeTotal fee) else 0
 
     localDate :: UTCTime -> Text
     localDate t = T.pack $ formatTime defaultTimeLocale "%d %b %Y" (addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) t)
@@ -211,12 +211,12 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
     createInvoice currency invoiceableFees = do
       let merchantId = person.merchantId
           isFleetOwner = person.role `elem` [DP.FLEET_OWNER, DP.FLEET_BUSINESS]
-          totalGst = sum (map (\f -> feeGst f + penaltyGst f) invoiceableFees)
+          totalGst = roundTo2 (sum (map (\f -> feeGst f + penaltyGst f) invoiceableFees))
           totalPenalty = sum (map feePenalty invoiceableFees)
           totalGovtCharges = sum (map feeGovtCharges invoiceableFees)
           totalRoundOff = sum (map feeRoundOff invoiceableFees)
           totalExternal = totalGovtCharges + totalRoundOff
-          taxableValue = sum (map (\f -> feeBase f + penaltyBase f) invoiceableFees)
+          taxableValue = roundTo2 (sum (map (\f -> feeBase f + penaltyBase f) invoiceableFees))
       merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
       merchantOperatingCity <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist person.merchantOperatingCityId.getId)
       mbFleetInfo <- if isFleetOwner then QFOI.findByPrimaryKey person.id else pure Nothing
@@ -243,8 +243,8 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
         \(pId, pMode) -> CQPlan.findByIdAndPaymentModeWithServiceName pId pMode DPlan.YATRI_SUBSCRIPTION
       let splitMatchesPlan plan f =
             let (_, cgst, sgst) = calculatePlatformFeeAttr (feeBase f + feeGst f) plan
-             in f.platformFee.cgst == cgst
-                  && f.platformFee.sgst == sgst
+             in roundTo2 f.platformFee.cgst == cgst
+                  && roundTo2 f.platformFee.sgst == sgst
                   && roundTo2 (feePenalty f / (1 + plan.cgstPercentage + plan.sgstPercentage)) == penaltyBase f
           planGstRate = case nubBy (\a b -> (a.cgstPercentage, a.sgstPercentage) == (b.cgstPercentage, b.sgstPercentage)) feePlans of
             [plan] | plan.cgstPercentage + plan.sgstPercentage > 0 && all (splitMatchesPlan plan) invoiceableFees -> Just (realToFrac (plan.cgstPercentage + plan.sgstPercentage) * 100 :: Double)
