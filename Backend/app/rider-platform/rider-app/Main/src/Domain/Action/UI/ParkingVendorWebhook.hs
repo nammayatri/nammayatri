@@ -27,6 +27,7 @@ module Domain.Action.UI.ParkingVendorWebhook
     VendorBookingStatusResp (..),
     postWebhook,
     getVendorBookingStatus,
+    extensionContextOf,
   )
 where
 
@@ -36,6 +37,7 @@ import qualified Data.Aeson as A
 import qualified Data.List as DL
 import qualified Data.Text as T
 import Data.Time (utctDay)
+import qualified Domain.Action.UI.Registration as DRegistration
 import qualified Domain.Action.UI.TicketService as DTicketService
 import qualified Domain.Types.BusinessHour as DBH
 import qualified Domain.Types.Extra.TicketBooking as DTTBE
@@ -169,6 +171,32 @@ getVendorBookingStatus vendorId vendorBookingId (personId, _) = do
         mbPlace <- QTP.findById b.ticketPlaceId
         maybe (pure Nothing) (fmap listToMaybe . DTicketService.parkingStaysOf b) mbPlace
   pure $ maybe (VendorBookingStatusResp "Pending" Nothing) (VendorBookingStatusResp "Booked" . Just) mbStay
+
+-- | What the vendor is told when the rider extends a booking made at the vendor, signed with the rider's details: the rider's own
+-- booking, not yet ended (a stay that has not started can be extended too; the extension continues from its end). Anything else is
+-- refused, so the vendor is never asked to extend someone else's booking.
+extensionContextOf :: Id DP.Person -> Text -> Text -> Flow DRegistration.ExtendContext
+extensionContextOf personId vendorId vendorBookingId = do
+  bookings <- filter ((== personId) . (.personId)) <$> QTB.findByVendorBooking (Just vendorId) (Just vendorBookingId)
+  stays <- fmap concat . forM bookings $ \booking -> do
+    mbPlace <- QTP.findById booking.ticketPlaceId
+    maybe (pure []) (DTicketService.parkingStaysOf booking) mbPlace
+  case stays of
+    [] -> throwError $ InvalidRequest "There is no booking of yours with this id to extend"
+    stay : _ -> do
+      case stay.status of
+        PB.Ended -> throwError $ InvalidRequest "This booking has already ended and can't be extended"
+        PB.PendingPayment -> throwError $ InvalidRequest "This booking is not paid yet"
+        _ -> pure ()
+      pure
+        DRegistration.ExtendContext
+          { bookingId = vendorBookingId,
+            zone = stay.zoneName,
+            vehicleNumber = stay.vehicleNumber,
+            vehicleType = stay.vehicleType,
+            startTime = stay.startTime,
+            endTime = stay.endTime
+          }
 
 -- * Turning the event into a booking
 

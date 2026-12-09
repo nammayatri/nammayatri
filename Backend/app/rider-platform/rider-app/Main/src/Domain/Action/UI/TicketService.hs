@@ -984,7 +984,9 @@ parkingStaysOf booking place = do
                 startTime,
                 endTime,
                 amount = paid,
-                status = stayStatus
+                status = stayStatus,
+                vendorId = booking.vendorId,
+                vendorBookingId = booking.vendorBookingId
               }
       _ -> pure Nothing
 
