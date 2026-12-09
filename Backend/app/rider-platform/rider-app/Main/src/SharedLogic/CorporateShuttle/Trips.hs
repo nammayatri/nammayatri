@@ -87,6 +87,7 @@ import Domain.Types.SharedRoute (SharedRunSpec (..), SharedRunStop (..), sharedR
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DV
+import qualified Domain.Utils as DU
 import Environment
 import Kernel.Beam.Functions (updateOneWithKV)
 import Kernel.External.Maps.Types (LatLong (..))
@@ -150,6 +151,11 @@ data Seat = Seat
     booking :: DRB.Booking
   }
 
+chunksOf16 :: [a] -> [[a]]
+chunksOf16 xs = case splitAt 16 xs of
+  ([], _) -> []
+  (c, rest) -> c : chunksOf16 rest
+
 -- | The search's current seat: its latest booking still live, else its latest booking (a re-planned seat the driver
 -- platform held is cancelled and replaced, so a search can have had several).
 currentSeat :: DSR.SearchRequest -> Flow (Maybe Seat)
@@ -161,12 +167,16 @@ currentSeat sr = do
 
 loadRows :: Seconds -> [DSR.SearchRequest] -> Flow [TripRow]
 loadRows timeDiff searches = do
-  seats <- forM searches $ \sr -> do
-    mbSeat <- currentSeat sr
-    mbRide <- case mbSeat of
-      Nothing -> pure Nothing
-      Just seat -> listToMaybe . sortOn (Down . (.createdAt)) . filter ((/= DRide.CANCELLED) . (.status)) <$> QRide.findAllByRBId seat.booking.id
-    pure (sr, mbSeat, mbRide)
+  -- each search's seat and ride are read at the same time (16 at once): one after another a session's riders took longer
+  -- than a dashboard request may run
+  let seatOf sr = do
+        mbSeat <- currentSeat sr
+        mbRide <- case mbSeat of
+          Nothing -> pure Nothing
+          Just seat -> listToMaybe . sortOn (Down . (.createdAt)) . filter ((/= DRide.CANCELLED) . (.status)) <$> QRide.findAllByRBId seat.booking.id
+        pure (sr, mbSeat, mbRide)
+  seats <- concat <$> mapM (DU.mapConcurrently seatOf) (chunksOf16 searches)
+  unless (length seats == length searches) $ throwError (InternalError "corporate shuttle: some trips' seats could not be read")
   -- the session's chosen plan, once per date and session among the confirmed trips
   let whens = nubOrd [(sr.merchantOperatingCityId, day, session) | (sr, Just seat, _) <- seats, not (Seats.seatEnded seat.booking.status), seat.booking.status /= DRB.NEW, let (day, session) = dayAndSession timeDiff sr.startTime]
   plans <- fmap (Map.fromList . catMaybes) . forM whens $ \(cityId, day, session) -> fmap ((day, session),) <$> Redis.safeGet (chosenPlanKey cityId day session)
@@ -475,7 +485,6 @@ newSeat Ctx {..} trip sr mbReplaced = do
             navigationInstruction = Nothing
           }
   quote <- OnSearch.buildQuote sr.id provider now sr deploymentVersion quoteInfo
-  QQuote.createQuote' quote
   exophone <- SConfirm.findRandomExophone trip.merchantOperatingCityId
   dropOff <- sr.toLocation & fromMaybeM (InternalError $ "corporate shuttle: search " <> sr.id.getId <> " has no drop")
   (built, parties) <- SConfirm.buildBooking merchant trip.personId sr key quote sr.fromLocation (Just dropOff) exophone now Nothing Nothing Nothing True Nothing [] Nothing Nothing False Nothing Nothing Nothing
@@ -483,6 +492,9 @@ newSeat Ctx {..} trip sr mbReplaced = do
       booking0 = built {DRB.startTime = boardAt, DRB.estimatedDuration = duration, DRB.status = bookingStatusOf trip.status}
       -- the seat this one replaces hands over what a replacement keeps (SharedLogic.Reschedule), and is superseded by it
       booking = maybe booking0 (`SReschedule.forReplacementOf` booking0) mbReplaced
+  -- the quote is written only once its booking can be: a write that fails before (no exophone, no drop) must not leave a
+  -- quote without a booking, which every later read of the seat goes through
+  QQuote.createQuote' quote
   QRB.createBooking booking
   QBPL.createMany parties
   whenJust mbReplaced $ \replaced -> Seats.supersedeSeat replaced booking.id

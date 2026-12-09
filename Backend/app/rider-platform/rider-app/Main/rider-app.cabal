@@ -604,12 +604,8 @@ library
       SharedLogic.Confirm
       SharedLogic.CorporateMembership
       SharedLogic.CorporateShuttle.Config
-      SharedLogic.CorporateShuttle.MainRoads
-      SharedLogic.CorporateShuttle.PlannerConfig
+      SharedLogic.CorporateShuttle.Planning
       SharedLogic.CorporateShuttle.PlanTrip
-      SharedLogic.CorporateShuttle.ReplanConfig
-      SharedLogic.CorporateShuttle.RoutePlanner
-      SharedLogic.CorporateShuttle.TransitHubs
       SharedLogic.CorporateShuttle.TripRules
       SharedLogic.CorporateShuttle.Trips
       SharedLogic.CorporateShuttle.TripStops
@@ -2082,6 +2078,7 @@ library
     , servant-xml
     , sessionizer-metrics
     , shared-services
+    , shuttle-route-planner
     , singletons
     , singletons-th
     , special-zone-a
@@ -2387,6 +2384,7 @@ test-suite rider-app-test
     , servant-openapi3
     , servant-server
     , servant-xml
+    , shuttle-route-planner
     , singletons
     , singletons-th
     , split
