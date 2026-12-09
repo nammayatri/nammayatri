@@ -2327,7 +2327,7 @@ notifyRefunds' pushKey DRefundRequest.RefundRequest {..} = do
     EmptyDynamicParam
     entity
     Nothing
-    [ ("rideId", orderId.getId), -- should we use rideShortId?
+    [ ("rideId", maybe "" (.getId) orderId), -- should we use rideShortId?
       ("refundPurpose", show refundPurpose),
       ("status", show status),
       ("code", code.getRefundRequestCode),
