@@ -364,7 +364,7 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
     -- Notify.notifyOnNewSearchRequestAvailable searchReq.merchantOperatingCityId sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData
     -- A failure for one driver (e.g. no push template for his language) must not stop the push
     -- for the drivers after him in this batch: their request rows already exist.
-    pushResult :: Either SomeException () <- C.try $ do
+    pushResult <- withTryCatch "sendSearchRequestPush" $ do
       pushTemplate <-
         lookupOncePerKey pushTemplateByLanguage dPoolRes.driverPoolResult.language $
           Notify.findSearchRequestPushTemplate searchTry.merchantOperatingCityId (Just searchTry.tripCategory) dPoolRes.driverPoolResult.language
@@ -376,8 +376,9 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
               (Notify.cityFallback sReqFD.clientSdkVersion sReqFD.merchantOperatingCityId)
               (searchTry.merchantId `elem` otherMerchantIds) -- TODO: Remove this fallback once YATRI_PARTNER_APP is updated To Newer Version
       Notify.sendSearchRequestToDriverNotificationWithPerson searchReq.providerId fallBackCity sReqFD.driverId (M.lookup sReqFD.driverId.getId driverPersons) notificationData
-    whenLeft pushResult $ \err ->
-      logError $ "Search request push failed for driver " <> sReqFD.driverId.getId <> ", searchTry " <> searchTry.id.getId <> ": " <> show err
+    case pushResult of
+      Right () -> pure ()
+      Left err -> logError $ "Search request push failed for driver " <> sReqFD.driverId.getId <> ", searchTry " <> searchTry.id.getId <> ": " <> show err
 
   -- Update operator/fleet analytics: batch increment total request count for all drivers at once
   Analytics.recordFleetOperatorAnalytics
@@ -558,9 +559,11 @@ fetchBatchDriverReads merchantId riderId dispatchPool = do
 
 orEmptyOnFailure :: MonadFlow m => Text -> m [a] -> m [a]
 orEmptyOnFailure name action =
-  action `C.catch` \(err :: SomeException) -> do
-    logWarning $ "Batch driver read '" <> name <> "' failed, dispatching without it: " <> show err
-    pure []
+  withTryCatch ("batchDriverRead:" <> name) action >>= \case
+    Right rows -> pure rows
+    Left err -> do
+      logWarning $ "Batch driver read '" <> name <> "' failed, dispatching without it: " <> show err
+      pure []
 
 fetchDriverPersons ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>

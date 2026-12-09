@@ -182,8 +182,9 @@ withDriverCachedFlag persons srfds = do
   -- reported as not cached (so it is still saved) and the failure is logged.
   devices <-
     forM srfds $ \srfd ->
-      (Just <$> maybe (getDriverMobileType (Domain.driverId srfd)) (pure . driverMobileType) (M.lookup (getId $ Domain.driverId srfd) persons))
-        `catchAny` \err -> do
+      withTryCatch "driverMobileType" (maybe (getDriverMobileType (Domain.driverId srfd)) (pure . driverMobileType) (M.lookup (getId $ Domain.driverId srfd) persons)) >>= \case
+        Right device -> pure (Just device)
+        Left err -> do
           logWarning $ "Could not resolve device of driver " <> getId (Domain.driverId srfd) <> ", not caching his search request: " <> show err
           pure Nothing
   cachedOSByCity <-
