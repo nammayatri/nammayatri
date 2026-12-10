@@ -41,17 +41,54 @@ apis:
         - fetchEarnings: Bool
       response:
         type: WalletSummaryResponse
+  # Pays out the wallet's payable balance. With a creditEntryId, pays out instead exactly that wallet credit, once,
+  # under its credit type's fee policy.
   - POST:
       endpoint: /wallet/{driverId}/payout
       auth: ApiAuthV2
       params:
         driverId: Id Driver
+      query:
+        - creditEntryId: Text
       response:
         type: APISuccess
       helperApiExtra:
         query:
           - requestorId: Text
         actorInfo: requestorId
+  # Credits the driver's or fleet owner's wallet, funded by the platform, once per reference. The reference type
+  # decides the checks and the default amount.
+  - POST:
+      endpoint: /wallet/{driverId}/credit
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+      request:
+        type: WalletCreditReq
+      response:
+        type: WalletCreditResp
+      helperApiExtra:
+        mandatoryQuery:
+          - requestorId: Text
+        actorInfo: requestorId
+      migrate:
+        capability: city-operations.wallet.write
+  # Completed cash manual fixed-price offer rides, with their credit and payout status, and the count and amount per status.
+  - GET:
+      endpoint: /wallet/offerPayout/list
+      auth: ApiAuthV2
+      query:
+        - status: OfferPayoutStatus
+        - search: Text
+        - from: UTCTime
+        - to: UTCTime
+        - sortDesc: Bool
+        - limit: Int
+        - offset: Int
+      response:
+        type: OfferPayoutListRes
+      migrate:
+        capability: city-operations.wallet.write
   - POST:
       endpoint: /wallet/{driverId}/topup
       auth: ApiAuthV2
@@ -123,3 +160,45 @@ types:
     - referenceId: Text
     - reason: Maybe Text
     - derive: "'HideSecrets"
+  WalletCreditReq:
+    - referenceType: Text
+    - referenceId: Text
+    - amount: Maybe HighPrecMoney
+    - reason: Maybe Text
+    - derive: "'HideSecrets"
+  WalletCreditResp:
+    - walletOwnerId: "!Text"
+    - ledgerEntryId: "!Text"
+    - amount: HighPrecMoney
+    - alreadyCredited: Bool
+  OfferPayoutStatus:
+    - enum: "NOT_CREDITED, CREDITED, PAYING_OUT, PAID_OUT, PAYOUT_FAILED"
+    - derive: "HttpInstance"
+  OfferPayoutItem:
+    - rideId: "!Text"
+    - rideShortId: "!Text"
+    - rideEndedAt: Maybe UTCTime
+    - driverId: "!Text"
+    - driverName: "Maybe !Text"
+    - driverMobileNumber: "Maybe !Text"
+    - vehicleNumber: "Maybe !Text"
+    - walletOwnerId: "!Text"
+    - walletOwnerName: "Maybe !Text"
+    - amount: HighPrecMoney
+    - creditedAmount: Maybe HighPrecMoney
+    - status: OfferPayoutStatus
+    - creditedAt: Maybe UTCTime
+    - creditEntryId: "Maybe !Text"
+    - creditedById: "Maybe !Text"
+    - creditReason: "Maybe !Text"
+    - payoutFailureReason: "Maybe !Text"
+    - payoutRequestedById: "Maybe !Text"
+    - paidOutAt: Maybe UTCTime
+  OfferPayoutListRes:
+    - items: [OfferPayoutItem]
+    - totalCount: Int
+    - buckets: [OfferPayoutStatusTotal]
+  OfferPayoutStatusTotal:
+    - status: OfferPayoutStatus
+    - count: Int
+    - totalAmount: HighPrecMoney

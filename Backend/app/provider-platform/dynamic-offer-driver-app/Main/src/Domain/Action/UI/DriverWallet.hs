@@ -25,6 +25,7 @@ module Domain.Action.UI.DriverWallet
     buildWalletLedgerResponse,
     allWalletReferences,
     postWalletPayout,
+    postWalletCreditPayout,
     postWalletTopup,
     clearDuesByWalletTopup,
     recordAirportCashRecharge,
@@ -111,6 +112,7 @@ import qualified Lib.Finance.Domain.Types.Account as FAccount
 import qualified Lib.Finance.Domain.Types.LedgerEntry as FLedgerEntry
 import qualified Lib.Finance.Domain.Types.Transfer as DTransfer
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.Finance.Storage.Queries.LedgerEntry as QLedger
 import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerEntry
 import qualified Lib.Finance.Storage.Queries.TransferExtra as QTransferExtra
 import qualified Lib.Finance.Transfer.Inbound as Inbound
@@ -127,7 +129,8 @@ import qualified SharedLogic.Finance.Rails as Rails
 import SharedLogic.Finance.Wallet
 import qualified SharedLogic.Finance.WalletAccount as WA
 import qualified SharedLogic.Finance.WalletAutopay as WalletAutopay
-import SharedLogic.Finance.WalletPayout (WalletPayoutParams (..), computePayoutFee, ensureInstantPayoutAllowed, ensurePayoutsEnabled, instantPayoutAllowedFor, loadPayoutContext)
+import qualified SharedLogic.Finance.WalletCredit as WalletCredit
+import SharedLogic.Finance.WalletPayout (CreditPayout (..), PayoutTerms (..), WalletPayoutParams (..), computePayoutFee, ensureInstantPayoutAllowed, ensurePayoutsEnabled, instantPayoutAllowedFor, loadPayoutContext)
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
 import SharedLogic.Payout.Bulk.Driver (runInstantPayout)
 import SharedLogic.Payout.RetimeScheduledBatchPayout (nextQueuedSweepRunAt)
@@ -757,6 +760,7 @@ allWalletReferences =
     walletReferenceD2DReferral,
     walletReferenceAirportEntryFee,
     walletReferenceWalletIncentive,
+    walletReferenceOfferAmount,
     walletReferenceRideFareRefund,
     walletReferenceTollRefund,
     walletReferenceParkingRefund,
@@ -815,6 +819,7 @@ referenceTypeToItemName isVat storedRef
   | ref == walletReferenceDiscounts = "Discounts Incl. " <> taxLabel
   | ref == walletReferenceMinimumGuaranteeBonus = "Minimum Guarantee Bonus"
   | ref == walletReferenceIncentiveBonus = "Incentive Bonus"
+  | ref == walletReferenceOfferAmount = "Offer Amount"
   | ref == walletReferenceCustomerCancellationCharges = "Cancellation Fee"
   | ref `elem` [walletReferenceCustomerCancellationTax Tax.GST, walletReferenceCustomerCancellationTax Tax.VAT] = "Cancellation Fee " <> taxLabel
   | ref == walletReferenceCommission = "Commission"
@@ -1523,9 +1528,35 @@ postWalletPayout (mbPersonId, merchantId, mocId) = do
         WalletPayoutParams
           { payoutType = PR.INSTANT,
             mbMinimumPayoutOverride = Nothing, -- the class config's minTransferOutAmount applies
-            throwOnBelowMinimum = True
+            throwOnBelowMinimum = True,
+            mbCreditPayout = Nothing
           }
   runInstantPayout ctx params
+  pure APISuccess.Success
+
+-- | Pay out one credit in the wallet, in full and on the terms its type sets, through the flow of
+--   'postWalletPayout'. An ops payout, so the instant payout check for drivers withdrawing themselves does not apply.
+postWalletCreditPayout ::
+  ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id DP.Person),
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Types.Id.Id FLedgerEntry.LedgerEntry ->
+  Environment.Flow APISuccess.APISuccess
+postWalletCreditPayout (mbPersonId, merchantId, mocId) creditEntryId = do
+  credit <- QLedger.findById creditEntryId >>= fromMaybeM (InvalidRequest $ "Wallet credit " <> creditEntryId.getId <> " not found")
+  feePolicy <- WalletCredit.creditPayoutFeePolicy credit.referenceType & fromMaybeM (InvalidRequest $ "A " <> credit.referenceType <> " credit is not paid out on its own")
+  let creditPayout = CreditPayout {creditEntryId, terms = PayoutTerms {feePolicy, paidItemRef = Just credit.referenceId}}
+  ctx <- loadPayoutContext mbPersonId merchantId mocId
+  ensurePayoutsEnabled ctx
+  runInstantPayout
+    ctx
+    WalletPayoutParams
+      { payoutType = PR.ADHOC,
+        mbMinimumPayoutOverride = Nothing,
+        throwOnBelowMinimum = True,
+        mbCreditPayout = Just creditPayout
+      }
   pure APISuccess.Success
 
 --------------------------------------------------------------------------------

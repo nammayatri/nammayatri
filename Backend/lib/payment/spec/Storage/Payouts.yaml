@@ -214,6 +214,7 @@ PayoutRequest:
   constraints:
     id: PrimaryKey
     batchId: "!SecondaryKey"
+    entityRefId: "!SecondaryKey"
   queries:
     findById:
       kvFunction: findOneWithKV

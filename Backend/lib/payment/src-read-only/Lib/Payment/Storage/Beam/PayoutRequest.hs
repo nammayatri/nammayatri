@@ -56,6 +56,6 @@ instance B.Table PayoutRequestT where
 
 type PayoutRequest = PayoutRequestT Identity
 
-$(enableKVPG ''PayoutRequestT ['id] [['batchId]])
+$(enableKVPG ''PayoutRequestT ['id] [['batchId], ['entityRefId]])
 
 $(mkTableInstancesGenericSchema ''PayoutRequestT "payout_request")

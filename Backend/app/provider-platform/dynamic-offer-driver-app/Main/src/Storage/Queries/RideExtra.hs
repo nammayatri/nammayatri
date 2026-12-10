@@ -1467,3 +1467,16 @@ findFirstUpcomingOrActiveByDriverIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m
 findFirstUpcomingOrActiveByDriverIds [] = pure Nothing
 findFirstUpcomingOrActiveByDriverIds driverIds =
   findOneWithKV [Se.And [Se.Is BeamR.driverId $ Se.In $ getId <$> driverIds, Se.Is BeamR.status $ Se.In [Ride.UPCOMING, Ride.INPROGRESS, Ride.NEW]]]
+
+-- | Completed rides of a city created in [from, to) that carry a discount.
+findAllCompletedDiscountedByCityAndCreatedAt :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> UTCTime -> UTCTime -> m [Ride]
+findAllCompletedDiscountedByCityAndCreatedAt merchantOpCityId from to =
+  findAllWithDb
+    [ Se.And
+        [ Se.Is BeamR.merchantOperatingCityId $ Se.Eq (Just merchantOpCityId.getId),
+          Se.Is BeamR.status $ Se.Eq Ride.COMPLETED,
+          Se.Is BeamR.createdAt $ Se.GreaterThanOrEq from,
+          Se.Is BeamR.createdAt $ Se.LessThan to,
+          Se.Is BeamR.discountAmount $ Se.GreaterThan (Just 0)
+        ]
+    ]

@@ -299,6 +299,7 @@ library
       Domain.Action.Dashboard.Management.VehicleInfo
       Domain.Action.Dashboard.Management.Volunteer
       Domain.Action.Dashboard.Management.ZoneLiveBookings
+      Domain.Action.Dashboard.OfferPayoutList
       Domain.Action.Dashboard.Operator.Driver
       Domain.Action.Dashboard.Operator.FleetManagement
       Domain.Action.Dashboard.Operator.Registration
@@ -782,6 +783,7 @@ library
       SharedLogic.Finance.InvoiceRegeneration
       SharedLogic.Finance.LedgerAdjustment
       SharedLogic.Finance.LedgerAdjustmentCast
+      SharedLogic.Finance.OfferCredit
       SharedLogic.Finance.PostActions
       SharedLogic.Finance.PostpaidFeeInvoice
       SharedLogic.Finance.Prepaid
@@ -806,6 +808,7 @@ library
       SharedLogic.Finance.WalletAccount
       SharedLogic.Finance.WalletAutopay
       SharedLogic.Finance.WalletBalanceCache
+      SharedLogic.Finance.WalletCredit
       SharedLogic.Finance.WalletFloor
       SharedLogic.Finance.WalletPayout
       SharedLogic.Finance.WalletSubscription
