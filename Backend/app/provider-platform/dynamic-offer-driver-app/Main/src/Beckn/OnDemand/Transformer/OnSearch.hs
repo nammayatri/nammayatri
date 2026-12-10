@@ -12,6 +12,7 @@ import qualified Domain.Action.Beckn.Search
 import Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.FarePolicy as Fields
 import EulerHS.Prelude hiding (id)
+import qualified Kernel.External.Maps
 import qualified Kernel.Prelude
 import qualified Kernel.Types.App
 import qualified Kernel.Types.Beckn.Context
@@ -89,21 +90,10 @@ tfProviderFulfillments res isValueAddNP pricing = do
       -- duration so the BAP knows this is a scheduled fulfillment with a pickup window.
       isScheduled = res.startTime > res.now
       mbScheduledPickupDuration = if isScheduled then Just (BUtils.formatTimeDifference res.transporterConfig.scheduleRideBufferTime) else Nothing
-      -- A one-sided special location does not build a drop location, so on_select still has no END stop.
-      -- on_search keeps the old coordinates-only END stop from the drop point in that case.
-      addressedStops = Beckn.OnDemand.Utils.Common.mkStops' res.originAddress res.destinationAddress res.stopAddresses Nothing Nothing (Just res.startTime) mbScheduledPickupDuration
-      gpsStops = Beckn.OnDemand.Utils.Common.mkStops res.fromLocation res.toLocation res.stops res.startTime mbScheduledPickupDuration
-      gpsEndStop = gpsStops >>= Data.List.find (\stop -> stop.stopType == Just "END")
-      -- Keeps the [START, END, intermediates...] order that mkStops and mkStops' emit everywhere else.
-      insertEndAfterStart endStop stops = case stops of
-        (start : rest) -> start : endStop : rest
-        [] -> [endStop]
       -- Addresses are for external BAPs; our own BAP does not read on_search stops, so it keeps the coordinates-only payload.
       fulfillmentStops_
-        | isValueAddNP = gpsStops
-        | otherwise = case (res.destinationAddress, gpsEndStop) of
-          (Nothing, Just endStop) -> insertEndAfterStart endStop <$> addressedStops
-          _ -> addressedStops
+        | isValueAddNP = Beckn.OnDemand.Utils.Common.mkStops (Kernel.External.Maps.getCoordinates res.fromLocation) (Kernel.External.Maps.getCoordinates <$> res.toLocation) (map Kernel.External.Maps.getCoordinates res.stops) res.startTime mbScheduledPickupDuration
+        | otherwise = Beckn.OnDemand.Utils.Common.mkStops' res.fromLocation res.toLocation res.stops Nothing Nothing (Just res.startTime) mbScheduledPickupDuration
       fulfillmentTags_ = Beckn.OnDemand.Utils.Common.mkVehicleTags pricing.vehicleServiceTierAirConditioned pricing.isAirConditioned (pricing.fareParams >>= (.driverCancellationNotAllowed)) (pricing.farePolicy >>= (.luggageFitEnabled))
       fulfillmentType_ = Just pricing.fulfillmentType
       fulfillmentVehicle_ = tfVehicle pricing
