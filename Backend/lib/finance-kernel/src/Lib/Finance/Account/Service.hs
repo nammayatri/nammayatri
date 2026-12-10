@@ -30,7 +30,7 @@ import Data.List (nub, sort)
 import qualified Database.Redis as Hedis
 import EulerHS.Extra.Monitoring.Types (UseMasterRedis (..))
 import qualified EulerHS.Language as L
-import Kernel.Beam.Functions (defaultKVLockConfig, updateOneWithLockKV)
+import Kernel.Beam.Functions (KVLockConfig (..), defaultKVLockConfig, updateOneWithLockKV)
 import Kernel.Beam.Types (MasterReadEnabled (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -145,20 +145,22 @@ updateBalanceByDelta accountId delta = withAccountWriteLock [accountId] $ do
       updateBalanceByDeltaWithLock delta accountId
       pure $ Right (account.balance + delta)
 
--- | Applies each balance delta in order, each under its account's KV row lock. If one fails, only the
---   deltas already applied are undone, then the error is rethrown.
-applyBalanceDeltas :: (BeamFlow.BeamFlow m r) => [(Id Account, HighPrecMoney)] -> m ()
+-- | Applies each delta under its account's KV row lock. On a failure the applied deltas are undone and Left
+--   is returned; if an undo fails too, the error is thrown, as a balance did change.
+applyBalanceDeltas :: (BeamFlow.BeamFlow m r) => [(Id Account, HighPrecMoney)] -> m (Either SomeException ())
 applyBalanceDeltas = go []
   where
-    go _ [] = pure ()
+    go _ [] = pure (Right ())
     go applied ((accountId, delta) : rest) =
       try @_ @SomeException (updateBalanceByDeltaWithLock delta accountId) >>= \case
         Left err -> do
-          forM_ applied $ \(appliedId, appliedDelta) ->
+          undoFailed <- fmap or . forM applied $ \(appliedId, appliedDelta) ->
             try @_ @SomeException (updateBalanceByDeltaWithLock (negate appliedDelta) appliedId) >>= \case
-              Left undoErr -> logError $ "Balance of account " <> appliedId.getId <> " could not be put back: " <> show undoErr
-              Right () -> pure ()
-          throwM err
+              Left undoErr -> do
+                logError $ "Balance of account " <> appliedId.getId <> " could not be put back, delta " <> show appliedDelta <> " stays applied: " <> show undoErr
+                pure True
+              Right () -> pure False
+          if undoFailed then throwM err else pure (Left err)
         Right () -> go ((accountId, delta) : applied) rest
 
 -- | Adds delta to the balance read inside a per-account KV lock, so concurrent writers can't lose an update.
@@ -166,7 +168,7 @@ updateBalanceByDeltaWithLock :: (BeamFlow.BeamFlow m r) => HighPrecMoney -> Id A
 updateBalanceByDeltaWithLock delta (Id accountId) = do
   now <- getCurrentTime
   updateOneWithLockKV
-    (defaultKVLockConfig accountId)
+    (defaultKVLockConfig accountId) {lockMaxRetries = accountWriteLockWaitSeconds * 100}
     (\row -> [Se.Set BeamAccount.balance (row.balance + delta), Se.Set BeamAccount.updatedAt now])
     [Se.Is BeamAccount.id $ Se.Eq accountId]
 
@@ -174,8 +176,7 @@ updateBalanceByDeltaWithLock delta (Id accountId) = do
 --   read-modify-write of one (a posting, a settle, a reversal) runs under this lock and reads the balance
 --   inside it; two postings touching the same account can then never lose an update. That covers shared
 --   accounts (merchant-level, which no owner lock serialises) and an owner lock that ran out mid-flow,
---   except a merchant-wide memo account, which is not locked (see 'accountsToLock'); its balance writes
---   still can't be lost, as each adds its delta under the account's KV row lock ('updateBalanceByDeltaWithLock').
+--   except a merchant-wide memo account, which is not locked (see 'accountsToLock').
 --   Held only for the reads and writes themselves (milliseconds), locks are taken in id order so two
 --   writers on the same pair can't deadlock, and nothing else is locked inside it. The wait is bounded:
 --   a posting that can't get the lock in 'accountWriteLockWaitSeconds' fails with an error rather than

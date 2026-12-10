@@ -408,8 +408,7 @@ createEntryWithBalances actorInfo input entryId now fromStartBal fromEndBal toSt
     Right (Just existing) -> pure (Right (False, existing))
     Right Nothing -> do
       balanceWrite <-
-        try @_ @SomeException $
-          applyBalanceDeltas [(input.fromAccountId, fromEndBal - fromStartBal), (input.toAccountId, toEndBal - toStartBal)]
+        applyBalanceDeltas [(input.fromAccountId, fromEndBal - fromStartBal), (input.toAccountId, toEndBal - toStartBal)]
       case balanceWrite of
         Left err -> do
           compensation <-
@@ -587,7 +586,7 @@ createReversal originalId reason = do
                       undoFromDelta a = if isAssetOrExpenseAccount a then negate original.amount else original.amount
                       undoToDelta a = if isAssetOrExpenseAccount a then original.amount else negate original.amount
                   balanceWrite <-
-                    try @_ @SomeException . applyBalanceDeltas $
+                    applyBalanceDeltas $
                       [(original.fromAccountId, undoFromDelta a) | Just a <- [mbFrom]]
                         <> [(original.toAccountId, undoToDelta a) | Just a <- [mbTo]]
                   case balanceWrite of
@@ -659,7 +658,7 @@ settleEntry entryId = do
                   if isAssetOrExpenseAccount toAccount
                     then toStartBal - amount
                     else toStartBal + amount
-            applyBalanceDeltas [(entry.fromAccountId, fromEndBal - fromStartBal), (entry.toAccountId, toEndBal - toStartBal)]
+            applyBalanceDeltas [(entry.fromAccountId, fromEndBal - fromStartBal), (entry.toAccountId, toEndBal - toStartBal)] >>= either throwM pure
             let updatedEntry =
                   entry
                     { status = SETTLED,
