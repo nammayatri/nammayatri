@@ -726,7 +726,8 @@ applyDraftChanges draftChange = do
                 maxDurationMinutes = existingService >>= (.maxDurationMinutes),
                 lat = existingService >>= (.lat),
                 lon = existingService >>= (.lon),
-                geomGeoJson = existingService >>= (.geomGeoJson)
+                geomGeoJson = existingService >>= (.geomGeoJson),
+                vendorId = existingService >>= (.vendorId)
               }
       case existingService of
         Just _ -> QTicketService.updateByPrimaryKey updatedService

@@ -69,6 +69,7 @@ updateByPrimaryKey (Domain.Types.TicketService.TicketService {..}) = do
       Se.Set Beam.serviceDetails (Data.Aeson.toJSON <$> serviceDetails),
       Se.Set Beam.shortDesc shortDesc,
       Se.Set Beam.subPlaceId (Kernel.Types.Id.getId <$> subPlaceId),
+      Se.Set Beam.vendorId vendorId,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId),
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId <$> merchantOperatingCityId),
       Se.Set Beam.updatedAt _now
