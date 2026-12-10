@@ -696,19 +696,22 @@ WHERE tc.merchant_operating_city_id = c.id
 -- 14. IJ Cash/NetOff wallet for NAMMA_YATRI_PARTNER Bangalore (Local_NY_Bangalore).
 -- Local-only: S3 master_to_local often ships enableDriverWallet=false and omits
 -- finance_account_config. sync_config re-applies this file after import.
+-- No cash-ride wallet minimum (master_to_local v21 sets it to 1): with the wallet on, it would
+-- drop every fresh test driver (wallet 0) from the nearby driver pool.
 -- ────────────────────────────────────────────────────────────────────────
 UPDATE atlas_driver_offer_bpp.transporter_config tc
-SET driver_wallet_config = jsonb_set(
+SET driver_wallet_config = (jsonb_set(
       COALESCE(tc.driver_wallet_config::jsonb, '{}'::jsonb),
       '{enableDriverWallet}',
       'true'::jsonb
-    )::json
+    ) - 'minWalletAmountForCashRides')::json
   , updated_at = now()
 FROM atlas_driver_offer_bpp.merchant_operating_city c
 WHERE tc.merchant_operating_city_id = c.id
   AND c.merchant_short_id = 'NAMMA_YATRI_PARTNER'
   AND c.city = 'Bangalore'
-  AND coalesce((tc.driver_wallet_config::jsonb ->> 'enableDriverWallet')::boolean, false) = false;
+  AND ( coalesce((tc.driver_wallet_config::jsonb ->> 'enableDriverWallet')::boolean, false) = false
+        OR tc.driver_wallet_config::jsonb ? 'minWalletAmountForCashRides' );
 
 INSERT INTO atlas_driver_offer_bpp.finance_account_config
   (id, merchant_id, merchant_operating_city_id, account_type, counterparty_type, sub_ledger,
@@ -786,31 +789,8 @@ WHERE domain = 'DRIVER-CONFIG_TransporterConfig'
   AND logic ~ '"minWalletAmountForCashRides":\s*[0-9]';
 
 -- ────────────────────────────────────────────────────────────────────────
--- 16. Cash rides with an empty wallet (master_to_local config)
--- Since master_to_local v21, transporter_config.driver_wallet_config for
--- NAMMA_YATRI_PARTNER Bangalore has minWalletAmountForCashRides = 1 (v20: null).
--- That turns on the cash wallet check (WalletAccount.cashWalletCheckEnabled), so
--- every fresh test driver (wallet 0) is dropped from the nearby pool
--- (GetNearestDrivers filterByWalletBalance) and no ride request reaches a driver.
--- Section 15 only lowers the value in the dynamic logic rules; this clears it
--- in transporter_config itself. InternationalRideBookingFlow still covers the
--- cash wallet minimum flow with its own city config.
--- ────────────────────────────────────────────────────────────────────────
-UPDATE atlas_driver_offer_bpp.transporter_config tc
-SET driver_wallet_config = (tc.driver_wallet_config::jsonb - 'minWalletAmountForCashRides')::json
-  , updated_at = now()
-FROM atlas_driver_offer_bpp.merchant_operating_city c
-WHERE tc.merchant_operating_city_id = c.id
-  AND c.merchant_short_id = 'NAMMA_YATRI_PARTNER'
-  AND c.city = 'Bangalore'
-  AND tc.driver_wallet_config::jsonb ? 'minWalletAmountForCashRides';
-
--- ────────────────────────────────────────────────────────────────────────
--- 17. A fleet may take a self-employed driver who is not live yet (BRIDGE_CABS_PARTNER Amsterdam)
--- Since #18141 a fleet (rental fleets included) may move a self-employed driver into the fleet only
--- when transporter_config.allow_fleet_to_link_individual_driver is true; otherwise it is refused with
--- OA-ADMIN (OnboardingFlags/Checks.hs driverOnboardingSettableByFleet). master_to_local leaves it NULL
--- for Amsterdam, so the rental fleet invite in 04-RentalFleetJoinRequests (JC-12) is refused.
+-- 16. BRIDGE_CABS_PARTNER Amsterdam: a fleet may link a self-employed driver (rental fleet invite,
+-- 04-RentalFleetJoinRequests JC-12). Since #18141 this needs allow_fleet_to_link_individual_driver.
 -- ────────────────────────────────────────────────────────────────────────
 UPDATE atlas_driver_offer_bpp.transporter_config tc
 SET allow_fleet_to_link_individual_driver = true
@@ -820,36 +800,3 @@ WHERE tc.merchant_operating_city_id = c.id
   AND c.merchant_short_id = 'BRIDGE_CABS_PARTNER'
   AND c.city = 'Amsterdam'
   AND tc.allow_fleet_to_link_individual_driver IS DISTINCT FROM true;
-
--- ────────────────────────────────────────────────────────────────────────
--- 18. Driver extra fee bounds for NY Bangalore auto dynamic-offer fare policies
--- 04-AutoRideWithCustomerTipAndDriverAddition expects the driver to be offered an extra fee
--- step. Its "Allow Driver Extra Fee (BPP)" step creates these bounds through the dashboard
--- right before the ride search, and the search sometimes still reads the fare policy without
--- them (driverMaxExtraFee 0, no step fee), so the test failed at random. Seeding them here,
--- before the apps restart after config-sync, makes them present from the start; the test's
--- own step then finds them and only updates. Policies that already have bounds are left alone.
--- id is given explicitly (config-sync loads rows with fixed ids, so the serial may be behind),
--- then the serial is moved past the highest id so later dashboard inserts don't collide.
--- ────────────────────────────────────────────────────────────────────────
-INSERT INTO atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds
-  (id, fare_policy_id, start_distance, min_fee, max_fee, step_fee, default_step_fee,
-   min_fee_amount, max_fee_amount, step_fee_amount, default_step_fee_amount)
-SELECT (SELECT COALESCE(max(id), 0) FROM atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds)
-         + row_number() OVER (ORDER BY p.fare_policy_id),
-       p.fare_policy_id, 0, 0, 30, 10, 10, 0, 30, 10, 10
-FROM (
-  SELECT DISTINCT fp.fare_policy_id
-  FROM atlas_driver_offer_bpp.fare_product fp
-  JOIN atlas_driver_offer_bpp.merchant_operating_city c ON c.id = fp.merchant_operating_city_id
-  WHERE c.merchant_short_id = 'NAMMA_YATRI_PARTNER'
-    AND c.city = 'Bangalore'
-    AND fp.vehicle_variant = 'AUTO_RICKSHAW'
-    AND fp.trip_category = 'OneWay_OneWayOnDemandDynamicOffer'
-    AND NOT EXISTS (
-      SELECT 1 FROM atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds b
-      WHERE b.fare_policy_id = fp.fare_policy_id
-    )
-) p;
-SELECT setval(pg_get_serial_sequence('atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds', 'id'),
-              (SELECT max(id) FROM atlas_driver_offer_bpp.fare_policy_driver_extra_fee_bounds));
