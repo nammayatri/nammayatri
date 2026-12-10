@@ -122,6 +122,8 @@ processRideEndedCoinsAndJourney ride booking thresholdConfig = do
       DC.incrementScopedValidRideCounts DCT.DynamicOfferTrip driverId booking.vehicleServiceTier mbPickupSpecialLocationId mbDropSpecialLocationId expirationPeriod
     when (isOtp && validRideTaken) $ do
       DC.incrementOTPValidRideCount driverId expirationPeriod 1
+      when (fromMaybe False booking.isSpotRide) $
+        DC.incrementSpotRideCount driverId expirationPeriod 1
       DC.incrementScopedValidRideCounts DCT.OTPRideTrip driverId booking.vehicleServiceTier mbPickupSpecialLocationId mbDropSpecialLocationId expirationPeriod
       DC.incrementValidRideCountForTimeBoundCohort
         driverId
