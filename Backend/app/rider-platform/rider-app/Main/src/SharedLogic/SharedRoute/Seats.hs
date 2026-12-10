@@ -125,7 +125,7 @@ onBoard bppRideId = map snd . filter ((== DRide.INPROGRESS) . (.status) . fst) <
 -- | The run's stops in driving order, from the one copy kept under the run's key.
 runStops :: DRB.Booking -> Flow [DL.Location]
 runStops seat = do
-  mappings <- QLM.getLatestStopsByEntityId' (runKey seat)
+  mappings <- QLM.getLatestStopsByEntityId' ("run:" <> runKey seat)
   catMaybes <$> forM mappings (QL.findById . DLM.locationId)
 
 -- | The run's stop a driver-platform stop event names. The driver platform numbers the run's middle stops from 1 (its

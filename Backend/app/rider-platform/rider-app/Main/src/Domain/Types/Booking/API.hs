@@ -899,10 +899,10 @@ buildBookingStatusAPIEntity booking = do
     if isNothing mbActiveRide || (booking.eligibleForBetterDriverSearch == Just True && booking.status == TRIP_ASSIGNED)
       then SharedRedisKeys.getBatchConfig booking.transactionId
       else pure Nothing
-  -- a seat on a shared-route run reads the run's stop progress, kept once under the run's BPP ride
+  -- a seat on a shared-route run reads the run's stop progress, kept once under the run's BPP booking id (while it rides)
   stopsInfo <-
     if hasSharedRouteTrip booking.tripCategory
-      then maybe (pure []) (\ride -> QSI.findAllByRideId (cast ride.bppRideId)) mbActiveRide
+      then maybe (pure []) (\_ -> maybe (pure []) (QSI.findAllByRideId . cast) booking.bppBookingId) mbActiveRide
       else if (fromMaybe False booking.hasStops) then maybe (pure []) (\ride -> QSI.findAllByRideId ride.id) mbActiveRide else return []
   let showPrevDropLocationLatLon = maybe False (.showDriversPreviousRideDropLoc) mbActiveRide
       driversPreviousRideDropLocLat = if showPrevDropLocationLatLon then fmap (.lat) (mbActiveRide >>= (.driversPreviousRideDropLoc)) else Nothing
@@ -956,7 +956,7 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
   mbDriverNumber <- getDriverMobileNumber ride
   stopsInfo <-
     if hasSharedRouteTrip booking.tripCategory
-      then QSI.findAllByRideId (cast bppRideId)
+      then maybe (pure []) (QSI.findAllByRideId . cast) booking.bppBookingId
       else if (fromMaybe False hasStops) then QSI.findAllByRideId id else return []
   let oneYearAgo = - (365 * 24 * 60 * 60)
       driverRegisteredAt' = fromMaybe (addUTCTime oneYearAgo createdAt) driverRegisteredAt

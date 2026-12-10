@@ -650,7 +650,8 @@ sendRuns cityId date session driverOf rows = do
     sendRun moc merchant spec riders = do
       let key = sharedRunKey spec.routeCode spec.tripId spec.serviceDate
           seats = [seat.booking | row <- riders, Just seat <- [row.seat], not (Seats.seatEnded seat.booking.status)]
-      saveRunStops moc key spec
+      -- under "run:" + the run key: the run key alone is the driver platform's booking id, with its own stops under it
+      saveRunStops moc ("run:" <> key) spec
       forM_ [b | b <- seats, isNothing b.bppBookingId] $ \booking -> sendSeatInit moc merchant booking spec
       pure (all (isNothing . (.bppBookingId)) seats)
 
