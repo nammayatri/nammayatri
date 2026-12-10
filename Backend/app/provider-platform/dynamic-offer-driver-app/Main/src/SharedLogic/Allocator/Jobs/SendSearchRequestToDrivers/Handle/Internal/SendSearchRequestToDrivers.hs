@@ -872,7 +872,13 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
       pure $
         case mgSource of
           MgCampaign.UseNoCampaign -> True
-          MgCampaign.CampaignMember {} -> isJust (MgCampaign.mgAutoAssignConfig mgSource)
+          MgCampaign.CampaignMember {} ->
+            isJust (MgCampaign.mgAutoAssignConfig mgSource)
+              && meetsMinFare dp (MgCampaign.mgAutoAssignMinFare mgSource)
+    -- Below the campaign's minimum fare the driver still gets the normal broadcast, just no silent assign.
+    meetsMinFare _ Nothing = True
+    meetsMinFare dp (Just minFare) =
+      maybe False ((>= minFare) . (.baseFare)) (HashMap.lookup dp.driverPoolResult.serviceTier tripQuoteDetailsHashMap)
     -- Closes over the outer args; only validTill, the cooldown, and the candidate list vary per call.
     tryAssign :: UTCTime -> Int -> [SDP.DriverPoolWithActualDistResult] -> m Bool
     tryAssign _ _ [] = pure False

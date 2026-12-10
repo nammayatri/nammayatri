@@ -20,6 +20,7 @@ module SharedLogic.IncentiveJourney.MgCampaign
     mgPoolingPriorityValue,
     mgAutoAssignValue,
     mgAutoAssignConfig,
+    mgAutoAssignMinFare,
     mgAutoAssignConfigFromSnapshot,
     -- Legacy alias used by older call sites during transition.
     syncMgCampaignSnapshot,
@@ -465,3 +466,14 @@ mgAutoAssignConfig src = do
   case A.fromJSON val of
     A.Success (cfg :: DFC.AutoAssignConfig) -> Just cfg
     A.Error _ -> Nothing
+
+-- | mgAutoAssignMinFare from the CJM AutoAssign config: silent assign skips rides below it.
+-- CJM-only, so it is read off the raw config rather than added to DFC.AutoAssignConfig.
+mgAutoAssignMinFare :: MgPerkSource -> Maybe HighPrecMoney
+mgAutoAssignMinFare src = do
+  A.Object config <- mgAutoAssignValue src
+  val <- AKM.lookup (AKey.fromText "mgAutoAssignMinFare") config
+  -- Numbers only: HighPrecMoney's FromJSON reads null as Infinity, which would block every ride.
+  case val of
+    A.Number _ | A.Success minFare <- A.fromJSON val -> Just minFare
+    _ -> Nothing
