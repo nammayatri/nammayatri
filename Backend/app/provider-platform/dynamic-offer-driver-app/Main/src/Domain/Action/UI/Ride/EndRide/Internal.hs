@@ -107,7 +107,6 @@ import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
-import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import Lib.Scheduler.Environment (JobCreatorEnv)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.Scheduler.Types (SchedulerType)
@@ -626,7 +625,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       discountSubsidyAmount = rideFareDiscountAmount + rideTaxDiscountAmount + chargesDiscountAmount
       baseFare = rawBaseFare - rideFareDiscountAmount
       -- A fixed-price ride without a method is paid by hand.
-      isManualOfferRedemption = isJust booking.fixedPriceIncludedCharges && customerDiscountAmount > 0 && booking.fixedPriceRedemptionMethod /= Just DOffer.CREDIT_TO_WALLET
+      manualOfferRedemption = FC.isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod customerDiscountAmount
 
   let driverOrFleetPersonId = fromMaybe ride.driverId mbFinanceFleetOwnerId
       (holdCounterparty, holdOwnerId) = case mbFinanceFleetOwnerId of
@@ -895,7 +894,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       -- BAP subsidy — BAP remits to BPP in both modes (2-leg pass-through); credits driver wallet.
       -- A cash ride's fixed-price offer amount is paid to the driver by hand, so it stays out of the wallet.
       let discountsRef = walletReferenceDiscounts
-      when (discountSubsidyAmount > 0 && not (isManualOfferRedemption && not isOnline)) $ do
+      when (discountSubsidyAmount > 0 && not (manualOfferRedemption && not isOnline)) $ do
         if shouldSetBapPending
           then void $ transferPending BuyerAsset BuyerExternal discountSubsidyAmount discountsRef
           else transfer_ BuyerAsset BuyerExternal discountSubsidyAmount discountsRef

@@ -342,8 +342,16 @@ parseRideFareUpdatedEvent order = do
   let tagGroups = order.orderFulfillments >>= listToMaybe >>= (.fulfillmentTags)
   computedAt :: UTCTime <- Utils.getTag Tag.FARE_COMPUTED_AT tagGroups >>= readMaybe . T.unpack & fromMaybeM (InvalidRequest "FARE_COMPUTED_AT tag is not present in RideFareUpdated Event.")
   let tollPendingConfirmation = fromMaybe False $ Utils.getTag Tag.TOLL_PENDING_CONFIRMATION tagGroups >>= readMaybe . T.unpack
+      -- Offer discount on quote.price; absent from an older BPP or when there is none.
+      mbDiscountText = Utils.getTag Tag.DISCOUNT_AMOUNT tagGroups
+      discount = mbDiscountText >>= decodeFromText
       -- Same breakup the BPP builds for RIDE_ENDED (mkRideCompletedQuote), so the rider sees the driver's lines.
       fareBreakups = maybe [] (mapMaybe Common.mkDFareBreakup) (order.orderQuote >>= (.quotationBreakup))
+  -- A tag that is sent but does not parse is shown as no discount, so the rider would see more than the driver
+  -- asks for: log it, so a format change on the BPP side shows up.
+  whenJust mbDiscountText $ \discountText ->
+    when (isNothing discount) $
+      logWarning $ "RIDE_FARE_UPDATED: DISCOUNT_AMOUNT tag does not parse, treated as no discount. BppRideId: " <> bppRideId <> ", value: " <> discountText
   return $
     DOnUpdate.OURideFareUpdatedReq $
       DOnUpdate.RideFareUpdatedReq
@@ -351,7 +359,8 @@ parseRideFareUpdatedEvent order = do
           fare = Utils.decimalValueToPrice currency (DecimalValue.DecimalValue fare'),
           computedAt,
           tollPendingConfirmation,
-          fareBreakups
+          fareBreakups,
+          discount = Utils.decimalValueToPrice currency . DecimalValue.DecimalValue <$> discount
         }
 
 parseDriverNearPickupEvent :: (MonadFlow m) => Spec.Order -> m DOnUpdate.OnUpdateReq

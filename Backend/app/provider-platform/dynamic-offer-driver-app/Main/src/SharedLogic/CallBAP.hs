@@ -1740,8 +1740,9 @@ sendRideFareUpdatedToBAP ::
   Fare.FareParameters ->
   UTCTime ->
   Bool ->
+  Maybe HighPrecMoney ->
   m ()
-sendRideFareUpdatedToBAP booking ride' fare fareParams computedAt tollPendingConfirmation = do
+sendRideFareUpdatedToBAP booking ride' fare fareParams computedAt tollPendingConfirmation discountAmount = do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   if not isValueAddNP
     then logTagInfo "on_update_req" $ "Skipping RIDE_FARE_UPDATED for non value-add NP " <> booking.bapId <> ", rideId: " <> ride'.id.getId

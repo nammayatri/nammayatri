@@ -2,6 +2,7 @@
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
 import App
+import qualified CollectedFarePayableTests
 import qualified CorporateShuttleLocalTimeTests
 import qualified CorporateShuttleTripRulesTests
 import qualified Data.Text as T
@@ -42,4 +43,4 @@ main = do
 
   -- -- Let the Logs be flushed
   -- threadDelaySec (Seconds 10)
-  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, FavouriteBusCardTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, openMeterTransitionsTests]
+  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, FavouriteBusCardTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, CollectedFarePayableTests.tests, openMeterTransitionsTests]

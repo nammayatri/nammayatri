@@ -934,7 +934,10 @@ data RideFarePreview = RideFarePreview
     -- so the toll in 'fare' is the automatic one and may change at end ride.
     tollPendingConfirmation :: Bool,
     -- | Why end ride may bill a different fare (empty: it bills this one).
-    fareChangeReasons :: [FareChangeReason.FareChangeReason]
+    fareChangeReasons :: [FareChangeReason.FareChangeReason],
+    -- | Offer discount on 'fare', worked out by the BAP on this fare (the same refresh end ride does).
+    -- Not taken off 'fare': the rider pays 'fare' minus this. Nothing: no discount.
+    discountAmount :: Maybe HighPrecMoney
   }
 
 -- | Collect-payment preview: distance driven so far, up to the driver's current location (see
@@ -988,7 +991,7 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
             thresholdConfig
             pickupDropOutsideOfThreshold
             (ManualTollCharge.resolveManualTollChargeForPreview thresholdConfig ride booking.tripCategory booking.vehicleServiceTier)
-  FinalisedRideFare {chargeRes} <- finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
+  FinalisedRideFare {chargeRes, discountAmount} <- finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
   let rcfg = RD.mkRecomputeConfig thresholdConfig
       fareChangeReasons =
         FareChangeReason.fareChangeReasons
@@ -1007,7 +1010,8 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
         -- Same as end ride's ride.tollCharges: the toll that actually went into the fare.
         tollCharges = mbUpdatedFareParams >>= (.tollCharges),
         tollPendingConfirmation,
-        fareChangeReasons
+        fareChangeReasons,
+        discountAmount
       }
 
 -- | Shadow-mode evaluation of the pure recompute decision core. Read-only:

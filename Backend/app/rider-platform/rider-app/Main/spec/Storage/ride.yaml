@@ -160,6 +160,8 @@ Ride:
     # ride ended at collectedFareAt. Shown instead of the estimate while the ride is in progress.
     # Informational only -- fare/totalFare are set at ride end as before.
     collectedFare: Maybe Price
+    # Offer discount on collectedFare, from the same snapshot (the rider pays collectedFare minus this, plus tip).
+    collectedFareDiscount: Maybe Price
     collectedFareAt: Maybe UTCTime
     collectedFareTollPendingConfirmation: Maybe Bool
 
@@ -195,6 +197,7 @@ Ride:
     driverAlternateNumberHash: bytea
     tipAmount: numeric(30,2)
     collectedFare: numeric(30,2)
+    collectedFareDiscount: numeric(30,2)
     rideTags: "text[]"
 
   default:
@@ -239,6 +242,8 @@ Ride:
       tipAmount: Maybe HighPrecMoney
     collectedFare:
       collectedFare: Maybe HighPrecMoney
+    collectedFareDiscount:
+      collectedFareDiscount: Maybe HighPrecMoney
 
   fromTType:
     cancellationPaymentChargeTaxBreakup: Kernel.Utils.JSON.valueToMaybe =<< cancellationPaymentChargeTaxBreakup|E
@@ -266,6 +271,7 @@ Ride:
     estimatedEndTimeRange: Storage.Queries.Extra.Transformers.Ride.mkEstimatedEndTimeRange <$> estimatedEndTimeRangeStart <*> estimatedEndTimeRangeEnd|E
     tipAmount: fmap (Kernel.Types.Common.mkPrice currency) tipAmount|E
     collectedFare: fmap (Kernel.Types.Common.mkPrice currency) collectedFare|E
+    collectedFareDiscount: fmap (Kernel.Types.Common.mkPrice currency) collectedFareDiscount|E
     isInsured: Kernel.Prelude.fromMaybe False isInsured|E
     isSafetyPlus: Kernel.Prelude.fromMaybe False isSafetyPlus| E
     isPetRide: Kernel.Prelude.fromMaybe False isPetRide|E
@@ -305,6 +311,7 @@ Ride:
     estimatedEndTimeRangeEnd: Kernel.Prelude.fmap Domain.Types.Ride.end|I
     tipAmount: Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount|I
     collectedFare: Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount|I
+    collectedFareDiscount: Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount|I
     isSafetyPlus:  Kernel.Prelude.Just isSafetyPlus|E
     isInsured: Kernel.Prelude.Just isInsured|E
     isPetRide: Kernel.Prelude.Just isPetRide|E
@@ -326,6 +333,7 @@ Ride:
     clientManufacturer: Maybe Text
     tipAmount: Maybe HighPrecMoney
     collectedFare: Maybe HighPrecMoney
+    collectedFareDiscount: Maybe HighPrecMoney
     feedbackSkipped: Maybe Bool
     isSafetyPlus: Maybe Bool
     isInsured: Maybe Bool
@@ -350,7 +358,7 @@ Ride:
     # Collect-payment snapshot; conditional on status so it never lands on a completed ride.
     updateCollectedFare:
       kvFunction: updateOneWithKV
-      params: [collectedFare, collectedFareAt, collectedFareTollPendingConfirmation]
+      params: [collectedFare, collectedFareDiscount, collectedFareAt, collectedFareTollPendingConfirmation]
       where:
         and: [id, status]
     findByRBId:
