@@ -40,6 +40,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime (..), addDays, addUTCTime, diffUTCTime, timeOfDayToTime, utctDay)
 import qualified Data.Time as DT
+import qualified Domain.Action.UI.DriverWallet as DDriverWallet
 import Domain.Action.UI.Plan (getPlanAmount)
 import qualified Domain.Types.Image as Fields
 import "beckn-spec" Domain.Types.Invoice (InvoiceType (..), IssuedToType (..))
@@ -53,6 +54,7 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SubscriptionPurchase as DSP
 import Environment (Flow)
 import qualified Environment as Fields
+import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions (runInDashboardDb)
 import Kernel.External.Types (Language (ENGLISH))
@@ -510,28 +512,32 @@ fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceI
           && (null issuedToTypeList || i.issuedToType `Kernel.Prelude.elem` issuedToTypeList)
           && (null statusIn || i.status `Kernel.Prelude.elem` statusIn)
       applyFilters = take limit . drop offset . filter matchesFilters
+      invoicesInRange mbRangeReferenceId =
+        QFinanceInvoiceExtra.findByMerchantOpCityIdDateRangeAndReference
+          merchantOpCityId.getId
+          mbFrom
+          mbTo
+          mbInvoiceType
+          mbRangeReferenceId
+          mbStatus
+          mbFleetOwnerOrDriverId
+          mbSingleIssuedToType
+          issuedToTypeList
+          statusIn
+          (Just limit)
+          (Just offset)
   case (mbInvoiceId, mbInvoiceNumber, mbReferenceId) of
     (Just invoiceId, _, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findById (Id invoiceId)
     (_, Just invoiceNumber, _) -> applyFilters . maybeToList <$> QFinanceInvoice.findByNumber invoiceNumber
+    -- a deduction invoice's referenceId is its deduction type, shared by many invoices: read it a page at a time
+    (_, _, Just referenceId) | mbInvoiceType == Just AggregatedCommission -> invoicesInRange (Just referenceId)
     (_, _, Just referenceId) ->
       applyFilters
         <$> maybe
           (QFinanceInvoiceExtra.findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbSingleIssuedToType)
           (\status -> QFinanceInvoiceExtra.findByReferenceIdWithOptions referenceId mbInvoiceType mbSingleIssuedToType [status] Nothing Nothing)
           mbStatus
-    _ ->
-      QFinanceInvoiceExtra.findByMerchantOpCityIdAndDateRange
-        merchantOpCityId.getId
-        mbFrom
-        mbTo
-        mbInvoiceType
-        mbStatus
-        mbFleetOwnerOrDriverId
-        mbSingleIssuedToType
-        issuedToTypeList
-        statusIn
-        (Just limit)
-        (Just offset)
+    _ -> invoicesInRange Nothing
 
 -- | Get invoice list with filters
 getFinanceManagementInvoiceList ::
@@ -557,6 +563,20 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
   let limit = mkPageLimit mbLimit
       offset = mkPageOffset mbOffset
 
+  -- every deduction type these filters can show (not only this page's), for the dashboard's type filter;
+  -- read alongside the page so it adds no wait
+  deductionTypesFork <-
+    awaitableFork "invoiceList->deductionTypes" $
+      if mbInvoiceType == Just AggregatedCommission
+        then do
+          let recipientTypes = case fromMaybe [] mbIssuedToTypes of
+                [] -> maybeToList mbIssuedToType
+                types -> types
+          referenceIds <- QFinanceInvoiceExtra.findDistinctReferenceIds merchantOpCityId.getId AggregatedCommission mbFrom mbTo mbFleetOwnerOrDriverId recipientTypes
+          nameOf <- DDriverWallet.walletItemNamer merchantOpCityId ENGLISH referenceIds
+          pure [API.DeductionTypeOption {referenceId, name = nameOf referenceId (DDriverWallet.referenceTypeToItemName (isJust merchant.vatNumber) referenceId)} | referenceId <- referenceIds]
+        else pure []
+
   mbResolvedReferenceId <- forM mbReferenceId $ \referenceId -> maybe referenceId (.bookingId.getId) <$> QRide.findById (Id referenceId)
   invoicesAll <- fetchInvoicesByFilters merchantOpCityId mbFleetOwnerOrDriverId mbFrom mbInvoiceId mbInvoiceNumber mbInvoiceType mbIssuedToType mbIssuedToTypes limit offset mbResolvedReferenceId mbStatus mbTo
 
@@ -571,11 +591,18 @@ getFinanceManagementInvoiceList merchantShortId opCity mbFleetOwnerOrDriverId mb
   let totalItems = length items
       summary = Dashboard.Common.Summary {totalCount = totalItems, count = totalItems}
 
+  -- if the types can't be read, the list still loads; the type filter just offers no options
+  deductionTypes <-
+    L.await Nothing deductionTypesFork >>= \case
+      Right types -> pure types
+      Left err -> logError ("invoice list: deduction types failed: " <> show err) >> pure []
+
   pure $
     API.InvoiceListRes
       { totalItems,
         summary,
-        invoices = items
+        invoices = items,
+        deductionTypes
       }
   where
     buildInvoiceItem :: [(InvoiceType, [FinanceInvoice.Invoice])] -> FinanceInvoice.Invoice -> Flow API.InvoiceListItem

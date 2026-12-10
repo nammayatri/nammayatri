@@ -32,6 +32,7 @@ module Domain.Action.UI.DriverWallet
     counterpartyFromRole,
     mkDriverWalletFinanceCtx,
     referenceTypeToItemName,
+    walletItemNamer,
     isVatMerchant,
   )
 where
