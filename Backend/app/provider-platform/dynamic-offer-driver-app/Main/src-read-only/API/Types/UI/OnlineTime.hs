@@ -21,7 +21,8 @@ data RefreshDriverOnlineTimeResp = RefreshDriverOnlineTimeResp
     excludedGapSeconds :: Kernel.Prelude.Int,
     pingCount :: Kernel.Prelude.Int,
     firstPingAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
-    lastPingAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime
+    lastPingAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    lastUpdatedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
